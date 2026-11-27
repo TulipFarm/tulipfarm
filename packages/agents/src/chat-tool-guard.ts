@@ -19,6 +19,17 @@ const repeatableTools = new Set<string>([
 // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
 const rerunAfterWrite = new Set<string>(['apps.preview.build']);
 const repeatable = (call: { tool: string; method?: unknown }) => repeatableTools.has(call.tool) || readOnlyCall(call);
+// A pending approval is a wait, not a failure.
+const failedOutput = (output: string) => {
+  try {
+    const value: unknown = JSON.parse(output.slice(output.indexOf('{')));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const { error, status } = value as { error?: unknown; status?: unknown };
+    return (typeof error === 'string' && error !== 'approval-pending') || status === 'failed';
+  } catch {
+    return false;
+  }
+};
 const fingerprint = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
 
 export function createChatToolGuard(
@@ -36,8 +47,13 @@ export function createChatToolGuard(
   }
   const reads = new Set<string>();
   const api = createApiCallGuard(priorCalls, priorResults);
+  const writeFailures = new Map<string, number>();
   let idleRounds = 0;
   return {
+    /** A write tool failed twice in this turn, so the turn stops instead of guessing a third time. */
+    get writeFailuresSpent() {
+      return [...writeFailures.values()].some(count => count >= 2);
+    },
     get apiLimitReached() {
       return api.limitReached;
     },
@@ -72,6 +88,12 @@ export function createChatToolGuard(
         }
       if (failed) {
         if (!repeatable(call)) writes.add(fingerprint(call));
+        return;
+      }
+      if (!repeatable(call) && failedOutput(output)) {
+        writes.add(fingerprint(call));
+        // A failed build reports what to fix, so only other writes count toward the limit.
+        if (!rerunAfterWrite.has(call.tool)) writeFailures.set(call.tool, (writeFailures.get(call.tool) ?? 0) + 1);
         return;
       }
       if (!repeatable(call)) {

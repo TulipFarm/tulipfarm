@@ -5541,7 +5541,12 @@ export async function inferWithTools(
     }
     if (fileJob.stopped && !fileJob.saved) return finish(fileJob.reply()!, true);
     const finalizing =
-      calls >= chatToolCallLimit || fileJob.remainingCalls === 0 || fileJob.stopped || guard.stalled || rejectionsSpent;
+      calls >= chatToolCallLimit ||
+      fileJob.remainingCalls === 0 ||
+      fileJob.stopped ||
+      guard.stalled ||
+      guard.writeFailuresSpent ||
+      rejectionsSpent;
     if (fileJob.needsListing && !fileJob.saved && !finalizing) {
       const call = { tool: 'files.list' as const };
       calls++;
@@ -5588,7 +5593,7 @@ export async function inferWithTools(
         ? authoringStoppedReply()
         : rejectionsSpent
           ? toolRejectedReply(lastRejection)
-          : guard.stalled
+          : guard.stalled || guard.writeFailuresSpent
             ? toolLoopReply
             : toolLimitReply;
     if (finalizing && planCreationAttempted && !planCreated) return finish(unfinishedReply, true);
@@ -5769,13 +5774,16 @@ export async function inferWithTools(
         return mcp;
       });
       if (!reminder || !catalog) throw new Error('model-context-unavailable');
-      if (finalizing) toolBudgetSpent(rejectionsSpent ? 'tool-rejections' : guard.stalled ? 'tool-loop' : 'tool-limit');
+      if (finalizing)
+        toolBudgetSpent(
+          rejectionsSpent ? 'tool-rejections' : guard.stalled || guard.writeFailuresSpent ? 'tool-loop' : 'tool-limit',
+        );
       if (finalizing)
         items.push({
           kind: 'turn',
           turn: {
             role: 'user',
-            text: `${rejectionsSpent ? 'Your tool requests were rejected three times because their arguments were invalid.' : guard.stalled ? 'Repeated tool requests made no progress for three rounds.' : `The work budget for this turn has ended.`} Do not call tools. Give a short plain-text summary using only completed results. State any remaining or unconfirmed work and why you stopped. Never claim the whole request succeeded unless the results prove it.`,
+            text: `${rejectionsSpent ? 'Your tool requests were rejected three times because their arguments were invalid.' : guard.writeFailuresSpent ? 'The same write tool failed twice.' : guard.stalled ? 'Repeated tool requests made no progress for three rounds.' : `The work budget for this turn has ended.`} Do not call tools. Give a short plain-text summary using only completed results. State any remaining or unconfirmed work and why you stopped. Never claim the whole request succeeded unless the results prove it.`,
           },
         });
       if (limits) {
