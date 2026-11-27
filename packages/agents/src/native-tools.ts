@@ -54,13 +54,26 @@ function withActivity(schema: Record<string, unknown>, tool: string): Record<str
   };
 }
 
-function rowParameters(tool: string, schema: Record<string, unknown>) {
-  if (tool !== 'rows.list' && tool !== 'rows.update.batch') return schema;
-  const compact = JSON.parse(
-    JSON.stringify(schema, function (this: { format?: string }, key, value) {
-      return key === 'pattern' && this.format === 'uuid' ? undefined : value;
+/**
+ * The model-facing schema without patterns that `format` already names (UUIDs, dates) or that are too long to teach
+ * the model anything, such as calendar-aware date checks. They repeat in every ID field and cost most of a tool's
+ * tokens. Resolve still validates every call against the full schema.
+ */
+function compactSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  return JSON.parse(
+    JSON.stringify(schema, function (this: { format?: string }, key, value: unknown) {
+      if (key === 'pattern' && (this.format || (typeof value === 'string' && value.length > 100))) return undefined;
+      if (key === 'allOf' && Array.isArray(value)) {
+        const kept = value.filter(part => !(object(part) && Object.keys(part).join() === 'pattern'));
+        return kept.length ? kept : undefined;
+      }
+      return value;
     }),
   );
+}
+
+function rowParameters(tool: string, schema: Record<string, unknown>) {
+  const compact = compactSchema(schema);
   // Share the core create tool's value vocabulary; resolve still validates every typed patch.
   if (tool === 'rows.update.batch')
     compact.properties.rows.items.properties.values = {

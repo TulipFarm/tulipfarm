@@ -215,6 +215,24 @@ test('ordinary row work offers inspection and one bounded batch create without d
     assert.equal(resolve({ ...input, rows }).ok, false);
 });
 
+test('tool schemas leave out UUID and date patterns, and resolve still enforces them', () => {
+  const catalog = nativeChatTools(undefined, false);
+  const patterns = JSON.stringify(catalog.tools).match(/"pattern":"(?:[^"\\]|\\.)*"/g) ?? [];
+  assert.ok(
+    patterns.every(pattern => pattern.length <= 112 && !pattern.includes('[0-9a-fA-F]{8}')),
+    patterns.join('\n'),
+  );
+  const call = tableId =>
+    catalog.resolve({
+      id: 'call',
+      name: 'rows_create_batch',
+      input: { activity: 'Adding a row', tableId, expectedAppliedRevision: 'a'.repeat(40), rows: [{ values: {} }] },
+      providerId: true,
+    }).ok;
+  assert.equal(call('11111111-1111-4111-8111-111111111111'), true);
+  assert.equal(call('not-a-uuid'), false);
+});
+
 test('existing rows can be found and patched without discovering a write tool', () => {
   const catalog = nativeChatTools(undefined, false, new Set());
   for (const name of ['rows_list', 'rows_update_batch'])
