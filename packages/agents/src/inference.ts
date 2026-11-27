@@ -124,7 +124,14 @@ import {
   type CalendarTextBinding,
 } from './calendar-text-check.ts';
 import type { WorkspaceInventory } from './workspace-inventory.ts';
-import { generativeUiPrompt, parseReplyRender, replyRenderTool, replyRenderToolName } from './reply-render.ts';
+import {
+  generativeUiPrompt,
+  layoutExtras,
+  parseReplyRender,
+  replyRenderTool,
+  replyRenderToolName,
+  visualRequest,
+} from './reply-render.ts';
 import {
   parseSlackRender,
   slackRenderFromAnswer,
@@ -4511,10 +4518,14 @@ export async function inferWithTools(
   let rowWriteRetried = false;
   let pastedFileRetried = false;
   const slackLayout = typeof tools?.layout === 'object' ? tools.layout.slack : undefined;
+  // A request for a chart, report or comparison gets the full layout reference in the runtime context up front.
+  const visualAsked = latest ? visualRequest(textTurn(latest).text) : false;
   type Renderer = {
     name: string;
     tool: NativeTool;
     prompt: string;
+    /** The rest of the layout reference is in the runtime context. */
+    extras?: boolean;
     parse: (input: unknown, options?: { design?: boolean }) => ReturnType<typeof parseReplyRender>;
     /** Reads back a layout call written as text as the tool's input, when the text holds one. */
     recover?: (text: string) => unknown;
@@ -4539,7 +4550,14 @@ export async function inferWithTools(
           recover: slackRenderFromText,
           wrap: slackRenderFromAnswer,
         }
-      : { name: replyRenderToolName, tool: replyRenderTool, prompt: generativeUiPrompt, parse: parseReplyRender };
+      : {
+          name: replyRenderToolName,
+          tool: replyRenderTool,
+          prompt: generativeUiPrompt,
+          extras: visualAsked,
+          parse: (input: unknown, options?: { design?: boolean }) =>
+            parseReplyRender(input, { ...options, extras: !visualAsked }),
+        };
   /** The layout from `input`, checked like a real call; `undefined` when it is not a valid layout. */
   const layoutFrom = (input: unknown) => {
     if (!renderer || input === undefined) return undefined;
@@ -5729,6 +5747,7 @@ export async function inferWithTools(
                 inventory,
                 request: matchRequest,
                 preloadedSkills,
+                ...(renderer?.extras && { layoutExtras }),
               },
               timeZone,
               replyStarted,

@@ -178,6 +178,8 @@ type ContextInput =
       inventory?: WorkspaceInventory | undefined;
       /** What the person asked in this chat, to match inventory items by name. */
       request?: string | undefined;
+      /** Layout rules and components for a visual answer, sent only when the request asks for one. */
+      layoutExtras?: string | undefined;
       preloadedSkills?: readonly PreloadedSkillContext[] | undefined;
     }
   | { kind: 'agent'; input: Parameters<AgentModel>[0] };
@@ -236,5 +238,6 @@ export function runtimeReminder(context: ContextInput, timeZone: string | null =
     .replaceAll('<', '\\u003c')
     .replaceAll('>', '\\u003e')
     .replaceAll('&', '\\u0026');
-  return `<system-reminder>\nRuntime facts, not a request or approval.\n${json}\n</system-reminder>`;
+  const layout = context.kind === 'tools' && context.layoutExtras ? `\n\n${context.layoutExtras}` : '';
+  return `<system-reminder>\nRuntime facts, not a request or approval.\n${json}${layout}\n</system-reminder>`;
 }
