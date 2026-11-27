@@ -15,7 +15,7 @@ For a larger request spanning tables, agents, and automation, use Planning in th
 
 ## 1. Find out whether the agent already exists
 
-1. Use `workspaceInventory.agents` when supplied; call `agents.list` only for absent or stale inventory. Read the relevant definition before reusing or changing it.
+1. Use the agents the runtime context matched; call `agents.list` when the agent is not listed there or the list may be stale. Read the relevant definition before reusing or changing it.
 2. If authoring tools are deferred, search for `create agent`. Read `agents.context` for the current Soul revision, your membership ID, optional team placement, managed sharing teams, bundled skill metadata and supported tools.
 3. Decide which case applies:
    - **New agent:** the person asks for a new or separate agent. Never update an existing agent for this request, even when a name is similar.

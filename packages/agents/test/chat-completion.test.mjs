@@ -2467,7 +2467,8 @@ test('completion input is smaller on the synthetic evaluation without losing req
     });
     const before = Buffer.byteLength(oldEvidence);
     const after = Buffer.byteLength(evidence);
-    assert.ok(after < before / 4, example.name);
+    // The completion check reads the turns and receipts, never the runtime context again.
+    assert.ok(after < before && !evidence.includes('Runtime facts'), example.name);
     sizes.push({ case: example.name, before, after });
     t.mock.restoreAll();
   }

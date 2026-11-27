@@ -108,7 +108,7 @@ export const taskToolNames: ReadonlySet<string> = new Set(taskToolCallSchemas.ma
 
 export const taskToolDescriptions = {
   'tasks.list':
-    "List tasks in this workspace's Tasks, newest first, with their keys such as TUL-042, titles, assignees and run states. Filter by assignedToMe, assignee, runState or search words. Changes nothing.",
+    "List tasks in this workspace's Tasks, newest first, with their keys such as TUL-042, titles, assignees and run states. Filter by assignedToMe, assignee, runState or search words. Changes nothing. Read and change tasks only with the tasks.* tools, never rows or schema tools, and name tasks by key.",
   'tasks.get':
     "Read one task by its key: title, description, assignee, reporter, run state, parent, the workspace's own fields with their IDs, recent comments, reminders, and the files on the description and comments. Read a file with files.read and its id as source. Changes nothing.",
   'tasks.create':

@@ -13,7 +13,7 @@ When the request also needs tables, agents, or integration checks, use Planning 
 
 ## 1. Start from what exists
 
-Use `workspaceInventory.workflows` in the system reminder first when supplied. It contains readable workflow IDs, names, revisions, and enabled/active state: metadata, not full definitions. Do not call `workflows.list` just to repeat that inventory or before creating a new workflow.
+Use the workflows the runtime context matched first. They carry readable workflow IDs, names, revisions, and enabled/active state: metadata, not full definitions. Do not call `workflows.list` to repeat them or before creating a new workflow.
 
 When the person asks for a new workflow, omit `workflowId` and `revision` so the draft creates one, even if an existing workflow looks similar or was saved earlier in this chat. Edit an existing workflow only when the person clearly asks to change that workflow; if it is unclear, ask which they want.
 

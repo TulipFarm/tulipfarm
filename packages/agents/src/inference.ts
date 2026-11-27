@@ -5205,6 +5205,12 @@ export async function inferWithTools(
   };
   let reminder: ChatTextTurn | undefined;
   const replyStarted = new Date();
+  // The person's last few messages name what this reply needs from the workspace inventory.
+  const matchRequest = sourceMessages
+    .filter(turn => turn.role === 'user')
+    .slice(-4)
+    .map(turn => textTurn(turn).text)
+    .join('\n');
   const limits = tools?.context;
   const capBytes = limits ? resultCapBytes(limits.window) : 0;
   /** Full outputs of this reply's shortened results, by the reference `tool_result_read` takes. Never persisted. */
@@ -5721,6 +5727,7 @@ export async function inferWithTools(
                 browser: tools?.browser ?? false,
                 personalMemory,
                 inventory,
+                request: matchRequest,
                 preloadedSkills,
               },
               timeZone,
@@ -7543,7 +7550,15 @@ export function measureToolRequest(
       role: 'user',
       text: observeChatDetailSync('render', () =>
         runtimeReminder(
-          { kind: 'tools', inventory: projectInstructions === undefined ? inventory : undefined },
+          {
+            kind: 'tools',
+            inventory: projectInstructions === undefined ? inventory : undefined,
+            request: messages
+              .filter(turn => turn.role === 'user')
+              .slice(-4)
+              .map(turn => textTurn(turn).text)
+              .join('\n'),
+          },
           timeZone,
         ),
       ),
