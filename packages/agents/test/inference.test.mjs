@@ -577,20 +577,26 @@ test('parallel dispatch drains running reads and stops queued reads when authori
   assert.equal(drained, true);
 });
 
-test('runtime reminder carries a fresh instant and the local date without inventing a user timezone', t => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-02T00:30:00.000Z') });
+test('runtime reminder carries the minute and the local date without inventing a user timezone', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-02T00:30:42.123Z') });
   for (const context of [{ kind: 'text' }, { kind: 'tools' }, { kind: 'agent', input }]) {
     assert.deepEqual(JSON.parse(runtimeReminder(context).split('\n')[2]).clock, {
-      currentTime: '2026-10-02T00:30:00.000Z',
+      currentTime: '2026-10-02T00:30Z',
       timeZone: null,
       localDate: null,
     });
     assert.deepEqual(JSON.parse(runtimeReminder(context, 'America/Los_Angeles').split('\n')[2]).clock, {
-      currentTime: '2026-10-02T00:30:00.000Z',
+      currentTime: '2026-10-02T00:30Z',
       timeZone: 'America/Los_Angeles',
       localDate: '2026-10-01',
     });
   }
+  const started = new Date('2026-10-02T00:29:59.000Z');
+  assert.equal(
+    runtimeReminder({ kind: 'tools' }, null, started),
+    runtimeReminder({ kind: 'tools' }, null, started),
+    'one reply sends the same reminder on every round',
+  );
 });
 
 test('chat runtime reminders omit agent skill selections so an invoked chat skill is the only skill signal', () => {
@@ -3173,42 +3179,51 @@ test('each prompt mode composes its own sections from one stable base', () => {
     assert.ok(prompt.startsWith("You are Bud, the user's built-in personal assistant"));
   assert.ok(agentToolSystemPrompt.startsWith('You are an agent that runs in a business workspace.'));
   assert.equal(agentToolSystemPrompt.includes('TulipFarm'), false);
-  assert.equal(agentToolSystemPrompt.includes('Users ask for business work.'), false);
+  const sections = prompt => prompt.match(/^# .+$/gm);
+  assert.deepEqual(sections(toolSystemPrompt), [
+    '# Priority',
+    '# Trust',
+    '# Doing the work',
+    '# Approvals',
+    '# Failures and limits',
+    '# Reporting',
+    '# Answer channel',
+    '# Voice',
+    '# Tools',
+  ]);
+  assert.deepEqual(sections(agentToolSystemPrompt), [
+    '# Priority',
+    '# Trust',
+    '# Doing the work',
+    '# Approvals',
+    '# Failures and limits',
+    '# Reporting',
+    '# Voice',
+    '# Tools',
+  ]);
+  assert.deepEqual(sections(systemPrompt), [
+    '# Priority',
+    '# Trust',
+    '# Doing the work',
+    '# Approvals',
+    '# Reporting',
+    '# Voice',
+  ]);
   for (const prompt of [systemPrompt, toolSystemPrompt, agentToolSystemPrompt]) {
-    for (const section of [
-      '# System',
-      '# Doing tasks',
-      '# Executing actions with care',
-      '# Business concepts',
-      '# Dates, time zones, and exact text',
-      '# Reporting outcomes',
-      '# Tone and output',
-    ])
-      assert.ok(prompt.includes(section), section);
+    assert.match(prompt, /1\. safety, permissions and approvals; 2\. honesty about results/);
+    // Rules for one tool live in that tool's description, and replies use a plain voice rather than a fixed dialect.
+    assert.doesNotMatch(
+      prompt,
+      /ASD-STE100|hangoutsMeet|rows\.create\.batch|pendingInvitations|tells the user what you will do next/,
+    );
   }
-  assert.ok(toolSystemPrompt.includes('# Using your tools'));
-  assert.equal(toolSystemPrompt.includes('# Decision format'), false);
-  assert.equal(agentToolSystemPrompt.includes('# Decision format'), false);
-  assert.ok(agentToolSystemPrompt.includes('# Using your tools'));
-  assert.ok(toolSystemPrompt.includes('write one short sentence that tells the user what you will do next'));
-  assert.equal(agentToolSystemPrompt.includes('tells the user what you will do next'), false);
-  assert.equal(systemPrompt.includes('# Using your tools'), false);
-  assert.equal(systemPrompt.includes('# Decision format'), false);
-  for (const chat of [systemPrompt, toolSystemPrompt])
-    assert.ok(chat.includes('# Output style: ASD-STE100 Simplified Technical English'));
-  assert.equal(agentToolSystemPrompt.includes('ASD-STE100'), false);
   assert.equal(systemPrompt.includes('Do the work with tools.'), false);
   assert.ok(toolSystemPrompt.includes('Do the work with tools.'));
-  assert.ok(toolSystemPrompt.includes('Do not repeat the events or their fields as a long list'));
-  assert.ok(toolSystemPrompt.includes('conferenceSolutionKey.type "hangoutsMeet"'));
-  assert.ok(agentToolSystemPrompt.includes('read the saved event again to get its actual link'));
   assert.ok(toolSystemPrompt.includes('"activity"'));
+  assert.ok(toolSystemPrompt.includes('If the same write fails twice, stop it.'));
+  assert.ok(agentToolSystemPrompt.includes('Follow the voice in the agent instructions.'));
   assert.equal(toolSystemPrompt.includes('select_action'), false);
-  for (const prompt of [toolSystemPrompt, agentToolSystemPrompt]) assert.ok(prompt.includes('# Skills'));
-  assert.equal(systemPrompt.includes('# Skills'), false);
-  assert.ok(agentToolSystemPrompt.includes('outside of tool calls'));
-  assert.ok(toolSystemPrompt.includes('They do not apply to tool arguments'));
-  assert.ok(toolSystemPrompt.includes('If the user asks for a different style or format, use what the user asks.'));
+  assert.ok(Buffer.byteLength(toolSystemPrompt) < 6000, 'the chat platform prompt stays lean');
 });
 
 test('project instructions follow the cached chat prompt as an escaped second system block', async t => {

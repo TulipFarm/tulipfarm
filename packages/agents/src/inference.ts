@@ -567,13 +567,7 @@ function request(route: z.output<typeof inferenceRouteSchema>, input: Parameters
   const context = observeChatDetailSync('render', () => runtimeReminder({ kind: 'agent', input }));
   const wire = nativeRequest(
     route,
-    [
-      getSystemPrompt(
-        'agent',
-        catalog.tools.some(tool => tool.name === 'images_generate'),
-      ),
-      agentInstructionsPrompt(input.definition),
-    ],
+    [getSystemPrompt('agent'), agentInstructionsPrompt(input.definition)],
     [
       { kind: 'turn', turn: { role: 'user', text: context } },
       { kind: 'turn', turn: { role: 'user', text: input.prompt } },
@@ -2292,10 +2286,8 @@ const agentAuthoringRefusal = (text: string) =>
   );
 const writeAlone =
   'Not run. Request a tool that changes data alone, in its own response. Read-only tools can run together.';
-const chatSystemBlocks = (projectInstructions?: string, images = false) => {
-  const platform = images ? getSystemPrompt('tools', true) : toolSystemPrompt;
-  return projectInstructions?.trim() ? [platform, projectInstructionsPrompt(projectInstructions)] : [platform];
-};
+const chatSystemBlocks = (projectInstructions?: string) =>
+  projectInstructions?.trim() ? [toolSystemPrompt, projectInstructionsPrompt(projectInstructions)] : [toolSystemPrompt];
 const completionCheckSchema = z.strictObject({
   decision: z.strictObject({
     status: z.enum(['completed', 'waiting', 'refused', 'blocked', 'continue']),
@@ -5212,6 +5204,7 @@ export async function inferWithTools(
     return `${json}|${JSON.stringify([...loaded].sort())}`;
   };
   let reminder: ChatTextTurn | undefined;
+  const replyStarted = new Date();
   const limits = tools?.context;
   const capBytes = limits ? resultCapBytes(limits.window) : 0;
   /** Full outputs of this reply's shortened results, by the reference `tool_result_read` takes. Never persisted. */
@@ -5300,7 +5293,7 @@ export async function inferWithTools(
           ...(renderer ? [renderer.tool] : []),
         ];
   const roundBlocks = () => [
-    ...chatSystemBlocks(tools?.projectInstructions, tools?.chatFiles),
+    ...chatSystemBlocks(tools?.projectInstructions),
     ...(tools?.apps ? [appChatPrompt[tools.apps]] : []),
     ...(catalog?.discovery ? [catalog.discovery] : []),
     ...(webWithheld ? [webWithheldPrompt] : []),
@@ -5717,25 +5710,25 @@ export async function inferWithTools(
         if (!reminder || catalogChanged || previousMemory !== memoryKey || previousInventory !== inventoryKey) {
           previousMemory = memoryKey;
           previousInventory = inventoryKey;
-          reminder = {
-            role: 'user',
-            text: observeChatDetailSync('render', () =>
-              runtimeReminder(
-                {
-                  kind: 'tools',
-                  mcp,
-                  earlierMessages: tools?.earlierMessages ?? false,
-                  chatFiles: tools?.chatFiles ?? false,
-                  codingRuns: tools?.codingRuns ?? false,
-                  browser: tools?.browser ?? false,
-                  personalMemory,
-                  inventory,
-                  preloadedSkills,
-                },
-                timeZone,
-              ),
+          const text = observeChatDetailSync('render', () =>
+            runtimeReminder(
+              {
+                kind: 'tools',
+                mcp,
+                earlierMessages: tools?.earlierMessages ?? false,
+                chatFiles: tools?.chatFiles ?? false,
+                codingRuns: tools?.codingRuns ?? false,
+                browser: tools?.browser ?? false,
+                personalMemory,
+                inventory,
+                preloadedSkills,
+              },
+              timeZone,
+              replyStarted,
             ),
-          };
+          );
+          // An unchanged reminder keeps its identity, so the provider's prompt cache and the plan session carry on.
+          if (text !== reminder?.text) reminder = { role: 'user', text };
         }
         return mcp;
       });

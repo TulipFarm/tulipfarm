@@ -87,7 +87,7 @@ test('a rebuilt runtime reminder keeps the byte bound', async t => {
         agents: [],
         workflows: [],
         skills: [],
-        note: `read ${++reads}`,
+        complete: ++reads > 1,
       }),
     },
   });

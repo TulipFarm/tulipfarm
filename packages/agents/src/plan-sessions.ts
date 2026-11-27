@@ -438,13 +438,23 @@ function toChatCompletions(step: Step) {
 
 // Sessions ---------------------------------------------------------------------------------------------------------
 
-/** What a request must start with to continue a session: the messages it has seen, compared by identity only. */
+/** The runtime context the loop sends as a user message. It changes as the work goes on; the session gets the update. */
+const isReminder = (message: Message) => message.role === 'user' && message.text.startsWith('<system-reminder>');
+
+/**
+ * What a request must start with to continue a session: the messages it has seen, compared by identity only. A runtime
+ * reminder matches by position, so a new clock or catalog in it updates the session rather than replacing it.
+ */
 const shape = (message: Message) =>
-  message.role === 'user'
-    ? `u:${message.text}`
-    : message.role === 'assistant'
-      ? `a:${message.calls.map(call => call.id).join(',')}`
-      : `t:${message.results.map(result => result.id).join(',')}`;
+  isReminder(message)
+    ? 'u:<system-reminder>'
+    : message.role === 'user'
+      ? `u:${message.text}`
+      : message.role === 'assistant'
+        ? `a:${message.calls.map(call => call.id).join(',')}`
+        : `t:${message.results.map(result => result.id).join(',')}`;
+
+const toolsKey = (tools: readonly Tool[]) => tools.map(tool => tool.name).join(',');
 
 type Words = (words: string) => void;
 
@@ -453,12 +463,17 @@ type Vendor = {
   send(prompt: string, onText?: Words): Promise<Step>;
   /** Hands the paused tool calls their results and runs until the next tool request or answer. */
   resume(results: Result[], onText?: Words): Promise<Step>;
+  /** Replaces the session's tools in place, when the vendor can; otherwise other tools need a new session. */
+  setTools?(tools: Tool[]): Promise<void>;
   close(): void;
 };
 
 class Session {
   seen: string[] = [];
   pending: Call[] = [];
+  /** The reminder text this session last saw at each position, and the tools it has. */
+  reminders = new Map<number, string>();
+  tools: string;
   busy = false;
   closed = false;
   releasedAt = 0;
@@ -467,15 +482,17 @@ class Session {
   readonly key: string;
   readonly provider: PlanSessionProvider;
   readonly vendor: Vendor;
-  constructor(key: string, provider: PlanSessionProvider, vendor: Vendor) {
+  constructor(key: string, provider: PlanSessionProvider, vendor: Vendor, tools: string) {
     this.key = key;
     this.provider = provider;
     this.vendor = vendor;
+    this.tools = tools;
   }
 
-  /** Whether `messages` continues exactly what this session has seen. */
-  continues(messages: readonly Message[]) {
+  /** Whether `conversation` continues exactly what this session has seen, with tools it has or can take. */
+  continues({ messages, tools }: Conversation) {
     if (this.closed || this.busy || !this.seen.length || messages.length <= this.seen.length) return false;
+    if (!this.vendor.setTools && toolsKey(tools) !== this.tools) return false;
     if (!this.seen.every((seen, index) => shape(messages[index]!) === seen)) return false;
     // Anything else, such as a tool round followed by its images, starts a new session that replays the transcript.
     const delta = messages.slice(this.seen.length);
@@ -486,6 +503,17 @@ class Session {
 
   async advance(conversation: Conversation, onText?: Words): Promise<Step> {
     const delta = conversation.messages.slice(this.seen.length);
+    const reused = this.seen.length > 0;
+    const updates = conversation.messages
+      .slice(0, this.seen.length)
+      .flatMap((message, index) =>
+        message.role === 'user' && isReminder(message) && this.reminders.get(index) !== message.text
+          ? [`Updated runtime context:\n${message.text}`]
+          : [],
+      );
+    const tools = toolsKey(conversation.tools);
+    if (reused && tools !== this.tools) await this.vendor.setTools!(conversation.tools);
+    this.tools = tools;
     let step: Step;
     if (!this.seen.length) step = await this.vendor.send(startPrompt(conversation), onText);
     else if (this.pending.length) {
@@ -498,11 +526,17 @@ class Session {
           .filter(call => !first.results.some(result => result.id === call.id))
           .map(call => missing(call.id)),
       ];
+      // A paused turn takes no new message, so the update travels with the last result.
+      if (updates.length)
+        results[results.length - 1] = {
+          ...results[results.length - 1]!,
+          output: [results[results.length - 1]!.output, ...updates].join('\n\n'),
+        };
       step = await this.vendor.resume(results, onText);
     } else {
       if (!delta.every(message => message.role === 'user')) throw new Error('unexpected continuation');
       step = await this.vendor.send(
-        delta.map(message => (message.role === 'user' ? message.text : '')).join('\n\n'),
+        [...updates, ...delta.map(message => (message.role === 'user' ? message.text : ''))].join('\n\n'),
         onText,
       );
     }
@@ -511,11 +545,18 @@ class Session {
         ? { role: 'assistant', text: step.text, calls: step.calls }
         : { role: 'assistant', text: step.text, calls: [] };
     this.seen = [...conversation.messages, answered].map(shape);
+    this.reminders = new Map(
+      conversation.messages.flatMap((message, index) =>
+        message.role === 'user' && isReminder(message) ? [[index, message.text] as const] : [],
+      ),
+    );
     this.pending = step.kind === 'calls' ? step.calls : [];
     log('info', 'inference', 'call_completed', {
       operation: 'plan.session.step',
       provider: this.provider,
       outcome: step.kind,
+      'plan.session.reused': reused,
+      'plan.session.context_updated': updates.length > 0,
       'plan.step.calls': step.kind === 'calls' ? step.calls.length : 0,
     });
     return step;
@@ -559,19 +600,17 @@ let claudeQuery: ClaudeQuery | undefined;
 const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 32);
 
 async function claim(provider: PlanSessionProvider, token: string, conversation: Conversation) {
-  const key = hash(
-    [provider, token, conversation.model, conversation.tools.map(tool => tool.name).join(',')].join('\u0000'),
-  );
+  const key = hash([provider, token, conversation.model].join('\u0000'));
   const pool = sessions.get(key) ?? new Set<Session>();
   sessions.set(key, pool);
   for (const session of pool)
-    if (session.continues(conversation.messages)) {
+    if (session.continues(conversation)) {
       session.busy = true;
       return session;
     }
   makeRoom(1);
   const vendor = await openVendor(provider, token, conversation.model, startSystem(conversation), conversation.tools);
-  const session = new Session(key, provider, vendor);
+  const session = new Session(key, provider, vendor, toolsKey(conversation.tools));
   session.busy = true;
   pool.add(session);
   return session;
@@ -782,12 +821,35 @@ function toolAliases(names: readonly string[]) {
 async function copilotVendor(token: string, model: string, system: string, tools: Tool[]): Promise<Vendor> {
   const sdk = await import('@github/copilot-sdk');
   const client = await copilot();
-  const { aliases, original } = toolAliases(tools.map(tool => tool.name));
+  let original = new Map<string, string>();
   const results = new Map<string, Deferred<Result>>();
   const result = (id: string) => {
     let deferred = results.get(id);
     if (!deferred) results.set(id, (deferred = new Deferred()));
     return deferred;
+  };
+  const define = (tools: Tool[]) => {
+    const named = toolAliases(tools.map(tool => tool.name));
+    original = named.original;
+    const aliases = named.aliases;
+    return tools.map((tool, index) =>
+      sdk.defineTool(aliases[index]!, {
+        description: tool.description,
+        parameters: tool.parameters as Record<string, unknown>,
+        skipPermission: true,
+        // Ours replace any built-in of the same name, such as web_fetch, and stay loaded: with Copilot's own tools
+        // off, the model has no tool search to find a deferred one.
+        overridesBuiltInTool: true,
+        defer: 'never',
+        handler: async (_args: unknown, invocation: { toolCallId: string }) => {
+          const answer = await result(invocation.toolCallId).promise;
+          results.delete(invocation.toolCallId);
+          return answer.error
+            ? { textResultForLlm: answer.output, resultType: 'failure' as const }
+            : { textResultForLlm: answer.output, resultType: 'success' as const };
+        },
+      }),
+    );
   };
   let turn: Turn | undefined;
   const session = await client
@@ -795,24 +857,7 @@ async function copilotVendor(token: string, model: string, system: string, tools
       model,
       gitHubToken: token,
       streaming: true,
-      tools: tools.map((tool, index) =>
-        sdk.defineTool(aliases[index]!, {
-          description: tool.description,
-          parameters: tool.parameters as Record<string, unknown>,
-          skipPermission: true,
-          // Ours replace any built-in of the same name, such as web_fetch, and stay loaded: with Copilot's own tools
-          // off, the model has no tool search to find a deferred one.
-          overridesBuiltInTool: true,
-          defer: 'never',
-          handler: async (_args: unknown, invocation: { toolCallId: string }) => {
-            const answer = await result(invocation.toolCallId).promise;
-            results.delete(invocation.toolCallId);
-            return answer.error
-              ? { textResultForLlm: answer.output, resultType: 'failure' as const }
-              : { textResultForLlm: answer.output, resultType: 'success' as const };
-          },
-        }),
-      ),
+      tools: define(tools),
       // Only our tools: no shell, files or GitHub tools of Copilot's own.
       availableTools: ['custom:*'],
       disabledMcpServers: ['github-mcp-server'],
@@ -870,6 +915,12 @@ async function copilotVendor(token: string, model: string, system: string, tools
       const current = begin(onText);
       for (const item of given) result(item.id).resolve(item);
       return current.done.promise;
+    },
+    // A tool loaded mid-turn joins the live session, so the turn keeps its cached context instead of replaying it.
+    async setTools(tools) {
+      await session.setTools(define(tools)).catch((error: unknown) => {
+        throw copilotError({ message: error instanceof Error ? error.message : String(error) });
+      });
     },
     close() {
       for (const [id, deferred] of results) deferred.resolve(missing(id));
