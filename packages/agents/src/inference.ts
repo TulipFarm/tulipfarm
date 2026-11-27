@@ -94,6 +94,7 @@ import {
   chatToolSizes,
   agentDraftContextSchema,
   nativeToolName,
+  requestedTools,
   toolSearchName,
   type NativeCall,
   type NativeTool,
@@ -5192,7 +5193,16 @@ export async function inferWithTools(
       : `${text}${backup}`;
   };
   const loaded = new Set(
-    [...(tools?.preloadedTools ?? []), ...[...activeBuiltinSkills].flatMap(builtinSkillTools)].map(nativeToolName),
+    [
+      ...(tools?.preloadedTools ?? []),
+      ...[...activeBuiltinSkills].flatMap(builtinSkillTools),
+      ...requestedTools(
+        sourceMessages
+          .filter(turn => turn.role === 'user')
+          .slice(-4)
+          .map(turn => textTurn(turn).text),
+      ),
+    ].map(nativeToolName),
   );
   // Deferred tools the decision model expects this request to need, asked in parallel with the first round's reads.
   let toolPreload: Promise<string[]> | undefined =
@@ -6216,6 +6226,7 @@ export async function inferWithTools(
       if (await pastedCsvFileQuestion(request, candidate)) {
         if (pastedFileRetried || finalizing) return finish(candidate, true);
         pastedFileRetried = true;
+        for (const name of activeCatalog.load([nativeToolName('tables.import.paste')])) lastUsed.set(name, step);
         preview('');
         items.push(
           { kind: 'turn', turn: { role: 'assistant', text: candidate } },

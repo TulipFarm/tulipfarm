@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deferredToolIndex, discoveryBytes, nativeChatTools, nativeToolName } from '../src/native-tools.ts';
+import {
+  deferredToolIndex,
+  discoveryBytes,
+  nativeChatTools,
+  nativeToolName,
+  requestedTools,
+} from '../src/native-tools.ts';
 import { createMcpCatalog } from '../src/mcp-catalog.ts';
 import { chatCallSchema, discoverTools, toolDescription } from '../src/tools.ts';
 import { mcpName } from './native-fixture.mjs';
@@ -454,4 +460,16 @@ test('the catalog follows MCP content and loaded tools between calls', () => {
   const before = nativeChatTools(undefined, false, loaded).tools.length;
   loaded.add('rows_create');
   assert.notEqual(nativeChatTools(undefined, false, loaded).tools.length, before);
+});
+
+test('a greeting loads no deferred tools; files, pasted rows and named tools load theirs', () => {
+  const imports = ['tables.import.attachments', 'tables.import.file', 'tables.import.paste'];
+  assert.deepEqual(requestedTools(['hi']), []);
+  assert.deepEqual(requestedTools(['Create an agent with a workflow and a table']), []);
+  assert.deepEqual(requestedTools(['Add these <chat-attachment name="leads.csv"></chat-attachment>']), imports);
+  assert.deepEqual(requestedTools(['Add these:\nName\tDue\nAda\t2026-01-02\nBo\t2026-01-03']), imports);
+  assert.deepEqual(requestedTools(['Draft a launch plan']), ['plans.create']);
+  assert.deepEqual(requestedTools(['Ask the Triage agent to sort these']), ['agents.delegate']);
+  assert.deepEqual(requestedTools(['Remind me to follow up on Friday']), ['followups.schedule']);
+  assert.deepEqual(requestedTools(['Call the Stripe API']), ['api.request']);
 });

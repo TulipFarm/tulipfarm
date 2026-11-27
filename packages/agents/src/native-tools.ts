@@ -59,7 +59,7 @@ function withActivity(schema: Record<string, unknown>, tool: string): Record<str
  * the model anything, such as calendar-aware date checks. They repeat in every ID field and cost most of a tool's
  * tokens. Resolve still validates every call against the full schema.
  */
-function compactSchema(schema: Record<string, unknown>): Record<string, unknown> {
+function compactSchema(schema: Record<string, unknown>) {
   return JSON.parse(
     JSON.stringify(schema, function (this: { format?: string }, key, value: unknown) {
       if (key === 'pattern' && (this.format || (typeof value === 'string' && value.length > 100))) return undefined;
@@ -195,6 +195,35 @@ function nativeTools(
   };
 }
 
+const tableImportTools = ['tables.import.attachments', 'tables.import.file', 'tables.import.paste'];
+
+/** Whether a user message holds an attached file or at least three lines in a row with tabs, or with commas. */
+export function importSource(text: string) {
+  if (text.includes('<chat-attachment')) return true;
+  const lines = text.split(/\r?\n/u);
+  return ['\t', ','].some(separator =>
+    lines.some(
+      (_, index) => index + 2 < lines.length && lines.slice(index, index + 3).every(line => line.includes(separator)),
+    ),
+  );
+}
+
+/** Deferred tools a request names in plain words, loaded with the first round so no tools_search comes first. */
+const requestHints: [RegExp, string][] = [
+  [/\bplans?\b|\broadmap|\bmilestones?\b/iu, 'plans.create'],
+  [/\bdelegat\w*|\b(?:ask|have|tell|let) (?:the |my |our )?[\w -]{0,30}\bagent\b/iu, 'agents.delegate'],
+  [/\bremind|\bfollow[- ]?ups?\b|\bcheck back\b/iu, 'followups.schedule'],
+  [/\bapis?\b|\bendpoints?\b|\bwebhooks?\b/iu, 'api.request'],
+];
+
+/** The deferred tools to load before the first round for these user messages. */
+export function requestedTools(texts: readonly string[]) {
+  return [
+    ...(texts.some(importSource) ? tableImportTools : []),
+    ...requestHints.filter(([words]) => texts.some(text => words.test(text))).map(([, tool]) => tool),
+  ];
+}
+
 /** Chat tools that every request offers. All other chat tools load through `tools_search`. */
 const coreChatTools = new Set(
   [
@@ -205,10 +234,6 @@ const coreChatTools = new Set(
     'schema.context',
     'schema.inspect',
     'tables.propose',
-    // Importing an attached file into a table must not depend on the model first finding these tools.
-    'tables.import.attachments',
-    'tables.import.file',
-    'tables.import.paste',
     'rows.create.batch',
     'rows.list',
     'rows.update.batch',
@@ -223,7 +248,6 @@ const coreChatTools = new Set(
     'members.find',
     'web.search',
     'web.fetch',
-    'api.request',
     // Offered only when this chat has a cloud browser; the model must not mistake a site task for a web.fetch.
     'browser.act',
     'browser.handoff',
@@ -233,9 +257,6 @@ const coreChatTools = new Set(
     'coding.run',
     'files.read',
     'images.generate',
-    'agents.delegate',
-    'followups.schedule',
-    'plans.create',
     // Offered only in an app's own chat, where editing that app is the whole task.
     'apps.status',
     'apps.files.list',
