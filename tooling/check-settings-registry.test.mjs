@@ -97,19 +97,6 @@ const computedReads = {
       'WORKSPACE_MIGRATION_REGISTRY_DATABASE_URL',
     ],
   },
-  'apps/snippet-broker/src/server.ts': {
-    sites: 1,
-    names: [
-      'SNIPPET_IMAGE',
-      'SNIPPET_BROKER_TOKEN_FILE',
-      'SNIPPET_DATABASE',
-      'SNIPPET_RUNTIME',
-      'SNIPPET_ALLOW_LOCAL_RUNC',
-      'SKILL_SCRIPTS_ENABLED',
-      'HOST',
-      'PORT',
-    ],
-  },
   'apps/worker/src/worker.ts': { sites: 1, names: [] },
   // Reads the API key that an image model's catalog route names.
   'packages/agents/src/image-providers.ts': {
@@ -213,7 +200,7 @@ function sourceFiles() {
     for (const name of readdirSync(directory)) {
       const path = join(directory, name);
       if (statSync(path).isDirectory()) walk(path);
-      else if (/\.(?:ts|mts)$/.test(name) && !name.endsWith('.d.ts')) files.push(path);
+      else if (/\.(?:ts|mts|rs)$/.test(name) && !name.endsWith('.d.ts')) files.push(path);
     }
   };
   for (const directory of sourceRoots) if (existsSync(join(root, directory))) walk(join(root, directory));
