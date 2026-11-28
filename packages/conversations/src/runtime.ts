@@ -85,6 +85,7 @@ import { projectPassageFileSources } from './project-file-sources.ts';
 import { captureProjectContext, recheckProjectContext } from './projects.ts';
 import { projectContextSchema, RequiredProjectContextTooLarge, type ProjectContext } from './project-context.ts';
 import { readPersonalMemoryContext } from './personal-memory.ts';
+import { readOutputStyle, type ChosenOutputStyle } from './output-style.ts';
 import {
   insertSkillPart,
   requestedSkill,
@@ -361,6 +362,8 @@ export type ConversationReply = (input: {
   readPersonalMemory: () => Promise<{ content: string; revision: number } | undefined>;
   /** The same context, read once in the reply's start transaction. Later preference edits apply to the next reply. */
   personalMemory?: () => Promise<{ content: string; revision: number } | undefined>;
+  /** The requester's chosen reply style for their own chats, read in the start transaction. Absent means plain. */
+  outputStyle?: ChosenOutputStyle;
   /**
    * Registers the reply's final credit write. The executor runs it in the same transaction that delivers or fails
    * the turn, or in its own transaction when the attempt ends any other way, so it runs once per attempt.
@@ -2093,8 +2096,13 @@ export function createConversationExecutor(
               : await requireGitHubSources(tx, chat.requester, inherited).then(() =>
                   readPersonalMemoryContext(tx, chat.requester, currentMessage.text),
                 );
+          const outputStyle =
+            chat.project_id || chat.slack || chat.context || compaction?.command
+              ? undefined
+              : await readOutputStyle(tx, chat.requester);
           return {
             personalMemory,
+            outputStyle,
             model: turnModel,
             imageModels,
             turnFileParts,
@@ -3128,6 +3136,7 @@ export function createConversationExecutor(
             executeTool,
             readPersonalMemory: currentPersonalMemory,
             personalMemory: preloadedPersonalMemory,
+            ...(source.outputStyle && { outputStyle: source.outputStyle }),
             settle: settlement => settlements.set(attempt(fence), settlement),
             fence,
             timeZone: source.timeZone,

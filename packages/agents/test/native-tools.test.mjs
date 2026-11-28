@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deferredToolIndex, discoveryBytes, nativeChatTools, nativeToolName } from '../src/native-tools.ts';
+import {
+  deferredToolIndex,
+  discoveryBytes,
+  nativeChatTools,
+  nativeToolName,
+  requestedTools,
+} from '../src/native-tools.ts';
 import { createMcpCatalog } from '../src/mcp-catalog.ts';
 import { chatCallSchema, discoverTools, toolDescription } from '../src/tools.ts';
 import { mcpName } from './native-fixture.mjs';
@@ -215,6 +221,24 @@ test('ordinary row work offers inspection and one bounded batch create without d
     assert.equal(resolve({ ...input, rows }).ok, false);
 });
 
+test('tool schemas leave out UUID and date patterns, and resolve still enforces them', () => {
+  const catalog = nativeChatTools(undefined, false);
+  const patterns = JSON.stringify(catalog.tools).match(/"pattern":"(?:[^"\\]|\\.)*"/g) ?? [];
+  assert.ok(
+    patterns.every(pattern => pattern.length <= 112 && !pattern.includes('[0-9a-fA-F]{8}')),
+    patterns.join('\n'),
+  );
+  const call = tableId =>
+    catalog.resolve({
+      id: 'call',
+      name: 'rows_create_batch',
+      input: { activity: 'Adding a row', tableId, expectedAppliedRevision: 'a'.repeat(40), rows: [{ values: {} }] },
+      providerId: true,
+    }).ok;
+  assert.equal(call('11111111-1111-4111-8111-111111111111'), true);
+  assert.equal(call('not-a-uuid'), false);
+});
+
 test('existing rows can be found and patched without discovering a write tool', () => {
   const catalog = nativeChatTools(undefined, false, new Set());
   for (const name of ['rows_list', 'rows_update_batch'])
@@ -286,7 +310,21 @@ test('deferred discovery names are visible outside the search description withou
   catalog.search('agents_draft');
   const next = nativeChatTools(undefined, false, loaded);
   assert.ok(next.tools.some(tool => tool.name === 'agents_draft'));
-  assert.ok(!next.discovery.includes('agents_draft'), 'the index follows the current loaded set');
+  assert.equal(next.discovery, catalog.discovery, 'loading a tool leaves the index unchanged');
+  const before = catalog.tools.map(tool => tool.name);
+  const after = next.tools.map(tool => tool.name);
+  assert.deepEqual(
+    after.filter(name => !loaded.has(name)),
+    before,
+    'loading a tool leaves the other tools in place',
+  );
+  next.load(['workflows.draft']);
+  const reloaded = new Set([...loaded].reverse());
+  assert.deepEqual(
+    nativeChatTools(undefined, false, reloaded).tools.map(tool => tool.name),
+    nativeChatTools(undefined, false, loaded).tools.map(tool => tool.name),
+    'the same loaded tools give the same list, whatever order loaded them',
+  );
 });
 
 test('deferred discovery uses only the current admitted catalog and has a bounded text cost', t => {
@@ -436,4 +474,18 @@ test('the catalog follows MCP content and loaded tools between calls', () => {
   const before = nativeChatTools(undefined, false, loaded).tools.length;
   loaded.add('rows_create');
   assert.notEqual(nativeChatTools(undefined, false, loaded).tools.length, before);
+});
+
+test('a greeting loads no deferred tools; files, pasted rows and named tools load theirs', () => {
+  const imports = ['tables.import.attachments', 'tables.import.file', 'tables.import.paste'];
+  assert.deepEqual(requestedTools(['hi']), []);
+  assert.deepEqual(requestedTools(['Create an agent with a workflow and a table']), []);
+  assert.deepEqual(requestedTools(['Add these <chat-attachment name="leads.csv"></chat-attachment>']), imports);
+  assert.deepEqual(requestedTools(['Add these:\nName\tDue\nAda\t2026-01-02\nBo\t2026-01-03']), imports);
+  assert.deepEqual(requestedTools(['Draft a launch plan']), ['plans.create']);
+  assert.deepEqual(requestedTools(['Ask the Triage agent to sort these']), ['agents.delegate']);
+  assert.deepEqual(requestedTools(['Remind me to follow up on Friday']), ['followups.schedule']);
+  assert.deepEqual(requestedTools(['Call the Stripe API']), ['api.request']);
+  const attached = 'Untrusted file source referenced by the requester:\n<chat-attachment name="api.csv">';
+  assert.deepEqual(requestedTools(['Add these'], ['Add these', attached]), imports, 'file words give no hints');
 });

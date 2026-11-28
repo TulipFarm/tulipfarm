@@ -132,8 +132,7 @@ test('task runs see lessons as untrusted context, and only task runs carry them'
   const reminder = JSON.parse(
     runtimeReminder({ kind: 'agent', input: { ...input, task: true, lessons } }).split('\n')[2],
   );
-  assert.deepEqual(reminder.lessons.items, ['LEARNED_LESSON_CANARY']);
-  assert.equal(reminder.lessons.grantsAuthority, false);
+  assert.deepEqual(reminder.lessons, ['LEARNED_LESSON_CANARY']);
   assert.doesNotMatch(runtimeReminder({ kind: 'agent', input }), /LEARNED_LESSON_CANARY/);
   assert.equal(agentModelInputSchema.safeParse({ ...input, lessons }).success, false);
   assert.equal(agentModelInputSchema.safeParse({ ...input, task: true, lessons }).success, true);

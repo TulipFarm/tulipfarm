@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inferWithTools } from '../src/inference.ts';
-import { canvasDesignErrors, parseReplyRender, replyRenderTool } from '../src/reply-render.ts';
+import {
+  canvasDesignErrors,
+  generativeUiPrompt,
+  layoutExtras,
+  parseReplyRender,
+  replyRenderTool,
+} from '../src/reply-render.ts';
 import {
   completionReply,
   formats,
@@ -416,3 +422,34 @@ for (const [label, layout, checks] of [
     assert.deepEqual(result, { text: layout.summary, layout });
     assert.equal(completions, checks);
   });
+
+test('the layout reference for charts and reports comes only with a visual request or a failed layout', async t => {
+  assert.match(generativeUiPrompt, /- ChoicePicker /);
+  assert.doesNotMatch(generativeUiPrompt, /- Chart \{|# Canvas reports/);
+  assert.match(layoutExtras, /# Canvas reports[\s\S]*- Chart \{/);
+  const reminders = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const body = JSON.parse(options.body);
+    if (isCompletionRequest(body)) return Response.json(completionReply('anthropic'));
+    reminders.push(JSON.stringify(body.messages[0].content));
+    return Response.json(nativeReply('anthropic', { text: 'Done.' }));
+  });
+  for (const text of ['hi', 'Show a chart of leads by month.'])
+    await inferWithTools(
+      nativeRoutes.anthropic,
+      [{ role: 'user', text }],
+      async () => ({ results: [] }),
+      undefined,
+      false,
+      null,
+      {
+        layout: true,
+      },
+    );
+  const sent = JSON.stringify(layoutExtras).slice(1, -1);
+  assert.equal(reminders[0].includes(sent), false);
+  assert.ok(reminders[1].includes(sent));
+  const broken = parseReplyRender(reply([{ id: 'root', component: 'Chart' }]), { extras: true });
+  assert.ok(!broken.ok && broken.error.endsWith(layoutExtras));
+  assert.equal(parseReplyRender(reply([{ id: 'root', component: 'Chart' }])).error.includes(layoutExtras), false);
+});

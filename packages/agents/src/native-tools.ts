@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { chatCallSchema, discoverTools, frameworkCallSchema, type FrameworkCall, type ToolName } from './tools.ts';
 import type { AppKind } from '@tulipfarm/apps';
+import { compactSchema } from './compact-schema.ts';
 import { type McpModelCatalog } from './mcp-contracts.ts';
 
 /** One provider-native function definition. Provider names allow only letters, digits, `_`, and `-`. */
@@ -55,12 +56,7 @@ function withActivity(schema: Record<string, unknown>, tool: string): Record<str
 }
 
 function rowParameters(tool: string, schema: Record<string, unknown>) {
-  if (tool !== 'rows.list' && tool !== 'rows.update.batch') return schema;
-  const compact = JSON.parse(
-    JSON.stringify(schema, function (this: { format?: string }, key, value) {
-      return key === 'pattern' && this.format === 'uuid' ? undefined : value;
-    }),
-  );
+  const compact = compactSchema(schema);
   // Share the core create tool's value vocabulary; resolve still validates every typed patch.
   if (tool === 'rows.update.batch')
     compact.properties.rows.items.properties.values = {
@@ -70,6 +66,13 @@ function rowParameters(tool: string, schema: Record<string, unknown>) {
       additionalProperties: true,
       description:
         'Partial field-ID keyed values. Use the same typed value objects as rows_create_batch and rows_list results, matching schema.inspect. Omitted fields stay unchanged.',
+    };
+  // agents_draft carries the full trigger schema; repeating it here doubles its cost, and resolve validates it.
+  if (tool === 'agents.context')
+    compact.properties.triggers.items = {
+      type: 'object',
+      description:
+        'One bare Workflow trigger such as {"kind":"row",...}: the `trigger` value of an agents_draft input.setup.triggers item, without its id and label.',
     };
   return compact;
 }
@@ -182,6 +185,38 @@ function nativeTools(
   };
 }
 
+const tableImportTools = ['tables.import.attachments', 'tables.import.file', 'tables.import.paste'];
+
+/** Whether a user message holds an attached file or at least three lines in a row with tabs, or with commas. */
+export function importSource(text: string) {
+  if (text.includes('<chat-attachment')) return true;
+  const lines = text.split(/\r?\n/u);
+  return ['\t', ','].some(separator =>
+    lines.some(
+      (_, index) => index + 2 < lines.length && lines.slice(index, index + 3).every(line => line.includes(separator)),
+    ),
+  );
+}
+
+/** Deferred tools a request names in plain words, loaded with the first round so no tools_search comes first. */
+const requestHints: [RegExp, string][] = [
+  [/\bplans?\b|\broadmap|\bmilestones?\b/iu, 'plans.create'],
+  [/\bdelegat\w*|\b(?:ask|have|tell|let) (?:the |my |our )?[\w -]{0,30}\bagent\b/iu, 'agents.delegate'],
+  [/\bremind|\bfollow[- ]?ups?\b|\bcheck back\b/iu, 'followups.schedule'],
+  [/\bapis?\b|\bendpoints?\b|\bwebhooks?\b/iu, 'api.request'],
+];
+
+/**
+ * The deferred tools to load before the first round for these user messages. `files` are the same turns as the model
+ * reads them, with attached files added; only they show an attachment, and only the person's own words give hints.
+ */
+export function requestedTools(texts: readonly string[], files: readonly string[] = texts) {
+  return [
+    ...([...texts, ...files].some(importSource) ? tableImportTools : []),
+    ...requestHints.filter(([words]) => texts.some(text => words.test(text))).map(([, tool]) => tool),
+  ];
+}
+
 /** Chat tools that every request offers. All other chat tools load through `tools_search`. */
 const coreChatTools = new Set(
   [
@@ -192,10 +227,6 @@ const coreChatTools = new Set(
     'schema.context',
     'schema.inspect',
     'tables.propose',
-    // Importing an attached file into a table must not depend on the model first finding these tools.
-    'tables.import.attachments',
-    'tables.import.file',
-    'tables.import.paste',
     'rows.create.batch',
     'rows.list',
     'rows.update.batch',
@@ -210,7 +241,6 @@ const coreChatTools = new Set(
     'members.find',
     'web.search',
     'web.fetch',
-    'api.request',
     // Offered only when this chat has a cloud browser; the model must not mistake a site task for a web.fetch.
     'browser.act',
     'browser.handoff',
@@ -220,9 +250,6 @@ const coreChatTools = new Set(
     'coding.run',
     'files.read',
     'images.generate',
-    'agents.delegate',
-    'followups.schedule',
-    'plans.create',
     // Offered only in an app's own chat, where editing that app is the whole task.
     'apps.status',
     'apps.files.list',
@@ -256,7 +283,7 @@ const searchSchema = z.strictObject({ query: z.string().trim().min(1).max(200) }
 export function deferredToolIndex(remaining: readonly string[]): string {
   if (!remaining.length) return '';
   const heading =
-    '# Deferred tools\nThese tools are available, but their argument schemas are not loaded. Call tools_search with a listed name or purpose, then call the loaded tool on the next step. Do not report a listed tool as unavailable or substitute helper agents or invented HTTP endpoints for it. Loading a schema does not grant permission or approve an action.\n';
+    '# Deferred tools\nThese tools are available. A listed tool missing from your tool definitions is not loaded yet: call tools_search with its name or purpose, then call it on the next step. Do not report a listed tool as unavailable or substitute helper agents or invented HTTP endpoints for it. Loading a schema does not grant permission or approve an action.\n';
   const overflow = '\nMore tools are available through tools_search by purpose.';
   // Keep the entire index within 4 KiB (1,024 estimated tokens), including its instructions and overflow notice.
   const names: string[] = [];
@@ -299,8 +326,9 @@ export function nativeChatTools(
   if (!full.tools.length) throw new Error('tool-catalog-empty');
   if (!loaded) return { ...full, discovery: '', load: () => [], search: () => [] };
   const deferred = full.tools.filter(tool => !coreChatTools.has(tool.name) && !tool.name.startsWith('mcp_'));
-  const offered = (tool: NativeTool) => !deferred.includes(tool) || loaded.has(tool.name);
-  const remaining = deferred.filter(tool => !loaded.has(tool.name));
+  // Loaded tools follow the core tools in catalog order, whatever loaded them, so the same tools always make the same
+  // cached prefix: a resumed turn reloads them by another path. The index lists every deferred tool and never changes.
+  const loadedTools = deferred.filter(tool => loaded.has(tool.name));
   const search = {
     name: toolSearchName,
     description:
@@ -313,8 +341,12 @@ export function nativeChatTools(
     },
   };
   return {
-    tools: [...full.tools.filter(offered), ...(remaining.length ? [search] : [])],
-    discovery: deferredToolIndex(remaining.map(tool => tool.name)),
+    tools: [
+      ...full.tools.filter(tool => !deferred.includes(tool)),
+      ...loadedTools,
+      ...(deferred.length ? [search] : []),
+    ],
+    discovery: deferredToolIndex(deferred.map(tool => tool.name)),
     load(names) {
       const requested = new Set(names.slice(0, 16).map(nativeToolName));
       const added = deferred.filter(tool => requested.has(tool.name) && !loaded.has(tool.name));

@@ -228,6 +228,8 @@ if (
         conversationId: null,
         onboarding: 'skipped',
         bubblesEnabled: false,
+        outputStyle: 'plain',
+        outputStyleCustom: null,
         snoozedUntil: null,
         nudge: null,
         preferences: [],

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { withChatMeasurements } from '@tulipfarm/observability';
 import { completionCheckEvidence, inferWithTools, ToolResultImages } from '../src/inference.ts';
+import { nativeChatTools } from '../src/native-tools.ts';
 import { getSystemPrompt } from '../src/prompts.ts';
 import {
   completionReply,
@@ -62,7 +63,7 @@ for (const [label, format, route] of generationRoutes)
       if (isCompletionRequest(body)) return Response.json(completionReply(format));
       rounds++;
       if (rounds === 1) {
-        assert.match(JSON.stringify(body), /Use images\.generate for any image generation or edit request/);
+        assert.match(JSON.stringify(body), /Use it for every image request/);
         const tools = body.tools?.[0]?.functionDeclarations ?? body.tools;
         const names = tools.map(tool => tool.function?.name ?? tool.name);
         assert.ok(names.includes('images_generate'), 'image generation is callable before any tool discovery');
@@ -98,7 +99,7 @@ test('a chat without the images feature does not execute a replayed image call',
     if (isCompletionRequest(body)) return Response.json(completionReply('azure'));
     rounds++;
     assert.ok(!body.tools.some(tool => tool.function?.name === 'images_generate'));
-    assert.doesNotMatch(JSON.stringify(body), /# Generating images|workspace-configured image model/);
+    assert.doesNotMatch(JSON.stringify(body), /Use it for every image request/);
     return Response.json(
       rounds === 1
         ? nativeReply('azure', { calls: [use('images.generate', { prompt: 'A red tulip' })] })
@@ -113,15 +114,14 @@ test('a chat without the images feature does not execute a replayed image call',
   assert.deepEqual(calls, []);
 });
 
-test('chat and saved agents use workspace images without requesting provider credentials', () => {
-  for (const mode of ['tools', 'agent']) {
-    const prompt = getSystemPrompt(mode, true);
-    assert.match(prompt, /workspace-configured image model/);
-    assert.match(prompt, /Unless the member explicitly asks to use one of their own connections/);
-    assert.match(prompt, /Never ask the member for a provider API key or account/);
-    assert.match(prompt, /image-model-unavailable.*turned off.*alternative family.*Do not retry through another tool/);
-    assert.doesNotMatch(getSystemPrompt(mode), /# Generating images|workspace-configured image model/);
-  }
+test('image generation rules travel with the image tool, not the platform prompt', () => {
+  const description = nativeChatTools(undefined, false, new Set(), true).tools.find(
+    tool => tool.name === 'images_generate',
+  )?.description;
+  assert.match(description, /never reach an image provider through api\.request/);
+  assert.match(description, /never ask for a provider key/);
+  assert.match(description, /On image-model-unavailable.*do not retry another way/);
+  for (const mode of ['tools', 'agent']) assert.doesNotMatch(getSystemPrompt(mode), /image/i);
 });
 
 /** The second reply round's conversation after the runtime reminder: earlier image turn, call, result, tool images. */

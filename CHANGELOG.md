@@ -10,6 +10,8 @@ One version identifies all apps and images of a release.
 
 ### Added
 
+- Each person can choose an output style for Bud's replies in account
+  settings. Workspace migration 0128 adds the setting.
 - An extension can charge workspaces for storage and compute in credits by
   registering the new `resourceMeter` slot: database and object storage each
   day, agent-task and workflow step time, and sandbox hours it reports. The
@@ -19,6 +21,15 @@ One version identifies all apps and images of a release.
 
 ### Changed
 
+- Bud sends a much shorter prompt and keeps its cached prefix the same
+  between turns. Rarely used tools load only when a request needs them; an
+  attached or pasted file loads the import tools at once. Copilot keeps one
+  session per chat and counts cached tokens once. A setup request for a
+  workflow agent now takes 151k input tokens on GPT instead of 1.16M.
+- Bud sets up tables, agents and workflows without a plan, reads each skill
+  file once per turn, and stops a turn when the same write fails twice. A
+  call with invalid arguments no longer stops the valid reads beside it.
+- Grok runs with low reasoning effort so a step finishes within its timeout.
 - A workspace can hold 10,000,000 Knowledge documents, up from 50,000. The
   byte and chunk limits are unchanged.
 - The worker serves every Knowledge workflow (Google, Slack, GitHub,

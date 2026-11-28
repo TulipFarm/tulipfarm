@@ -256,11 +256,11 @@ test('workflow authoring documents every supported step kind', async () => {
 test('workflow guidance reuses inventory instead of requiring a redundant list', async () => {
   const { readSkill } = await import('../dist/skills.js');
   const instructions = readSkill('workflow-authoring').instructions;
-  assert.match(instructions, /workspaceInventory/);
+  assert.match(instructions, /workflows the runtime context matched/);
   assert.match(instructions, /metadata, not full definitions/);
   for (const name of ['workflows.list', 'workflows.draft']) {
     const tool = discoverTools({ kind: 'chat' }).find(tool => tool.name === name);
-    assert.match(tool.description, /workspaceInventory/);
+    assert.match(tool.description, /runtime context/);
     assert.match(tool.description, /missing|absent|stale/);
   }
 });

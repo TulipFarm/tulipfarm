@@ -3,8 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { preparePastedImport } from '@tulipfarm/tables/imports';
 import { inferWithTools } from '../src/inference.ts';
-import { nativeChatTools } from '../src/native-tools.ts';
-import { formats, nativeRoutes, nativeReply, selectReply, use, isCompletionRequest } from './native-fixture.mjs';
+import {
+  formats,
+  nativeRoutes,
+  nativeReply,
+  offeredTools,
+  selectReply,
+  use,
+  isCompletionRequest,
+} from './native-fixture.mjs';
 
 const tableId = randomUUID();
 const name = { id: randomUUID(), label: 'Name', kind: 'text', required: true, maxLength: 200 };
@@ -50,10 +57,9 @@ for (const { format, route, label } of [
             return Response.json(
               selectReply(format, { status: 'waiting', reason: 'One real batch proposal waits for approval.' }),
             );
-          const tools = nativeChatTools(undefined, false, new Set()).tools;
           assert.ok(
-            tools.some(tool => tool.name === 'tables_import_paste'),
-            'pasted import is core, not deferred',
+            offeredTools(format, body).some(tool => tool.name === 'tables_import_paste'),
+            'pasted rows load the import tools up front',
           );
           switch (round++) {
             case 0:

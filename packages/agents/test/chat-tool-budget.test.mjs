@@ -153,6 +153,35 @@ test('an app can be built again after a file changes, but not twice in a row', (
   assert.equal(createChatToolGuard([write, build]).duplicate(build), true);
 });
 
+test('a resumed turn keeps the write failures it already had', () => {
+  const save = name => ({ tool: 'schema.save', tableId: 'leads', name });
+  const guard = createChatToolGuard([save('A')], [{ call: save('A'), output: { error: 'invalid-arguments' } }]);
+  assert.equal(guard.writeFailuresSpent, false);
+  guard.record(save('B'), '{"status":"failed"}');
+  assert.equal(guard.writeFailuresSpent, true);
+});
+
+test('a write that fails twice stops the turn, and a failure is not progress', () => {
+  const guard = createChatToolGuard();
+  const save = name => ({ tool: 'schema.save', tableId: 'leads', name });
+  guard.round();
+  guard.round();
+  guard.record(save('A'), 'Untrusted tool result for schema.save: {"error":"invalid-arguments"}');
+  guard.round();
+  assert.equal(guard.stalled, true);
+  assert.equal(guard.duplicate(save('A')), true);
+  assert.equal(guard.writeFailuresSpent, false);
+  guard.record(save('B'), '{"error":"approval-pending"}');
+  assert.equal(guard.writeFailuresSpent, false);
+  guard.record(save('C'), '{"status":"failed"}');
+  assert.equal(guard.writeFailuresSpent, true);
+  const build = createChatToolGuard();
+  for (let i = 0; i < 3; i++)
+    // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
+    build.record({ tool: 'apps.preview.build' }, '{"status":"failed"}');
+  assert.equal(build.writeFailuresSpent, false);
+});
+
 test('a successfully sent API change gets a duplicate receipt, never a failure reply', async t => {
   const call = { ...apiCall(0), method: 'POST' };
   let requests = 0;

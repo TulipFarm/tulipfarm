@@ -7,7 +7,7 @@ const usage = { input: 10, output: 5, cacheRead: 2, cacheWrite: 0 };
 const tool = { name: 'tables.definitions', description: 'Lists tables', parameters: { type: 'object' } };
 
 /** A vendor that answers each `send` or `resume` with the next scripted step, streaming its words first. */
-function scripted(t, steps) {
+function scripted(t, steps, { setTools = false } = {}) {
   const log = [];
   planSessionsForTest.useVendors(async (provider, _token, model, _system, tools) => {
     log.push({ open: provider, model, tools: tools.map(item => item.name) });
@@ -23,6 +23,7 @@ function scripted(t, steps) {
     return {
       send: (prompt, onText) => next('send', prompt, onText),
       resume: (results, onText) => next('resume', results, onText),
+      ...(setTools && { setTools: async tools => log.push({ setTools: tools.map(item => item.name) }) }),
       close: () => log.push({ close: true }),
     };
   });
@@ -48,11 +49,11 @@ const claudeBody = (messages, stream = true) =>
     messages,
   });
 
-const copilotBody = messages =>
+const copilotBody = (messages, tools = [tool]) =>
   JSON.stringify({
     model: 'gpt-sol',
     stream: true,
-    tools: [{ type: 'function', function: tool }],
+    tools: tools.map(item => ({ type: 'function', function: item })),
     messages: [{ role: 'system', content: 'Be brief.' }, ...messages],
   });
 
@@ -97,6 +98,16 @@ test('a streamed Copilot tool call resumes the same session with its result inst
     ['open', 'send', 'resume'],
   );
   assert.deepEqual(log[2].resume, [{ id: 'c1', output: '["Leads","Orders"]', error: false }]);
+});
+
+test('Copilot usage counts each cached token once, though its input count already includes them', () => {
+  const step = planSessionsForTest.copilotUsage({
+    inputTokens: 28284,
+    outputTokens: 354,
+    cacheReadTokens: 25897,
+    cacheWriteTokens: 2383,
+  });
+  assert.deepEqual(step, { input: 4, output: 354, cacheRead: 25897, cacheWrite: 2383 });
 });
 
 test('a plan failure before any words answers with its HTTP status so the loop can fall back', async t => {
@@ -375,5 +386,91 @@ test('a session waiting for tool results outlives answered ones when room is nee
   assert.ok(
     log.some(entry => entry.resume),
     'the paused session resumed instead of reopening',
+  );
+});
+
+const rowsTool = { name: 'rows.list', description: 'Lists rows', parameters: { type: 'object' } };
+const asked = reply => ({ role: 'assistant', ...reply.body.choices[0].message });
+const reminder = time => ({ role: 'user', content: `<system-reminder>\nclock ${time}\n</system-reminder>` });
+
+test('a Copilot chat keeps one session when it loads more tools and its runtime context changes', async t => {
+  const log = scripted(
+    t,
+    [
+      { kind: 'calls', calls: [{ id: 'c1', name: tool.name, input: {} }] },
+      { kind: 'calls', calls: [{ id: 'c2', name: rowsTool.name, input: {} }] },
+      { kind: 'answer', words: ['Two rows.'] },
+    ],
+    { setTools: true },
+  );
+  const first = [reminder('10:00'), { role: 'user', content: 'Show my leads' }];
+  const one = await read(await planSessionFetch('copilot', 'token', copilotBody(first)), 'chat-completions');
+  const second = [...first, asked(one), { role: 'tool', tool_call_id: 'c1', content: '["Leads"]' }];
+  second[0] = reminder('10:01');
+  const two = await read(
+    await planSessionFetch('copilot', 'token', copilotBody(second, [tool, rowsTool])),
+    'chat-completions',
+  );
+  const third = [...second, asked(two), { role: 'tool', tool_call_id: 'c2', content: '[1,2]' }];
+  const answer = await read(
+    await planSessionFetch('copilot', 'token', copilotBody(third, [tool, rowsTool])),
+    'chat-completions',
+  );
+  assert.equal(answer.body.choices[0].message.content, 'Two rows.');
+  assert.deepEqual(
+    log.map(entry => Object.keys(entry)[0]),
+    ['open', 'send', 'setTools', 'resume', 'resume'],
+  );
+  assert.deepEqual(log[2].setTools, [tool.name, rowsTool.name]);
+  assert.match(log[3].resume.at(-1).output, /^\["Leads"\]\n\nUpdated runtime context:\n<system-reminder>\nclock 10:01/);
+  assert.equal(log[4].resume.at(-1).output, '[1,2]', 'an unchanged reminder sends no update');
+});
+
+test('a plan vendor that cannot swap tools opens a new session when the tools change', async t => {
+  const log = scripted(t, [
+    { kind: 'calls', calls: [{ id: 'c1', name: tool.name, input: {} }] },
+    { kind: 'answer', words: ['Done.'] },
+  ]);
+  const first = [{ role: 'user', content: 'Show my leads' }];
+  const one = await read(await planSessionFetch('copilot', 'token', copilotBody(first)), 'chat-completions');
+  const second = [...first, asked(one), { role: 'tool', tool_call_id: 'c1', content: '[]' }];
+  await read(await planSessionFetch('copilot', 'token', copilotBody(second, [tool, rowsTool])), 'chat-completions');
+  assert.deepEqual(
+    log.map(entry => Object.keys(entry)[0]),
+    ['open', 'send', 'open', 'send'],
+  );
+});
+
+test('a Copilot chat keeps its session as tools load, and opens a new one when the reply style changes', async t => {
+  const log = scripted(t, [
+    { kind: 'answer', words: ['Hello.'] },
+    { kind: 'answer', words: ['Sure.'] },
+    { kind: 'answer', words: ['Hey!'] },
+  ]);
+  const body = (system, messages) =>
+    JSON.stringify({
+      model: 'gpt-sol',
+      stream: true,
+      tools: [{ type: 'function', function: tool }],
+      messages: [{ role: 'system', content: system }, ...messages],
+    });
+  const first = [{ role: 'user', content: 'hi' }];
+  await read(
+    await planSessionFetch('copilot', 'token', body('Be brief.\n\n# Deferred tools\nplans_create, api_request', first)),
+    'chat-completions',
+  );
+  const second = [...first, { role: 'assistant', content: 'Hello.' }, { role: 'user', content: 'more' }];
+  await read(
+    await planSessionFetch('copilot', 'token', body('Be brief.\n\n# Deferred tools\napi_request', second)),
+    'chat-completions',
+  );
+  const third = [...second, { role: 'assistant', content: 'Sure.' }, { role: 'user', content: 'again' }];
+  await read(
+    await planSessionFetch('copilot', 'token', body('Be brief.\n\n# Output style\nWarm', third)),
+    'chat-completions',
+  );
+  assert.deepEqual(
+    log.map(entry => Object.keys(entry)[0]),
+    ['open', 'send', 'send', 'open', 'send'],
   );
 });

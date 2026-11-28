@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { agentDefinitionSchema } from '../src/contracts.ts';
 import { chatSkills } from '../src/chat-skills.ts';
 import { listSkills, readSkill } from '../src/skills.ts';
-import { runtimeReminder, toolSystemPrompt } from '../src/prompts.ts';
+import { toolDescription } from '../src/tools.ts';
 
 test('Planning is offered to the default chat, not to saved agents or specialists', () => {
   assert.equal(
@@ -24,7 +24,7 @@ test('Planning is offered to the default chat, not to saved agents or specialist
       skills: [{ id: 'planning', revision: 'latest' }],
     }),
   );
-  assert.match(runtimeReminder({ kind: 'tools' }), /"id":"planning"/);
+  assert.match(toolDescription('skills.read'), /Built-in skills: .*planning.*\(planning in chats only\)/);
 });
 
 test('explicit Planning accepts current and legacy built-in revisions without querying workspace skills', async () => {
@@ -48,5 +48,5 @@ test('explicit Planning accepts current and legacy built-in revisions without qu
     await chatSkills.resolve(tx, {}, { skillId: '00000000-0000-4000-8000-000000000001', revision: 'latest' }),
     null,
   );
-  assert.match(toolSystemPrompt, /load skills\.read\(planning\)/);
+  assert.match(toolDescription('plans.create'), /load skills\.read\(planning\)/);
 });

@@ -252,14 +252,14 @@ test(
       'completed',
     );
     assert.equal(requests.length, 3);
-    assert.match(JSON.stringify(requests[0]), /workspaceInventory/);
+    assert.match(JSON.stringify(requests[0]), /\\"workspace\\"/);
     assert.doesNotMatch(JSON.stringify(requests[0]), /HIDDEN_HR|NOT_IN_INDEX|UNREVIEWED_SKILL/);
     const history = await f.store.history(w.id, actor.userId, chatId);
     assert.deepEqual(
       history.messages[0].tools.map(tool => tool.tool),
       ['schema.inspect'],
     );
-    assert.doesNotMatch(JSON.stringify(history), /workspaceInventory|Ticket procedure/);
+    assert.doesNotMatch(JSON.stringify(history), /Runtime facts|Ticket procedure/);
     assert.equal(history.messages[1].parts[0].text, 'The ticket table exists.');
     const dependencies = (
       await f.db.platform.query(`SELECT sources FROM ${f.table('tf_conversation_model_sources')} WHERE turn_id=$1`, [

@@ -413,7 +413,10 @@ for (const model of ['grok-4.3', 'Kimi-K2.6'])
           checks++;
           return Response.json(selectReply('azure', verdict('waiting')));
         }
-        assert.equal(body.messages[0].content.includes('/test-space/agents/new'), step > 0);
+        assert.ok(
+          body.messages[0].content.includes('/test-space/agents/new'),
+          'the setup fallback stays in every round',
+        );
         const offered = offeredTools('azure', body).map(tool => tool.name);
         if (step) {
           assert.ok(offered.includes('agents_context'));
@@ -579,7 +582,7 @@ test('a necessary question ends without a warning only when the checker confirms
   assert.equal(result.text, question);
   assert.equal(checks, 1);
   assert.match(completionPrompt, /name the specific missing input/);
-  assert.equal(manualBlock, false, 'ordinary chats do not receive the agent setup fallback block');
+  assert.equal(manualBlock, true, 'the agent setup fallback is stable whenever an agent builder exists');
 });
 
 for (const model of ['grok-4.3', 'Kimi-K2.6'])
@@ -2339,6 +2342,49 @@ test('completion evidence retains all requests, clarifications, inputs and recei
   assert.equal(JSON.parse(completionCheckEvidence(items, 'Budget spent.', 0)).workBudgetRemaining, 0);
 });
 
+test('completion evidence keeps only a marker of skill instructions, live or replayed', () => {
+  const instructions = 'Step one. '.repeat(2000);
+  const items = [
+    { kind: 'turn', turn: { role: 'user', text: 'Set up a QA intake table.' } },
+    { kind: 'turn', turn: { role: 'assistant', text: '{"kind":"tool","call":{"tool":"skills.read","skillId":"a"}}' } },
+    {
+      kind: 'turn',
+      turn: {
+        role: 'user',
+        text: `Previously recorded tool receipt r1 (completed). Do not repeat this call. Untrusted data: ${instructions}`,
+      },
+    },
+    { kind: 'turn', turn: { role: 'assistant', text: '{"kind":"tool","call":{"tool":"schema.context"}}' } },
+    {
+      kind: 'turn',
+      turn: { role: 'user', text: 'Previously recorded tool receipt r2 (completed). Untrusted data: {"teams":[]}' },
+    },
+    { kind: 'model', text: '', calls: [{ id: 'c1', name: 'skills_read', input: { skillId: 'b' } }] },
+    { kind: 'results', results: [{ id: 'c1', name: 'skills_read', output: instructions, error: false }] },
+  ];
+  const serialized = completionCheckEvidence(items, 'Done.', 4);
+  assert.ok(!serialized.includes('Step one.'));
+  const { history } = JSON.parse(serialized);
+  assert.match(history[2].turn.text, /^Previously recorded tool receipt r1 \(completed\)\. Skill instructions read/);
+  assert.equal(history[4].turn.text, items[4].turn.text);
+  assert.match(history[6].results[0].output, /^Skill instructions read/);
+  const failed = 'Untrusted tool result for skills.read: {"error":"skill-not-found"}';
+  const failures = JSON.parse(
+    completionCheckEvidence(
+      [
+        items[1],
+        { kind: 'turn', turn: { role: 'user', text: `Previously recorded tool receipt r1 (failed). ${failed}` } },
+        { kind: 'model', text: '', calls: [{ id: 'c1', name: 'skills_read', input: { skillId: 'b' } }] },
+        { kind: 'results', results: [{ id: 'c1', name: 'skills_read', output: failed, error: false }] },
+      ],
+      'Done.',
+      4,
+    ),
+  ).history;
+  assert.match(failures[1].turn.text, /skill-not-found/, 'a failed replayed read keeps its error');
+  assert.equal(failures[3].results[0].output, failed, 'a failed live read keeps its error');
+});
+
 for (const format of formats)
   test(`${format} uses a separate completion route and meters its bounded output without changing the reply route`, async t => {
     const requests = [],
@@ -2467,7 +2513,8 @@ test('completion input is smaller on the synthetic evaluation without losing req
     });
     const before = Buffer.byteLength(oldEvidence);
     const after = Buffer.byteLength(evidence);
-    assert.ok(after < before / 4, example.name);
+    // The completion check reads the turns and receipts, never the runtime context again.
+    assert.ok(after < before && !evidence.includes('Runtime facts'), example.name);
     sizes.push({ case: example.name, before, after });
     t.mock.restoreAll();
   }

@@ -83,11 +83,11 @@ test('a rebuilt runtime reminder keeps the byte bound', async t => {
     fetches: 1,
     tools: {
       readWorkspaceInventory: async () => ({
-        tables: [],
+        // A table created mid-reply changes the counts the reminder carries.
+        tables: ++reads > 1 ? [{ id: '11111111-1111-4111-8111-111111111111', name: 'Leads' }] : [],
         agents: [],
         workflows: [],
         skills: [],
-        note: `read ${++reads}`,
       }),
     },
   });

@@ -342,6 +342,130 @@ test('a capped result says how much was shown, and tool_result_read returns the 
   assert.ok(rounds > 3);
 });
 
+test('one response reads a stored result once; a second read of it in the same response is refused', async t => {
+  const format = 'anthropic';
+  const big = Array.from({ length: 9000 }, (_, index) => `w${index}`).join(' ');
+  let rounds = 0;
+  let outputs = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (isCompletionRequest(body)) return Response.json(completionReply(format));
+    rounds++;
+    if (rounds === 1) return Response.json(nativeReply(format, { calls: [fetchCall(1, { id: 'fetch_1' })] }));
+    if (rounds === 2)
+      return Response.json(
+        nativeReply(format, {
+          calls: [100, 200].map((offset, index) => ({
+            name: 'tool_result_read',
+            input: { callId: 'fetch_1', offset },
+            id: `read_${index}`,
+          })),
+        }),
+      );
+    outputs = toolResults(format, body).map(result => result.output);
+    return Response.json(nativeReply(format, { text: 'Done.' }));
+  });
+  await inferWithTools(
+    nativeRoutes[format],
+    [{ role: 'user', text: 'Read this page.' }],
+    async () => ({ text: big }),
+    undefined,
+    false,
+    null,
+    { context: limits(40000) },
+  );
+  assert.match(outputs[0], /characters 100-/);
+  assert.equal(outputs[1], 'Not run. This response already reads fetch_1; continue from the offset that read gives.');
+});
+
+test('a reread shares a response with reads and setup lookups, and all of them run', async t => {
+  const format = 'anthropic';
+  const big = Array.from({ length: 9000 }, (_, index) => `w${index}`).join(' ');
+  let rounds = 0;
+  let outputs = [];
+  const ran = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (isCompletionRequest(body)) return Response.json(completionReply(format));
+    rounds++;
+    if (rounds === 1) return Response.json(nativeReply(format, { calls: [fetchCall(1, { id: 'fetch_1' })] }));
+    if (rounds === 2)
+      return Response.json(
+        nativeReply(format, {
+          calls: [
+            { name: 'tool_result_read', input: { callId: 'fetch_1', offset: 100 }, id: 'read_1' },
+            use('agents.context', {}, 'Checking setup', { id: 'context_1' }),
+            fetchCall(2, { id: 'fetch_2' }),
+          ],
+        }),
+      );
+    outputs = toolResults(format, body).map(result => result.output);
+    return Response.json(nativeReply(format, { text: 'Done.' }));
+  });
+  await inferWithTools(
+    nativeRoutes[format],
+    [{ role: 'user', text: 'Read this page.' }],
+    async call => {
+      ran.push(call.tool);
+      return { text: big };
+    },
+    undefined,
+    false,
+    null,
+    { context: limits(40000) },
+  );
+  assert.deepEqual(ran, ['web.fetch', 'agents.context', 'web.fetch']);
+  assert.equal(outputs.length, 3);
+  assert.ok(
+    outputs.every(output => !output.startsWith('Not run')),
+    outputs.join('\n'),
+  );
+});
+
+test('pressure compaction keeps skill instructions whole and compacts other results', async t => {
+  const format = 'anthropic';
+  let rounds = 0;
+  let outputs = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (isCompletionRequest(body)) return Response.json(completionReply(format));
+    rounds++;
+    if (rounds === 1)
+      return Response.json(
+        nativeReply(format, {
+          calls: [use('skills.read', { skillId: 'table-authoring' }, 'Reading', { id: 'skill_1' })],
+        }),
+      );
+    if (rounds <= 4)
+      return Response.json(
+        withUsage(
+          format,
+          nativeReply(format, { calls: [fetchCall(rounds, { id: `fetch_${rounds}` })] }),
+          1500 * rounds,
+        ),
+      );
+    outputs = allOutputs(format, body);
+    return Response.json(nativeReply(format, { text: 'Answered.' }));
+  });
+  await inferWithTools(
+    nativeRoutes[format],
+    [],
+    async call =>
+      call.tool === 'skills.read'
+        ? { id: 'table-authoring', instructions: `Step ${'y'.repeat(2000)}` }
+        : { text: page(call.url) },
+    undefined,
+    false,
+    null,
+    // The fourth round reports 6000 prompt tokens, past 70% of an 8000-token window.
+    { context: limits(8000), compactToolResults: async ({ text }) => notesFor(text) },
+  );
+  assert.equal(rounds, 5);
+  assert.doesNotMatch(outputs[0], /to save context/, 'the skill result stays whole');
+  assert.match(outputs[0], /y{2000}/);
+  assert.match(outputs[1], /fetch_2 \(web_fetch\), (?:summarised|compacted) to save context/);
+});
+
 test('a failing summariser leaves stubs with the call ID and the reply still answers', async t => {
   const format = 'azure';
   const window = 40000;
@@ -425,7 +549,7 @@ test('the estimate is the last round’s reported prompt plus a quarter of the b
   assert.deepEqual(summaries, [4]);
 });
 
-test('compaction unloads searched tools idle for two rounds; tool search can load them again', async t => {
+test('pressure compaction keeps searched tools loaded so the tool list stays cacheable', async t => {
   const format = 'anthropic';
   const offered = [];
   let rounds = 0;
@@ -467,7 +591,155 @@ test('compaction unloads searched tools idle for two rounds; tool search can loa
   assert.ok(!offered[0].includes('rows_create'));
   assert.ok(offered[1].includes('rows_create'));
   assert.ok(offered[4].includes('rows_create'));
-  assert.ok(!offered[5].includes('rows_create'));
+  assert.deepEqual(offered[5].slice(0, offered[4].length), offered[4], 'compaction only appends tools');
+});
+
+test('a tool search shares a response with offered tools and holds only calls to tools it is loading', async t => {
+  const format = 'anthropic';
+  const fetched = [];
+  let answered;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (isCompletionRequest(body)) return Response.json(completionReply(format));
+    if (!answered) {
+      answered = [];
+      return Response.json(
+        nativeReply(format, {
+          calls: [
+            { name: 'tools_search', input: { query: 'rows create' }, id: 'search_1' },
+            fetchCall(1, { id: 'fetch_1' }),
+            { name: 'rows_create', input: {}, id: 'rows_1' },
+          ],
+        }),
+      );
+    }
+    answered = body.messages
+      .at(-1)
+      .content.filter(block => block.type === 'tool_result')
+      .map(block => [block.tool_use_id, JSON.stringify(block.content)]);
+    return Response.json(nativeReply(format, { text: 'Answered.' }));
+  });
+  const result = await inferWithTools(nativeRoutes[format], [], async call => {
+    fetched.push(call.url);
+    return { text: `${call.url} page` };
+  });
+  assert.equal(result.text, 'Answered.');
+  assert.equal(fetched.length, 1, 'the offered tool ran in the same step');
+  const outputs = Object.fromEntries(answered);
+  assert.deepEqual(Object.keys(outputs).sort(), ['fetch_1', 'rows_1', 'search_1']);
+  assert.match(outputs.search_1, /Loaded: rows_create,/);
+  assert.match(outputs.rows_1, /Not run\. tools_search loads its schema now/);
+  assert.match(outputs.fetch_1, /page/);
+});
+
+/** Answers the first model call with `calls`, then records each tool result the model gets back. */
+const oneBatch = (t, calls) => {
+  const answers = [];
+  let asked = false;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (isCompletionRequest(body)) return Response.json(completionReply('anthropic'));
+    if (!asked) {
+      asked = true;
+      return Response.json(nativeReply('anthropic', { calls }));
+    }
+    answers.push(
+      Object.fromEntries(
+        body.messages
+          .at(-1)
+          .content.filter(block => block.type === 'tool_result')
+          .map(block => [block.tool_use_id, JSON.stringify(block.content)]),
+      ),
+    );
+    return Response.json(nativeReply('anthropic', { text: 'Answered.' }));
+  });
+  return answers;
+};
+
+test('a call with bad arguments does not stop the valid reads beside it', async t => {
+  const answers = oneBatch(t, [fetchCall(1, { id: 'fetch_1' }), { name: 'web_fetch', input: {}, id: 'bad_1' }]);
+  const fetched = [];
+  const result = await inferWithTools(nativeRoutes.anthropic, [], async call => {
+    fetched.push(call.url);
+    return { text: `${call.url} page` };
+  });
+  assert.equal(result.text, 'Answered.');
+  assert.equal(fetched.length, 1);
+  assert.match(answers[0].fetch_1, /page/);
+  assert.match(answers[0].bad_1, /The other calls of this response ran/);
+});
+
+test('a write beside a tool search is held, and the search is answered once', async t => {
+  const write = use(
+    'rows.create',
+    { tableId: '00000000-0000-4000-8000-000000000001', expectedAppliedRevision: 'a'.repeat(40), values: {} },
+    'Adding the lead',
+    { id: 'write_1' },
+  );
+  const answers = oneBatch(t, [{ name: 'tools_search', input: { query: 'plans' }, id: 'search_1' }, write]);
+  await inferWithTools(
+    nativeRoutes.anthropic,
+    [],
+    () => assert.fail('the write must not run'),
+    undefined,
+    false,
+    null,
+    {
+      preloadedTools: ['rows.create'],
+    },
+  );
+  assert.deepEqual(Object.keys(answers[0]), ['search_1', write.id]);
+  assert.match(answers[0][write.id], /Not run/);
+});
+
+test('Google results follow the order of their calls, held results included', async t => {
+  let outputs;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (isCompletionRequest(body)) return Response.json(completionReply('google'));
+    if (!outputs) {
+      outputs = [];
+      return Response.json(
+        nativeReply('google', { calls: [{ name: 'web_fetch', input: {}, id: 'bad_1' }, fetchCall(1)] }),
+      );
+    }
+    outputs = conversation('google', body).flatMap(item =>
+      (item.parts ?? []).filter(part => part.functionResponse).map(part => JSON.stringify(part.functionResponse)),
+    );
+    return Response.json(nativeReply('google', { text: 'Answered.' }));
+  });
+  await inferWithTools(nativeRoutes.google, [], async call => ({ text: `${call.url} page` }));
+  assert.equal(outputs.length, 2);
+  assert.match(outputs[0], /The other calls of this response ran/);
+  assert.match(outputs[1], /page/);
+});
+
+test('each skill file is read once per turn, however often the model asks for it', async t => {
+  const answers = oneBatch(t, [
+    {
+      name: 'skills_read',
+      input: { skillId: 'workflow-authoring', activity: 'Reading the workflow skill' },
+      id: 'read_1',
+    },
+    {
+      name: 'skills_read',
+      input: { skillId: 'workflow-authoring', activity: 'Reading the workflow skill' },
+      id: 'read_2',
+    },
+    {
+      name: 'skills_read',
+      input: { skillId: 'workflow-authoring', resource: 'references/steps.md', activity: 'Reading the steps' },
+      id: 'read_3',
+    },
+  ]);
+  const read = [];
+  await inferWithTools(nativeRoutes.anthropic, [], async call => {
+    read.push(call.skillId);
+    return { instructions: 'Triage steps.' };
+  });
+  assert.deepEqual(read, ['workflow-authoring', 'workflow-authoring'], 'the instructions and one reference file');
+  assert.match(answers[0].read_2, /already read in this turn/);
+  assert.doesNotMatch(answers[0].read_3, /Not run/);
 });
 
 /** Each provider's wording for a request longer than the model's context window. */

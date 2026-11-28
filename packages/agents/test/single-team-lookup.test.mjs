@@ -243,7 +243,7 @@ test('directory names stay out of the model prompt and match only bounded whole 
     inventory: { ...inventory, directoryNames: { members: ['Private person'], teams: ['Private team'] } },
   });
   assert.doesNotMatch(reminder, /directoryNames|Private person|Private team/);
-  assert.match(reminder, /workspaceInventory/);
+  assert.match(reminder, /"workspace"/);
   assert.deepEqual(directoryNameMatches('Operations East and Sam', ['Operations', 'Operations East', 'Sam']), [
     'Operations East',
     'Sam',

@@ -36,7 +36,9 @@ export const replyRenderTool: NativeTool = {
   name: replyRenderToolName,
   description:
     'Give your final answer as a layout of approved components, when it needs more than Markdown text. Call it alone, once all other work is done. It ends your reply.',
-  parameters: z.toJSONSchema(replyRenderInputSchema, {
+  // Messages are loose here: the layout reference in the prompt describes them in fewer tokens than their schema, and
+  // parseReplyRender still checks every message and component.
+  parameters: z.toJSONSchema(replyRenderInputSchema.extend({ messages: z.array(z.looseObject({})).min(1).max(64) }), {
     io: 'input',
     unrepresentable: 'any',
     // Providers such as Grok reject Unicode property escapes in tool schemas. The ASCII form is a subset of the
@@ -48,7 +50,63 @@ export const replyRenderTool: NativeTool = {
   }) as Record<string, unknown>,
 };
 
-/** The generative-UI rules. The text is fixed, so provider prompt caches still hit. */
+/** Components and functions every reply can use: layout, forms and references to existing cards. */
+const coreItems = new Set([
+  'Text',
+  'Heading',
+  'Row',
+  'Column',
+  'Card',
+  'Button',
+  'TextField',
+  'CheckBox',
+  'ChoicePicker',
+  'Slider',
+  'DateTimeInput',
+  'Embed',
+  'required',
+  'searchRows',
+  'listMembers',
+]);
+const referenceLines = layoutPromptSnippet().split('\n');
+const itemName = (line: string) => /^- (\w+)[ {]/u.exec(line)?.[1];
+const seen = new Set<string>();
+/** The reference without the other catalog's repeated rules and without the components that only reports need. */
+const coreReference = referenceLines.filter(line => {
+  const name = itemName(line);
+  if (name) return coreItems.has(name);
+  if (line.length > 20 && seen.has(line)) return false;
+  seen.add(line);
+  return true;
+});
+const moreReference = referenceLines.filter(line => {
+  const name = itemName(line);
+  return name !== undefined && !coreItems.has(name);
+});
+
+const canvasReports = [
+  '# Canvas reports',
+  'A canvas report is a designed one-page brief that a busy reader scans in under a minute, not an essay. Lead with the answer, then the evidence.',
+  'Build it in this order:',
+  '1. A level 1 Heading that names the decision or topic.',
+  '2. A Callout with tone "success" or "info": a title with the answer or recommendation, and one or two sentences of why.',
+  '3. A Row of 3 or 4 Metric components. Each shows a different headline fact or verdict, such as "Best default: Valkey" or "Lowest cost: Memcached". Do not show near-identical scores side by side.',
+  '4. One Chart that carries the main comparison, with a short title and max set for fixed scales.',
+  '5. A Row of one Card per option or topic. The Card title names it and its description is a short tagline. Inside: one Badge with its verdict, then a "Strengths" Text and a List, and a "Watch out for" Text and a List.',
+  '6. A Table only for facts not already shown, such as setup, pricing or licensing. Cells are short phrases, not sentences.',
+  '7. Details for method, assumptions and caveats, so they start collapsed.',
+  'Rules:',
+  '- Show each fact once. Do not repeat chart values in Metrics or a Table, or Table rows in Cards.',
+  '- A Chart of scores out of 10 sets max to 10 and no unit.',
+  `- A List has at most 3 items. Each item is a short phrase of at most ${maxListItem} characters, without a label such as "Strengths:".`,
+  `- Table cells hold at most ${maxTableCell} characters. A Text never contains a Markdown heading and holds at most ${maxCanvasText} characters.`,
+  '',
+];
+
+/**
+ * The generative-UI rules every chat reply gets. The text is fixed, so provider prompt caches still hit. Charts,
+ * reports and the other visual components come with {@link layoutExtras} when the request asks for them.
+ */
 export const generativeUiPrompt = [
   '# Answer format',
   '- Write an answer that is only text, such as prose, a list, steps or code, as Markdown text without any tool call. The reader sees it while you write it.',
@@ -82,25 +140,20 @@ export const generativeUiPrompt = [
   '# Screen actions',
   '- `screenActions` asks the browser to act on your reply while the person watches: "openInCanvas" opens it in Canvas, and "focusComponent" with a componentId moves focus to that component. Use them only when they help, such as focusing the first field of a form.',
   '',
-  '# Canvas reports',
-  'A canvas report is a designed one-page brief that a busy reader scans in under a minute, not an essay. Lead with the answer, then the evidence.',
-  'Build it in this order:',
-  '1. A level 1 Heading that names the decision or topic.',
-  '2. A Callout with tone "success" or "info": a title with the answer or recommendation, and one or two sentences of why.',
-  '3. A Row of 3 or 4 Metric components. Each shows a different headline fact or verdict, such as "Best default: Valkey" or "Lowest cost: Memcached". Do not show near-identical scores side by side.',
-  '4. One Chart that carries the main comparison, with a short title and max set for fixed scales.',
-  '5. A Row of one Card per option or topic. The Card title names it and its description is a short tagline. Inside: one Badge with its verdict, then a "Strengths" Text and a List, and a "Watch out for" Text and a List.',
-  '6. A Table only for facts not already shown, such as setup, pricing or licensing. Cells are short phrases, not sentences.',
-  '7. Details for method, assumptions and caveats, so they start collapsed.',
-  'Rules:',
-  '- Show each fact once. Do not repeat chart values in Metrics or a Table, or Table rows in Cards.',
-  '- A Chart of scores out of 10 sets max to 10 and no unit.',
-  `- A List has at most 3 items. Each item is a short phrase of at most ${maxListItem} characters, without a label such as "Strengths:".`,
-  `- Table cells hold at most ${maxTableCell} characters. A Text never contains a Markdown heading and holds at most ${maxCanvasText} characters.`,
-  '',
-  'Layout reference:',
-  layoutPromptSnippet(),
+  'Layout reference (forms and layout; charts, tables, metrics and other report components are described when a request needs them):',
+  ...coreReference,
 ].join('\n');
+
+/** The rest of the layout reference: the canvas report rules and the report components. */
+export const layoutExtras = [...canvasReports, '', 'More layout components and functions:', ...moreReference].join(
+  '\n',
+);
+
+/** Words that ask for a visual answer: a chart, report, dashboard, comparison or metrics. */
+export const visualRequest = (text: string) =>
+  /\b(charts?|graphs?|plot(s|ted)?|visuali[sz]e|visuals?|reports?|dashboards?|canvas|compar(e|es|ing|ison|isons)|versus|vs|metrics?|kpis?|trends?|breakdowns?|scorecards?|progress|timeline)\b/iu.test(
+    text,
+  );
 
 export type ReplyRender = { ok: true; input: ReplyRenderInput; text: string } | { ok: false; error: string };
 
@@ -167,9 +220,11 @@ export function canvasDesignErrors(input: ReplyRenderInput): string[] {
  * Checks a `reply_render` call. On success `text` is the reply's plain text, used for previews and the completion check.
  * With `design`, a canvas layout that reads as a text wall is rejected so the model rebuilds it once.
  */
-export function parseReplyRender(input: unknown, options: { design?: boolean } = {}): ReplyRender {
+export function parseReplyRender(input: unknown, options: { design?: boolean; extras?: boolean } = {}): ReplyRender {
+  // A failed layout gets the rest of the reference when the prompt did not carry it, so the retry can follow it.
+  const extras = options.extras ? `\n\n${layoutExtras}` : '';
   const parsed = replyRenderInputSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, error: `Invalid layout: ${z.prettifyError(parsed.error)}` };
+  if (!parsed.success) return { ok: false, error: `Invalid layout: ${z.prettifyError(parsed.error)}${extras}` };
   const checked = layoutFromReply(parsed.data, checkSurfaceId);
   if (!checked.ok)
     return {
@@ -177,7 +232,7 @@ export function parseReplyRender(input: unknown, options: { design?: boolean } =
       error: `Invalid layout. Fix these and call ${replyRenderToolName} again:\n${checked.errors
         .slice(0, 20)
         .map(error => `- ${error.path}: ${error.message}`)
-        .join('\n')}`,
+        .join('\n')}${extras}`,
     };
   const design = options.design ? canvasDesignErrors(parsed.data) : [];
   if (design.length)
@@ -186,7 +241,7 @@ export function parseReplyRender(input: unknown, options: { design?: boolean } =
       error: `This canvas report reads like a chat reply. Rebuild it as a visual report, following the Canvas reports rules, and call ${replyRenderToolName} again:\n${design
         .slice(0, 20)
         .map(error => `- ${error}`)
-        .join('\n')}`,
+        .join('\n')}${extras}`,
     };
   return { ok: true, input: parsed.data, text: layoutText(checked.layout) };
 }

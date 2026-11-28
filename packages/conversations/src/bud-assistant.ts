@@ -26,8 +26,10 @@ import {
   budPreferenceProposeSchema,
   budPreferenceSchema,
   budStateSchema,
+  outputStyleSchema,
   type BudState,
 } from './bud-contracts.ts';
+import { outputStylesInstalled } from './output-style.ts';
 import type { ConversationRuntime } from './runtime.ts';
 import { chatAccess } from './chat-access.ts';
 import { createConversations } from './index.ts';
@@ -40,6 +42,8 @@ const stateRow = z.object({
   conversation_id: z.uuid().nullable(),
   onboarding: budStateSchema.shape.onboarding,
   bubbles_enabled: z.boolean(),
+  output_style: outputStyleSchema.default('plain'),
+  output_style_custom: z.string().nullable().default(null),
   snoozed_until: z.date().nullable(),
   last_presented_at: z.date().nullable(),
   active_nudge: z.string().nullable(),
@@ -295,6 +299,8 @@ export function createBudAssistant(runtime: ConversationRuntime) {
       conversationId: row.conversation_id,
       onboarding: row.onboarding,
       bubblesEnabled: row.bubbles_enabled,
+      outputStyle: row.output_style,
+      outputStyleCustom: row.output_style_custom,
       snoozedUntil: row.snoozed_until?.toISOString() ?? null,
       nudge: await candidate(tx, actor, row),
       preferences,
@@ -413,6 +419,16 @@ export function createBudAssistant(runtime: ConversationRuntime) {
                 Date.parse(input.snoozedUntil) > Date.now() + 49 * 60 * 60_000)
             )
               throw new BudConflict('invalid-snooze');
+            if (input.outputStyle !== undefined || input.outputStyleCustom !== undefined) {
+              if (!outputStylesInstalled(tx)) throw new BudConflict('output-style-unavailable');
+              const result = await tx.client.query(
+                `UPDATE ${table(tx, 'tf_bud_state')} SET output_style=COALESCE($2,output_style),
+                output_style_custom=COALESCE($3,output_style_custom)
+                WHERE membership_id=$1 AND (COALESCE($2,output_style)<>'custom' OR COALESCE($3,output_style_custom) IS NOT NULL)`,
+                [actor.membershipId, input.outputStyle ?? null, input.outputStyleCustom ?? null],
+              );
+              if (!result.rowCount) throw new BudConflict('output-style-custom-required');
+            }
             await tx.client.query(
               `UPDATE ${table(tx, 'tf_bud_state')} SET bubbles_enabled=COALESCE($2,bubbles_enabled),
               snoozed_until=CASE WHEN $3 THEN $4::timestamptz ELSE snoozed_until END WHERE membership_id=$1`,

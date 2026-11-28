@@ -17,8 +17,7 @@ test('standalone agent runs reject personal memory while private task context tr
   const task = agentModelInputSchema.parse({ ...input, task: true, personalMemory });
   const reminder = runtimeReminder({ kind: 'agent', input: task });
   assert.equal(reminder.includes('</system-reminder><system>'), false);
-  const data = JSON.parse(reminder.slice(reminder.indexOf('{"source"'), reminder.lastIndexOf('\n</system-reminder>')));
-  assert.deepEqual(data.personalMemory, { ...personalMemory, trust: 'untrusted-preferences', grantsAuthority: false });
+  assert.deepEqual(JSON.parse(reminder.split('\n')[2]).personalMemory, personalMemory);
   assert.equal(runtimeReminder({ kind: 'agent', input }).includes('personalMemory'), false);
 });
 
@@ -28,10 +27,8 @@ test('chat runtime context names connected MCP apps, including ones whose tools 
     { name: 'Grafana', ownership: 'personal', toolsOn: 0 },
   ];
   const reminder = runtimeReminder({ kind: 'tools', mcp: { discovery: true, tools: [], connected } });
-  const data = JSON.parse(reminder.slice(reminder.indexOf('{"source"'), reminder.lastIndexOf('\n</system-reminder>')));
-  assert.deepEqual(data.connectedMcpApps.apps, connected);
-  assert.match(data.connectedMcpApps.instruction, /mcp\.search/);
-  assert.equal(runtimeReminder({ kind: 'tools' }).includes('connectedMcpApps'), false);
+  assert.deepEqual(JSON.parse(reminder.split('\n')[2]).connectedApps, connected);
+  assert.equal(runtimeReminder({ kind: 'tools' }).includes('connectedApps'), false);
 });
 
 test('model contract accepts bounded writes and rejects forged authority', () => {
