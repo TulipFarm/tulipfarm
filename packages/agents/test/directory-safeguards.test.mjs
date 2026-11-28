@@ -82,7 +82,7 @@ test('a failed directory admission cannot accept an action outcome without a com
     },
   );
   assert.doesNotMatch(result.text, /Done|I scheduled/);
-  assert.match(result.text, /stopped before finishing/);
+  assert.match(result.text, /couldn't finish this request/);
   assert.ok(checks > 0);
 });
 

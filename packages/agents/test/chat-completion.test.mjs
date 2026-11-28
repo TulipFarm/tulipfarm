@@ -546,7 +546,7 @@ for (const question of [
       [{ role: 'user', text: 'Create a read-only agent.' }],
       async () => ({ tables: [] }),
     );
-    assert.match(result.text, /I stopped (?:here|before finishing)/);
+    assert.match(result.text, /I (?:didn't finish everything|couldn't finish this request)/);
   });
 
 test('a necessary question ends without a warning only when the checker confirms the missing input', async t => {
@@ -960,7 +960,7 @@ test('repeated plans end with a stated blocker after two corrections and never r
   // A promise of more work is never sent as the answer.
   assert.equal(
     result.text,
-    'I stopped before finishing this request. Check Tool activity for what ran, then ask me to continue.',
+    "I couldn't finish this request. I ran out of steps before I had a complete answer. Nothing was changed. Ask me again and I'll continue from here.",
   );
   assert.equal(requests, 6);
   assert.deepEqual(outcomes, ['continue', 'continue', 'continue', 'exhausted']);
@@ -983,7 +983,7 @@ test('a grounded answer the check keeps rejecting is sent with a note that the r
   }));
   assert.equal(
     result.text,
-    `${blocker}\n\nI stopped here, so this request may not be finished. Check Tool activity for what ran, then ask me to continue.`,
+    `${blocker}\n\nI didn't finish everything you asked. Ask me again and I'll continue from here.`,
   );
   assert.equal(requests, 7);
 });
@@ -1004,7 +1004,31 @@ test('a reply that stops after a failed step names that step and its cause', asy
   }));
   assert.equal(
     result.text,
-    "I couldn't finish this request. Listing business tables failed because of a problem in TulipFarm. Check Tool activity for details, then ask me to try again.",
+    "I couldn't finish this request. Listing business tables failed because of an error in TulipFarm. Nothing was changed. Please try again. If it fails again, contact TulipFarm support.",
+  );
+});
+
+test('a reply that stops after a change was saved does not say nothing changed', async t => {
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json(
+      ++requests === 1
+        ? nativeReply('azure', { calls: [use('tables.propose', { input: '{"plans":[]}' })] })
+        : requests === 2
+          ? nativeReply('azure', { calls: [use('tables.definitions')] })
+          : requests % 2 === 1
+            ? nativeReply('azure', { text: promise })
+            : selectReply('azure', verdict('continue')),
+    ),
+  );
+  const result = await inferWithTools(nativeRoutes.azure, [{ role: 'user', text: 'Import the leads.' }], async call =>
+    call.tool === 'tables.propose'
+      ? { proposed: true }
+      : { result: { error: 'source-unavailable', instruction: 'The source is unavailable.' } },
+  );
+  assert.equal(
+    result.text,
+    "I couldn't finish this request. Listing business tables failed because a connected service didn't respond. Some changes were saved before I stopped. Try again in a few minutes.",
   );
 });
 
@@ -1018,7 +1042,7 @@ test('a reply that ran no tool and keeps claiming a write ends without pointing 
   const result = await inferWithTools(nativeRoutes.azure, [{ role: 'user', text: 'Add the leads.' }], () =>
     assert.fail(),
   );
-  assert.equal(result.text, "I stopped before finishing this request. Ask me to continue when you're ready.");
+  assert.equal(result.text, "I couldn't finish this request. Nothing was changed. Ask me again and I'll continue.");
   assert.equal(requests.length, 3);
   assert.ok(!requests.some(isCompletionRequest));
   assert.deepEqual(outcomes, ['continue', 'continue', 'continue', 'exhausted']);
@@ -2326,7 +2350,7 @@ test('continue results after real tool work end the reply instead of failing aft
   }));
   assert.equal(
     result.text,
-    'I stopped before finishing this request. Check Tool activity for what ran, then ask me to continue.',
+    "I couldn't finish this request. I ran out of steps before I had a complete answer. Nothing was changed. Ask me again and I'll continue from here.",
   );
   assert.equal(requests, 7);
   assert.deepEqual(outcomes, ['continue', 'continue', 'continue', 'exhausted']);
@@ -4083,7 +4107,7 @@ test('an unchecked row refusal exhausts recovery without repeating a false table
   );
   assert.ok(rounds > 1, 'a no-tool reply cannot end an actionable row request');
   assert.doesNotMatch(result.text, /does not exist/);
-  assert.match(result.text, /stopped before finishing/);
+  assert.match(result.text, /couldn't finish this request/);
 });
 
 test('a read-only missing-table claim requires a table lookup in the current turn', async t => {
@@ -4221,7 +4245,7 @@ test('when the fallback also makes no row change, the reply gives up with the st
     { ...waitingFruit, fallback: { route: nativeRoutes.anthropic, label: 'claude-fallback' } },
   );
   assert.equal(result.fallback, 'claude-fallback');
-  assert.match(result.text, /^I stopped before finishing this request\./);
+  assert.match(result.text, /^I couldn't finish this request\./);
 });
 
 test('the fixed reply about a waiting card first states the rows this reply did write', async t => {

@@ -2284,11 +2284,8 @@ const toolRejectedReply = (cause: ToolRejection | undefined) =>
   `I stopped after three tries because I couldn't make a valid change${cause ? `: ${rejectionCauses[cause]}` : ''}. Nothing more was changed. Check anything I already finished, then ask again${cause === 'invalid-arguments' ? ' and name the table or fields if you can' : ''}.`;
 const toolLoopReply =
   'I stopped because repeated tool requests were not making progress. Changes that already ran were not repeated. Review the completed actions and any unfinished work before continuing.';
-const unfinishedNote =
-  'I stopped here, so this request may not be finished. Check Tool activity for what ran, then ask me to continue.';
-const unfinishedReply =
-  'I stopped before finishing this request. Check Tool activity for what ran, then ask me to continue.';
-const unfinishedNoToolsReply = "I stopped before finishing this request. Ask me to continue when you're ready.";
+const unfinishedNote = "I didn't finish everything you asked. Ask me again and I'll continue from here.";
+const unfinishedNoToolsReply = "I couldn't finish this request. Nothing was changed. Ask me again and I'll continue.";
 const activityByNativeName = new Map(
   Object.entries(toolActivityLabels).map(([tool, label]) => [nativeToolName(tool), label]),
 );
@@ -2303,30 +2300,47 @@ const toolErrorCode = (output: string) => {
     return undefined;
   }
 };
-/** Ends a reply that stopped early, naming each step whose latest run in this reply failed and why. */
+/**
+ * Ends a reply that stopped early in plain words: the steps whose latest run failed and why, whether anything was
+ * saved, and what the person can do next.
+ */
 function unfinishedReplyFor(items: readonly LoopItem[]): string {
   const outcomes = new Map<string, string | undefined>();
+  let changed = false;
   for (const item of items)
     if (item.kind === 'results')
       for (const result of item.results) {
+        const code = toolErrorCode(result.output);
+        if (!result.error && !code && isWorkTool(result.name) && !readOnlyNativeTools.has(result.name)) changed = true;
         const label = activityByNativeName.get(result.name);
         if (!label) continue;
-        const code = toolErrorCode(result.output);
         outcomes.delete(label);
         outcomes.set(label, code === 'rows-already-added' ? undefined : code);
       }
   const failed = [...outcomes].filter((entry): entry is [string, string] => entry[1] !== undefined);
-  if (!failed.length) return unfinishedReply;
+  const codes = new Set(failed.map(([, code]) => code));
   const cause = (code: string) =>
     code === 'internal-error'
-      ? 'failed because of a problem in TulipFarm'
+      ? 'failed because of an error in TulipFarm'
       : code === 'access-denied'
-        ? 'was denied'
+        ? 'was not allowed'
         : code === 'source-unavailable'
-          ? 'could not reach a source it needs'
+          ? "failed because a connected service didn't respond"
           : 'failed';
-  const steps = failed.map(([label, code]) => `${label} ${cause(code)}`);
-  return `I couldn't finish this request. ${steps.join('. ')}. Check Tool activity for details, then ask me to try again.`;
+  return [
+    "I couldn't finish this request.",
+    failed.length
+      ? `${failed.map(([label, code]) => `${label} ${cause(code)}`).join('. ')}.`
+      : 'I ran out of steps before I had a complete answer.',
+    changed ? 'Some changes were saved before I stopped.' : 'Nothing was changed.',
+    codes.has('internal-error')
+      ? 'Please try again. If it fails again, contact TulipFarm support.'
+      : codes.has('access-denied')
+        ? 'If you need this step, ask a workspace Admin about access.'
+        : codes.has('source-unavailable')
+          ? 'Try again in a few minutes.'
+          : "Ask me again and I'll continue from here.",
+  ].join(' ');
 }
 /** Ends an app chat's reply that claimed an edit or build it did not make; nothing in the app changed in it. */
 const appUnchangedReply =
