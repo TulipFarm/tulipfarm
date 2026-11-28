@@ -296,6 +296,18 @@ function chatCompletionEvents(): StepEvents {
   };
 }
 
+/** Copilot's input count already includes cached tokens; ours counts them apart, as Anthropic does. */
+function copilotUsage(data: Record<string, unknown>): Usage {
+  const cacheRead = Number(data.cacheReadTokens ?? 0);
+  const cacheWrite = Number(data.cacheWriteTokens ?? 0);
+  return {
+    input: Math.max(0, Number(data.inputTokens ?? 0) - cacheRead - cacheWrite),
+    output: Number(data.outputTokens ?? 0),
+    cacheRead,
+    cacheWrite,
+  };
+}
+
 const anthropicUsage = (usage: Usage) => ({
   input_tokens: usage.input,
   output_tokens: usage.output,
@@ -454,6 +466,9 @@ const shape = (message: Message) =>
         ? `a:${message.calls.map(call => call.id).join(',')}`
         : `t:${message.results.map(result => result.id).join(',')}`;
 
+/** The system prompt without the deferred tools index, which shrinks as tools load and is safe to leave stale. */
+const stableSystem = (system: string) => system.replace(/# Deferred tools\n[\s\S]*?(?=\n\n|$)/u, '');
+
 const toolsKey = (tools: readonly Tool[]) => tools.map(tool => tool.name).join(',');
 
 type Words = (words: string) => void;
@@ -482,16 +497,20 @@ class Session {
   readonly key: string;
   readonly provider: PlanSessionProvider;
   readonly vendor: Vendor;
-  constructor(key: string, provider: PlanSessionProvider, vendor: Vendor, tools: string) {
+  readonly system: string;
+  constructor(key: string, provider: PlanSessionProvider, vendor: Vendor, tools: string, system: string) {
     this.key = key;
+    this.system = stableSystem(system);
     this.provider = provider;
     this.vendor = vendor;
     this.tools = tools;
   }
 
   /** Whether `conversation` continues exactly what this session has seen, with tools it has or can take. */
-  continues({ messages, tools }: Conversation) {
+  continues({ system, messages, tools }: Conversation) {
     if (this.closed || this.busy || !this.seen.length || messages.length <= this.seen.length) return false;
+    // The vendor fixes the system prompt when the session opens, so a changed style or project prompt needs a new one.
+    if (stableSystem(system) !== this.system) return false;
     if (!this.vendor.setTools && toolsKey(tools) !== this.tools) return false;
     if (!this.seen.every((seen, index) => shape(messages[index]!) === seen)) return false;
     // Anything else, such as a tool round followed by its images, starts a new session that replays the transcript.
@@ -610,7 +629,7 @@ async function claim(provider: PlanSessionProvider, token: string, conversation:
     }
   makeRoom(1);
   const vendor = await openVendor(provider, token, conversation.model, startSystem(conversation), conversation.tools);
-  const session = new Session(key, provider, vendor, toolsKey(conversation.tools));
+  const session = new Session(key, provider, vendor, toolsKey(conversation.tools), conversation.system);
   session.busy = true;
   pool.add(session);
   return session;
@@ -862,6 +881,10 @@ async function copilotVendor(token: string, model: string, system: string, tools
       availableTools: ['custom:*'],
       disabledMcpServers: ['github-mcp-server'],
       systemMessage: { mode: 'replace', content: system },
+      // The loop caps results itself; Copilot would swap larger ones for a temp file path no tool of ours can read.
+      largeOutput: { enabled: false },
+      // Grok's default effort spends minutes thinking on one step, past the step timeout.
+      ...(model.startsWith('grok') ? { reasoningEffort: 'low' as const } : {}),
       onPermissionRequest: () => ({ kind: 'approved' as const }),
     })
     .catch((error: unknown) => {
@@ -888,12 +911,14 @@ async function copilotVendor(token: string, model: string, system: string, tools
           );
         break;
       }
-      case 'assistant.usage':
-        current.usage.input += Number(data.inputTokens ?? 0);
-        current.usage.output += Number(data.outputTokens ?? 0);
-        current.usage.cacheRead += Number(data.cacheReadTokens ?? 0);
-        current.usage.cacheWrite += Number(data.cacheWriteTokens ?? 0);
+      case 'assistant.usage': {
+        const step = copilotUsage(data);
+        current.usage.input += step.input;
+        current.usage.output += step.output;
+        current.usage.cacheRead += step.cacheRead;
+        current.usage.cacheWrite += step.cacheWrite;
         break;
+      }
       case 'session.error':
         current.fail(copilotError(data));
         break;
@@ -1239,6 +1264,7 @@ function claudeError(message: string) {
 }
 
 export const planSessionsForTest = {
+  copilotUsage,
   fromAnthropic,
   fromChatCompletions,
   toAnthropic,
