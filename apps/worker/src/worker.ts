@@ -334,8 +334,23 @@ async function run() {
     // Retained knowledge citations are rechecked in every agent, Slack and task transaction.
     const guarded = coreResources ? withKnowledgeSourceAuthorization(coreResources.runtime) : undefined;
     modelBundles = coreResources ? createModelBundleRegistry() : undefined;
+    codingDispatch = coreResources && coding ? createCodingRunDispatcher() : undefined;
     tasks = coreResources
-      ? createTaskComposition(coreResources.runtime, undefined, undefined, modelBundles?.store)
+      ? createTaskComposition(
+          coreResources.runtime,
+          undefined,
+          undefined,
+          modelBundles?.store,
+          undefined,
+          codingDispatch
+            ? {
+                run: async input => {
+                  await codingDispatch!.startTask(input);
+                  return { kind: 'waiting' as const };
+                },
+              }
+            : undefined,
+        )
       : undefined;
     await tasks?.registerModelBundle();
     const taskFailure = (workspaceId: string, taskId: string) =>
@@ -412,7 +427,6 @@ async function run() {
           chatObjects ? { attachments: chatObjects, snapshots: chatObjects } : undefined,
         )
       : undefined;
-    codingDispatch = coreResources && coding ? createCodingRunDispatcher() : undefined;
     workflowCoding = coreResources && coding ? createWorkflowCodingDispatcher() : undefined;
     const codingRuns =
       coding && codingDispatch
@@ -541,6 +555,7 @@ async function run() {
                     coding.backend,
                     coding.configuration,
                     chatObjects ? createFiles(coreResources.runtime, chatObjects) : undefined,
+                    taskDispatch ? (workspaceId, taskId) => taskDispatch!.wake(workspaceId, taskId) : undefined,
                   )
                 : {}),
               ...(coreResources ? createCodeSessionActivities(coreResources.runtime, coding ?? undefined) : {}),

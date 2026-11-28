@@ -46,6 +46,8 @@ Use only real tool names and runtime support from `agents.context`. Select at mo
 
 The policy must explicitly retain a manager. Use the context membership ID for the creator's reviewed personal grants; do not guess a person or team. Do not silently enroll the owning team. Explain any selected tool that cannot run in Slack or from an unattended trigger.
 
+Coding tasks can use either approach: give a saved agent `coding.run` when the agent should decide when to invoke Claude Code, Codex, or Copilot CLI (with an optional `model`) on a GitHub repository and inspect the returned message, changed files, and diff (nothing is pushed; runs in tasks and workflow steps using the task owner's connected plan and GitHub account). When the job should run a coding CLI directly on a trigger (such as a GitHub PR or issue) or needs to push a branch and open a pull request, recommend a Workflow with a `coding` step instead (which also supports `model`).
+
 ### Triggers
 
 Manual use needs no external trigger. Slack and triggers are optional inactive choices until the human activates the setup.

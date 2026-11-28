@@ -93,6 +93,7 @@ import { githubTaskResultSchema, isGitHubTaskCall } from './github-task-contract
 import { requireInvestigationToolBoundary } from './investigation-boundary.ts';
 import { taskGitHubWaiting, type GitHubTaskFactory } from './github-tasks.ts';
 import { requireDraftSources } from './draft-sources.ts';
+import { taskCodingRunResultSchema, type CodingRunCall, type TaskCodingRunResult } from './coding-run-contracts.ts';
 import {
   knowledgeCallUsesQuery,
   knowledgeToolResultSchema,
@@ -176,6 +177,19 @@ type Options = {
   taskSecrets?: TaskSecretsAccess | undefined;
   /** The browser task `browser.*` tools use; without it, they are refused. */
   browser?: TaskBrowser | undefined;
+  /** Runs `coding.run` for a saved-agent task; without it, the tool is refused. */
+  codingRuns?: TaskCodingRuns | undefined;
+};
+/** Runs `coding.run` for a saved-agent task; returns `{ kind: 'waiting' }` when dispatched asynchronously. */
+export type TaskCodingRuns = {
+  run(input: {
+    workspaceId: string;
+    taskId: string;
+    runId: string;
+    callId: string;
+    actor: HumanActor;
+    call: CodingRunCall;
+  }): Promise<{ kind: 'waiting' } | TaskCodingRunResult>;
 };
 /** The cloud browser of agents' runs. */
 export type TaskBrowser = {
@@ -1124,6 +1138,35 @@ export function createAgentExecutor(options: Options) {
                     },
                   };
                 }
+                if (row.call.tool === 'coding.run') {
+                  if (!binding || !run.user_id || !run.membership_id || !options.codingRuns) throw new AccessDenied();
+                  if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
+                    return row.status;
+                  if (
+                    !batch &&
+                    !taskAssociated &&
+                    (
+                      await transaction.client.query(
+                        `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed'`,
+                        [ids.runId, row.sequence],
+                      )
+                    ).rowCount
+                  )
+                    return 'waiting';
+                  await transaction.client.query(
+                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
+                    [ids.callId],
+                  );
+                  await transaction.client.query(
+                    `UPDATE ${relation(transaction, 'tf_agent_runs')} SET status='waiting' WHERE id=$1`,
+                    [ids.runId],
+                  );
+                  return {
+                    call: row.call,
+                    actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
+                    codingTask: { taskId: binding.task_id },
+                  };
+                }
                 if (
                   row.call.tool === 'tables.list' ||
                   row.call.tool === 'skills.list' ||
@@ -1689,6 +1732,27 @@ export function createAgentExecutor(options: Options) {
           ) {
             if (!('browserTask' in outcome) || outcome.actor.kind !== 'human') throw new AccessDenied();
             return runTaskBrowser(ids, outcome.call, outcome.actor, outcome.browserTask);
+          }
+          if (outcome.call.tool === 'coding.run') {
+            if (!('codingTask' in outcome) || !options.codingRuns || outcome.actor.kind !== 'human')
+              throw new AccessDenied();
+            const result = await options.codingRuns.run({
+              workspaceId: ids.workspaceId,
+              taskId: outcome.codingTask.taskId,
+              runId: ids.runId,
+              callId: ids.callId,
+              actor: outcome.actor,
+              call: outcome.call,
+            });
+            if ('kind' in result) return 'waiting' as const;
+            await settleTaskCodingRun(runtime, {
+              workspaceId: ids.workspaceId,
+              taskId: outcome.codingTask.taskId,
+              runId: ids.runId,
+              callId: ids.callId,
+              result,
+            });
+            return 'completed' as const;
           }
           if (outcome.call.tool === 'images.generate') {
             const call = outcome.call,
@@ -2330,7 +2394,8 @@ export function createAgentExecutor(options: Options) {
         row.call.tool === 'browser.act' ||
         row.call.tool === 'browser.handoff' ||
         row.call.tool === 'browser.signIn' ||
-        row.call.tool === 'browser.upload'
+        row.call.tool === 'browser.upload' ||
+        row.call.tool === 'coding.run'
       ) {
         const owner = z
           .object({ membership_id: z.uuid().nullable() })
@@ -2399,4 +2464,50 @@ export function createAgentExecutor(options: Options) {
   }
 
   return { ...store, execute, executeBatch, readResult, activities: { executeAgentTool } };
+}
+
+/**
+ * Settles a waiting saved-agent `coding.run` tool call with its final result and wakes the task's
+ * status back to `pending` when no other calls in the run are still waiting. Returns `true` when
+ * this call transitioned from `waiting` to `completed`.
+ */
+export async function settleTaskCodingRun(
+  runtime: AgentStorage,
+  input: {
+    workspaceId: string;
+    taskId: string;
+    runId: string;
+    callId: string;
+    result: TaskCodingRunResult;
+  },
+): Promise<boolean> {
+  const result = taskCodingRunResultSchema.parse(input.result);
+  return runtime.transaction(z.uuid().parse(input.workspaceId), agentCompatibility, async tx => {
+    await lockAuthorization(tx);
+    await lockTask(tx, z.uuid().parse(input.taskId));
+    const updated = await tx.client.query(
+      `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status='completed', result=$2 WHERE id=$1 AND run_id=$3 AND status='waiting' RETURNING id`,
+      [z.uuid().parse(input.callId), JSON.stringify(toolResultSchema.parse(result)), z.uuid().parse(input.runId)],
+    );
+    if (!updated.rowCount) return false;
+    await tx.client.query(
+      `INSERT INTO ${relation(tx, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
+      [z.uuid().parse(input.callId)],
+    );
+    const remaining = await tx.client.query(
+      `SELECT 1 FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE run_id=$1 AND status='waiting'`,
+      [z.uuid().parse(input.runId)],
+    );
+    if (!remaining.rowCount) {
+      await tx.client.query(
+        `UPDATE ${relation(tx, 'tf_agent_runs')} SET status='running' WHERE id=$1 AND status='waiting'`,
+        [z.uuid().parse(input.runId)],
+      );
+      await tx.client.query(
+        `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status='pending', updated_at=now() WHERE id=$1 AND status='waiting-approval'`,
+        [z.uuid().parse(input.taskId)],
+      );
+    }
+    return true;
+  });
 }

@@ -1262,6 +1262,7 @@
                         "knowledge.retrieve",
                         "images.generate",
                         "browser.act",
+                        "coding.run",
                         "rows.create",
                         "rows.update",
                         "rows.delete",

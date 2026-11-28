@@ -6,6 +6,14 @@ import { outputPathIssues, stepValueEntries } from './output-fields.ts';
 
 /** A GitHub login, such as `octocat`. */
 const githubLoginSchema = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, 'Expected a GitHub login');
+/** Optional model ID passed via `--model` to Claude Code, Codex, or Copilot CLI. */
+export const codingModelSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9._:/-]+$/, 'Expected a model ID')
+  .refine(value => !value.startsWith('-'), 'Expected a model ID');
 export {
   stepValueEntries,
   outputAt,
@@ -249,6 +257,8 @@ export const stepSchema = z.discriminatedUnion('kind', [
     id: name,
     kind: z.literal('coding'),
     agent: z.enum(workflowCodingAgents),
+    /** Optional model ID passed to the coding agent CLI via `--model`. */
+    model: codingModelSchema.optional(),
     /** Resolves to a GitHub repository as owner/name, such as a GitHub trigger's `repository`. */
     repository: valueSchema,
     /** What the coding agent should do; it sees nothing else from the workflow except `context`. */
@@ -329,6 +339,8 @@ export const codingBranchSchema = z
 /** The resolved work of one coding step, fixed when the step starts so retries run the same job. */
 export const codingStepJobSchema = z.strictObject({
   agent: z.enum(workflowCodingAgents),
+  /** Optional model ID passed to the coding agent CLI via `--model`; null to use the CLI default. */
+  model: codingModelSchema.nullable().default(null),
   repository: workflowRepositorySchema,
   branch: codingBranchSchema.nullable(),
   prompt: z.string().min(1).max(16000),

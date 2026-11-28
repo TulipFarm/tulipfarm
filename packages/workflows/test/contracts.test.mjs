@@ -354,6 +354,25 @@ test('coding steps open a pull request by default and accept only plain reposito
     assert.ok(codingBranchSchema.safeParse(branch).success, branch);
   for (const branch of ['--upload-pack=x', 'a..b', 'a b', '/x', 'x/', 'x.lock', 'a//b'])
     assert.equal(codingBranchSchema.safeParse(branch).success, false, branch);
+  const parseWithModel = model =>
+    definitionSchema.safeParse({
+      version: 1,
+      name: 'Fix',
+      triggers: [],
+      steps: [
+        {
+          id: 'fix',
+          kind: 'coding',
+          agent: 'copilot',
+          model,
+          repository: { kind: 'literal', value: 'octo/app' },
+          prompt: { kind: 'literal', value: 'Review PR' },
+        },
+      ],
+    }).success;
+  assert.equal(parseWithModel('gemini-4-neon'), true);
+  assert.equal(parseWithModel('--flag'), false);
+  assert.equal(parseWithModel('bad model'), false);
 });
 
 test('HTTP steps require HTTPS, keep credential values out of definitions, and read earlier request values', () => {

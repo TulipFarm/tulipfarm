@@ -36,6 +36,7 @@ export const changingTools = new Set<ToolName>([
   'agents.task.start',
   'images.generate',
   'browser.act',
+  'coding.run',
 ]);
 export const suggestedTools: readonly ToolName[] = [
   'tables.list',

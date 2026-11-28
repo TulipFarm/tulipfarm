@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createChatExecution } from '../src/chat-execution.ts';
@@ -166,6 +166,7 @@ test('Asking only records the run for approval; nothing starts until it is execu
       repository: 'octo/app',
       branch: 'main',
       agent: 'claude-code',
+      model: null,
       task: 'Fix the failing test',
       planOwnerMembershipId: actor.membershipId,
       githubLogin: 'octocat',
@@ -256,7 +257,8 @@ test('Coding runs get their own 30-minute limit while chat runs get 5 minutes', 
   await runs.execute(at.workspaceId, fake.proposals[0]);
   const [, codingJob] = coding.calls.find(([name]) => name === 'startJob');
   assert.ok(minutes(codingJob.deadline) > 29.9 && minutes(codingJob.deadline) <= 30, codingJob.deadline);
-  assert.equal(codingJob.command.args.at(-1), '1500');
+  assert.equal(codingJob.command.args.at(-2), '1500');
+  assert.equal(codingJob.command.args.at(-1), '');
 
   const ordinary = fakeBackend({ stdout: 'ok' });
   await createChatExecution(
@@ -292,6 +294,9 @@ test('Calls reject unsafe repositories and branches', () => {
   for (const branch of ['--upload-pack=x', 'a..b', 'a b', '/x', 'x.lock'])
     assert.equal(parse({ branch }), false, branch);
   assert.equal(parse({ agent: 'gemini' }), false);
+  for (const model of ['gemini-4-neon', 'claude-sonnet-4-6', 'openai/gpt-5.3-codex', 'o4-mini:high'])
+    assert.equal(parse({ model }), true, model);
+  for (const model of ['', '-bad', '--model=x', 'has space', 'a;rm']) assert.equal(parse({ model }), false, model);
 });
 
 /** A bare `octo/app` origin with one commit on main, a fake Claude Code that edits two files, and the script runner. */
@@ -321,10 +326,11 @@ function scriptFixture(t) {
   tool('timeout', 'shift 2; exec "$@"');
   const work = join(root, 'work');
   mkdirSync(work);
-  const run = (task, ...push) => {
+  const run = (task, ...rest) => {
+    const [model = '', ...push] = rest;
     const output = spawnSync(
       'bash',
-      ['-c', codingRunScript('claude-code'), 'coding-run', 'octo/app', task, '', 'claude-code', '60', ...push],
+      ['-c', codingRunScript('claude-code'), 'coding-run', 'octo/app', task, '', 'claude-code', '60', model, ...push],
       {
         cwd: work,
         encoding: 'utf8',
@@ -360,7 +366,7 @@ test('The run script clones, runs the agent and reports its message, files and d
 
 test('With a push branch, the script commits the changes as the given author and pushes them', t => {
   const { root, origin, git, run } = scriptFixture(t);
-  const result = run('fix it', 'tulipfarm/fix-it', 'Ada $(x)', 'ada@example.com', 'Fix "it"');
+  const result = run('fix it', '', 'tulipfarm/fix-it', 'Ada $(x)', 'ada@example.com', 'Fix "it"');
   assert.equal(result.stage, 'done');
   assert.equal(result.pushed, true);
   assert.equal(
@@ -374,7 +380,7 @@ test('A rejected push reports the push stage with its log', t => {
   const { origin, run } = scriptFixture(t);
   writeFileSync(join(origin, 'hooks', 'pre-receive'), '#!/bin/bash\necho protected branch >&2\nexit 1\n');
   chmodSync(join(origin, 'hooks', 'pre-receive'), 0o755);
-  const result = run('fix it', 'tulipfarm/fix-it', 'Ada', 'ada@example.com', 'Fix it');
+  const result = run('fix it', '', 'tulipfarm/fix-it', 'Ada', 'ada@example.com', 'Fix it');
   assert.equal(result.stage, 'push');
   assert.equal(result.pushed, false);
   assert.match(result.log, /protected branch/);
@@ -403,4 +409,25 @@ test('The run script reports a failed clone', t => {
   const result = JSON.parse(line.slice('TULIPFARM_CODING_RUN '.length));
   assert.equal(result.stage, 'clone');
   assert.notEqual(result.log, '');
+});
+
+test('The run script passes --model to the agent CLI only when a model is set', t => {
+  const check = model => {
+    const { root, run } = scriptFixture(t);
+    const argsFile = join(root, 'claude-args.txt');
+    writeFileSync(
+      join(root, 'bin', 'claude'),
+      `#!/bin/bash\nprintf '%s\\n' "$@" > "${argsFile}"\nprintf '{"result":"ok"}'\n`,
+    );
+    chmodSync(join(root, 'bin', 'claude'), 0o755);
+    const result = run('check', model);
+    assert.equal(result.stage, 'done');
+    return readFileSync(argsFile, 'utf8').trim().split('\n');
+  };
+
+  assert.equal(check('').includes('--model'), false);
+  const args = check('claude-sonnet-4-6');
+  const idx = args.indexOf('--model');
+  assert.ok(idx >= 0, 'passes --model flag');
+  assert.equal(args[idx + 1], 'claude-sonnet-4-6');
 });

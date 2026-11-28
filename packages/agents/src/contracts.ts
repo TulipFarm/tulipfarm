@@ -36,6 +36,7 @@ import { githubTaskCallSchema, githubTaskResultSchema } from './github-task-cont
 import { knowledgeToolCallSchema, knowledgeToolResultSchema } from './knowledge-tool-contracts.ts';
 import { toolNameSchema } from './tool-capabilities.ts';
 import { browserCallSchemas, browserUploadCallSchema } from './browser-call-contracts.ts';
+import { codingRunCallSchema, taskCodingRunResultSchema } from './coding-run-contracts.ts';
 import { browserAllowedSitesSchema } from '@tulipfarm/browser/contracts';
 import {
   skillExecutionCallSchema,
@@ -260,6 +261,7 @@ export const publicWebCallSchema = z.discriminatedUnion('tool', [
 ]);
 export const toolCallSchema = z.discriminatedUnion('tool', [
   apiRequestCallSchema,
+  codingRunCallSchema,
   secretsRequestCallSchema,
   secretsListCallSchema,
   z.strictObject({
@@ -391,6 +393,7 @@ export const browserToolResultSchema = z.strictObject({
 export const toolResultSchema = z.union([
   taskSecretResultSchema,
   browserToolResultSchema,
+  taskCodingRunResultSchema,
   imageOutputResultSchema,
   taskFileReadResultSchema,
   z.strictObject({

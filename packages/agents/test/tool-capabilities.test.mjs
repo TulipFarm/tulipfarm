@@ -41,6 +41,7 @@ test('task-based runtimes and Slack channel agents advertise distinct support', 
   assert.deepEqual(supportedAgentToolRuntimes('google.read'), ['slackChannel']);
   assert.deepEqual(supportedAgentToolRuntimes('github.issue.read'), ['slackChannel']);
   assert.deepEqual(supportedAgentToolRuntimes('github.personal.read'), ['task', 'workflowStep']);
+  assert.deepEqual(supportedAgentToolRuntimes('coding.run'), ['task', 'workflowStep']);
   for (const tool of ['skills.execute', 'skills.files.read']) {
     assert.deepEqual(supportedAgentToolRuntimes(tool), ['task', 'workflowStep']);
   }
@@ -79,6 +80,10 @@ test('model tool catalogs follow each runtime profile', () => {
     assert.equal(taskPackages.includes(tool.replaceAll('.', '_')), true);
     assert.equal(slackPackages.includes(tool.replaceAll('.', '_')), false);
   }
+  const codingDef = { name: 'Coder', instructions: 'Review PRs', tools: ['coding.run'] };
+  assert.equal(names({ definition: codingDef, task: true, codingRuns: true }).includes('coding_run'), true);
+  assert.equal(names({ definition: codingDef, task: true }).includes('coding_run'), false);
+  assert.equal(names({ definition: codingDef, runtime: 'slackChannel' }).includes('coding_run'), false);
 });
 
 test('task decision parsing rejects calls supported only by saved-agent chat', () => {

@@ -44,7 +44,8 @@ function Heading({ id, run }: { id: string; run: CodingRunView }) {
     <h4 id={id} className="flex min-w-0 items-center gap-2 text-sm font-medium">
       <CodeIcon size="md" aria-hidden="true" />
       <span className="min-w-0 break-all">
-        {codingAgentLabels[run.agent]} on {run.repository}
+        {codingAgentLabels[run.agent]}
+        {run.model && <span className="text-muted-foreground"> ({run.model})</span>} on {run.repository}
         {run.branch && <span className="text-muted-foreground"> · {run.branch}</span>}
       </span>
     </h4>

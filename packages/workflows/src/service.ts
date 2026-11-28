@@ -3567,6 +3567,7 @@ export function createWorkflows(
               const title = step.title ? resolveValue(step.title, input, outputs) : null;
               job = codingStepJobSchema.parse({
                 agent: step.agent,
+                model: step.model ?? null,
                 repository: workflowRepositorySchema.parse(resolveValue(step.repository, input, outputs)),
                 branch: branch === null || branch === '' ? null : codingBranchSchema.parse(branch),
                 prompt,

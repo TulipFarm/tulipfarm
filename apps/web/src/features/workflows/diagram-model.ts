@@ -122,7 +122,7 @@ function sourceText(step: Step, labels: WorkflowLabels, timezone: string): strin
     case 'agent':
       return labels.agents?.[step.agentId] ?? 'Agent name unavailable';
     case 'coding':
-      return `${codingAgentNames[step.agent]} · ${step.repository.kind === 'literal' ? String(step.repository.value) : describeValue(step.repository)}`;
+      return `${codingAgentNames[step.agent]}${step.model ? ` (${step.model})` : ''} · ${step.repository.kind === 'literal' ? String(step.repository.value) : describeValue(step.repository)}`;
     case 'http':
       return `${step.method} ${new URL(step.url).hostname}`;
     case 'slack-message':
@@ -237,6 +237,7 @@ function stepFacts(step: Step, labels: WorkflowLabels): WorkflowStepDetails['fac
     case 'coding':
       return [
         { label: 'Repository', value: describeValue(step.repository) },
+        ...(step.model ? [{ label: 'Model', value: step.model }] : []),
         { label: 'Task', value: describeValue(step.prompt) },
         ...(step.branch ? [{ label: 'Starts from', value: describeValue(step.branch) }] : []),
         {

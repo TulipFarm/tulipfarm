@@ -19,8 +19,14 @@ import { agentModelInputSchema, modelDecisionSchema, parseModelDecision, taskRea
 import { withKnowledgeRetrieveGrant } from './knowledge-tool-contracts.ts';
 import { withBrowserGrant } from './tool-capabilities.ts';
 import type { InferenceResult } from './inference.ts';
-import { createAgentExecutor, type RunImages, type TaskBrowser, type TaskSecretsAccess } from './executor.ts';
-export type { TaskBrowser, TaskSecretsAccess } from './executor.ts';
+import {
+  createAgentExecutor,
+  type RunImages,
+  type TaskBrowser,
+  type TaskCodingRuns,
+  type TaskSecretsAccess,
+} from './executor.ts';
+export type { TaskBrowser, TaskCodingRuns, TaskSecretsAccess } from './executor.ts';
 export type { BrowserMeter } from './browser-tools.ts';
 import type { SkillExecutionFactory } from './skill-execution.ts';
 import { createAgentTasks } from './tasks.ts';
@@ -300,6 +306,7 @@ export function createTaskRuntime(
   images?: RunImages,
   secrets?: TaskSecretsAccess,
   browser?: TaskBrowser,
+  codingRuns?: TaskCodingRuns,
 ) {
   runtime = withTaskTelemetry(runtime);
   async function locked<T>(workspaceId: string, taskId: string, operation: (tx: Transaction) => Promise<T>) {
@@ -617,7 +624,7 @@ export function createTaskRuntime(
           .parse(
             (
               await tx.client.query(
-                `SELECT id, call->>'tool' IN ('api.request','secrets.request','browser.handoff') AS api FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE run_id=$1 AND id=ANY($2::uuid[]) AND status NOT IN ('completed','failed','blocked') ORDER BY sequence`,
+                `SELECT id, call->>'tool' IN ('api.request','secrets.request','browser.handoff','coding.run') AS api FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE run_id=$1 AND id=ANY($2::uuid[]) AND status NOT IN ('completed','failed','blocked') ORDER BY sequence`,
                 [runId, callIds],
               )
             ).rows,
@@ -965,6 +972,7 @@ export function createTaskRuntime(
         ...(reading?.links ? { taskFiles: true as const } : {}),
         ...(secrets?.tools.enabled() ? { taskSecrets: true as const } : {}),
         ...(browser && c.definition.tools.includes('browser.act') ? { browser: true as const } : {}),
+        ...(codingRuns && c.definition.tools.includes('coding.run') ? { codingRuns: true as const } : {}),
       });
       const timeoutMs = Math.min(
         modelCallTimeoutMs + 2000,
@@ -1019,6 +1027,7 @@ export function createTaskRuntime(
           reading,
           taskSecrets: secrets,
           browser,
+          codingRuns,
           telemetryRuntime: 'task',
         }).execute({ workspaceId, runId: tool.runId, callId: tool.callId });
         if (tool.step !== null)
@@ -1029,7 +1038,7 @@ export function createTaskRuntime(
                 [tool.runId, tool.step],
               );
             await tx.client.query(
-              `UPDATE ${relation(tx, 'tf_agent_tasks')} t SET status=$3 WHERE t.id=$1 AND t.status IN ('pending','waiting-approval') AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id WHERE b.task_id=t.id AND b.generation=t.generation AND b.run_id=$2 AND c.id=$4 AND (c.call->>'tool' LIKE 'slack.%' OR c.call->>'tool' LIKE 'mcp.%' OR c.call->>'tool' LIKE 'github.personal.%' OR c.call->>'tool' IN ('api.request','secrets.request','browser.handoff')))`,
+              `UPDATE ${relation(tx, 'tf_agent_tasks')} t SET status=$3 WHERE t.id=$1 AND t.status IN ('pending','waiting-approval') AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id WHERE b.task_id=t.id AND b.generation=t.generation AND b.run_id=$2 AND c.id=$4 AND (c.call->>'tool' LIKE 'slack.%' OR c.call->>'tool' LIKE 'mcp.%' OR c.call->>'tool' LIKE 'github.personal.%' OR c.call->>'tool' IN ('api.request','secrets.request','browser.handoff','coding.run')))`,
               [taskId, tool.runId, result === 'waiting' ? 'waiting-approval' : 'pending', tool.callId],
             );
           });
@@ -1047,6 +1056,7 @@ export function createTaskRuntime(
           reading,
           taskSecrets: secrets,
           browser,
+          codingRuns,
         });
         const executions = tools.callIds.map(callId => ({ workspaceId, runId: tools.runId, callId }));
         const statuses =

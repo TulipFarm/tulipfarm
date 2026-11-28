@@ -151,6 +151,7 @@ export function createWorkflowCodingActivities(
         task: job.prompt,
         branch: job.branch,
         agent: job.agent,
+        model: job.model,
         planToken: plan.token,
         githubToken: account.token,
         ...(branch
