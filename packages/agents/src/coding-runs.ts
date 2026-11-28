@@ -3,10 +3,17 @@ import { z } from 'zod';
 import type { HumanActor } from '@tulipfarm/access';
 import type { ExecutionBackend, ExecutionConfiguration, ExecutionSecret } from '@tulipfarm/execution-contract';
 import { runIsolated } from './chat-execution.ts';
-import { codingAgentLabels, codingAgents, type CodingAgent } from './coding-run-contracts.ts';
+import {
+  codingAgentLabels,
+  codingAgents,
+  codingModelSchema,
+  codingRunCallSchema,
+  type CodingAgent,
+  type CodingRunCall,
+} from './coding-run-contracts.ts';
 import type { CodingRunRecord } from './coding-run-store.ts';
 
-export { codingAgents, type CodingAgent };
+export { codingAgents, codingModelSchema, codingRunCallSchema, type CodingAgent, type CodingRunCall };
 export type CodingPlanProvider = 'claude' | 'chatgpt' | 'copilot';
 
 /** Each agent runs only on its vendor's plan, from the backend image of the same name. */
@@ -26,41 +33,6 @@ const diffBytes = 512 * 1024;
 const shownDiffBytes = 16 * 1024;
 const messageBytes = 16 * 1024;
 const marker = 'TULIPFARM_CODING_RUN ';
-
-const branchSchema = z
-  .string()
-  .min(1)
-  .max(255)
-  .regex(/^[A-Za-z0-9._/-]+$/)
-  .refine(
-    value =>
-      !value.startsWith('-') &&
-      !value.startsWith('/') &&
-      !value.endsWith('/') &&
-      !value.endsWith('.lock') &&
-      !value.includes('..') &&
-      !value.includes('//'),
-    'Expected a branch name',
-  );
-export const codingRunCallSchema = z.strictObject({
-  tool: z.literal('coding.run'),
-  repository: z
-    .string()
-    .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/)
-    .refine(value => !['.', '..'].includes(value.split('/')[1]!), 'Expected owner/name')
-    .describe('GitHub repository as owner/name.'),
-  task: z.string().trim().min(1).max(16000).describe('What the coding agent should do, in full.'),
-  agent: z.enum(codingAgents).describe('claude-code runs on Claude, codex on ChatGPT and copilot on GitHub Copilot.'),
-  branch: branchSchema.optional().describe('Branch to start from. Defaults to the repository default branch.'),
-  githubAccount: z
-    .string()
-    .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/)
-    .optional()
-    .describe(
-      "Login of one of the person's own GitHub accounts to clone with. Omit to use their first account turned on for coding.",
-    ),
-});
-export type CodingRunCall = z.infer<typeof codingRunCallSchema>;
 
 /** A plan connection the member may use, with a current token. */
 export type CodingRunPlan = { connectionId: string; ownerMembershipId: string; token: string };
@@ -131,10 +103,11 @@ const summarySchema = z.object({
 
 const commands: Record<CodingAgent, string> = {
   'claude-code':
-    'printf %s "$task" | IS_SANDBOX=1 claude -p --output-format json --dangerously-skip-permissions >"$out/agent.json" 2>"$out/agent.log"',
+    'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; printf %s "$task" | IS_SANDBOX=1 claude -p "${m[@]}" --output-format json --dangerously-skip-permissions >"$out/agent.json" 2>"$out/agent.log"',
   codex:
-    'codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message "$out/message.txt" -- "$task" >"$out/agent.log" 2>&1 </dev/null',
-  copilot: 'copilot --prompt="$task" --allow-all-tools >"$out/message.txt" 2>"$out/agent.log" </dev/null',
+    'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; codex exec "${m[@]}" --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message "$out/message.txt" -- "$task" >"$out/agent.log" 2>&1 </dev/null',
+  copilot:
+    'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; copilot "${m[@]}" --prompt="$task" --allow-all-tools >"$out/message.txt" 2>"$out/agent.log" </dev/null',
 };
 
 // Node reads the run's files, so no other tool is needed in the image; it prints one capped JSON line.
@@ -162,7 +135,7 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({
  */
 export function codingRunScript(agent: CodingAgent) {
   return [
-    'repo=$1 task=$2 branch=$3 agent=$4 limit=$5 push=$6 name=$7 email=$8 message=$9',
+    'repo=$1 task=$2 branch=$3 agent=$4 limit=$5 model=$6 push=$7 name=$8 email=$9 message=${10}',
     'work=$PWD out=$PWD/.tulipfarm-run',
     'mkdir -p "$out"',
     'export GIT_TERMINAL_PROMPT=0',
@@ -175,7 +148,7 @@ export function codingRunScript(agent: CodingAgent) {
     '  git rev-parse --abbrev-ref HEAD >"$out/base.txt" 2>/dev/null',
     '  stage=agent',
     `  run=${shellQuote(commands[agent])}`,
-    '  export task out',
+    '  export task out model',
     '  timeout --kill-after=10 "$limit" bash -c "$run"',
     '  echo $? >"$out/agent.exit"',
     '  git add --all --intent-to-add . >/dev/null 2>&1',
@@ -239,7 +212,16 @@ export function codingRunSecrets(agent: CodingAgent, planToken: string, githubTo
 
 export function codingRunDigest(call: CodingRunCall, planOwnerMembershipId: string) {
   return createHash('sha256')
-    .update(JSON.stringify([call.repository, call.branch ?? null, call.agent, call.task.trim(), planOwnerMembershipId]))
+    .update(
+      JSON.stringify([
+        call.repository,
+        call.branch ?? null,
+        call.agent,
+        call.task.trim(),
+        planOwnerMembershipId,
+        ...(call.model ? [call.model] : []),
+      ]),
+    )
     .digest('hex');
 }
 
@@ -303,6 +285,7 @@ export function createCodingRuns(
         repository: call.repository,
         branch: call.branch ?? null,
         agent: call.agent,
+        model: call.model ?? null,
         task: call.task,
         planOwnerMembershipId: plan.ownerMembershipId,
         githubLogin: github.login,
@@ -317,6 +300,7 @@ export function createCodingRuns(
         repository: run.repository,
         task: run.task,
         agent: run.agent,
+        ...(run.model ? { model: run.model } : {}),
         ...(run.branch === null ? {} : { branch: run.branch }),
       });
       if (!agents.includes(call.agent)) throw new Error('coding-run-unavailable');
@@ -349,6 +333,7 @@ export function createCodingRuns(
           task: call.task,
           branch: call.branch ?? null,
           agent: call.agent,
+          model: call.model ?? null,
           planToken: plan.token,
           githubToken: github.token,
         },
@@ -368,6 +353,8 @@ export type CodingJob = {
   task: string;
   branch: string | null;
   agent: CodingAgent;
+  /** Optional model ID passed to the coding agent CLI via `--model`. */
+  model?: string | null;
   planToken: string;
   githubToken: string;
   /** Commits whatever changed and pushes it to a new branch. Without it, nothing leaves the machine. */
@@ -415,6 +402,7 @@ export async function runCodingJob(
           job.branch ?? '',
           job.agent,
           String(agentSeconds),
+          job.model ?? '',
           ...push,
         ],
       },

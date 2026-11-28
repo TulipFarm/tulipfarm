@@ -40,6 +40,7 @@ const taskOnlyTools = [
   'images.generate',
   // Grants browser.handoff, browser.signIn and browser.upload with it.
   'browser.act',
+  'coding.run',
 ] as const;
 
 const taskProposalTools = ['rows.create', 'rows.update', 'rows.delete'] as const;

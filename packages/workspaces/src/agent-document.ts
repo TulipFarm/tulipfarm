@@ -67,6 +67,7 @@ export const agentDefinitionSchema = z.strictObject({
         'knowledge.retrieve',
         'images.generate',
         'browser.act',
+        'coding.run',
       ]),
     )
     .max(20)

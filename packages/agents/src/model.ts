@@ -85,9 +85,11 @@ export const agentModelInputSchema = z
     taskSecrets: z.literal(true).optional(),
     /** Offers the browser tools to a task whose agent lists `browser.act`; set only while a browser host is configured. */
     browser: z.literal(true).optional(),
+    /** Offers `coding.run` to a task whose agent lists it; set only while coding runs are available. */
+    codingRuns: z.literal(true).optional(),
   })
   .superRefine((input, ctx) => {
-    if ((input.files || input.taskFiles || input.taskSecrets || input.browser) && !input.task)
+    if ((input.files || input.taskFiles || input.taskSecrets || input.browser || input.codingRuns) && !input.task)
       ctx.addIssue({ code: 'custom', message: 'File content requires a member-owned private task' });
     if (input.task && input.runtime)
       ctx.addIssue({ code: 'custom', message: 'Task inputs cannot select a Slack channel runtime' });
@@ -151,6 +153,8 @@ export function modelNativeTools(input: ModelInput) {
     allowed.splice(0, allowed.length, ...allowed.filter(tool => tool !== 'browser.act'));
   else if (allowed.includes('browser.act'))
     allowed.push('browser.handoff', 'browser.upload', ...(input.taskSecrets ? (['browser.signIn'] as const) : []));
+  if (!input.task || !input.codingRuns)
+    allowed.splice(0, allowed.length, ...allowed.filter(tool => tool !== 'coding.run'));
   if (
     (input.definition.skills?.length ?? 0) > 0 &&
     !allowed.includes('skills.read') &&

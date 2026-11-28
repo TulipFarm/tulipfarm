@@ -45,6 +45,7 @@ export const toolLabels: Record<ReturnType<typeof toolNameSchema.parse>, string>
   'knowledge.retrieve': 'Search and read grouped knowledge',
   'images.generate': 'Generate images',
   'browser.act': 'Use a browser',
+  'coding.run': 'Run a coding agent',
 };
 
 const permissionWords: Record<string, string> = {

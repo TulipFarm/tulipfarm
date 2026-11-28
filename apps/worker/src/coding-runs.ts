@@ -6,11 +6,16 @@ import { createFileOutput, type FileOutputStore } from '@tulipfarm/conversations
 import type { ConversationRuntime, ResumeCodingRun } from '@tulipfarm/conversations/runtime';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import {
+  codingAgentProviders,
   codingRunLimitMs,
   createCodingRuns,
+  runCodingJob,
+  type CodingRunCall,
   type CodingRunServices,
   type CodingRuns,
 } from '@tulipfarm/agents/coding-runs';
+import { codingAgentLabels, type TaskCodingRunResult } from '@tulipfarm/agents/coding-run-contracts';
+import { settleTaskCodingRun } from '@tulipfarm/agents';
 import {
   interruptCodingRun,
   proposeCodingRun,
@@ -31,6 +36,14 @@ export type ChatCodingRuns = CodingRuns & { resume: ResumeCodingRun };
 export type CodingRunsFactory = (runtime: ConversationRuntime) => ChatCodingRuns | undefined;
 /** Starts the workflow that runs an approved run; starting it again while it runs changes nothing. */
 export type CodingRunStart = (workspaceId: string, runId: string) => Promise<void>;
+export type TaskCodingRunWorkflowInput = {
+  workspaceId: string;
+  taskId: string;
+  runId: string;
+  callId: string;
+  actor: { kind: 'human'; userId: string; membershipId: string };
+  call: CodingRunCall;
+};
 
 export function codingRunServices(
   runtime: ConversationRuntime,
@@ -98,8 +111,20 @@ export function createCodingRunActivities(
   backend: ExecutionBackend,
   configuration: Exclude<ExecutionConfiguration, { mode: 'off' }>,
   files: FileOutputStore | undefined,
+  wakeTask?: (workspaceId: string, taskId: string) => Promise<void>,
 ) {
-  const runs = createCodingRuns(backend, configuration, codingRunServices(runtime));
+  const services = codingRunServices(runtime);
+  const runs = createCodingRuns(backend, configuration, services);
+  async function settleTask(input: TaskCodingRunWorkflowInput, result: TaskCodingRunResult) {
+    const settled = await settleTaskCodingRun(runtime, {
+      workspaceId: input.workspaceId,
+      taskId: input.taskId,
+      runId: input.runId,
+      callId: input.callId,
+      result,
+    });
+    if (settled) await wakeTask?.(input.workspaceId, input.taskId);
+  }
   return {
     async runCodingRun(workspaceId: string, runId: string) {
       const context = Context.current();
@@ -127,10 +152,67 @@ export function createCodingRunActivities(
       }
     },
     interruptCodingRun: (workspaceId: string, runId: string) => interruptCodingRun(runtime, workspaceId, runId),
+    async runTaskCodingRun(input: TaskCodingRunWorkflowInput) {
+      const context = Context.current();
+      const heartbeat = setInterval(() => context.heartbeat(), 20_000);
+      try {
+        const provider = codingAgentProviders[input.call.agent];
+        const plan = await services.plan(input.workspaceId, input.actor.membershipId, provider);
+        if (!plan) {
+          await settleTask(input, {
+            status: 'plan-required',
+            message: `${codingAgentLabels[input.call.agent]} requires a connected plan enabled for coding runs.`,
+          });
+          return;
+        }
+        const account = await services.github(
+          input.workspaceId,
+          input.actor,
+          { conversationId: input.taskId, turnId: input.runId, runId: input.callId },
+          input.call.githubAccount ?? null,
+        );
+        if (!account) {
+          await settleTask(input, {
+            status: 'github-account-required',
+            instruction:
+              'Connect a personal GitHub account in Settings → Integrations and turn it on for coding runs, then try again.',
+          });
+          return;
+        }
+        const outcome = await runCodingJob(
+          backend,
+          configuration,
+          {
+            workspaceId: input.workspaceId,
+            areaId: input.taskId,
+            repository: input.call.repository,
+            task: input.call.task,
+            branch: input.call.branch ?? null,
+            agent: input.call.agent,
+            model: input.call.model ?? null,
+            planToken: plan.token,
+            githubToken: account.token,
+          },
+          context.cancellationSignal,
+        );
+        const { fullDiff: _fullDiff, status, ...rest } = outcome;
+        await settleTask(input, { ...rest, status: status === 'push-failed' ? 'failed' : status });
+      } finally {
+        clearInterval(heartbeat);
+      }
+    },
+    interruptTaskCodingRun: (input: TaskCodingRunWorkflowInput) =>
+      settleTask(input, {
+        status: 'failed',
+        message: 'The coding run was interrupted before it finished.',
+        files: [],
+        diff: '',
+        diffTruncated: false,
+      }),
   };
 }
 
-/** Starts one `codingRun` workflow per run. */
+/** Starts one `codingRun` or `taskCodingRun` workflow per run. */
 export function createCodingRunDispatcher() {
   const connection = Connection.lazy(temporalConnectionOptions());
   const client = new Client({ connection, namespace: process.env.TEMPORAL_NAMESPACE ?? 'default' });
@@ -147,5 +229,16 @@ export function createCodingRunDispatcher() {
       }),
     );
   };
-  return { start, close: () => connection.close() };
+  const startTask = async (input: TaskCodingRunWorkflowInput) => {
+    await connection.withDeadline(Date.now() + 5000, () =>
+      client.workflow.start('taskCodingRun', {
+        workflowId: `task-coding-run-v1-${input.workspaceId}-${input.callId}`,
+        taskQueue,
+        args: [input],
+        workflowIdConflictPolicy: 'USE_EXISTING',
+        workflowIdReusePolicy: 'ALLOW_DUPLICATE',
+      }),
+    );
+  };
+  return { start, startTask, close: () => connection.close() };
 }

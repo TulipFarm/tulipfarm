@@ -217,6 +217,7 @@ const coreChatTools = new Set(
     'browser.signIn',
     'browser.upload',
     'execution.run',
+    'coding.run',
     'files.read',
     'images.generate',
     'agents.delegate',

@@ -27,6 +27,8 @@ export type CodingRunRecord = {
   turnId: string;
   generation: number;
   agent: CodingAgent;
+  /** Optional model ID passed to the coding agent CLI; null to use the CLI default. */
+  model?: string | null;
   repository: string;
   branch: string | null;
   task: string;
@@ -43,6 +45,8 @@ const runningGraceMs = 5 * 60 * 1000;
 const runTable = (tx: CodingRunTransaction) => qualified(tx.schema, 'tf_coding_runs');
 /** The common migration that stores the GitHub login a run clones with. */
 const githubLoginVersion = 88;
+/** The common migration that stores the optional model ID for a coding run. */
+const modelVersion = 127;
 
 const rowSchema = z.object({
   id: uuidSchema,
@@ -52,6 +56,7 @@ const rowSchema = z.object({
   turn_id: uuidSchema,
   generation: z.number().int(),
   agent: z.enum(codingAgents),
+  model: z.string().nullable(),
   repository: z.string(),
   branch: z.string().nullable(),
   task: z.string(),
@@ -72,7 +77,8 @@ async function loadRow(tx: CodingRunTransaction, id: string): Promise<Row | unde
   return rowSchema.optional().parse(
     (
       await tx.client.query(
-        `SELECT id, membership_id, user_id, conversation_id, turn_id, generation, agent, repository, branch, task,
+        `SELECT id, membership_id, user_id, conversation_id, turn_id, generation, agent,
+           to_jsonb(r)->>'model' AS model, repository, branch, task,
            plan_owner_membership_id, to_jsonb(r)->>'github_login' AS github_login, digest, decision, decision_command_id, status, expires_at, result,
            expires_at <= clock_timestamp() AS expired,
            COALESCE(deadline_at <= clock_timestamp(), false) AS overdue
@@ -90,6 +96,7 @@ const recordOf = (row: Row): CodingRunRecord => ({
   turnId: row.turn_id,
   generation: row.generation,
   agent: row.agent,
+  model: row.model,
   repository: row.repository,
   branch: row.branch,
   task: row.task,
@@ -116,6 +123,7 @@ function viewOf(row: Row): CodingRunView {
     id: row.id,
     conversationId: row.conversation_id,
     agent: row.agent,
+    model: row.model,
     repository: row.repository,
     branch: row.branch,
     task: row.task,
@@ -131,28 +139,51 @@ function viewOf(row: Row): CodingRunView {
 /** Records a run for its member's decision. Proposing the same call again changes nothing. */
 export async function proposeCodingRun(storage: CodingRunStorage, workspaceId: string, run: CodingRunRecord) {
   await storage.transaction(workspaceId, commonCompatibility, tx => {
-    // Workspaces below the migration have no github_login column; their runs keep the login unstored.
-    const login = ((tx as { commonVersion?: number }).commonVersion ?? 0) >= githubLoginVersion;
+    const version = (tx as { commonVersion?: number }).commonVersion ?? 0;
+    const login = version >= githubLoginVersion;
+    const hasModel = version >= modelVersion;
+    const columns = [
+      'id',
+      'membership_id',
+      'user_id',
+      'conversation_id',
+      'turn_id',
+      'generation',
+      'agent',
+      'repository',
+      'branch',
+      'task',
+      'plan_owner_membership_id',
+      'digest',
+      'expires_at',
+      ...(login ? ['github_login'] : []),
+      ...(hasModel ? ['model'] : []),
+    ];
+    const values: unknown[] = [
+      run.id,
+      run.actor.membershipId,
+      run.actor.userId,
+      run.conversationId,
+      run.turnId,
+      run.generation,
+      run.agent,
+      run.repository,
+      run.branch,
+      run.task,
+      run.planOwnerMembershipId,
+      run.digest,
+      CODING_RUN_APPROVAL_MS,
+      ...(login ? [run.githubLogin] : []),
+      ...(hasModel ? [run.model ?? null] : []),
+    ];
+    const placeholders = values.map((_, index) =>
+      index === 12 ? `clock_timestamp() + $${index + 1} * interval '1 millisecond'` : `$${index + 1}`,
+    );
     return tx.client.query(
-      `INSERT INTO ${runTable(tx)} (id, membership_id, user_id, conversation_id, turn_id, generation, agent, repository, branch, task, plan_owner_membership_id, digest, expires_at${login ? ', github_login' : ''})
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, clock_timestamp() + $13 * interval '1 millisecond'${login ? ', $14' : ''})
+      `INSERT INTO ${runTable(tx)} (${columns.join(', ')})
+       VALUES (${placeholders.join(', ')})
        ON CONFLICT (id) DO NOTHING`,
-      [
-        run.id,
-        run.actor.membershipId,
-        run.actor.userId,
-        run.conversationId,
-        run.turnId,
-        run.generation,
-        run.agent,
-        run.repository,
-        run.branch,
-        run.task,
-        run.planOwnerMembershipId,
-        run.digest,
-        CODING_RUN_APPROVAL_MS,
-        ...(login ? [run.githubLogin] : []),
-      ],
+      values,
     );
   });
 }
