@@ -163,7 +163,7 @@ import {
 } from './reply-context.ts';
 import type { ReplyStatus } from '@tulipfarm/conversations/events';
 import type { AppKind } from '@tulipfarm/apps';
-import { toolDisplayName } from '@tulipfarm/conversations/tool-activity';
+import { toolActivityLabels, toolDisplayName } from '@tulipfarm/conversations/tool-activity';
 import { modelCallTimeoutMs } from '@tulipfarm/config/timeouts';
 import type { ChatDecisions } from './decisions.ts';
 import { modelFallbackReason, type ModelFallbackReason } from '@tulipfarm/config/model-fallback';
@@ -2289,6 +2289,45 @@ const unfinishedNote =
 const unfinishedReply =
   'I stopped before finishing this request. Check Tool activity for what ran, then ask me to continue.';
 const unfinishedNoToolsReply = "I stopped before finishing this request. Ask me to continue when you're ready.";
+const activityByNativeName = new Map(
+  Object.entries(toolActivityLabels).map(([tool, label]) => [nativeToolName(tool), label]),
+);
+const toolErrorCode = (output: string) => {
+  try {
+    const parsed: unknown = JSON.parse(output.slice(output.indexOf('{')));
+    const value = z
+      .object({ error: z.string().optional(), result: z.object({ error: z.string() }).partial().optional() })
+      .safeParse(parsed);
+    return value.success ? (value.data.result?.error ?? value.data.error) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+/** Ends a reply that stopped early, naming each step whose latest run in this reply failed and why. */
+function unfinishedReplyFor(items: readonly LoopItem[]): string {
+  const outcomes = new Map<string, string | undefined>();
+  for (const item of items)
+    if (item.kind === 'results')
+      for (const result of item.results) {
+        const label = activityByNativeName.get(result.name);
+        if (!label) continue;
+        const code = toolErrorCode(result.output);
+        outcomes.delete(label);
+        outcomes.set(label, code === 'rows-already-added' ? undefined : code);
+      }
+  const failed = [...outcomes].filter((entry): entry is [string, string] => entry[1] !== undefined);
+  if (!failed.length) return unfinishedReply;
+  const cause = (code: string) =>
+    code === 'internal-error'
+      ? 'failed because of a problem in TulipFarm'
+      : code === 'access-denied'
+        ? 'was denied'
+        : code === 'source-unavailable'
+          ? 'could not reach a source it needs'
+          : 'failed';
+  const steps = failed.map(([label, code]) => `${label} ${cause(code)}`);
+  return `I couldn't finish this request. ${steps.join('. ')}. Check Tool activity for details, then ask me to try again.`;
+}
 /** Ends an app chat's reply that claimed an edit or build it did not make; nothing in the app changed in it. */
 const appUnchangedReply =
   "I stopped before changing or building the app, so nothing in it changed in this reply. Ask me to continue when you're ready.";
@@ -5702,7 +5741,7 @@ export async function inferWithTools(
           : guard.stalled || guard.writeFailuresSpent
             ? toolLoopReply
             : toolLimitReply;
-    if (finalizing && planCreationAttempted && !planCreated) return finish(unfinishedReply, true);
+    if (finalizing && planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
     // A forced table tool runs only while no row change has been tried, and the change only after a schema that read.
     // A forced change that used a wrong table ID is forced once more, with the ID its result names.
     const lastResults = [...items].reverse().find(item => item.kind === 'results');
@@ -6616,7 +6655,7 @@ export async function inferWithTools(
             const failureReply = fileJob.checkerFailedReply(candidate);
             if (failureReply) return finish(failureReply, true);
           }
-          if (planCreationAttempted && !planCreated) return finish(unfinishedReply, true);
+          if (planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
           const safeUnchecked =
             !directoryLeak &&
             (!rowReviewCheckNeeded || !localCorrection) &&
@@ -6646,7 +6685,7 @@ export async function inferWithTools(
           !fileJob.attempted &&
           (checked.status === 'completed' || checked.status === 'continue')
         ) {
-          if (finalizing || completionCorrections++ >= 2) return finish(unfinishedReply, true);
+          if (finalizing || completionCorrections++ >= 2) return finish(unfinishedReplyFor(items), true);
           forceTool = nativeToolName('files.create');
           for (const name of activeCatalog.load([forceTool])) lastUsed.set(name, step);
           items.push(
@@ -6851,7 +6890,7 @@ export async function inferWithTools(
       if (completionCorrections++ >= 2) {
         // Corrections are spent, so the reply ends with an answer rather than failing after its tools ran.
         recordChatCompletionCheck('exhausted');
-        if (planCreationAttempted && !planCreated) return finish(unfinishedReply, true);
+        if (planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
         if (rowReviewMissing) return finish(rowReviewStoppedReply, true);
         // A row write held back behind a waiting card ends by naming that card's change and the request it did not take.
         const heldWrite = heldBackWrites(items)[0];
@@ -6888,7 +6927,7 @@ export async function inferWithTools(
           const ran = appToolsRan(items);
           return finish(
             ran.has('apps.files.write') || ran.has('apps.files.delete') || ran.has(buildTool)
-              ? unfinishedReply
+              ? unfinishedReplyFor(items)
               : appUnchangedReply,
             true,
           );
@@ -6905,7 +6944,7 @@ export async function inferWithTools(
           (workToolUsed || !claimsActionOutcome(answer));
         // Tool activity is only shown once a tool ran in this turn.
         if (!calls) return finish(grounded ? `${answer}\n\n${unfinishedNoToolsReply}` : unfinishedNoToolsReply, true);
-        return finish(grounded ? `${answer}\n\n${unfinishedNote}` : unfinishedReply, true);
+        return finish(grounded ? `${answer}\n\n${unfinishedNote}` : unfinishedReplyFor(items), true);
       }
       // An app reply that claimed work no tool did must call the next app tool that work needs.
       if (appUnbacked && !forceTool) {

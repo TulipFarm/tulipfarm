@@ -988,6 +988,26 @@ test('a grounded answer the check keeps rejecting is sent with a note that the r
   assert.equal(requests, 7);
 });
 
+test('a reply that stops after a failed step names that step and its cause', async t => {
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json(
+      ++requests === 1
+        ? nativeReply('azure', { calls: [use('tables.definitions')] })
+        : requests % 2 === 0
+          ? nativeReply('azure', { text: promise })
+          : selectReply('azure', verdict('continue')),
+    ),
+  );
+  const result = await inferWithTools(nativeRoutes.azure, [{ role: 'user', text: 'Import the leads.' }], async () => ({
+    result: { error: 'internal-error', instruction: 'Tell them this step failed because of a problem in TulipFarm.' },
+  }));
+  assert.equal(
+    result.text,
+    "I couldn't finish this request. Listing business tables failed because of a problem in TulipFarm. Check Tool activity for details, then ask me to try again.",
+  );
+});
+
 test('a reply that ran no tool and keeps claiming a write ends without pointing to Tool activity', async t => {
   const outcomes = checkOutcomes(t);
   const requests = [];

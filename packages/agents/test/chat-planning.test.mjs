@@ -242,7 +242,10 @@ test('an unbacked saved-plan claim gets a repair round before stopping', async t
   assert.equal(round, 4);
 });
 
-for (const error of ['planning-coverage', 'access-denied'])
+for (const [error, cause] of [
+  ['planning-coverage', 'failed'],
+  ['access-denied', 'was denied'],
+])
   test(`unbacked saved-plan claims stop only after correction retries are exhausted: ${error}`, async t => {
     let round = 0;
     t.mock.method(globalThis, 'fetch', async (_url, init) => {
@@ -276,7 +279,7 @@ for (const error of ['planning-coverage', 'access-denied'])
     );
     assert.equal(
       result.text,
-      'I stopped before finishing this request. Check Tool activity for what ran, then ask me to continue.',
+      `I couldn't finish this request. Planning the work ${cause}. Check Tool activity for details, then ask me to try again.`,
     );
     assert.equal(round, 4, 'the model receives both available correction rounds before stopping');
   });
@@ -302,7 +305,7 @@ test('a failed completion check cannot approve a plan creation failure', async t
   );
   assert.equal(
     result.text,
-    'I stopped before finishing this request. Check Tool activity for what ran, then ask me to continue.',
+    "I couldn't finish this request. Planning the work failed. Check Tool activity for details, then ask me to try again.",
   );
 });
 
