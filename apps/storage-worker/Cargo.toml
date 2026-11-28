@@ -1,0 +1,25 @@
+[package]
+name = "tulipfarm-storage-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "tulipfarm-storage-worker"
+path = "src/main.rs"
+
+[dependencies]
+tulipfarm-config = { workspace = true }
+tulipfarm-db = { workspace = true }
+tulipfarm-keyring = { workspace = true }
+tulipfarm-telemetry = { workspace = true }
+futures = { workspace = true }
+temporalio-client = { workspace = true }
+temporalio-common = { workspace = true }
+temporalio-macros = { workspace = true }
+temporalio-sdk = { workspace = true }
+temporalio-workflow = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"] }
+tracing = { workspace = true }
+uuid = { workspace = true }
