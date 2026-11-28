@@ -233,6 +233,7 @@ import { supportedAgentToolRuntimes, toolNameSchema } from './tool-capabilities.
 import { createAgentSetup, type AgentSetupOptions } from './setup.ts';
 import { delegateCallSchema, type DelegateCall } from './subagent-contracts.ts';
 import type { AppKind } from '@tulipfarm/apps';
+import { compactSchema } from './compact-schema.ts';
 import { appPageToolCallSchemas, appPageToolDescriptions, type AppPages } from './app-page-tools.ts';
 import { appToolCallSchemas, appToolDescriptions, type AppEditing } from './app-tools.ts';
 import {
@@ -261,7 +262,7 @@ const importSelectionExample = {
   conversions: { Amount: 'numeric', 'Order date': 'date' },
   empty: 'null',
 };
-const tableProposalInputSchema = tableProposalJsonSchema();
+const tableProposalInputSchema = compactSchema(tableProposalJsonSchema());
 const tableProposalInput = z
   .string()
   .max(1048576)

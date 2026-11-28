@@ -310,7 +310,21 @@ test('deferred discovery names are visible outside the search description withou
   catalog.search('agents_draft');
   const next = nativeChatTools(undefined, false, loaded);
   assert.ok(next.tools.some(tool => tool.name === 'agents_draft'));
-  assert.ok(!next.discovery.includes('agents_draft'), 'the index follows the current loaded set');
+  assert.equal(next.discovery, catalog.discovery, 'loading a tool leaves the index unchanged');
+  const before = catalog.tools.map(tool => tool.name);
+  const after = next.tools.map(tool => tool.name);
+  assert.deepEqual(
+    after.filter(name => !loaded.has(name)),
+    before,
+    'loading a tool leaves the other tools in place',
+  );
+  next.load(['workflows.draft']);
+  const reloaded = new Set([...loaded].reverse());
+  assert.deepEqual(
+    nativeChatTools(undefined, false, reloaded).tools.map(tool => tool.name),
+    nativeChatTools(undefined, false, loaded).tools.map(tool => tool.name),
+    'the same loaded tools give the same list, whatever order loaded them',
+  );
 });
 
 test('deferred discovery uses only the current admitted catalog and has a bounded text cost', t => {

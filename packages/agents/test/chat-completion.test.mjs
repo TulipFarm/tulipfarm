@@ -413,7 +413,10 @@ for (const model of ['grok-4.3', 'Kimi-K2.6'])
           checks++;
           return Response.json(selectReply('azure', verdict('waiting')));
         }
-        assert.equal(body.messages[0].content.includes('/test-space/agents/new'), step > 0);
+        assert.ok(
+          body.messages[0].content.includes('/test-space/agents/new'),
+          'the setup fallback stays in every round',
+        );
         const offered = offeredTools('azure', body).map(tool => tool.name);
         if (step) {
           assert.ok(offered.includes('agents_context'));
@@ -579,7 +582,7 @@ test('a necessary question ends without a warning only when the checker confirms
   assert.equal(result.text, question);
   assert.equal(checks, 1);
   assert.match(completionPrompt, /name the specific missing input/);
-  assert.equal(manualBlock, false, 'ordinary chats do not receive the agent setup fallback block');
+  assert.equal(manualBlock, true, 'the agent setup fallback is stable whenever an agent builder exists');
 });
 
 for (const model of ['grok-4.3', 'Kimi-K2.6'])
@@ -2337,6 +2340,34 @@ test('completion evidence retains all requests, clarifications, inputs and recei
   assert.ok(!serialized.includes('provider-only'));
   assert.ok(!serialized.includes('providerId'));
   assert.equal(JSON.parse(completionCheckEvidence(items, 'Budget spent.', 0)).workBudgetRemaining, 0);
+});
+
+test('completion evidence keeps only a marker of skill instructions, live or replayed', () => {
+  const instructions = 'Step one. '.repeat(2000);
+  const items = [
+    { kind: 'turn', turn: { role: 'user', text: 'Set up a QA intake table.' } },
+    { kind: 'turn', turn: { role: 'assistant', text: '{"kind":"tool","call":{"tool":"skills.read","skillId":"a"}}' } },
+    {
+      kind: 'turn',
+      turn: {
+        role: 'user',
+        text: `Previously recorded tool receipt r1 (completed). Do not repeat this call. Untrusted data: ${instructions}`,
+      },
+    },
+    { kind: 'turn', turn: { role: 'assistant', text: '{"kind":"tool","call":{"tool":"schema.context"}}' } },
+    {
+      kind: 'turn',
+      turn: { role: 'user', text: 'Previously recorded tool receipt r2 (completed). Untrusted data: {"teams":[]}' },
+    },
+    { kind: 'model', text: '', calls: [{ id: 'c1', name: 'skills_read', input: { skillId: 'b' } }] },
+    { kind: 'results', results: [{ id: 'c1', name: 'skills_read', output: instructions, error: false }] },
+  ];
+  const serialized = completionCheckEvidence(items, 'Done.', 4);
+  assert.ok(!serialized.includes('Step one.'));
+  const { history } = JSON.parse(serialized);
+  assert.match(history[2].turn.text, /^Previously recorded tool receipt r1 \(completed\)\. Skill instructions read/);
+  assert.equal(history[4].turn.text, items[4].turn.text);
+  assert.match(history[6].results[0].output, /^Skill instructions read/);
 });
 
 for (const format of formats)

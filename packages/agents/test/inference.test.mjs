@@ -485,37 +485,28 @@ test('Google replays raw model parts, including thought signatures, and answers 
 });
 
 for (const format of formats)
-  test(`${format} runs nothing when a write shares a response with other calls`, async t => {
+  test(`${format} runs the reads of a response that also asks for a write, and holds the write`, async t => {
     const calls = [
       use('web.fetch', { url: 'https://example.com/' }, 'Reading the page'),
       use('files.create', { name: 'output', format: 'txt', content: 'write' }, 'Saving the file'),
     ];
-    const wire = await boundary(t, (_req, res) => res.end(JSON.stringify(nativeReply(format, { calls }))));
-    const steps = [];
-    const reply = await inferWithTools(
-      chatRoutes[format],
-      [{ role: 'user', text: 'Read and save' }],
-      () => assert.fail('A mixed batch dispatched'),
-      async ({ step }) => {
-        steps.push(step);
-        return async () => {};
-      },
+    let round = 0;
+    const wire = await boundary(t, (_req, res) =>
+      res.end(JSON.stringify(nativeReply(format, round++ ? { text: 'I read the page.' } : { calls }))),
     );
-    assert.match(reply.text, /^I stopped after three tries because I couldn't make a valid change/);
-    assert.deepEqual(steps, [0, 1, 2, 3]);
+    const ran = [];
+    await inferWithTools(chatRoutes[format], [{ role: 'user', text: 'Read and save' }], async call => {
+      ran.push(call.tool);
+      return { text: 'Example page' };
+    });
+    assert.deepEqual(ran, ['web.fetch']);
     const results = toolResults(format, wire.received[1].body);
-    assert.deepEqual(
-      results.map(result => result.output),
-      [
-        'Not run because another call in the same response was invalid. Request it again if it is still necessary.',
-        'Not run. Request a tool that changes data alone, in its own response. Read-only tools can run together.',
-      ],
+    assert.equal(results.length, 2);
+    assert.doesNotMatch(results[0].output, /^Not run/);
+    assert.equal(
+      results[1].output,
+      'Not run, because a tool that changes data must be requested alone. The read-only calls of this response ran. Request this call again on its own if it is still needed.',
     );
-    if (format === 'anthropic' || format === 'google')
-      assert.deepEqual(
-        results.map(result => result.error),
-        [true, true],
-      );
   });
 
 test('invalid calls run nothing, and a batch beyond the remaining call budget stops before dispatch', async t => {

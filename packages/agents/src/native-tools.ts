@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { chatCallSchema, discoverTools, frameworkCallSchema, type FrameworkCall, type ToolName } from './tools.ts';
 import type { AppKind } from '@tulipfarm/apps';
+import { compactSchema } from './compact-schema.ts';
 import { type McpModelCatalog } from './mcp-contracts.ts';
 
 /** One provider-native function definition. Provider names allow only letters, digits, `_`, and `-`. */
@@ -54,24 +55,6 @@ function withActivity(schema: Record<string, unknown>, tool: string): Record<str
   };
 }
 
-/**
- * The model-facing schema without patterns that `format` already names (UUIDs, dates) or that are too long to teach
- * the model anything, such as calendar-aware date checks. They repeat in every ID field and cost most of a tool's
- * tokens. Resolve still validates every call against the full schema.
- */
-function compactSchema(schema: Record<string, unknown>) {
-  return JSON.parse(
-    JSON.stringify(schema, function (this: { format?: string }, key, value: unknown) {
-      if (key === 'pattern' && (this.format || (typeof value === 'string' && value.length > 100))) return undefined;
-      if (key === 'allOf' && Array.isArray(value)) {
-        const kept = value.filter(part => !(object(part) && Object.keys(part).join() === 'pattern'));
-        return kept.length ? kept : undefined;
-      }
-      return value;
-    }),
-  );
-}
-
 function rowParameters(tool: string, schema: Record<string, unknown>) {
   const compact = compactSchema(schema);
   // Share the core create tool's value vocabulary; resolve still validates every typed patch.
@@ -83,6 +66,13 @@ function rowParameters(tool: string, schema: Record<string, unknown>) {
       additionalProperties: true,
       description:
         'Partial field-ID keyed values. Use the same typed value objects as rows_create_batch and rows_list results, matching schema.inspect. Omitted fields stay unchanged.',
+    };
+  // agents_draft carries the full trigger schema; repeating it here doubles its cost, and resolve validates it.
+  if (tool === 'agents.context')
+    compact.properties.triggers.items = {
+      type: 'object',
+      description:
+        'One bare Workflow trigger such as {"kind":"row",...}: the `trigger` value of an agents_draft input.setup.triggers item, without its id and label.',
     };
   return compact;
 }
@@ -290,7 +280,7 @@ const searchSchema = z.strictObject({ query: z.string().trim().min(1).max(200) }
 export function deferredToolIndex(remaining: readonly string[]): string {
   if (!remaining.length) return '';
   const heading =
-    '# Deferred tools\nThese tools are available, but their argument schemas are not loaded. Call tools_search with a listed name or purpose, then call the loaded tool on the next step. Do not report a listed tool as unavailable or substitute helper agents or invented HTTP endpoints for it. Loading a schema does not grant permission or approve an action.\n';
+    '# Deferred tools\nThese tools are available. A listed tool missing from your tool definitions is not loaded yet: call tools_search with its name or purpose, then call it on the next step. Do not report a listed tool as unavailable or substitute helper agents or invented HTTP endpoints for it. Loading a schema does not grant permission or approve an action.\n';
   const overflow = '\nMore tools are available through tools_search by purpose.';
   // Keep the entire index within 4 KiB (1,024 estimated tokens), including its instructions and overflow notice.
   const names: string[] = [];
@@ -333,8 +323,9 @@ export function nativeChatTools(
   if (!full.tools.length) throw new Error('tool-catalog-empty');
   if (!loaded) return { ...full, discovery: '', load: () => [], search: () => [] };
   const deferred = full.tools.filter(tool => !coreChatTools.has(tool.name) && !tool.name.startsWith('mcp_'));
-  const offered = (tool: NativeTool) => !deferred.includes(tool) || loaded.has(tool.name);
-  const remaining = deferred.filter(tool => !loaded.has(tool.name));
+  // Loaded tools follow the core tools in catalog order, whatever loaded them, so the same tools always make the same
+  // cached prefix: a resumed turn reloads them by another path. The index lists every deferred tool and never changes.
+  const loadedTools = deferred.filter(tool => loaded.has(tool.name));
   const search = {
     name: toolSearchName,
     description:
@@ -347,8 +338,12 @@ export function nativeChatTools(
     },
   };
   return {
-    tools: [...full.tools.filter(offered), ...(remaining.length ? [search] : [])],
-    discovery: deferredToolIndex(remaining.map(tool => tool.name)),
+    tools: [
+      ...full.tools.filter(tool => !deferred.includes(tool)),
+      ...loadedTools,
+      ...(deferred.length ? [search] : []),
+    ],
+    discovery: deferredToolIndex(deferred.map(tool => tool.name)),
     load(names) {
       const requested = new Set(names.slice(0, 16).map(nativeToolName));
       const added = deferred.filter(tool => requested.has(tool.name) && !loaded.has(tool.name));

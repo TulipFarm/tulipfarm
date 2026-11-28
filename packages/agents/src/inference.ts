@@ -1718,6 +1718,9 @@ type LoopItem =
 /** Every framework tool's native name, including tools a chat has not loaded yet. */
 const nativeFrameworkToolNames = new Set(toolNameSchema.options.map(nativeToolName));
 const presentChoiceName = nativeToolName('present.choice');
+const skillsReadName = nativeToolName('skills.read');
+/** One skill file: its instructions, or one of its reference resources. */
+const skillReadKey = (skillId: string, resource?: string) => JSON.stringify([skillId, resource ?? '']);
 const webToolNames = new Set(['web.search', 'web.fetch'].map(nativeToolName));
 const webResultNames = new Set(['web.search', 'web.fetch']);
 const webWithheldPrompt =
@@ -2296,8 +2299,13 @@ const agentAuthoringRefusal = (text: string) =>
   /\b(?:agents[._](?:context|draft)|(?:drafting|authoring) tools?)\b`?(?: tool| function)?(?:\s+|:\s*)(?:(?:(?:is|are)\s+)?(?:currently\s+)?(?:unavailable|not (?:available|offered|enabled|provided))|(?:isn't|isn’t|aren't|aren’t)\s+(?:currently\s+)?(?:available|offered|enabled|provided))\b|\b(?:i|we) (?:do not|don't|don’t) have (?:access to )?(?:the )?`?(?:agents[._](?:context|draft)|(?:drafting|authoring) tools?)\b/i.test(
     text,
   );
+/** Agent setup lookups change nothing, so they may share a response with reads like any read-only call. */
+const setupLookups = new Set(['agents.context', 'agents.status', 'slack.resolve']);
+const batchesWithReads = (call: FrameworkCall) => readOnlyCall(call) || setupLookups.has(call.tool);
 const writeAlone =
   'Not run. Request a tool that changes data alone, in its own response. Read-only tools can run together.';
+const writeHeld =
+  'Not run, because a tool that changes data must be requested alone. The read-only calls of this response ran. Request this call again on its own if it is still needed.';
 const chatSystemBlocks = (projectInstructions?: string) =>
   projectInstructions?.trim() ? [toolSystemPrompt, projectInstructionsPrompt(projectInstructions)] : [toolSystemPrompt];
 const completionCheckSchema = z.strictObject({
@@ -3706,9 +3714,10 @@ type EvidenceEntry =
   | { kind: 'omitted'; entries: number };
 
 /**
- * The stopping check's evidence: the conversation, this reply's calls and results, and the candidate answer. With
- * `maxBytes`, it is trimmed to fit, never refused: tool outputs are cut to a short preview oldest first, then the oldest
- * entries are dropped except the person's latest request, and finally every remaining text is cut evenly.
+ * The stopping check's evidence: the conversation, this reply's calls and results, and the candidate answer. Skill
+ * instructions prove no outcome, so only a marker of each skill read stays. With `maxBytes`, it is trimmed to fit, never
+ * refused: tool outputs are cut to a short preview oldest first, then the oldest entries are dropped except the
+ * person's latest request, and finally every remaining text is cut evenly.
  */
 export function completionCheckEvidence(
   items: readonly LoopItem[],
@@ -3722,8 +3731,28 @@ export function completionCheckEvidence(
     if (item.kind === 'results')
       for (const result of item.results)
         if (madeCard(result)) reviewCards[result.name] = (reviewCards[result.name] ?? 0) + 1;
-  let history: EvidenceEntry[] = items.map(item => {
-    if (item.kind === 'turn') return { kind: item.kind, turn: textTurn(item.turn) };
+  const skillRead = 'Skill instructions read; they prove no outcome.';
+  const replayedSkillRead = (turn: ChatTextTurn | undefined) => {
+    if (turn?.role !== 'assistant') return false;
+    try {
+      const parsed: unknown = JSON.parse(turn.text);
+      return z.object({ kind: z.literal('tool'), call: z.object({ tool: z.literal('skills.read') }) }).safeParse(parsed)
+        .success;
+    } catch {
+      return false;
+    }
+  };
+  let history: EvidenceEntry[] = items.map((item, index) => {
+    if (item.kind === 'turn') {
+      const turn = textTurn(item.turn);
+      const before = items[index - 1];
+      return turn.role === 'user' &&
+        turn.text.startsWith('Previously recorded tool receipt ') &&
+        before?.kind === 'turn' &&
+        replayedSkillRead(textTurn(before.turn))
+        ? { kind: item.kind, turn: { ...turn, text: `${turn.text.split('. ')[0]}. ${skillRead}` } }
+        : { kind: item.kind, turn };
+    }
     if (item.kind === 'model')
       return {
         kind: item.kind,
@@ -3732,7 +3761,12 @@ export function completionCheckEvidence(
       };
     return {
       kind: item.kind,
-      results: item.results.map(({ id, name, output, error }) => ({ id, name, output, error })),
+      results: item.results.map(({ id, name, output, error }) => ({
+        id,
+        name,
+        output: name === skillsReadName && !error ? skillRead : output,
+        error,
+      })),
     };
   });
   const render = () =>
@@ -4668,7 +4702,21 @@ export async function inferWithTools(
         for (const result of item.results)
           if (result.reviewCard)
             result.reviewPending = pending.has(`${result.reviewCard.kind}:${result.reviewCard.id}`);
-    return pending.size ? [...new Set(pending.values())].join('\n\n') : undefined;
+    if (!pending.size) return undefined;
+    const receipt = [...new Set(pending.values())].join('\n\n');
+    const next = [...pending.keys()].some(key => key.startsWith('table:')) ? setupAfterTable() : undefined;
+    return next ? `${receipt}\n\n${next}` : receipt;
+  };
+  /** The agent and workflow this turn set out to prepare but did not, which a pending table card ends the reply before. */
+  const setupAfterTable = () => {
+    const drafted = (name: string) =>
+      items.some(item => item.kind === 'results' && item.results.some(entry => entry.name === name && madeCard(entry)));
+    const remaining = [
+      ...(activeBuiltinSkills.has('agent-authoring') && !drafted('agents_draft') ? ['agent'] : []),
+      ...(activeBuiltinSkills.has('workflow-authoring') && !drafted('workflows_draft') ? ['workflow'] : []),
+    ];
+    if (!remaining.length) return undefined;
+    return `The ${remaining.join(' and ')} you asked for ${remaining.length > 1 ? 'are' : 'is'} not prepared yet. After you approve this table, tell me to continue and I'll prepare ${remaining.length > 1 ? 'them' : 'it'} for review.`;
   };
   const skillReviewReply = () => {
     const draft = items
@@ -5145,6 +5193,8 @@ export async function inferWithTools(
    * Returns the model's rejected tool request with a correction. After the third correction in a reply the model
    * gets no more tools and states in plain text what it could not do, so the reply still ends with an answer.
    */
+  /** Writes held back from this round's batch while its reads run; every result list of the round includes them. */
+  let heldWrites: ToolResult[] = [];
   const reject = (results: ToolResult[], reason: ToolRejection, tools: readonly string[]) => {
     log('warn', 'activity', 'call_failed', {
       operation: 'chat.tool-rejected',
@@ -5154,7 +5204,8 @@ export async function inferWithTools(
     });
     lastRejection = reason;
     if (corrections++ >= 2) rejectionsSpent = true;
-    items.push({ kind: 'results', results });
+    items.push({ kind: 'results', results: [...results, ...heldWrites] });
+    heldWrites = [];
   };
   let previousCatalog: string | undefined;
   let previousMemory: string | undefined;
@@ -5163,7 +5214,20 @@ export async function inferWithTools(
   let webWithheld = false;
   /** The round offers connected MCP tools, so their server-written descriptions are in the model's context. */
   let mcpOffered = false;
-  const activeBuiltinSkills = new Set(tools?.builtinSkills);
+  const earlierCalls = (tools?.priorToolCalls ?? []).flatMap(call => {
+    const parsed = z.object({ tool: z.string(), skillId: z.string().optional() }).safeParse(call);
+    return parsed.success ? [parsed.data] : [];
+  });
+  // A resumed turn keeps the skills and tools its earlier steps loaded, so it neither searches again nor changes the
+  // tool list it was cached with.
+  /** Skills read in this turn whose instructions are still in context. */
+  const skillsRead = new Set<string>();
+  const activeBuiltinSkills = new Set([
+    ...(tools?.builtinSkills ?? []),
+    ...earlierCalls.flatMap(call =>
+      call.tool === 'skills.read' && call.skillId && builtinSkillTools(call.skillId).length ? [call.skillId] : [],
+    ),
+  ]);
   let authoringContextRead = false;
   let authoringDraftMade = false;
   let authoringFailure: 'context' | 'draft' | undefined;
@@ -5200,6 +5264,7 @@ export async function inferWithTools(
     [
       ...(tools?.preloadedTools ?? []),
       ...[...activeBuiltinSkills].flatMap(builtinSkillTools),
+      ...earlierCalls.map(call => call.tool),
       ...requestedTools(
         sourceMessages
           .filter(turn => turn.role === 'user')
@@ -5327,7 +5392,8 @@ export async function inferWithTools(
               (!activeBuiltinSkills.has('agent-authoring') || tool.name !== 'agents_delegate') &&
               (!webWithheld || !webToolNames.has(tool.name)),
           ),
-          ...(rereadOffered ? [toolResultReadTool] : []),
+          // Offered no later than the first tool load, which already changes the list, so compaction never changes it again.
+          ...(rereadOffered || (limits && loaded.size) ? [toolResultReadTool] : []),
           ...(renderer ? [renderer.tool] : []),
         ];
   const roundBlocks = () => [
@@ -5337,7 +5403,7 @@ export async function inferWithTools(
     ...(catalog?.discovery ? [catalog.discovery] : []),
     ...(webWithheld ? [webWithheldPrompt] : []),
     ...(mcpOffered ? [mcpCatalogPrompt] : []),
-    ...(tools?.agentBuilderUrl && activeBuiltinSkills.has('agent-authoring')
+    ...(tools?.agentBuilderUrl
       ? [
           `If an agent setup cannot be prepared, say why plainly at the first failed prerequisite, stop without repeated helpers, and link to [Configure manually](${tools.agentBuilderUrl}). Do not expose internal tool names.`,
         ]
@@ -5363,7 +5429,7 @@ export async function inferWithTools(
     });
   /**
    * Shrinks this reply's older tool results so the next request fits, keeping the latest round verbatim: summaries
-   * from the compaction model, else stubs. Loaded tools idle for two rounds are unloaded. Never fails the reply.
+   * from the compaction model, else stubs. Loaded tools stay loaded so the tool list is stable. Never fails the reply.
    *
    * `force` follows a provider rejection for size. At 1 the goal drops to `targetPercent`, every older result is
    * summarised or stubbed (earlier summaries included), every loaded tool not called in the latest round is unloaded,
@@ -5376,7 +5442,8 @@ export async function inferWithTools(
     finalizing: boolean,
     force: 0 | 1 | 2 = 0,
   ) => {
-    if (!limits) return;
+    // A plan session's vendor keeps its own transcript and compacts it, so rewriting ours only spends summaries.
+    if (!limits || planSessionRoute(route)) return;
     const goal = Math.floor((limits.window * (force ? limits.targetPercent : limits.triggerPercent)) / 100);
     const reply = items.slice(messages.length);
     let lastRound = reply.length - 1;
@@ -5386,12 +5453,15 @@ export async function inferWithTools(
         .flatMap(item => (item.kind === 'results' ? item.results : []))
         .filter(entry => !entry.compacted && entry.output.length > stubCharacters * 2);
     const earlier = reply.filter((_, index) => index !== lastRound);
-    const older = resultsOf(earlier);
+    // Skill instructions guide every later step; stubbing them only makes the model read them back in pieces.
+    const older = resultsOf(earlier).filter(entry => force || entry.name !== skillsReadName);
     const summaries = force
       ? earlier.flatMap(item => (item.kind === 'results' ? item.results : [])).filter(e => e.compacted === 'summary')
       : [];
-    const idle = [...loaded].filter(name => (lastUsed.get(name) ?? -1) < step - (force ? 1 : 2));
+    // Unloading changes the tool list, which voids the provider's cached prefix, so it waits for a forced compaction.
+    const idle = force ? [...loaded].filter(name => (lastUsed.get(name) ?? -1) < step - 1) : [];
     if (!force && !older.length && !idle.length) return;
+    if (force) skillsRead.clear();
     const keep = (entry: ToolResult) => {
       const ref = referTo(entry, step);
       if (!stored.has(ref)) stored.set(ref, entry.output);
@@ -5669,7 +5739,7 @@ export async function inferWithTools(
       ).filter(name => catalog?.tools.some(tool => tool.name === name));
     const rowTool = forceTool || forceRender ? undefined : rowTools.shift();
     if (rowTool) forceTool = rowTool;
-    const { selected, mcp, answerStep, activeCatalog } = await withChatModelRequest('reply', async () => {
+    const sent = await withChatModelRequest('reply', async () => {
       const mcp = await observeChatDetail('round-prepare', async () => {
         await tools?.beforeRound?.();
         const mcp = await observeChatDetail('catalog', async () => tools?.catalog?.());
@@ -5969,6 +6039,7 @@ export async function inferWithTools(
         activeCatalog,
       };
     });
+    const { selected, mcp, answerStep, activeCatalog } = sent;
     if (fileQuery !== undefined) return listFiles(fileQuery);
     if (
       authoringTool &&
@@ -6916,6 +6987,7 @@ export async function inferWithTools(
         }
       }
       if (call.tool === 'skills.read' && value && typeof value === 'object' && !('error' in value)) {
+        skillsRead.add(skillReadKey(call.skillId, call.resource));
         if (builtinSkillTools(call.skillId).length) activeBuiltinSkills.add(call.skillId);
         for (const name of activeCatalog.load(builtinSkillTools(call.skillId))) lastUsed.set(name, step);
       }
@@ -6952,74 +7024,133 @@ export async function inferWithTools(
       };
     };
     guard.round();
+    heldWrites = [];
     const active = activeCatalog;
+    let stepCalls = selected.calls;
     if (selected.calls.some(call => call.name === toolSearchName)) {
-      observeChatDetailSync('discovery', () =>
-        items.push({
-          kind: 'results',
-          results: selected.calls.map(call => {
-            if (call.name !== toolSearchName)
-              return result(call, `Not run. Call ${toolSearchName} on its own first.`, true);
-            const query = z.object({ query: z.string() }).safeParse(call.input);
-            const before = loaded.size;
-            const names = query.success ? active.search(query.data.query) : [];
-            for (const name of names) lastUsed.set(name, step);
-            if (loaded.size > before) guard.progress();
-            recordChatDiscovery({
-              offered: active.tools.length,
-              loaded: loaded.size,
-              added: loaded.size - before,
-              matched: names.length,
-            });
-            return result(
+      // A search loads schemas for the next step, so only calls to tools this request did not offer wait; the rest of
+      // the response runs as usual.
+      const offered = new Set(active.tools.map(tool => tool.name));
+      const searched = observeChatDetailSync('discovery', () =>
+        selected.calls.flatMap(call => {
+          if (call.name !== toolSearchName)
+            return offered.has(call.name)
+              ? []
+              : [result(call, `Not run. ${toolSearchName} loads its schema now; call it in the next step.`, true)];
+          const query = z.object({ query: z.string() }).safeParse(call.input);
+          const before = loaded.size;
+          const names = query.success ? active.search(query.data.query) : [];
+          for (const name of names) lastUsed.set(name, step);
+          if (loaded.size > before) guard.progress();
+          recordChatDiscovery({
+            offered: active.tools.length,
+            loaded: loaded.size,
+            added: loaded.size - before,
+            matched: names.length,
+          });
+          return [
+            result(
               call,
               names.length
                 ? `Loaded: ${names.join(', ')}. Call them in the next step.`
                 : 'No unloaded tool matches. Try other words, or answer without a tool.',
               !names.length,
-            );
-          }),
+            ),
+          ];
         }),
       );
-      continue;
+      stepCalls = selected.calls.filter(call => call.name !== toolSearchName && offered.has(call.name));
+      if (!stepCalls.length) {
+        items.push({ kind: 'results', results: searched });
+        continue;
+      }
+      heldWrites.push(...searched);
     }
-    if (selected.calls.some(call => call.name === toolResultReadName)) {
-      items.push({
-        kind: 'results',
-        results: selected.calls.map(call => {
-          if (call.name !== toolResultReadName)
-            return result(call, `Not run. Call ${toolResultReadName} on its own first.`, true);
-          const read = toolResultReadSchema.safeParse(call.input);
-          const output = read.success ? stored.get(read.data.callId) : undefined;
-          if (!read.success || output === undefined)
-            return result(call, 'No stored tool result of this reply has that callId.', true);
-          const key = JSON.stringify([read.data.callId, read.data.offset]);
-          if (!chunksRead.has(key)) guard.progress();
-          chunksRead.add(key);
-          return result(call, readChunk(output, read.data.callId, read.data.offset, capBytes), false);
-        }),
+    if (stepCalls.some(call => call.name === toolResultReadName)) {
+      const readInBatch = new Set<string>();
+      // Rereads run nothing, so they are answered here and the rest of the response runs as usual.
+      const rereads = stepCalls.flatMap(call => {
+        if (call.name !== toolResultReadName) return [];
+        const read = toolResultReadSchema.safeParse(call.input);
+        const output = read.success ? stored.get(read.data.callId) : undefined;
+        if (!read.success || output === undefined)
+          return [result(call, 'No stored tool result of this reply has that callId.', true)];
+        // Each chunk already runs to the size limit, so a second read of one result in a response only repeats it.
+        if (readInBatch.has(read.data.callId))
+          return [
+            result(
+              call,
+              `Not run. This response already reads ${read.data.callId}; continue from the offset that read gives.`,
+              true,
+            ),
+          ];
+        readInBatch.add(read.data.callId);
+        const key = JSON.stringify([read.data.callId, read.data.offset]);
+        if (!chunksRead.has(key)) guard.progress();
+        chunksRead.add(key);
+        return [result(call, readChunk(output, read.data.callId, read.data.offset, capBytes), false)];
       });
-      continue;
+      const others = stepCalls.filter(call => call.name !== toolResultReadName);
+      if (!others.length) {
+        items.push({ kind: 'results', results: [...heldWrites, ...rereads] });
+        heldWrites = [];
+        continue;
+      }
+      heldWrites.push(...rereads);
+      stepCalls = others;
+    }
+    if (stepCalls.some(call => call.name === skillsReadName)) {
+      const readInBatch = new Set<string>();
+      // A skill's instructions stay in this turn's context, so reading it again only repeats them.
+      const repeats = new Set(
+        stepCalls.filter(call => {
+          if (call.name !== skillsReadName) return false;
+          const read = z.object({ skillId: z.string(), resource: z.string().optional() }).safeParse(call.input);
+          if (!read.success) return false;
+          const key = skillReadKey(read.data.skillId, read.data.resource);
+          const repeat = skillsRead.has(key) || readInBatch.has(key);
+          readInBatch.add(key);
+          return repeat;
+        }),
+      );
+      if (repeats.size) {
+        const answers = [...repeats].map(call =>
+          result(
+            call,
+            'Not run. This skill file was already read in this turn; follow the instructions it gave.',
+            true,
+          ),
+        );
+        stepCalls = stepCalls.filter(call => !repeats.has(call));
+        if (!stepCalls.length) {
+          items.push({ kind: 'results', results: [...heldWrites, ...answers] });
+          heldWrites = [];
+          continue;
+        }
+        heldWrites.push(...answers);
+      }
     }
     // Tool search can load agents_draft without the skill; a draft call still means agent setup is under way.
-    if (selected.calls.some(call => call.name === 'agents_draft')) activeBuiltinSkills.add('agent-authoring');
-    if (activeBuiltinSkills.has('agent-authoring') && selected.calls.some(call => call.name === 'agents_delegate')) {
+    if (stepCalls.some(call => call.name === 'agents_draft')) activeBuiltinSkills.add('agent-authoring');
+    if (activeBuiltinSkills.has('agent-authoring') && stepCalls.some(call => call.name === 'agents_delegate')) {
       if (authoringRecoveryAttempted) return finish(authoringStoppedReply(), true);
       authoringRecoveryAttempted = true;
       authoringRecovering = true;
       items.push({
         kind: 'results',
-        results: selected.calls.map(call =>
-          result(
-            call,
-            'Not run. Prepare this agent yourself with agents_context and agents_draft. Do not delegate setup.',
-            true,
-          ),
-        ),
+        results: stepCalls
+          .map(call =>
+            result(
+              call,
+              'Not run. Prepare this agent yourself with agents_context and agents_draft. Do not delegate setup.',
+              true,
+            ),
+          )
+          .concat(heldWrites),
       });
       continue;
     }
-    const resolved = selected.calls.map(call => {
+    const resolved = stepCalls.map(call => {
       const target = z.object({ agent: z.union([z.literal('new'), z.object({ id: z.uuid() })]) }).safeParse(call.input);
       const context =
         call.name === 'agents_draft' && target.success
@@ -7047,15 +7178,17 @@ export async function inferWithTools(
         authoringRecovering = false;
         items.push({
           kind: 'results',
-          results: resolved.map(({ native, resolved }) =>
-            result(
-              native,
-              resolved.ok
-                ? notRun
-                : `${resolved.error} Correct only the invalid fields and retry agents_draft once. Do not delegate or repeat completed reads.`,
-              true,
-            ),
-          ),
+          results: resolved
+            .map(({ native, resolved }) =>
+              result(
+                native,
+                resolved.ok
+                  ? notRun
+                  : `${resolved.error} Correct only the invalid fields and retry agents_draft once. Do not delegate or repeat completed reads.`,
+                true,
+              ),
+            )
+            .concat(heldWrites),
         });
         continue;
       }
@@ -7064,25 +7197,63 @@ export async function inferWithTools(
       const offered = unresolved.filter(
         name => nativeFrameworkToolNames.has(name) || active.tools.some(tool => tool.name === name),
       );
-      reject(
-        resolved.map(({ native, resolved }) =>
-          result(native, resolved.ok ? notRun : `${resolved.error} ${formatOnly}`, true),
-        ),
-        offered.length < unresolved.length ? 'unknown-tool' : 'invalid-arguments',
-        unresolved.map(name => (offered.includes(name) ? name : 'unknown')),
-      );
-      continue;
+      // Valid reads still run beside a call with bad arguments, so the model fixes one call instead of redoing all.
+      const readsAlongside = resolved.flatMap(({ resolved }) => (resolved.ok ? [resolved.call] : []));
+      if (
+        offered.length === unresolved.length &&
+        readsAlongside.length &&
+        readsAlongside.every(call => batchesWithReads(call))
+      ) {
+        log('warn', 'activity', 'call_failed', {
+          operation: 'chat.tool-rejected',
+          'error.type': 'invalid-arguments',
+          tool: [...new Set(unresolved)].sort().join(','),
+          attempt: corrections + 1,
+        });
+        lastRejection = 'invalid-arguments';
+        if (corrections++ >= 2) rejectionsSpent = true;
+        heldWrites.push(
+          ...resolved.flatMap(({ native, resolved }) =>
+            resolved.ok ? [] : [result(native, `${resolved.error} The other calls of this response ran.`, true)],
+          ),
+        );
+        resolved.splice(0, resolved.length, ...resolved.filter(entry => entry.resolved.ok));
+      } else {
+        reject(
+          resolved.map(({ native, resolved }) =>
+            result(native, resolved.ok ? notRun : `${resolved.error} ${formatOnly}`, true),
+          ),
+          offered.length < unresolved.length ? 'unknown-tool' : 'invalid-arguments',
+          unresolved.map(name => (offered.includes(name) ? name : 'unknown')),
+        );
+        continue;
+      }
     }
-    const valid = resolved.flatMap(({ native, resolved }) =>
+    let valid = resolved.flatMap(({ native, resolved }) =>
       resolved.ok ? [{ native, call: resolved.call, activity: resolved.activity }] : [],
     );
-    if (valid.length > 1 && valid.some(({ call }) => !readOnlyCall(call))) {
-      reject(
-        valid.map(({ native, call }) => result(native, readOnlyCall(call) ? notRun : writeAlone, true)),
-        'write-batch',
-        valid.flatMap(({ call }) => (readOnlyCall(call) ? [] : [call.tool])),
+    if (valid.length > 1 && valid.some(({ call }) => !batchesWithReads(call))) {
+      const reads = valid.filter(({ call }) => batchesWithReads(call));
+      if (!reads.length) {
+        reject(
+          valid.map(({ native }) => result(native, writeAlone, true)),
+          'write-batch',
+          valid.map(({ call }) => call.tool),
+        );
+        continue;
+      }
+      log('warn', 'activity', 'call_failed', {
+        operation: 'chat.tool-rejected',
+        'error.type': 'write-batch',
+        tool: [...new Set(valid.flatMap(({ call }) => (batchesWithReads(call) ? [] : [call.tool])))].sort().join(','),
+        attempt: corrections + 1,
+      });
+      lastRejection = 'write-batch';
+      if (corrections++ >= 2) rejectionsSpent = true;
+      heldWrites.push(
+        ...valid.flatMap(({ native, call }) => (batchesWithReads(call) ? [] : [result(native, writeHeld, true)])),
       );
-      continue;
+      valid = reads;
     }
     const mcpFailure = valid.find(({ call }) => {
       if (!isMcpCall(call)) return false;
@@ -7123,13 +7294,15 @@ export async function inferWithTools(
     if (calls + valid.length > chatToolCallLimit || fileCalls > fileJob.remainingCalls) {
       items.push({
         kind: 'results',
-        results: valid.map(({ native }) =>
-          result(
-            native,
-            `Not run. Only ${Math.max(0, Math.min(chatToolCallLimit - calls, fileCalls ? fileJob.remainingCalls : chatToolCallLimit))} tool calls remain in this turn. Request a smaller batch or summarize completed results.`,
-            true,
-          ),
-        ),
+        results: valid
+          .map(({ native }) =>
+            result(
+              native,
+              `Not run. Only ${Math.max(0, Math.min(chatToolCallLimit - calls, fileCalls ? fileJob.remainingCalls : chatToolCallLimit))} tool calls remain in this turn. Request a smaller batch or summarize completed results.`,
+              true,
+            ),
+          )
+          .concat(heldWrites),
       });
       continue;
     }
@@ -7148,6 +7321,7 @@ export async function inferWithTools(
             'Not run. This exact action already has a receipt in this turn. Use its existing result or a read-only status tool. A receipt is not proof of success; do not repeat a pending, failed, or uncertain action.',
             true,
           ),
+          ...heldWrites,
         ],
       });
       continue;
@@ -7208,6 +7382,7 @@ export async function inferWithTools(
               `The Calendar proposal was rejected before execution or review. Copy each expected literal exactly and include each requested rewritten field. Do not repeat earlier completed tools. ${JSON.stringify(mismatches)}`,
               true,
             ),
+            ...heldWrites,
           ],
         });
         continue;
@@ -7283,7 +7458,8 @@ export async function inferWithTools(
     }
     if (!valid.some(entry => entry.call.tool === 'api.request'))
       for (const [index, entry] of valid.entries()) guard.record(entry.call, outputs[index]!.output);
-    items.push({ kind: 'results', results: cap(outputs, step) }, ...imagesTurn(images));
+    items.push({ kind: 'results', results: [...cap(outputs, step), ...heldWrites] }, ...imagesTurn(images));
+    heldWrites = [];
     if (work.length) toolRounds++;
   }
 }
