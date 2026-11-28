@@ -206,10 +206,13 @@ const requestHints: [RegExp, string][] = [
   [/\bapis?\b|\bendpoints?\b|\bwebhooks?\b/iu, 'api.request'],
 ];
 
-/** The deferred tools to load before the first round for these user messages. */
-export function requestedTools(texts: readonly string[]) {
+/**
+ * The deferred tools to load before the first round for these user messages. `files` are the same turns as the model
+ * reads them, with attached files added; only they show an attachment, and only the person's own words give hints.
+ */
+export function requestedTools(texts: readonly string[], files: readonly string[] = texts) {
   return [
-    ...(texts.some(importSource) ? tableImportTools : []),
+    ...([...texts, ...files].some(importSource) ? tableImportTools : []),
     ...requestHints.filter(([words]) => texts.some(text => words.test(text))).map(([, tool]) => tool),
   ];
 }

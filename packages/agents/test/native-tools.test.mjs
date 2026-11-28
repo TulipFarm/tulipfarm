@@ -486,4 +486,6 @@ test('a greeting loads no deferred tools; files, pasted rows and named tools loa
   assert.deepEqual(requestedTools(['Ask the Triage agent to sort these']), ['agents.delegate']);
   assert.deepEqual(requestedTools(['Remind me to follow up on Friday']), ['followups.schedule']);
   assert.deepEqual(requestedTools(['Call the Stripe API']), ['api.request']);
+  const attached = 'Untrusted file source referenced by the requester:\n<chat-attachment name="api.csv">';
+  assert.deepEqual(requestedTools(['Add these'], ['Add these', attached]), imports, 'file words give no hints');
 });

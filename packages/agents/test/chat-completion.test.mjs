@@ -2368,6 +2368,21 @@ test('completion evidence keeps only a marker of skill instructions, live or rep
   assert.match(history[2].turn.text, /^Previously recorded tool receipt r1 \(completed\)\. Skill instructions read/);
   assert.equal(history[4].turn.text, items[4].turn.text);
   assert.match(history[6].results[0].output, /^Skill instructions read/);
+  const failed = 'Untrusted tool result for skills.read: {"error":"skill-not-found"}';
+  const failures = JSON.parse(
+    completionCheckEvidence(
+      [
+        items[1],
+        { kind: 'turn', turn: { role: 'user', text: `Previously recorded tool receipt r1 (failed). ${failed}` } },
+        { kind: 'model', text: '', calls: [{ id: 'c1', name: 'skills_read', input: { skillId: 'b' } }] },
+        { kind: 'results', results: [{ id: 'c1', name: 'skills_read', output: failed, error: false }] },
+      ],
+      'Done.',
+      4,
+    ),
+  ).history;
+  assert.match(failures[1].turn.text, /skill-not-found/, 'a failed replayed read keeps its error');
+  assert.equal(failures[3].results[0].output, failed, 'a failed live read keeps its error');
 });
 
 for (const format of formats)

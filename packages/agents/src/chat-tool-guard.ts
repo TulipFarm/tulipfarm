@@ -48,6 +48,18 @@ export function createChatToolGuard(
   const reads = new Set<string>();
   const api = createApiCallGuard(priorCalls, priorResults);
   const writeFailures = new Map<string, number>();
+  const failedWrite = (call: { tool: string; method?: unknown }, output: string) => {
+    if (repeatable(call) || !failedOutput(output)) return false;
+    // A failed build reports what to fix, so only other writes count toward the limit.
+    if (!rerunAfterWrite.has(call.tool)) writeFailures.set(call.tool, (writeFailures.get(call.tool) ?? 0) + 1);
+    return true;
+  };
+  // A resumed turn keeps the write failures it already had.
+  for (const { call, output } of priorResults) {
+    const parsed = z.object({ tool: z.string() }).passthrough().safeParse(call);
+    if (parsed.success && parsed.data.tool !== 'api.request')
+      failedWrite(parsed.data, typeof output === 'string' ? output : JSON.stringify(output ?? null));
+  }
   let idleRounds = 0;
   return {
     /** A write tool failed twice in this turn, so the turn stops instead of guessing a third time. */
@@ -90,10 +102,8 @@ export function createChatToolGuard(
         if (!repeatable(call)) writes.add(fingerprint(call));
         return;
       }
-      if (!repeatable(call) && failedOutput(output)) {
+      if (failedWrite(call, output)) {
         writes.add(fingerprint(call));
-        // A failed build reports what to fix, so only other writes count toward the limit.
-        if (!rerunAfterWrite.has(call.tool)) writeFailures.set(call.tool, (writeFailures.get(call.tool) ?? 0) + 1);
         return;
       }
       if (!repeatable(call)) {

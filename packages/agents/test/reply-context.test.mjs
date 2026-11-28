@@ -669,6 +669,51 @@ test('a call with bad arguments does not stop the valid reads beside it', async 
   assert.match(answers[0].bad_1, /The other calls of this response ran/);
 });
 
+test('a write beside a tool search is held, and the search is answered once', async t => {
+  const write = use(
+    'rows.create',
+    { tableId: '00000000-0000-4000-8000-000000000001', expectedAppliedRevision: 'a'.repeat(40), values: {} },
+    'Adding the lead',
+    { id: 'write_1' },
+  );
+  const answers = oneBatch(t, [{ name: 'tools_search', input: { query: 'plans' }, id: 'search_1' }, write]);
+  await inferWithTools(
+    nativeRoutes.anthropic,
+    [],
+    () => assert.fail('the write must not run'),
+    undefined,
+    false,
+    null,
+    {
+      preloadedTools: ['rows.create'],
+    },
+  );
+  assert.deepEqual(Object.keys(answers[0]), ['search_1', write.id]);
+  assert.match(answers[0][write.id], /Not run/);
+});
+
+test('Google results follow the order of their calls, held results included', async t => {
+  let outputs;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (isCompletionRequest(body)) return Response.json(completionReply('google'));
+    if (!outputs) {
+      outputs = [];
+      return Response.json(
+        nativeReply('google', { calls: [{ name: 'web_fetch', input: {}, id: 'bad_1' }, fetchCall(1)] }),
+      );
+    }
+    outputs = conversation('google', body).flatMap(item =>
+      (item.parts ?? []).filter(part => part.functionResponse).map(part => JSON.stringify(part.functionResponse)),
+    );
+    return Response.json(nativeReply('google', { text: 'Answered.' }));
+  });
+  await inferWithTools(nativeRoutes.google, [], async call => ({ text: `${call.url} page` }));
+  assert.equal(outputs.length, 2);
+  assert.match(outputs[0], /The other calls of this response ran/);
+  assert.match(outputs[1], /page/);
+});
+
 test('each skill file is read once per turn, however often the model asks for it', async t => {
   const answers = oneBatch(t, [
     {

@@ -3732,6 +3732,15 @@ export function completionCheckEvidence(
       for (const result of item.results)
         if (madeCard(result)) reviewCards[result.name] = (reviewCards[result.name] ?? 0) + 1;
   const skillRead = 'Skill instructions read; they prove no outcome.';
+  // A failed read keeps its error, which the check may need; only instruction bodies are replaced.
+  const failedRead = (payload: string) => {
+    try {
+      const parsed: unknown = JSON.parse(payload.slice(payload.indexOf('{')));
+      return !!parsed && typeof parsed === 'object' && 'error' in parsed;
+    } catch {
+      return false;
+    }
+  };
   const replayedSkillRead = (turn: ChatTextTurn | undefined) => {
     if (turn?.role !== 'assistant') return false;
     try {
@@ -3748,6 +3757,7 @@ export function completionCheckEvidence(
       const before = items[index - 1];
       return turn.role === 'user' &&
         turn.text.startsWith('Previously recorded tool receipt ') &&
+        !failedRead(turn.text) &&
         before?.kind === 'turn' &&
         replayedSkillRead(textTurn(before.turn))
         ? { kind: item.kind, turn: { ...turn, text: `${turn.text.split('. ')[0]}. ${skillRead}` } }
@@ -3764,7 +3774,7 @@ export function completionCheckEvidence(
       results: item.results.map(({ id, name, output, error }) => ({
         id,
         name,
-        output: name === skillsReadName && !error ? skillRead : output,
+        output: name === skillsReadName && !error && !failedRead(output) ? skillRead : output,
         error,
       })),
     };
@@ -5195,6 +5205,21 @@ export async function inferWithTools(
    */
   /** Writes held back from this round's batch while its reads run; every result list of the round includes them. */
   let heldWrites: ToolResult[] = [];
+  /**
+   * Answers the latest response with `results` and every held result, once each and in the order of its calls: Gemini
+   * calls without provider IDs are matched to their results by position.
+   */
+  const answer = (results: readonly ToolResult[], ...after: LoopItem[]) => {
+    const response = [...items].reverse().find(item => item.kind === 'model');
+    const order = new Map<string, number>(
+      (response?.kind === 'model' ? response.calls : []).map((call, index) => [call.id, index]),
+    );
+    const all = [...results, ...heldWrites].sort(
+      (a, b) => (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size),
+    );
+    heldWrites = [];
+    items.push({ kind: 'results', results: all }, ...after);
+  };
   const reject = (results: ToolResult[], reason: ToolRejection, tools: readonly string[]) => {
     log('warn', 'activity', 'call_failed', {
       operation: 'chat.tool-rejected',
@@ -5204,8 +5229,7 @@ export async function inferWithTools(
     });
     lastRejection = reason;
     if (corrections++ >= 2) rejectionsSpent = true;
-    items.push({ kind: 'results', results: [...results, ...heldWrites] });
-    heldWrites = [];
+    answer(results);
   };
   let previousCatalog: string | undefined;
   let previousMemory: string | undefined;
@@ -5269,6 +5293,10 @@ export async function inferWithTools(
         sourceMessages
           .filter(turn => turn.role === 'user')
           .slice(-4)
+          .map(turn => textTurn(turn).text),
+        messages
+          .filter(turn => turn.role === 'user')
+          .slice(-8)
           .map(turn => textTurn(turn).text),
       ),
     ].map(nativeToolName),
@@ -5537,6 +5565,8 @@ export async function inferWithTools(
         stub(entry);
         stubbed++;
       }
+      // A stubbed skill no longer gives its instructions, so it can be read again.
+      if (latest.some(entry => entry.name === skillsReadName)) skillsRead.clear();
       if (latest.length) {
         rereadOffered = true;
         afterTokens = estimateRound(finalizing);
@@ -5592,6 +5622,7 @@ export async function inferWithTools(
       return false;
     }
     items.length = replyStart;
+    skillsRead.clear();
     restarted = true;
     config = fallback;
     answeredBy = tools.fallback.label;
@@ -7061,7 +7092,7 @@ export async function inferWithTools(
       );
       stepCalls = selected.calls.filter(call => call.name !== toolSearchName && offered.has(call.name));
       if (!stepCalls.length) {
-        items.push({ kind: 'results', results: searched });
+        answer(searched);
         continue;
       }
       heldWrites.push(...searched);
@@ -7092,8 +7123,7 @@ export async function inferWithTools(
       });
       const others = stepCalls.filter(call => call.name !== toolResultReadName);
       if (!others.length) {
-        items.push({ kind: 'results', results: [...heldWrites, ...rereads] });
-        heldWrites = [];
+        answer(rereads);
         continue;
       }
       heldWrites.push(...rereads);
@@ -7105,9 +7135,10 @@ export async function inferWithTools(
       const repeats = new Set(
         stepCalls.filter(call => {
           if (call.name !== skillsReadName) return false;
-          const read = z.object({ skillId: z.string(), resource: z.string().optional() }).safeParse(call.input);
-          if (!read.success) return false;
-          const key = skillReadKey(read.data.skillId, read.data.resource);
+          // Only a call that runs reserves its file; an invalid one is answered with its error further down.
+          const read = active.resolve(call);
+          if (!read.ok || read.call.tool !== 'skills.read') return false;
+          const key = skillReadKey(read.call.skillId, read.call.resource);
           const repeat = skillsRead.has(key) || readInBatch.has(key);
           readInBatch.add(key);
           return repeat;
@@ -7123,8 +7154,7 @@ export async function inferWithTools(
         );
         stepCalls = stepCalls.filter(call => !repeats.has(call));
         if (!stepCalls.length) {
-          items.push({ kind: 'results', results: [...heldWrites, ...answers] });
-          heldWrites = [];
+          answer(answers);
           continue;
         }
         heldWrites.push(...answers);
@@ -7136,18 +7166,15 @@ export async function inferWithTools(
       if (authoringRecoveryAttempted) return finish(authoringStoppedReply(), true);
       authoringRecoveryAttempted = true;
       authoringRecovering = true;
-      items.push({
-        kind: 'results',
-        results: stepCalls
-          .map(call =>
-            result(
-              call,
-              'Not run. Prepare this agent yourself with agents_context and agents_draft. Do not delegate setup.',
-              true,
-            ),
-          )
-          .concat(heldWrites),
-      });
+      answer(
+        stepCalls.map(call =>
+          result(
+            call,
+            'Not run. Prepare this agent yourself with agents_context and agents_draft. Do not delegate setup.',
+            true,
+          ),
+        ),
+      );
       continue;
     }
     const resolved = stepCalls.map(call => {
@@ -7176,20 +7203,17 @@ export async function inferWithTools(
         authoringRepairAttempted = true;
         authoringRepairPending = true;
         authoringRecovering = false;
-        items.push({
-          kind: 'results',
-          results: resolved
-            .map(({ native, resolved }) =>
-              result(
-                native,
-                resolved.ok
-                  ? notRun
-                  : `${resolved.error} Correct only the invalid fields and retry agents_draft once. Do not delegate or repeat completed reads.`,
-                true,
-              ),
-            )
-            .concat(heldWrites),
-        });
+        answer(
+          resolved.map(({ native, resolved }) =>
+            result(
+              native,
+              resolved.ok
+                ? notRun
+                : `${resolved.error} Correct only the invalid fields and retry agents_draft once. Do not delegate or repeat completed reads.`,
+              true,
+            ),
+          ),
+        );
         continue;
       }
       const unresolved = resolved.filter(entry => !entry.resolved.ok).map(entry => entry.native.name);
@@ -7232,7 +7256,8 @@ export async function inferWithTools(
     let valid = resolved.flatMap(({ native, resolved }) =>
       resolved.ok ? [{ native, call: resolved.call, activity: resolved.activity }] : [],
     );
-    if (valid.length > 1 && valid.some(({ call }) => !batchesWithReads(call))) {
+    // A write must be the only call of its response, counting calls answered above, such as a tool search.
+    if (selected.calls.length > 1 && valid.some(({ call }) => !batchesWithReads(call))) {
       const reads = valid.filter(({ call }) => batchesWithReads(call));
       if (!reads.length) {
         reject(
@@ -7292,18 +7317,15 @@ export async function inferWithTools(
     }
     const fileCalls = valid.filter(entry => entry.call.tool.startsWith('files.')).length;
     if (calls + valid.length > chatToolCallLimit || fileCalls > fileJob.remainingCalls) {
-      items.push({
-        kind: 'results',
-        results: valid
-          .map(({ native }) =>
-            result(
-              native,
-              `Not run. Only ${Math.max(0, Math.min(chatToolCallLimit - calls, fileCalls ? fileJob.remainingCalls : chatToolCallLimit))} tool calls remain in this turn. Request a smaller batch or summarize completed results.`,
-              true,
-            ),
-          )
-          .concat(heldWrites),
-      });
+      answer(
+        valid.map(({ native }) =>
+          result(
+            native,
+            `Not run. Only ${Math.max(0, Math.min(chatToolCallLimit - calls, fileCalls ? fileJob.remainingCalls : chatToolCallLimit))} tool calls remain in this turn. Request a smaller batch or summarize completed results.`,
+            true,
+          ),
+        ),
+      );
       continue;
     }
     const [only] = valid;
@@ -7313,17 +7335,13 @@ export async function inferWithTools(
         continue;
       }
       log('warn', 'activity', 'call_failed', { operation: 'chat.tool-budget', 'error.type': 'duplicate-tool' });
-      items.push({
-        kind: 'results',
-        results: [
-          result(
-            only.native,
-            'Not run. This exact action already has a receipt in this turn. Use its existing result or a read-only status tool. A receipt is not proof of success; do not repeat a pending, failed, or uncertain action.',
-            true,
-          ),
-          ...heldWrites,
-        ],
-      });
+      answer([
+        result(
+          only.native,
+          'Not run. This exact action already has a receipt in this turn. Use its existing result or a read-only status tool. A receipt is not proof of success; do not repeat a pending, failed, or uncertain action.',
+          true,
+        ),
+      ]);
       continue;
     }
     const calendar = only && valid.length === 1 ? calendarTextTarget(only.call) : null;
@@ -7374,17 +7392,13 @@ export async function inferWithTools(
       const mismatches = calendarTextMismatches(binding, calendar.fields);
       if (mismatches.length) {
         if (corrections++ >= 2) return finish(calendarTextRecovery);
-        items.push({
-          kind: 'results',
-          results: [
-            result(
-              only.native,
-              `The Calendar proposal was rejected before execution or review. Copy each expected literal exactly and include each requested rewritten field. Do not repeat earlier completed tools. ${JSON.stringify(mismatches)}`,
-              true,
-            ),
-            ...heldWrites,
-          ],
-        });
+        answer([
+          result(
+            only.native,
+            `The Calendar proposal was rejected before execution or review. Copy each expected literal exactly and include each requested rewritten field. Do not repeat earlier completed tools. ${JSON.stringify(mismatches)}`,
+            true,
+          ),
+        ]);
         continue;
       }
     }
@@ -7458,8 +7472,7 @@ export async function inferWithTools(
     }
     if (!valid.some(entry => entry.call.tool === 'api.request'))
       for (const [index, entry] of valid.entries()) guard.record(entry.call, outputs[index]!.output);
-    items.push({ kind: 'results', results: [...cap(outputs, step), ...heldWrites] }, ...imagesTurn(images));
-    heldWrites = [];
+    answer(cap(outputs, step), ...imagesTurn(images));
     if (work.length) toolRounds++;
   }
 }
