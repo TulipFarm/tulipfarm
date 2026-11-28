@@ -35,3 +35,6 @@ apps/*/version.json
 # Local planning notes
 docs/plans/
 dist-test
+
+# Rust build artifacts
+/target/
