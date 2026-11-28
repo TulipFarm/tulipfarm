@@ -2,7 +2,7 @@
 name: agent-authoring
 title: Set up an agent for review
 description: Guide Basics, Skills, Access and Triggers into one bounded agent setup for human review. Use when someone wants an assistant, bot or helper, or wants to change, archive, remove or restore an existing agent.
-tools: agents.context agents.draft agents.list agents.read agents.status agents.archive agents.restore slack.resolve
+tools: agents.context agents.draft agents.list agents.read slack.resolve
 ---
 
 # Draft an agent for review
@@ -11,7 +11,7 @@ An agent has a role and bounded authority. Prepare one setup. A workspace policy
 
 Prepare the draft yourself in the main chat. Helpers cannot draft agents. Delegation is disabled during this setup. If authoring is blocked, stop at the first failed prerequisite, say plainly why no draft was prepared, and link to **Configure manually** using the supplied builder URL. Do not claim a tool is unavailable or try repeated helpers.
 
-For a larger request spanning tables, agents, and automation, use Planning in the default chat first. Keep this setup as a deliverable in that same plan; do not replace the plan with a separate agent interview. Planning itself is not a selectable capability for the saved agent.
+For a larger request spanning tables, agents, and automation, prepare the table first, then this agent with its triggers; no plan is needed. Planning itself is not a selectable capability for the saved agent.
 
 ## 1. Find out whether the agent already exists
 
@@ -20,7 +20,7 @@ For a larger request spanning tables, agents, and automation, use Planning in th
 3. Decide which case applies:
    - **New agent:** the person asks for a new or separate agent. Never update an existing agent for this request, even when a name is similar.
    - **Change an existing agent:** only when the person asks to change that agent. Read its definition with `agents.read` and call `agents.context` with its `agentId` for current policy and activation IDs.
-   - **Archive or restore:** to remove agents, call `agents.archive` with up to 20 agent IDs on one card. Archiving hides each agent, turns it off, ends its activations and archives the Workflows created for its triggers, but keeps its team, sharing and history. To bring one back, call `agents.list` with `archived: true`, then `agents.restore`; restored agents and their trigger Workflows stay off until a manager turns them on and activates them. Only someone who may delete the agent can archive or restore it, and human review still applies.
+   - **Archive or restore:** to remove agents, load `agents.archive` and `agents.restore` with `tools_search` when they are not offered, then call `agents.archive` with up to 20 agent IDs on one card. Archiving hides each agent, turns it off, ends its activations and archives the Workflows created for its triggers, but keeps its team, sharing and history. To bring one back, call `agents.list` with `archived: true`, then `agents.restore`; restored agents and their trigger Workflows stay off until a manager turns them on and activates them. Only someone who may delete the agent can archive or restore it, and human review still applies.
 
 ## 2. Resolve Basics, Skills, Access and Triggers
 
@@ -54,7 +54,7 @@ Manual use needs no external trigger. Slack and triggers are optional inactive c
 
 For Slack, use `slack.resolve` for real channels, then `agents.context` with `channels` for current attachment versions and channel delivery readiness. A disconnected, unlinked, unsupported or hidden conflicting attachment is unresolved, not an empty channel. Preserve each `expectedVersion`; set `replaceAgentId` to the inspected current agent or null. Replacing another agent needs the human's explicit replacement consent. Use `detach:true` only for a reviewed removal of this agent's current attachment. Default to `responseRule:'tag'`; use `every-message` only when explicitly chosen. Linked authorized workspace members can talk to the attached agent there; this gives no other agent or source-data access.
 
-Agents have no schedules of their own. Each item in `setup.triggers` becomes its own Workflow with that trigger and one step that runs this agent. An item has a new UUID `id`, a Workflow `trigger` (cron with explicit time zone, interval, once, webhook, event, record, row, provider such as a Sheets row added, or github such as an issue opened), a task `prompt` (at most 8,000 characters) and optional `limits`. The trigger's data, such as the new row or issue, is passed to the agent with the prompt. Use `workflows.providers` for GitHub `repositoryId` and provider sources, and `tables.list`/`schema.inspect` for row and record triggers. Pass proposed triggers as `triggers` to `agents.context` to validate them and preview next runs. Keep cron and interval triggers hourly or slower. Unattended triggers (every kind except manual and event) run with the access of the person who clicks Create and activate, and their history is private to that person. Never say "sponsor" to the person; say it runs with their access.
+Agents have no schedules of their own. Each item in `setup.triggers` becomes its own Workflow with that trigger and one step that runs this agent. An item has a new UUID `id`, a Workflow `trigger` (cron with explicit time zone, interval, once, webhook, event, record, row, provider such as a Sheets row added, or github such as an issue opened), a task `prompt` (at most 8,000 characters) and optional `limits`. The trigger's data, such as the new row or issue, is passed to the agent with the prompt. Use `workflows.providers` for GitHub `repositoryId` and provider sources, and `tables.list`/`schema.inspect` for row and record triggers. To validate them and preview next runs, pass each item's bare `trigger` value, without its `id` and `label`, in `triggers` to `agents.context`. Keep cron and interval triggers hourly or slower. Unattended triggers (every kind except manual and event) run with the access of the person who clicks Create and activate, and their history is private to that person. Never say "sponsor" to the person; say it runs with their access.
 
 ## 3. Call agents.draft
 

@@ -20,7 +20,7 @@ Code steps need a configured execution backend. A human step asks for input; it 
 
 ## Agent step
 
-`{"id","kind":"agent","agentId","prompt":value,"limits"?:{"toolCalls","activeMilliseconds","credits"}}` starts a task for an existing saved agent and waits for its result. The prompt must resolve to a nonempty string of at most 8000 characters. Its output is `{"taskId","result":text}`.
+`{"id","kind":"agent","agentId","prompt":value,"limits"?:{"toolCalls","activeMilliseconds","credits"}}` starts a task for an existing saved agent and waits for its result. The prompt must resolve to a nonempty string of at most 8000 characters; values cannot be joined into it without a code step. When the agent only needs the trigger's data, use the agent's own trigger instead. Its output is `{"taskId","result":text}`.
 
 Use `agents.list` and `agents.read` to inspect a saved agent before selecting its exact ID. The person starting the run, or the person who turned on an unattended run, and the workflow history audience must have permission to invoke it. The agent still needs its own active configuration, scope, tools, integrations, and credits. A workflow or skill grants none of these.
 
