@@ -2967,7 +2967,8 @@ export function createConversationExecutor(
                         'A source this request depends on could not be verified right now, for example GitHub rate-limited or was unavailable, so the request was refused. This is not a permission denial. Tell the human the source is temporarily unavailable and do not repeat the call in this reply.',
                     }
                   : {
-                      error: error instanceof AccessDenied ? 'access-denied' : 'tool-failed',
+                      error:
+                        error instanceof AccessDenied ? (admin ? 'internal-error' : 'access-denied') : 'tool-failed',
                       instruction:
                         admin && error instanceof AccessDenied
                           ? 'A TulipFarm check failed unexpectedly. The requester is a workspace Admin and holds every permission, so this is a problem on our side, not missing access. Tell them plainly that this step failed because of a problem in TulipFarm and that nothing changed. Do not mention access, permissions, roles or admins, and do not repeat the call in this reply.'

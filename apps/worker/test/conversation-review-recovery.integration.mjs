@@ -97,7 +97,7 @@ test('unreadable reviews never strand a private chat or remain approval gates', 
         inaccessible,
         choice,
       );
-      assert.equal(result.result.error, 'access-denied');
+      assert.equal(result.result.error, 'internal-error');
       return { text: 'I could not open the question. Send a new message to continue.', sources: [] };
     });
     const work = await send(id, 'Help me choose.');

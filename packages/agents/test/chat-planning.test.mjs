@@ -242,7 +242,10 @@ test('an unbacked saved-plan claim gets a repair round before stopping', async t
   assert.equal(round, 4);
 });
 
-for (const error of ['planning-coverage', 'access-denied'])
+for (const [error, outcome] of [
+  ['planning-coverage', "failed. Nothing was changed. Ask me again and I'll continue from here."],
+  ['access-denied', 'was not allowed. Nothing was changed. If you need this step, ask a workspace Admin about access.'],
+])
   test(`unbacked saved-plan claims stop only after correction retries are exhausted: ${error}`, async t => {
     let round = 0;
     t.mock.method(globalThis, 'fetch', async (_url, init) => {
@@ -274,10 +277,7 @@ for (const error of ['planning-coverage', 'access-denied'])
       null,
       { builtinSkills: ['planning'] },
     );
-    assert.equal(
-      result.text,
-      'I stopped before finishing this request. Check Tool activity for what ran, then ask me to continue.',
-    );
+    assert.equal(result.text, `I couldn't finish this request. Planning the work ${outcome}`);
     assert.equal(round, 4, 'the model receives both available correction rounds before stopping');
   });
 
@@ -302,7 +302,7 @@ test('a failed completion check cannot approve a plan creation failure', async t
   );
   assert.equal(
     result.text,
-    'I stopped before finishing this request. Check Tool activity for what ran, then ask me to continue.',
+    "I couldn't finish this request. Planning the work failed. Nothing was changed. Ask me again and I'll continue from here.",
   );
 });
 
@@ -344,7 +344,7 @@ for (const text of [
     );
     assert.equal(
       result.text,
-      'I stopped before finishing this request. Check Tool activity for what ran, then ask me to continue.',
+      "I couldn't finish this request. I ran out of steps before I had a complete answer. Nothing was changed. Ask me again and I'll continue from here.",
     );
     assert.equal(round, 3, 'no explanation is requested after validation retries are exhausted');
   });

@@ -145,6 +145,14 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- When Bud stops before it finishes, the reply says in plain words which step
+  failed and why, whether anything was saved, and what to do next, for example
+  "I couldn't finish this request. Reading a workflow failed because of an
+  error in TulipFarm. Nothing was changed. Please try again. If it fails again,
+  contact TulipFarm support." It no longer tells people to check Tool activity.
+  A denial for an Admin reaches the model as a TulipFarm error, so the
+  completion check no longer rejects an honest reply about it.
+
 - GitHub Knowledge no longer downloads new files when the workspace is at its
   document limit. Those files are recorded as `resource-limited` and are
   read once there is room. Before, every sync downloaded each one again, only
