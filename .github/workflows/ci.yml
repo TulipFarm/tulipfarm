@@ -358,7 +358,7 @@ jobs:
         run: rustup show active-toolchain
       - name: Install protoc for Temporal protobuf codegen
         if: env.RUN == 'true'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
       - name: Cache Cargo registry and target
         if: env.RUN == 'true'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

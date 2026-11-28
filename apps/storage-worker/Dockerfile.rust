@@ -1,31 +1,15 @@
 # syntax=docker/dockerfile:1.7
 
-FROM lukemathwalker/cargo-chef:latest-rust-1.91-slim-bookworm AS chef
+FROM public.ecr.aws/docker/library/rust:1.100-slim-bookworm AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-
-FROM chef AS planner
-COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-COPY apps/gateway ./apps/gateway
-COPY apps/storage-worker ./apps/storage-worker
-RUN cargo chef prepare --recipe-path recipe.json
-
-FROM chef AS builder
-RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler && rm -rf /var/lib/apt/lists/*
-COPY --from=planner /app/recipe.json recipe.json
+COPY apps ./apps
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/app/target \
-    cargo chef cook --release --recipe-path recipe.json --bin tulipfarm-storage-worker
-
-COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY crates ./crates
-COPY apps/gateway ./apps/gateway
-COPY apps/storage-worker ./apps/storage-worker
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/app/target \
-    cargo build --release --bin tulipfarm-storage-worker && \
+    cargo build --release --locked --bin tulipfarm-storage-worker && \
     cp /app/target/release/tulipfarm-storage-worker /usr/local/bin/tulipfarm-storage-worker
 
 FROM gcr.io/distroless/cc-debian12:nonroot

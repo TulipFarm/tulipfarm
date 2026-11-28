@@ -52,12 +52,11 @@ impl StorageActivities {
         _ctx: ActivityContext,
         workspace_id: String,
     ) -> Result<String, ActivityError> {
-        let cred = self
-            .resolver
-            .resolve(&workspace_id)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e.to_string())))?;
-        Ok(cred.schema)
+        let _ = workspace_id;
+        Err(ActivityError::from(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "initializeWorkspaceStorage is not yet ported to Rust; keep TS storage-maintenance active until workspace provisioning migrates",
+        )))
     }
 
     #[allow(dead_code)]
@@ -67,7 +66,10 @@ impl StorageActivities {
         _ctx: ActivityContext,
         _input: (String, String),
     ) -> Result<String, ActivityError> {
-        Ok("ok".to_string())
+        Err(ActivityError::from(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "advanceTableProposal is not yet ported to Rust; keep TS storage-maintenance active until table execution migrates",
+        )))
     }
 }
 
