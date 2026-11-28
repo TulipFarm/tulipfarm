@@ -216,3 +216,128 @@ pub fn refusal_of(headers: &HeaderMap) -> Option<Refusal> {
         retry_after_seconds,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http::{HeaderName, HeaderValue};
+
+    #[test]
+    fn app_cookies_strips_tulipfarm_prefix_only() {
+        assert_eq!(app_cookies(None), None);
+        assert_eq!(app_cookies(Some("__Host-tf_preview=tok")), None);
+        assert_eq!(
+            app_cookies(Some("__Host-tf_preview=tok; session=abc; theme=dark")),
+            Some("session=abc; theme=dark".to_string())
+        );
+    }
+
+    #[test]
+    fn upstream_headers_strips_forged_and_adds_forwarding_and_wake_never() {
+        let mut incoming = HeaderMap::new();
+        incoming.insert("x-forwarded-for", HeaderValue::from_static("9.9.9.9"));
+        incoming.insert("x-spawnbox-key", HeaderValue::from_static("spoof"));
+        incoming.insert("tulipfarm-request", HeaderValue::from_static("spoof"));
+        incoming.insert("x-custom", HeaderValue::from_static("keep"));
+        incoming.insert(
+            "cookie",
+            HeaderValue::from_static("__Host-tf_preview=a; b=2"),
+        );
+
+        let mut ep_headers = IndexMap::new();
+        ep_headers.insert("X-Spawnbox-Key".to_string(), "real-key".to_string());
+        ep_headers.insert("TulipFarm-Ignored".to_string(), "no".to_string());
+        let endpoint = Endpoint {
+            url: "http://127.0.0.1:9999/".to_string(),
+            headers: ep_headers,
+        };
+        let client = Client {
+            address: "10.0.0.1".to_string(),
+            protocol: "https".to_string(),
+            host: "acme.apps.tulipfarm.test".to_string(),
+        };
+
+        let out = upstream_headers(
+            &incoming,
+            UpstreamHeaderOptions {
+                client: &client,
+                endpoint: &endpoint,
+                wake: false,
+                upgrade: false,
+                request_handle: Some("tfr_real"),
+            },
+        );
+        assert!(out.contains(&("x-custom".to_string(), "keep".to_string())));
+        assert!(out.contains(&("cookie".to_string(), "b=2".to_string())));
+        assert!(out.contains(&("x-forwarded-for".to_string(), "10.0.0.1".to_string())));
+        assert!(out.contains(&("x-spawnbox-wake".to_string(), "never".to_string())));
+        assert!(out.contains(&("X-Spawnbox-Key".to_string(), "real-key".to_string())));
+        assert!(out.contains(&("tulipfarm-request".to_string(), "tfr_real".to_string())));
+        assert!(
+            !out.iter()
+                .any(|(k, v)| k == "x-spawnbox-key" && v == "spoof")
+        );
+        assert!(
+            !out.iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("tulipfarm-ignored"))
+        );
+    }
+
+    #[test]
+    fn client_headers_strips_spawnbox_tulipfarm_and_hop_by_hop() {
+        let mut upstream = HeaderMap::new();
+        upstream.insert("content-type", HeaderValue::from_static("application/json"));
+        upstream.insert("x-app", HeaderValue::from_static("menu"));
+        upstream.insert(
+            HeaderName::from_static("x-spawnbox-route"),
+            HeaderValue::from_static("internal"),
+        );
+        upstream.insert(
+            HeaderName::from_static("tulipfarm-request"),
+            HeaderValue::from_static("tfr_echoed"),
+        );
+        upstream.insert(
+            HeaderName::from_static("tulipfarm-anything"),
+            HeaderValue::from_static("leaked"),
+        );
+        upstream.insert(
+            "connection",
+            HeaderValue::from_static("keep-alive, x-drop-me"),
+        );
+        upstream.insert(
+            HeaderName::from_static("x-drop-me"),
+            HeaderValue::from_static("bye"),
+        );
+
+        let kept = client_headers(&upstream, false);
+        assert!(kept.contains(&("content-type".to_string(), "application/json".to_string())));
+        assert!(kept.contains(&("x-app".to_string(), "menu".to_string())));
+        assert!(!kept.iter().any(|(k, _)| k.starts_with("x-spawnbox-")));
+        assert!(!kept.iter().any(|(k, _)| k.starts_with("tulipfarm-")));
+        assert!(
+            !kept
+                .iter()
+                .any(|(k, _)| k == "connection" || k == "x-drop-me")
+        );
+    }
+
+    #[test]
+    fn refusal_of_parses_code_and_retry_after() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(refusal_of(&headers), None);
+        headers.insert(
+            HeaderName::from_static("x-spawnbox-error"),
+            HeaderValue::from_static("sandbox_paused"),
+        );
+        headers.insert("retry-after", HeaderValue::from_static("3"));
+        assert_eq!(
+            refusal_of(&headers),
+            Some(Refusal {
+                code: "sandbox_paused".to_string(),
+                retry_after_seconds: Some(3),
+            })
+        );
+        assert!(is_waking_code("sandbox_paused"));
+        assert!(is_stale_endpoint_code("unauthorized"));
+    }
+}

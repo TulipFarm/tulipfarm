@@ -1,15 +1,22 @@
 import type { FastifyInstance } from 'fastify';
+import type { Pool } from 'pg';
 import { z } from 'zod';
 import { previewHostOf, type AppId, type PreviewHosts } from '@tulipfarm/apps';
 import { admitPreview, issuePreviewTicket, registerPreviewHost, requestDraftHost } from '@tulipfarm/apps/store';
-import { previewEnterPath } from '@tulipfarm/gateway/preview';
-import type { PreviewStorage } from '@tulipfarm/gateway/preview-environment';
 import { errorAttributes } from '@tulipfarm/observability';
-import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { commonCompatibility, type createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import type { AppRouteDependencies } from './apps.ts';
 import type { registerAuth } from './auth.ts';
 import { requestBoundaryError } from './security.ts';
 import { requestSession } from './request-session.ts';
+
+/* oxlint-disable-next-line tulipfarm/product-copy -- Protocol path shared with the gateway and web shell. */
+const previewEnterPath = '/__tulipfarm/preview/enter';
+
+export type PreviewStorage = {
+  readonly pool: Pick<Pool, 'query'>;
+  readonly runtime: Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
+};
 
 const params = z.object({ workspaceId: z.uuid(), appId: z.uuid() });
 
