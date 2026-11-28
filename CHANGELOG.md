@@ -11,7 +11,7 @@ One version identifies all apps and images of a release.
 ### Added
 
 - Each person can choose an output style for Bud's replies in account
-  settings. Workspace migration 0127 adds the setting.
+  settings. Workspace migration 0128 adds the setting.
 - An extension can charge workspaces for storage and compute in credits by
   registering the new `resourceMeter` slot: database and object storage each
   day, agent-task and workflow step time, and sandbox hours it reports. The
