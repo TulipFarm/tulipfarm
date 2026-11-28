@@ -97,19 +97,6 @@ const computedReads = {
       'WORKSPACE_MIGRATION_REGISTRY_DATABASE_URL',
     ],
   },
-  'apps/snippet-broker/src/server.ts': {
-    sites: 1,
-    names: [
-      'SNIPPET_IMAGE',
-      'SNIPPET_BROKER_TOKEN_FILE',
-      'SNIPPET_DATABASE',
-      'SNIPPET_RUNTIME',
-      'SNIPPET_ALLOW_LOCAL_RUNC',
-      'SKILL_SCRIPTS_ENABLED',
-      'HOST',
-      'PORT',
-    ],
-  },
   'apps/worker/src/worker.ts': { sites: 1, names: [] },
   // Reads the API key that an image model's catalog route names.
   'packages/agents/src/image-providers.ts': {

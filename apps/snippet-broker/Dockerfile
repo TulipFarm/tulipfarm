@@ -1,32 +1,33 @@
-FROM node:26-slim AS build
+FROM public.ecr.aws/docker/library/rust:1.100-slim-bookworm AS build
+WORKDIR /repo
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ crates/
+COPY apps/ apps/
+RUN cargo build --release --locked --bin tulipfarm-snippet-broker
+
+FROM node:26-slim AS identity-base
 RUN npm install --global pnpm@11.5.3
 WORKDIR /repo
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 COPY patches/ patches/
-RUN pnpm fetch
-COPY . .
-# Filtered installs may not include every patched package; the full install stays strict.
+COPY packages/build-info/ packages/build-info/
 RUN printf '\nallowUnusedPatches: true\n' >> pnpm-workspace.yaml
-# Legacy deploy checks the whole lockfile, where xlsx is a URL tarball pinned by integrity.
-RUN pnpm install --offline --frozen-lockfile --filter @tulipfarm/snippet-broker... \
-    && pnpm --filter @tulipfarm/snippet-broker... build \
-    && pnpm --filter @tulipfarm/snippet-broker deploy --legacy --prod --config.block-exotic-subdeps=false /out
-FROM build AS local-identity
-RUN node packages/build-info/generate.mjs snippet-broker /out/version.json --local
+RUN pnpm install --frozen-lockfile --filter @tulipfarm/build-info...
 
-FROM build AS release-identity
+FROM identity-base AS local-identity
+RUN mkdir -p /out && node packages/build-info/generate.mjs snippet-broker /out/version.json --local
+
+FROM identity-base AS release-identity
 ARG RELEASE_VERSION
 ARG RELEASE_COMMIT
-RUN RELEASE_VERSION=$RELEASE_VERSION RELEASE_COMMIT=$RELEASE_COMMIT node packages/build-info/generate.mjs snippet-broker /out/version.json
+RUN mkdir -p /out && RELEASE_VERSION=$RELEASE_VERSION RELEASE_COMMIT=$RELEASE_COMMIT node packages/build-info/generate.mjs snippet-broker /out/version.json
 
-FROM node:26-slim AS runtime
+FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install --no-install-recommends -y docker-cli ca-certificates && rm -rf /var/lib/apt/lists/*
 ENV HOST=0.0.0.0 PORT=8090
 WORKDIR /app
-COPY --from=build /out/package.json ./
-COPY --from=build /out/node_modules node_modules
-COPY --from=build /repo/apps/snippet-broker/dist dist
-CMD ["node", "dist/server.js"]
+COPY --from=build /repo/target/release/tulipfarm-snippet-broker /usr/local/bin/tulipfarm-snippet-broker
+CMD ["tulipfarm-snippet-broker"]
 
 FROM runtime AS local
 ENV NODE_ENV=development
