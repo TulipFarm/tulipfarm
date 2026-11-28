@@ -1,0 +1,16 @@
+[package]
+name = "tulipfarm-keyring"
+publish = false
+edition.workspace = true
+version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Versioned AES-256-GCM envelope encryption keyring with key rotation and structured AAD"
+
+[dependencies]
+aes-gcm.workspace = true
+base64.workspace = true
+hex.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

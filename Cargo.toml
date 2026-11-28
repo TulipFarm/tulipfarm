@@ -1,0 +1,66 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/tulipfarm-config",
+    "crates/tulipfarm-keyring",
+    "crates/tulipfarm-db",
+    "crates/tulipfarm-telemetry",
+    "apps/gateway",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "AGPL-3.0-only"
+
+[workspace.dependencies]
+# Internal shared crates
+tulipfarm-config = { path = "crates/tulipfarm-config" }
+tulipfarm-keyring = { path = "crates/tulipfarm-keyring" }
+tulipfarm-db = { path = "crates/tulipfarm-db" }
+tulipfarm-telemetry = { path = "crates/tulipfarm-telemetry" }
+
+# Async & networking
+tokio = { version = "1.45", default-features = false }
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "json", "ws"] }
+http = "1.3"
+tower = { version = "0.5", default-features = false }
+http-body-util = "0.1"
+bytes = "1.10"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "gzip", "brotli", "deflate"] }
+async-trait = "0.1"
+
+# Postgres (tokio-postgres + deadpool-postgres + rustls)
+tokio-postgres = { version = "0.7", features = ["with-uuid-1", "with-chrono-0_4", "with-serde_json-1"] }
+deadpool-postgres = { version = "0.14", features = ["rt_tokio_1"] }
+tokio-postgres-rustls = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+
+# Serialization, crypto, & utilities
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+aes-gcm = "0.10"
+base64 = "0.22"
+hex = "0.4"
+indexmap = "2.9"
+percent-encoding = "2.3"
+rand = "0.9"
+url = "2.5"
+uuid = { version = "1.16", features = ["v4", "serde"] }
+thiserror = "2.0"
+
+# Observability
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+
+[profile.dev]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,17 @@
+[package]
+name = "tulipfarm-db"
+publish = false
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+deadpool-postgres.workspace = true
+rustls.workspace = true
+thiserror.workspace = true
+tokio-postgres.workspace = true
+tokio-postgres-rustls.workspace = true
+tulipfarm-keyring.workspace = true
+url.workspace = true
+uuid.workspace = true
+webpki-roots.workspace = true

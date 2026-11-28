@@ -23,6 +23,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      rust: ${{ steps.classify.outputs.rust }}
     steps:
       - id: classify
         name: Detect code changes
@@ -34,21 +35,31 @@ jobs:
         run: |
           set -uo pipefail
           code=true
+          rust=true
           if [[ "$EVENT" == pull_request ]] &&
             files=$(gh api --paginate "repos/$REPOSITORY/pulls/$PR/files" --jq '.[].filename') &&
             [[ -n "$files" ]]; then
             code=false
+            rust=false
             while IFS= read -r file; do
               case "$file" in
                 # Skills ship as runtime content; test Markdown files are fixtures.
                 */skills/* | test/* | */test/*) code=true ;;
                 *.md | *.mdx | docs/* | LICENSE) ;;
+                .github/workflows/ci.yml)
+                  code=true
+                  rust=true
+                  ;;
+                Cargo.toml | Cargo.lock | rust-toolchain.toml | .cargo/* | crates/* | */Cargo.toml | *.rs | */Dockerfile.rust)
+                  rust=true
+                  ;;
                 *) code=true ;;
               esac
               echo "$file"
             done <<<"$files"
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
 
   check:
     name: ${{ matrix.task }}
@@ -325,3 +336,44 @@ jobs:
             wait "$pid" || status=1
           done
           exit "$status"
+
+  rust:
+    name: rust
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RUN: ${{ needs.changes.outputs.rust == 'true' }}
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Skip rust for non-Rust change
+        if: env.RUN != 'true'
+        run: echo "No Rust files changed; skipping rust job."
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: env.RUN == 'true'
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain from rust-toolchain.toml
+        if: env.RUN == 'true'
+        run: rustup show active-toolchain
+      - name: Cache Cargo registry and target
+        if: env.RUN == 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ runner.arch }}-
+      - name: Check formatting
+        if: env.RUN == 'true'
+        run: cargo fmt --all -- --check
+      - name: Run Clippy
+        if: env.RUN == 'true'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run Rust tests
+        if: env.RUN == 'true'
+        run: cargo test --workspace
