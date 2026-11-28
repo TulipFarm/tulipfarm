@@ -88,6 +88,31 @@ test('preloadTools offers a group when its probability outweighs its schema cost
   ]);
 });
 
+test('preloadTools adds the likeliest groups up to its byte budget', async t => {
+  jev(t, body =>
+    Object.fromEntries(
+      Object.keys(body.questions).map(id => [
+        id,
+        {
+          noul: { __needs_tools: 0.99, 'github-investigation': 0.99, 'skills-manage': 0.95, workflows: 0.97 }[id] ?? 0,
+        },
+      ]),
+    ),
+  );
+  const tools = await preloadTools({
+    request: 'Read issue 4, then write a skill and a workflow for it',
+    earlier: [],
+    deferred: [
+      { name: 'github_issue_read', bytes: 2000 },
+      { name: 'skills_draft', bytes: 6000 },
+      { name: 'skills_list', bytes: 1000 },
+      { name: 'workflows_draft', bytes: 12_000 },
+    ],
+    coreBytes: 40_000,
+  });
+  assert.deepEqual(tools.sort(), ['github_issue_read', 'workflows_draft'], 'skills no longer fit after the workflow');
+});
+
 test('preloadTools offers nothing without a key or when Jev fails', async t => {
   assert.deepEqual(await preloadTools({ request: 'Read issue 4', earlier: [], ...sizes }), []);
   jev(t, new Error('down'));

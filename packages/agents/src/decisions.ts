@@ -235,9 +235,11 @@ const toolGroupNeeds: Record<string, readonly string[]> = {
   'agents-tasks': ['agents-manage'],
 };
 // Cost model for preloading: a missed group costs a tools_search round that resends the context and the always-sent
-// tools; a needless group is resent in every remaining step of the turn.
+// tools; a needless group is resent in every remaining step of the turn. Tool turns in production take about six steps.
 const contextTokens = 20_000;
-const stepsPerTurn = 3;
+const stepsPerTurn = 6;
+/** Schema bytes preloading may add to every step; the likeliest groups come first. */
+const preloadBudgetBytes = 15_000;
 
 export type ToolPreloadInput = {
   request: string;
@@ -305,17 +307,19 @@ export async function preloadTools(input: ToolPreloadInput): Promise<string[]> {
     return [];
   }
   const missCost = contextTokens + input.coreBytes / 4;
-  const chosen = new Set(
-    groups
-      .filter(group => {
-        const p = answers[group.id]?.noul ?? 0;
-        const tokens = group.tools.reduce((sum, tool) => sum + offered.get(tool)!, 0) / 4;
-        return p * missCost >= (1 - p) * stepsPerTurn * tokens;
-      })
-      .map(group => group.id),
-  );
-  for (const group of groups)
-    if (chosen.has(group.id)) for (const need of toolGroupNeeds[group.id] ?? []) chosen.add(need);
+  const bytes = (group: (typeof groups)[number]) => group.tools.reduce((sum, tool) => sum + offered.get(tool)!, 0);
+  const likely = (group: (typeof groups)[number]) => answers[group.id]?.noul ?? 0;
+  const chosen = new Set<string>();
+  let spent = 0;
+  for (const group of groups
+    .filter(group => likely(group) * missCost >= (1 - likely(group)) * stepsPerTurn * (bytes(group) / 4))
+    .sort((a, b) => likely(b) - likely(a))) {
+    const added = [group.id, ...(toolGroupNeeds[group.id] ?? [])].filter(id => !chosen.has(id));
+    const cost = groups.filter(other => added.includes(other.id)).reduce((sum, other) => sum + bytes(other), 0);
+    if (spent + cost > preloadBudgetBytes) continue;
+    spent += cost;
+    for (const id of added) chosen.add(id);
+  }
   const preloaded = groups.filter(group => chosen.has(group.id));
   const tools = preloaded.flatMap(group => group.tools);
   log('info', 'inference', 'call_completed', {

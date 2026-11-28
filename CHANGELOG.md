@@ -30,6 +30,9 @@ One version identifies all apps and images of a release.
   file once per turn, and stops a turn when the same write fails twice. A
   call with invalid arguments no longer stops the valid reads beside it.
 - Grok runs with low reasoning effort so a step finishes within its timeout.
+- Bud preloads at most 15 KB of deferred tool schemas per request, the
+  likeliest first, and weighs them over six steps instead of three. A
+  production workflow request had preloaded 53 tools (83 KB) into every step.
 - A workspace can hold 10,000,000 Knowledge documents, up from 50,000. The
   byte and chunk limits are unchanged.
 - The worker serves every Knowledge workflow (Google, Slack, GitHub,
