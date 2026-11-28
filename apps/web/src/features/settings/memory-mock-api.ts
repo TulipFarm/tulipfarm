@@ -231,6 +231,8 @@ if (import.meta.env.DEV && /^\/memory-mock(?:\/|$)/.test(window.location.pathnam
         conversationId: null,
         onboarding: 'skipped',
         bubblesEnabled: false,
+        outputStyle: 'plain',
+        outputStyleCustom: null,
         snoozedUntil: null,
         nudge: null,
         preferences: [],

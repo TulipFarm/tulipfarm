@@ -41,6 +41,8 @@ function installBudMock() {
     conversationId: id,
     onboarding: 'ineligible',
     bubblesEnabled: true,
+    outputStyle: 'plain',
+    outputStyleCustom: null,
     snoozedUntil: null,
     preferences: [],
     nudge: start

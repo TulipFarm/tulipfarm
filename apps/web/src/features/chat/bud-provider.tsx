@@ -18,7 +18,7 @@ import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { budStateSchema, type BudState } from '@tulipfarm/conversations/bud-contracts';
 import { apiOrigin } from '@/lib/auth';
 import { takeOnboardingToContinue } from '@/lib/onboarding';
-import { jsonResponse, readJson, requestSignal, responseError } from '@/lib/http';
+import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { featureKey, freshness, useFeatureRead } from '@/lib/query';
 import { useFeatureContext } from '@/lib/query/provider';
 import { onWindowReturn } from '@/lib/window-return';
@@ -30,6 +30,7 @@ import { BudLauncher } from '@/components/bud-launcher';
 import { PopoverClose } from '@/components/ui/popover-close';
 import { Bud } from './bud';
 import { BudContext, type BudCommand } from './bud-context';
+import { BudRequestError, request } from './bud-api';
 import { ChatHeaderContext } from './header-context';
 import { sourcePickerHash } from './recommendation-keys';
 import { budCornerClasses, nearestBudCorner, useBudPosition } from './bud-position';
@@ -43,24 +44,6 @@ const subscribeWidth = (changed: () => void) => {
   media.addEventListener('change', changed);
   return () => media.removeEventListener('change', changed);
 };
-class BudRequestError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-async function request(workspaceId: string, signal: AbortSignal, command?: BudCommand): Promise<BudState> {
-  const response = await jsonResponse(`${apiOrigin}/v1/workspaces/${workspaceId}/bud`, {
-    signal: requestSignal(signal),
-    cache: 'no-store',
-    ...(command ? { method: 'POST', body: command } : {}),
-  });
-  const body = await readJson(response);
-  if (!response.ok) throw new BudRequestError(response.status, responseError(body, 'bud-unavailable'));
-  return budStateSchema.parse(body);
-}
 /** Bud continues the creator's onboarding chat; the API does it once and otherwise returns Bud as it is. */
 async function continueOnboarding(workspaceId: string) {
   const response = await jsonResponse(`${apiOrigin}/v1/workspaces/${workspaceId}/bud/onboarding`, {

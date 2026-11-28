@@ -83,6 +83,8 @@ import {
   agentInstructionsPrompt,
   getSystemPrompt,
   projectInstructionsPrompt,
+  outputStylePrompt,
+  type OutputStyle,
   runtimeReminder,
   systemPrompt,
   titleSystemPrompt,
@@ -1634,6 +1636,8 @@ export type ToolInferenceContext = {
   progress?: (update: { step: number; round: number; status: ReplyStatus; tool?: string; toolRounds: number }) => void;
   /** Instructions of the chat's project. They follow the platform prompt as a second system block. */
   projectInstructions?: string | undefined;
+  /** The requester's chosen reply style. It follows the platform prompt and any project instructions. */
+  outputStyle?: OutputStyle | undefined;
   /**
    * Runs before each round reads the catalog, memory and inventory, so the runtime can save the previous tool round
    * and refresh only what that round changed. The reads themselves may then return cached values.
@@ -5328,6 +5332,7 @@ export async function inferWithTools(
         ];
   const roundBlocks = () => [
     ...chatSystemBlocks(tools?.projectInstructions),
+    ...(tools?.outputStyle ? [outputStylePrompt(tools.outputStyle)] : []),
     ...(tools?.apps ? [appChatPrompt[tools.apps]] : []),
     ...(catalog?.discovery ? [catalog.discovery] : []),
     ...(webWithheld ? [webWithheldPrompt] : []),

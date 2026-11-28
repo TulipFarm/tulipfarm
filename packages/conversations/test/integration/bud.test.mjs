@@ -242,6 +242,15 @@ test('Bud persists one private thread, consent, undo, and quiet nudges per membe
     assert.equal((await bud.read(w.id, w.userId)).nudge, null);
     await bud.command(w.id, w.userId, { kind: 'settings', enabled: true });
     assert.ok((await bud.read(w.id, w.userId)).nudge);
+    assert.equal((await bud.read(w.id, w.userId)).outputStyle, 'plain');
+    await assert.rejects(bud.command(w.id, w.userId, { kind: 'settings', outputStyle: 'custom' }), BudConflict);
+    await bud.command(w.id, w.userId, { kind: 'settings', outputStyle: 'custom', outputStyleCustom: ' No emoji. ' });
+    await bud.command(w.id, w.userId, { kind: 'settings', outputStyle: 'gen-z' });
+    let styled = await bud.read(w.id, w.userId);
+    assert.deepEqual([styled.outputStyle, styled.outputStyleCustom], ['gen-z', 'No emoji.']);
+    await bud.command(w.id, w.userId, { kind: 'settings', outputStyle: 'custom' });
+    styled = await bud.read(w.id, w.userId);
+    assert.deepEqual([styled.outputStyle, styled.outputStyleCustom], ['custom', 'No emoji.']);
     await assert.rejects(bud.command(w.id, w.userId, { kind: 'present', fingerprint: 'f'.repeat(64) }), BudConflict);
     const nextFingerprint = (await bud.read(w.id, w.userId)).nudge.fingerprint;
     await assert.rejects(

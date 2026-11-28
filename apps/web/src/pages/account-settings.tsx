@@ -16,6 +16,7 @@ import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import { AvatarImagePicker } from '@/features/avatar/image-picker';
 import { UnsavedChanges } from '@/features/tables/feedback';
 import { PersonalMemoryEditor } from '@/features/settings/personal-memory';
+import { OutputStyleSetting } from '@/features/settings/output-style';
 import { useFeatureRead } from '@/lib/query';
 import { accountSignInMethods } from '@/lib/account-details';
 import { newPasswordError, passwordFailureMessage, passwordLength } from '@/features/auth/form';
@@ -46,6 +47,7 @@ export function AccountSettingsPage() {
       </SettingsGroup>
       <SettingsGroup title="Preferences" titleId="preferences-heading">
         <ThemePreference />
+        <OutputStyleSetting key={`style:${workspace.id}:${user.id}`} workspaceId={workspace.id} />
         {analytics.configured() && (
           <SettingsRow label="Analytics" description="Review or change optional analytics for this browser.">
             <Button variant="outline" onClick={() => window.dispatchEvent(new Event(preferencesEvent))}>

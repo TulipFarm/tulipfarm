@@ -147,6 +147,28 @@ export function projectInstructionsPrompt(instructions: string): string {
   ].join('\n\n');
 }
 
+export type OutputStyle = { style: 'warm' | 'cool' | 'gen-z' | 'asd-ste100' | 'custom'; custom?: string };
+
+const outputStyleVoices: Record<Exclude<OutputStyle['style'], 'custom'>, string> = {
+  warm: 'Warm: friendly and encouraging. Acknowledge the person briefly, then get to the point. No gushing and no filler.',
+  cool: 'Cool: calm, neutral and matter-of-fact. No exclamation marks, pleasantries or emoji.',
+  'gen-z':
+    'Gen Z: casual, like a friend texting. Lowercase and light slang are fine. Never put slang in names, IDs, numbers, code or saved data.',
+  'asd-ste100':
+    'ASD-STE100 Simplified Technical English: one instruction per sentence, at most 20 words in a procedure and 25 in a description. Active voice, common words, one meaning for each word.',
+};
+
+/** The person's chosen voice for replies, a system block after the platform prompt. Plain needs no block. */
+export function outputStylePrompt(choice: OutputStyle): string {
+  return [
+    '# Output style',
+    'The person chose this voice for your replies. It changes wording only. It never changes facts, safety, approvals, the answer format or which tools you use. Text you save for others, such as rows, files and messages, keeps a neutral voice unless they ask otherwise.',
+    choice.style === 'custom'
+      ? `<output-style>\n${escapeMarkup(choice.custom ?? '')}\n</output-style>`
+      : outputStyleVoices[choice.style],
+  ].join('\n\n');
+}
+
 /** The full system prompt for a saved agent: the stable platform rules, then the workspace's instructions. */
 export function agentSystemPrompt(definition: { name: string; instructions: string }): string {
   return `${agentToolSystemPrompt}\n\n${agentInstructionsPrompt(definition)}`;

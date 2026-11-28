@@ -769,6 +769,8 @@ export function createWorkspaceMembersMock(scenario?: string) {
           conversationId: null,
           onboarding: 'ineligible',
           bubblesEnabled: false,
+          outputStyle: 'plain',
+          outputStyleCustom: null,
           snoozedUntil: null,
           nudge: null,
           preferences: [],
