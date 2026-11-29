@@ -63,6 +63,10 @@ const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
+            "/v1/workspaces/{workspaceId}/conversations",
+            get(list_conversations_handler),
+        )
+        .route(
             "/v1/workspaces/{workspaceId}/conversations/pages",
             post(list_conversations_pages_handler),
         )
@@ -280,6 +284,122 @@ async fn require_chat_access<C: GenericClient>(
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ListConversationsQuery {
+    #[serde(default)]
+    project_id: Option<Uuid>,
+    #[serde(default)]
+    archived: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+async fn list_conversations_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(workspace_id): Path<Uuid>,
+    Query(query): Query<ListConversationsQuery>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let show_archived = query.archived.as_deref() == Some("true");
+    let project_id = query.project_id;
+    let search_pattern = query
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("%{}%", s.to_lowercase()));
+
+    let res = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                let search_pattern = search_pattern.clone();
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let t_conv = qualified(&tx.schema, "tf_conversations");
+                    let t_pins = qualified(&tx.schema, "tf_conversation_pins");
+                    let archive_clause = if show_archived {
+                        "c.archived_at IS NOT NULL"
+                    } else {
+                        "c.archived_at IS NULL"
+                    };
+                    let rows = tx
+                        .tx
+                        .client()
+                        .query(
+                            &format!(
+                                "SELECT c.id, c.kind, c.owner_membership_id, c.title, c.title_revision, \
+                                        c.title_manual, c.archived_at, c.activity_at, c.created_at, \
+                                        c.next_message_sequence, c.project_id, \
+                                        (p.conversation_id IS NOT NULL) AS pinned \
+                                 FROM {t_conv} c \
+                                 LEFT JOIN {t_pins} p \
+                                   ON p.conversation_id = c.id AND p.membership_id = $1 \
+                                 WHERE c.owner_membership_id = $1 AND {archive_clause} \
+                                   AND ($2::uuid IS NULL OR c.project_id = $2) \
+                                   AND ($3::text IS NULL OR LOWER(COALESCE(c.title, '')) LIKE $3) \
+                                 ORDER BY c.activity_at DESC, c.id DESC \
+                                 LIMIT $4"
+                            ),
+                            &[&actor.membership_id, &project_id, &search_pattern, &(limit + 1)],
+                        )
+                        .await?;
+                    let has_more = rows.len() as i64 > limit;
+                    let page_rows = if has_more {
+                        &rows[..limit as usize]
+                    } else {
+                        &rows[..]
+                    };
+                    let chats: Vec<Value> = page_rows
+                        .iter()
+                        .map(|r| {
+                            json!({
+                                "id": r.get::<_, Uuid>(0),
+                                "kind": r.get::<_, String>(1),
+                                "ownerMembershipId": r.get::<_, Uuid>(2),
+                                "title": r.get::<_, Option<String>>(3),
+                                "titleRevision": r.get::<_, i64>(4),
+                                "titleManual": r.get::<_, bool>(5),
+                                "archivedAt": r.get::<_, Option<DateTime<Utc>>>(6).map(|t| t.to_rfc3339()),
+                                "activityAt": r.get::<_, DateTime<Utc>>(7).to_rfc3339(),
+                                "createdAt": r.get::<_, DateTime<Utc>>(8).to_rfc3339(),
+                                "nextMessageSequence": r.get::<_, i64>(9),
+                                "projectId": r.get::<_, Option<Uuid>>(10),
+                                "pinned": r.get::<_, bool>(11),
+                            })
+                        })
+                        .collect();
+                    let next_cursor: Option<String> = if has_more {
+                        page_rows.last().map(|r| r.get::<_, Uuid>(0).to_string())
+                    } else {
+                        None
+                    };
+                    let digest = hex::encode(Sha256::digest(
+                        serde_json::to_vec(&chats).unwrap_or_default(),
+                    ));
+                    Ok::<_, ConvError>(json!({
+                        "chats": chats,
+                        "digest": digest,
+                        "nextCursor": next_cursor,
+                    }))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PagesBody {
     #[serde(default)]
     limit: Option<i64>,
@@ -409,7 +529,7 @@ async fn list_destinations_handler(
             },
         )
         .await?;
-    Ok(Json(json!({ "projects": projects })))
+    Ok(Json(json!({ "chats": projects })))
 }
 
 async fn list_pinned_handler(
@@ -463,7 +583,7 @@ async fn list_pinned_handler(
             },
         )
         .await?;
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(json!({ "chats": items })))
 }
 
 async fn get_conversation_handler(

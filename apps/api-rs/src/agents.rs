@@ -876,7 +876,7 @@ async fn sharing_candidates_handler(
         .ok_or(AgentApiError::Unavailable)?;
     let user_id = user.id.clone();
 
-    let (people_raw, teams) = runtime
+    let (caller_membership_id, people_raw, teams) = runtime
         .transaction_try(
             &workspace_id.to_string(),
             COMMON_COMPATIBILITY,
@@ -930,7 +930,7 @@ async fn sharing_candidates_handler(
                             json!({ "teamId": id, "name": name })
                         })
                         .collect();
-                    Ok::<_, AgentApiError>((people_raw, teams))
+                    Ok::<_, AgentApiError>((actor.membership_id, people_raw, teams))
                 })
             },
         )
@@ -974,7 +974,11 @@ async fn sharing_candidates_handler(
         })
         .collect();
 
-    Ok(Json(json!({ "people": people, "teams": teams })))
+    Ok(Json(json!({
+        "membershipId": caller_membership_id,
+        "people": people,
+        "teams": teams,
+    })))
 }
 
 // ---------------------------------------------------------------------------
@@ -1219,7 +1223,7 @@ async fn get_model_availability_handler(
                             })
                         })
                         .collect();
-                    Ok::<_, AgentApiError>(json!({ "families": families }))
+                    Ok::<_, AgentApiError>(json!({ "items": families }))
                 })
             },
         )
@@ -1419,6 +1423,14 @@ async fn get_image_settings_handler(
                                 "generationEnabled": gen_enabled,
                                 "revision": revision,
                                 "updatedAt": updated_at.to_rfc3339(),
+                                "editorMembershipId": null,
+                                "effective": {
+                                    "recognitionFamilyId": rec,
+                                    "defaultImageModelId": def_model,
+                                    "generationEnabled": gen_enabled,
+                                },
+                                "imageModels": [],
+                                "recognitionFamilies": [],
                             })
                         }
                         None => json!({
@@ -1426,6 +1438,15 @@ async fn get_image_settings_handler(
                             "defaultImageModelId": null,
                             "generationEnabled": true,
                             "revision": 0,
+                            "updatedAt": null,
+                            "editorMembershipId": null,
+                            "effective": {
+                                "recognitionFamilyId": null,
+                                "defaultImageModelId": null,
+                                "generationEnabled": true,
+                            },
+                            "imageModels": [],
+                            "recognitionFamilies": [],
                         }),
                     };
                     Ok::<_, AgentApiError>(resp)
@@ -1995,14 +2016,16 @@ async fn list_agents_handler(
                             })
                         })
                         .collect();
-                    let next_after = if has_more {
-                        page_rows.last().map(|r| r.get::<_, Uuid>("id"))
+                    let next_cursor = if has_more {
+                        page_rows.last().map(|r| r.get::<_, Uuid>("id").to_string())
                     } else {
                         None
                     };
+                    let count = agents.len();
                     Ok::<_, AgentApiError>(json!({
                         "agents": agents,
-                        "nextAfter": next_after,
+                        "count": count,
+                        "nextCursor": next_cursor,
                     }))
                 })
             },
