@@ -194,7 +194,7 @@ pub async fn verify_access_token<C: GenericClient>(
     Ok(TokenPrincipal {
         token_id: row.get("id"),
         workspace_id: row.get("workspace_id"),
-        user_id: row.get("user_id"),
+        user_id: row.get::<_, Uuid>("user_id").to_string(),
         scopes,
         table_ids,
     })
