@@ -22,6 +22,8 @@ pub struct Config {
     pub migration_keyring: Keyring,
     pub provisioning: Option<ProvisioningConfig>,
     pub temporal_address: String,
+    pub temporal_tls: bool,
+    pub temporal_api_key: Option<String>,
     pub temporal_namespace: String,
     pub task_queue: String,
     pub sweep_interval: Duration,
@@ -46,11 +48,22 @@ impl Config {
 
         let provisioning = parse_provisioning_config(env, &migration_keyring)?;
 
+        let temporal_tls = match optional_env(env, "TEMPORAL_TLS").as_deref() {
+            Some("true") => true,
+            Some("false") | None => false,
+            Some(other) => {
+                return Err(format!("TEMPORAL_TLS must be true or false, got '{other}'"));
+            }
+        };
+        let temporal_api_key = optional_env(env, "TEMPORAL_API_KEY");
+
         let raw_temporal =
             optional_env(env, "TEMPORAL_ADDRESS").unwrap_or_else(|| "127.0.0.1:7233".to_string());
         let temporal_address =
             if raw_temporal.starts_with("http://") || raw_temporal.starts_with("https://") {
                 raw_temporal
+            } else if temporal_tls {
+                format!("https://{raw_temporal}")
             } else {
                 format!("http://{raw_temporal}")
             };
@@ -75,6 +88,8 @@ impl Config {
             migration_keyring,
             provisioning,
             temporal_address,
+            temporal_tls,
+            temporal_api_key,
             temporal_namespace,
             task_queue,
             sweep_interval: Duration::from_millis(sweep_interval_ms),
@@ -107,28 +122,7 @@ fn parse_provisioning_config(
     let confirmation_keyring = parse_keyring(&conf_id, &conf_key, conf_prev.as_deref())
         .map_err(|e| format!("Invalid workspace confirmation keyring: {e}"))?;
 
-    let endpoint = optional_env(env, "TULIPFARM_OBJECT_STORAGE_ENDPOINT")
-        .or_else(|| optional_env(env, "R2_ENDPOINT"))
-        .ok_or_else(|| "missing TULIPFARM_OBJECT_STORAGE_ENDPOINT or R2_ENDPOINT".to_string())?;
-    let bucket = optional_env(env, "TULIPFARM_OBJECT_STORAGE_BUCKET")
-        .or_else(|| optional_env(env, "R2_BUCKET"))
-        .ok_or_else(|| "missing TULIPFARM_OBJECT_STORAGE_BUCKET or R2_BUCKET".to_string())?;
-    let access_key_id = optional_env(env, "TULIPFARM_OBJECT_STORAGE_ACCESS_KEY_ID")
-        .or_else(|| optional_env(env, "R2_ACCESS_KEY_ID"))
-        .ok_or_else(|| {
-            "missing TULIPFARM_OBJECT_STORAGE_ACCESS_KEY_ID or R2_ACCESS_KEY_ID".to_string()
-        })?;
-    let secret_access_key = optional_env(env, "TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY")
-        .or_else(|| optional_env(env, "R2_SECRET_ACCESS_KEY"))
-        .ok_or_else(|| {
-            "missing TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY or R2_SECRET_ACCESS_KEY".to_string()
-        })?;
-    let region = optional_env(env, "TULIPFARM_OBJECT_STORAGE_REGION")
-        .or_else(|| optional_env(env, "R2_REGION"))
-        .unwrap_or_else(|| "auto".to_string());
-    let force_path_style = optional_env(env, "TULIPFARM_OBJECT_STORAGE_FORCE_PATH_STYLE")
-        .map(|v| v != "false" && v != "0")
-        .unwrap_or(true);
+    let soul_storage = SoulStorageConfig::from_map(env).map_err(|e| e.to_string())?;
 
     let common_migrations_dir = optional_env(env, "WORKSPACE_COMMON_MIGRATIONS_DIR")
         .map(PathBuf::from)
@@ -142,14 +136,7 @@ fn parse_provisioning_config(
             migration: migration_keyring.clone(),
             confirmation: confirmation_keyring,
         },
-        soul_storage: SoulStorageConfig {
-            endpoint: endpoint.trim_end_matches('/').to_string(),
-            region,
-            bucket,
-            access_key_id,
-            secret_access_key,
-            force_path_style,
-        },
+        soul_storage,
         common_migrations_dir,
     }))
 }
@@ -157,6 +144,7 @@ fn parse_provisioning_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tulipfarm_workspace_storage::SoulCredentials;
 
     const TEST_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -176,10 +164,71 @@ mod tests {
 
         let cfg = Config::from_map(&env).expect("config parses");
         assert_eq!(cfg.temporal_address, "http://temporal.internal:7233");
+        assert!(!cfg.temporal_tls);
+        assert!(cfg.temporal_api_key.is_none());
         assert_eq!(cfg.temporal_namespace, "default");
         assert_eq!(cfg.task_queue, "tulipfarm-storage-v1");
         assert_eq!(cfg.sweep_interval, Duration::from_secs(60));
         assert!(!cfg.initial_sweep_only);
+    }
+
+    #[test]
+    fn parses_temporal_tls_and_s3_soul_bucket_without_static_keys() {
+        let mut env = HashMap::new();
+        env.insert(
+            "WORKSPACE_MIGRATION_REGISTRY_DATABASE_URL".to_string(),
+            "postgres://u:p@rds.internal:5432/tulipfarm?sslmode=require".to_string(),
+        );
+        env.insert("WORKSPACE_MIGRATION_KEY_ID".to_string(), "v1".to_string());
+        env.insert("WORKSPACE_MIGRATION_KEY".to_string(), TEST_KEY.to_string());
+        env.insert(
+            "WORKSPACE_PROVISIONING_DATABASE_URL".to_string(),
+            "postgres://prov:p@rds.internal:5432/tulipfarm?sslmode=require".to_string(),
+        );
+        env.insert("WORKSPACE_RUNTIME_KEY_ID".to_string(), "v1".to_string());
+        env.insert("WORKSPACE_RUNTIME_KEY".to_string(), TEST_KEY.to_string());
+        env.insert(
+            "WORKSPACE_CONFIRMATION_KEY_ID".to_string(),
+            "v1".to_string(),
+        );
+        env.insert(
+            "WORKSPACE_CONFIRMATION_KEY".to_string(),
+            TEST_KEY.to_string(),
+        );
+        env.insert(
+            "TULIPFARM_OBJECT_STORAGE_SOUL_BUCKET".to_string(),
+            "tulipfarm-soul-prod".to_string(),
+        );
+        env.insert("AWS_REGION".to_string(), "us-east-1".to_string());
+        env.insert(
+            "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI".to_string(),
+            "/v2/credentials/task-role".to_string(),
+        );
+        env.insert(
+            "TEMPORAL_ADDRESS".to_string(),
+            "us-east-1.aws.api.temporal.io:7233".to_string(),
+        );
+        env.insert("TEMPORAL_TLS".to_string(), "true".to_string());
+        env.insert("TEMPORAL_API_KEY".to_string(), "secret-api-key".to_string());
+
+        let cfg = Config::from_map(&env).expect("config parses");
+        assert_eq!(
+            cfg.temporal_address,
+            "https://us-east-1.aws.api.temporal.io:7233"
+        );
+        assert!(cfg.temporal_tls);
+        assert_eq!(cfg.temporal_api_key.as_deref(), Some("secret-api-key"));
+        let prov = cfg.provisioning.expect("provisioning enabled");
+        assert_eq!(prov.soul_storage.bucket, "tulipfarm-soul-prod");
+        assert_eq!(
+            prov.soul_storage.endpoint,
+            "https://s3.us-east-1.amazonaws.com"
+        );
+        assert!(!prov.soul_storage.force_path_style);
+        assert!(matches!(
+            prov.soul_storage.credentials,
+            SoulCredentials::EcsContainer { .. }
+        ));
     }
 
     #[test]

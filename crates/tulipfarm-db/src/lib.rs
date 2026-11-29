@@ -9,5 +9,7 @@ pub mod pool;
 pub use capabilities::{CapabilityError, MigrationCredentialResolver, ResolvedMigrationCredential};
 pub use deadpool_postgres::{Object as PgConn, Pool as PgPool, PoolError};
 pub use names::{WorkspaceNames, qualified, quote_ident, workspace_names};
-pub use pool::{DbError, create_pool};
+pub use pool::{
+    DbError, build_root_cert_store, connect_client, create_pool, load_extra_root_certs,
+};
 pub use tokio_postgres;

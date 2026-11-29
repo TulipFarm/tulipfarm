@@ -21,10 +21,13 @@ serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 tokio-postgres.workspace = true
 tracing.workspace = true
 tulipfarm-db.workspace = true
 tulipfarm-keyring.workspace = true
 url.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util"] }

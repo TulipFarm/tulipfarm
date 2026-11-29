@@ -6,7 +6,7 @@ use deadpool_postgres::Pool;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
-use temporalio_client::{Client, ClientOptions, Connection, ConnectionOptions, Url};
+use temporalio_client::{Client, ClientOptions, Connection, ConnectionOptions, TlsOptions, Url};
 use temporalio_common::worker::{WorkerDeploymentOptions, WorkerDeploymentVersion};
 use temporalio_macros::{activities, workflow, workflow_methods};
 use temporalio_sdk::{
@@ -16,7 +16,9 @@ use temporalio_sdk::{
 use temporalio_workflow::{ActivityOptions, WorkflowContext, WorkflowResult};
 use tulipfarm_db::MigrationCredentialResolver;
 use tulipfarm_tables::advance_table_proposal as execute_advance_table_proposal;
-use tulipfarm_workspace_storage::{WorkspaceMaintenance, load_common_migrations};
+use tulipfarm_workspace_storage::{
+    ProvisionHooks, WorkspaceMaintenance, WorkspaceMaintenanceConfig, load_common_migrations,
+};
 
 const MAX_RECONCILE_CLEANUP_BATCHES: usize = 20;
 
@@ -160,23 +162,36 @@ pub async fn build_worker(
     config: &Config,
     registry_pool: Pool,
     resolver: MigrationCredentialResolver,
+    hooks: Arc<dyn ProvisionHooks>,
 ) -> Result<(Runtime, Worker), Box<dyn std::error::Error + Send + Sync>> {
     let maintenance = if let Some(prov) = &config.provisioning {
         let migrations = load_common_migrations(&prov.common_migrations_dir)?;
-        Some(Arc::new(WorkspaceMaintenance::with_noop_hooks(
-            registry_pool,
-            prov.provisioning_database_url.clone(),
-            prov.workspace_database_endpoint.clone(),
-            prov.keyrings.clone(),
-            migrations,
-            prov.soul_storage.clone(),
+        Some(Arc::new(WorkspaceMaintenance::new(
+            WorkspaceMaintenanceConfig {
+                app_pool: registry_pool,
+                provisioning_database_url: prov.provisioning_database_url.clone(),
+                workspace_database_endpoint: prov.workspace_database_endpoint.clone(),
+                keyrings: prov.keyrings.clone(),
+                migrations,
+                soul_storage: prov.soul_storage.clone(),
+                publish_rollout_target: true,
+                hooks,
+            },
         )))
     } else {
         None
     };
 
     let url = Url::from_str(&config.temporal_address)?;
-    let connection_options = ConnectionOptions::new(url).build();
+    let tls_options = if config.temporal_tls || config.temporal_address.starts_with("https://") {
+        Some(TlsOptions::default())
+    } else {
+        None
+    };
+    let connection_options = ConnectionOptions::new(url)
+        .maybe_tls_options(tls_options)
+        .maybe_api_key(config.temporal_api_key.clone())
+        .build();
     let runtime = Runtime::from_current_tokio(Default::default())?;
     let connection = Connection::connect(connection_options).await?;
     let client = Client::new(

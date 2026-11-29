@@ -39,6 +39,6 @@ pub use recommendations::{
     RecommendationChangeInput, RecommendationChangeKind, record_recommendation_change,
 };
 pub use soul::{
-    SoulHead, SoulSeed, SoulStorageConfig, StarterBundle, create_starter_bundle, initialize_soul,
-    verify_starter_bundle,
+    ResolvedAwsCredentials, SoulCredentials, SoulHead, SoulSeed, SoulStorageConfig, StarterBundle,
+    create_starter_bundle, initialize_soul, verify_starter_bundle,
 };

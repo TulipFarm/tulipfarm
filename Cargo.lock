@@ -3356,6 +3356,7 @@ dependencies = [
  "deadpool-postgres",
  "rustls",
  "thiserror",
+ "tokio",
  "tokio-postgres",
  "tokio-postgres-rustls",
  "tulipfarm-keyring",

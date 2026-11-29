@@ -2,10 +2,15 @@
 
 use deadpool_postgres::{Config, ManagerConfig, Pool, RecyclingMethod, Runtime};
 use rustls::ClientConfig;
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use thiserror::Error;
 use tokio_postgres::NoTls;
 use tokio_postgres_rustls::MakeRustlsConnect;
+
+const DEFAULT_RDS_CA_BUNDLE: &str = "/etc/ssl/certs/aws-rds-bundle.pem";
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -13,6 +18,10 @@ pub enum DbError {
     InvalidUrl(String),
     #[error("failed to create postgres pool: {0}")]
     PoolBuild(String),
+    #[error("failed to configure postgres TLS: {0}")]
+    TlsConfig(String),
+    #[error("failed to connect to postgres: {0}")]
+    Connect(String),
 }
 
 fn tls_mode_from_url(database_url: &str) -> bool {
@@ -31,13 +40,90 @@ fn tls_mode_from_url(database_url: &str) -> bool {
     )
 }
 
-fn rustls_connector() -> MakeRustlsConnect {
+/// Parses PEM-encoded X.509 certificates from `pem_bytes` and adds them to `root_store`.
+pub fn load_extra_root_certs(
+    root_store: &mut rustls::RootCertStore,
+    pem_bytes: &[u8],
+) -> Result<usize, DbError> {
+    let mut certs = Vec::new();
+    for item in CertificateDer::pem_slice_iter(pem_bytes) {
+        let cert = item.map_err(|e| DbError::TlsConfig(format!("invalid PEM certificate: {e}")))?;
+        certs.push(cert);
+    }
+    if certs.is_empty() {
+        return Err(DbError::TlsConfig(
+            "no PEM certificates found in CA bundle".to_string(),
+        ));
+    }
+    let (added, _ignored) = root_store.add_parsable_certificates(certs);
+    if added == 0 {
+        return Err(DbError::TlsConfig(
+            "no valid X.509 certificates could be added from CA bundle".to_string(),
+        ));
+    }
+    Ok(added)
+}
+
+/// Builds a `RootCertStore` seeded with `webpki_roots` plus optional extra PEM root certs.
+pub fn build_root_cert_store(
+    extra_pem_path: Option<&Path>,
+) -> Result<rustls::RootCertStore, DbError> {
     let mut root_store = rustls::RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    if let Some(path) = extra_pem_path {
+        let pem_bytes = std::fs::read(path).map_err(|e| {
+            DbError::TlsConfig(format!(
+                "failed to read CA bundle '{}': {e}",
+                path.display()
+            ))
+        })?;
+        load_extra_root_certs(&mut root_store, &pem_bytes)?;
+    }
+    Ok(root_store)
+}
+
+fn default_ca_bundle_path() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("PGSSLROOTCERT") {
+        let trimmed = path.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    let fallback = Path::new(DEFAULT_RDS_CA_BUNDLE);
+    if fallback.is_file() {
+        return Some(fallback.to_path_buf());
+    }
+    None
+}
+
+fn rustls_connector() -> Result<MakeRustlsConnect, DbError> {
+    let root_store = build_root_cert_store(default_ca_bundle_path().as_deref())?;
     let tls_config = ClientConfig::builder()
         .with_root_certificates(root_store)
         .with_no_client_auth();
-    MakeRustlsConnect::new(tls_config)
+    Ok(MakeRustlsConnect::new(tls_config))
+}
+
+/// Opens a direct `tokio_postgres::Client` using the same TLS rules as `create_pool`.
+pub async fn connect_client(database_url: &str) -> Result<tokio_postgres::Client, DbError> {
+    if tls_mode_from_url(database_url) {
+        let tls = rustls_connector()?;
+        let (client, connection) = tokio_postgres::connect(database_url, tls)
+            .await
+            .map_err(|e| DbError::Connect(e.to_string()))?;
+        tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        Ok(client)
+    } else {
+        let (client, connection) = tokio_postgres::connect(database_url, NoTls)
+            .await
+            .map_err(|e| DbError::Connect(e.to_string()))?;
+        tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        Ok(client)
+    }
 }
 
 /// Builds a lazy `deadpool_postgres::Pool` from a standard PostgreSQL URI.
@@ -55,7 +141,8 @@ pub fn create_pool(database_url: &str, max_size: usize) -> Result<Pool, DbError>
     cfg.pool = Some(deadpool_postgres::PoolConfig::new(max_size.max(1)));
 
     if tls_mode_from_url(database_url) {
-        cfg.create_pool(Some(Runtime::Tokio1), rustls_connector())
+        let tls = rustls_connector()?;
+        cfg.create_pool(Some(Runtime::Tokio1), tls)
             .map_err(|e| DbError::PoolBuild(e.to_string()))
     } else {
         cfg.create_pool(Some(Runtime::Tokio1), NoTls)
@@ -66,6 +153,20 @@ pub fn create_pool(database_url: &str, max_size: usize) -> Result<Pool, DbError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Minimal valid self-signed X.509 v3 CA certificate for unit testing PEM loading.
+    const TEST_CA_PEM: &str = "\
+-----BEGIN CERTIFICATE-----
+MIIBdjCCARygAwIBAgIUF4iFp7LhgZGbVQE+G8stJSSggcgwCgYIKoZIzj0EAwIw
+ITEfMB0GA1UEAwwWVHVsaXBGYXJtIFRlc3QgUm9vdCBDQTAeFw0yNjExMjkwNjAx
+MDBaFw0zNjExMjYwNjAxMDBaMCExHzAdBgNVBAMMFlR1bGlwRmFybSBUZXN0IFJv
+b3QgQ0EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQR78xj7Pap9CAvCFrf9R38
+feZjtiBYRDnuFEzpOBh3NH+XUunI/jgRvjdVeTmDimzXYkSmD3oJEQ15XqLjA3ll
+ozIwMDAdBgNVHQ4EFgQUWVjRa0UmYSExBozYeQ3D99J+/CowDwYDVR0TAQH/BAUw
+AwEB/zAKBggqhkjOPQQDAgNIADBFAiAZiQA/ncTTwwR1FlzPM6P/0oh9vMeH47oB
+DhsfXwxyAwIhANctPcrICo9fVhVzfdImkRZhmf+sggFulr5vOPpeou03
+-----END CERTIFICATE-----
+";
 
     #[test]
     fn detects_tls_mode_from_url() {
@@ -87,5 +188,26 @@ mod tests {
     fn creates_lazy_pool_without_connecting() {
         let pool = create_pool("postgres://u:p@127.0.0.1:5432/tulipfarm", 4).expect("lazy pool");
         assert_eq!(pool.status().max_size, 4);
+    }
+
+    #[test]
+    fn loads_extra_pem_ca_into_root_store() {
+        let base_store = build_root_cert_store(None).expect("base root store");
+        let base_len = base_store.len();
+        assert!(base_len > 0);
+
+        let mut store = base_store;
+        let added =
+            load_extra_root_certs(&mut store, TEST_CA_PEM.as_bytes()).expect("loads test CA PEM");
+        assert_eq!(added, 1);
+        assert_eq!(store.len(), base_len + 1);
+    }
+
+    #[test]
+    fn rejects_empty_or_invalid_pem_ca() {
+        let mut store = rustls::RootCertStore::empty();
+        assert!(load_extra_root_certs(&mut store, b"").is_err());
+        assert!(load_extra_root_certs(&mut store, b"not a pem").is_err());
+        assert!(build_root_cert_store(Some(Path::new("/nonexistent/ca-bundle.pem"))).is_err());
     }
 }
