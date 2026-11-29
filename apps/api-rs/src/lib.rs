@@ -14,6 +14,7 @@ pub mod health;
 pub mod member_identities;
 pub mod security;
 pub mod tables_mutations;
+pub mod tables_proposals;
 pub mod tables_query;
 pub mod tables_read;
 pub mod tables_store;
