@@ -42,6 +42,30 @@ fn tls_mode_from_url(database_url: &str) -> bool {
     )
 }
 
+/// tokio-postgres accepts only `disable`, `prefer` and `require` for `sslmode`. The rustls
+/// connector always verifies the certificate chain and host name, so libpq's `verify-ca` and
+/// `verify-full` are mapped to `require` without weakening the check.
+fn tokio_postgres_url(database_url: &str) -> String {
+    let Some((base, query)) = database_url.split_once('?') else {
+        return database_url.to_string();
+    };
+    let query = query
+        .split('&')
+        .map(|pair| match pair.split_once('=') {
+            Some((k, v))
+                if k == "sslmode"
+                    && (v.eq_ignore_ascii_case("verify-full")
+                        || v.eq_ignore_ascii_case("verify-ca")) =>
+            {
+                "sslmode=require"
+            }
+            _ => pair,
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    format!("{base}?{query}")
+}
+
 /// Parses PEM-encoded X.509 certificates from `pem_bytes` and adds them to `root_store`.
 pub fn load_extra_root_certs(
     root_store: &mut rustls::RootCertStore,
@@ -108,6 +132,7 @@ fn rustls_connector() -> Result<MakeRustlsConnect, DbError> {
 
 /// Opens a direct `tokio_postgres::Client` using the same TLS rules as `create_pool`.
 pub async fn connect_client(database_url: &str) -> Result<tokio_postgres::Client, DbError> {
+    let database_url = &tokio_postgres_url(database_url);
     if tls_mode_from_url(database_url) {
         let tls = rustls_connector()?;
         let (client, connection) = tokio_postgres::connect(database_url, tls)
@@ -131,6 +156,7 @@ pub async fn connect_client(database_url: &str) -> Result<tokio_postgres::Client
 /// Builds a lazy `deadpool_postgres::Pool` from a standard PostgreSQL URI.
 /// Does not open a socket until the first `.get().await`, matching Node `pg.Pool` behavior.
 pub fn create_pool(database_url: &str, max_size: usize) -> Result<Pool, DbError> {
+    let database_url = &tokio_postgres_url(database_url);
     // Validate syntax upfront via tokio-postgres URI parser.
     let _ = tokio_postgres::Config::from_str(database_url)
         .map_err(|e| DbError::InvalidUrl(e.to_string()))?;
@@ -165,6 +191,7 @@ pub async fn connect_notification_client(
     ),
     DbError,
 > {
+    let database_url = &tokio_postgres_url(database_url);
     let pg_cfg = tokio_postgres::Config::from_str(database_url)
         .map_err(|e| DbError::InvalidUrl(e.to_string()))?;
     let (tx, rx) = mpsc::unbounded_channel();
@@ -243,6 +270,24 @@ DhsfXwxyAwIhANctPcrICo9fVhVzfdImkRZhmf+sggFulr5vOPpeou03
         assert!(tls_mode_from_url(
             "postgres://u:p@rds.amazonaws.com:5432/tf"
         ));
+    }
+
+    #[test]
+    fn accepts_libpq_verify_sslmodes() {
+        for mode in ["verify-full", "verify-ca"] {
+            let url = format!(
+                "postgresql://u:p@db.example.com:5432/tf?sslmode={mode}&application_name=x"
+            );
+            assert_eq!(
+                tokio_postgres_url(&url),
+                "postgresql://u:p@db.example.com:5432/tf?sslmode=require&application_name=x"
+            );
+            create_pool(&url, 1).expect("verify sslmode accepted");
+        }
+        assert_eq!(
+            tokio_postgres_url("postgres://u:p@127.0.0.1/tf?sslmode=disable"),
+            "postgres://u:p@127.0.0.1/tf?sslmode=disable"
+        );
     }
 
     #[test]
