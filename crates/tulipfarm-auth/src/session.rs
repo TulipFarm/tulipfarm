@@ -117,10 +117,10 @@ pub async fn get_session_from_headers<C: GenericClient>(
 
     let row = client
         .query_opt(
-            "SELECT s.id AS session_id, s.user_id, s.expires_at,
+            "SELECT s.id::text AS session_id, s.user_id::text AS user_id, s.expires_at,
                     u.email, u.name, u.email_verified, u.image, u.last_model_family_id
-             FROM sessions s
-             JOIN users u ON u.id = s.user_id
+             FROM app.sessions s
+             JOIN app.users u ON u.id = s.user_id
              WHERE s.token = $1 AND s.expires_at > $2",
             &[&token, &now],
         )

@@ -79,7 +79,12 @@ impl ApiConfig {
         let node_env = optional_env(&env, "NODE_ENV").unwrap_or_default();
         let production = node_env == "production";
         let database_url = require_env(&env, "DATABASE_URL")?;
-        let better_auth_secret = require_env(&env, "BETTER_AUTH_SECRET")?;
+        let better_auth_secret = if production {
+            require_env(&env, "BETTER_AUTH_SECRET")?
+        } else {
+            optional_env(&env, "BETTER_AUTH_SECRET")
+                .unwrap_or_else(|| "tulipfarm-development-auth-secret-do-not-use-in-prod".into())
+        };
         let web_origin =
             optional_env(&env, "WEB_ORIGIN").unwrap_or_else(|| "http://localhost:5173".to_string());
         let website_origin = optional_env(&env, "WEBSITE_ORIGIN").unwrap_or_else(|| {

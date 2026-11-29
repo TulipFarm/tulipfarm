@@ -88,7 +88,7 @@ async fn lock_and_resolve<C: GenericClient>(
     let human = resolve_human(client, schema, user_id).await?;
     let member = current_member(client, schema, &human).await?;
     let is_admin = member.role == WorkspaceRole::Admin;
-    let t_tm = qualified(schema, "tf_team_members");
+    let t_tm = qualified(schema, "tf_member_teams");
     let team_ids = client
         .query(
             &format!("SELECT team_id FROM {t_tm} WHERE membership_id = $1"),
@@ -271,7 +271,7 @@ impl From<StorageError> for AgentApiError {
 
 impl From<tokio_postgres::Error> for AgentApiError {
     fn from(err: tokio_postgres::Error) -> Self {
-        Self::Internal(err.to_string())
+        Self::Internal(format!("{err:?}"))
     }
 }
 
@@ -845,7 +845,7 @@ async fn recent_agents_handler(
                                  LIMIT 3",
                                 is_admin = if actor.is_admin { "TRUE" } else { "FALSE" },
                             ),
-                            &[&actor.membership_id, &actor.team_ids],
+                            &[&actor.membership_id, &"read"],
                         )
                         .await?;
                     let items: Vec<Value> = rows
@@ -1959,7 +1959,7 @@ async fn list_agents_handler(
                             ),
                             &[
                                 &actor.membership_id,
-                                &actor.team_ids,
+                                &"read",
                                 &query.after,
                                 &search_pattern,
                                 &(limit + 1),

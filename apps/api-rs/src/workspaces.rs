@@ -224,13 +224,14 @@ pub async fn is_member(
                             .await?;
                     }
                     let members_table = qualified(&wtx.schema, "tf_memberships");
+                    let user_id_str = user_id.to_string();
                     let rows = wtx
                         .tx
                         .query(
                             &format!(
                                 "SELECT id FROM {members_table} WHERE user_id = $1 AND removed_at IS NULL"
                             ),
-                            &[&user_id],
+                            &[&user_id_str],
                         )
                         .await?;
                     Ok(!rows.is_empty())

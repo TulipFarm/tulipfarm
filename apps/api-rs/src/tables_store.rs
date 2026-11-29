@@ -84,7 +84,7 @@ impl From<AccessError> for TableApiError {
 
 impl From<tokio_postgres::Error> for TableApiError {
     fn from(err: tokio_postgres::Error) -> Self {
-        Self::Internal(err.to_string())
+        Self::Internal(format!("{err:?}"))
     }
 }
 
@@ -259,7 +259,7 @@ pub async fn readable_generation<C: GenericClient>(
     };
     let sql = format!(
         "SELECT g.id AS generation_id, c.id, c.applied_revision AS revision, g.physical_table, g.definition, \
-         c.applied_at, c.archived_at \
+         COALESCE(g.activated_at, g.created_at) AS applied_at, c.archived_at \
          FROM {catalog} c \
          JOIN {gens} g ON g.table_id = c.id AND g.revision = c.applied_revision \
          WHERE c.id = $1 AND c.applied_revision IS NOT NULL{archived_clause}"

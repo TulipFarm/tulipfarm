@@ -92,7 +92,7 @@ async fn lock_and_resolve<C: GenericClient>(
     let human = resolve_human(client, schema, user_id).await?;
     let member = current_member(client, schema, &human).await?;
     let is_admin = member.role == WorkspaceRole::Admin;
-    let t_tm = qualified(schema, "tf_team_members");
+    let t_tm = qualified(schema, "tf_member_teams");
     let team_ids = client
         .query(
             &format!("SELECT team_id FROM {t_tm} WHERE membership_id = $1"),
@@ -298,7 +298,7 @@ impl From<StorageError> for WorkflowError {
 
 impl From<tokio_postgres::Error> for WorkflowError {
     fn from(err: tokio_postgres::Error) -> Self {
-        Self::Internal(err.to_string())
+        Self::Internal(format!("{err:?}"))
     }
 }
 
@@ -355,8 +355,8 @@ async fn require_workflow_access(
                 "SELECT 1 FROM {t_grants}
                  WHERE workflow_id = $1
                    AND (
-                     (subject_kind = 'member' AND subject_id = $2)
-                     OR (subject_kind = 'team' AND subject_id = ANY($3))
+                     membership_id = $2
+                     OR team_id = ANY($3)
                    )
                    AND (
                      permission = 'manage'
@@ -589,8 +589,7 @@ async fn recent_workflows_handler(
                                    AND ({is_admin} OR EXISTS(
                                      SELECT 1 FROM {t_grants} g
                                      WHERE g.workflow_id = w.id
-                                       AND ((g.subject_kind = 'member' AND g.subject_id = $1)
-                                            OR (g.subject_kind = 'team' AND g.subject_id = ANY($2)))
+                                       AND (g.membership_id = $1 OR g.team_id = ANY($2))
                                    ))
                                  ORDER BY r.created_at DESC
                                  LIMIT 3",
@@ -640,7 +639,7 @@ async fn github_repositories_handler(
                     let _actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
                             .await?;
-                    let t_conn = qualified(&tx.schema, "tf_provider_connections");
+                    let t_conn = qualified(&tx.schema, "tf_provider_integrations");
                     let rows = tx
                         .tx
                         .client()
@@ -727,8 +726,7 @@ async fn using_table_handler(
                                    AND ({is_admin} OR EXISTS(
                                      SELECT 1 FROM {t_grants} g
                                      WHERE g.workflow_id = w.id
-                                       AND ((g.subject_kind = 'member' AND g.subject_id = $1)
-                                            OR (g.subject_kind = 'team' AND g.subject_id = ANY($2)))
+                                       AND (g.membership_id = $1 OR g.team_id = ANY($2))
                                    ))",
                                 is_admin = if actor.is_admin { "TRUE" } else { "FALSE" },
                             ),
@@ -1251,7 +1249,7 @@ async fn list_providers_handler(
                     let actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
                             .await?;
-                    let t_conn = qualified(&tx.schema, "tf_provider_connections");
+                    let t_conn = qualified(&tx.schema, "tf_provider_integrations");
                     let t_pg = qualified(&tx.schema, "tf_workflow_provider_grants");
                     let rows = tx
                         .tx
@@ -1263,9 +1261,8 @@ async fn list_providers_handler(
                                  WHERE {is_admin} OR c.membership_id = $1
                                     OR EXISTS(
                                       SELECT 1 FROM {t_pg} g
-                                      WHERE g.connection_id = c.id
-                                        AND ((g.subject_kind = 'member' AND g.subject_id = $1)
-                                             OR (g.subject_kind = 'team' AND g.subject_id = ANY($2)))
+                                      WHERE g.integration_id = c.id
+                                        AND (g.membership_id = $1 OR g.team_id = ANY($2))
                                     )
                                  ORDER BY c.name ASC",
                                 is_admin = if actor.is_admin { "TRUE" } else { "FALSE" },
@@ -1363,7 +1360,7 @@ async fn create_provider_handler(
                     let actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
                             .await?;
-                    let t_conn = qualified(&tx.schema, "tf_provider_connections");
+                    let t_conn = qualified(&tx.schema, "tf_provider_integrations");
                     let id = body.id.unwrap_or_else(Uuid::new_v4);
                     tx.tx
                         .client()
@@ -1425,7 +1422,7 @@ async fn update_provider_handler(
                     let _actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
                             .await?;
-                    let t_conn = qualified(&tx.schema, "tf_provider_connections");
+                    let t_conn = qualified(&tx.schema, "tf_provider_integrations");
                     let n = tx
                         .tx
                         .client()
@@ -1572,8 +1569,7 @@ async fn list_workflows_handler(
                                    AND ({is_admin} OR EXISTS(
                                      SELECT 1 FROM {t_grants} g
                                      WHERE g.workflow_id = w.id
-                                       AND ((g.subject_kind = 'member' AND g.subject_id = $1)
-                                            OR (g.subject_kind = 'team' AND g.subject_id = ANY($2)))
+                                       AND (g.membership_id = $1 OR g.team_id = ANY($2))
                                    ))
                                  ORDER BY r.created_at DESC",
                                 is_admin = if actor.is_admin { "TRUE" } else { "FALSE" },

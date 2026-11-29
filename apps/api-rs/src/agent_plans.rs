@@ -166,7 +166,7 @@ async fn require_chat_read(
     chat_id: Uuid,
 ) -> Result<(), PlanError> {
     let t_conv = qualified(&tx.schema, "tf_conversations");
-    let t_part = qualified(&tx.schema, "tf_conversation_participants");
+    let t_pm = qualified(&tx.schema, "tf_project_members");
     let row = tx
         .tx
         .client()
@@ -175,7 +175,7 @@ async fn require_chat_read(
                 "SELECT 1 FROM {t_conv} c \
                  WHERE c.id = $1 AND c.deleted_at IS NULL \
                    AND (c.owner_membership_id = $2 \
-                        OR EXISTS (SELECT 1 FROM {t_part} p WHERE p.conversation_id = c.id AND p.membership_id = $2))"
+                        OR EXISTS (SELECT 1 FROM {t_pm} p WHERE p.project_id = c.project_id AND p.membership_id = $2))"
             ),
             &[&chat_id, &actor.membership_id],
         )

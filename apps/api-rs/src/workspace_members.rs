@@ -227,7 +227,7 @@ struct WorkspaceMemberStateItem {
 #[serde(rename_all = "camelCase")]
 struct WorkspaceMembersStateResponse {
     table_id: Uuid,
-    revision: i64,
+    revision: String,
     sync: MemberSyncCounts,
     members: Vec<WorkspaceMemberStateItem>,
     next_cursor: Option<Uuid>,
@@ -307,7 +307,7 @@ pub async fn get_workspace_members_state_handler(
 
                     let generations = qualified_table(&schema, "tf_table_generations");
                     let catalog = qualified_table(&schema, "tf_table_catalog");
-                    let revision: i64 = match tx
+                    let revision: String = match tx
                         .tx
                         .query_opt(
                             &format!(
@@ -319,7 +319,7 @@ pub async fn get_workspace_members_state_handler(
                         )
                         .await
                     {
-                        Ok(Some(row)) => row.get::<_, i32>("revision") as i64,
+                        Ok(Some(row)) => row.get::<_, String>("revision"),
                         Ok(None) => return Ok(Err(MemberRouteError::GenerationConflict("not-active"))),
                         Err(_) => return Ok(Err(MemberRouteError::Unavailable)),
                     };

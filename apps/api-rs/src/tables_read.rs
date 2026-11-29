@@ -300,7 +300,7 @@ async fn list_tables(
                 }
                 let sql = format!(
                     "SELECT c.id, c.applied_revision AS revision, g.physical_table, \
-                         g.definition, c.applied_at \
+                         g.definition, COALESCE(g.activated_at, g.created_at) AS applied_at \
                          FROM {catalog} c \
                          JOIN {gens} g ON g.table_id = c.id AND g.revision = c.applied_revision \
                          WHERE {} \
@@ -414,7 +414,7 @@ async fn list_tables(
                 params.push(Box::new(batch_limit));
                 let sql = format!(
                     "SELECT c.id, c.applied_revision AS revision, g.physical_table, \
-                         g.definition, c.applied_at \
+                         g.definition, COALESCE(g.activated_at, g.created_at) AS applied_at \
                          FROM {catalog} c \
                          JOIN {gens} g ON g.table_id = c.id AND g.revision = c.applied_revision \
                          WHERE {} \
@@ -554,7 +554,7 @@ async fn get_table_state(
             let catalog = qualified_table(&tx.schema, "tf_table_catalog");
             let gens = qualified_table(&tx.schema, "tf_table_generations");
             let sql = format!(
-                "SELECT c.id, c.applied_revision, c.applied_at, c.archived_at, \
+                "SELECT c.id, c.applied_revision, COALESCE(g.activated_at, g.created_at) AS applied_at, c.archived_at, \
                      g.definition \
                      FROM {catalog} c \
                      LEFT JOIN {gens} g ON g.table_id = c.id AND g.revision = c.applied_revision \
