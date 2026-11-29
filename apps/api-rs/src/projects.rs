@@ -39,6 +39,10 @@ const MAX_KNOWLEDGE_BYTES: usize = 5 * 1024 * 1024;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
+            "/v1/workspaces/{workspaceId}/projects",
+            get(list_projects_handler),
+        )
+        .route(
             "/v1/workspaces/{workspaceId}/projects/{projectId}",
             get(get_project_handler)
                 .put(create_project_handler)
@@ -159,6 +163,66 @@ async fn lock_and_resolve<C: GenericClient>(
     let actor = resolve_human(client, schema, user_id).await?;
     current_member(client, schema, &actor).await?;
     Ok(actor)
+}
+
+async fn list_projects_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(workspace_id): Path<Uuid>,
+) -> Result<Json<Value>, ProjectError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let projects = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let t_proj = qualified(&tx.schema, "tf_projects");
+                    let t_pm = qualified(&tx.schema, "tf_project_members");
+                    let rows = tx
+                        .tx
+                        .client()
+                        .query(
+                            &format!(
+                                "SELECT p.id, p.name, p.instructions, p.revision, p.creator_membership_id, \
+                                        p.archived_at, p.created_at, pm.role \
+                                 FROM {t_proj} p \
+                                 JOIN {t_pm} pm ON pm.project_id = p.id \
+                                 WHERE pm.membership_id = $1 AND pm.removed_at IS NULL \
+                                   AND p.archived_at IS NULL \
+                                 ORDER BY p.created_at DESC"
+                            ),
+                            &[&actor.membership_id],
+                        )
+                        .await?;
+                    let items: Vec<Value> = rows
+                        .into_iter()
+                        .map(|r| {
+                            json!({
+                                "id": r.get::<_, Uuid>(0),
+                                "name": r.get::<_, String>(1),
+                                "instructions": r.get::<_, Option<String>>(2).unwrap_or_default(),
+                                "revision": r.get::<_, i64>(3),
+                                "creatorMembershipId": r.get::<_, Uuid>(4),
+                                "archivedAt": r.get::<_, Option<DateTime<Utc>>>(5).map(|t| t.to_rfc3339()),
+                                "createdAt": r.get::<_, DateTime<Utc>>(6).to_rfc3339(),
+                                "role": r.get::<_, String>(7),
+                            })
+                        })
+                        .collect();
+                    Ok::<_, ProjectError>(Value::Array(items))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(projects))
 }
 
 async fn load_project<C: GenericClient>(

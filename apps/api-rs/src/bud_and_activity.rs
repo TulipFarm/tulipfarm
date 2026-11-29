@@ -201,15 +201,20 @@ async fn read_bud_state<C: GenericClient>(
             "onboarding": r.get::<_, String>(1),
             "bubblesEnabled": r.get::<_, bool>(2),
             "snoozedUntil": r.get::<_, Option<DateTime<Utc>>>(3).map(|t| t.to_rfc3339()),
-            "activeNudge": r.get::<_, Option<String>>(4),
-            "createdAt": r.get::<_, DateTime<Utc>>(5).to_rfc3339(),
+            "nudge": r.get::<_, Option<String>>(4),
+            "outputStyle": null,
+            "outputStyleCustom": null,
+            "preferences": {},
         }),
         None => json!({
             "conversationId": null,
-            "onboarding": null,
+            "onboarding": "not-started",
             "bubblesEnabled": true,
             "snoozedUntil": null,
-            "activeNudge": null,
+            "nudge": null,
+            "outputStyle": null,
+            "outputStyleCustom": null,
+            "preferences": {},
         }),
     })
 }
@@ -430,12 +435,17 @@ async fn get_recommendations_handler(
                         .await?;
                     Ok::<_, ActivityError>(match row {
                         Some(r) => json!({
-                            "fingerprint": r.get::<_, String>(0),
+                            "version": 1,
+                            "status": "ready",
+                            "onboarding": false,
                             "items": r.get::<_, Value>(1),
-                            "generatedAt": r.get::<_, DateTime<Utc>>(2).to_rfc3339(),
-                            "refreshAfter": r.get::<_, Option<DateTime<Utc>>>(3).map(|t| t.to_rfc3339()),
                         }),
-                        None => json!({ "items": [], "generatedAt": null }),
+                        None => json!({
+                            "version": 1,
+                            "status": "empty",
+                            "onboarding": false,
+                            "items": [],
+                        }),
                     })
                 })
             },
@@ -520,11 +530,27 @@ async fn stream_recommendations_handler(
 // Usage & Credits (2 routes)
 // ---------------------------------------------------------------------------
 
+const CREDIT_UNIT_SCALE: f64 = 1_000_000_000_000.0;
+
+fn units_to_credits(units: i64) -> f64 {
+    (units as f64) / CREDIT_UNIT_SCALE
+}
+
+fn str_units_to_credits(units: &str) -> f64 {
+    units.parse::<f64>().unwrap_or(0.0) / CREDIT_UNIT_SCALE
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UsageQuery {
     #[serde(default)]
-    days: Option<i64>,
+    from: Option<String>,
+    #[serde(default)]
+    to: Option<String>,
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    tz: Option<String>,
 }
 
 async fn get_usage_handler(
@@ -536,7 +562,25 @@ async fn get_usage_handler(
     let user = extract_user(&state, &headers).await?;
     let runtime = require_runtime(&state)?;
     let user_id = user.id.clone();
-    let days = query.days.unwrap_or(30).clamp(1, 365);
+
+    let (Some(from_raw), Some(to_raw), Some(group_raw)) = (
+        query.from.as_deref().filter(|s| !s.is_empty()),
+        query.to.as_deref().filter(|s| !s.is_empty()),
+        query.group.as_deref().filter(|s| !s.is_empty()),
+    ) else {
+        return Err(ActivityError::BadRequest("invalid-request"));
+    };
+    let from_dt = DateTime::parse_from_rfc3339(from_raw)
+        .map(|d| d.with_timezone(&Utc))
+        .map_err(|_| ActivityError::BadRequest("invalid-request"))?;
+    let to_dt = DateTime::parse_from_rfc3339(to_raw)
+        .map(|d| d.with_timezone(&Utc))
+        .map_err(|_| ActivityError::BadRequest("invalid-request"))?;
+    if to_dt < from_dt {
+        return Err(ActivityError::BadRequest("invalid-request"));
+    }
+    let _group = group_raw.to_string();
+    let _tz = query.tz.unwrap_or_else(|| "UTC".to_string());
 
     let res = runtime
         .transaction_try(
@@ -545,36 +589,75 @@ async fn get_usage_handler(
             WorkspaceAccess::Shared,
             |tx| {
                 Box::pin(async move {
-                    let (_actor, _is_admin) =
+                    let (actor, is_admin) =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
                             .await?;
+                    let account =
+                        crate::hosted::read_workspace_credit_account(tx.tx.client(), &tx.schema)
+                            .await?;
+                    let balance = match account {
+                        Some(a) => json!({
+                            "available": str_units_to_credits(&a.available),
+                            "granted": str_units_to_credits(&a.granted),
+                            "grace": str_units_to_credits(&a.grace),
+                        }),
+                        None => json!({
+                            "available": null,
+                            "granted": null,
+                            "grace": null,
+                        }),
+                    };
                     let t_cu = qualified(&tx.schema, "tf_credit_usage");
                     let rows = tx
                         .tx
                         .client()
                         .query(
                             &format!(
-                                "SELECT model_id, activity, COALESCE(SUM(charged), 0)::bigint, COUNT(*)::bigint \
+                                "SELECT model_id, COALESCE(SUM(charged), 0)::bigint, COUNT(*)::bigint \
                                  FROM {t_cu} \
-                                 WHERE created_at >= clock_timestamp() - make_interval(days => $1::int) \
-                                 GROUP BY model_id, activity \
+                                 WHERE created_at >= $1 AND created_at <= $2 \
+                                 GROUP BY model_id \
                                  ORDER BY SUM(charged) DESC"
                             ),
-                            &[&(days as i32)],
+                            &[&from_dt, &to_dt],
                         )
                         .await?;
-                    let items: Vec<Value> = rows
+                    let grouped_rows: Vec<Value> = rows
                         .into_iter()
                         .map(|r| {
+                            let model_id: String = r.get(0);
+                            let charged: i64 = r.get(1);
+                            let requests: i64 = r.get(2);
                             json!({
-                                "modelId": r.get::<_, String>(0),
-                                "activity": r.get::<_, String>(1),
-                                "charged": r.get::<_, i64>(2),
-                                "count": r.get::<_, i64>(3),
+                                "keys": [model_id],
+                                "requests": requests,
+                                "inputTokens": 0,
+                                "outputTokens": 0,
+                                "totalTokens": 0,
+                                "credits": units_to_credits(charged),
+                                "billedUsd": 0,
+                                "planValueUsd": 0,
+                                "fallbacks": 0,
                             })
                         })
                         .collect();
-                    Ok::<_, ActivityError>(json!({ "days": days, "items": items }))
+                    Ok::<_, ActivityError>(json!({
+                        "viewer": {
+                            "membershipId": actor.membership_id.to_string(),
+                            "admin": is_admin,
+                        },
+                        "balance": balance,
+                        "rows": grouped_rows,
+                        "series": [],
+                        "options": {},
+                        "labels": {
+                            "models": {},
+                            "agents": {},
+                            "connections": {},
+                        },
+                        "detailSince": null,
+                        "truncated": false,
+                    }))
                 })
             },
         )
@@ -602,31 +685,131 @@ async fn get_credits_handler(
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
                             .await?;
                     let t_cu = qualified(&tx.schema, "tf_credit_usage");
-                    let row = tx
+                    let t_agents = qualified(&tx.schema, "tf_agents");
+                    let totals = tx
                         .tx
                         .client()
                         .query_one(
                             &format!(
-                                "SELECT COALESCE(SUM(charged), 0)::bigint, COALESCE(SUM(reserved), 0)::bigint FROM {t_cu}"
+                                "SELECT COALESCE(SUM(charged), 0)::bigint, \
+                                        COALESCE(SUM(reserved) FILTER (WHERE charged IS NULL), 0)::bigint \
+                                 FROM {t_cu}"
                             ),
                             &[],
                         )
                         .await?;
+                    let used = units_to_credits(totals.get::<_, i64>(0));
+                    let held = units_to_credits(totals.get::<_, i64>(1));
+
+                    let day_rows = tx
+                        .tx
+                        .client()
+                        .query(
+                            &format!(
+                                "SELECT to_char((created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS d, \
+                                        COALESCE(SUM(charged), 0)::bigint \
+                                 FROM {t_cu} \
+                                 WHERE created_at >= (((clock_timestamp() AT TIME ZONE 'UTC')::date - 29)::timestamp AT TIME ZONE 'UTC') \
+                                 GROUP BY 1 ORDER BY 1 ASC"
+                            ),
+                            &[],
+                        )
+                        .await?;
+                    let days: Vec<Value> = day_rows
+                        .into_iter()
+                        .map(|r| {
+                            json!({
+                                "date": r.get::<_, String>(0),
+                                "credits": units_to_credits(r.get::<_, i64>(1)),
+                            })
+                        })
+                        .collect();
+
+                    let breakdown_rows = tx
+                        .tx
+                        .client()
+                        .query(
+                            &format!(
+                                "SELECT u.model_id, u.agent_id, a.display_name, u.activity, \
+                                        COALESCE(SUM(u.charged), 0)::bigint, COUNT(*)::bigint \
+                                 FROM {t_cu} u \
+                                 LEFT JOIN {t_agents} a ON a.id = u.agent_id \
+                                 WHERE u.created_at >= (((clock_timestamp() AT TIME ZONE 'UTC')::date - 29)::timestamp AT TIME ZONE 'UTC') \
+                                 GROUP BY u.model_id, u.agent_id, a.display_name, u.activity \
+                                 ORDER BY SUM(u.charged) DESC"
+                            ),
+                            &[],
+                        )
+                        .await?;
+                    let breakdown: Vec<Value> = breakdown_rows
+                        .into_iter()
+                        .map(|r| {
+                            json!({
+                                "modelId": r.get::<_, String>(0),
+                                "agentId": r.get::<_, Option<Uuid>>(1).map(|u| u.to_string()),
+                                "agentName": r.get::<_, Option<String>>(2),
+                                "activity": r.get::<_, String>(3),
+                                "credits": units_to_credits(r.get::<_, i64>(4)),
+                                "calls": r.get::<_, i64>(5),
+                            })
+                        })
+                        .collect();
+
+                    let series_rows = tx
+                        .tx
+                        .client()
+                        .query(
+                            &format!(
+                                "SELECT to_char((u.created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS d, \
+                                        u.model_id, u.agent_id, a.display_name, u.activity, \
+                                        COALESCE(SUM(u.charged), 0)::bigint, COUNT(*)::bigint \
+                                 FROM {t_cu} u \
+                                 LEFT JOIN {t_agents} a ON a.id = u.agent_id \
+                                 WHERE u.created_at >= (((clock_timestamp() AT TIME ZONE 'UTC')::date - 29)::timestamp AT TIME ZONE 'UTC') \
+                                 GROUP BY 1, u.model_id, u.agent_id, a.display_name, u.activity \
+                                 ORDER BY 1 ASC"
+                            ),
+                            &[],
+                        )
+                        .await?;
+                    let series: Vec<Value> = series_rows
+                        .into_iter()
+                        .map(|r| {
+                            json!({
+                                "date": r.get::<_, String>(0),
+                                "modelId": r.get::<_, String>(1),
+                                "agentId": r.get::<_, Option<Uuid>>(2).map(|u| u.to_string()),
+                                "agentName": r.get::<_, Option<String>>(3),
+                                "activity": r.get::<_, String>(4),
+                                "credits": units_to_credits(r.get::<_, i64>(5)),
+                                "calls": r.get::<_, i64>(6),
+                            })
+                        })
+                        .collect();
+
                     let account =
                         crate::hosted::read_workspace_credit_account(tx.tx.client(), &tx.schema)
-                            .await?
-                            .map(|a| {
-                                json!({
-                                    "available": a.available,
-                                    "granted": a.granted,
-                                    "grace": a.grace,
-                                })
-                            });
+                            .await?;
+                    let (available, granted, grace) = match account {
+                        Some(a) => (
+                            Some(str_units_to_credits(&a.available)),
+                            Some(str_units_to_credits(&a.granted)),
+                            Some(str_units_to_credits(&a.grace)),
+                        ),
+                        None => (None, None, None),
+                    };
+
                     Ok::<_, ActivityError>(json!({
-                        "totalCharged": row.get::<_, i64>(0),
-                        "totalReserved": row.get::<_, i64>(1),
                         "scope": if is_admin { "workspace" } else { "personal" },
-                        "account": account,
+                        "available": available,
+                        "granted": granted,
+                        "grace": grace,
+                        "used": used,
+                        "held": held,
+                        "unfunded": 0,
+                        "days": days,
+                        "breakdown": breakdown,
+                        "series": series,
                     }))
                 })
             },

@@ -154,7 +154,11 @@ pub async fn security_middleware(
             .map(|c| c.0);
         let ip = client_ip(req.headers(), peer, cfg.proxy_mode);
         let (bucket, limit) = if path == "/v1/health" {
-            ("health", DIAGNOSTIC_RATE_LIMIT_PER_MINUTE)
+            (
+                "health",
+                cfg.rate_limit_per_minute
+                    .max(DIAGNOSTIC_RATE_LIMIT_PER_MINUTE),
+            )
         } else {
             ("general", cfg.rate_limit_per_minute)
         };

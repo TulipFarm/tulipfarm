@@ -202,7 +202,7 @@ async fn get_plan_connection(
     let uid = require_session_user(state, headers).await?;
     let wid = workspace_uuid(workspace_id)?;
     let runtime = require_runtime(state)?;
-    let conn = runtime
+    let connections = runtime
         .transaction_try(
             &wid.to_string(),
             COMMON_COMPATIBILITY,
@@ -215,9 +215,9 @@ async fn get_plan_connection(
                     let actor = resolve_human(tx.tx.client(), &tx.schema, &uid).await?;
                     let member = current_member(tx.tx.client(), &tx.schema, &actor).await?;
                     let tbl = qualified(&tx.schema, "tf_subscription_connections");
-                    let row = tx
+                    let rows = tx
                         .tx
-                        .query_opt(
+                        .query(
                             &format!(
                                 "SELECT id, provider, state, email, plan, models, models_fetched_at, \
                                         disabled_models, welcome_acknowledged_at, expires_at, \
@@ -225,18 +225,73 @@ async fn get_plan_connection(
                                         generation, created_at, updated_at \
                                  FROM {tbl} \
                                  WHERE owner_membership_id = $1 AND provider = $2 \
-                                 ORDER BY updated_at DESC LIMIT 1"
+                                 ORDER BY created_at ASC"
                             ),
                             &[&member.id, &provider],
                         )
                         .await
                         .map_err(ApiError::from)?;
-                    Ok::<Option<Value>, ApiError>(row.as_ref().map(format_connection_row))
+                    let formatted: Vec<Value> = rows
+                        .iter()
+                        .map(|r| {
+                            let created_at: DateTime<Utc> = r.get("created_at");
+                            let welcome: Option<DateTime<Utc>> = r.get("welcome_acknowledged_at");
+                            let models = r
+                                .get::<_, Option<Value>>("models")
+                                .unwrap_or_else(|| json!([]));
+                            let state_str: String = r.get("state");
+                            let email: Option<String> = r.get("email");
+                            if provider == "chatgpt" {
+                                json!({
+                                    "connectionId": r.get::<_, Uuid>("id").to_string(),
+                                    "state": state_str,
+                                    "email": email,
+                                    "planUsage": false,
+                                    "welcomePending": welcome.is_none() && state_str == "connected",
+                                    "models": models,
+                                    "createdAt": created_at.to_rfc3339(),
+                                })
+                            } else {
+                                let mut obj = json!({
+                                    "connectionId": r.get::<_, Uuid>("id").to_string(),
+                                    "state": state_str,
+                                    "account": email,
+                                    "planUsage": false,
+                                    "models": models,
+                                    "createdAt": created_at.to_rfc3339(),
+                                });
+                                if provider == "copilot"
+                                    && let Some(map) = obj.as_object_mut()
+                                {
+                                    map.insert(
+                                        "githubAccountId".to_string(),
+                                        json!(
+                                            r.get::<_, Option<Uuid>>("github_account_id")
+                                                .map(|u| u.to_string())
+                                        ),
+                                    );
+                                }
+                                obj
+                            }
+                        })
+                        .collect();
+                    Ok::<Vec<Value>, ApiError>(formatted)
                 })
             },
         )
         .await?;
-    Ok(Json(json!({ "provider": provider, "connection": conn })))
+    if provider == "chatgpt" {
+        Ok(Json(json!({ "connections": connections })))
+    } else {
+        let device_sign_in = provider == "copilot"
+            && std::env::var("COPILOT_GITHUB_CLIENT_ID")
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false);
+        Ok(Json(json!({
+            "connections": connections,
+            "deviceSignIn": device_sign_in,
+        })))
+    }
 }
 
 async fn get_plan_attempt(
