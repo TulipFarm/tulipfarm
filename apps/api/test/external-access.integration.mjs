@@ -217,7 +217,7 @@ test(
       expect(await call(`${pub}/tables`, { token: full, cookie: owner.cookie }), 400);
     });
     await check('REST rejects a forged token', async () => {
-      expect(await call(`${pub}/tables`, { token: full.slice(0, -2) + 'AA' }), 401);
+      expect(await call(`${pub}/tables`, { token: full.slice(0, -1) + (full.endsWith('A') ? 'B' : 'A') }), 401);
     });
     await check('REST lists tables', async () => {
       const r = await call(`${pub}/tables`, { token: full });
