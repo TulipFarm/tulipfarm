@@ -8,6 +8,8 @@ use crate::agent_lessons;
 use crate::agent_plans;
 use crate::agent_tasks;
 use crate::agents;
+use crate::apps_and_pages;
+use crate::auth_and_ops;
 use crate::authoring_drafts;
 use crate::bud_and_activity;
 use crate::config::ApiConfig;
@@ -20,6 +22,7 @@ use crate::knowledge;
 use crate::onboarding;
 use crate::personal_memory;
 use crate::projects;
+use crate::public_api;
 use crate::row_work;
 use crate::secrets;
 use crate::security::{RateLimiter, SecurityConfig, security_middleware};
@@ -226,6 +229,10 @@ pub fn build_app(state: AppState) -> Router {
         .merge(row_work::router())
         .merge(onboarding::router())
         .merge(soul_and_subscriptions::router())
+        // Wave 2g-1: Apps/Pages/App-Data (36) + Public API/Guide/MCP (24) + Auth/Catalog/API Calls/Exec Files/Query Translations/System Packages (19)
+        .merge(apps_and_pages::router())
+        .merge(public_api::router())
+        .merge(auth_and_ops::router())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -2636,6 +2643,412 @@ mod tests {
             ),
         ];
         assert_eq!(routes.len(), 37);
+        for (method, uri, has_body) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            let body = if has_body {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+                Body::from("{}")
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_ne!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "route {method} {uri} must be mounted"
+            );
+            assert_ne!(
+                resp.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "route {method} {uri} must accept {method}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wave2g1_apps_public_auth_ops_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let app_id = "00000000-0000-4000-8000-000000000002";
+        let build_id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let op_id = "00000000-0000-4000-8000-000000000003";
+        let view_id = "00000000-0000-4000-8000-000000000004";
+        let tbl_id = "00000000-0000-4000-8000-000000000005";
+        let row_id = "00000000-0000-4000-8000-000000000006";
+        let file_id = "00000000-0000-4000-8000-000000000007";
+        let agent_id = "00000000-0000-4000-8000-000000000008";
+        let task_id = "00000000-0000-4000-8000-000000000009";
+        let call_id = "00000000-0000-4000-8000-000000000010";
+        let chat_id = "00000000-0000-4000-8000-000000000011";
+        let req_id = "00000000-0000-4000-8000-000000000012";
+        let inst_id = "00000000-0000-4000-8000-000000000013";
+
+        let routes = [
+            // Apps (29)
+            (Method::GET, format!("/v1/workspaces/{ws}/apps"), false),
+            (Method::POST, format!("/v1/workspaces/{ws}/apps"), true),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/apps/names/my-app"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/apps/{app_id}"),
+                false,
+            ),
+            (
+                Method::PATCH,
+                format!("/v1/workspaces/{ws}/apps/{app_id}"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/apps/{app_id}"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/chat"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/grants"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/grants/workspace"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/grants/workspace"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/files"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/builds"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/builds/{build_id}"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/releases"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/publish"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/rollback"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/operations/{op_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/pause"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/resume"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/disable"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/enable"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/resize"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/name"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/approval-request"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/approval"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/data-views"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/data-views"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/data-views/{view_id}/share"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/data-views/{view_id}/share"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/data-views/{view_id}/approval"),
+                true,
+            ),
+            // App pages (4)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/pages"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/pages/home"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/pages/home/data"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/apps/{app_id}/pages/home/actions/submit"),
+                true,
+            ),
+            // App data views (3)
+            (
+                Method::POST,
+                format!("/v1/app-data/views/{view_id}/list"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/app-data/views/{view_id}/read"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/app-data/views/{view_id}/mutate"),
+                true,
+            ),
+            // Public REST API (16)
+            (
+                Method::GET,
+                format!("/v1/public/workspaces/{ws}/tables"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/public/workspaces/{ws}/tables/{tbl_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/public/workspaces/{ws}/tables/{tbl_id}/rows/query"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/public/workspaces/{ws}/tables/{tbl_id}/rows"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/public/workspaces/{ws}/tables/{tbl_id}/rows"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/public/workspaces/{ws}/tables/{tbl_id}/rows/{row_id}"),
+                false,
+            ),
+            (
+                Method::PATCH,
+                format!("/v1/public/workspaces/{ws}/tables/{tbl_id}/rows/{row_id}"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/public/workspaces/{ws}/tables/{tbl_id}/rows/{row_id}"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/public/workspaces/{ws}/tables/{tbl_id}/requests"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/public/workspaces/{ws}/files"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/public/workspaces/{ws}/files"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/public/workspaces/{ws}/files/{file_id}"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/public/workspaces/{ws}/files/{file_id}/content"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/public/workspaces/{ws}/agents"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/public/workspaces/{ws}/agents/{agent_id}/tasks"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/public/workspaces/{ws}/tasks/{task_id}"),
+                false,
+            ),
+            // Public guide (7)
+            (Method::GET, "/v1/public/guide/options".to_string(), false),
+            (Method::POST, "/v1/public/guide/session".to_string(), true),
+            (Method::POST, "/v1/public/guide/messages".to_string(), true),
+            (Method::POST, "/v1/public/guide/website".to_string(), true),
+            (
+                Method::POST,
+                "/v1/public/guide/onboarding".to_string(),
+                true,
+            ),
+            (Method::POST, "/v1/public/guide/signup".to_string(), true),
+            (Method::GET, "/v1/public/guide/google".to_string(), false),
+            // Public MCP (2 checked: POST & DELETE)
+            (Method::POST, "/v1/mcp".to_string(), true),
+            (Method::DELETE, "/v1/mcp".to_string(), false),
+            // Auth options/wildcard (2 checked; dev endpoints intentionally 404 when TULIPFARM_DEV_AUTH unset)
+            (Method::GET, "/v1/auth/options".to_string(), false),
+            (Method::GET, "/v1/auth/get-session".to_string(), false),
+            // Model catalog (1)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/model-catalog"),
+                false,
+            ),
+            // API calls (3)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task_id}/api-calls"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/api-calls/{call_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/api-calls/{call_id}/decision"),
+                true,
+            ),
+            // Execution files (2)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat_id}/execution/files"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat_id}/execution/files/content"),
+                false,
+            ),
+            // Table query translations (2)
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/tables/{tbl_id}/query/translate"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tables/{tbl_id}/query/translations/{req_id}"),
+                false,
+            ),
+            // System packages (7)
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/system-packages/validate"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/system-package-installations"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/system-package-installations"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/system-package-installations/{inst_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/system-package-installations/{inst_id}/resume"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/system-package-installations/{inst_id}/approve"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/system-package-installations/{inst_id}/review"),
+                true,
+            ),
+        ];
+        assert_eq!(routes.len(), 79);
         for (method, uri, has_body) in routes {
             let mut req = Request::builder().method(method.clone()).uri(&uri);
             let body = if has_body {
