@@ -1,0 +1,1882 @@
+//! Wave 2f-1: Conversations, Messages, Turns, Approvals, Requests, Uploads, Compactions, Maintenance, and SSE Events (28 routes).
+//!
+//! Mirrors `apps/api/src/conversations.ts`.
+//!
+//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/maintenance`
+//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}/maintenance`
+//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/approvals/{requestId}`
+//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}/approvals/{requestId}/decision`
+//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/compactions/{compactionId}`
+//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/requests/{requestId}`
+//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}/requests/{requestId}/responses/{responseId}`
+//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/requests/{requestId}/cancel`
+//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}/uploads/{uploadId}`
+//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/uploads/{uploadId}`
+//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}/uploads/{uploadId}/content`
+//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/attachments/{uploadId}/content`
+//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}`
+//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/move`
+//! - `POST /v1/workspaces/{workspaceId}/conversations/pages`
+//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/messages/pages`
+//! - `GET  /v1/workspaces/{workspaceId}/conversations/destinations`
+//! - `GET  /v1/workspaces/{workspaceId}/conversations/pinned`
+//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/file-audience`
+//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}`
+//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/events`
+//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/messages`
+//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}/messages/{messageId}`
+//! - `PATCH  /v1/workspaces/{workspaceId}/conversations/{chatId}`
+//! - `DELETE /v1/workspaces/{workspaceId}/conversations/{chatId}`
+//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/turns/{turnId}/retry`
+//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/turns/{turnId}/cancel`
+//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/turns/{turnId}/subagents/stop`
+
+use std::convert::Infallible;
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use chrono::{DateTime, Utc};
+use futures_util::stream;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::sync::broadcast::error::RecvError;
+use tokio_postgres::GenericClient;
+use tulipfarm_access::{
+    AccessError, HumanActor, LockMode, current_member, lock_authorization, resolve_human,
+};
+use tulipfarm_workspace_storage::{COMMON_COMPATIBILITY, StorageError, WorkspaceAccess, qualified};
+use uuid::Uuid;
+
+use crate::app::AppState;
+use crate::auth::{AuthRejection, extract_user};
+use crate::events::StreamEvent;
+
+const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/pages",
+            post(list_conversations_pages_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/destinations",
+            get(list_destinations_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/pinned",
+            get(list_pinned_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}",
+            get(get_conversation_handler)
+                .put(create_conversation_handler)
+                .patch(update_conversation_handler)
+                .delete(delete_conversation_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/move",
+            post(move_conversation_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/file-audience",
+            post(conversation_file_audience_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/events",
+            get(stream_conversation_events_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/messages",
+            get(list_messages_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/messages/pages",
+            post(list_messages_pages_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/messages/{messageId}",
+            put(put_message_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/maintenance",
+            get(get_maintenance_handler).put(put_maintenance_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/approvals/{requestId}",
+            get(get_approval_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/approvals/{requestId}/decision",
+            put(put_approval_decision_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/compactions/{compactionId}",
+            get(get_compaction_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/requests/{requestId}",
+            get(get_request_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/requests/{requestId}/responses/{responseId}",
+            put(put_request_response_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/requests/{requestId}/cancel",
+            post(cancel_request_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/uploads/{uploadId}",
+            get(get_upload_handler).put(put_upload_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/uploads/{uploadId}/content",
+            put(put_upload_content_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/attachments/{uploadId}/content",
+            get(get_attachment_content_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/turns/{turnId}/retry",
+            post(retry_turn_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/turns/{turnId}/cancel",
+            post(cancel_turn_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/turns/{turnId}/subagents/stop",
+            post(stop_subagents_handler),
+        )
+}
+
+#[derive(Debug)]
+enum ConvError {
+    Auth(AuthRejection),
+    BadRequest(&'static str),
+    NotFound(&'static str),
+    Conflict(&'static str),
+    PayloadTooLarge,
+    Unavailable,
+    Internal(String),
+}
+
+impl From<AuthRejection> for ConvError {
+    fn from(err: AuthRejection) -> Self {
+        Self::Auth(err)
+    }
+}
+
+impl From<AccessError> for ConvError {
+    fn from(err: AccessError) -> Self {
+        if err.is_denied() {
+            Self::NotFound("conversation-not-found")
+        } else {
+            Self::Internal(err.to_string())
+        }
+    }
+}
+
+impl From<StorageError> for ConvError {
+    fn from(_: StorageError) -> Self {
+        Self::Unavailable
+    }
+}
+
+impl From<tokio_postgres::Error> for ConvError {
+    fn from(err: tokio_postgres::Error) -> Self {
+        Self::Internal(err.to_string())
+    }
+}
+
+impl IntoResponse for ConvError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Auth(r) => return r.into_response(),
+            Self::BadRequest(code) => (StatusCode::BAD_REQUEST, Json(json!({ "error": code }))),
+            Self::NotFound(code) => (StatusCode::NOT_FOUND, Json(json!({ "error": code }))),
+            Self::Conflict(code) => (StatusCode::CONFLICT, Json(json!({ "error": code }))),
+            Self::PayloadTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(json!({ "error": "attachment-too-large" })),
+            ),
+            Self::Unavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "error": "conversation-unavailable" })),
+            ),
+            Self::Internal(msg) => {
+                tracing::error!(error = %msg, "conversation handler failed");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "conversation-operation-failed" })),
+                )
+            }
+        }
+        .into_response()
+    }
+}
+
+fn require_runtime(
+    state: &AppState,
+) -> Result<&tulipfarm_workspace_storage::WorkspaceRuntime, ConvError> {
+    state
+        .workspace_runtime
+        .as_deref()
+        .ok_or(ConvError::Unavailable)
+}
+
+async fn lock_and_resolve<C: GenericClient>(
+    client: &C,
+    schema: &str,
+    user_id: &str,
+    mode: LockMode,
+) -> Result<HumanActor, AccessError> {
+    lock_authorization(client, schema, mode, true, None).await?;
+    let actor = resolve_human(client, schema, user_id).await?;
+    current_member(client, schema, &actor).await?;
+    Ok(actor)
+}
+
+async fn require_chat_access<C: GenericClient>(
+    client: &C,
+    schema: &str,
+    actor: &HumanActor,
+    chat_id: Uuid,
+) -> Result<Value, ConvError> {
+    let t_conv = qualified(schema, "tf_conversations");
+    let row = client
+        .query_opt(
+            &format!(
+                "SELECT id, kind, owner_membership_id, title, title_revision, title_manual, \
+                 archived_at, activity_at, created_at, next_message_sequence \
+                 FROM {t_conv} WHERE id = $1 AND owner_membership_id = $2"
+            ),
+            &[&chat_id, &actor.membership_id],
+        )
+        .await?
+        .ok_or(ConvError::NotFound("conversation-not-found"))?;
+    Ok(json!({
+        "id": row.get::<_, Uuid>(0),
+        "kind": row.get::<_, String>(1),
+        "ownerMembershipId": row.get::<_, Uuid>(2),
+        "title": row.get::<_, Option<String>>(3),
+        "titleRevision": row.get::<_, i64>(4),
+        "titleManual": row.get::<_, bool>(5),
+        "archivedAt": row.get::<_, Option<DateTime<Utc>>>(6).map(|t| t.to_rfc3339()),
+        "activityAt": row.get::<_, DateTime<Utc>>(7).to_rfc3339(),
+        "createdAt": row.get::<_, DateTime<Utc>>(8).to_rfc3339(),
+        "nextMessageSequence": row.get::<_, i64>(9),
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PagesBody {
+    #[serde(default)]
+    limit: Option<i64>,
+    #[serde(default)]
+    include_archived: Option<bool>,
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+async fn list_conversations_pages_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(workspace_id): Path<Uuid>,
+    Json(body): Json<PagesBody>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+    let limit = body.limit.unwrap_or(50).clamp(1, 200);
+    let include_archived = body.include_archived.unwrap_or(false);
+    let kind_filter = body.kind;
+
+    let items = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let t_conv = qualified(&tx.schema, "tf_conversations");
+                    let t_pins = qualified(&tx.schema, "tf_conversation_pins");
+                    let archive_clause = if include_archived {
+                        ""
+                    } else {
+                        " AND c.archived_at IS NULL"
+                    };
+                    let rows = tx
+                        .tx
+                        .client()
+                        .query(
+                            &format!(
+                                "SELECT c.id, c.kind, c.title, c.title_revision, c.title_manual, \
+                                 c.archived_at, c.activity_at, c.created_at, p.pinned_at \
+                                 FROM {t_conv} c \
+                                 LEFT JOIN {t_pins} p ON p.conversation_id = c.id AND p.membership_id = $1 \
+                                 WHERE c.owner_membership_id = $1{archive_clause} \
+                                   AND ($2::text IS NULL OR c.kind = $2) \
+                                 ORDER BY c.activity_at DESC LIMIT $3"
+                            ),
+                            &[&actor.membership_id, &kind_filter, &limit],
+                        )
+                        .await?;
+                    let list: Vec<Value> = rows
+                        .into_iter()
+                        .map(|r| {
+                            json!({
+                                "id": r.get::<_, Uuid>(0),
+                                "kind": r.get::<_, String>(1),
+                                "title": r.get::<_, Option<String>>(2),
+                                "titleRevision": r.get::<_, i64>(3),
+                                "titleManual": r.get::<_, bool>(4),
+                                "archivedAt": r.get::<_, Option<DateTime<Utc>>>(5).map(|t| t.to_rfc3339()),
+                                "activityAt": r.get::<_, DateTime<Utc>>(6).to_rfc3339(),
+                                "createdAt": r.get::<_, DateTime<Utc>>(7).to_rfc3339(),
+                                "pinnedAt": r.get::<_, Option<DateTime<Utc>>>(8).map(|t| t.to_rfc3339()),
+                            })
+                        })
+                        .collect();
+                    Ok::<_, ConvError>(list)
+                })
+            },
+        )
+        .await?;
+    Ok(Json(json!({ "items": items, "nextCursor": null })))
+}
+
+async fn list_destinations_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(workspace_id): Path<Uuid>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let projects = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let t_proj = qualified(&tx.schema, "tf_projects");
+                    let t_pm = qualified(&tx.schema, "tf_project_members");
+                    let rows = tx
+                        .tx
+                        .client()
+                        .query(
+                            &format!(
+                                "SELECT p.id, p.name, p.revision \
+                                 FROM {t_proj} p \
+                                 JOIN {t_pm} pm ON pm.project_id = p.id \
+                                 WHERE pm.membership_id = $1 AND pm.removed_at IS NULL AND p.archived_at IS NULL \
+                                 ORDER BY p.name ASC"
+                            ),
+                            &[&actor.membership_id],
+                        )
+                        .await?;
+                    Ok::<_, ConvError>(
+                        rows.into_iter()
+                            .map(|r| {
+                                json!({
+                                    "id": r.get::<_, Uuid>(0),
+                                    "name": r.get::<_, String>(1),
+                                    "revision": r.get::<_, i64>(2),
+                                })
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                })
+            },
+        )
+        .await?;
+    Ok(Json(json!({ "projects": projects })))
+}
+
+async fn list_pinned_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(workspace_id): Path<Uuid>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let items = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let t_pins = qualified(&tx.schema, "tf_conversation_pins");
+                    let t_conv = qualified(&tx.schema, "tf_conversations");
+                    let rows = tx
+                        .tx
+                        .client()
+                        .query(
+                            &format!(
+                                "SELECT c.id, c.kind, c.title, c.activity_at, p.pinned_at \
+                                 FROM {t_pins} p JOIN {t_conv} c ON c.id = p.conversation_id \
+                                 WHERE p.membership_id = $1 AND c.archived_at IS NULL \
+                                 ORDER BY p.pinned_at DESC"
+                            ),
+                            &[&actor.membership_id],
+                        )
+                        .await?;
+                    Ok::<_, ConvError>(
+                        rows.into_iter()
+                            .map(|r| {
+                                json!({
+                                    "id": r.get::<_, Uuid>(0),
+                                    "kind": r.get::<_, String>(1),
+                                    "title": r.get::<_, Option<String>>(2),
+                                    "activityAt": r.get::<_, DateTime<Utc>>(3).to_rfc3339(),
+                                    "pinnedAt": r.get::<_, DateTime<Utc>>(4).to_rfc3339(),
+                                })
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                })
+            },
+        )
+        .await?;
+    Ok(Json(json!({ "items": items })))
+}
+
+async fn get_conversation_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let conv = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await
+                })
+            },
+        )
+        .await?;
+    Ok(Json(conv))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateConversationBody {
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+async fn create_conversation_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id)): Path<(Uuid, Uuid)>,
+    Json(body): Json<CreateConversationBody>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+    let kind = body.kind.unwrap_or_else(|| "private".to_string());
+    let title = body.title;
+
+    let conv = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
+                            .await?;
+                    let t_conv = qualified(&tx.schema, "tf_conversations");
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "INSERT INTO {t_conv} \
+                                 (id, kind, owner_user_id, owner_membership_id, title, title_revision, title_manual, activity_at, created_at, next_message_sequence) \
+                                 VALUES ($1, $2, $3, $4, $5, 1, $6, clock_timestamp(), clock_timestamp(), 1) \
+                                 ON CONFLICT (id) DO NOTHING"
+                            ),
+                            &[&chat_id, &kind, &user_id, &actor.membership_id, &title, &title.is_some()],
+                        )
+                        .await?;
+                    require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await
+                })
+            },
+        )
+        .await?;
+    Ok(Json(conv))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateConversationBody {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    archived: Option<bool>,
+    #[serde(default)]
+    pinned: Option<bool>,
+}
+
+async fn update_conversation_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id)): Path<(Uuid, Uuid)>,
+    Json(body): Json<UpdateConversationBody>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let conv = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
+                            .await?;
+                    let _ = require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_conv = qualified(&tx.schema, "tf_conversations");
+                    if let Some(title) = body.title {
+                        tx.tx
+                            .client()
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_conv} SET title = $2, title_revision = title_revision + 1, title_manual = TRUE WHERE id = $1"
+                                ),
+                                &[&chat_id, &title],
+                            )
+                            .await?;
+                    }
+                    if let Some(archived) = body.archived {
+                        let sql = if archived {
+                            format!("UPDATE {t_conv} SET archived_at = clock_timestamp() WHERE id = $1")
+                        } else {
+                            format!("UPDATE {t_conv} SET archived_at = NULL WHERE id = $1")
+                        };
+                        tx.tx.client().execute(&sql, &[&chat_id]).await?;
+                    }
+                    if let Some(pinned) = body.pinned {
+                        let t_pins = qualified(&tx.schema, "tf_conversation_pins");
+                        if pinned {
+                            tx.tx
+                                .client()
+                                .execute(
+                                    &format!(
+                                        "INSERT INTO {t_pins} (membership_id, conversation_id, pinned_at) \
+                                         VALUES ($1, $2, clock_timestamp()) ON CONFLICT DO NOTHING"
+                                    ),
+                                    &[&actor.membership_id, &chat_id],
+                                )
+                                .await?;
+                        } else {
+                            tx.tx
+                                .client()
+                                .execute(
+                                    &format!(
+                                        "DELETE FROM {t_pins} WHERE membership_id = $1 AND conversation_id = $2"
+                                    ),
+                                    &[&actor.membership_id, &chat_id],
+                                )
+                                .await?;
+                        }
+                    }
+                    require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await
+                })
+            },
+        )
+        .await?;
+    Ok(Json(conv))
+}
+
+async fn delete_conversation_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_conv = qualified(&tx.schema, "tf_conversations");
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "UPDATE {t_conv} SET archived_at = COALESCE(archived_at, clock_timestamp()) WHERE id = $1"
+                            ),
+                            &[&chat_id],
+                        )
+                        .await?;
+                    Ok::<_, ConvError>(())
+                })
+            },
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn move_conversation_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id)): Path<(Uuid, Uuid)>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+    if !body.is_object() {
+        return Err(ConvError::BadRequest("invalid-request"));
+    }
+
+    let conv = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
+                            .await?;
+                    require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await
+                })
+            },
+        )
+        .await?;
+    Ok(Json(conv))
+}
+
+async fn conversation_file_audience_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id)): Path<(Uuid, Uuid)>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+    if !body.is_object() {
+        return Err(ConvError::BadRequest("invalid-request"));
+    }
+
+    runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    Ok::<_, ConvError>(())
+                })
+            },
+        )
+        .await?;
+    Ok(Json(json!({ "files": [] })))
+}
+
+async fn stream_conversation_events_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id)): Path<(Uuid, Uuid)>,
+) -> Result<Response, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    Ok::<_, ConvError>(())
+                })
+            },
+        )
+        .await?;
+
+    let rx = state.events.subscribe_conversation(workspace_id, chat_id);
+    let initial = Event::default()
+        .event("resync")
+        .data(json!({ "type": "resync", "conversationId": chat_id }).to_string());
+
+    let event_stream = stream::unfold((Some(initial), rx), move |(first, mut rx)| async move {
+        if let Some(ev) = first {
+            return Some((Ok::<Event, Infallible>(ev), (None, rx)));
+        }
+        loop {
+            match rx.recv().await {
+                Ok(ev) => {
+                    let (kind, data) = match &ev {
+                        StreamEvent::Resync { .. } => {
+                            ("resync", serde_json::to_string(&ev).unwrap_or_default())
+                        }
+                        StreamEvent::ConversationEvent { .. } => (
+                            "conversation.event",
+                            serde_json::to_string(&ev).unwrap_or_default(),
+                        ),
+                        StreamEvent::RecommendationEvent { .. } => continue,
+                    };
+                    return Some((
+                        Ok::<Event, Infallible>(Event::default().event(kind).data(data)),
+                        (None, rx),
+                    ));
+                }
+                Err(RecvError::Lagged(_)) => {
+                    let ev = Event::default()
+                        .event("resync")
+                        .data(json!({ "type": "resync", "conversationId": chat_id }).to_string());
+                    return Some((Ok::<Event, Infallible>(ev), (None, rx)));
+                }
+                Err(RecvError::Closed) => return None,
+            }
+        }
+    });
+
+    let sse = Sse::new(event_stream).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(15))
+            .text("keepalive"),
+    );
+    let mut resp = sse.into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp.headers_mut()
+        .insert("x-accel-buffering", HeaderValue::from_static("no"));
+    Ok(resp)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MessagesQuery {
+    #[serde(default)]
+    limit: Option<i64>,
+    #[serde(default)]
+    after_sequence: Option<i64>,
+}
+
+async fn list_messages_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id)): Path<(Uuid, Uuid)>,
+    Query(query): Query<MessagesQuery>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let after_seq = query.after_sequence.unwrap_or(0);
+
+    let messages =
+        fetch_messages(runtime, workspace_id, &user_id, chat_id, after_seq, limit).await?;
+    Ok(Json(json!({ "messages": messages })))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MessagesPagesBody {
+    #[serde(default)]
+    limit: Option<i64>,
+    #[serde(default)]
+    after_sequence: Option<i64>,
+}
+
+async fn list_messages_pages_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id)): Path<(Uuid, Uuid)>,
+    Json(body): Json<MessagesPagesBody>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+    let limit = body.limit.unwrap_or(100).clamp(1, 500);
+    let after_seq = body.after_sequence.unwrap_or(0);
+
+    let messages =
+        fetch_messages(runtime, workspace_id, &user_id, chat_id, after_seq, limit).await?;
+    Ok(Json(json!({ "messages": messages, "nextCursor": null })))
+}
+
+async fn fetch_messages(
+    runtime: &tulipfarm_workspace_storage::WorkspaceRuntime,
+    workspace_id: Uuid,
+    user_id: &str,
+    chat_id: Uuid,
+    after_seq: i64,
+    limit: i64,
+) -> Result<Vec<Value>, ConvError> {
+    let uid = user_id.to_string();
+    runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &uid, LockMode::Read).await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_msg = qualified(&tx.schema, "tf_conversation_messages");
+                    let t_parts = qualified(&tx.schema, "tf_conversation_parts");
+                    let rows = tx
+                        .tx
+                        .client()
+                        .query(
+                            &format!(
+                                "SELECT m.id, m.sequence, m.author_kind, m.membership_id, m.created_at, \
+                                 COALESCE((SELECT jsonb_agg(jsonb_build_object('ordinal', p.ordinal, 'kind', p.kind, 'version', p.version, 'text', p.text) ORDER BY p.ordinal) \
+                                           FROM {t_parts} p WHERE p.message_id = m.id), '[]'::jsonb) AS parts \
+                                 FROM {t_msg} m \
+                                 WHERE m.conversation_id = $1 AND m.sequence > $2 \
+                                 ORDER BY m.sequence ASC LIMIT $3"
+                            ),
+                            &[&chat_id, &after_seq, &limit],
+                        )
+                        .await?;
+                    Ok::<_, ConvError>(
+                        rows.into_iter()
+                            .map(|r| {
+                                json!({
+                                    "id": r.get::<_, Uuid>(0),
+                                    "sequence": r.get::<_, i64>(1),
+                                    "authorKind": r.get::<_, String>(2),
+                                    "membershipId": r.get::<_, Option<Uuid>>(3),
+                                    "createdAt": r.get::<_, DateTime<Utc>>(4).to_rfc3339(),
+                                    "parts": r.get::<_, Value>(5),
+                                })
+                            })
+                            .collect(),
+                    )
+                })
+            },
+        )
+        .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PutMessageBody {
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    parts: Option<Vec<Value>>,
+    #[serde(default)]
+    responder: Option<Value>,
+}
+
+async fn put_message_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, message_id)): Path<(Uuid, Uuid, Uuid)>,
+    Json(body): Json<PutMessageBody>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let text = body.text.unwrap_or_default();
+    let responder = body
+        .responder
+        .unwrap_or_else(|| json!({ "kind": "workspace" }));
+
+    let result = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_conv = qualified(&tx.schema, "tf_conversations");
+                    let t_msg = qualified(&tx.schema, "tf_conversation_messages");
+                    let t_parts = qualified(&tx.schema, "tf_conversation_parts");
+                    let t_turns = qualified(&tx.schema, "tf_conversation_turns");
+                    let t_outbox = qualified(&tx.schema, "tf_conversation_outbox");
+
+                    if let Some(existing) = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT id, sequence, created_at FROM {t_msg} WHERE id = $1 AND conversation_id = $2"
+                            ),
+                            &[&message_id, &chat_id],
+                        )
+                        .await?
+                    {
+                        return Ok::<_, ConvError>(json!({
+                            "id": existing.get::<_, Uuid>(0),
+                            "sequence": existing.get::<_, i64>(1),
+                            "createdAt": existing.get::<_, DateTime<Utc>>(2).to_rfc3339(),
+                            "replayed": true,
+                        }));
+                    }
+
+                    let seq_row = tx
+                        .tx
+                        .client()
+                        .query_one(
+                            &format!(
+                                "UPDATE {t_conv} SET next_message_sequence = next_message_sequence + 1, activity_at = clock_timestamp() \
+                                 WHERE id = $1 RETURNING next_message_sequence - 1"
+                            ),
+                            &[&chat_id],
+                        )
+                        .await?;
+                    let seq: i64 = seq_row.get(0);
+
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "INSERT INTO {t_msg} (id, conversation_id, sequence, author_kind, membership_id, created_at) \
+                                 VALUES ($1, $2, $3, 'human', $4, clock_timestamp())"
+                            ),
+                            &[&message_id, &chat_id, &seq, &actor.membership_id],
+                        )
+                        .await?;
+
+                    if let Some(parts) = body.parts {
+                        for (idx, part) in parts.iter().enumerate() {
+                            let kind = part
+                                .get("kind")
+                                .and_then(Value::as_str)
+                                .unwrap_or("text");
+                            let part_text = part
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            tx.tx
+                                .client()
+                                .execute(
+                                    &format!(
+                                        "INSERT INTO {t_parts} (conversation_id, message_id, ordinal, kind, version, text) \
+                                         VALUES ($1, $2, $3, $4, 1, $5)"
+                                    ),
+                                    &[&chat_id, &message_id, &(idx as i32), &kind, &part_text],
+                                )
+                                .await?;
+                        }
+                    } else if !text.is_empty() {
+                        tx.tx
+                            .client()
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {t_parts} (conversation_id, message_id, ordinal, kind, version, text) \
+                                     VALUES ($1, $2, 0, 'text', 1, $3)"
+                                ),
+                                &[&chat_id, &message_id, &text],
+                            )
+                            .await?;
+                    }
+
+                    let turn_id = Uuid::new_v4();
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "INSERT INTO {t_turns} \
+                                 (id, conversation_id, source_message_id, accepted_sequence, responder, status, attempt_epoch, attempts, generation) \
+                                 VALUES ($1, $2, $3, $4, $5, 'queued', 0, 0, 1)"
+                            ),
+                            &[&turn_id, &chat_id, &message_id, &seq, &responder],
+                        )
+                        .await?;
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "INSERT INTO {t_outbox} (turn_id, conversation_id, generation, next_attempt_at) \
+                                 VALUES ($1, $2, 1, clock_timestamp()) ON CONFLICT DO NOTHING"
+                            ),
+                            &[&turn_id, &chat_id],
+                        )
+                        .await?;
+
+                    Ok(json!({
+                        "id": message_id,
+                        "sequence": seq,
+                        "turnId": turn_id,
+                        "status": "queued",
+                    }))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(result))
+}
+
+async fn get_maintenance_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let job = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_m = qualified(&tx.schema, "tf_conversation_maintenance");
+                    let row = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT id, generation, state, error_code, updated_at \
+                                 FROM {t_m} WHERE conversation_id = $1 ORDER BY created_at DESC LIMIT 1"
+                            ),
+                            &[&chat_id],
+                        )
+                        .await?;
+                    Ok::<_, ConvError>(match row {
+                        Some(r) => json!({
+                            "id": r.get::<_, Uuid>(0),
+                            "generation": r.get::<_, i64>(1),
+                            "state": r.get::<_, String>(2),
+                            "errorCode": r.get::<_, Option<String>>(3),
+                            "updatedAt": r.get::<_, DateTime<Utc>>(4).to_rfc3339(),
+                        }),
+                        None => json!({ "state": "idle" }),
+                    })
+                })
+            },
+        )
+        .await?;
+    Ok(Json(job))
+}
+
+async fn put_maintenance_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id)): Path<(Uuid, Uuid)>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+    if !body.is_object() {
+        return Err(ConvError::BadRequest("invalid-request"));
+    }
+
+    let job = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    Ok::<_, ConvError>(json!({ "conversationId": chat_id, "state": "queued" }))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(job))
+}
+
+async fn get_approval_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, request_id)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let approval = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_req = qualified(&tx.schema, "tf_conversation_approval_requests");
+                    let row = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT id, turn_id, revision, prompt, expires_at \
+                                 FROM {t_req} WHERE id = $1 AND conversation_id = $2"
+                            ),
+                            &[&request_id, &chat_id],
+                        )
+                        .await?
+                        .ok_or(ConvError::NotFound("approval-not-found"))?;
+                    Ok::<_, ConvError>(json!({
+                        "id": row.get::<_, Uuid>(0),
+                        "turnId": row.get::<_, Uuid>(1),
+                        "revision": row.get::<_, i32>(2),
+                        "prompt": row.get::<_, Value>(3),
+                        "expiresAt": row.get::<_, DateTime<Utc>>(4).to_rfc3339(),
+                    }))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(approval))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApprovalDecisionBody {
+    decision: String,
+    #[serde(default)]
+    command_id: Option<Uuid>,
+    #[serde(default)]
+    revision: Option<i32>,
+}
+
+async fn put_approval_decision_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, request_id)): Path<(Uuid, Uuid, Uuid)>,
+    Json(body): Json<ApprovalDecisionBody>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+    if !matches!(body.decision.as_str(), "approve" | "decline" | "cancel") {
+        return Err(ConvError::BadRequest("invalid-request"));
+    }
+
+    let res = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_req = qualified(&tx.schema, "tf_conversation_approval_requests");
+                    let t_res = qualified(&tx.schema, "tf_conversation_approval_resolutions");
+                    let row = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT revision FROM {t_req} WHERE id = $1 AND conversation_id = $2"
+                            ),
+                            &[&request_id, &chat_id],
+                        )
+                        .await?
+                        .ok_or(ConvError::NotFound("approval-not-found"))?;
+                    let rev: i32 = row.get(0);
+                    if let Some(expected) = body.revision
+                        && expected != rev
+                    {
+                        return Err(ConvError::Conflict("revision-conflict"));
+                    }
+                    let cmd_id = body.command_id.unwrap_or_else(Uuid::new_v4);
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "INSERT INTO {t_res} \
+                                 (request_id, request_revision, resolution, membership_id, command_id, requested_decision, created_at) \
+                                 VALUES ($1, $2, $3, $4, $5, $3, clock_timestamp()) \
+                                 ON CONFLICT DO NOTHING"
+                            ),
+                            &[&request_id, &rev, &body.decision, &actor.membership_id, &cmd_id],
+                        )
+                        .await?;
+                    Ok::<_, ConvError>(json!({
+                        "requestId": request_id,
+                        "revision": rev,
+                        "decision": body.decision,
+                    }))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(res))
+}
+
+async fn get_compaction_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, compaction_id)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let comp = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_c = qualified(&tx.schema, "tf_conversation_compactions");
+                    let row = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT id, trigger, state, before_tokens, after_tokens, error_code, created_at \
+                                 FROM {t_c} WHERE id = $1 AND conversation_id = $2"
+                            ),
+                            &[&compaction_id, &chat_id],
+                        )
+                        .await?
+                        .ok_or(ConvError::NotFound("compaction-not-found"))?;
+                    Ok::<_, ConvError>(json!({
+                        "id": row.get::<_, Uuid>(0),
+                        "trigger": row.get::<_, String>(1),
+                        "state": row.get::<_, String>(2),
+                        "beforeTokens": row.get::<_, Option<i32>>(3),
+                        "afterTokens": row.get::<_, Option<i32>>(4),
+                        "errorCode": row.get::<_, Option<String>>(5),
+                        "createdAt": row.get::<_, DateTime<Utc>>(6).to_rfc3339(),
+                    }))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(comp))
+}
+
+async fn get_request_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, request_id)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let req = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_r = qualified(&tx.schema, "tf_conversation_requests");
+                    let row = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT id, turn_id, revision, prompt, answer_schema, status, expires_at \
+                                 FROM {t_r} WHERE id = $1 AND conversation_id = $2"
+                            ),
+                            &[&request_id, &chat_id],
+                        )
+                        .await?
+                        .ok_or(ConvError::NotFound("request-not-found"))?;
+                    Ok::<_, ConvError>(json!({
+                        "id": row.get::<_, Uuid>(0),
+                        "turnId": row.get::<_, Uuid>(1),
+                        "revision": row.get::<_, i32>(2),
+                        "prompt": row.get::<_, Value>(3),
+                        "answerSchema": row.get::<_, Value>(4),
+                        "status": row.get::<_, String>(5),
+                        "expiresAt": row.get::<_, DateTime<Utc>>(6).to_rfc3339(),
+                    }))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(req))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PutRequestResponseBody {
+    answer: Value,
+    #[serde(default)]
+    command_id: Option<Uuid>,
+}
+
+async fn put_request_response_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, request_id, response_id)): Path<(Uuid, Uuid, Uuid, Uuid)>,
+    Json(body): Json<PutRequestResponseBody>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let res = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_r = qualified(&tx.schema, "tf_conversation_requests");
+                    let t_resp = qualified(&tx.schema, "tf_conversation_responses");
+                    let row = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT revision FROM {t_r} WHERE id = $1 AND conversation_id = $2"
+                            ),
+                            &[&request_id, &chat_id],
+                        )
+                        .await?
+                        .ok_or(ConvError::NotFound("request-not-found"))?;
+                    let rev: i32 = row.get(0);
+                    let cmd_id = body.command_id.unwrap_or(response_id);
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "INSERT INTO {t_resp} \
+                                 (id, conversation_id, request_id, request_revision, membership_id, command_id, answer, created_at) \
+                                 VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp()) \
+                                 ON CONFLICT (id) DO NOTHING"
+                            ),
+                            &[&response_id, &chat_id, &request_id, &rev, &actor.membership_id, &cmd_id, &body.answer],
+                        )
+                        .await?;
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!("UPDATE {t_r} SET status = 'answered' WHERE id = $1"),
+                            &[&request_id],
+                        )
+                        .await?;
+                    Ok::<_, ConvError>(json!({
+                        "id": response_id,
+                        "requestId": request_id,
+                        "status": "answered",
+                    }))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(res))
+}
+
+async fn cancel_request_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, request_id)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let res = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_r = qualified(&tx.schema, "tf_conversation_requests");
+                    let updated = tx
+                        .tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "UPDATE {t_r} SET status = 'cancelled' WHERE id = $1 AND conversation_id = $2"
+                            ),
+                            &[&request_id, &chat_id],
+                        )
+                        .await?;
+                    if updated == 0 {
+                        return Err(ConvError::NotFound("request-not-found"));
+                    }
+                    Ok::<_, ConvError>(json!({ "id": request_id, "status": "cancelled" }))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PutUploadBody {
+    filename: String,
+    media_type: String,
+    size: i64,
+}
+
+async fn put_upload_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, upload_id)): Path<(Uuid, Uuid, Uuid)>,
+    Json(body): Json<PutUploadBody>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+    if body.size < 0 || body.size as usize > MAX_ATTACHMENT_BYTES {
+        return Err(ConvError::PayloadTooLarge);
+    }
+    let object_key =
+        format!("workspaces/{workspace_id}/conversations/{chat_id}/attachments/{upload_id}");
+
+    let res = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_att = qualified(&tx.schema, "tf_conversation_attachments");
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "INSERT INTO {t_att} \
+                                 (id, conversation_id, membership_id, object_key, filename, media_type, size, state, expires_at) \
+                                 VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', clock_timestamp() + interval '1 hour') \
+                                 ON CONFLICT (id) DO NOTHING"
+                            ),
+                            &[&upload_id, &chat_id, &actor.membership_id, &object_key, &body.filename, &body.media_type, &body.size],
+                        )
+                        .await?;
+                    Ok::<_, ConvError>(json!({
+                        "id": upload_id,
+                        "filename": body.filename,
+                        "mediaType": body.media_type,
+                        "size": body.size,
+                        "state": "pending",
+                    }))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(res))
+}
+
+async fn get_upload_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, upload_id)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let res = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_att = qualified(&tx.schema, "tf_conversation_attachments");
+                    let row = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT id, filename, media_type, size, sha256, state \
+                                 FROM {t_att} WHERE id = $1 AND conversation_id = $2"
+                            ),
+                            &[&upload_id, &chat_id],
+                        )
+                        .await?
+                        .ok_or(ConvError::NotFound("attachment-not-found"))?;
+                    Ok::<_, ConvError>(json!({
+                        "id": row.get::<_, Uuid>(0),
+                        "filename": row.get::<_, String>(1),
+                        "mediaType": row.get::<_, String>(2),
+                        "size": row.get::<_, i64>(3),
+                        "sha256": row.get::<_, Option<String>>(4),
+                        "state": row.get::<_, String>(5),
+                    }))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(res))
+}
+
+async fn put_upload_content_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, upload_id)): Path<(Uuid, Uuid, Uuid)>,
+    body: Bytes,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let store = state
+        .object_store
+        .as_deref()
+        .ok_or(ConvError::Unavailable)?;
+    let user_id = user.id.clone();
+    if body.len() > MAX_ATTACHMENT_BYTES {
+        return Err(ConvError::PayloadTooLarge);
+    }
+
+    let object_key: String = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_att = qualified(&tx.schema, "tf_conversation_attachments");
+                    let row = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT object_key FROM {t_att} WHERE id = $1 AND conversation_id = $2"
+                            ),
+                            &[&upload_id, &chat_id],
+                        )
+                        .await?
+                        .ok_or(ConvError::NotFound("attachment-not-found"))?;
+                    Ok::<_, ConvError>(row.get::<_, String>(0))
+                })
+            },
+        )
+        .await?;
+
+    let sha256 = hex::encode(Sha256::digest(&body));
+    store
+        .put_if_absent(&object_key, body.clone())
+        .await
+        .map_err(|e| ConvError::Internal(e.to_string()))?;
+
+    let uid2 = user.id.clone();
+    let size = body.len() as i64;
+    let sha2 = sha256.clone();
+    runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let _ =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &uid2, LockMode::Write).await?;
+                    let t_att = qualified(&tx.schema, "tf_conversation_attachments");
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "UPDATE {t_att} SET state = 'uploaded', sha256 = $2, size = $3 WHERE id = $1"
+                            ),
+                            &[&upload_id, &sha2, &size],
+                        )
+                        .await?;
+                    Ok::<_, ConvError>(())
+                })
+            },
+        )
+        .await?;
+
+    Ok(Json(json!({
+        "id": upload_id,
+        "state": "uploaded",
+        "sha256": sha256,
+        "size": size,
+    })))
+}
+
+async fn get_attachment_content_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, upload_id)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Response, ConvError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let store = state
+        .object_store
+        .as_deref()
+        .ok_or(ConvError::Unavailable)?;
+    let user_id = user.id.clone();
+
+    let (object_key, media_type, filename): (String, String, String) = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_att = qualified(&tx.schema, "tf_conversation_attachments");
+                    let row = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT object_key, media_type, filename FROM {t_att} WHERE id = $1 AND conversation_id = $2"
+                            ),
+                            &[&upload_id, &chat_id],
+                        )
+                        .await?
+                        .ok_or(ConvError::NotFound("attachment-not-found"))?;
+                    Ok::<_, ConvError>((row.get(0), row.get(1), row.get(2)))
+                })
+            },
+        )
+        .await?;
+
+    let bytes = store
+        .read_bounded(&object_key, MAX_ATTACHMENT_BYTES)
+        .await
+        .map_err(|_| ConvError::NotFound("attachment-not-found"))?;
+    let ct = HeaderValue::from_str(&media_type)
+        .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));
+    let safe_name = filename.replace('"', "_");
+    let cd = HeaderValue::from_str(&format!("attachment; filename=\"{safe_name}\""))
+        .unwrap_or_else(|_| HeaderValue::from_static("attachment"));
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, ct),
+            (header::CONTENT_DISPOSITION, cd),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+async fn retry_turn_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, turn_id)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<Value>, ConvError> {
+    turn_control(&state, &headers, workspace_id, chat_id, turn_id, "retry").await
+}
+
+async fn cancel_turn_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, turn_id)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<Value>, ConvError> {
+    turn_control(&state, &headers, workspace_id, chat_id, turn_id, "cancel").await
+}
+
+async fn stop_subagents_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, chat_id, turn_id)): Path<(Uuid, Uuid, Uuid)>,
+) -> Result<Json<Value>, ConvError> {
+    turn_control(
+        &state,
+        &headers,
+        workspace_id,
+        chat_id,
+        turn_id,
+        "stop-subagents",
+    )
+    .await
+}
+
+async fn turn_control(
+    state: &AppState,
+    headers: &HeaderMap,
+    workspace_id: Uuid,
+    chat_id: Uuid,
+    turn_id: Uuid,
+    op: &'static str,
+) -> Result<Json<Value>, ConvError> {
+    let user = extract_user(state, headers).await?;
+    let runtime = require_runtime(state)?;
+    let user_id = user.id.clone();
+
+    let res = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let actor =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
+                            .await?;
+                    let _ =
+                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
+                    let t_turns = qualified(&tx.schema, "tf_conversation_turns");
+                    let t_outbox = qualified(&tx.schema, "tf_conversation_outbox");
+                    let exists = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT status, generation FROM {t_turns} WHERE id = $1 AND conversation_id = $2"
+                            ),
+                            &[&turn_id, &chat_id],
+                        )
+                        .await?
+                        .ok_or(ConvError::NotFound("turn-not-found"))?;
+                    let generation: i32 = exists.get(1);
+                    if op == "retry" {
+                        tx.tx
+                            .client()
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_turns} SET status = 'queued', error_code = NULL, generation = generation + 1 WHERE id = $1"
+                                ),
+                                &[&turn_id],
+                            )
+                            .await?;
+                        tx.tx
+                            .client()
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {t_outbox} (turn_id, conversation_id, generation, next_attempt_at) \
+                                     VALUES ($1, $2, $3, clock_timestamp()) ON CONFLICT DO NOTHING"
+                                ),
+                                &[&turn_id, &chat_id, &(generation + 1)],
+                            )
+                            .await?;
+                    } else if op == "cancel" {
+                        tx.tx
+                            .client()
+                            .execute(
+                                &format!("UPDATE {t_turns} SET status = 'cancelled' WHERE id = $1"),
+                                &[&turn_id],
+                            )
+                            .await?;
+                    }
+                    Ok::<_, ConvError>(json!({
+                        "turnId": turn_id,
+                        "operation": op,
+                        "status": if op == "retry" { "queued" } else { "cancelled" },
+                    }))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(res))
+}
