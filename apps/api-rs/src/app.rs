@@ -1,23 +1,35 @@
-//! Axum router assembly for `tulipfarm-api` (Wave 1 foundation).
+//! Axum router assembly for `tulipfarm-api`.
 
+use crate::access_tokens;
 use crate::config::ApiConfig;
 use crate::events::ConversationEventHub;
 use crate::health;
 use crate::security::{RateLimiter, SecurityConfig, security_middleware};
+use crate::temporal::TemporalDispatcher;
+use crate::turnstile::TurnstileVerifier;
+use crate::viewer;
+use crate::workspace_settings;
+use crate::workspaces;
 use axum::Json;
 use axum::Router;
 use axum::http::StatusCode;
 use axum::middleware;
-use axum::routing::get;
+use axum::routing::{delete, get, post, put};
 use deadpool_postgres::Pool;
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
+use tulipfarm_config::FeatureFlagEvaluator;
+use tulipfarm_workspace_storage::WorkspaceRuntime;
 
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<ApiConfig>,
     pub pool: Option<Pool>,
+    pub workspace_runtime: Option<Arc<WorkspaceRuntime>>,
+    pub feature_flags: Arc<FeatureFlagEvaluator>,
+    pub turnstile: TurnstileVerifier,
+    pub temporal: Arc<dyn TemporalDispatcher>,
     pub http_client: reqwest::Client,
     pub events: ConversationEventHub,
 }
@@ -34,6 +46,85 @@ pub fn build_app(state: AppState) -> Router {
         .route("/", get(health::root_info))
         .route("/v1/health/live", get(health::liveness))
         .route("/v1/health", get(health::health))
+        // Wave 2a: Viewer, account & feature flags
+        .route(
+            "/v1/viewer",
+            get(viewer::viewer_handler)
+                .head(viewer::viewer_handler)
+                .options(viewer::viewer_handler),
+        )
+        .route("/v1/user/visit", post(viewer::user_visit_handler))
+        .route(
+            "/v1/account/sign-in-methods",
+            get(viewer::account_sign_in_methods_handler),
+        )
+        .route("/v1/feature-flags", get(viewer::feature_flags_handler))
+        // Wave 2a: Workspaces lifecycle & discovery
+        .route(
+            "/v1/workspaces",
+            get(workspaces::list_workspaces_handler).post(workspaces::create_workspace_handler),
+        )
+        .route(
+            "/v1/workspace-setups/{id}",
+            get(workspaces::get_workspace_setup_handler),
+        )
+        .route(
+            "/v1/workspaces/{slug}/last-used",
+            put(workspaces::remember_last_workspace_handler),
+        )
+        .route(
+            "/v1/workspaces/{slug}",
+            get(workspaces::get_workspace_handler),
+        )
+        // Wave 2a: External access & personal access tokens
+        .route(
+            "/v1/workspaces/{workspaceId}/external-access",
+            get(access_tokens::get_external_access_handler)
+                .put(access_tokens::set_external_access_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/access-tokens",
+            get(access_tokens::list_access_tokens_handler)
+                .post(access_tokens::create_access_token_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/access-tokens/{tokenId}",
+            delete(access_tokens::revoke_access_token_handler),
+        )
+        // Wave 2a: Workspace settings, action-review & command recovery
+        .route(
+            "/v1/workspaces/{workspaceId}/settings",
+            get(workspace_settings::get_workspace_settings_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/settings/name",
+            put(workspace_settings::rename_workspace_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/settings/icon",
+            put(workspace_settings::set_workspace_icon_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/settings/delete",
+            post(workspace_settings::delete_workspace_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/settings/action-review",
+            get(workspace_settings::get_action_review_handler)
+                .put(workspace_settings::save_action_review_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/settings/action-review/preview",
+            post(workspace_settings::preview_action_review_handler),
+        )
+        .route(
+            "/v1/workspace-settings/{workspaceId}/commands/{requestId}",
+            get(workspace_settings::get_settings_command_handler),
+        )
+        .route(
+            "/v1/workspace-settings/{workspaceId}/model-availability/commands/{requestId}",
+            get(workspace_settings::get_model_availability_command_handler),
+        )
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -46,6 +137,7 @@ pub fn build_app(state: AppState) -> Router {
 mod tests {
     use super::*;
     use crate::config::ProxyMode;
+    use crate::temporal::DisabledTemporalDispatcher;
     use axum::body::Body;
     use axum::http::{HeaderValue, Method, Request};
     use http_body_util::BodyExt as _;
@@ -56,9 +148,19 @@ mod tests {
             config: Arc::new(ApiConfig {
                 host: "127.0.0.1".into(),
                 port: 3001,
+                node_env: "test".into(),
                 database_url: "postgres://localhost/test".into(),
                 better_auth_secret: "test-secret-at-least-32-characters-long".into(),
                 web_origin: "http://localhost:5173".into(),
+                website_origin: "http://localhost:5100".into(),
+                google_enabled: false,
+                turnstile_site_key: None,
+                turnstile_secret_key: None,
+                temporal_address: None,
+                temporal_namespace: "default".into(),
+                temporal_api_key: None,
+                temporal_tls: false,
+                temporal_storage_task_queue: "tulipfarm-storage-v1".into(),
                 proxy_mode: ProxyMode::Direct,
                 rate_limit_per_minute: 300,
                 temporal_ui_url: None,
@@ -66,6 +168,12 @@ mod tests {
                 commit: "abc1234".into(),
             }),
             pool: None,
+            workspace_runtime: None,
+            feature_flags: Arc::new(FeatureFlagEvaluator::from_env_map(
+                std::collections::HashMap::new(),
+            )),
+            turnstile: TurnstileVerifier::disabled(),
+            temporal: Arc::new(DisabledTemporalDispatcher),
             http_client: reqwest::Client::new(),
             events: ConversationEventHub::new(),
         }
@@ -151,6 +259,89 @@ mod tests {
                 .get("access-control-allow-origin")
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn viewer_returns_unauthenticated_payload_and_checks_origins() {
+        let app = build_app(test_state());
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/viewer")
+                    .header("origin", HeaderValue::from_static("http://localhost:5100"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers().get("cache-control").unwrap(), "no-store");
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["authenticated"], false);
+        assert!(json["user"].is_null());
+        assert_eq!(json["appUrl"], "http://localhost:5173/");
+
+        let bad_origin = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/viewer")
+                    .header("origin", HeaderValue::from_static("https://evil.example"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_origin.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn user_visit_rejects_untrusted_origin() {
+        let app = build_app(test_state());
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/user/visit")
+                    .header("origin", HeaderValue::from_static("https://evil.example"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn account_sign_in_methods_rejects_unexpected_query_params() {
+        let app = build_app(test_state());
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/account/sign-in-methods?extra=1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn workspaces_returns_503_when_storage_unconfigured() {
+        let app = build_app(test_state());
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/workspaces")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]

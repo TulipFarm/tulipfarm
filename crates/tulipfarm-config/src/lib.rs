@@ -2,6 +2,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod feature_flags;
+
+pub use feature_flags::{
+    FeatureFlagDefinition, FeatureFlagEvaluator, FeatureFlagProvider, FeatureFlagScope,
+    FlagUserSubject, FlagWorkspaceSubject, configured_feature_flag, configured_feature_flags,
+};
+
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::Path;

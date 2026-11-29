@@ -6,28 +6,36 @@ use uuid::Uuid;
 use crate::error::{Result, StorageError};
 use crate::names::{escape_identifier, qualified};
 
-/// Kinds of recommendation refresh changes.
+/// Kinds of recommendation refresh changes matching `packages/workspace-storage/src/recommendations.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecommendationChangeKind {
-    Seed,
-    Table,
-    Agent,
-    Workflow,
-    File,
+    Definition,
     Integration,
+    Memory,
+    Knowledge,
+    File,
+    Rows,
     Membership,
+    Project,
+    Settings,
+    Seed,
+    Repair,
 }
 
 impl RecommendationChangeKind {
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Seed => "seed",
-            Self::Table => "table",
-            Self::Agent => "agent",
-            Self::Workflow => "workflow",
-            Self::File => "file",
+            Self::Definition => "definition",
             Self::Integration => "integration",
+            Self::Memory => "memory",
+            Self::Knowledge => "knowledge",
+            Self::File => "file",
+            Self::Rows => "rows",
             Self::Membership => "membership",
+            Self::Project => "project",
+            Self::Settings => "settings",
+            Self::Seed => "seed",
+            Self::Repair => "repair",
         }
     }
 }
@@ -35,16 +43,32 @@ impl RecommendationChangeKind {
 /// Parameters for `record_recommendation_change`.
 #[derive(Debug, Clone)]
 pub struct RecommendationChangeInput<'a> {
+    pub id: Uuid,
     pub kind: RecommendationChangeKind,
-    pub subject_id: Option<&'a str>,
+    pub source_id: &'a str,
     pub membership_ids: &'a [String],
-    pub all_members: bool,
-    pub major: bool,
+    pub invalidate: bool,
+}
+
+/// Returns all active (non-removed) membership UUIDs in a workspace schema.
+pub async fn active_recommendation_members<C: GenericClient>(
+    client: &C,
+    schema: &str,
+) -> Result<Vec<String>> {
+    let table = qualified(schema, "tf_memberships");
+    let rows = client
+        .query(
+            &format!("SELECT id::text AS id FROM {table} WHERE removed_at IS NULL ORDER BY id"),
+            &[],
+        )
+        .await?;
+    Ok(rows.into_iter().map(|r| r.get::<_, String>("id")).collect())
 }
 
 /// Records a workspace recommendation change if `tf_recommendation_refresh` is installed.
 ///
-/// Mirrors `recordRecommendationChange` in `packages/workspace-storage/src/recommendations.ts`.
+/// Matches `record_recommendation_change(uuid, text, text, uuid[], boolean)` in `0001_baseline.sql`
+/// and `packages/workspace-storage/src/recommendations.ts`.
 pub async fn record_recommendation_change<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -59,6 +83,12 @@ pub async fn record_recommendation_change<C: GenericClient>(
         return Ok(false);
     }
 
+    if input.source_id.is_empty() || input.source_id.len() > 256 {
+        return Err(StorageError::InvalidInput(
+            "recommendation source_id must be 1..=256 characters".to_owned(),
+        ));
+    }
+
     let mut deduped = BTreeSet::new();
     for id in input.membership_ids {
         let parsed = Uuid::parse_str(id).map_err(|e| {
@@ -69,18 +99,18 @@ pub async fn record_recommendation_change<C: GenericClient>(
     let membership_uuids: Vec<Uuid> = deduped.into_iter().collect();
 
     let fn_call = format!(
-        "SELECT {}.record_recommendation_change($1, $2, $3::uuid[], $4, $5) AS recorded",
+        "SELECT {}.record_recommendation_change($1::uuid, $2::text, $3::text, $4::uuid[], $5::boolean) AS recorded",
         escape_identifier(schema)
     );
     let row = client
         .query_one(
             &fn_call,
             &[
+                &input.id,
                 &input.kind.as_str(),
-                &input.subject_id,
+                &input.source_id,
                 &membership_uuids,
-                &input.all_members,
-                &input.major,
+                &input.invalidate,
             ],
         )
         .await?;

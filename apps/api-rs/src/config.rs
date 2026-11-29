@@ -44,9 +44,19 @@ impl ProxyMode {
 pub struct ApiConfig {
     pub host: String,
     pub port: u16,
+    pub node_env: String,
     pub database_url: String,
     pub better_auth_secret: String,
     pub web_origin: String,
+    pub website_origin: String,
+    pub google_enabled: bool,
+    pub turnstile_site_key: Option<String>,
+    pub turnstile_secret_key: Option<String>,
+    pub temporal_address: Option<String>,
+    pub temporal_namespace: String,
+    pub temporal_api_key: Option<String>,
+    pub temporal_tls: bool,
+    pub temporal_storage_task_queue: String,
     pub proxy_mode: ProxyMode,
     pub rate_limit_per_minute: u32,
     pub temporal_ui_url: Option<String>,
@@ -65,10 +75,54 @@ impl ApiConfig {
             })?,
             None => 3001,
         };
+        let node_env = optional_env(&env, "NODE_ENV").unwrap_or_default();
+        let production = node_env == "production";
         let database_url = require_env(&env, "DATABASE_URL")?;
         let better_auth_secret = require_env(&env, "BETTER_AUTH_SECRET")?;
         let web_origin =
             optional_env(&env, "WEB_ORIGIN").unwrap_or_else(|| "http://localhost:5173".to_string());
+        let website_origin = optional_env(&env, "WEBSITE_ORIGIN").unwrap_or_else(|| {
+            if production {
+                web_origin.clone()
+            } else {
+                "http://localhost:5100".to_string()
+            }
+        });
+        let google_id = optional_env(&env, "GOOGLE_CLIENT_ID");
+        let google_secret = optional_env(&env, "GOOGLE_CLIENT_SECRET");
+        if google_id.is_some() != google_secret.is_some() {
+            return Err(ApiConfigError::InvalidValue {
+                name: "GOOGLE_CLIENT_ID".into(),
+                message: "Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET".into(),
+            });
+        }
+        let auth_methods = optional_env(&env, "AUTH_METHODS");
+        let google_allowed = match &auth_methods {
+            Some(raw) if !raw.trim().is_empty() => raw
+                .split(',')
+                .any(|m| m.trim().eq_ignore_ascii_case("google")),
+            _ => true,
+        };
+        let google_enabled = google_id.is_some() && google_secret.is_some() && google_allowed;
+
+        let turnstile_site_key = optional_env(&env, "TURNSTILE_SITE_KEY");
+        let turnstile_secret_key = optional_env(&env, "TURNSTILE_SECRET_KEY");
+        if turnstile_site_key.is_some() != turnstile_secret_key.is_some() {
+            return Err(ApiConfigError::InvalidValue {
+                name: "TURNSTILE_SITE_KEY".into(),
+                message: "Set both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY".into(),
+            });
+        }
+
+        let temporal_address = optional_env(&env, "TEMPORAL_ADDRESS");
+        let temporal_namespace =
+            optional_env(&env, "TEMPORAL_NAMESPACE").unwrap_or_else(|| "default".to_string());
+        let temporal_api_key = optional_env(&env, "TEMPORAL_API_KEY");
+        let temporal_tls = optional_env(&env, "TEMPORAL_TLS")
+            .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+        let temporal_storage_task_queue = optional_env(&env, "TEMPORAL_STORAGE_TASK_QUEUE")
+            .unwrap_or_else(|| "tulipfarm-storage-v1".to_string());
+
         let proxy_mode =
             ProxyMode::parse(&optional_env(&env, "API_PROXY_MODE").unwrap_or_default())?;
         let rate_limit_per_minute: u32 = match optional_env(&env, "API_RATE_LIMIT_PER_MINUTE") {
@@ -90,9 +144,19 @@ impl ApiConfig {
         Ok(Self {
             host,
             port,
+            node_env,
             database_url,
             better_auth_secret,
             web_origin,
+            website_origin,
+            google_enabled,
+            turnstile_site_key,
+            turnstile_secret_key,
+            temporal_address,
+            temporal_namespace,
+            temporal_api_key,
+            temporal_tls,
+            temporal_storage_task_queue,
             proxy_mode,
             rate_limit_per_minute,
             temporal_ui_url,

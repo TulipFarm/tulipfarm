@@ -8,14 +8,18 @@ pub mod migrations;
 pub mod names;
 pub mod provisioning;
 pub mod recommendations;
+pub mod runtime;
 pub mod soul;
 
-pub use action_review::{ReviewAction, ReviewMode, ReviewPolicy, read_review_policy, should_ask};
+pub use action_review::{
+    ACTION_REVIEW_MIN_VERSION, ReviewAction, ReviewMode, ReviewPolicy, read_review_policy,
+    should_ask,
+};
 pub use credentials::{
     Capability, CredentialBinding, KeyringSet, decrypt_credential, encrypt_credential,
-    generate_password,
+    generate_password, load_keyring_from_env,
 };
-pub use error::{Result, StorageError};
+pub use error::{Result, StorageError, StorageUnavailableCode};
 pub use lifecycle::{
     InitializeWorkspaceStorageResult, WorkspaceMaintenance, WorkspaceMaintenanceConfig,
 };
@@ -36,8 +40,10 @@ pub use provisioning::{
     with_maintenance_transaction,
 };
 pub use recommendations::{
-    RecommendationChangeInput, RecommendationChangeKind, record_recommendation_change,
+    RecommendationChangeInput, RecommendationChangeKind, active_recommendation_members,
+    record_recommendation_change,
 };
+pub use runtime::{WorkspaceAccess, WorkspaceRuntime, WorkspaceRuntimeConfig, WorkspaceTx};
 pub use soul::{
     ResolvedAwsCredentials, SoulCredentials, SoulHead, SoulSeed, SoulStorageConfig, StarterBundle,
     create_starter_bundle, initialize_soul, verify_starter_bundle,

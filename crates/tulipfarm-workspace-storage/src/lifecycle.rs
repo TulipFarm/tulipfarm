@@ -347,15 +347,18 @@ impl WorkspaceMaintenance {
                     )
                     .await?;
 
+                let members =
+                    crate::recommendations::active_recommendation_members(&mtx.tx, &mtx.schema)
+                        .await?;
                 record_recommendation_change(
                     &mtx.tx,
                     &mtx.schema,
                     RecommendationChangeInput {
+                        id: Uuid::new_v4(),
                         kind: RecommendationChangeKind::Seed,
-                        subject_id: None,
-                        membership_ids: &[],
-                        all_members: true,
-                        major: false,
+                        source_id: workspace_id,
+                        membership_ids: &members,
+                        invalidate: false,
                     },
                 )
                 .await?;
