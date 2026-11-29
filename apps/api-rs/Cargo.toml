@@ -39,6 +39,7 @@ tulipfarm-access.workspace = true
 tulipfarm-auth.workspace = true
 tulipfarm-config.workspace = true
 tulipfarm-db.workspace = true
+tulipfarm-keep.workspace = true
 tulipfarm-keyring.workspace = true
 tulipfarm-tables.workspace = true
 tulipfarm-telemetry.workspace = true

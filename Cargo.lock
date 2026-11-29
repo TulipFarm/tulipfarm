@@ -3387,6 +3387,7 @@ dependencies = [
  "tulipfarm-auth",
  "tulipfarm-config",
  "tulipfarm-db",
+ "tulipfarm-keep",
  "tulipfarm-keyring",
  "tulipfarm-tables",
  "tulipfarm-telemetry",
@@ -3462,6 +3463,20 @@ dependencies = [
  "tulipfarm-config",
  "tulipfarm-db",
  "tulipfarm-telemetry",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "tulipfarm-keep"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
  "url",
  "uuid",
 ]
