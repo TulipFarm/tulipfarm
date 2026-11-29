@@ -17,12 +17,15 @@ use crate::files;
 use crate::governance;
 use crate::health;
 use crate::knowledge;
+use crate::onboarding;
 use crate::personal_memory;
 use crate::projects;
+use crate::row_work;
 use crate::secrets;
 use crate::security::{RateLimiter, SecurityConfig, security_middleware};
 use crate::skill_imports;
 use crate::skills;
+use crate::soul_and_subscriptions;
 use crate::tables_mutations;
 use crate::tables_proposals;
 use crate::tables_query;
@@ -219,6 +222,10 @@ pub fn build_app(state: AppState) -> Router {
         .merge(conversations::router())
         .merge(projects::router())
         .merge(bud_and_activity::router())
+        // Wave 2f-2: Row Work/Tasks/Inbox (26) + Onboarding (4) + Soul Explorer (3) + Subscriptions (4)
+        .merge(row_work::router())
+        .merge(onboarding::router())
+        .merge(soul_and_subscriptions::router())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -2420,6 +2427,215 @@ mod tests {
             ),
         ];
         assert_eq!(routes.len(), 51);
+        for (method, uri, has_body) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            let body = if has_body {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+                Body::from("{}")
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_ne!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "route {method} {uri} must be mounted"
+            );
+            assert_ne!(
+                resp.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "route {method} {uri} must accept {method}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wave2f2_row_work_onboarding_soul_subscriptions_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let tbl = "00000000-0000-4000-8000-000000000002";
+        let row = "00000000-0000-4000-8000-000000000003";
+        let item = "00000000-0000-4000-8000-000000000004";
+        let att = "00000000-0000-4000-8000-000000000005";
+        let rem = "00000000-0000-4000-8000-000000000006";
+        let clar = "00000000-0000-4000-8000-000000000007";
+        let conn = "00000000-0000-4000-8000-000000000008";
+        let routes = [
+            // Row Work / Tasks / Inbox (26)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/thread"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/thread/comments"),
+                true,
+            ),
+            (
+                Method::PATCH,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/thread/comments/{item}"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/thread/comments/{item}"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/attachments?name=test.txt"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/attachments"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/attachments/{att}/content"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/run-now"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/done"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/done"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/wake"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tasks-table"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tasks/activity"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/reminders"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/reminders"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/reminders/{rem}"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/clarifications"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/clarifications/{clar}/answer"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tasks/keys"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tasks/TUL-001"),
+                false,
+            ),
+            (Method::GET, format!("/v1/workspaces/{ws}/inbox"), false),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/inbox/{item}/done"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/inbox/slack"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/inbox/slack"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/assignment-limits"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/assignment-limits"),
+                true,
+            ),
+            // Onboarding (4)
+            (
+                Method::POST,
+                "/v1/onboarding/availability".to_string(),
+                true,
+            ),
+            (Method::POST, "/v1/onboarding/drafts".to_string(), true),
+            (Method::POST, "/v1/onboarding/resume".to_string(), true),
+            (Method::POST, "/v1/onboarding/complete".to_string(), true),
+            // Soul Explorer (3)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/soul/snapshot"),
+                false,
+            ),
+            (Method::GET, format!("/v1/workspaces/{ws}/soul/tree"), false),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/soul/file?path=agents/a.json"),
+                false,
+            ),
+            // Subscriptions (4)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/subscriptions"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/subscriptions/{conn}/models"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/subscriptions/{conn}/uses"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/subscriptions/{conn}/grants"),
+                true,
+            ),
+        ];
+        assert_eq!(routes.len(), 37);
         for (method, uri, has_body) in routes {
             let mut req = Request::builder().method(method.clone()).uri(&uri);
             let body = if has_body {
