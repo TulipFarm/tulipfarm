@@ -294,6 +294,196 @@ pub async fn require_table_permission<C: GenericClient>(
     Ok(())
 }
 
+/// Mirrors `packages/access/src/manager-handoff.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagerDeparture {
+    Member { membership_id: Uuid },
+    Enrollment { membership_id: Uuid, team_id: Uuid },
+    Team { team_id: Uuid },
+}
+
+#[derive(Debug, Clone, Copy)]
+enum PrincipalScope {
+    Person,
+    Team,
+    Both,
+}
+
+struct ManagerSource {
+    kind: &'static str,
+    table: &'static str,
+    item: &'static str,
+    manages: &'static str,
+    principals: PrincipalScope,
+    live: Option<(&'static str, &'static str)>,
+}
+
+const MANAGER_SOURCES: &[ManagerSource] = &[
+    ManagerSource {
+        kind: "project",
+        table: "tf_project_members",
+        item: "project_id",
+        manages: "g.role='manager' AND g.removed_at IS NULL",
+        principals: PrincipalScope::Person,
+        live: None,
+    },
+    ManagerSource {
+        kind: "agent",
+        table: "tf_agent_person_grants",
+        item: "agent_id",
+        manages: "g.permission='manage'",
+        principals: PrincipalScope::Person,
+        live: Some(("tf_agents", "i.deleted_at IS NULL")),
+    },
+    ManagerSource {
+        kind: "agent",
+        table: "tf_agent_grants",
+        item: "agent_id",
+        manages: "g.permission='manage'",
+        principals: PrincipalScope::Team,
+        live: Some(("tf_agents", "i.deleted_at IS NULL")),
+    },
+    ManagerSource {
+        kind: "skill",
+        table: "tf_skill_person_grants",
+        item: "skill_id",
+        manages: "g.permission='manage'",
+        principals: PrincipalScope::Person,
+        live: None,
+    },
+    ManagerSource {
+        kind: "skill",
+        table: "tf_skill_team_grants",
+        item: "skill_id",
+        manages: "g.permission='manage'",
+        principals: PrincipalScope::Team,
+        live: None,
+    },
+    ManagerSource {
+        kind: "workflow",
+        table: "tf_workflow_grants",
+        item: "workflow_id",
+        manages: "g.permission='manage'",
+        principals: PrincipalScope::Both,
+        live: Some(("tf_workflows", "to_jsonb(i)->>'archived_at' IS NULL")),
+    },
+    ManagerSource {
+        kind: "workflow-provider",
+        table: "tf_workflow_provider_grants",
+        item: "integration_id",
+        manages: "g.permission='manage'",
+        principals: PrincipalScope::Both,
+        live: None,
+    },
+    ManagerSource {
+        kind: "integration",
+        table: "tf_integration_person_grants",
+        item: "integration_id",
+        manages: "g.permission='manage'",
+        principals: PrincipalScope::Person,
+        live: Some(("tf_integrations", "i.deleted_at IS NULL")),
+    },
+    ManagerSource {
+        kind: "integration",
+        table: "tf_integration_grants",
+        item: "integration_id",
+        manages: "g.permission='manage'",
+        principals: PrincipalScope::Team,
+        live: Some(("tf_integrations", "i.deleted_at IS NULL")),
+    },
+    ManagerSource {
+        kind: "mcp-integration",
+        table: "tf_mcp_managers",
+        item: "integration_id",
+        manages: "true",
+        principals: PrincipalScope::Both,
+        live: Some((
+            "tf_mcp_integrations",
+            "i.ownership='shared' AND i.lifecycle<>'deleted'",
+        )),
+    },
+    ManagerSource {
+        kind: "atlassian-account",
+        table: "tf_atlassian_account_managers",
+        item: "account_id",
+        manages: "true",
+        principals: PrincipalScope::Both,
+        live: Some(("tf_atlassian_accounts", "i.ownership='business'")),
+    },
+    ManagerSource {
+        kind: "slack-installation",
+        table: "tf_slack_installation_managers",
+        item: "installation_id",
+        manages: "true",
+        principals: PrincipalScope::Both,
+        live: Some(("tf_slack_installations", "i.state<>'revoked'")),
+    },
+];
+
+pub fn build_manager_handoff_sql(schema: &str) -> String {
+    let mut rows = Vec::new();
+    let member_teams = qualified_table(schema, "tf_member_teams");
+    for source in MANAGER_SOURCES {
+        let tbl = qualified_table(schema, source.table);
+        let live = match source.live {
+            Some((live_tbl, cond)) => format!(
+                " AND EXISTS (SELECT 1 FROM {} i WHERE i.id=g.{} AND {cond})",
+                qualified_table(schema, live_tbl),
+                source.item
+            ),
+            None => String::new(),
+        };
+        let kind = format!("'{}'::text", source.kind);
+        if !matches!(source.principals, PrincipalScope::Team) {
+            rows.push(format!(
+                "SELECT {kind} AS kind,g.{item} AS item_id,g.membership_id,NULL::uuid AS team_id \
+                 FROM {tbl} g WHERE g.membership_id IS NOT NULL AND {manages}{live}",
+                item = source.item,
+                manages = source.manages,
+            ));
+        }
+        if !matches!(source.principals, PrincipalScope::Person) {
+            rows.push(format!(
+                "SELECT {kind} AS kind,g.{item} AS item_id,mt.membership_id,g.team_id \
+                 FROM {tbl} g JOIN {member_teams} mt ON mt.team_id=g.team_id WHERE {manages}{live}",
+                item = source.item,
+                manages = source.manages,
+            ));
+        }
+    }
+    let memberships = qualified_table(schema, "tf_memberships");
+    format!(
+        "WITH managers AS (\
+          SELECT r.kind,r.item_id,r.membership_id,r.team_id,\
+            (($1::uuid IS NULL OR r.membership_id=$1) AND ($2::uuid IS NULL OR r.team_id IS NOT DISTINCT FROM $2)) AS departing \
+          FROM ({union}) r \
+          JOIN {memberships} m ON m.id=r.membership_id AND m.removed_at IS NULL\
+        ) \
+        SELECT 1 FROM managers WHERE (kind,item_id) IN (SELECT kind,item_id FROM managers WHERE departing) \
+        GROUP BY kind,item_id HAVING bool_and(departing) LIMIT 1",
+        union = rows.join(" UNION ALL "),
+    )
+}
+
+/// True when the departure would leave a currently managed item without any current manager.
+pub async fn departure_needs_manager_handoff<C: GenericClient>(
+    client: &C,
+    schema: &str,
+    departure: ManagerDeparture,
+) -> Result<bool> {
+    let (membership_id, team_id) = match departure {
+        ManagerDeparture::Member { membership_id } => (Some(membership_id), None),
+        ManagerDeparture::Enrollment {
+            membership_id,
+            team_id,
+        } => (Some(membership_id), Some(team_id)),
+        ManagerDeparture::Team { team_id } => (None, Some(team_id)),
+    };
+    let sql = build_manager_handoff_sql(schema);
+    let row = client.query_opt(&sql, &[&membership_id, &team_id]).await?;
+    Ok(row.is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

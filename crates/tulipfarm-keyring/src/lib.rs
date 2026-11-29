@@ -186,6 +186,96 @@ pub fn decrypt_credential(
     String::from_utf8(plaintext).map_err(|_| KeyringError::InvalidUtf8)
 }
 
+/// Encrypts `plaintext` with the keyring's current key, binding `aad_for_key(key_id)`.
+pub fn encrypt_with_aad(
+    keyring: &Keyring,
+    plaintext: &str,
+    aad_for_key: impl FnOnce(&str) -> Vec<u8>,
+) -> Result<EncryptedEnvelope, KeyringError> {
+    let key_bytes = keyring
+        .keys
+        .get(&keyring.current_id)
+        .ok_or_else(|| KeyringError::UnknownKeyId(keyring.current_id.clone()))?;
+
+    let mut nonce_bytes = [0u8; NONCE_BYTES];
+    rand::rng().fill_bytes(&mut nonce_bytes);
+
+    let aad = aad_for_key(&keyring.current_id);
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key_bytes));
+    let nonce = Nonce::from_slice(&nonce_bytes);
+
+    let mut combined = cipher
+        .encrypt(
+            nonce,
+            Payload {
+                msg: plaintext.as_bytes(),
+                aad: &aad,
+            },
+        )
+        .map_err(|_| KeyringError::EncryptionFailed)?;
+
+    let split_at = combined.len().saturating_sub(TAG_BYTES);
+    let tag = combined.split_off(split_at);
+
+    Ok(EncryptedEnvelope {
+        version: ENVELOPE_VERSION,
+        key_id: keyring.current_id.clone(),
+        nonce: B64.encode(nonce_bytes),
+        ciphertext: B64.encode(combined),
+        tag: B64.encode(tag),
+    })
+}
+
+/// Decrypts an `EncryptedEnvelope` using `keyring`, binding `aad_for_key(envelope.key_id)`.
+pub fn decrypt_with_aad(
+    keyring: &Keyring,
+    envelope: &EncryptedEnvelope,
+    aad_for_key: impl FnOnce(&str) -> Vec<u8>,
+) -> Result<String, KeyringError> {
+    if envelope.version != ENVELOPE_VERSION {
+        return Err(KeyringError::UnsupportedVersion(envelope.version));
+    }
+
+    let key_bytes = keyring
+        .keys
+        .get(&envelope.key_id)
+        .ok_or_else(|| KeyringError::UnknownKeyId(envelope.key_id.clone()))?;
+
+    let nonce_bytes = B64
+        .decode(envelope.nonce.as_bytes())
+        .map_err(|_| KeyringError::InvalidEnvelopeBytes)?;
+    let ciphertext = B64
+        .decode(envelope.ciphertext.as_bytes())
+        .map_err(|_| KeyringError::InvalidEnvelopeBytes)?;
+    let tag = B64
+        .decode(envelope.tag.as_bytes())
+        .map_err(|_| KeyringError::InvalidEnvelopeBytes)?;
+
+    if nonce_bytes.len() != NONCE_BYTES || tag.len() != TAG_BYTES {
+        return Err(KeyringError::InvalidEnvelopeBytes);
+    }
+
+    let mut combined = Vec::with_capacity(ciphertext.len() + tag.len());
+    combined.extend_from_slice(&ciphertext);
+    combined.extend_from_slice(&tag);
+
+    let aad = aad_for_key(&envelope.key_id);
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key_bytes));
+    let nonce = Nonce::from_slice(&nonce_bytes);
+
+    let plaintext = cipher
+        .decrypt(
+            nonce,
+            Payload {
+                msg: &combined,
+                aad: &aad,
+            },
+        )
+        .map_err(|_| KeyringError::DecryptionFailed)?;
+
+    String::from_utf8(plaintext).map_err(|_| KeyringError::InvalidUtf8)
+}
+
 pub fn encrypt_credential(
     keyring: &Keyring,
     plaintext: &str,
