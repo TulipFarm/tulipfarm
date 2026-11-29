@@ -10,7 +10,7 @@ function run(args, timeout = 900000) {
 }
 run(['info', '--format', '{{.ServerVersion}}'], 15000);
 for (const [app, dockerfile, target, localTarget] of [
-  ['api', 'apps/api/Dockerfile', undefined, 'local'],
+  ['api', 'apps/api-rs/Dockerfile', undefined, 'local'],
   ['worker', 'apps/worker/Dockerfile', 'worker', 'local-worker'],
   ['storage-maintenance', 'apps/worker/Dockerfile', 'storage-maintenance', 'local-storage-maintenance'],
   ['gateway', 'apps/gateway/Dockerfile', undefined, 'local'],

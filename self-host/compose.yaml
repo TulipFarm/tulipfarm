@@ -239,8 +239,8 @@ services:
 
   api:
     <<: *runtime
-    build: { context: .., dockerfile: apps/api/Dockerfile, target: production, args: *release }
-    command: [node, --env-file=/run/tulipfarm/api.env, dist/server.js]
+    build: { context: .., dockerfile: apps/api-rs/Dockerfile, target: production, args: *release }
+    command: ['/app/tulipfarm-api', '--env-file=/run/tulipfarm/api.env']
     volumes: [generated:/run/tulipfarm:ro]
     environment:
       <<: [*temporal-client, *models, *flags, *telemetry, *public-web]
