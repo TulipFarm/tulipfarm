@@ -1,17 +1,25 @@
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use hmac::{Hmac, Mac};
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::sync::RwLock;
 
 use crate::error::{Result, StorageError};
 
 type HmacSha256 = Hmac<Sha256>;
+
+const DEFAULT_R2_ENDPOINT: &str =
+    "https://8814d00cb5fea3365054df9cee16776b.r2.cloudflarestorage.com";
+const ECS_METADATA_HOST: &str = "http://169.254.170.2";
+const ECS_CREDENTIAL_REFRESH_SKEW_SECS: i64 = 300;
 
 const GIT_AUTHOR_NAME: &str = "TulipFarm";
 const GIT_AUTHOR_EMAIL: &str = "system@tulipfarm.invalid";
@@ -58,67 +66,290 @@ pub struct SoulHead {
     pub key: String,
 }
 
+/// Resolved AWS/S3 credentials ready for SigV4 signing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedAwsCredentials {
+    pub access_key_id: String,
+    pub secret_access_key: String,
+    pub session_token: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct CachedEcsCredentials {
+    creds: ResolvedAwsCredentials,
+    expiration: DateTime<Utc>,
+}
+
+/// Shared cache for ECS task IAM role credentials.
+#[derive(Debug, Default, Clone)]
+pub struct EcsCredentialCache(Arc<RwLock<Option<CachedEcsCredentials>>>);
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct EcsCredentialsResponse {
+    access_key_id: String,
+    secret_access_key: String,
+    token: Option<String>,
+    expiration: Option<String>,
+}
+
+/// Credential source for S3 / R2 Soul object storage.
+#[derive(Debug, Clone)]
+pub enum SoulCredentials {
+    Static(ResolvedAwsCredentials),
+    EcsContainer {
+        endpoint: String,
+        auth_token: Option<String>,
+        cache: EcsCredentialCache,
+    },
+}
+
+impl SoulCredentials {
+    pub fn static_keys(
+        access_key_id: impl Into<String>,
+        secret_access_key: impl Into<String>,
+        session_token: Option<String>,
+    ) -> Self {
+        Self::Static(ResolvedAwsCredentials {
+            access_key_id: access_key_id.into(),
+            secret_access_key: secret_access_key.into(),
+            session_token,
+        })
+    }
+
+    pub fn ecs_container(endpoint: impl Into<String>, auth_token: Option<String>) -> Self {
+        Self::EcsContainer {
+            endpoint: endpoint.into(),
+            auth_token,
+            cache: EcsCredentialCache::default(),
+        }
+    }
+
+    /// Resolves active credentials, fetching and caching from the ECS task metadata endpoint when needed.
+    pub async fn resolve(&self, http: &reqwest::Client) -> Result<ResolvedAwsCredentials> {
+        match self {
+            Self::Static(creds) => Ok(creds.clone()),
+            Self::EcsContainer {
+                endpoint,
+                auth_token,
+                cache,
+            } => {
+                let now = Utc::now();
+                let refresh_cutoff = now + Duration::seconds(ECS_CREDENTIAL_REFRESH_SKEW_SECS);
+                {
+                    let guard = cache.0.read().await;
+                    if let Some(entry) = guard.as_ref()
+                        && entry.expiration > refresh_cutoff
+                    {
+                        return Ok(entry.creds.clone());
+                    }
+                }
+
+                let mut req = http.get(endpoint);
+                if let Some(token) = auth_token {
+                    req = req.header("authorization", token);
+                }
+                let resp = req.send().await.map_err(|e| {
+                    StorageError::ObjectStorage(format!(
+                        "failed to fetch ECS task credentials from {endpoint}: {e}"
+                    ))
+                })?;
+                if !resp.status().is_success() {
+                    return Err(StorageError::ObjectStorage(format!(
+                        "ECS task credentials endpoint returned status {}",
+                        resp.status()
+                    )));
+                }
+                let body = resp.bytes().await?;
+                let parsed: EcsCredentialsResponse =
+                    serde_json::from_slice(&body).map_err(|e| {
+                        StorageError::ObjectStorage(format!(
+                            "invalid ECS task credentials JSON: {e}"
+                        ))
+                    })?;
+
+                let expiration = parsed
+                    .expiration
+                    .as_deref()
+                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                    .map(|dt| dt.with_timezone(&Utc))
+                    .unwrap_or_else(|| now + Duration::minutes(15));
+
+                let creds = ResolvedAwsCredentials {
+                    access_key_id: parsed.access_key_id,
+                    secret_access_key: parsed.secret_access_key,
+                    session_token: parsed.token,
+                };
+                let mut guard = cache.0.write().await;
+                *guard = Some(CachedEcsCredentials {
+                    creds: creds.clone(),
+                    expiration,
+                });
+                Ok(creds)
+            }
+        }
+    }
+}
+
 /// S3-compatible / R2 object storage configuration for Soul bundles.
 #[derive(Debug, Clone)]
 pub struct SoulStorageConfig {
     pub endpoint: String,
     pub region: String,
     pub bucket: String,
-    pub access_key_id: String,
-    pub secret_access_key: String,
+    pub credentials: SoulCredentials,
     pub force_path_style: bool,
 }
 
+fn non_empty(env: &HashMap<String, String>, key: &str) -> Option<String> {
+    env.get(key)
+        .map(|v| v.trim())
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+}
+
+fn resolve_credentials_from_map(env: &HashMap<String, String>) -> Result<(SoulCredentials, bool)> {
+    let tf_ak = non_empty(env, "TULIPFARM_OBJECT_STORAGE_ACCESS_KEY_ID");
+    let tf_sk = non_empty(env, "TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY");
+    if tf_ak.is_some() != tf_sk.is_some() {
+        return Err(StorageError::ObjectStorage(
+            "set both TULIPFARM_OBJECT_STORAGE_ACCESS_KEY_ID and TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY or neither".to_owned(),
+        ));
+    }
+    if let (Some(ak), Some(sk)) = (tf_ak, tf_sk) {
+        let token = non_empty(env, "TULIPFARM_OBJECT_STORAGE_SESSION_TOKEN")
+            .or_else(|| non_empty(env, "AWS_SESSION_TOKEN"));
+        return Ok((SoulCredentials::static_keys(ak, sk, token), false));
+    }
+
+    let aws_ak = non_empty(env, "AWS_ACCESS_KEY_ID");
+    let aws_sk = non_empty(env, "AWS_SECRET_ACCESS_KEY");
+    if aws_ak.is_some() != aws_sk.is_some() {
+        return Err(StorageError::ObjectStorage(
+            "set both AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY or neither".to_owned(),
+        ));
+    }
+    if let (Some(ak), Some(sk)) = (aws_ak, aws_sk) {
+        let token = non_empty(env, "AWS_SESSION_TOKEN");
+        return Ok((SoulCredentials::static_keys(ak, sk, token), false));
+    }
+
+    let r2_ak = non_empty(env, "R2_ACCESS_KEY_ID");
+    let r2_sk = non_empty(env, "R2_SECRET_ACCESS_KEY");
+    if r2_ak.is_some() != r2_sk.is_some() {
+        return Err(StorageError::ObjectStorage(
+            "set both R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY or neither".to_owned(),
+        ));
+    }
+    if let (Some(ak), Some(sk)) = (r2_ak, r2_sk) {
+        return Ok((SoulCredentials::static_keys(ak, sk, None), true));
+    }
+
+    if let Some(rel_uri) = non_empty(env, "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI") {
+        let endpoint = if rel_uri.starts_with('/') {
+            format!("{ECS_METADATA_HOST}{rel_uri}")
+        } else {
+            format!("{ECS_METADATA_HOST}/{rel_uri}")
+        };
+        return Ok((SoulCredentials::ecs_container(endpoint, None), false));
+    }
+
+    if let Some(full_uri) = non_empty(env, "AWS_CONTAINER_CREDENTIALS_FULL_URI") {
+        let auth_token = if let Some(tok) = non_empty(env, "AWS_CONTAINER_AUTHORIZATION_TOKEN") {
+            Some(tok)
+        } else if let Some(tok_file) = non_empty(env, "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE") {
+            let raw = fs::read_to_string(&tok_file).map_err(|e| {
+                StorageError::ObjectStorage(format!(
+                    "failed to read AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE '{tok_file}': {e}"
+                ))
+            })?;
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            }
+        } else {
+            None
+        };
+        return Ok((SoulCredentials::ecs_container(full_uri, auth_token), false));
+    }
+
+    Err(StorageError::ObjectStorage(
+        "missing object storage credentials (set TULIPFARM_OBJECT_STORAGE_*, AWS_*, R2_*, or ECS container credentials)".to_owned(),
+    ))
+}
+
 impl SoulStorageConfig {
-    /// Loads object storage configuration from `TULIPFARM_OBJECT_STORAGE_*` or `R2_*` env vars.
+    /// Loads object storage configuration from process environment variables.
     pub fn from_env() -> Result<Self> {
-        let endpoint = env::var("TULIPFARM_OBJECT_STORAGE_ENDPOINT")
-            .or_else(|_| env::var("R2_ENDPOINT"))
-            .map_err(|_| {
+        let map: HashMap<String, String> = env::vars().collect();
+        Self::from_map(&map)
+    }
+
+    /// Loads object storage configuration from a key-value map.
+    ///
+    /// Supports AWS S3 (`TULIPFARM_OBJECT_STORAGE_SOUL_BUCKET`, `AWS_REGION`, ECS task IAM roles),
+    /// MinIO / custom S3 endpoints (`TULIPFARM_OBJECT_STORAGE_ENDPOINT`), and Cloudflare R2 (`R2_*`).
+    pub fn from_map(env: &HashMap<String, String>) -> Result<Self> {
+        let s3_soul_bucket = non_empty(env, "TULIPFARM_OBJECT_STORAGE_SOUL_BUCKET");
+        let s3_bucket = non_empty(env, "TULIPFARM_OBJECT_STORAGE_BUCKET");
+        let has_s3_bucket = s3_soul_bucket.is_some() || s3_bucket.is_some();
+
+        let bucket = s3_soul_bucket
+            .or_else(|| non_empty(env, "R2_SOUL_BUCKET"))
+            .or(s3_bucket)
+            .or_else(|| non_empty(env, "R2_BUCKET"))
+            .ok_or_else(|| {
                 StorageError::ObjectStorage(
-                    "missing TULIPFARM_OBJECT_STORAGE_ENDPOINT / R2_ENDPOINT".to_owned(),
+                    "missing TULIPFARM_OBJECT_STORAGE_SOUL_BUCKET / R2_SOUL_BUCKET / TULIPFARM_OBJECT_STORAGE_BUCKET / R2_BUCKET".to_owned(),
                 )
             })?;
-        let bucket = env::var("TULIPFARM_OBJECT_STORAGE_BUCKET")
-            .or_else(|_| env::var("R2_BUCKET"))
-            .map_err(|_| {
-                StorageError::ObjectStorage(
-                    "missing TULIPFARM_OBJECT_STORAGE_BUCKET / R2_BUCKET".to_owned(),
-                )
-            })?;
-        let access_key_id = env::var("TULIPFARM_OBJECT_STORAGE_ACCESS_KEY_ID")
-            .or_else(|_| env::var("R2_ACCESS_KEY_ID"))
-            .map_err(|_| {
-                StorageError::ObjectStorage(
-                    "missing TULIPFARM_OBJECT_STORAGE_ACCESS_KEY_ID / R2_ACCESS_KEY_ID".to_owned(),
-                )
-            })?;
-        let secret_access_key = env::var("TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY")
-            .or_else(|_| env::var("R2_SECRET_ACCESS_KEY"))
-            .map_err(|_| {
-                StorageError::ObjectStorage(
-                    "missing TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY / R2_SECRET_ACCESS_KEY"
-                        .to_owned(),
-                )
-            })?;
-        let region = env::var("TULIPFARM_OBJECT_STORAGE_REGION")
-            .or_else(|_| env::var("R2_REGION"))
-            .unwrap_or_else(|_| "auto".to_owned());
-        let force_path_style = env::var("TULIPFARM_OBJECT_STORAGE_FORCE_PATH_STYLE")
+
+        let (credentials, is_r2_creds) = resolve_credentials_from_map(env)?;
+
+        let explicit_endpoint = non_empty(env, "TULIPFARM_OBJECT_STORAGE_ENDPOINT")
+            .or_else(|| non_empty(env, "R2_ENDPOINT"));
+
+        let use_aws_s3 = explicit_endpoint.is_none() && (has_s3_bucket || !is_r2_creds);
+
+        let region = non_empty(env, "TULIPFARM_OBJECT_STORAGE_REGION")
+            .or_else(|| non_empty(env, "AWS_REGION"))
+            .or_else(|| non_empty(env, "R2_REGION"))
+            .unwrap_or_else(|| {
+                if use_aws_s3 {
+                    "us-east-1".to_owned()
+                } else {
+                    "auto".to_owned()
+                }
+            });
+
+        let endpoint = match explicit_endpoint {
+            Some(ep) => ep.trim_end_matches('/').to_owned(),
+            None if use_aws_s3 => format!("https://s3.{region}.amazonaws.com"),
+            None => DEFAULT_R2_ENDPOINT.to_owned(),
+        };
+
+        let is_amazonaws = url::Url::parse(&endpoint)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.ends_with(".amazonaws.com")))
+            .unwrap_or(false);
+
+        let force_path_style = non_empty(env, "TULIPFARM_OBJECT_STORAGE_FORCE_PATH_STYLE")
             .map(|v| v != "false" && v != "0")
-            .unwrap_or(true);
+            .unwrap_or(!is_amazonaws);
+
         Ok(Self {
-            endpoint: endpoint.trim_end_matches('/').to_owned(),
+            endpoint,
             region,
             bucket,
-            access_key_id,
-            secret_access_key,
+            credentials,
             force_path_style,
         })
     }
 
     pub fn soul_object_key(workspace_id: &str) -> String {
-        format!("workspaces/{workspace_id}/soul/starter.bundle")
+        format!("workspaces/{workspace_id}/soul/initial.bundle")
     }
 }
 
@@ -383,24 +614,32 @@ fn build_object_url(config: &SoulStorageConfig, key: &str) -> Result<(String, St
     Ok((host, canonical_uri, full_url))
 }
 
+struct SigV4Request<'a> {
+    method: &'a str,
+    host: &'a str,
+    canonical_uri: &'a str,
+    payload_hash: &'a str,
+    extra_headers: &'a [(&'a str, &'a str)],
+}
+
 fn sign_sigv4(
-    config: &SoulStorageConfig,
-    method: &str,
-    host: &str,
-    canonical_uri: &str,
-    payload_hash: &str,
-    extra_headers: &[(&str, &str)],
+    creds: &ResolvedAwsCredentials,
+    region: &str,
+    req: &SigV4Request<'_>,
     now: DateTime<Utc>,
 ) -> (String, String) {
     let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
     let date_stamp = now.format("%Y%m%d").to_string();
 
     let mut headers: Vec<(&str, &str)> = vec![
-        ("host", host),
-        ("x-amz-content-sha256", payload_hash),
+        ("host", req.host),
+        ("x-amz-content-sha256", req.payload_hash),
         ("x-amz-date", amz_date.as_str()),
     ];
-    headers.extend_from_slice(extra_headers);
+    if let Some(token) = creds.session_token.as_deref() {
+        headers.push(("x-amz-security-token", token));
+    }
+    headers.extend_from_slice(req.extra_headers);
     headers.sort_by(|a, b| a.0.cmp(b.0));
 
     let canonical_headers = headers
@@ -414,25 +653,26 @@ fn sign_sigv4(
         .join(";");
 
     let canonical_request = format!(
-        "{method}\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+        "{}\n{}\n\n{canonical_headers}\n{signed_headers}\n{}",
+        req.method, req.canonical_uri, req.payload_hash
     );
     let request_hash = sha256_hex(canonical_request.as_bytes());
-    let credential_scope = format!("{date_stamp}/{}/s3/aws4_request", config.region);
+    let credential_scope = format!("{date_stamp}/{region}/s3/aws4_request");
     let string_to_sign =
         format!("AWS4-HMAC-SHA256\n{amz_date}\n{credential_scope}\n{request_hash}");
 
     let k_date = hmac_sha256(
-        format!("AWS4{}", config.secret_access_key).as_bytes(),
+        format!("AWS4{}", creds.secret_access_key).as_bytes(),
         date_stamp.as_bytes(),
     );
-    let k_region = hmac_sha256(&k_date, config.region.as_bytes());
+    let k_region = hmac_sha256(&k_date, region.as_bytes());
     let k_service = hmac_sha256(&k_region, b"s3");
     let k_signing = hmac_sha256(&k_service, b"aws4_request");
     let signature = hex::encode(hmac_sha256(&k_signing, string_to_sign.as_bytes()));
 
     let authorization = format!(
         "AWS4-HMAC-SHA256 Credential={}/{credential_scope}, SignedHeaders={signed_headers}, Signature={signature}",
-        config.access_key_id
+        creds.access_key_id
     );
     (amz_date, authorization)
 }
@@ -448,26 +688,32 @@ async fn s3_get_object(
     config: &SoulStorageConfig,
     key: &str,
 ) -> Result<Option<(Vec<u8>, Option<String>)>> {
+    let creds = config.credentials.resolve(http).await?;
     let (host, canonical_uri, full_url) = build_object_url(config, key)?;
     let empty_hash = sha256_hex(b"");
     let (amz_date, auth) = sign_sigv4(
-        config,
-        "GET",
-        &host,
-        &canonical_uri,
-        &empty_hash,
-        &[],
+        &creds,
+        &config.region,
+        &SigV4Request {
+            method: "GET",
+            host: &host,
+            canonical_uri: &canonical_uri,
+            payload_hash: &empty_hash,
+            extra_headers: &[],
+        },
         Utc::now(),
     );
 
-    let resp = http
+    let mut req = http
         .get(&full_url)
         .header("host", &host)
         .header("x-amz-content-sha256", &empty_hash)
         .header("x-amz-date", &amz_date)
-        .header("authorization", &auth)
-        .send()
-        .await?;
+        .header("authorization", &auth);
+    if let Some(token) = creds.session_token.as_deref() {
+        req = req.header("x-amz-security-token", token);
+    }
+    let resp = req.send().await?;
 
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
@@ -494,34 +740,39 @@ async fn s3_put_object_if_absent(
     bytes: &[u8],
     sha256: &str,
 ) -> Result<reqwest::StatusCode> {
+    let creds = config.credentials.resolve(http).await?;
     let (host, canonical_uri, full_url) = build_object_url(config, key)?;
     let extra = [
-        ("content-type", "application/octet-stream"),
+        ("content-type", "application/x-git-bundle"),
         ("if-none-match", "*"),
         ("x-amz-meta-sha256", sha256),
     ];
     let (amz_date, auth) = sign_sigv4(
-        config,
-        "PUT",
-        &host,
-        &canonical_uri,
-        sha256,
-        &extra,
+        &creds,
+        &config.region,
+        &SigV4Request {
+            method: "PUT",
+            host: &host,
+            canonical_uri: &canonical_uri,
+            payload_hash: sha256,
+            extra_headers: &extra,
+        },
         Utc::now(),
     );
 
-    let resp = http
+    let mut req = http
         .put(&full_url)
         .header("host", &host)
-        .header("content-type", "application/octet-stream")
+        .header("content-type", "application/x-git-bundle")
         .header("if-none-match", "*")
         .header("x-amz-meta-sha256", sha256)
         .header("x-amz-content-sha256", sha256)
         .header("x-amz-date", &amz_date)
-        .header("authorization", &auth)
-        .body(bytes.to_vec())
-        .send()
-        .await?;
+        .header("authorization", &auth);
+    if let Some(token) = creds.session_token.as_deref() {
+        req = req.header("x-amz-security-token", token);
+    }
+    let resp = req.body(bytes.to_vec()).send().await?;
 
     let status = resp.status();
     if status.is_success() || status == reqwest::StatusCode::PRECONDITION_FAILED {
@@ -535,6 +786,8 @@ async fn s3_put_object_if_absent(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     #[test]
     fn starter_bundle_creation_is_deterministic_and_verifies() {
@@ -560,5 +813,115 @@ mod tests {
             ..seed
         };
         assert!(verify_starter_bundle(&bundle1.bytes, &wrong_seed).is_err());
+    }
+
+    #[test]
+    fn parses_aws_s3_soul_bucket_without_static_keys() {
+        let mut env = HashMap::new();
+        env.insert(
+            "TULIPFARM_OBJECT_STORAGE_SOUL_BUCKET".to_owned(),
+            "tulipfarm-prod-soul".to_owned(),
+        );
+        env.insert("AWS_REGION".to_owned(), "us-east-1".to_owned());
+        env.insert(
+            "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI".to_owned(),
+            "/v2/credentials/abc-123".to_owned(),
+        );
+
+        let cfg = SoulStorageConfig::from_map(&env).expect("parse AWS S3 ECS config");
+        assert_eq!(cfg.bucket, "tulipfarm-prod-soul");
+        assert_eq!(cfg.region, "us-east-1");
+        assert_eq!(cfg.endpoint, "https://s3.us-east-1.amazonaws.com");
+        assert!(!cfg.force_path_style);
+        assert_eq!(
+            SoulStorageConfig::soul_object_key("ws-1"),
+            "workspaces/ws-1/soul/initial.bundle"
+        );
+        match cfg.credentials {
+            SoulCredentials::EcsContainer {
+                ref endpoint,
+                ref auth_token,
+                ..
+            } => {
+                assert_eq!(endpoint, "http://169.254.170.2/v2/credentials/abc-123");
+                assert!(auth_token.is_none());
+            }
+            SoulCredentials::Static(_) => panic!("expected ECS container credentials"),
+        }
+    }
+
+    #[test]
+    fn sigv4_includes_security_token_when_session_token_present() {
+        let now = DateTime::parse_from_rfc3339("2026-11-29T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let payload_hash = sha256_hex(b"");
+
+        let without_token = ResolvedAwsCredentials {
+            access_key_id: "AKIAEXAMPLE".to_owned(),
+            secret_access_key: "secret-key".to_owned(),
+            session_token: None,
+        };
+        let with_token = ResolvedAwsCredentials {
+            session_token: Some("session-tok-123".to_owned()),
+            ..without_token.clone()
+        };
+
+        let req = SigV4Request {
+            method: "GET",
+            host: "bucket.s3.us-east-1.amazonaws.com",
+            canonical_uri: "/workspaces/ws/soul/initial.bundle",
+            payload_hash: &payload_hash,
+            extra_headers: &[],
+        };
+        let (_, auth_no_tok) = sign_sigv4(&without_token, "us-east-1", &req, now);
+        let (_, auth_with_tok) = sign_sigv4(&with_token, "us-east-1", &req, now);
+
+        assert!(!auth_no_tok.contains("x-amz-security-token"));
+        assert!(
+            auth_with_tok.contains(
+                "SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token"
+            )
+        );
+        assert_ne!(auth_no_tok, auth_with_tok);
+    }
+
+    #[tokio::test]
+    async fn resolves_and_caches_ecs_container_credentials() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut buf = [0u8; 1024];
+            let n = socket.read(&mut buf).await.expect("read");
+            let req_text = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+            assert!(req_text.contains("authorization: bearer test-ecs-token"));
+
+            let body = r#"{"AccessKeyId":"ASIA123","SecretAccessKey":"sec456","Token":"tok789","Expiration":"2099-01-01T00:00:00Z"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(resp.as_bytes()).await.expect("write");
+        });
+
+        let creds = SoulCredentials::ecs_container(
+            format!("http://{addr}/creds"),
+            Some("Bearer test-ecs-token".to_owned()),
+        );
+        let http = reqwest::Client::new();
+
+        let first = creds.resolve(&http).await.expect("first resolve");
+        assert_eq!(first.access_key_id, "ASIA123");
+        assert_eq!(first.secret_access_key, "sec456");
+        assert_eq!(first.session_token.as_deref(), Some("tok789"));
+
+        // Second call must hit the cache (the mock server only accepts one connection).
+        let second = creds.resolve(&http).await.expect("cached resolve");
+        assert_eq!(second, first);
+
+        server.await.expect("mock server exited cleanly");
     }
 }

@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use deadpool_postgres::Pool;
-use tokio_postgres::NoTls;
 use tracing::{error, info};
+use tulipfarm_db::connect_client;
 use uuid::Uuid;
 
 use crate::credentials::{
@@ -294,11 +294,7 @@ impl WorkspaceMaintenance {
         };
 
         // 1. Provision schema, roles, and common migrations using the provisioning DB connection.
-        let (mut prov_client, prov_conn) =
-            tokio_postgres::connect(&self.config.provisioning_database_url, NoTls).await?;
-        tokio::spawn(async move {
-            let _ = prov_conn.await;
-        });
+        let mut prov_client = connect_client(&self.config.provisioning_database_url).await?;
 
         let prov_result = provision_workspace(
             &mut prov_client,

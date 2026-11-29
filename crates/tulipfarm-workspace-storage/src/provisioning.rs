@@ -1,6 +1,6 @@
 use async_trait::async_trait;
-use tokio_postgres::{Client, GenericClient, NoTls, Transaction};
-use tracing::debug;
+use tokio_postgres::{Client, GenericClient, Transaction};
+use tulipfarm_db::connect_client;
 
 use crate::credentials::Capability;
 use crate::error::{Result, StorageError};
@@ -87,12 +87,7 @@ where
     F: for<'a, 'b> AsyncFnOnce(&'a mut MaintenanceTransaction<'b>) -> Result<T>,
 {
     let names = workspace_names(workspace_id)?;
-    let (mut client, connection) = tokio_postgres::connect(connection_string, NoTls).await?;
-    tokio::spawn(async move {
-        if let Err(err) = connection.await {
-            debug!(error = %err, "workspace maintenance connection closed");
-        }
-    });
+    let mut client = connect_client(connection_string).await?;
 
     let tx = client.transaction().await?;
     if let Some(ms) = timeouts.lock_timeout_ms {

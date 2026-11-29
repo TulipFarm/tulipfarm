@@ -9,6 +9,7 @@ license.workspace = true
 deadpool-postgres.workspace = true
 rustls.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
 tokio-postgres.workspace = true
 tokio-postgres-rustls.workspace = true
 tulipfarm-keyring.workspace = true
