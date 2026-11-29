@@ -12,6 +12,7 @@ pub mod governance_invitations;
 pub mod governance_member_links;
 pub mod health;
 pub mod member_identities;
+pub mod secrets;
 pub mod security;
 pub mod tables_mutations;
 pub mod tables_proposals;

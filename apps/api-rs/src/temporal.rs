@@ -28,6 +28,18 @@ pub trait TemporalDispatcher: Send + Sync {
     ) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async { Err("temporal is not configured".to_string()) })
     }
+
+    fn signal_with_start_workflow(
+        &self,
+        workflow_type: String,
+        workflow_id: String,
+        task_queue: String,
+        args: Vec<serde_json::Value>,
+        _signal_name: String,
+        _signal_args: Vec<serde_json::Value>,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        self.start_workflow(workflow_type, workflow_id, task_queue, args)
+    }
 }
 
 /// No-op dispatcher used when `TEMPORAL_ADDRESS` is not configured.
