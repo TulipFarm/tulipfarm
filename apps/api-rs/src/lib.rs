@@ -14,6 +14,7 @@ pub mod atlassian_integration;
 pub mod auth;
 pub mod auth_and_ops;
 pub mod authoring_drafts;
+pub mod better_auth;
 pub mod bud_and_activity;
 pub mod code_sessions_and_browser;
 pub mod config;

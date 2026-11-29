@@ -76,6 +76,7 @@ pub struct AppState {
     pub temporal: Arc<dyn TemporalDispatcher>,
     pub http_client: reqwest::Client,
     pub events: ConversationEventHub,
+    pub dev_links: Arc<tokio::sync::RwLock<std::collections::HashMap<String, String>>>,
 }
 
 pub fn build_app(state: AppState) -> Router {
@@ -324,6 +325,7 @@ mod tests {
             temporal: Arc::new(DisabledTemporalDispatcher),
             http_client: reqwest::Client::new(),
             events: ConversationEventHub::new(),
+            dev_links: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
         }
     }
 

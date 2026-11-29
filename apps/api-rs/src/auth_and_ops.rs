@@ -26,11 +26,23 @@ use uuid::Uuid;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Auth options, dev sign-in helpers, and catch-all auth handler
-        .route("/v1/auth/options", get(auth_options))
-        .route("/v1/dev/sign-in-link", get(dev_sign_in_link))
-        .route("/v1/dev/session", get(dev_session))
-        .route("/v1/auth/{*path}", any(auth_wildcard))
+        // Auth options, dev sign-in helpers, and catch-all Better Auth handler
+        .route(
+            "/v1/auth/options",
+            get(crate::better_auth::auth_options_handler),
+        )
+        .route(
+            "/v1/dev/sign-in-link",
+            get(crate::better_auth::dev_sign_in_link_handler),
+        )
+        .route(
+            "/v1/dev/session",
+            get(crate::better_auth::dev_session_handler),
+        )
+        .route(
+            "/v1/auth/{*path}",
+            any(crate::better_auth::auth_wildcard_handler),
+        )
         // Model catalog
         .route(
             "/v1/workspaces/{workspaceId}/model-catalog",
@@ -94,104 +106,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-// --- Auth ---
-
-async fn auth_options() -> Json<Value> {
-    let google = std::env::var("GOOGLE_CLIENT_ID")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .is_some();
-    let dev_auth = std::env::var("TULIPFARM_DEV_AUTH")
-        .ok()
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
-    Json(json!({
-        "googleEnabled": google,
-        "devAuthEnabled": dev_auth,
-    }))
-}
-
-async fn dev_sign_in_link(
-    Query(params): Query<HashMap<String, String>>,
-) -> Result<Json<Value>, ApiError> {
-    let dev_auth = std::env::var("TULIPFARM_DEV_AUTH")
-        .ok()
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
-    if !dev_auth {
-        return Err(ApiError::not_found(
-            "dev-auth-disabled",
-            "Dev auth is disabled",
-        ));
-    }
-    let email = params
-        .get("email")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            ApiError::bad_request("email-required", "Query parameter email is required")
-        })?;
-    Ok(Json(json!({ "email": email, "url": null })))
-}
-
-async fn dev_session(
-    Query(params): Query<HashMap<String, String>>,
-) -> Result<Json<Value>, ApiError> {
-    let dev_auth = std::env::var("TULIPFARM_DEV_AUTH")
-        .ok()
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
-    if !dev_auth {
-        return Err(ApiError::not_found(
-            "dev-auth-disabled",
-            "Dev auth is disabled",
-        ));
-    }
-    let email = params
-        .get("email")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            ApiError::bad_request("email-required", "Query parameter email is required")
-        })?;
-    Ok(Json(json!({ "email": email, "status": "ok" })))
-}
-
-async fn auth_wildcard(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(path): Path<String>,
-) -> Result<Json<Value>, ApiError> {
-    if path == "get-session" {
-        match crate::auth::authenticate_session(&state, &axum::http::Method::GET, &headers, false)
-            .await
-        {
-            Ok(session) => {
-                return Ok(Json(json!({
-                    "session": {
-                        "id": session.session.id,
-                        "userId": session.session.user_id,
-                        "expiresAt": session.session.expires_at.to_rfc3339(),
-                    },
-                    "user": {
-                        "id": session.user.id,
-                        "email": session.user.email,
-                        "name": session.user.name,
-                        "emailVerified": session.user.email_verified,
-                        "image": session.user.image,
-                        "lastModelFamilyId": session.user.last_model_family_id,
-                    },
-                })));
-            }
-            Err(_) => return Ok(Json(Value::Null)),
-        }
-    }
-    Err(ApiError::not_found(
-        "auth-route-not-found",
-        format!("Unknown auth endpoint: {path}"),
-    ))
-}
-
 // --- Model catalog ---
 
 async fn get_model_catalog(
@@ -202,7 +116,7 @@ async fn get_model_catalog(
     let uid = require_session_user(&state, &headers).await?;
     let wid = workspace_uuid(&workspace_id)?;
     let runtime = require_runtime(&state)?;
-    runtime
+    let disabled_families = runtime
         .transaction_try(
             &wid.to_string(),
             COMMON_COMPATIBILITY,
@@ -214,14 +128,42 @@ async fn get_model_catalog(
                         .await?;
                     let actor = resolve_human(tx.tx.client(), &tx.schema, &uid).await?;
                     let _member = current_member(tx.tx.client(), &tx.schema, &actor).await?;
-                    Ok::<(), ApiError>(())
+                    let tbl = qualified(&tx.schema, "tf_model_availability");
+                    let rows = tx
+                        .tx
+                        .query(
+                            &format!("SELECT family_id FROM {tbl} WHERE enabled = false"),
+                            &[],
+                        )
+                        .await
+                        .unwrap_or_default();
+                    let disabled: std::collections::HashSet<String> = rows
+                        .iter()
+                        .map(|r| r.get::<_, String>("family_id"))
+                        .collect();
+                    Ok::<std::collections::HashSet<String>, ApiError>(disabled)
                 })
             },
         )
         .await?;
+
+    let credits_per_usd = std::env::var("CREDIT_UNITS_PER_PICO_USD")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| *v > 0.0)
+        .unwrap_or(100.0);
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let catalog = tulipfarm_config::load_model_catalog();
+    let projected = tulipfarm_config::project_model_catalog(
+        &catalog,
+        &today,
+        &disabled_families,
+        credits_per_usd,
+    );
     Ok(Json(json!({
-        "families": [],
-        "planModels": {},
+        "families": projected.families,
+        "imageModels": projected.image_models,
+        "defaultChatFamilyId": projected.default_chat_family_id,
     })))
 }
 
