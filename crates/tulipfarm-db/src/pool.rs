@@ -1,13 +1,15 @@
 //! Lazy Postgres connection pool builder backed by `tokio-postgres` + `deadpool-postgres` + `rustls`.
 
 use deadpool_postgres::{Config, ManagerConfig, Pool, RecyclingMethod, Runtime};
+use futures_util::StreamExt as _;
 use rustls::ClientConfig;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use thiserror::Error;
-use tokio_postgres::NoTls;
+use tokio::sync::mpsc;
+use tokio_postgres::{AsyncMessage, Client, NoTls};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
 const DEFAULT_RDS_CA_BUNDLE: &str = "/etc/ssl/certs/aws-rds-bundle.pem";
@@ -147,6 +149,65 @@ pub fn create_pool(database_url: &str, max_size: usize) -> Result<Pool, DbError>
     } else {
         cfg.create_pool(Some(Runtime::Tokio1), NoTls)
             .map_err(|e| DbError::PoolBuild(e.to_string()))
+    }
+}
+
+/// Opens a dedicated Postgres connection suitable for `LISTEN`/`NOTIFY`.
+/// Returns the client, an unbounded channel of `(channel, payload)` notifications,
+/// and the connection driver task handle.
+pub async fn connect_notification_client(
+    database_url: &str,
+) -> Result<
+    (
+        Client,
+        mpsc::UnboundedReceiver<(String, String)>,
+        tokio::task::JoinHandle<Result<(), tokio_postgres::Error>>,
+    ),
+    DbError,
+> {
+    let pg_cfg = tokio_postgres::Config::from_str(database_url)
+        .map_err(|e| DbError::InvalidUrl(e.to_string()))?;
+    let (tx, rx) = mpsc::unbounded_channel();
+
+    if tls_mode_from_url(database_url) {
+        let tls = rustls_connector()?;
+        let (client, mut conn) = pg_cfg
+            .connect(tls)
+            .await
+            .map_err(|e| DbError::Connect(e.to_string()))?;
+        let handle = tokio::spawn(async move {
+            let mut stream = futures_util::stream::poll_fn(move |cx| conn.poll_message(cx));
+            while let Some(item) = stream.next().await {
+                match item {
+                    Ok(AsyncMessage::Notification(n)) => {
+                        let _ = tx.send((n.channel().to_string(), n.payload().to_string()));
+                    }
+                    Ok(_) => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            Ok(())
+        });
+        Ok((client, rx, handle))
+    } else {
+        let (client, mut conn) = pg_cfg
+            .connect(NoTls)
+            .await
+            .map_err(|e| DbError::Connect(e.to_string()))?;
+        let handle = tokio::spawn(async move {
+            let mut stream = futures_util::stream::poll_fn(move |cx| conn.poll_message(cx));
+            while let Some(item) = stream.next().await {
+                match item {
+                    Ok(AsyncMessage::Notification(n)) => {
+                        let _ = tx.send((n.channel().to_string(), n.payload().to_string()));
+                    }
+                    Ok(_) => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            Ok(())
+        });
+        Ok((client, rx, handle))
     }
 }
 

@@ -1,0 +1,35 @@
+[package]
+name = "tulipfarm-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "tulipfarm-api"
+path = "src/main.rs"
+
+[dependencies]
+axum.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+deadpool-postgres.workspace = true
+futures-util.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+indexmap.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time", "net"] }
+tokio-postgres.workspace = true
+tower.workspace = true
+tracing.workspace = true
+tulipfarm-access.workspace = true
+tulipfarm-auth.workspace = true
+tulipfarm-config.workspace = true
+tulipfarm-db.workspace = true
+tulipfarm-telemetry.workspace = true
+url.workspace = true
+uuid.workspace = true

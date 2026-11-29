@@ -10,6 +10,7 @@ pub use capabilities::{CapabilityError, MigrationCredentialResolver, ResolvedMig
 pub use deadpool_postgres::{Object as PgConn, Pool as PgPool, PoolError};
 pub use names::{WorkspaceNames, qualified, quote_ident, workspace_names};
 pub use pool::{
-    DbError, build_root_cert_store, connect_client, create_pool, load_extra_root_certs,
+    DbError, build_root_cert_store, connect_client, connect_notification_client, create_pool,
+    load_extra_root_certs,
 };
 pub use tokio_postgres;
