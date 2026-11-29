@@ -3,10 +3,15 @@
 #![forbid(unsafe_code)]
 
 pub mod feature_flags;
+pub mod model_catalog;
 
 pub use feature_flags::{
     FeatureFlagDefinition, FeatureFlagEvaluator, FeatureFlagProvider, FeatureFlagScope,
     FlagUserSubject, FlagWorkspaceSubject, configured_feature_flag, configured_feature_flags,
+};
+pub use model_catalog::{
+    ProjectedCatalog, RawModelCatalog, is_valid_selectable_model_family, load_model_catalog,
+    project_model_catalog,
 };
 
 use serde::Deserialize;

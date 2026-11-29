@@ -183,6 +183,7 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
         temporal,
         http_client: reqwest::Client::new(),
         events,
+        dev_links: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
     };
 
     let _provisioning_handle = if role != ApiRole::Requests {
