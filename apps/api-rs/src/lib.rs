@@ -2,6 +2,8 @@
 
 pub mod access_tokens;
 pub mod actors;
+pub mod agent_evals;
+pub mod agent_lessons;
 pub mod app;
 pub mod auth;
 pub mod config;
@@ -17,6 +19,7 @@ pub mod member_identities;
 pub mod personal_memory;
 pub mod secrets;
 pub mod security;
+pub mod skills;
 pub mod tables_mutations;
 pub mod tables_proposals;
 pub mod tables_query;

@@ -2,6 +2,8 @@
 
 use crate::access_tokens;
 use crate::actors;
+use crate::agent_evals;
+use crate::agent_lessons;
 use crate::config::ApiConfig;
 use crate::events::ConversationEventHub;
 use crate::files;
@@ -11,6 +13,7 @@ use crate::knowledge;
 use crate::personal_memory;
 use crate::secrets;
 use crate::security::{RateLimiter, SecurityConfig, security_middleware};
+use crate::skills;
 use crate::tables_mutations;
 use crate::tables_proposals;
 use crate::tables_query;
@@ -189,6 +192,10 @@ pub fn build_app(state: AppState) -> Router {
         .merge(files::router())
         // Wave 2d-3: Core Knowledge & Default Knowledge (15 routes)
         .merge(knowledge::router())
+        // Wave 2e-1: Workspace Skills (9) + Agent Lessons (5) + Agent Evals (10)
+        .merge(skills::router())
+        .merge(agent_lessons::router())
+        .merge(agent_evals::router())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -1272,6 +1279,162 @@ mod tests {
             ),
         ];
         assert_eq!(routes.len(), 15);
+        for (method, uri, has_body) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            let body = if has_body {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+                Body::from("{}")
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_ne!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "route {method} {uri} must be mounted"
+            );
+            assert_ne!(
+                resp.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "route {method} {uri} must accept {method}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wave2e1_skills_lessons_evals_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let skill = "00000000-0000-4000-8000-000000000002";
+        let agent = "00000000-0000-4000-8000-000000000003";
+        let case_id = "00000000-0000-4000-8000-000000000004";
+        let run_id = "00000000-0000-4000-8000-000000000005";
+        let routes = [
+            // Workspace Skills (9)
+            (Method::GET, format!("/v1/workspaces/{ws}/skills"), false),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/skills/{skill}"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/skills/{skill}"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/skills/{skill}/sharing"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/skills/{skill}/sharing"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/skills/{skill}/review"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/skills/{skill}/enabled"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/skills/{skill}/lifecycle"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/skills/{skill}/deletion"),
+                false,
+            ),
+            // Agent Lessons (5)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agents/{agent}/lessons"),
+                false,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/agents/{agent}/lessons"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/agents/{agent}/lessons/abcd1234ef56"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/agents/{agent}/lessons/abcd1234ef56"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/agents/{agent}/lessons/suggestions/abcd1234ef56"),
+                true,
+            ),
+            // Agent Evals (10)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agents/{agent}/evals"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agents/{agent}/evals/cases"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/agents/{agent}/evals/cases/{case_id}"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/agents/{agent}/evals/cases/{case_id}"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/agents/{agent}/evals/judge"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agents/{agent}/evals/estimate"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agents/{agent}/evals/runs"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agents/{agent}/evals/runs"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agents/{agent}/evals/runs/{run_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agents/{agent}/evals/runs/{run_id}/cancel"),
+                true,
+            ),
+        ];
+        assert_eq!(routes.len(), 24);
         for (method, uri, has_body) in routes {
             let mut req = Request::builder().method(method.clone()).uri(&uri);
             let body = if has_body {
