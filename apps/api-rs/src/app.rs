@@ -9,6 +9,7 @@ use crate::agent_plans;
 use crate::agent_tasks;
 use crate::agents;
 use crate::apps_and_pages;
+use crate::atlassian_integration;
 use crate::auth_and_ops;
 use crate::authoring_drafts;
 use crate::bud_and_activity;
@@ -17,8 +18,10 @@ use crate::config::ApiConfig;
 use crate::conversations;
 use crate::events::ConversationEventHub;
 use crate::files;
+use crate::github_integration;
 use crate::governance;
 use crate::health;
+use crate::integrations_and_google;
 use crate::knowledge;
 use crate::model_plans;
 use crate::onboarding;
@@ -240,6 +243,10 @@ pub fn build_app(state: AppState) -> Router {
         .merge(workspace_mcp::router())
         .merge(code_sessions_and_browser::router())
         .merge(model_plans::router())
+        // Wave 2g-3: Integrations & Google (37) + GitHub (28) + Atlassian (17)
+        .merge(integrations_and_google::router())
+        .merge(github_integration::router())
+        .merge(atlassian_integration::router())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -3481,6 +3488,474 @@ mod tests {
             ),
         ];
         assert_eq!(routes.len(), 74);
+        for (method, uri, has_body) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            let body = if has_body {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+                Body::from("{}")
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_ne!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "route {method} {uri} must be mounted"
+            );
+            assert_ne!(
+                resp.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "route {method} {uri} must accept {method}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wave2g3_integrations_google_github_atlassian_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let team_id = "00000000-0000-4000-8000-000000000002";
+        let int_id = "00000000-0000-4000-8000-000000000003";
+        let prop_id = "00000000-0000-4000-8000-000000000004";
+        let file_id = "00000000-0000-4000-8000-000000000005";
+        let chat_id = "00000000-0000-4000-8000-000000000006";
+        let dl_id = "00000000-0000-4000-8000-000000000007";
+        let acct_id = "00000000-0000-4000-8000-000000000008";
+        let batch_id = "00000000-0000-4000-8000-000000000009";
+        let task_id = "00000000-0000-4000-8000-000000000010";
+        let src_id = "00000000-0000-4000-8000-000000000011";
+
+        let routes = [
+            // Integrations (13)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/integrations/collaborators"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/integrations/creation-context"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/integrations/creation-grants/{team_id}"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/integrations/creation-grants"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/integrations"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/integrations"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/integrations/{int_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/integrations/{int_id}/rotate"),
+                true,
+            ),
+            (
+                Method::PATCH,
+                format!("/v1/workspaces/{ws}/integrations/{int_id}"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/integrations/{int_id}/grants"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/integrations/{int_id}/owner"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/integrations/{int_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/integrations/read-issue"),
+                true,
+            ),
+            // Google Workspace (9)
+            (
+                Method::GET,
+                "/v1/google-workspace/availability".to_string(),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/google-workspace"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/google-workspace/accounts"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/google-workspace/begin"),
+                true,
+            ),
+            (
+                Method::GET,
+                "/v1/google-workspace/callback".to_string(),
+                false,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/google-workspace"),
+                false,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/google-workspace/accounts/{int_id}"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/google-workspace/accounts/{int_id}/grants"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/google-workspace/accounts/{int_id}/grants"),
+                true,
+            ),
+            // Google Operations (10)
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/google-workspace/operations/files/list"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/google-workspace/operations/files/metadata"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/google-workspace/operations/files/content"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/google-workspace/operations/catalog"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/google-workspace/operations/read"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/google-workspace/operations/proposals"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/google-workspace/operations/proposals"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/google-workspace/operations/proposals/{prop_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!(
+                    "/v1/workspaces/{ws}/google-workspace/operations/proposals/{prop_id}/decision"
+                ),
+                true,
+            ),
+            (
+                Method::POST,
+                format!(
+                    "/v1/workspaces/{ws}/google-workspace/operations/proposals/{prop_id}/execute"
+                ),
+                true,
+            ),
+            // Google Heartbeat (4)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/google-workspace/heartbeat"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/google-workspace/heartbeat"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/google-workspace/heartbeat/results"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/google-workspace/heartbeat/retry"),
+                true,
+            ),
+            // Files Google Copy (1)
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/files/{file_id}/google-copy"),
+                true,
+            ),
+            // GitHub Accounts (13)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/github/bot-grants"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/github/bot-grants"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/github/bot-grants/remove"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/github/chats/{chat_id}/downloads/{dl_id}"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/github/chats/{chat_id}/selection"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/github/chats/{chat_id}/selection"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/github/accounts"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/github/accounts/begin"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/github/accounts/{acct_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/github/accounts/{acct_id}/reconnect"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/github/accounts/{acct_id}/disconnect"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/github/accounts/{acct_id}/uses"),
+                true,
+            ),
+            (Method::POST, "/v1/github/oauth/callback".to_string(), true),
+            // GitHub Batches (7)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/github/chats/{chat_id}/batches"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/github/chats/{chat_id}/batches/{batch_id}"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/github/chats/{chat_id}/batches/{batch_id}/status"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!(
+                    "/v1/workspaces/{ws}/github/chats/{chat_id}/batches/{batch_id}/reconcile-status"
+                ),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/github/chats/{chat_id}/batches/{batch_id}/decision"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/github/chats/{chat_id}/batches/{batch_id}/execute"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/github/chats/{chat_id}/batches/{batch_id}/reconcile"),
+                true,
+            ),
+            // GitHub Tasks (8)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/github/tasks/{task_id}/selection"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/github/tasks/{task_id}/selection"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/github/tasks/{task_id}/batches"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/github/tasks/{task_id}/batches/{batch_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/github/tasks/{task_id}/batches/{batch_id}/decision"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/github/tasks/{task_id}/batches/{batch_id}/reconcile"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!(
+                    "/v1/workspaces/{ws}/github/tasks/{task_id}/batches/{batch_id}/reconcile-status"
+                ),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/github/tasks/{task_id}/downloads/{dl_id}"),
+                false,
+            ),
+            // Atlassian Accounts (8)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/atlassian/accounts"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/atlassian/accounts/begin"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/atlassian/accounts/{acct_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/atlassian/accounts/{acct_id}/reconnect"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/atlassian/accounts/{acct_id}/disconnect"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/atlassian/accounts/{acct_id}/grants"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/atlassian/accounts/{acct_id}/grants"),
+                true,
+            ),
+            (
+                Method::GET,
+                "/v1/atlassian/oauth/callback".to_string(),
+                false,
+            ),
+            // Atlassian Operations (9)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/atlassian/sources"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/atlassian/sources"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/atlassian/sources/{src_id}/disable"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/atlassian/sources/{src_id}/qualify"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/atlassian/operations/read"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/atlassian/operations/proposals"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/atlassian/operations/proposals/{prop_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/atlassian/operations/proposals/{prop_id}/decision"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/atlassian/operations/proposals/{prop_id}/execute"),
+                true,
+            ),
+        ];
+        assert_eq!(routes.len(), 82);
         for (method, uri, has_body) in routes {
             let mut req = Request::builder().method(method.clone()).uri(&uri);
             let body = if has_body {
