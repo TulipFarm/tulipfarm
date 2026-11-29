@@ -67,6 +67,56 @@ pub struct EncryptedEnvelope {
     pub tag: String,
 }
 
+/// Compact AES-256-GCM envelope stored by integration credentials and workspace secrets.
+/// Property order matches `@tulipfarm/keyring`'s `compactEnvelopeSchema`: `keyId, nonce, tag, ciphertext`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactEnvelope {
+    pub key_id: String,
+    pub nonce: String,
+    pub tag: String,
+    pub ciphertext: String,
+}
+
+/// Loads `<PREFIX>_KEY_ID`, `<PREFIX>_KEY`, and optional `<PREFIX>_PREVIOUS_KEYS` from environment.
+pub fn parse_keyring_from_env(prefix: &str) -> Result<Keyring, KeyringError> {
+    let key_id = std::env::var(format!("{prefix}_KEY_ID")).unwrap_or_default();
+    let key = std::env::var(format!("{prefix}_KEY")).unwrap_or_default();
+    let previous = std::env::var(format!("{prefix}_PREVIOUS_KEYS")).ok();
+    parse_keyring(&key_id, &key, previous.as_deref())
+}
+
+/// Encrypts `plaintext` into a `CompactEnvelope` using `aad`.
+pub fn encrypt_compact(
+    keyring: &Keyring,
+    plaintext: &str,
+    aad: &[u8],
+) -> Result<CompactEnvelope, KeyringError> {
+    let env = encrypt_with_aad(keyring, plaintext, |_| aad.to_vec())?;
+    Ok(CompactEnvelope {
+        key_id: env.key_id,
+        nonce: env.nonce,
+        tag: env.tag,
+        ciphertext: env.ciphertext,
+    })
+}
+
+/// Decrypts a `CompactEnvelope` using `aad`.
+pub fn decrypt_compact(
+    keyring: &Keyring,
+    envelope: &CompactEnvelope,
+    aad: &[u8],
+) -> Result<String, KeyringError> {
+    let env = EncryptedEnvelope {
+        version: ENVELOPE_VERSION,
+        key_id: envelope.key_id.clone(),
+        nonce: envelope.nonce.clone(),
+        ciphertext: envelope.ciphertext.clone(),
+        tag: envelope.tag.clone(),
+    };
+    decrypt_with_aad(keyring, &env, |_| aad.to_vec())
+}
+
 fn decode_hex_key(id: &str, hex_str: &str) -> Result<[u8; KEY_BYTES], KeyringError> {
     let trimmed = hex_str.trim();
     if trimmed.len() != KEY_BYTES * 2 {

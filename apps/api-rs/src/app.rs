@@ -6,6 +6,7 @@ use crate::config::ApiConfig;
 use crate::events::ConversationEventHub;
 use crate::governance;
 use crate::health;
+use crate::secrets;
 use crate::security::{RateLimiter, SecurityConfig, security_middleware};
 use crate::tables_mutations;
 use crate::tables_proposals;
@@ -174,6 +175,8 @@ pub fn build_app(state: AppState) -> Router {
         .merge(tables_mutations::router(state.clone()))
         // Wave 2c-3: Tables proposals, decisions, controls, archive/restore & schema revert (13 routes)
         .merge(tables_proposals::router(state.clone()))
+        // Wave 2d-1: Workspace secrets & secret requests (18 routes)
+        .merge(secrets::router(state.clone()))
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -810,6 +813,133 @@ mod tests {
                 resp.status(),
                 StatusCode::SERVICE_UNAVAILABLE,
                 "route {method} {uri} must be mounted and reach auth/db check"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wave2d1_secrets_and_requests_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let secret = "00000000-0000-4000-8000-000000000002";
+        let task = "00000000-0000-4000-8000-000000000003";
+        let req_id = "00000000-0000-4000-8000-000000000004";
+
+        let routes = [
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/secrets/capabilities"),
+                false,
+            ),
+            (Method::GET, format!("/v1/workspaces/{ws}/secrets"), false),
+            (Method::POST, format!("/v1/workspaces/{ws}/secrets"), true),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/secrets/{secret}/history"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/secrets/{secret}/replace"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/secrets/{secret}/take-ownership"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/secrets/{secret}/destinations"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/secrets/{secret}/grants"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/secrets/{secret}/expiry"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/secrets/{secret}/names"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/secrets/{secret}/reveals"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/secrets/{secret}/reveals"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/secrets/{secret}/save"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/secrets/{secret}"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}/secret-requests"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/secret-requests/{req_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/secret-requests/{req_id}/submit"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/secret-requests/{req_id}/decline"),
+                true,
+            ),
+        ];
+        assert_eq!(routes.len(), 18);
+
+        for (method, uri, is_mutating) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            let body = if is_mutating {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+                Body::from("{}")
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "route {method} {uri} must be mounted and reach auth/db check"
+            );
+            assert_eq!(
+                resp.headers()
+                    .get("cache-control")
+                    .and_then(|v| v.to_str().ok()),
+                Some("no-store")
+            );
+            assert_eq!(
+                resp.headers()
+                    .get("referrer-policy")
+                    .and_then(|v| v.to_str().ok()),
+                Some("no-referrer")
             );
         }
     }
