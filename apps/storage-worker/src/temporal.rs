@@ -2,6 +2,7 @@
 
 use crate::config::Config;
 use crate::sweeps::cleanup_table_history_for_workspace;
+use deadpool_postgres::Pool;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,17 +15,26 @@ use temporalio_sdk::{
 };
 use temporalio_workflow::{ActivityOptions, WorkflowContext, WorkflowResult};
 use tulipfarm_db::MigrationCredentialResolver;
+use tulipfarm_tables::advance_table_proposal as execute_advance_table_proposal;
+use tulipfarm_workspace_storage::{WorkspaceMaintenance, load_common_migrations};
 
 const MAX_RECONCILE_CLEANUP_BATCHES: usize = 20;
 
 #[derive(Clone)]
 pub struct StorageActivities {
     resolver: MigrationCredentialResolver,
+    maintenance: Option<Arc<WorkspaceMaintenance>>,
 }
 
 impl StorageActivities {
-    pub fn new(resolver: MigrationCredentialResolver) -> Self {
-        Self { resolver }
+    pub fn new(
+        resolver: MigrationCredentialResolver,
+        maintenance: Option<Arc<WorkspaceMaintenance>>,
+    ) -> Self {
+        Self {
+            resolver,
+            maintenance,
+        }
     }
 }
 
@@ -52,11 +62,16 @@ impl StorageActivities {
         _ctx: ActivityContext,
         workspace_id: String,
     ) -> Result<String, ActivityError> {
-        let _ = workspace_id;
-        Err(ActivityError::from(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "initializeWorkspaceStorage is not yet ported to Rust; keep TS storage-maintenance active until workspace provisioning migrates",
-        )))
+        let maintenance = self.maintenance.as_ref().ok_or_else(|| {
+            ActivityError::from(std::io::Error::other(
+                "workspace provisioning not configured (set WORKSPACE_PROVISIONING_DATABASE_URL, runtime/confirmation keyrings, and object storage)",
+            ))
+        })?;
+        let res = maintenance
+            .initialize_workspace_storage(&workspace_id)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e.to_string())))?;
+        Ok(res.stage)
     }
 
     #[allow(dead_code)]
@@ -64,12 +79,19 @@ impl StorageActivities {
     pub async fn advance_table_proposal(
         self: Arc<Self>,
         _ctx: ActivityContext,
-        _input: (String, String),
+        input: (String, String),
     ) -> Result<String, ActivityError> {
-        Err(ActivityError::from(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "advanceTableProposal is not yet ported to Rust; keep TS storage-maintenance active until table execution migrates",
-        )))
+        let (workspace_id, proposal_id) = input;
+        let cred = self
+            .resolver
+            .resolve(&workspace_id)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e.to_string())))?;
+        let outcome =
+            execute_advance_table_proposal(&cred.connection_string, &workspace_id, &proposal_id)
+                .await
+                .map_err(|e| ActivityError::from(std::io::Error::other(e.to_string())))?;
+        Ok(outcome.as_str().to_string())
     }
 }
 
@@ -136,8 +158,23 @@ impl ReconcileTableCleanupWorkflow {
 
 pub async fn build_worker(
     config: &Config,
+    registry_pool: Pool,
     resolver: MigrationCredentialResolver,
 ) -> Result<(Runtime, Worker), Box<dyn std::error::Error + Send + Sync>> {
+    let maintenance = if let Some(prov) = &config.provisioning {
+        let migrations = load_common_migrations(&prov.common_migrations_dir)?;
+        Some(Arc::new(WorkspaceMaintenance::with_noop_hooks(
+            registry_pool,
+            prov.provisioning_database_url.clone(),
+            prov.workspace_database_endpoint.clone(),
+            prov.keyrings.clone(),
+            migrations,
+            prov.soul_storage.clone(),
+        )))
+    } else {
+        None
+    };
+
     let url = Url::from_str(&config.temporal_address)?;
     let connection_options = ConnectionOptions::new(url).build();
     let runtime = Runtime::from_current_tokio(Default::default())?;
@@ -157,7 +194,7 @@ pub async fn build_worker(
             )
             .build(),
         )
-        .register_activities(StorageActivities::new(resolver))
+        .register_activities(StorageActivities::new(resolver, maintenance))
         .register_workflow::<StorageHealthCheckWorkflow>()?
         .register_workflow::<InitializeIsolatedWorkspaceWorkflow>()?
         .register_workflow::<ReconcileTableCleanupWorkflow>()?

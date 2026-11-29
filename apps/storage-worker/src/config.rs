@@ -1,14 +1,26 @@
 //! Configuration loader for `tulipfarm-storage-worker`.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Duration;
 use tulipfarm_config::{load_env_with_secret_files, optional_env, require_env};
 use tulipfarm_keyring::{Keyring, parse_keyring};
+use tulipfarm_workspace_storage::{KeyringSet, SoulStorageConfig};
+
+#[derive(Debug, Clone)]
+pub struct ProvisioningConfig {
+    pub provisioning_database_url: String,
+    pub workspace_database_endpoint: String,
+    pub keyrings: KeyringSet,
+    pub soul_storage: SoulStorageConfig,
+    pub common_migrations_dir: PathBuf,
+}
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub registry_database_url: String,
     pub migration_keyring: Keyring,
+    pub provisioning: Option<ProvisioningConfig>,
     pub temporal_address: String,
     pub temporal_namespace: String,
     pub task_queue: String,
@@ -31,6 +43,8 @@ impl Config {
 
         let migration_keyring = parse_keyring(&key_id, &key_hex, previous_keys_json.as_deref())
             .map_err(|e| format!("Invalid workspace migration keyring: {e}"))?;
+
+        let provisioning = parse_provisioning_config(env, &migration_keyring)?;
 
         let raw_temporal =
             optional_env(env, "TEMPORAL_ADDRESS").unwrap_or_else(|| "127.0.0.1:7233".to_string());
@@ -59,6 +73,7 @@ impl Config {
         Ok(Self {
             registry_database_url,
             migration_keyring,
+            provisioning,
             temporal_address,
             temporal_namespace,
             task_queue,
@@ -66,6 +81,77 @@ impl Config {
             initial_sweep_only,
         })
     }
+}
+
+fn parse_provisioning_config(
+    env: &HashMap<String, String>,
+    migration_keyring: &Keyring,
+) -> Result<Option<ProvisioningConfig>, String> {
+    let Some(provisioning_database_url) = optional_env(env, "WORKSPACE_PROVISIONING_DATABASE_URL")
+    else {
+        return Ok(None);
+    };
+
+    let workspace_database_endpoint = optional_env(env, "WORKSPACE_DATABASE_ENDPOINT")
+        .unwrap_or_else(|| provisioning_database_url.clone());
+
+    let rt_id = require_env(env, "WORKSPACE_RUNTIME_KEY_ID").map_err(|e| e.to_string())?;
+    let rt_key = require_env(env, "WORKSPACE_RUNTIME_KEY").map_err(|e| e.to_string())?;
+    let rt_prev = optional_env(env, "WORKSPACE_RUNTIME_PREVIOUS_KEYS");
+    let runtime_keyring = parse_keyring(&rt_id, &rt_key, rt_prev.as_deref())
+        .map_err(|e| format!("Invalid workspace runtime keyring: {e}"))?;
+
+    let conf_id = require_env(env, "WORKSPACE_CONFIRMATION_KEY_ID").map_err(|e| e.to_string())?;
+    let conf_key = require_env(env, "WORKSPACE_CONFIRMATION_KEY").map_err(|e| e.to_string())?;
+    let conf_prev = optional_env(env, "WORKSPACE_CONFIRMATION_PREVIOUS_KEYS");
+    let confirmation_keyring = parse_keyring(&conf_id, &conf_key, conf_prev.as_deref())
+        .map_err(|e| format!("Invalid workspace confirmation keyring: {e}"))?;
+
+    let endpoint = optional_env(env, "TULIPFARM_OBJECT_STORAGE_ENDPOINT")
+        .or_else(|| optional_env(env, "R2_ENDPOINT"))
+        .ok_or_else(|| "missing TULIPFARM_OBJECT_STORAGE_ENDPOINT or R2_ENDPOINT".to_string())?;
+    let bucket = optional_env(env, "TULIPFARM_OBJECT_STORAGE_BUCKET")
+        .or_else(|| optional_env(env, "R2_BUCKET"))
+        .ok_or_else(|| "missing TULIPFARM_OBJECT_STORAGE_BUCKET or R2_BUCKET".to_string())?;
+    let access_key_id = optional_env(env, "TULIPFARM_OBJECT_STORAGE_ACCESS_KEY_ID")
+        .or_else(|| optional_env(env, "R2_ACCESS_KEY_ID"))
+        .ok_or_else(|| {
+            "missing TULIPFARM_OBJECT_STORAGE_ACCESS_KEY_ID or R2_ACCESS_KEY_ID".to_string()
+        })?;
+    let secret_access_key = optional_env(env, "TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY")
+        .or_else(|| optional_env(env, "R2_SECRET_ACCESS_KEY"))
+        .ok_or_else(|| {
+            "missing TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY or R2_SECRET_ACCESS_KEY".to_string()
+        })?;
+    let region = optional_env(env, "TULIPFARM_OBJECT_STORAGE_REGION")
+        .or_else(|| optional_env(env, "R2_REGION"))
+        .unwrap_or_else(|| "auto".to_string());
+    let force_path_style = optional_env(env, "TULIPFARM_OBJECT_STORAGE_FORCE_PATH_STYLE")
+        .map(|v| v != "false" && v != "0")
+        .unwrap_or(true);
+
+    let common_migrations_dir = optional_env(env, "WORKSPACE_COMMON_MIGRATIONS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("packages/workspace-storage/common"));
+
+    Ok(Some(ProvisioningConfig {
+        provisioning_database_url,
+        workspace_database_endpoint,
+        keyrings: KeyringSet {
+            runtime: runtime_keyring,
+            migration: migration_keyring.clone(),
+            confirmation: confirmation_keyring,
+        },
+        soul_storage: SoulStorageConfig {
+            endpoint: endpoint.trim_end_matches('/').to_string(),
+            region,
+            bucket,
+            access_key_id,
+            secret_access_key,
+            force_path_style,
+        },
+        common_migrations_dir,
+    }))
 }
 
 #[cfg(test)]

@@ -1,0 +1,23 @@
+[package]
+name = "tulipfarm-tables"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+deadpool-postgres.workspace = true
+hex.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+tracing.workspace = true
+tulipfarm-db.workspace = true
+tulipfarm-workspace-storage.workspace = true
+uuid.workspace = true

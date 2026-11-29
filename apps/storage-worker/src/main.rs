@@ -52,13 +52,14 @@ async fn main() {
         return;
     }
 
-    let (_runtime, mut worker) = match temporal::build_worker(&config, resolver.clone()).await {
-        Ok(pair) => pair,
-        Err(e) => {
-            error!(error = %e, "failed to initialize Temporal storage worker");
-            std::process::exit(1);
-        }
-    };
+    let (_runtime, mut worker) =
+        match temporal::build_worker(&config, registry_pool.clone(), resolver.clone()).await {
+            Ok(pair) => pair,
+            Err(e) => {
+                error!(error = %e, "failed to initialize Temporal storage worker");
+                std::process::exit(1);
+            }
+        };
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
 
