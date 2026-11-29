@@ -904,8 +904,7 @@ try {
   const settled = async (expected, message, read = () => true) => {
     let shown;
     for (let i = 0; i < 100; i++) {
-      const idle =
-        (await rows.locator('table[aria-busy="true"], tr[data-loading-row]').count()) === 0;
+      const idle = (await rows.locator('table[aria-busy="true"], tr[data-loading-row]').count()) === 0;
       shown = await subjects();
       if (
         pageReads.length > readsSeen &&
