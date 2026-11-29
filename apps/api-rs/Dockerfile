@@ -7,6 +7,7 @@ WORKDIR /repo
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 COPY apps/ apps/
+COPY packages/config/catalog/models.json packages/config/catalog/models.json
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/repo/target \
