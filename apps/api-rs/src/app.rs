@@ -4,6 +4,9 @@ use crate::access_tokens;
 use crate::actors;
 use crate::agent_evals;
 use crate::agent_lessons;
+use crate::agent_plans;
+use crate::agent_tasks;
+use crate::authoring_drafts;
 use crate::config::ApiConfig;
 use crate::events::ConversationEventHub;
 use crate::files;
@@ -13,6 +16,7 @@ use crate::knowledge;
 use crate::personal_memory;
 use crate::secrets;
 use crate::security::{RateLimiter, SecurityConfig, security_middleware};
+use crate::skill_imports;
 use crate::skills;
 use crate::tables_mutations;
 use crate::tables_proposals;
@@ -196,6 +200,11 @@ pub fn build_app(state: AppState) -> Router {
         .merge(skills::router())
         .merge(agent_lessons::router())
         .merge(agent_evals::router())
+        // Wave 2e-2: Agent Plans (6) + Authoring Drafts (2) + Skill Imports (12) + Agent Tasks (16)
+        .merge(agent_plans::router())
+        .merge(authoring_drafts::router())
+        .merge(skill_imports::router())
+        .merge(agent_tasks::router())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -1435,6 +1444,235 @@ mod tests {
             ),
         ];
         assert_eq!(routes.len(), 24);
+        for (method, uri, has_body) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            let body = if has_body {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+                Body::from("{}")
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_ne!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "route {method} {uri} must be mounted"
+            );
+            assert_ne!(
+                resp.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "route {method} {uri} must accept {method}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wave2e2_plans_drafts_imports_tasks_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let chat = "00000000-0000-4000-8000-000000000002";
+        let plan = "00000000-0000-4000-8000-000000000003";
+        let draft = "00000000-0000-4000-8000-000000000004";
+        let skill = "00000000-0000-4000-8000-000000000005";
+        let import = "00000000-0000-4000-8000-000000000006";
+        let cand = "00000000-0000-4000-8000-000000000007";
+        let task = "00000000-0000-4000-8000-000000000008";
+        let prop = "00000000-0000-4000-8000-000000000009";
+        let att = "00000000-0000-4000-8000-000000000010";
+        let rev = "a".repeat(64);
+        let routes = [
+            // Agent Plans (6)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/plans"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agent-plans/{plan}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agent-plans/{plan}/control"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agent-plans/{plan}/document/1"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agent-plans/{plan}/document/retry"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agent-plans/{plan}/document/recreate"),
+                true,
+            ),
+            // Authoring Drafts (2)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/drafts/{draft}"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/drafts/{draft}/decision"),
+                true,
+            ),
+            // Skill Imports (12)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/skills/{skill}/history"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/skills/{skill}/runtime"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!(
+                    "/v1/workspaces/{ws}/skill-imports/{import}/packages/{cand}/file?path=SKILL.md"
+                ),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/skills/{skill}/revisions/{rev}/file?path=SKILL.md"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/skills/{skill}/provenance"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/skills/{skill}/updates/{import}"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/skill-imports/{import}/draft"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/skill-imports/{import}"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/skill-imports/{import}"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/skill-imports/{import}/selection"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/skill-imports/{import}/cancel"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/skill-imports/{import}/decision"),
+                true,
+            ),
+            // Agent Tasks (16)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agent-tasks/recent"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}/pause"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}/proposals"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}/proposals"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}/proposals/{prop}"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}/proposals/{prop}/status"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}/proposals/{prop}/decision"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}/proposals/{prop}/recover"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}/proposals/{prop}/execute"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agent-tasks"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}/continue"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agent-tasks"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}/history"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}/reopen"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task}/attachments/{att}/content"),
+                false,
+            ),
+        ];
+        assert_eq!(routes.len(), 36);
         for (method, uri, has_body) in routes {
             let mut req = Request::builder().method(method.clone()).uri(&uri);
             let body = if has_body {

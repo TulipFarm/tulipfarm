@@ -556,6 +556,54 @@ impl ObjectStore {
         Ok(Bytes::from(buf))
     }
 
+    /// Read an object up to `max_bytes` without requiring an exact pre-known size.
+    pub async fn read_bounded(
+        &self,
+        key: &str,
+        max_bytes: usize,
+    ) -> Result<Bytes, ObjectStorageError> {
+        let url = self.build_object_url(key)?;
+        let payload_hash = sha256_hex(&[]);
+        let headers = self.sign_request("GET", &url, &payload_hash, &[]).await?;
+
+        let resp = self
+            .http
+            .get(url)
+            .headers(headers)
+            .send()
+            .await
+            .map_err(|e| ObjectStorageError::ReadUnavailable(e.to_string()))?;
+
+        if !resp.status().is_success() {
+            return Err(ObjectStorageError::ReadUnavailable(format!(
+                "S3 GET failed with status {}",
+                resp.status()
+            )));
+        }
+
+        if let Some(len) = resp.content_length()
+            && len as usize > max_bytes
+        {
+            return Err(ObjectStorageError::SizeMismatch);
+        }
+
+        let cap = resp
+            .content_length()
+            .map(|l| (l as usize).min(max_bytes))
+            .unwrap_or(0)
+            .min(8 * 1024 * 1024);
+        let mut buf = Vec::with_capacity(cap);
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| ObjectStorageError::ReadUnavailable(e.to_string()))?;
+            if buf.len() + chunk.len() > max_bytes {
+                return Err(ObjectStorageError::SizeMismatch);
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        Ok(Bytes::from(buf))
+    }
+
     /// Delete an object. Missing keys (404) are treated as success.
     pub async fn remove(&self, key: &str) -> Result<(), ObjectStorageError> {
         let url = self.build_object_url(key)?;
