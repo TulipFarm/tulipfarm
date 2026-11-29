@@ -85,6 +85,23 @@ pub enum TablePermission {
     Create,
 }
 
+impl TablePermission {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SchemaManage => "table.schema.manage",
+            Self::RowCreate => "table.row.create",
+            Self::RowRead => "table.row.read",
+            Self::RowUpdate => "table.row.update",
+            Self::RowDelete => "table.row.delete",
+            Self::Create => "table.create",
+        }
+    }
+
+    pub fn is_row_write(self) -> bool {
+        matches!(self, Self::RowCreate | Self::RowUpdate | Self::RowDelete)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum IntegrationPermission {
     #[serde(rename = "integration.read")]

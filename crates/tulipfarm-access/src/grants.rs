@@ -2,7 +2,7 @@
 //!
 //! Mirrors `packages/access/src/agent-permissions.ts`.
 
-use crate::contracts::{AgentPermission, HumanActor, SkillPermission};
+use crate::contracts::{AgentPermission, HumanActor, SkillPermission, WorkspaceRole};
 use crate::error::{AccessError, Result};
 use crate::lock::qualified_table;
 use crate::members::current_member;
@@ -171,6 +171,129 @@ pub async fn require_agent_run_history<C: GenericClient>(
     Ok(())
 }
 
+/// Checks whether a qualified table/relation exists via `to_regclass($1) IS NOT NULL`.
+pub async fn relation_installed<C: GenericClient>(
+    client: &C,
+    qualified_name: &str,
+) -> Result<bool> {
+    let row = client
+        .query_one(
+            "SELECT to_regclass($1) IS NOT NULL AS installed",
+            &[&qualified_name],
+        )
+        .await?;
+    Ok(row.get("installed"))
+}
+
+pub async fn table_person_grants_installed<C: GenericClient>(
+    client: &C,
+    schema: &str,
+) -> Result<bool> {
+    relation_installed(client, &qualified_table(schema, "tf_table_person_grants")).await
+}
+
+/// Builds the SQL predicate for human table permissions (team grants + team-owned grants + optional direct person grants).
+///
+/// Expressions must be trusted SQL fragments, never user input.
+pub fn build_human_table_grant_predicate(
+    schema: &str,
+    membership_expr: &str,
+    asset_expr: &str,
+    permissions_expr: &str,
+    include_person_grants: bool,
+) -> String {
+    let member_teams = qualified_table(schema, "tf_member_teams");
+    let grants = qualified_table(schema, "tf_grants");
+    let catalog = qualified_table(schema, "tf_table_catalog");
+
+    let team = format!(
+        "EXISTS (SELECT 1 FROM {member_teams} mt \
+         JOIN {grants} g ON g.team_id = mt.team_id \
+         WHERE mt.membership_id = {membership_expr} AND g.asset_id = {asset_expr} AND g.permission = ANY({permissions_expr}))"
+    );
+    let owned = format!(
+        "EXISTS (SELECT 1 FROM {catalog} cat \
+         JOIN {grants} og ON og.asset_id = cat.owning_team_id \
+         JOIN {member_teams} omt ON omt.team_id = og.team_id \
+         WHERE cat.id = {asset_expr} AND omt.membership_id = {membership_expr} \
+           AND og.permission <> 'table.create' AND og.permission = ANY({permissions_expr}))"
+    );
+    let mut alternatives = vec![team, owned];
+    if include_person_grants {
+        let person_grants = qualified_table(schema, "tf_table_person_grants");
+        alternatives.push(format!(
+            "EXISTS (SELECT 1 FROM {person_grants} pg \
+             WHERE pg.membership_id = {membership_expr} AND pg.asset_id = {asset_expr} AND pg.permission = ANY({permissions_expr}))"
+        ));
+        alternatives.push(format!(
+            "EXISTS (SELECT 1 FROM {catalog} pcat \
+             JOIN {person_grants} opg ON opg.asset_id = pcat.owning_team_id \
+             WHERE pcat.id = {asset_expr} AND opg.membership_id = {membership_expr} \
+               AND opg.permission <> 'table.create' AND opg.permission = ANY({permissions_expr}))"
+        ));
+    }
+    format!("({})", alternatives.join(" OR "))
+}
+
+/// Checks whether a human actor has `permission` on `asset_id` (a table or owning team for `table.create`).
+pub async fn can_access_table<C: GenericClient>(
+    client: &C,
+    schema: &str,
+    actor: &HumanActor,
+    asset_id: Uuid,
+    permission: crate::contracts::TablePermission,
+) -> Result<bool> {
+    if permission.is_row_write() {
+        let sys_pkg = qualified_table(schema, "tf_system_package_installations");
+        if relation_installed(client, &sys_pkg).await? {
+            let locked = client
+                .query_opt(
+                    &format!(
+                        "SELECT 1 FROM {sys_pkg} i, \
+                         LATERAL jsonb_array_elements(i.nodes) node \
+                         WHERE node->>'kind'='table' AND node->>'resourceId'=$1 \
+                           AND node->>'state'<>'completed' LIMIT 1"
+                    ),
+                    &[&asset_id.to_string()],
+                )
+                .await?;
+            if locked.is_some() {
+                return Ok(false);
+            }
+        }
+    }
+
+    let member = current_member(client, schema, actor).await?;
+    if member.role == WorkspaceRole::Admin {
+        return Ok(true);
+    }
+
+    let has_person_grants = table_person_grants_installed(client, schema).await?;
+    let predicate =
+        build_human_table_grant_predicate(schema, "$1", "$2", "$3::text[]", has_person_grants);
+    let perms: Vec<&str> = vec![permission.as_str()];
+    let row = client
+        .query_opt(
+            &format!("SELECT 1 WHERE {predicate}"),
+            &[&actor.membership_id, &asset_id, &perms],
+        )
+        .await?;
+    Ok(row.is_some())
+}
+
+pub async fn require_table_permission<C: GenericClient>(
+    client: &C,
+    schema: &str,
+    actor: &HumanActor,
+    asset_id: Uuid,
+    permission: crate::contracts::TablePermission,
+) -> Result<()> {
+    if !can_access_table(client, schema, actor, asset_id, permission).await? {
+        return Err(AccessError::Denied);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +312,16 @@ mod tests {
         assert!(skill_pred.contains("\"ws_a\".\"tf_skill_person_grants\""));
         assert!(skill_pred.contains("\"ws_a\".\"tf_skill_team_grants\""));
         assert!(skill_pred.contains("grant_person.skill_id=s.id"));
+    }
+
+    #[test]
+    fn builds_human_table_grant_predicate_with_and_without_person_grants() {
+        let without = build_human_table_grant_predicate("ws_a", "$1", "$2", "$3::text[]", false);
+        assert!(without.contains("\"ws_a\".\"tf_grants\""));
+        assert!(without.contains("\"ws_a\".\"tf_table_catalog\""));
+        assert!(!without.contains("tf_table_person_grants"));
+
+        let with = build_human_table_grant_predicate("ws_a", "$1", "$2", "$3::text[]", true);
+        assert!(with.contains("\"ws_a\".\"tf_table_person_grants\""));
     }
 }
