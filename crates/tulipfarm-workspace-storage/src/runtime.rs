@@ -289,6 +289,7 @@ impl WorkspaceRuntime {
     }
 
     /// Executes `op` inside a fenced, schema-verified, isolated workspace transaction.
+    /// Execute an operation inside a fenced, compatibility-checked workspace transaction.
     pub async fn transaction<T, F>(
         &self,
         workspace_id: &str,
@@ -301,8 +302,36 @@ impl WorkspaceRuntime {
             &'a mut WorkspaceTx<'b>,
         ) -> Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>,
     {
+        match self
+            .transaction_try(workspace_id, compatibility, access, op)
+            .await
+        {
+            Err(StorageError::Db(ref pg_err)) if is_missing_schema_object(pg_err) => {
+                Err(StorageError::Unavailable(StorageUnavailableCode::Updating))
+            }
+            other => other,
+        }
+    }
+
+    /// Execute an operation returning a custom domain error inside a fenced workspace transaction.
+    /// Any `Err(E)` rolls back the transaction before returning.
+    pub async fn transaction_try<T, E, F>(
+        &self,
+        workspace_id: &str,
+        compatibility: CommonCompatibility,
+        access: WorkspaceAccess,
+        op: F,
+    ) -> std::result::Result<T, E>
+    where
+        E: From<StorageError>,
+        F: for<'a, 'b> FnOnce(
+            &'a mut WorkspaceTx<'b>,
+        ) -> Pin<
+            Box<dyn Future<Output = std::result::Result<T, E>> + Send + 'a>,
+        >,
+    {
         if self.closed.load(Ordering::SeqCst) {
-            return Err(StorageError::Unavailable(StorageUnavailableCode::Closed));
+            return Err(StorageError::Unavailable(StorageUnavailableCode::Closed).into());
         }
 
         let _permit = tokio::time::timeout(self.config.wait_timeout, self.admission.acquire())
@@ -316,14 +345,15 @@ impl WorkspaceRuntime {
         let names = workspace_names(&ws_id)?;
         let (generation, url) = self.resolve_credential(&ws_id).await?;
         let pool = self.pool_for(&ws_id, generation, &url).await?;
-        let mut client = pool.get().await?;
-        let tx = client.transaction().await?;
+        let mut client = pool.get().await.map_err(StorageError::from)?;
+        let tx = client.transaction().await.map_err(StorageError::from)?;
 
         let stmt_ms = self.config.statement_timeout.as_millis();
         tx.batch_execute(&format!(
             "SET LOCAL search_path = pg_catalog; SET LOCAL statement_timeout = '{stmt_ms}ms';"
         ))
-        .await?;
+        .await
+        .map_err(StorageError::from)?;
 
         // Verify runtime login identity and check fence function existence.
         let identity_row = tx
@@ -333,14 +363,15 @@ impl WorkspaceRuntime {
                          WHERE n.nspname = 'app' AND p.proname = 'workspace_access') AS fenced",
                 &[],
             )
-            .await?;
+            .await
+            .map_err(StorageError::from)?;
         let session_user: String = identity_row.get("session_user");
         let current_user: String = identity_row.get("current_user");
         let fenced: bool = identity_row.get("fenced");
         if session_user != names.runtime || current_user != names.runtime {
-            return Err(StorageError::Isolation(
-                "Runtime login identity mismatch".to_owned(),
-            ));
+            return Err(
+                StorageError::Isolation("Runtime login identity mismatch".to_owned()).into(),
+            );
         }
 
         if fenced || self.fence_seen.load(Ordering::Relaxed) {
@@ -356,13 +387,15 @@ impl WorkspaceRuntime {
                     self.fence_seen.store(true, Ordering::Relaxed);
                     let allowed: bool = row.get("allowed");
                     if !allowed {
-                        return Err(StorageError::Unavailable(StorageUnavailableCode::Disabled));
+                        return Err(
+                            StorageError::Unavailable(StorageUnavailableCode::Disabled).into()
+                        );
                     }
                 }
                 Err(err) if err.code().is_some_and(|c| c.code() == "42883") => {
                     self.fence_seen.store(false, Ordering::Relaxed);
                 }
-                Err(err) => return Err(StorageError::Db(err)),
+                Err(err) => return Err(StorageError::Db(err).into()),
             }
         }
 
@@ -372,13 +405,14 @@ impl WorkspaceRuntime {
                 &format!("SELECT count(*)::integer AS version FROM {migrations_table}"),
                 &[],
             )
-            .await?
+            .await
+            .map_err(StorageError::from)?
             .get("version");
 
         if version < compatibility.minimum || version > compatibility.maximum {
-            return Err(StorageError::Unavailable(
-                StorageUnavailableCode::IncompatibleVersion,
-            ));
+            return Err(
+                StorageError::Unavailable(StorageUnavailableCode::IncompatibleVersion).into(),
+            );
         }
 
         let mut wtx = WorkspaceTx {
@@ -391,12 +425,8 @@ impl WorkspaceRuntime {
         let result = op(&mut wtx).await;
         match result {
             Ok(val) => {
-                wtx.tx.commit().await?;
+                wtx.tx.commit().await.map_err(StorageError::from)?;
                 Ok(val)
-            }
-            Err(StorageError::Db(ref pg_err)) if is_missing_schema_object(pg_err) => {
-                let _ = wtx.tx.rollback().await;
-                Err(StorageError::Unavailable(StorageUnavailableCode::Updating))
             }
             Err(err) => {
                 let _ = wtx.tx.rollback().await;

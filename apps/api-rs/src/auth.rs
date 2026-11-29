@@ -144,6 +144,15 @@ pub async fn authenticate_request(
     }
 }
 
+/// Extract the authenticated session user from headers (session-only, no PATs).
+/// Mutating governance routes enforce CSRF Origin checking via router middleware.
+pub async fn extract_user(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<tulipfarm_auth::SessionUser, AuthRejection> {
+    let session = authenticate_session(state, &Method::GET, headers, false).await?;
+    Ok(session.user)
+}
 /// Read the Better Auth session cookie if present, returning `Ok(None)` when unauthenticated.
 pub async fn try_session(
     state: &AppState,

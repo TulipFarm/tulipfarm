@@ -50,6 +50,7 @@ pub struct ApiConfig {
     pub web_origin: String,
     pub website_origin: String,
     pub google_enabled: bool,
+    pub accept_unverified_email: bool,
     pub turnstile_site_key: Option<String>,
     pub turnstile_secret_key: Option<String>,
     pub temporal_address: Option<String>,
@@ -104,6 +105,12 @@ impl ApiConfig {
             _ => true,
         };
         let google_enabled = google_id.is_some() && google_secret.is_some() && google_allowed;
+        let accept_unverified_email = match &auth_methods {
+            Some(raw) if !raw.trim().is_empty() => raw
+                .split(',')
+                .any(|m| m.trim().eq_ignore_ascii_case("password")),
+            _ => false,
+        };
 
         let turnstile_site_key = optional_env(&env, "TURNSTILE_SITE_KEY");
         let turnstile_secret_key = optional_env(&env, "TURNSTILE_SECRET_KEY");
@@ -150,6 +157,7 @@ impl ApiConfig {
             web_origin,
             website_origin,
             google_enabled,
+            accept_unverified_email,
             turnstile_site_key,
             turnstile_secret_key,
             temporal_address,

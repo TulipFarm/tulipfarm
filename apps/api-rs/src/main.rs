@@ -72,12 +72,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => Arc::new(DisabledTemporalDispatcher),
     };
 
+    let email_delivery_keys = match (
+        env_map.get("EMAIL_DELIVERY_KEY_ID"),
+        env_map.get("EMAIL_DELIVERY_KEY"),
+    ) {
+        (Some(id), Some(key)) => Some(Arc::new(tulipfarm_keyring::parse_keyring(
+            id,
+            key,
+            env_map
+                .get("EMAIL_DELIVERY_PREVIOUS_KEYS")
+                .map(String::as_str),
+        )?)),
+        _ => None,
+    };
+
     let feature_flags = Arc::new(FeatureFlagEvaluator::from_env_map(env_map));
 
     let state = AppState {
         config: Arc::clone(&config),
         pool: Some(pool),
         workspace_runtime,
+        email_delivery_keys,
         feature_flags,
         turnstile,
         temporal,

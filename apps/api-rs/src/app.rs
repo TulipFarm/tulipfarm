@@ -4,6 +4,7 @@ use crate::access_tokens;
 use crate::actors;
 use crate::config::ApiConfig;
 use crate::events::ConversationEventHub;
+use crate::governance;
 use crate::health;
 use crate::security::{RateLimiter, SecurityConfig, security_middleware};
 use crate::temporal::TemporalDispatcher;
@@ -22,6 +23,7 @@ use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
 use tulipfarm_config::FeatureFlagEvaluator;
+use tulipfarm_keyring::Keyring;
 use tulipfarm_workspace_storage::WorkspaceRuntime;
 
 #[derive(Clone)]
@@ -29,6 +31,7 @@ pub struct AppState {
     pub config: Arc<ApiConfig>,
     pub pool: Option<Pool>,
     pub workspace_runtime: Option<Arc<WorkspaceRuntime>>,
+    pub email_delivery_keys: Option<Arc<Keyring>>,
     pub feature_flags: Arc<FeatureFlagEvaluator>,
     pub turnstile: TurnstileVerifier,
     pub temporal: Arc<dyn TemporalDispatcher>,
@@ -158,6 +161,8 @@ pub fn build_app(state: AppState) -> Router {
             "/v1/workspaces/{workspaceId}/workspace-members/{memberId}/photos/{digest}",
             get(workspace_members::get_workspace_member_photo_handler),
         )
+        // Wave 2b-2: Governance & invitations (26 routes)
+        .merge(governance::router(state.clone()))
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -187,6 +192,7 @@ mod tests {
                 web_origin: "http://localhost:5173".into(),
                 website_origin: "http://localhost:5100".into(),
                 google_enabled: false,
+                accept_unverified_email: false,
                 turnstile_site_key: None,
                 turnstile_secret_key: None,
                 temporal_address: None,
@@ -202,6 +208,7 @@ mod tests {
             }),
             pool: None,
             workspace_runtime: None,
+            email_delivery_keys: None,
             feature_flags: Arc::new(FeatureFlagEvaluator::from_env_map(
                 std::collections::HashMap::new(),
             )),
@@ -433,6 +440,159 @@ mod tests {
                 "route {method} {uri} should be mounted and reach auth/db check"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn wave2b_governance_and_invitation_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let mem = "00000000-0000-4000-8000-000000000002";
+        let team = "00000000-0000-4000-8000-000000000003";
+        let table = "00000000-0000-4000-8000-000000000004";
+        let inv = "00000000-0000-4000-8000-000000000005";
+
+        // All 26 governance & invitation routes should be mounted (not 404).
+        let routes = [
+            (Method::GET, format!("/v1/workspaces/{ws}/governance")),
+            (Method::GET, format!("/v1/workspaces/{ws}/governance/me")),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/governance/directory"),
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/governance/members/{mem}/role"),
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/governance/members/{mem}"),
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/governance/leave"),
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/governance/teams/{team}"),
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/governance/teams/{team}/name"),
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/governance/teams/{team}"),
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/governance/teams/{team}/leave"),
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/governance/teams/{team}/members/{mem}/role"),
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/governance/teams/{team}/members/{mem}"),
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/governance/grants"),
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/governance/policies"),
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/governance/members/{mem}/access"),
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/governance/person-grants"),
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/governance/person-grants"),
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/governance/tables/{table}/owner"),
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/governance/invitations"),
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/governance/invitations"),
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/governance/invitations/{inv}/link"),
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/governance/invitations/{inv}/resend"),
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/governance/invitations/{inv}/choices"),
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/governance/teams/{team}/invitations/{inv}"),
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/governance/invitations/{inv}/revoke"),
+            ),
+            (Method::POST, "/v1/invitations/redeem".to_string()),
+        ];
+
+        assert_eq!(routes.len(), 26);
+
+        for (method, uri) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            if matches!(method, Method::POST | Method::PUT | Method::DELETE) {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+            }
+            let body = if matches!(method, Method::POST | Method::PUT) {
+                Body::from("{}")
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_ne!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "route {method} {uri} must be mounted"
+            );
+            assert_ne!(
+                resp.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "route {method} {uri} must accept {method}"
+            );
+        }
+
+        // Mutating governance route must enforce CSRF Origin guard.
+        let bad_origin = build_app(test_state())
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/invitations/redeem")
+                    .header("origin", "https://evil.example")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_origin.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
