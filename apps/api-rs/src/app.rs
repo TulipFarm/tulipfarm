@@ -357,7 +357,38 @@ mod tests {
 
     #[tokio::test]
     async fn health_returns_503_when_db_unconfigured() {
-        let app = build_app(test_state());
+        struct HealthyTemporal;
+        impl TemporalDispatcher for HealthyTemporal {
+            fn dispatch_workspace_init(
+                &self,
+                _workspace_id: String,
+            ) -> crate::temporal::BoxFuture<'_, Result<(), String>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn describe_namespace(&self) -> crate::temporal::BoxFuture<'_, Result<(), String>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn execute_workflow_json(
+                &self,
+                workflow_type: String,
+                _workflow_id: String,
+                _task_queue: String,
+                _execution_timeout: std::time::Duration,
+                _call_timeout: std::time::Duration,
+            ) -> crate::temporal::BoxFuture<'_, Result<serde_json::Value, String>> {
+                Box::pin(async move {
+                    match workflow_type.as_str() {
+                        "healthCheck" => Ok(serde_json::json!("ok")),
+                        "storageHealthCheck" => Ok(serde_json::json!("isolated-v1")),
+                        other => Err(format!("unexpected workflow {other}")),
+                    }
+                })
+            }
+        }
+
+        let mut state = test_state();
+        state.temporal = Arc::new(HealthyTemporal);
+        let app = build_app(state);
         let resp = app
             .oneshot(
                 Request::builder()
@@ -368,6 +399,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers().get("cache-control").unwrap(), "no-store");
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["status"], "degraded");
+        assert_eq!(body["services"]["api"]["status"], "ok");
+        assert_eq!(body["services"]["postgres"]["status"], "unavailable");
+        assert_eq!(body["services"]["temporal"]["status"], "ok");
+        assert_eq!(body["services"]["workers"]["status"], "ok");
     }
 
     #[tokio::test]
