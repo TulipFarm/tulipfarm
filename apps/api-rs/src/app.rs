@@ -23,6 +23,7 @@ use crate::governance;
 use crate::health;
 use crate::integrations_and_google;
 use crate::knowledge;
+use crate::knowledge_integrations;
 use crate::model_plans;
 use crate::onboarding;
 use crate::personal_memory;
@@ -33,6 +34,8 @@ use crate::secrets;
 use crate::security::{RateLimiter, SecurityConfig, security_middleware};
 use crate::skill_imports;
 use crate::skills;
+use crate::slack_integration;
+use crate::social_integration;
 use crate::soul_and_subscriptions;
 use crate::tables_mutations;
 use crate::tables_proposals;
@@ -247,6 +250,10 @@ pub fn build_app(state: AppState) -> Router {
         .merge(integrations_and_google::router())
         .merge(github_integration::router())
         .merge(atlassian_integration::router())
+        // Wave 2g-4: Slack & Slack Actions (28) + Social (21) + Knowledge Connectors (42)
+        .merge(slack_integration::router())
+        .merge(social_integration::router())
+        .merge(knowledge_integrations::router())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -3956,6 +3963,337 @@ mod tests {
             ),
         ];
         assert_eq!(routes.len(), 82);
+        for (method, uri, has_body) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            let body = if has_body {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+                Body::from("{}")
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_ne!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "route {method} {uri} must be mounted"
+            );
+            assert_ne!(
+                resp.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "route {method} {uri} must accept {method}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wave2g4_slack_social_knowledge_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let evt_id = "00000000-0000-4000-8000-000000000002";
+        let task_id = "00000000-0000-4000-8000-000000000003";
+        let dest_id = "00000000-0000-4000-8000-000000000004";
+        let chat_id = "00000000-0000-4000-8000-000000000005";
+        let act_id = "00000000-0000-4000-8000-000000000006";
+        let app_id = "00000000-0000-4000-8000-000000000007";
+        let acct_id = "00000000-0000-4000-8000-000000000008";
+        let chan_id = "00000000-0000-4000-8000-000000000009";
+        let post_id = "00000000-0000-4000-8000-000000000010";
+        let src_id = "00000000-0000-4000-8000-000000000011";
+        let doc_id = "00000000-0000-4000-8000-000000000012";
+
+        let mut routes: Vec<(Method, String, bool)> = vec![
+            // Slack (19)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/slack/grants"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/slack/grants"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/slack/channels"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/slack/channels/C123"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/slack/channels/C123"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/slack/channel-settings"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/slack/channel-settings/C123"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/slack/emoji"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/slack/link/{evt_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/slack/link"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/slack/unlink"),
+                true,
+            ),
+            (Method::GET, "/v1/slack/link/identity".to_string(), false),
+            (Method::POST, "/v1/slack/link/identity".to_string(), true),
+            (Method::GET, "/v1/slack/link/consent".to_string(), false),
+            (Method::GET, "/v1/slack/link/complete".to_string(), false),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/slack/status"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/slack/install"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/slack/disconnect"),
+                true,
+            ),
+            (Method::GET, "/v1/slack/oauth/callback".to_string(), false),
+            // Slack Actions (9)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/slack/tasks/{task_id}/actions"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/slack/destinations/{dest_id}"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/slack/destinations"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/slack/destinations"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/slack/chats/{chat_id}/sender"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/slack/chats/{chat_id}/sender"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/slack/actions/{act_id}"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/slack/actions/{act_id}"),
+                true,
+            ),
+            (Method::POST, "/v1/slack/actions".to_string(), true),
+            // Social (21)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/social/availability"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/social/platform-apps"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/social/platform-apps"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/social/platform-apps/{app_id}/replace-secret"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/social/accounts"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/social/accounts/begin"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/social/accounts/{acct_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/social/accounts/{acct_id}/reconnect"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/social/accounts/{acct_id}/disconnect"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/social/accounts/{acct_id}/grants"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/social/accounts/{acct_id}/grants"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/social/accounts/{acct_id}/channels"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/social/channels"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/social/channels"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/social/channels/{chan_id}"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/social/channels/{chan_id}/grants"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/social/posts"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/social/posts/{post_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/social/posts/{post_id}/revisions"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/social/posts/{post_id}/decision"),
+                true,
+            ),
+            (Method::GET, "/v1/social/oauth/callback".to_string(), false),
+            // Knowledge Connectors extra routes (2)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/knowledge/atlassian/sites"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/knowledge/github/sources/{src_id}/settings"),
+                true,
+            ),
+        ];
+        // Shared 10 routes x 4 providers = 40
+        for p in ["atlassian", "github", "google", "slack"] {
+            routes.extend([
+                (
+                    Method::GET,
+                    format!("/v1/workspaces/{ws}/knowledge/{p}/members"),
+                    false,
+                ),
+                (
+                    Method::GET,
+                    format!("/v1/workspaces/{ws}/knowledge/{p}/discover"),
+                    false,
+                ),
+                (
+                    Method::GET,
+                    format!("/v1/workspaces/{ws}/knowledge/{p}/sources"),
+                    false,
+                ),
+                (
+                    Method::POST,
+                    format!("/v1/workspaces/{ws}/knowledge/{p}/sources"),
+                    true,
+                ),
+                (
+                    Method::GET,
+                    format!("/v1/workspaces/{ws}/knowledge/{p}/sources/{src_id}/documents"),
+                    false,
+                ),
+                (
+                    Method::POST,
+                    format!("/v1/workspaces/{ws}/knowledge/{p}/sources/{src_id}/manage"),
+                    true,
+                ),
+                (
+                    Method::POST,
+                    format!("/v1/workspaces/{ws}/knowledge/{p}/sources/{src_id}/refresh"),
+                    true,
+                ),
+                (
+                    Method::GET,
+                    format!("/v1/workspaces/{ws}/knowledge/{p}/documents/{doc_id}"),
+                    false,
+                ),
+                (
+                    Method::POST,
+                    format!("/v1/workspaces/{ws}/knowledge/{p}/evidence"),
+                    true,
+                ),
+                (
+                    Method::GET,
+                    format!("/v1/workspaces/{ws}/knowledge/{p}/documents/{doc_id}/original"),
+                    false,
+                ),
+            ]);
+        }
+        assert_eq!(routes.len(), 91);
         for (method, uri, has_body) in routes {
             let mut req = Request::builder().method(method.clone()).uri(&uri);
             let body = if has_body {
