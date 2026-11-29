@@ -4,6 +4,7 @@ use crate::access_tokens;
 use crate::actors;
 use crate::config::ApiConfig;
 use crate::events::ConversationEventHub;
+use crate::files;
 use crate::governance;
 use crate::health;
 use crate::personal_memory;
@@ -39,6 +40,8 @@ pub struct AppState {
     pub workspace_runtime: Option<Arc<WorkspaceRuntime>>,
     pub email_delivery_keys: Option<Arc<Keyring>>,
     pub keep: Option<Arc<tulipfarm_keep::KeepClient>>,
+    pub object_store: Option<Arc<tulipfarm_object_storage::ObjectStore>>,
+    pub file_transfers: Arc<tokio::sync::Semaphore>,
     pub feature_flags: Arc<FeatureFlagEvaluator>,
     pub turnstile: TurnstileVerifier,
     pub temporal: Arc<dyn TemporalDispatcher>,
@@ -181,6 +184,8 @@ pub fn build_app(state: AppState) -> Router {
         .merge(secrets::router(state.clone()))
         // Wave 2d-2a: Personal memory (10 routes)
         .merge(personal_memory::router(state.clone()))
+        // Wave 2d-2b: Files (24 routes)
+        .merge(files::router())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -228,6 +233,8 @@ mod tests {
             workspace_runtime: None,
             email_delivery_keys: None,
             keep: None,
+            object_store: None,
+            file_transfers: Arc::new(tokio::sync::Semaphore::new(4)),
             feature_flags: Arc::new(FeatureFlagEvaluator::from_env_map(
                 std::collections::HashMap::new(),
             )),
@@ -1023,6 +1030,156 @@ mod tests {
                 resp.status(),
                 StatusCode::SERVICE_UNAVAILABLE,
                 "route {method} {uri} must be mounted and reach auth/db check"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wave2d2b_files_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let file = "00000000-0000-4000-8000-000000000002";
+        let routes = [
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/files/recent"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/files/suggestions"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/files/library"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/files/usage"),
+                false,
+            ),
+            (Method::GET, format!("/v1/workspaces/{ws}/files"), false),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/files/summaries?ids={file}"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/files/{file}"),
+                false,
+            ),
+            (
+                Method::PATCH,
+                format!("/v1/workspaces/{ws}/files/{file}"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/files/{file}/recent-use"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/files/{file}/details"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/files/{file}/directory"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/files/{file}/folder"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/files/{file}/content"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/files/{file}/content"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/files/{file}/versions"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/files/{file}/versions/1/content"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/files/{file}/versions/1/restore"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/files/{file}/sharing"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/files/{file}/sharing"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/files/{file}/move-audience"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/files/{file}/parent"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/files/{file}/deletion"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/files/{file}/delete-forever"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/files/{file}/trash"),
+                true,
+            ),
+        ];
+        assert_eq!(routes.len(), 24);
+        for (method, uri, has_body) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            let body = if has_body {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+                Body::from("{}")
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_ne!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "route {method} {uri} must be mounted"
+            );
+            assert_ne!(
+                resp.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "route {method} {uri} must accept {method}"
             );
         }
     }
