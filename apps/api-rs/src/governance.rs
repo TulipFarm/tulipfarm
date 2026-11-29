@@ -682,7 +682,7 @@ async fn load_profiles(
     let cp = pool.get().await.map_err(|_| GovernanceError::Unavailable)?;
     let rows = cp
         .query(
-            "SELECT id, name, email, image FROM app.users WHERE id = ANY($1::text[])",
+            "SELECT id::text AS id, name, email, image FROM app.users WHERE id::text = ANY($1::text[])",
             &[&user_ids],
         )
         .await?;

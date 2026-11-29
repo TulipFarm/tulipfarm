@@ -163,8 +163,26 @@ async fn auth_wildcard(
     Path(path): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     if path == "get-session" {
-        match require_session_user(&state, &headers).await {
-            Ok(uid) => return Ok(Json(json!({ "user": { "id": uid } }))),
+        match crate::auth::authenticate_session(&state, &axum::http::Method::GET, &headers, false)
+            .await
+        {
+            Ok(session) => {
+                return Ok(Json(json!({
+                    "session": {
+                        "id": session.session.id,
+                        "userId": session.session.user_id,
+                        "expiresAt": session.session.expires_at.to_rfc3339(),
+                    },
+                    "user": {
+                        "id": session.user.id,
+                        "email": session.user.email,
+                        "name": session.user.name,
+                        "emailVerified": session.user.email_verified,
+                        "image": session.user.image,
+                        "lastModelFamilyId": session.user.last_model_family_id,
+                    },
+                })));
+            }
             Err(_) => return Ok(Json(Value::Null)),
         }
     }

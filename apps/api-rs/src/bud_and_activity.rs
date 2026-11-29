@@ -198,10 +198,10 @@ async fn read_bud_state<C: GenericClient>(
     Ok(match row {
         Some(r) => json!({
             "conversationId": r.get::<_, Option<Uuid>>(0),
-            "onboarding": r.get::<_, Value>(1),
+            "onboarding": r.get::<_, String>(1),
             "bubblesEnabled": r.get::<_, bool>(2),
             "snoozedUntil": r.get::<_, Option<DateTime<Utc>>>(3).map(|t| t.to_rfc3339()),
-            "activeNudge": r.get::<_, Option<Value>>(4),
+            "activeNudge": r.get::<_, Option<String>>(4),
             "createdAt": r.get::<_, DateTime<Utc>>(5).to_rfc3339(),
         }),
         None => json!({

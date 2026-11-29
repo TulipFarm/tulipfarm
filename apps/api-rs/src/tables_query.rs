@@ -553,12 +553,12 @@ async fn current_member_row_id<C: GenericClient>(
     let Some(table_id) = member_table_id else {
         return Ok(None);
     };
-    let rel = qualified_table(schema, "tf_workspace_member_rows");
-    let sql = format!("SELECT row_id FROM {rel} WHERE table_id = $1 AND member_id = $2");
+    let rel = qualified_table(schema, "tf_workspace_member_accounts");
+    let sql = format!("SELECT member_id FROM {rel} WHERE table_id = $1 AND membership_id = $2");
     Ok(client
         .query_opt(&sql, &[&table_id, &membership_id])
         .await?
-        .map(|r| r.get("row_id")))
+        .map(|r| r.get("member_id")))
 }
 
 async fn list_rows_page(

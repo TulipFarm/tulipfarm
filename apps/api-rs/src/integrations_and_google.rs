@@ -186,7 +186,7 @@ async fn list_integration_collaborators(
                     let member_rows = client
                         .query(
                             &format!(
-                                "SELECT id, user_id, role FROM {members_t} WHERE status = 'active' ORDER BY created_at ASC"
+                                "SELECT id, user_id, role FROM {members_t} WHERE removed_at IS NULL ORDER BY created_at ASC"
                             ),
                             &[],
                         )
@@ -703,7 +703,7 @@ async fn get_google_workspace(
                     lock_authorization(client, &tx.schema, LockMode::Read, true, None).await?;
                     let auth = resolve_human(client, &tx.schema, &user_id).await?;
                     let member = current_member(client, &tx.schema, &auth).await?;
-                    let conns_t = qualified(&tx.schema, "tf_google_connections");
+                    let conns_t = qualified(&tx.schema, "tf_google_integrations");
                     let row = client
                         .query_opt(
                             &format!(
@@ -757,7 +757,7 @@ async fn list_google_accounts(
                     lock_authorization(client, &tx.schema, LockMode::Read, true, None).await?;
                     let auth = resolve_human(client, &tx.schema, &user_id).await?;
                     let _member = current_member(client, &tx.schema, &auth).await?;
-                    let conns_t = qualified(&tx.schema, "tf_google_connections");
+                    let conns_t = qualified(&tx.schema, "tf_google_integrations");
                     let rows = client
                         .query(
                             &format!(
@@ -1205,7 +1205,7 @@ async fn list_google_proposals(
                     let rows = client
                         .query(
                             &format!(
-                                "SELECT id, command_id, connection_id, account_id, operation FROM {proposals_t} WHERE membership_id = $1 ORDER BY id DESC LIMIT 100"
+                                "SELECT id, command_id, integration_id, account_id, operation FROM {proposals_t} WHERE membership_id = $1 ORDER BY id DESC LIMIT 100"
                             ),
                             &[&member.id],
                         )
@@ -1216,7 +1216,7 @@ async fn list_google_proposals(
                             json!({
                                 "id": r.get::<_, Uuid>("id"),
                                 "commandId": r.get::<_, Uuid>("command_id"),
-                                "connectionId": r.get::<_, Uuid>("connection_id"),
+                                "connectionId": r.get::<_, Uuid>("integration_id"),
                                 "accountId": r.get::<_, String>("account_id"),
                                 "operation": r.get::<_, Value>("operation"),
                             })
@@ -1471,7 +1471,7 @@ async fn get_google_heartbeat(
                     let row = client
                         .query_opt(
                             &format!(
-                                "SELECT id, connection_id, account_id, revision, settings FROM {hb_t} WHERE membership_id = $1 ORDER BY revision DESC LIMIT 1"
+                                "SELECT id, integration_id, account_id, revision, settings FROM {hb_t} WHERE membership_id = $1 ORDER BY revision DESC LIMIT 1"
                             ),
                             &[&member.id],
                         )
@@ -1480,7 +1480,7 @@ async fn get_google_heartbeat(
                         Some(r) => Ok::<_, ApiError>(json!({
                             "enabled": true,
                             "id": r.get::<_, Uuid>("id"),
-                            "connectionId": r.get::<_, Uuid>("connection_id"),
+                            "connectionId": r.get::<_, Uuid>("integration_id"),
                             "accountId": r.get::<_, String>("account_id"),
                             "revision": r.get::<_, i32>("revision"),
                             "settings": r.get::<_, Value>("settings"),
