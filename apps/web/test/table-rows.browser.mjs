@@ -898,14 +898,25 @@ try {
     rows
       .locator('table[data-slot=table] tbody tr')
       .evaluateAll(trs => trs.map(tr => tr.querySelectorAll('td')[1]?.textContent));
+  // Every caller follows an action that reads a page, and the old rows can already match, so wait
+  // for a new read and for the table to finish drawing it before comparing.
+  let readsSeen = pageReads.length;
   const settled = async (expected, message, read = () => true) => {
-    for (
-      let i = 0;
-      i < 100 && (JSON.stringify(await subjects()) !== JSON.stringify(expected) || !read(pageReads.at(-1)));
-      i++
-    )
+    let shown;
+    for (let i = 0; i < 100; i++) {
+      const idle = (await rows.locator('table[aria-busy="true"], tr[data-loading-row]').count()) === 0;
+      shown = await subjects();
+      if (
+        pageReads.length > readsSeen &&
+        read(pageReads.at(-1)) &&
+        idle &&
+        JSON.stringify(shown) === JSON.stringify(expected)
+      )
+        break;
       await delay(50);
-    assert.deepEqual(await subjects(), expected, message ?? 'Rows match');
+    }
+    readsSeen = pageReads.length;
+    assert.deepEqual(shown, expected, message ?? 'Rows match');
   };
   const lastRead = () => pageReads.at(-1);
   const filters = rows.getByRole('group', { name: 'Filters', exact: true });
