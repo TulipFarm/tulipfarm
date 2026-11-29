@@ -36,6 +36,8 @@ pub enum TableApiError {
         field_ids: Option<Vec<String>>,
     },
     BadRequest(&'static str),
+    Validation(String),
+    QueryInvalid(Vec<tulipfarm_tables::query::QueryIssue>),
     ServiceUnavailable(&'static str),
     Internal(String),
 }
@@ -114,6 +116,16 @@ impl IntoResponse for TableApiError {
             Self::BadRequest(code) => {
                 (StatusCode::BAD_REQUEST, Json(json!({ "error": code }))).into_response()
             }
+            Self::Validation(message) => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "validation-error", "message": message })),
+            )
+                .into_response(),
+            Self::QueryInvalid(issues) => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid-query", "issues": issues })),
+            )
+                .into_response(),
             Self::ServiceUnavailable(code) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(json!({ "error": code })),
@@ -134,6 +146,7 @@ impl IntoResponse for TableApiError {
 /// Active applied generation loaded from `tf_table_generations` + `tf_table_catalog`.
 #[derive(Debug, Clone)]
 pub struct TableGeneration {
+    pub id: Uuid,
     pub table_id: Uuid,
     pub revision: String,
     pub physical_table: String,
@@ -245,7 +258,7 @@ pub async fn readable_generation<C: GenericClient>(
         " AND c.archived_at IS NULL"
     };
     let sql = format!(
-        "SELECT c.id, c.applied_revision AS revision, g.physical_table, g.definition, \
+        "SELECT g.id AS generation_id, c.id, c.applied_revision AS revision, g.physical_table, g.definition, \
          c.applied_at, c.archived_at \
          FROM {catalog} c \
          JOIN {gens} g ON g.table_id = c.id AND g.revision = c.applied_revision \
@@ -281,6 +294,7 @@ fn generation_from_row(row: &Row) -> Result<TableGeneration, TableApiError> {
     let definition: TableDefinition = serde_json::from_value(definition_json.clone())
         .map_err(|e| TableApiError::Internal(format!("invalid table definition: {e}")))?;
     Ok(TableGeneration {
+        id: row.get("generation_id"),
         table_id: row.get("id"),
         revision: row.get("revision"),
         physical_table: row.get("physical_table"),
