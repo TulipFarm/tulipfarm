@@ -6,7 +6,6 @@ members = [
   "crates/tulipfarm-db",
   "crates/tulipfarm-telemetry",
   "apps/gateway",
-  "apps/snippet-broker",
 ]
 
 [workspace.package]
@@ -54,11 +53,6 @@ hex = "0.4"
 indexmap = "2.9"
 percent-encoding = "2.3"
 rand = "0.9"
-rusqlite = { version = "0.38", features = ["bundled"] }
-sha2 = "0.10"
-subtle = "2.6"
-tempfile = "3.20"
-unicode-normalization = "0.1"
 url = "2.5"
 uuid = { version = "1.16", features = ["v4", "serde"] }
 thiserror = "2.0"

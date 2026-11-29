@@ -1,21 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseSnippet, createSnippetRunner } from '../src/index.ts';
-import { resultSchema, snippetPayloadSchema } from '../src/protocol.ts';
+import { executionSchema, resultSchema, snippetPayloadSchema } from '../src/protocol.ts';
 
 test('accepts bounded JSON snippets and refuses unbounded or unsupported input', () => {
-  assert.deepEqual(parseSnippet({ language: 'python', source: 'return input["n"] + 1', input: { n: 2 } }), {
+  assert.deepEqual(executionSchema.parse({ language: 'python', source: 'return input["n"] + 1', input: { n: 2 } }), {
     language: 'python',
     source: 'return input["n"] + 1',
     input: { n: 2 },
   });
-  assert.throws(() => parseSnippet({ language: 'shell', source: 'id', input: null }), /invalid-input/);
-  assert.throws(
-    () => parseSnippet({ language: 'javascript', source: 'return input', input: 'a'.repeat(131072) }),
-    /invalid-input/,
+  assert.equal(executionSchema.safeParse({ language: 'shell', source: 'id', input: null }).success, false);
+  assert.equal(
+    executionSchema.safeParse({ language: 'javascript', source: 'return input', input: 'a'.repeat(131072) }).success,
+    false,
   );
-  assert.throws(() => createSnippetRunner({ image: 'mutable:latest' }));
-  assert.throws(() => createSnippetRunner({ image: `local@sha256:${'a'.repeat(64)}`, runtime: 'runc' }), /unavailable/);
 });
 
 test('refuses JSON text that PostgreSQL JSONB cannot persist', () => {

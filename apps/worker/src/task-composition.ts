@@ -26,7 +26,7 @@ import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
 import type { KnowledgeToolsFactory } from '@tulipfarm/agents/tools';
 import { createKnowledgeTools } from './knowledge-tools-composition.ts';
 import { createSkillExecutionFactory } from '@tulipfarm/agents/skill-execution';
-import { configuredSkillClient } from '@tulipfarm/workflow-snippets/client';
+import type { SkillClient } from '@tulipfarm/workflow-snippets/skill-protocol';
 import { secretsServices, taskBrowserSecrets, taskSecretsAccess } from './secrets-composition.ts';
 import { browserSessionId, createBrowserHostClient } from '@tulipfarm/browser';
 import { createBrowserLogins } from '@tulipfarm/browser/logins';
@@ -44,6 +44,7 @@ export function createTaskComposition(
   bundles?: ModelBundleStore,
   objects: ReturnType<typeof chatObjectStore> = chatObjectStore(),
   codingRuns?: TaskCodingRuns,
+  skillClient?: SkillClient,
 ) {
   const runtime = withKnowledgeSourceAuthorization(storage);
   const environment = modelEnvironment();
@@ -99,7 +100,7 @@ export function createTaskComposition(
     knowledge,
     files ? taskFilesReader(files) : undefined,
     taskGoogleFilesReader(drive),
-    objects ? createSkillExecutionFactory(objects, configuredSkillClient()) : undefined,
+    objects ? createSkillExecutionFactory(objects, skillClient) : undefined,
     {
       attachments: attachments ?? undefined,
       files: files ?? undefined,

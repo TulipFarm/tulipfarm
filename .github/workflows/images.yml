@@ -57,9 +57,6 @@ jobs:
           - image: browser-host
             dockerfile: apps/browser-host/Dockerfile
             target: browser-host
-          - image: snippet-broker
-            dockerfile: apps/snippet-broker/Dockerfile
-            target: production
           - image: database
             dockerfile: apps/database/Dockerfile
             target: ''
