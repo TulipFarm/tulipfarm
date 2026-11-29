@@ -88,6 +88,8 @@ pub fn build_app(state: AppState) -> Router {
 
     Router::new()
         .route("/", get(health::root_info))
+        .route("/health/live", get(health::liveness))
+        .route("/health", get(health::health))
         .route("/v1/health/live", get(health::liveness))
         .route("/v1/health", get(health::health))
         // Wave 2a: Viewer, account & feature flags
@@ -259,6 +261,18 @@ pub fn build_app(state: AppState) -> Router {
             (sec_cfg, limiter),
             security_middleware,
         ))
+        .with_state(state)
+}
+
+/// The `jobs` role router: health and root endpoints only, without request routes.
+pub fn build_jobs_app(state: AppState) -> Router {
+    Router::new()
+        .route("/", get(health::root_info))
+        .route("/health/live", get(health::liveness))
+        .route("/health", get(health::health))
+        .route("/v1/health/live", get(health::liveness))
+        .route("/v1/health", get(health::health))
+        .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .with_state(state)
 }
 
@@ -4319,6 +4333,37 @@ mod tests {
                 "route {method} {uri} must accept {method}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn unversioned_health_and_jobs_app_work() {
+        for uri in ["/health/live", "/v1/health/live"] {
+            let resp = build_app(test_state())
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{uri} must return 200");
+        }
+        let jobs_live = build_jobs_app(test_state())
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/health/live")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(jobs_live.status(), StatusCode::OK);
+        let jobs_viewer = build_jobs_app(test_state())
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/viewer")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(jobs_viewer.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

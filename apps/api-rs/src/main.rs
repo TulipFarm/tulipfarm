@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 use tokio::net::TcpListener;
-use tulipfarm_api::app::{AppState, build_app};
+use tulipfarm_api::app::{AppState, build_app, build_jobs_app};
 use tulipfarm_api::config::ApiConfig;
 use tulipfarm_api::events::ConversationEventHub;
 use tulipfarm_api::temporal::{
@@ -16,11 +17,86 @@ use tulipfarm_keyring::parse_keyring;
 use tulipfarm_telemetry::init_tracing;
 use tulipfarm_workspace_storage::{WorkspaceRuntime, WorkspaceRuntimeConfig};
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApiRole {
+    All,
+    Requests,
+    Jobs,
+}
+
+impl ApiRole {
+    fn from_env(env: &HashMap<String, String>) -> Result<Self, String> {
+        match env.get("TULIPFARM_API_ROLE").map(|s| s.trim()) {
+            None | Some("") | Some("all") => Ok(Self::All),
+            Some("requests") => Ok(Self::Requests),
+            Some("jobs") => Ok(Self::Jobs),
+            Some(other) => Err(format!(
+                "Invalid TULIPFARM_API_ROLE={other:?}; expected all, requests, or jobs"
+            )),
+        }
+    }
+}
+
+fn load_cli_env_files() -> Result<(), Box<dyn std::error::Error>> {
+    for arg in std::env::args().skip(1) {
+        let (path, required) = if let Some(p) = arg.strip_prefix("--env-file=") {
+            (p, true)
+        } else if let Some(p) = arg.strip_prefix("--env-file-if-exists=") {
+            (p, false)
+        } else {
+            continue;
+        };
+        if !Path::new(path).exists() {
+            if required {
+                return Err(format!("env file not found: {path}").into());
+            }
+            continue;
+        }
+        let contents = std::fs::read_to_string(path)?;
+        for raw_line in contents.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let key = k.trim();
+            if key.is_empty() || std::env::var_os(key).is_some() {
+                continue;
+            }
+            let mut val = v.trim();
+            if ((val.starts_with('"') && val.ends_with('"'))
+                || (val.starts_with('\'') && val.ends_with('\'')))
+                && val.len() >= 2
+            {
+                val = &val[1..val.len() - 1];
+            }
+            // SAFETY: invoked at process startup before the Tokio runtime spawns worker threads
+            // (and before any concurrent env readers).
+            unsafe {
+                std::env::set_var(key, val);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    load_cli_env_files()?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async_main())
+}
+
+async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
     init_tracing();
 
     let env_map: HashMap<String, String> = std::env::vars().collect();
+    let role = ApiRole::from_env(&env_map)
+        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))?;
     let config = Arc::new(ApiConfig::from_env()?);
     let bind_addr = config.bind_addr()?;
 
@@ -109,11 +185,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         events,
     };
 
-    let _provisioning_handle = spawn_provisioning_dispatcher(state.clone());
+    let _provisioning_handle = if role != ApiRole::Requests {
+        Some(spawn_provisioning_dispatcher(state.clone()))
+    } else {
+        None
+    };
 
-    let router = build_app(state);
+    let router = if role == ApiRole::Jobs {
+        build_jobs_app(state)
+    } else {
+        build_app(state)
+    };
     let listener = TcpListener::bind(bind_addr).await?;
-    tracing::info!(addr = %bind_addr, version = %config.version, "tulipfarm-api listening");
+    tracing::info!(addr = %bind_addr, version = %config.version, role = ?role, "tulipfarm-api listening");
 
     axum::serve(
         listener,

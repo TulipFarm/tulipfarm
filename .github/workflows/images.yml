@@ -43,7 +43,7 @@ jobs:
       matrix:
         include:
           - image: api
-            dockerfile: apps/api/Dockerfile
+            dockerfile: apps/api-rs/Dockerfile
             target: production
           - image: worker
             dockerfile: apps/worker/Dockerfile
