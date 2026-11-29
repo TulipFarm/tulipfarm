@@ -254,6 +254,20 @@ pub trait FeatureFlagProvider: Send + Sync {
         user: Option<&FlagUserSubject>,
         workspace: Option<&FlagWorkspaceSubject>,
     ) -> Option<bool>;
+
+    /// Batch evaluation used for `snapshot`. Default falls back to per-flag `evaluate`.
+    async fn evaluate_many(
+        &self,
+        flags: &[&str],
+        user: Option<&FlagUserSubject>,
+        workspace: Option<&FlagWorkspaceSubject>,
+    ) -> HashMap<String, Option<bool>> {
+        let mut out = HashMap::with_capacity(flags.len());
+        for &flag in flags {
+            out.insert(flag.to_owned(), self.evaluate(flag, user, workspace).await);
+        }
+        out
+    }
 }
 
 /// Evaluates flags using an optional external provider with env/default fallback.
@@ -304,8 +318,18 @@ impl FeatureFlagEvaluator {
         workspace: Option<&FlagWorkspaceSubject>,
     ) -> BTreeMap<String, bool> {
         let mut out = BTreeMap::new();
+        let provider_values = if let Some(provider) = &self.provider {
+            let keys: Vec<&str> = FEATURE_FLAGS.iter().map(|f| f.key).collect();
+            Some(provider.evaluate_many(&keys, user, workspace).await)
+        } else {
+            None
+        };
         for def in FEATURE_FLAGS {
-            let val = self.is_enabled(def.key, user, workspace).await;
+            let val = provider_values
+                .as_ref()
+                .and_then(|m| m.get(def.key))
+                .and_then(|v| *v)
+                .unwrap_or_else(|| configured_feature_flag(def.key, &self.env));
             out.insert(def.key.to_owned(), val);
         }
         out

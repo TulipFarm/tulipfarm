@@ -147,11 +147,7 @@ async fn get_model_catalog(
         )
         .await?;
 
-    let credits_per_usd = std::env::var("CREDIT_UNITS_PER_PICO_USD")
-        .ok()
-        .and_then(|v| v.trim().parse::<f64>().ok())
-        .filter(|v| *v > 0.0)
-        .unwrap_or(100.0);
+    let credits_per_usd = state.hosted.credits_per_usd;
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let catalog = tulipfarm_config::load_model_catalog();
     let projected = tulipfarm_config::project_model_catalog(

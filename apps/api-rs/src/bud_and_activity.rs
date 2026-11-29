@@ -612,10 +612,21 @@ async fn get_credits_handler(
                             &[],
                         )
                         .await?;
+                    let account =
+                        crate::hosted::read_workspace_credit_account(tx.tx.client(), &tx.schema)
+                            .await?
+                            .map(|a| {
+                                json!({
+                                    "available": a.available,
+                                    "granted": a.granted,
+                                    "grace": a.grace,
+                                })
+                            });
                     Ok::<_, ActivityError>(json!({
                         "totalCharged": row.get::<_, i64>(0),
                         "totalReserved": row.get::<_, i64>(1),
                         "scope": if is_admin { "workspace" } else { "personal" },
+                        "account": account,
                     }))
                 })
             },
