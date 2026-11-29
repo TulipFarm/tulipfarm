@@ -18,6 +18,16 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Abstraction over Temporal workflow dispatch so HTTP tests can stub it without a live Temporal server.
 pub trait TemporalDispatcher: Send + Sync {
     fn dispatch_workspace_init(&self, workspace_id: String) -> BoxFuture<'_, Result<(), String>>;
+
+    fn start_workflow(
+        &self,
+        _workflow_type: String,
+        _workflow_id: String,
+        _task_queue: String,
+        _args: Vec<serde_json::Value>,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async { Err("temporal is not configured".to_string()) })
+    }
 }
 
 /// No-op dispatcher used when `TEMPORAL_ADDRESS` is not configured.
@@ -115,6 +125,43 @@ impl TemporalDispatcher for LiveTemporalDispatcher {
                     .start_workflow(
                         UntypedWorkflow::new("initializeIsolatedWorkspace"),
                         RawValue::new(vec![payload]),
+                        opts,
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| format!("start_workflow failed: {e}"))
+            };
+            tokio::time::timeout(Duration::from_secs(10), fut)
+                .await
+                .map_err(|_| "temporal dispatch timed out".to_string())?
+        })
+    }
+
+    fn start_workflow(
+        &self,
+        workflow_type: String,
+        workflow_id: String,
+        task_queue: String,
+        args: Vec<serde_json::Value>,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            let fut = async {
+                let client = self.get_client().await?;
+                let mut payloads = Vec::with_capacity(args.len());
+                for arg in args {
+                    payloads.push(
+                        arg.as_json_payload()
+                            .map_err(|e| format!("payload encode failed: {e}"))?,
+                    );
+                }
+                let opts = WorkflowStartOptions::new(task_queue, workflow_id)
+                    .id_conflict_policy(WorkflowIdConflictPolicy::UseExisting)
+                    .id_reuse_policy(WorkflowIdReusePolicy::AllowDuplicate)
+                    .build();
+                client
+                    .start_workflow(
+                        UntypedWorkflow::new(workflow_type),
+                        RawValue::new(payloads),
                         opts,
                     )
                     .await

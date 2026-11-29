@@ -8,6 +8,7 @@ use crate::governance;
 use crate::health;
 use crate::security::{RateLimiter, SecurityConfig, security_middleware};
 use crate::tables_mutations;
+use crate::tables_proposals;
 use crate::tables_query;
 use crate::tables_read;
 use crate::temporal::TemporalDispatcher;
@@ -171,6 +172,8 @@ pub fn build_app(state: AppState) -> Router {
         // Wave 2c-2: Tables query, capabilities, references & idempotent row mutations (7 routes)
         .merge(tables_query::router(state.clone()))
         .merge(tables_mutations::router(state.clone()))
+        // Wave 2c-3: Tables proposals, decisions, controls, archive/restore & schema revert (13 routes)
+        .merge(tables_proposals::router(state.clone()))
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -691,6 +694,111 @@ mod tests {
                 Body::from(
                     r#"{"revision":"0123456789abcdef0123456789abcdef01234567","request":{"rsql":""},"requestId":"00000000-0000-4000-8000-000000000005","mutation":{"kind":"create","revision":"0123456789abcdef0123456789abcdef01234567","values":{}}}"#,
                 )
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "route {method} {uri} must be mounted and reach auth/db check"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wave2c3_table_proposal_and_lifecycle_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let chat = "00000000-0000-4000-8000-000000000002";
+        let prop = "00000000-0000-4000-8000-000000000003";
+        let table = "00000000-0000-4000-8000-000000000004";
+        let req_id = "00000000-0000-4000-8000-000000000005";
+
+        let routes = [
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/chats/{chat}/table-proposals"),
+                None,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/chats/{chat}/table-proposals/{prop}"),
+                Some(r#"{"turnId":"00000000-0000-4000-8000-000000000006","input":{"plans":[]}}"#),
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/chats/{chat}/table-proposals/{prop}"),
+                None,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/chats/{chat}/table-proposals/{prop}/status"),
+                None,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/chats/{chat}/table-proposals/{prop}/outcome"),
+                None,
+            ),
+            (
+                Method::GET,
+                format!(
+                    "/v1/workspaces/{ws}/chats/{chat}/table-proposals/{prop}/tables/{table}/effects"
+                ),
+                None,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/chats/{chat}/table-proposals/{prop}/decision"),
+                Some(
+                    r#"{"commandId":"00000000-0000-4000-8000-000000000007","digest":"abc","decision":"approve"}"#,
+                ),
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/chats/{chat}/table-proposals/{prop}/control"),
+                Some(
+                    r#"{"commandId":"00000000-0000-4000-8000-000000000008","digest":"abc","operation":"cancel"}"#,
+                ),
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/tables/{table}/archive/{req_id}"),
+                Some(r#"{"expectedRevision":"0123456789abcdef0123456789abcdef01234567"}"#),
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tables/{table}/archive/{req_id}"),
+                None,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/tables/{table}/restore/{req_id}"),
+                Some(r#"{"expectedRevision":"0123456789abcdef0123456789abcdef01234567"}"#),
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tables/{table}/restore/{req_id}"),
+                None,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/tables/{table}/schema-history/{req_id}/revert"),
+                Some(r#"{"chatId":"00000000-0000-4000-8000-000000000002"}"#),
+            ),
+        ];
+        assert_eq!(routes.len(), 13);
+
+        for (method, uri, body_opt) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            let body = if let Some(b) = body_opt {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+                Body::from(b)
             } else {
                 Body::empty()
             };
