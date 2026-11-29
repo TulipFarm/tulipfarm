@@ -2,10 +2,12 @@
 
 pub mod access_tokens;
 pub mod actors;
+pub mod agent_authoring;
 pub mod agent_evals;
 pub mod agent_lessons;
 pub mod agent_plans;
 pub mod agent_tasks;
+pub mod agents;
 pub mod app;
 pub mod auth;
 pub mod authoring_drafts;
@@ -32,6 +34,7 @@ pub mod tables_store;
 pub mod temporal;
 pub mod turnstile;
 pub mod viewer;
+pub mod workflows;
 pub mod workspace_members;
 pub mod workspace_settings;
 pub mod workspaces;
