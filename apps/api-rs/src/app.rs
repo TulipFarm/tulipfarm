@@ -1,6 +1,7 @@
 //! Axum router assembly for `tulipfarm-api`.
 
 use crate::access_tokens;
+use crate::actors;
 use crate::config::ApiConfig;
 use crate::events::ConversationEventHub;
 use crate::health;
@@ -8,13 +9,14 @@ use crate::security::{RateLimiter, SecurityConfig, security_middleware};
 use crate::temporal::TemporalDispatcher;
 use crate::turnstile::TurnstileVerifier;
 use crate::viewer;
+use crate::workspace_members;
 use crate::workspace_settings;
 use crate::workspaces;
 use axum::Json;
 use axum::Router;
 use axum::http::StatusCode;
 use axum::middleware;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use deadpool_postgres::Pool;
 use serde_json::json;
 use std::sync::Arc;
@@ -124,6 +126,37 @@ pub fn build_app(state: AppState) -> Router {
         .route(
             "/v1/workspace-settings/{workspaceId}/model-availability/commands/{requestId}",
             get(workspace_settings::get_model_availability_command_handler),
+        )
+        // Wave 2b-1: Actors & workspace members / external identities
+        .route(
+            "/v1/workspaces/{workspaceId}/actors",
+            get(actors::get_workspace_actors_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/workspace-members",
+            get(workspace_members::get_workspace_members_state_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/workspace-members/identities/search",
+            get(workspace_members::search_workspace_member_identities_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/workspace-members/{memberId}/identities",
+            get(workspace_members::get_workspace_member_identities_handler)
+                .post(workspace_members::add_workspace_member_identity_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/workspace-members/{memberId}/identities/{identityId}",
+            patch(workspace_members::update_workspace_member_identity_handler)
+                .delete(workspace_members::remove_workspace_member_identity_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/workspace-members/{memberId}/profile-sync/retry",
+            post(workspace_members::retry_workspace_member_profile_handler),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/workspace-members/{memberId}/photos/{digest}",
+            get(workspace_members::get_workspace_member_photo_handler),
         )
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
@@ -342,6 +375,64 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn wave2b_actors_and_workspace_members_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let member = "00000000-0000-4000-8000-000000000002";
+        let identity = "00000000-0000-4000-8000-000000000003";
+
+        // Actors and workspace-members endpoints return 503 when DB is unconfigured (mounted, not 404)
+        for (method, uri) in [
+            (Method::GET, format!("/v1/workspaces/{ws}/actors")),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/workspace-members"),
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/workspace-members/identities/search?q=alice"),
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/workspace-members/{member}/identities"),
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/workspace-members/{member}/identities"),
+            ),
+            (
+                Method::PATCH,
+                format!("/v1/workspaces/{ws}/workspace-members/{member}/identities/{identity}"),
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/workspace-members/{member}/identities/{identity}"),
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/workspace-members/{member}/profile-sync/retry"),
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/workspace-members/{member}/photos/abc123"),
+            ),
+        ] {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            if matches!(method, Method::POST | Method::PATCH | Method::DELETE) {
+                req = req.header("origin", "http://localhost:5173");
+            }
+            let resp = build_app(test_state())
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "route {method} {uri} should be mounted and reach auth/db check"
+            );
+        }
     }
 
     #[tokio::test]

@@ -14,8 +14,10 @@ pub use contracts::{
 };
 pub use error::{AccessError, Result};
 pub use grants::{
-    AgentGrantOptions, DefinitionKind, can_manage_skill, definition_grant_predicate,
-    require_agent_grant, require_agent_run_history, require_skill_grant,
+    AgentGrantOptions, DefinitionKind, build_human_table_grant_predicate, can_access_table,
+    can_manage_skill, definition_grant_predicate, relation_installed, require_agent_grant,
+    require_agent_run_history, require_skill_grant, require_table_permission,
+    table_person_grants_installed,
 };
 pub use lock::{LockMode, lock_authorization, qualified_table, quote_ident};
 pub use members::{
