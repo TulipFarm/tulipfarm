@@ -5,7 +5,10 @@ members = [
   "crates/tulipfarm-keyring",
   "crates/tulipfarm-db",
   "crates/tulipfarm-telemetry",
+  "crates/tulipfarm-workspace-storage",
+  "crates/tulipfarm-tables",
   "apps/gateway",
+  "apps/storage-worker",
 ]
 
 [workspace.package]
@@ -19,6 +22,8 @@ tulipfarm-config = { path = "crates/tulipfarm-config" }
 tulipfarm-keyring = { path = "crates/tulipfarm-keyring" }
 tulipfarm-db = { path = "crates/tulipfarm-db" }
 tulipfarm-telemetry = { path = "crates/tulipfarm-telemetry" }
+tulipfarm-workspace-storage = { path = "crates/tulipfarm-workspace-storage" }
+tulipfarm-tables = { path = "crates/tulipfarm-tables" }
 
 # Async & networking
 tokio = { version = "1.45", default-features = false }
@@ -27,6 +32,7 @@ http = "1.3"
 tower = { version = "0.5", default-features = false }
 http-body-util = "0.1"
 bytes = "1.10"
+futures = "0.3"
 futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = [
   "rustls-tls",
@@ -45,6 +51,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki-roots = "0.26"
 
 # Serialization, crypto, & utilities
+chrono = { version = "0.4", features = ["serde"] }
+hmac = "0.12"
+regex = "1.11"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 aes-gcm = "0.10"
@@ -53,6 +62,8 @@ hex = "0.4"
 indexmap = "2.9"
 percent-encoding = "2.3"
 rand = "0.9"
+sha2 = "0.10"
+tempfile = "3.20"
 url = "2.5"
 uuid = { version = "1.16", features = ["v4", "serde"] }
 thiserror = "2.0"
@@ -60,6 +71,13 @@ thiserror = "2.0"
 # Observability
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+
+# Temporal worker SDK
+temporalio-sdk = "1.3"
+temporalio-client = "1.3"
+temporalio-common = "1.3"
+temporalio-macros = "1.3"
+temporalio-workflow = "1.3"
 
 [profile.dev]
 opt-level = 0

@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1.7
+
+FROM public.ecr.aws/docker/library/rust:1.100-slim-bookworm AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+COPY apps ./apps
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/app/target \
+    cargo build --release --locked --bin tulipfarm-storage-worker && \
+    cp /app/target/release/tulipfarm-storage-worker /usr/local/bin/tulipfarm-storage-worker
+
+FROM public.ecr.aws/docker/library/debian:bookworm-slim
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates git && \
+    rm -rf /var/lib/apt/lists/* && \
+    useradd --system --uid 65532 --no-create-home nonroot
+WORKDIR /app
+COPY --from=builder /usr/local/bin/tulipfarm-storage-worker /usr/local/bin/tulipfarm-storage-worker
+COPY packages/workspace-storage/common /app/packages/workspace-storage/common
+USER nonroot
+ENTRYPOINT ["/usr/local/bin/tulipfarm-storage-worker"]
