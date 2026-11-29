@@ -12,6 +12,7 @@ pub mod governance_email;
 pub mod governance_invitations;
 pub mod governance_member_links;
 pub mod health;
+pub mod knowledge;
 pub mod member_identities;
 pub mod personal_memory;
 pub mod secrets;

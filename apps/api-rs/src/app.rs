@@ -7,6 +7,7 @@ use crate::events::ConversationEventHub;
 use crate::files;
 use crate::governance;
 use crate::health;
+use crate::knowledge;
 use crate::personal_memory;
 use crate::secrets;
 use crate::security::{RateLimiter, SecurityConfig, security_middleware};
@@ -186,6 +187,8 @@ pub fn build_app(state: AppState) -> Router {
         .merge(personal_memory::router(state.clone()))
         // Wave 2d-2b: Files (24 routes)
         .merge(files::router())
+        // Wave 2d-3: Core Knowledge & Default Knowledge (15 routes)
+        .merge(knowledge::router())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -1157,6 +1160,118 @@ mod tests {
             ),
         ];
         assert_eq!(routes.len(), 24);
+        for (method, uri, has_body) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            let body = if has_body {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+                Body::from("{}")
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_ne!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "route {method} {uri} must be mounted"
+            );
+            assert_ne!(
+                resp.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "route {method} {uri} must accept {method}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wave2d3_knowledge_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let doc = "00000000-0000-4000-8000-000000000002";
+        let src = "00000000-0000-4000-8000-000000000003";
+        let intent = "00000000-0000-4000-8000-000000000004";
+        let rev = "00000000-0000-4000-8000-000000000005";
+        let routes = [
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/knowledge/search"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/knowledge/search?query=test"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/knowledge/sources/{src}/failures"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/knowledge/settings"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/knowledge/settings"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/knowledge/documents"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/knowledge/documents/{doc}"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/knowledge/documents/{doc}"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/knowledge/documents/{doc}/retry"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/knowledge/documents/{doc}/remove"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/knowledge/evidence"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/knowledge/citations/{doc}:0"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/knowledge/documents/{doc}/original?revisionId={rev}"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/knowledge/defaults"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/knowledge/defaults/{intent}/manage"),
+                true,
+            ),
+        ];
+        assert_eq!(routes.len(), 15);
         for (method, uri, has_body) in routes {
             let mut req = Request::builder().method(method.clone()).uri(&uri);
             let body = if has_body {
