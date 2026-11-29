@@ -23,7 +23,7 @@ import { createWorkflows, workflowCodeStepsEnabled } from '@tulipfarm/workflows'
 import { createGitHubSubscriptions } from '@tulipfarm/workflows/github-triggers';
 import { createGoogleWorkspaceService } from '@tulipfarm/google-workspace';
 import { createGmailHeartbeat } from '@tulipfarm/google-workspace/heartbeat';
-import { configuredSkillRuntimeProbe } from '@tulipfarm/workflow-snippets/client';
+import { skillRuntimeEnabled } from '@tulipfarm/workflow-snippets/skill-protocol';
 import type { createTemporalClient } from './temporal.ts';
 import { createAgentWork, registerAgentSweeps } from './agent-sweeps.ts';
 import { createFilesService } from './files-service.ts';
@@ -124,7 +124,7 @@ export function createStorageServices(app: FastifyInstance, dependencies: Storag
       codingSteps: workflowCodeStepsEnabled(),
       agentSteps: true,
     },
-    skillRuntimeAvailable: configuredSkillRuntimeProbe(),
+    skillRuntimeAvailable: async () => skillRuntimeEnabled(),
   });
   const conversations = createConversations(runtime, chatSkills, {
     pinTurn: (tx, _workspaceId, familyId) => pinTurnImageModels(tx, familyId),

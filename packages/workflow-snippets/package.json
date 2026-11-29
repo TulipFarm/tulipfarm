@@ -7,14 +7,6 @@
       "types": "./dist/canonical.d.ts",
       "default": "./dist/canonical.js"
     },
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./client": {
-      "types": "./dist/client.d.ts",
-      "default": "./dist/client.js"
-    },
     "./protocol": {
       "types": "./dist/protocol.d.ts",
       "default": "./dist/protocol.js"
@@ -22,17 +14,12 @@
     "./skill-protocol": {
       "types": "./dist/skill-protocol.d.ts",
       "default": "./dist/skill-protocol.js"
-    },
-    "./broker": {
-      "types": "./dist/broker.d.ts",
-      "default": "./dist/broker.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test test/*.test.mjs",
-    "test:integration": "node --test --test-concurrency=1 test/*.integration.mjs"
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "zod": "4.6.6"

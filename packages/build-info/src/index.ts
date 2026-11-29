@@ -1,14 +1,6 @@
 import { z } from 'zod';
 
-export const appSchema = z.enum([
-  'api',
-  'worker',
-  'storage-maintenance',
-  'snippet-broker',
-  'gateway',
-  'database',
-  'web',
-]);
+export const appSchema = z.enum(['api', 'worker', 'storage-maintenance', 'gateway', 'database', 'web']);
 const version = z
   .string()
   .regex(/^\d{4}\.[1-9]\d?\.[1-9]\d?\.[1-9]\d*$/)

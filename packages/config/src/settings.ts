@@ -1,5 +1,5 @@
 // The application configuration contract: every environment variable that the api,
-// worker, storage-worker, snippet-broker, gateway, and database setup read, plus the Compose
+// worker, storage-worker, gateway, and database setup read, plus the Compose
 // inputs of the self-hosted stack. Applications read plain environment variables only;
 // operators deliver them with any tool. `pnpm config:docs` renders
 // self-host/.env.example from this list, and
@@ -13,7 +13,6 @@ export const settingServices = [
   'storage-worker',
   'render-worker',
   'browser-host',
-  'snippet-broker',
   'gateway',
   'database',
   'compose',
@@ -118,13 +117,7 @@ export type Setting = {
   };
 };
 
-const all = [
-  'api',
-  'worker',
-  'storage-worker',
-  'snippet-broker',
-  'database',
-] as const satisfies readonly SettingService[];
+const all = ['api', 'worker', 'storage-worker', 'database'] as const satisfies readonly SettingService[];
 const apps = ['api', 'worker', 'storage-worker'] as const satisfies readonly SettingService[];
 const apiWorker = ['api', 'worker'] as const satisfies readonly SettingService[];
 
@@ -358,7 +351,7 @@ export const settings: readonly Setting[] = [
   {
     name: 'HOST',
     group: 'Runtime',
-    services: ['api', 'snippet-broker', 'gateway'],
+    services: ['api', 'gateway'],
     requirement: 'optional',
     secret: false,
     default: '127.0.0.1',
@@ -367,10 +360,10 @@ export const settings: readonly Setting[] = [
   {
     name: 'PORT',
     group: 'Runtime',
-    services: ['api', 'snippet-broker', 'gateway'],
+    services: ['api', 'gateway'],
     requirement: 'optional',
     secret: false,
-    default: '3001 (api), 8090 (snippet-broker), 3002 (gateway)',
+    default: '3001 (api), 3002 (gateway)',
     description: 'Listen port.',
   },
   {
@@ -1710,93 +1703,6 @@ export const settings: readonly Setting[] = [
     description:
       'Private hosts that agent API calls and secret destinations may reach: comma-separated `host[:port][;http]` entries of exact lower-case host names, such as `billing.internal:8443,metrics.lan;http`. Without a port only the default port is allowed; `;http` also allows plain HTTP. A listed host may resolve to any address, including loopback, and every workspace on this server can reach it. IP addresses and wildcards fail startup. Unset allows public hosts only.',
     selfHost: { section: 'optional', example: 'billing.internal:8443,metrics.lan;http', commented: true },
-  },
-
-  {
-    name: 'SKILL_SCRIPTS_ENABLED',
-    group: 'Skills and code steps',
-    services: ['api', 'worker', 'snippet-broker'],
-    requirement: 'optional',
-    secret: false,
-    default: 'false',
-    description: '`true` runs skill scripts through the snippet broker.',
-  },
-  {
-    name: 'SNIPPET_BROKER_URL',
-    group: 'Skills and code steps',
-    services: apiWorker,
-    requirement: 'conditional',
-    secret: false,
-    description: 'Snippet broker URL.',
-  },
-  {
-    name: 'SNIPPET_BROKER_TOKEN',
-    group: 'Skills and code steps',
-    services: apiWorker,
-    requirement: 'conditional',
-    secret: true,
-    description: 'Bearer token shared with the snippet broker.',
-  },
-  {
-    name: 'SKILL_BROKER_STATUS_URL',
-    group: 'Skills and code steps',
-    services: apiWorker,
-    requirement: 'conditional',
-    secret: false,
-    description: 'Snippet broker status URL.',
-  },
-  {
-    name: 'SNIPPET_ALLOW_LOCAL_HTTP',
-    group: 'Skills and code steps',
-    services: apiWorker,
-    requirement: 'optional',
-    secret: false,
-    default: 'false',
-    description: '`true` allows a plain-HTTP broker URL for local development.',
-  },
-  {
-    name: 'SNIPPET_BROKER_TOKEN_FILE',
-    group: 'Skills and code steps',
-    services: ['snippet-broker'],
-    requirement: 'required',
-    secret: false,
-    description: 'Path to the file holding the broker token.',
-  },
-  {
-    name: 'SNIPPET_IMAGE',
-    group: 'Skills and code steps',
-    services: ['snippet-broker'],
-    requirement: 'required',
-    secret: false,
-    description:
-      'Container image that runs snippets. If the broker runs in a container, mount its `TMPDIR` at the same host path, because the host Docker daemon mounts skill packages from there.',
-  },
-  {
-    name: 'SNIPPET_DATABASE',
-    group: 'Skills and code steps',
-    services: ['snippet-broker'],
-    requirement: 'optional',
-    secret: false,
-    default: '/data/jobs.sqlite',
-    description: 'SQLite job database path.',
-  },
-  {
-    name: 'SNIPPET_RUNTIME',
-    group: 'Skills and code steps',
-    services: ['snippet-broker'],
-    requirement: 'optional',
-    secret: false,
-    default: 'runsc',
-    description: 'Container runtime: `runsc` or `runc`.',
-  },
-  {
-    name: 'SNIPPET_ALLOW_LOCAL_RUNC',
-    group: 'Skills and code steps',
-    services: ['snippet-broker'],
-    requirement: 'optional',
-    secret: false,
-    default: 'false',
-    description: '`true` allows the `runc` runtime for local development.',
   },
 
   {

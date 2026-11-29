@@ -19,7 +19,6 @@ const sourceRoots = [
   'apps/render-worker/src',
   'apps/browser-host/src',
   'apps/database/src',
-  'apps/snippet-broker/src',
   'apps/gateway/src',
   ...readdirSync(join(root, 'packages'))
     .filter(name => name !== 'secrets')
