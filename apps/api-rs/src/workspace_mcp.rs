@@ -703,10 +703,7 @@ async fn get_capabilities(
     let uid = require_session_user(&state, &headers).await?;
     let wid = workspace_uuid(&workspace_id)?;
     let runtime = require_runtime(&state)?;
-    let hosted = std::env::var("SPAWNBOX_URL")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .is_some();
+    let hosted = state.hosted.mcp_hosted_enabled;
     runtime
         .transaction_try(
             &wid.to_string(),

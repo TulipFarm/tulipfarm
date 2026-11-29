@@ -77,6 +77,7 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     pub events: ConversationEventHub,
     pub dev_links: Arc<tokio::sync::RwLock<std::collections::HashMap<String, String>>>,
+    pub hosted: Arc<crate::hosted::HostedExtensionConfig>,
 }
 
 pub fn build_app(state: AppState) -> Router {
@@ -326,6 +327,7 @@ mod tests {
             http_client: reqwest::Client::new(),
             events: ConversationEventHub::new(),
             dev_links: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
+            hosted: Arc::new(crate::hosted::HostedExtensionConfig::default()),
         }
     }
 

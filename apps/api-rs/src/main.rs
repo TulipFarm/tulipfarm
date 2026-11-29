@@ -162,7 +162,13 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
         _ => None,
     };
 
-    let feature_flags = Arc::new(FeatureFlagEvaluator::from_env_map(env_map));
+    let http_client = reqwest::Client::new();
+    let hosted = tulipfarm_api::hosted::HostedExtensionConfig::from_env_map(&env_map);
+    let mut feature_flags_eval = FeatureFlagEvaluator::from_env_map(env_map);
+    if let Some(provider) = hosted.build_flag_provider(http_client.clone()) {
+        feature_flags_eval = feature_flags_eval.with_provider(provider);
+    }
+    let feature_flags = Arc::new(feature_flags_eval);
     let keep = tulipfarm_keep::KeepClient::from_env()
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?
         .map(Arc::new);
@@ -181,9 +187,10 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
         feature_flags,
         turnstile,
         temporal,
-        http_client: reqwest::Client::new(),
+        http_client,
         events,
         dev_links: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
+        hosted: Arc::new(hosted),
     };
 
     let _provisioning_handle = if role != ApiRole::Requests {

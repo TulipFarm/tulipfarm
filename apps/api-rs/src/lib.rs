@@ -27,6 +27,7 @@ pub mod governance_email;
 pub mod governance_invitations;
 pub mod governance_member_links;
 pub mod health;
+pub mod hosted;
 pub mod integrations_and_google;
 pub mod knowledge;
 pub mod knowledge_integrations;
