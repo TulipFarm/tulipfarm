@@ -7,8 +7,11 @@ members = [
   "crates/tulipfarm-telemetry",
   "crates/tulipfarm-workspace-storage",
   "crates/tulipfarm-tables",
+  "crates/tulipfarm-auth",
+  "crates/tulipfarm-access",
   "apps/gateway",
   "apps/storage-worker",
+  "apps/api-rs",
 ]
 
 [workspace.package]
@@ -24,10 +27,12 @@ tulipfarm-db = { path = "crates/tulipfarm-db" }
 tulipfarm-telemetry = { path = "crates/tulipfarm-telemetry" }
 tulipfarm-workspace-storage = { path = "crates/tulipfarm-workspace-storage" }
 tulipfarm-tables = { path = "crates/tulipfarm-tables" }
+tulipfarm-auth = { path = "crates/tulipfarm-auth" }
+tulipfarm-access = { path = "crates/tulipfarm-access" }
 
 # Async & networking
 tokio = { version = "1.45", default-features = false }
-axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "json", "ws"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "json", "ws", "query", "matched-path"] }
 http = "1.3"
 tower = { version = "0.5", default-features = false }
 http-body-util = "0.1"

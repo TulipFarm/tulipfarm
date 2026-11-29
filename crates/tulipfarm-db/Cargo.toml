@@ -7,9 +7,10 @@ license.workspace = true
 
 [dependencies]
 deadpool-postgres.workspace = true
+futures-util.workspace = true
 rustls.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "sync"] }
 tokio-postgres.workspace = true
 tokio-postgres-rustls.workspace = true
 tulipfarm-keyring.workspace = true

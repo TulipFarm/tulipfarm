@@ -132,6 +132,7 @@ dependencies = [
  "axum-core",
  "base64 0.22.1",
  "bytes",
+ "form_urlencoded",
  "futures-util",
  "http",
  "http-body",
@@ -147,6 +148,7 @@ dependencies = [
  "serde_core",
  "serde_json",
  "serde_path_to_error",
+ "serde_urlencoded",
  "sha1",
  "sync_wrapper",
  "tokio",
@@ -3341,6 +3343,64 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
+name = "tulipfarm-access"
+version = "0.1.0"
+dependencies = [
+ "rand 0.9.5",
+ "serde",
+ "thiserror",
+ "tokio",
+ "tokio-postgres",
+ "uuid",
+]
+
+[[package]]
+name = "tulipfarm-api"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "chrono",
+ "deadpool-postgres",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "indexmap",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-postgres",
+ "tower",
+ "tracing",
+ "tulipfarm-access",
+ "tulipfarm-auth",
+ "tulipfarm-config",
+ "tulipfarm-db",
+ "tulipfarm-telemetry",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "tulipfarm-auth"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "deadpool-postgres",
+ "hmac 0.12.1",
+ "rand 0.9.5",
+ "regex",
+ "serde",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio-postgres",
+ "uuid",
+]
+
+[[package]]
 name = "tulipfarm-config"
 version = "0.1.0"
 dependencies = [
@@ -3354,6 +3414,7 @@ name = "tulipfarm-db"
 version = "0.1.0"
 dependencies = [
  "deadpool-postgres",
+ "futures-util",
  "rustls",
  "thiserror",
  "tokio",
