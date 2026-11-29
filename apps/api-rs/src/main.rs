@@ -90,6 +90,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let keep = tulipfarm_keep::KeepClient::from_env()
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?
         .map(Arc::new);
+    let object_store = tulipfarm_object_storage::ObjectStore::from_env()
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?
+        .map(Arc::new);
 
     let state = AppState {
         config: Arc::clone(&config),
@@ -97,6 +100,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         workspace_runtime,
         email_delivery_keys,
         keep,
+        object_store,
+        file_transfers: Arc::new(tokio::sync::Semaphore::new(4)),
         feature_flags,
         turnstile,
         temporal,

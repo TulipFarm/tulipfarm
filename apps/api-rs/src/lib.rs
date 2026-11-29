@@ -6,6 +6,7 @@ pub mod app;
 pub mod auth;
 pub mod config;
 pub mod events;
+pub mod files;
 pub mod governance;
 pub mod governance_email;
 pub mod governance_invitations;

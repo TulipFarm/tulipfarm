@@ -3389,6 +3389,7 @@ dependencies = [
  "tulipfarm-db",
  "tulipfarm-keep",
  "tulipfarm-keyring",
+ "tulipfarm-object-storage",
  "tulipfarm-tables",
  "tulipfarm-telemetry",
  "tulipfarm-workspace-storage",
@@ -3492,6 +3493,24 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "tulipfarm-object-storage"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chrono",
+ "futures-util",
+ "hex",
+ "hmac 0.12.1",
+ "percent-encoding",
+ "reqwest",
+ "serde",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+ "url",
 ]
 
 [[package]]

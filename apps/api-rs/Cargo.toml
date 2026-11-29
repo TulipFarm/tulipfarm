@@ -41,6 +41,7 @@ tulipfarm-config.workspace = true
 tulipfarm-db.workspace = true
 tulipfarm-keep.workspace = true
 tulipfarm-keyring.workspace = true
+tulipfarm-object-storage.workspace = true
 tulipfarm-tables.workspace = true
 tulipfarm-telemetry.workspace = true
 tulipfarm-workspace-storage.workspace = true
