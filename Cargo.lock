@@ -3388,6 +3388,7 @@ dependencies = [
  "tulipfarm-config",
  "tulipfarm-db",
  "tulipfarm-keyring",
+ "tulipfarm-tables",
  "tulipfarm-telemetry",
  "tulipfarm-workspace-storage",
  "url",

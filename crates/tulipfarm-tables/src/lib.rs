@@ -5,6 +5,7 @@ pub mod definition;
 pub mod error;
 pub mod execution;
 pub mod proposals;
+pub mod schema_summary;
 pub mod transforms;
 
 pub use canonical::{canonical_json, digest_json};
@@ -23,6 +24,7 @@ pub use proposals::{
     ProposalManifest, ProposalPlanInput, ProposalSource, ReviewedPlan, effective_proposal_sources,
     is_single_new_table_manifest, table_proposal_digest,
 };
+pub use schema_summary::summarize_schema_change;
 pub use transforms::{
     ConvertTarget, MapCase, TransformExpr, TransformPlan, evaluate_expr, evaluate_transforms,
     validate_transform_plan,
