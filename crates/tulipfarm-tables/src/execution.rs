@@ -404,16 +404,18 @@ pub async fn advance_table_proposal_in_tx(
     }
 
     // Record recommendation refresh for every touched table.
+    let active_members =
+        tulipfarm_workspace_storage::active_recommendation_members(&mtx.tx, &schema).await?;
     for table_id in &touched_tables {
         record_recommendation_change(
             &mtx.tx,
             &schema,
             RecommendationChangeInput {
-                kind: RecommendationChangeKind::Table,
-                subject_id: Some(table_id.as_str()),
-                membership_ids: &[],
-                all_members: true,
-                major: true,
+                id: Uuid::new_v4(),
+                kind: RecommendationChangeKind::Definition,
+                source_id: table_id.as_str(),
+                membership_ids: &active_members,
+                invalidate: true,
             },
         )
         .await?;

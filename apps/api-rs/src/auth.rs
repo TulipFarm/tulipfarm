@@ -144,6 +144,83 @@ pub async fn authenticate_request(
     }
 }
 
+/// Read the Better Auth session cookie if present, returning `Ok(None)` when unauthenticated.
+pub async fn try_session(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Option<AuthenticatedSession>, AuthRejection> {
+    let Some(pool) = &state.pool else {
+        return Ok(None);
+    };
+    let cookie = headers.get("cookie").and_then(|v| v.to_str().ok());
+    let expected = headers
+        .get("x-tulipfarm-expected-session")
+        .and_then(|v| v.to_str().ok());
+    let client = pool
+        .get()
+        .await
+        .map_err(|_| AuthRejection::TemporarilyUnavailable)?;
+
+    match get_session_from_headers(
+        &**client,
+        cookie,
+        expected,
+        &state.config.better_auth_secret,
+        Utc::now(),
+    )
+    .await
+    {
+        Ok(session) => Ok(session),
+        Err(AuthError::SessionChanged) => Err(AuthRejection::SessionChanged),
+        Err(AuthError::Database(err)) if is_transient_pg_error(&err) => {
+            Err(AuthRejection::TemporarilyUnavailable)
+        }
+        Err(_) => Err(AuthRejection::InternalError),
+    }
+}
+
+/// Authenticate a browser session-cookie request (personal access tokens are not accepted).
+pub async fn authenticate_session(
+    state: &AppState,
+    method: &Method,
+    headers: &HeaderMap,
+    enforce_origin: bool,
+) -> Result<AuthenticatedSession, AuthRejection> {
+    if enforce_origin && !check_origin(headers, method, &state.config.web_origin) {
+        return Err(AuthRejection::UntrustedOrigin);
+    }
+    let pool = state
+        .pool
+        .as_ref()
+        .ok_or(AuthRejection::TemporarilyUnavailable)?;
+    let cookie = headers.get("cookie").and_then(|v| v.to_str().ok());
+    let expected = headers
+        .get("x-tulipfarm-expected-session")
+        .and_then(|v| v.to_str().ok());
+    let client = pool
+        .get()
+        .await
+        .map_err(|_| AuthRejection::TemporarilyUnavailable)?;
+
+    match get_session_from_headers(
+        &**client,
+        cookie,
+        expected,
+        &state.config.better_auth_secret,
+        Utc::now(),
+    )
+    .await
+    {
+        Ok(Some(session)) => Ok(session),
+        Ok(None) => Err(AuthRejection::SignInRequired),
+        Err(AuthError::SessionChanged) => Err(AuthRejection::SessionChanged),
+        Err(AuthError::Database(err)) if is_transient_pg_error(&err) => {
+            Err(AuthRejection::TemporarilyUnavailable)
+        }
+        Err(_) => Err(AuthRejection::InternalError),
+    }
+}
+
 /// Map `tulipfarm_access::AccessError` to the HTTP error response expected by clients.
 pub fn map_access_error(err: AccessError) -> Response<Body> {
     match err {

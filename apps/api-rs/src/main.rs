@@ -1,16 +1,26 @@
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tulipfarm_api::app::{AppState, build_app};
 use tulipfarm_api::config::ApiConfig;
 use tulipfarm_api::events::ConversationEventHub;
+use tulipfarm_api::temporal::{
+    DisabledTemporalDispatcher, LiveTemporalDispatcher, TemporalDispatcher,
+};
+use tulipfarm_api::turnstile::{TurnstileConfig, TurnstileVerifier};
+use tulipfarm_api::workspaces::spawn_provisioning_dispatcher;
+use tulipfarm_config::FeatureFlagEvaluator;
 use tulipfarm_db::create_pool;
+use tulipfarm_keyring::parse_keyring;
 use tulipfarm_telemetry::init_tracing;
+use tulipfarm_workspace_storage::{WorkspaceRuntime, WorkspaceRuntimeConfig};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_tracing();
 
+    let env_map: HashMap<String, String> = std::env::vars().collect();
     let config = Arc::new(ApiConfig::from_env()?);
     let bind_addr = config.bind_addr()?;
 
@@ -18,12 +28,64 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let events = ConversationEventHub::new();
     let _listener_handle = events.clone().spawn_listener(config.database_url.clone());
 
+    let workspace_runtime = match (
+        env_map.get("WORKSPACE_RUNTIME_KEY_ID"),
+        env_map.get("WORKSPACE_RUNTIME_KEY"),
+    ) {
+        (Some(key_id), Some(key_hex)) => {
+            let prev = env_map
+                .get("WORKSPACE_RUNTIME_PREVIOUS_KEYS")
+                .map(String::as_str);
+            match parse_keyring(key_id, key_hex, prev) {
+                Ok(keyring) => {
+                    let rt_cfg = WorkspaceRuntimeConfig::from_env_map(&env_map);
+                    Some(Arc::new(WorkspaceRuntime::new(
+                        pool.clone(),
+                        keyring,
+                        rt_cfg,
+                    )))
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "invalid workspace runtime keyring");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+
+    let turnstile_cfg = TurnstileConfig::resolve(
+        &config.node_env,
+        config.turnstile_site_key.as_deref(),
+        config.turnstile_secret_key.as_deref(),
+    )?;
+    let turnstile = TurnstileVerifier::new(turnstile_cfg, &config.web_origin, &config.node_env);
+
+    let temporal: Arc<dyn TemporalDispatcher> = match &config.temporal_address {
+        Some(addr) => LiveTemporalDispatcher::new(
+            addr.clone(),
+            config.temporal_namespace.clone(),
+            config.temporal_api_key.clone(),
+            config.temporal_tls,
+            config.temporal_storage_task_queue.clone(),
+        ),
+        None => Arc::new(DisabledTemporalDispatcher),
+    };
+
+    let feature_flags = Arc::new(FeatureFlagEvaluator::from_env_map(env_map));
+
     let state = AppState {
         config: Arc::clone(&config),
         pool: Some(pool),
+        workspace_runtime,
+        feature_flags,
+        turnstile,
+        temporal,
         http_client: reqwest::Client::new(),
         events,
     };
+
+    let _provisioning_handle = spawn_provisioning_dispatcher(state.clone());
 
     let router = build_app(state);
     let listener = TcpListener::bind(bind_addr).await?;

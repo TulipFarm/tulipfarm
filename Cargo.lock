@@ -3363,12 +3363,19 @@ dependencies = [
  "chrono",
  "deadpool-postgres",
  "futures-util",
+ "hex",
+ "hmac 0.12.1",
  "http",
  "http-body-util",
  "indexmap",
+ "percent-encoding",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "temporalio-client",
+ "temporalio-common",
  "thiserror",
  "tokio",
  "tokio-postgres",
@@ -3378,7 +3385,9 @@ dependencies = [
  "tulipfarm-auth",
  "tulipfarm-config",
  "tulipfarm-db",
+ "tulipfarm-keyring",
  "tulipfarm-telemetry",
+ "tulipfarm-workspace-storage",
  "url",
  "uuid",
 ]
@@ -3404,6 +3413,7 @@ dependencies = [
 name = "tulipfarm-config"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "serde",
  "serde_json",
  "thiserror",
