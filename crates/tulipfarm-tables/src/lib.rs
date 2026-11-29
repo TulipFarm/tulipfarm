@@ -5,6 +5,7 @@ pub mod definition;
 pub mod error;
 pub mod execution;
 pub mod proposals;
+pub mod query;
 pub mod schema_summary;
 pub mod transforms;
 

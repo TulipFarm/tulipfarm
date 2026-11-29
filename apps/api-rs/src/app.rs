@@ -7,6 +7,8 @@ use crate::events::ConversationEventHub;
 use crate::governance;
 use crate::health;
 use crate::security::{RateLimiter, SecurityConfig, security_middleware};
+use crate::tables_mutations;
+use crate::tables_query;
 use crate::tables_read;
 use crate::temporal::TemporalDispatcher;
 use crate::turnstile::TurnstileVerifier;
@@ -166,6 +168,9 @@ pub fn build_app(state: AppState) -> Router {
         .merge(governance::router(state.clone()))
         // Wave 2c-1: Tables read, catalog, schema history, row reads, history & reverse links (8 routes)
         .merge(tables_read::router(state.clone()))
+        // Wave 2c-2: Tables query, capabilities, references & idempotent row mutations (7 routes)
+        .merge(tables_query::router(state.clone()))
+        .merge(tables_mutations::router(state.clone()))
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -634,6 +639,69 @@ mod tests {
                 resp.status(),
                 StatusCode::SERVICE_UNAVAILABLE,
                 "route GET {uri} must be mounted and reach auth/db check"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wave2c2_table_query_and_mutation_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let table = "00000000-0000-4000-8000-000000000002";
+        let field = "00000000-0000-4000-8000-000000000004";
+        let req_id = "00000000-0000-4000-8000-000000000005";
+
+        let routes = [
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tables/{table}/rows/page"),
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tables/{table}/query-capabilities"),
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/tables/{table}/query/validate"),
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/tables/{table}/query"),
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tables/{table}/query/references?fieldId={field}"),
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/tables/{table}/rows"),
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/tables/{table}/requests/{req_id}"),
+            ),
+        ];
+        assert_eq!(routes.len(), 7);
+
+        for (method, uri) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            let body = if method == Method::POST {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+                Body::from(
+                    r#"{"revision":"0123456789abcdef0123456789abcdef01234567","request":{"rsql":""},"requestId":"00000000-0000-4000-8000-000000000005","mutation":{"kind":"create","revision":"0123456789abcdef0123456789abcdef01234567","values":{}}}"#,
+                )
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "route {method} {uri} must be mounted and reach auth/db check"
             );
         }
     }
