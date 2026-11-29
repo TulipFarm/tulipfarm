@@ -9,13 +9,16 @@ use crate::agent_plans;
 use crate::agent_tasks;
 use crate::agents;
 use crate::authoring_drafts;
+use crate::bud_and_activity;
 use crate::config::ApiConfig;
+use crate::conversations;
 use crate::events::ConversationEventHub;
 use crate::files;
 use crate::governance;
 use crate::health;
 use crate::knowledge;
 use crate::personal_memory;
+use crate::projects;
 use crate::secrets;
 use crate::security::{RateLimiter, SecurityConfig, security_middleware};
 use crate::skill_imports;
@@ -212,6 +215,10 @@ pub fn build_app(state: AppState) -> Router {
         .merge(agents::router())
         .merge(agent_authoring::router())
         .merge(workflows::router())
+        // Wave 2f-1: Conversations (28) + Projects (11) + Bud/Follow-ups/Recommendations/Usage/Credits/Coding/Layouts (12)
+        .merge(conversations::router())
+        .merge(projects::router())
+        .merge(bud_and_activity::router())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -2124,6 +2131,295 @@ mod tests {
             ),
         ];
         assert_eq!(routes.len(), 81);
+        for (method, uri, has_body) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            let body = if has_body {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+                Body::from("{}")
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_ne!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "route {method} {uri} must be mounted"
+            );
+            assert_ne!(
+                resp.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "route {method} {uri} must accept {method}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wave2f1_conversations_projects_bud_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let chat = "00000000-0000-4000-8000-000000000002";
+        let req_id = "00000000-0000-4000-8000-000000000003";
+        let resp_id = "00000000-0000-4000-8000-000000000004";
+        let comp = "00000000-0000-4000-8000-000000000005";
+        let upload = "00000000-0000-4000-8000-000000000006";
+        let msg = "00000000-0000-4000-8000-000000000007";
+        let turn = "00000000-0000-4000-8000-000000000008";
+        let proj = "00000000-0000-4000-8000-000000000009";
+        let know = "00000000-0000-4000-8000-000000000010";
+        let rev = "00000000-0000-4000-8000-000000000011";
+        let fu = "00000000-0000-4000-8000-000000000012";
+        let run = "00000000-0000-4000-8000-000000000013";
+        let routes = [
+            // Conversations (28)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/maintenance"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/maintenance"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/approvals/{req_id}"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/approvals/{req_id}/decision"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/compactions/{comp}"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/requests/{req_id}"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!(
+                    "/v1/workspaces/{ws}/conversations/{chat}/requests/{req_id}/responses/{resp_id}"
+                ),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/requests/{req_id}/cancel"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/uploads/{upload}"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/uploads/{upload}"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/uploads/{upload}/content"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/attachments/{upload}/content"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/conversations/{chat}"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/move"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/conversations/pages"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/messages/pages"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/destinations"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/pinned"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/file-audience"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat}"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/events"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/messages"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/messages/{msg}"),
+                true,
+            ),
+            (
+                Method::PATCH,
+                format!("/v1/workspaces/{ws}/conversations/{chat}"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/conversations/{chat}"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/turns/{turn}/retry"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/turns/{turn}/cancel"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/turns/{turn}/subagents/stop"),
+                true,
+            ),
+            // Projects (11)
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/projects/{proj}"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/projects/{proj}"),
+                false,
+            ),
+            (
+                Method::PATCH,
+                format!("/v1/workspaces/{ws}/projects/{proj}"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/projects/{proj}/members"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/projects/{proj}/knowledge/{know}"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/projects/{proj}/knowledge/{know}/file"),
+                true,
+            ),
+            (
+                Method::PATCH,
+                format!("/v1/workspaces/{ws}/projects/{proj}/knowledge/{know}"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/projects/{proj}/sources/{rev}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/projects/{proj}/file-audience"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/projects/{proj}/files"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/projects/{proj}/promotions"),
+                true,
+            ),
+            // Bud, Follow-ups, Recommendations, Usage, Credits, Coding Runs, Layouts (12)
+            (Method::GET, format!("/v1/workspaces/{ws}/bud"), false),
+            (Method::POST, format!("/v1/workspaces/{ws}/bud"), true),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/bud/onboarding"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/follow-ups/{fu}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/follow-ups/{fu}/cancel"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/recommendations"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/recommendations/events"),
+                false,
+            ),
+            (Method::GET, format!("/v1/workspaces/{ws}/usage"), false),
+            (Method::GET, format!("/v1/workspaces/{ws}/credits"), false),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/coding-runs/{run}/decision"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/layouts/{msg}/actions"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/conversations/{chat}/layouts/{msg}/functions"),
+                true,
+            ),
+        ];
+        assert_eq!(routes.len(), 51);
         for (method, uri, has_body) in routes {
             let mut req = Request::builder().method(method.clone()).uri(&uri);
             let body = if has_body {
