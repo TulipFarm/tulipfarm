@@ -50,6 +50,8 @@ pub enum FieldSpec {
     },
     Numeric {
         #[serde(default)]
+        precision: Option<u32>,
+        #[serde(default)]
         scale: Option<u32>,
     },
     Boolean {},
@@ -73,6 +75,8 @@ pub enum FieldSpec {
     File {
         #[serde(default)]
         multiple: bool,
+        #[serde(default)]
+        cardinality: Option<RelationshipCardinality>,
     },
     Actor {
         #[serde(default)]
@@ -450,7 +454,7 @@ pub fn validate_value(field: &FieldDefinition, raw: &Value) -> Result<Value> {
                 Ok(Value::Array(out))
             }
         },
-        FieldSpec::File { multiple } | FieldSpec::Actor { multiple } => {
+        FieldSpec::File { multiple, .. } | FieldSpec::Actor { multiple } => {
             if *multiple {
                 let arr = raw
                     .as_array()
@@ -553,7 +557,10 @@ mod tests {
                     id: "amount".to_owned(),
                     label: "Amount".to_owned(),
                     required: false,
-                    spec: FieldSpec::Numeric { scale: Some(2) },
+                    spec: FieldSpec::Numeric {
+                        precision: None,
+                        scale: Some(2),
+                    },
                 },
                 FieldDefinition {
                     id: "stage".to_owned(),

@@ -424,7 +424,10 @@ mod tests {
                     id: "score".to_owned(),
                     label: "Score".to_owned(),
                     required: false,
-                    spec: FieldSpec::Numeric { scale: None },
+                    spec: FieldSpec::Numeric {
+                        precision: None,
+                        scale: None,
+                    },
                 },
                 FieldDefinition {
                     id: "active".to_owned(),

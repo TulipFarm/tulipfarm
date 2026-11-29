@@ -13,6 +13,8 @@ pub mod governance_member_links;
 pub mod health;
 pub mod member_identities;
 pub mod security;
+pub mod tables_read;
+pub mod tables_store;
 pub mod temporal;
 pub mod turnstile;
 pub mod viewer;

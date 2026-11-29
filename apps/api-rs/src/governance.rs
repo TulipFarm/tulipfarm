@@ -2864,7 +2864,7 @@ async fn transfer_table(
     Ok(Json(GovernanceSuccess { ok: true }))
 }
 
-async fn governance_origin_guard(
+pub(crate) async fn governance_origin_guard(
     State(state): State<AppState>,
     req: Request,
     next: Next,

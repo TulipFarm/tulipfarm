@@ -7,6 +7,7 @@ use crate::events::ConversationEventHub;
 use crate::governance;
 use crate::health;
 use crate::security::{RateLimiter, SecurityConfig, security_middleware};
+use crate::tables_read;
 use crate::temporal::TemporalDispatcher;
 use crate::turnstile::TurnstileVerifier;
 use crate::viewer;
@@ -163,6 +164,8 @@ pub fn build_app(state: AppState) -> Router {
         )
         // Wave 2b-2: Governance & invitations (26 routes)
         .merge(governance::router(state.clone()))
+        // Wave 2c-1: Tables read, catalog, schema history, row reads, history & reverse links (8 routes)
+        .merge(tables_read::router(state.clone()))
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -593,6 +596,46 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(bad_origin.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn wave2c1_table_read_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let table = "00000000-0000-4000-8000-000000000002";
+        let row = "00000000-0000-4000-8000-000000000003";
+        let field = "00000000-0000-4000-8000-000000000004";
+
+        let routes = [
+            format!("/v1/workspaces/{ws}/tables"),
+            format!("/v1/workspaces/{ws}/tables/{table}"),
+            format!("/v1/workspaces/{ws}/tables/{table}/schema-history"),
+            format!(
+                "/v1/workspaces/{ws}/tables/{table}/rows?revision=0123456789abcdef0123456789abcdef01234567"
+            ),
+            format!("/v1/workspaces/{ws}/tables/{table}/deleted-rows"),
+            format!("/v1/workspaces/{ws}/tables/{table}/rows/{row}/history"),
+            format!("/v1/workspaces/{ws}/tables/{table}/rows/{row}/reverse-fields"),
+            format!("/v1/workspaces/{ws}/tables/{table}/rows/{row}/reverse/{field}"),
+        ];
+        assert_eq!(routes.len(), 8);
+
+        for uri in routes {
+            let resp = build_app(test_state())
+                .oneshot(
+                    Request::builder()
+                        .method(Method::GET)
+                        .uri(&uri)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "route GET {uri} must be mounted and reach auth/db check"
+            );
+        }
     }
 
     #[tokio::test]
