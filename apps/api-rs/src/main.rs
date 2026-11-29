@@ -87,12 +87,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let feature_flags = Arc::new(FeatureFlagEvaluator::from_env_map(env_map));
+    let keep = tulipfarm_keep::KeepClient::from_env()
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?
+        .map(Arc::new);
 
     let state = AppState {
         config: Arc::clone(&config),
         pool: Some(pool),
         workspace_runtime,
         email_delivery_keys,
+        keep,
         feature_flags,
         turnstile,
         temporal,

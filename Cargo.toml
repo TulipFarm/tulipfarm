@@ -9,6 +9,7 @@ members = [
   "crates/tulipfarm-tables",
   "crates/tulipfarm-auth",
   "crates/tulipfarm-access",
+  "crates/tulipfarm-keep",
   "apps/gateway",
   "apps/storage-worker",
   "apps/api-rs",
@@ -29,6 +30,7 @@ tulipfarm-workspace-storage = { path = "crates/tulipfarm-workspace-storage" }
 tulipfarm-tables = { path = "crates/tulipfarm-tables" }
 tulipfarm-auth = { path = "crates/tulipfarm-auth" }
 tulipfarm-access = { path = "crates/tulipfarm-access" }
+tulipfarm-keep = { path = "crates/tulipfarm-keep" }
 
 # Async & networking
 tokio = { version = "1.45", default-features = false }
