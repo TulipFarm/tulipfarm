@@ -12,6 +12,7 @@ use crate::apps_and_pages;
 use crate::auth_and_ops;
 use crate::authoring_drafts;
 use crate::bud_and_activity;
+use crate::code_sessions_and_browser;
 use crate::config::ApiConfig;
 use crate::conversations;
 use crate::events::ConversationEventHub;
@@ -19,6 +20,7 @@ use crate::files;
 use crate::governance;
 use crate::health;
 use crate::knowledge;
+use crate::model_plans;
 use crate::onboarding;
 use crate::personal_memory;
 use crate::projects;
@@ -37,6 +39,7 @@ use crate::temporal::TemporalDispatcher;
 use crate::turnstile::TurnstileVerifier;
 use crate::viewer;
 use crate::workflows;
+use crate::workspace_mcp;
 use crate::workspace_members;
 use crate::workspace_settings;
 use crate::workspaces;
@@ -233,6 +236,10 @@ pub fn build_app(state: AppState) -> Router {
         .merge(apps_and_pages::router())
         .merge(public_api::router())
         .merge(auth_and_ops::router())
+        // Wave 2g-2: Workspace MCP (25) + Code Sessions/Browser Live/Browser Logins (24) + Model Plans (25)
+        .merge(workspace_mcp::router())
+        .merge(code_sessions_and_browser::router())
+        .merge(model_plans::router())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
@@ -3049,6 +3056,431 @@ mod tests {
             ),
         ];
         assert_eq!(routes.len(), 79);
+        for (method, uri, has_body) in routes {
+            let mut req = Request::builder().method(method.clone()).uri(&uri);
+            let body = if has_body {
+                req = req
+                    .header("origin", "http://localhost:5173")
+                    .header("content-type", "application/json");
+                Body::from("{}")
+            } else {
+                Body::empty()
+            };
+            let resp = build_app(test_state())
+                .oneshot(req.body(body).unwrap())
+                .await
+                .unwrap();
+            assert_ne!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "route {method} {uri} must be mounted"
+            );
+            assert_ne!(
+                resp.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "route {method} {uri} must accept {method}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wave2g2_mcp_code_browser_plans_routes_are_mounted() {
+        let ws = "00000000-0000-4000-8000-000000000001";
+        let int_id = "00000000-0000-4000-8000-000000000002";
+        let orig_id = "00000000-0000-4000-8000-000000000003";
+        let agent_id = "00000000-0000-4000-8000-000000000004";
+        let act_id = "00000000-0000-4000-8000-000000000005";
+        let chat_id = "00000000-0000-4000-8000-000000000006";
+        let sess_id = "00000000-0000-4000-8000-000000000007";
+        let req_id = "00000000-0000-4000-8000-000000000008";
+        let task_id = "00000000-0000-4000-8000-000000000009";
+        let login_id = "00000000-0000-4000-8000-000000000010";
+        let att_id = "00000000-0000-4000-8000-000000000011";
+        let conn_id = "00000000-0000-4000-8000-000000000012";
+
+        let routes = [
+            // Workspace MCP (25)
+            (
+                Method::GET,
+                "/.well-known/mcp-client.json".to_string(),
+                false,
+            ),
+            (
+                Method::GET,
+                "/v1/workspace-mcp/oauth/callback".to_string(),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/workspace-mcp/capabilities"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/workspace-mcp/catalog"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/workspace-mcp/integrations"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/workspace-mcp/integrations"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/workspace-mcp/integrations/{int_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/workspace-mcp/integrations/{int_id}/setup"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/workspace-mcp/integrations/{int_id}/discover"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/workspace-mcp/integrations/{int_id}/tools"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/workspace-mcp/integrations/{int_id}/descriptor"),
+                true,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/workspace-mcp/integrations/{int_id}/grants"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/workspace-mcp/integrations/{int_id}/lifecycle"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/workspace-mcp/selections/chat/{orig_id}"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/workspace-mcp/selections/chat/{orig_id}"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/workspace-mcp/selections/chat/{orig_id}/reserve"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/workspace-mcp/agent-permission-choices"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/workspace-mcp/agents/{agent_id}/permissions"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/workspace-mcp/agents/{agent_id}/permissions"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/workspace-mcp/actions"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/workspace-mcp/actions/{act_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/workspace-mcp/actions/{act_id}/decision"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/workspace-mcp/actions/{act_id}/cancel"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/workspace-mcp/actions/{act_id}/reconciliation"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/workspace-mcp/oauth/complete"),
+                true,
+            ),
+            // Code sessions (14)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/code-mode/availability"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/code-mode/repositories"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/members/me/code-settings"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/members/me/code-settings"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/chats/{chat_id}/turn-mode"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/chats/{chat_id}/turn-mode"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/code-sessions/open-requests"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/code-sessions"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/code-sessions"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/code-sessions/{sess_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/code-sessions/{sess_id}/stop"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/code-sessions/{sess_id}/requests/{req_id}/answer"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/code-sessions/{sess_id}/terminal"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/code-sessions/{sess_id}/terminal/stream"),
+                false,
+            ),
+            // Browser live (4)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/conversations/{chat_id}/browser/live"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/conversations/{chat_id}/browser/input"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task_id}/browser/live"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/agent-tasks/{task_id}/browser/input"),
+                true,
+            ),
+            // Browser logins (6)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/browser-logins"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/conversations/{chat_id}/browser/logins"),
+                true,
+            ),
+            (
+                Method::PATCH,
+                format!("/v1/workspaces/{ws}/browser-logins/{login_id}"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/browser-logins/{login_id}"),
+                false,
+            ),
+            (
+                Method::PUT,
+                format!("/v1/workspaces/{ws}/browser-logins/{login_id}/grants"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!(
+                    "/v1/workspaces/{ws}/conversations/{chat_id}/browser/logins/{login_id}/load"
+                ),
+                true,
+            ),
+            // Claude plan (8)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/claude/connection"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/claude/connection/token"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/claude/connection/begin"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/claude/connection/complete"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/claude/connection/github-account"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/claude/connection/device"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/claude/connection/attempts/{att_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/claude/connection/{conn_id}/disconnect"),
+                true,
+            ),
+            // Copilot plan (8)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/copilot/connection"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/copilot/connection/token"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/copilot/connection/begin"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/copilot/connection/complete"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/copilot/connection/github-account"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/copilot/connection/device"),
+                true,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/copilot/connection/attempts/{att_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/copilot/connection/{conn_id}/disconnect"),
+                true,
+            ),
+            // ChatGPT plan (6)
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/chatgpt/connection"),
+                false,
+            ),
+            (
+                Method::GET,
+                format!("/v1/workspaces/{ws}/chatgpt/connection/attempts/{att_id}"),
+                false,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/chatgpt/connection/begin"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/chatgpt/connection/complete"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/chatgpt/connection/{conn_id}/welcome"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/chatgpt/connection/{conn_id}/disconnect"),
+                true,
+            ),
+            // BYOK plans (3)
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/byok-plans/openai/connect"),
+                true,
+            ),
+            (
+                Method::POST,
+                format!("/v1/workspaces/{ws}/byok-plans/openai/refresh"),
+                true,
+            ),
+            (
+                Method::DELETE,
+                format!("/v1/workspaces/{ws}/byok-plans/openai/connections/{conn_id}"),
+                false,
+            ),
+        ];
+        assert_eq!(routes.len(), 74);
         for (method, uri, has_body) in routes {
             let mut req = Request::builder().method(method.clone()).uri(&uri);
             let body = if has_body {
