@@ -32,7 +32,15 @@ tulipfarm-access = { path = "crates/tulipfarm-access" }
 
 # Async & networking
 tokio = { version = "1.45", default-features = false }
-axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "json", "ws", "query", "matched-path"] }
+axum = { version = "0.8", default-features = false, features = [
+  "http1",
+  "http2",
+  "tokio",
+  "json",
+  "ws",
+  "query",
+  "matched-path",
+] }
 http = "1.3"
 tower = { version = "0.5", default-features = false }
 http-body-util = "0.1"
