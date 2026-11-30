@@ -1292,7 +1292,7 @@ async fn get_google_proposal(
                     let row = client
                         .query_opt(
                             &format!(
-                                "SELECT id, command_id, connection_id, account_id, operation FROM {proposals_t} WHERE id = $1 AND membership_id = $2"
+                                "SELECT id, command_id, integration_id, account_id, operation FROM {proposals_t} WHERE id = $1 AND membership_id = $2"
                             ),
                             &[&pid, &member.id],
                         )
@@ -1303,7 +1303,7 @@ async fn get_google_proposal(
                     Ok::<_, ApiError>(json!({
                         "id": r.get::<_, Uuid>("id"),
                         "commandId": r.get::<_, Uuid>("command_id"),
-                        "connectionId": r.get::<_, Uuid>("connection_id"),
+                        "connectionId": r.get::<_, Uuid>("integration_id"),
                         "accountId": r.get::<_, String>("account_id"),
                         "operation": r.get::<_, Value>("operation"),
                     }))

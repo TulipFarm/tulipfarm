@@ -794,7 +794,7 @@ async fn read_agent_task_history_handler(
                         .client()
                         .query(
                             &format!(
-                                "SELECT sequence, role, content, created_at::text AS created_at \
+                                "SELECT sequence, role, text AS content, created_at::text AS created_at \
                                  FROM {t_msgs} WHERE task_id = $1 AND sequence > $2 \
                                  ORDER BY sequence ASC LIMIT $3"
                             ),
@@ -871,14 +871,14 @@ async fn download_task_attachment_handler(
                         .tx
                         .client()
                         .query_opt(
-                            &format!("SELECT object_key, content_type FROM {t_att} WHERE id = $1"),
+                            &format!("SELECT object_key, media_type FROM {t_att} WHERE id = $1"),
                             &[&attachment_id],
                         )
                         .await?
                         .ok_or(TaskError::NotFound)?;
                     Ok::<_, TaskError>((
                         row.get::<_, Uuid>("object_key").to_string(),
-                        row.get::<_, String>("content_type"),
+                        row.get::<_, String>("media_type"),
                     ))
                 })
             },
