@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
-import { chatCatalog } from './chat-catalog.fixture.mjs';
+import { chatCatalog } from './chat-catalog.fixture.ts';
 
 export async function proveBlockedTableBrowser(input) {
   const origin = 'http://localhost:5173';
