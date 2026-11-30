@@ -251,6 +251,22 @@ async fn lock_and_resolve<C: GenericClient>(
     Ok(actor)
 }
 
+fn chat_row_to_json(row: &tokio_postgres::Row) -> Value {
+    json!({
+        "id": row.get::<_, Uuid>(0),
+        "title": row.get::<_, Option<String>>(1).unwrap_or_default(),
+        "titleRevision": get_i64(row, 2),
+        "titleManual": row.get::<_, bool>(3),
+        "archived": row.get::<_, bool>(4),
+        "pinned": row.get::<_, bool>(5),
+        "isClosed": row.get::<_, bool>(6),
+        "activityAt": row.get::<_, DateTime<Utc>>(7).to_rfc3339(),
+        "createdAt": row.get::<_, DateTime<Utc>>(8).to_rfc3339(),
+        "projectId": row.get::<_, Option<Uuid>>(9),
+        "model": row.get::<_, Option<String>>(10),
+    })
+}
+
 async fn require_chat_access<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -258,29 +274,39 @@ async fn require_chat_access<C: GenericClient>(
     chat_id: Uuid,
 ) -> Result<Value, ConvError> {
     let t_conv = qualified(schema, "tf_conversations");
+    let t_pins = qualified(schema, "tf_conversation_pins");
+    let t_turns = qualified(schema, "tf_conversation_turns");
+    let t_pm = qualified(schema, "tf_project_members");
     let row = client
         .query_opt(
             &format!(
-                "SELECT id, kind, owner_membership_id, title, title_revision, title_manual, \
-                 archived_at, activity_at, created_at, next_message_sequence \
-                 FROM {t_conv} WHERE id = $1 AND owner_membership_id = $2"
+                "SELECT c.id, c.title, c.title_revision, c.title_manual, \
+                        (c.archived_at IS NOT NULL) AS archived, \
+                        (p.conversation_id IS NOT NULL) AS pinned, \
+                        COALESCE((to_jsonb(c)->>'is_closed')::boolean, false) AS is_closed, \
+                        c.activity_at, c.created_at, c.project_id, \
+                        (SELECT t.responder FROM {t_turns} t \
+                         WHERE t.conversation_id = c.id \
+                         ORDER BY t.accepted_sequence DESC LIMIT 1) AS model \
+                 FROM {t_conv} c \
+                 LEFT JOIN {t_pins} p \
+                   ON p.conversation_id = c.id AND p.membership_id = $2 \
+                 WHERE c.id = $1 AND c.deleted_at IS NULL \
+                   AND ( \
+                     (c.project_id IS NULL AND c.owner_membership_id = $2) \
+                     OR (c.project_id IS NOT NULL AND EXISTS ( \
+                       SELECT 1 FROM {t_pm} pm \
+                       WHERE pm.project_id = c.project_id \
+                         AND pm.membership_id = $2 \
+                         AND pm.removed_at IS NULL \
+                     )) \
+                   )"
             ),
             &[&chat_id, &actor.membership_id],
         )
         .await?
         .ok_or(ConvError::NotFound("conversation-not-found"))?;
-    Ok(json!({
-        "id": row.get::<_, Uuid>(0),
-        "kind": row.get::<_, String>(1),
-        "ownerMembershipId": row.get::<_, Uuid>(2),
-        "title": row.get::<_, Option<String>>(3),
-        "titleRevision": get_i64(&row, 4),
-        "titleManual": row.get::<_, bool>(5),
-        "archivedAt": row.get::<_, Option<DateTime<Utc>>>(6).map(|t| t.to_rfc3339()),
-        "activityAt": row.get::<_, DateTime<Utc>>(7).to_rfc3339(),
-        "createdAt": row.get::<_, DateTime<Utc>>(8).to_rfc3339(),
-        "nextMessageSequence": get_i64(&row, 9),
-    }))
+    Ok(chat_row_to_json(&row))
 }
 
 #[derive(Debug, Deserialize)]
@@ -294,6 +320,77 @@ struct ListConversationsQuery {
     query: Option<String>,
     #[serde(default)]
     limit: Option<i64>,
+}
+
+async fn query_conversation_page<C: GenericClient>(
+    client: &C,
+    schema: &str,
+    membership_id: Uuid,
+    show_archived: bool,
+    project_id: Option<Uuid>,
+    search_pattern: Option<&str>,
+    limit: i64,
+) -> Result<(Vec<Value>, Option<String>, String), ConvError> {
+    let t_conv = qualified(schema, "tf_conversations");
+    let t_pins = qualified(schema, "tf_conversation_pins");
+    let t_turns = qualified(schema, "tf_conversation_turns");
+    let t_pm = qualified(schema, "tf_project_members");
+    let archive_clause = if show_archived {
+        "c.archived_at IS NOT NULL"
+    } else {
+        "c.archived_at IS NULL"
+    };
+    let scope_clause = if project_id.is_some() {
+        format!(
+            "c.project_id = $2 AND EXISTS ( \
+               SELECT 1 FROM {t_pm} pm \
+               WHERE pm.project_id = c.project_id \
+                 AND pm.membership_id = $1 \
+                 AND pm.removed_at IS NULL \
+             )"
+        )
+    } else {
+        "c.owner_membership_id = $1 AND c.project_id IS NULL".to_string()
+    };
+    let rows = client
+        .query(
+            &format!(
+                "SELECT c.id, c.title, c.title_revision, c.title_manual, \
+                        (c.archived_at IS NOT NULL) AS archived, \
+                        (p.conversation_id IS NOT NULL) AS pinned, \
+                        COALESCE((to_jsonb(c)->>'is_closed')::boolean, false) AS is_closed, \
+                        c.activity_at, c.created_at, c.project_id, \
+                        (SELECT t.responder FROM {t_turns} t \
+                         WHERE t.conversation_id = c.id \
+                         ORDER BY t.accepted_sequence DESC LIMIT 1) AS model \
+                 FROM {t_conv} c \
+                 LEFT JOIN {t_pins} p \
+                   ON p.conversation_id = c.id AND p.membership_id = $1 \
+                 WHERE c.deleted_at IS NULL AND {archive_clause} AND {scope_clause} \
+                   AND ($3::text IS NULL OR LOWER(COALESCE(c.title, '')) LIKE $3) \
+                 ORDER BY c.activity_at DESC, c.id DESC \
+                 LIMIT $4"
+            ),
+            &[&membership_id, &project_id, &search_pattern, &(limit + 1)],
+        )
+        .await?;
+    let has_more = rows.len() as i64 > limit;
+    let page_rows = if has_more {
+        &rows[..limit as usize]
+    } else {
+        &rows[..]
+    };
+    let chats: Vec<Value> = page_rows.iter().map(chat_row_to_json).collect();
+    let next_cursor: Option<String> = if has_more {
+        page_rows.last().map(|r| r.get::<_, Uuid>(0).to_string())
+    } else {
+        None
+    };
+    let digest = hex::encode(Sha256::digest(
+        serde_json::to_vec(&json!({ "chats": &chats, "nextCursor": &next_cursor }))
+            .unwrap_or_default(),
+    ));
+    Ok((chats, next_cursor, digest))
 }
 
 async fn list_conversations_handler(
@@ -326,67 +423,16 @@ async fn list_conversations_handler(
                     let actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
                             .await?;
-                    let t_conv = qualified(&tx.schema, "tf_conversations");
-                    let t_pins = qualified(&tx.schema, "tf_conversation_pins");
-                    let archive_clause = if show_archived {
-                        "c.archived_at IS NOT NULL"
-                    } else {
-                        "c.archived_at IS NULL"
-                    };
-                    let rows = tx
-                        .tx
-                        .client()
-                        .query(
-                            &format!(
-                                "SELECT c.id, c.kind, c.owner_membership_id, c.title, c.title_revision, \
-                                        c.title_manual, c.archived_at, c.activity_at, c.created_at, \
-                                        c.next_message_sequence, c.project_id, \
-                                        (p.conversation_id IS NOT NULL) AS pinned \
-                                 FROM {t_conv} c \
-                                 LEFT JOIN {t_pins} p \
-                                   ON p.conversation_id = c.id AND p.membership_id = $1 \
-                                 WHERE c.owner_membership_id = $1 AND {archive_clause} \
-                                   AND ($2::uuid IS NULL OR c.project_id = $2) \
-                                   AND ($3::text IS NULL OR LOWER(COALESCE(c.title, '')) LIKE $3) \
-                                 ORDER BY c.activity_at DESC, c.id DESC \
-                                 LIMIT $4"
-                            ),
-                            &[&actor.membership_id, &project_id, &search_pattern, &(limit + 1)],
-                        )
-                        .await?;
-                    let has_more = rows.len() as i64 > limit;
-                    let page_rows = if has_more {
-                        &rows[..limit as usize]
-                    } else {
-                        &rows[..]
-                    };
-                    let chats: Vec<Value> = page_rows
-                        .iter()
-                        .map(|r| {
-                            json!({
-                                "id": r.get::<_, Uuid>(0),
-                                "kind": r.get::<_, String>(1),
-                                "ownerMembershipId": r.get::<_, Uuid>(2),
-                                "title": r.get::<_, Option<String>>(3),
-                                "titleRevision": get_i64(r, 4),
-                                "titleManual": r.get::<_, bool>(5),
-                                "archivedAt": r.get::<_, Option<DateTime<Utc>>>(6).map(|t| t.to_rfc3339()),
-                                "activityAt": r.get::<_, DateTime<Utc>>(7).to_rfc3339(),
-                                "createdAt": r.get::<_, DateTime<Utc>>(8).to_rfc3339(),
-                                "nextMessageSequence": get_i64(r, 9),
-                                "projectId": r.get::<_, Option<Uuid>>(10),
-                                "pinned": r.get::<_, bool>(11),
-                            })
-                        })
-                        .collect();
-                    let next_cursor: Option<String> = if has_more {
-                        page_rows.last().map(|r| r.get::<_, Uuid>(0).to_string())
-                    } else {
-                        None
-                    };
-                    let digest = hex::encode(Sha256::digest(
-                        serde_json::to_vec(&chats).unwrap_or_default(),
-                    ));
+                    let (chats, next_cursor, digest) = query_conversation_page(
+                        tx.tx.client(),
+                        &tx.schema,
+                        actor.membership_id,
+                        show_archived,
+                        project_id,
+                        search_pattern.as_deref(),
+                        limit,
+                    )
+                    .await?;
                     Ok::<_, ConvError>(json!({
                         "chats": chats,
                         "digest": digest,
@@ -403,11 +449,15 @@ async fn list_conversations_handler(
 #[serde(rename_all = "camelCase")]
 struct PagesBody {
     #[serde(default)]
+    archived: Option<bool>,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    project_id: Option<Uuid>,
+    #[serde(default)]
     limit: Option<i64>,
     #[serde(default)]
-    include_archived: Option<bool>,
-    #[serde(default)]
-    kind: Option<String>,
+    known: Vec<Option<String>>,
 }
 
 async fn list_conversations_pages_handler(
@@ -420,64 +470,58 @@ async fn list_conversations_pages_handler(
     let runtime = require_runtime(&state)?;
     let user_id = user.id.clone();
     let limit = body.limit.unwrap_or(50).clamp(1, 200);
-    let include_archived = body.include_archived.unwrap_or(false);
-    let kind_filter = body.kind;
+    let show_archived = body.archived.unwrap_or(false);
+    let project_id = body.project_id;
+    let search_pattern = body
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("%{}%", s.to_lowercase()));
+    let known_first = body
+        .known
+        .first()
+        .and_then(|k| k.as_deref())
+        .map(str::to_string);
 
-    let items = runtime
+    let page = runtime
         .transaction_try(
             &workspace_id.to_string(),
             COMMON_COMPATIBILITY,
             WorkspaceAccess::Shared,
             |tx| {
+                let search_pattern = search_pattern.clone();
+                let known_first = known_first.clone();
                 Box::pin(async move {
                     let actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
                             .await?;
-                    let t_conv = qualified(&tx.schema, "tf_conversations");
-                    let t_pins = qualified(&tx.schema, "tf_conversation_pins");
-                    let archive_clause = if include_archived {
-                        ""
+                    let (chats, next_cursor, digest) = query_conversation_page(
+                        tx.tx.client(),
+                        &tx.schema,
+                        actor.membership_id,
+                        show_archived,
+                        project_id,
+                        search_pattern.as_deref(),
+                        limit,
+                    )
+                    .await?;
+                    if known_first.as_deref() == Some(digest.as_str()) {
+                        Ok::<_, ConvError>(json!({ "digest": digest }))
                     } else {
-                        " AND c.archived_at IS NULL"
-                    };
-                    let rows = tx
-                        .tx
-                        .client()
-                        .query(
-                            &format!(
-                                "SELECT c.id, c.kind, c.title, c.title_revision, c.title_manual, \
-                                 c.archived_at, c.activity_at, c.created_at, p.pinned_at \
-                                 FROM {t_conv} c \
-                                 LEFT JOIN {t_pins} p ON p.conversation_id = c.id AND p.membership_id = $1 \
-                                 WHERE c.owner_membership_id = $1{archive_clause} \
-                                   AND ($2::text IS NULL OR c.kind = $2) \
-                                 ORDER BY c.activity_at DESC LIMIT $3"
-                            ),
-                            &[&actor.membership_id, &kind_filter, &limit],
-                        )
-                        .await?;
-                    let list: Vec<Value> = rows
-                        .into_iter()
-                        .map(|r| {
-                            json!({
-                                "id": r.get::<_, Uuid>(0),
-                                "kind": r.get::<_, String>(1),
-                                "title": r.get::<_, Option<String>>(2),
-                                "titleRevision": get_i64(&r, 3),
-                                "titleManual": r.get::<_, bool>(4),
-                                "archivedAt": r.get::<_, Option<DateTime<Utc>>>(5).map(|t| t.to_rfc3339()),
-                                "activityAt": r.get::<_, DateTime<Utc>>(6).to_rfc3339(),
-                                "createdAt": r.get::<_, DateTime<Utc>>(7).to_rfc3339(),
-                                "pinnedAt": r.get::<_, Option<DateTime<Utc>>>(8).map(|t| t.to_rfc3339()),
-                            })
-                        })
-                        .collect();
-                    Ok::<_, ConvError>(list)
+                        Ok::<_, ConvError>(json!({
+                            "digest": digest,
+                            "value": {
+                                "chats": chats,
+                                "nextCursor": next_cursor,
+                            },
+                        }))
+                    }
                 })
             },
         )
         .await?;
-    Ok(Json(json!({ "items": items, "nextCursor": null })))
+    Ok(Json(json!({ "pages": [page] })))
 }
 
 async fn list_destinations_handler(
@@ -489,7 +533,7 @@ async fn list_destinations_handler(
     let runtime = require_runtime(&state)?;
     let user_id = user.id.clone();
 
-    let projects = runtime
+    let chats = runtime
         .transaction_try(
             &workspace_id.to_string(),
             COMMON_COMPATIBILITY,
@@ -499,6 +543,7 @@ async fn list_destinations_handler(
                     let actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
                             .await?;
+                    let t_conv = qualified(&tx.schema, "tf_conversations");
                     let t_proj = qualified(&tx.schema, "tf_projects");
                     let t_pm = qualified(&tx.schema, "tf_project_members");
                     let rows = tx
@@ -506,11 +551,21 @@ async fn list_destinations_handler(
                         .client()
                         .query(
                             &format!(
-                                "SELECT p.id, p.name, p.revision \
-                                 FROM {t_proj} p \
-                                 JOIN {t_pm} pm ON pm.project_id = p.id \
-                                 WHERE pm.membership_id = $1 AND pm.removed_at IS NULL AND p.archived_at IS NULL \
-                                 ORDER BY p.name ASC"
+                                "SELECT c.id, c.title, c.activity_at, c.project_id, p.name \
+                                 FROM {t_conv} c \
+                                 LEFT JOIN {t_proj} p ON p.id = c.project_id \
+                                 WHERE c.deleted_at IS NULL AND c.archived_at IS NULL \
+                                   AND ( \
+                                     (c.project_id IS NULL AND c.owner_membership_id = $1) \
+                                     OR (c.project_id IS NOT NULL AND p.archived_at IS NULL AND EXISTS ( \
+                                       SELECT 1 FROM {t_pm} pm \
+                                       WHERE pm.project_id = c.project_id \
+                                         AND pm.membership_id = $1 \
+                                         AND pm.removed_at IS NULL \
+                                     )) \
+                                   ) \
+                                 ORDER BY c.activity_at DESC, c.id DESC \
+                                 LIMIT 50"
                             ),
                             &[&actor.membership_id],
                         )
@@ -520,8 +575,10 @@ async fn list_destinations_handler(
                             .map(|r| {
                                 json!({
                                     "id": r.get::<_, Uuid>(0),
-                                    "name": r.get::<_, String>(1),
-                                    "revision": get_i64(&r, 2),
+                                    "title": r.get::<_, Option<String>>(1).unwrap_or_default(),
+                                    "activityAt": r.get::<_, DateTime<Utc>>(2).to_rfc3339(),
+                                    "projectId": r.get::<_, Option<Uuid>>(3),
+                                    "projectName": r.get::<_, Option<String>>(4),
                                 })
                             })
                             .collect::<Vec<_>>(),
@@ -530,7 +587,7 @@ async fn list_destinations_handler(
             },
         )
         .await?;
-    Ok(Json(json!({ "chats": projects })))
+    Ok(Json(json!({ "chats": chats })))
 }
 
 async fn list_pinned_handler(
@@ -554,32 +611,29 @@ async fn list_pinned_handler(
                             .await?;
                     let t_pins = qualified(&tx.schema, "tf_conversation_pins");
                     let t_conv = qualified(&tx.schema, "tf_conversations");
+                    let t_turns = qualified(&tx.schema, "tf_conversation_turns");
                     let rows = tx
                         .tx
                         .client()
                         .query(
                             &format!(
-                                "SELECT c.id, c.kind, c.title, c.activity_at, p.pinned_at \
+                                "SELECT c.id, c.title, c.title_revision, c.title_manual, \
+                                        (c.archived_at IS NOT NULL) AS archived, \
+                                        TRUE AS pinned, \
+                                        COALESCE((to_jsonb(c)->>'is_closed')::boolean, false) AS is_closed, \
+                                        c.activity_at, c.created_at, c.project_id, \
+                                        (SELECT t.responder FROM {t_turns} t \
+                                         WHERE t.conversation_id = c.id \
+                                         ORDER BY t.accepted_sequence DESC LIMIT 1) AS model \
                                  FROM {t_pins} p JOIN {t_conv} c ON c.id = p.conversation_id \
-                                 WHERE p.membership_id = $1 AND c.archived_at IS NULL \
-                                 ORDER BY p.pinned_at DESC"
+                                 WHERE p.membership_id = $1 AND c.deleted_at IS NULL AND c.archived_at IS NULL \
+                                 ORDER BY p.pinned_at DESC \
+                                 LIMIT 50"
                             ),
                             &[&actor.membership_id],
                         )
                         .await?;
-                    Ok::<_, ConvError>(
-                        rows.into_iter()
-                            .map(|r| {
-                                json!({
-                                    "id": r.get::<_, Uuid>(0),
-                                    "kind": r.get::<_, String>(1),
-                                    "title": r.get::<_, Option<String>>(2),
-                                    "activityAt": r.get::<_, DateTime<Utc>>(3).to_rfc3339(),
-                                    "pinnedAt": r.get::<_, DateTime<Utc>>(4).to_rfc3339(),
-                                })
-                            })
-                            .collect::<Vec<_>>(),
-                    )
+                    Ok::<_, ConvError>(rows.iter().map(chat_row_to_json).collect::<Vec<_>>())
                 })
             },
         )
@@ -755,7 +809,7 @@ async fn delete_conversation_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((workspace_id, chat_id)): Path<(Uuid, Uuid)>,
-) -> Result<StatusCode, ConvError> {
+) -> Result<Json<Value>, ConvError> {
     let user = extract_user(&state, &headers).await?;
     let runtime = require_runtime(&state)?;
     let user_id = user.id.clone();
@@ -777,7 +831,7 @@ async fn delete_conversation_handler(
                         .client()
                         .execute(
                             &format!(
-                                "UPDATE {t_conv} SET archived_at = COALESCE(archived_at, clock_timestamp()) WHERE id = $1"
+                                "UPDATE {t_conv} SET deleted_at = COALESCE(deleted_at, clock_timestamp()) WHERE id = $1"
                             ),
                             &[&chat_id],
                         )
@@ -787,7 +841,7 @@ async fn delete_conversation_handler(
             },
         )
         .await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(json!({ "deleted": true })))
 }
 
 async fn move_conversation_handler(
@@ -938,7 +992,7 @@ struct MessagesQuery {
     #[serde(default)]
     limit: Option<i64>,
     #[serde(default)]
-    after_sequence: Option<i64>,
+    before: Option<i64>,
 }
 
 async fn list_messages_handler(
@@ -950,12 +1004,23 @@ async fn list_messages_handler(
     let user = extract_user(&state, &headers).await?;
     let runtime = require_runtime(&state)?;
     let user_id = user.id.clone();
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    let after_seq = query.after_sequence.unwrap_or(0);
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
 
-    let messages =
-        fetch_messages(runtime, workspace_id, &user_id, chat_id, after_seq, limit).await?;
-    Ok(Json(json!({ "messages": messages })))
+    let (_chat, messages, next_before, digest) = fetch_messages_page(
+        runtime,
+        workspace_id,
+        &user_id,
+        chat_id,
+        query.before,
+        limit,
+    )
+    .await?;
+    Ok(Json(json!({
+        "messages": messages,
+        "nextBefore": next_before,
+        "hasGitHubProposals": false,
+        "digest": digest,
+    })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -964,7 +1029,9 @@ struct MessagesPagesBody {
     #[serde(default)]
     limit: Option<i64>,
     #[serde(default)]
-    after_sequence: Option<i64>,
+    before: Option<i64>,
+    #[serde(default)]
+    known: Vec<Option<String>>,
 }
 
 async fn list_messages_pages_handler(
@@ -976,22 +1043,41 @@ async fn list_messages_pages_handler(
     let user = extract_user(&state, &headers).await?;
     let runtime = require_runtime(&state)?;
     let user_id = user.id.clone();
-    let limit = body.limit.unwrap_or(100).clamp(1, 500);
-    let after_seq = body.after_sequence.unwrap_or(0);
+    let limit = body.limit.unwrap_or(50).clamp(1, 200);
+    let known_first = body
+        .known
+        .first()
+        .and_then(|k| k.as_deref())
+        .map(str::to_string);
 
-    let messages =
-        fetch_messages(runtime, workspace_id, &user_id, chat_id, after_seq, limit).await?;
-    Ok(Json(json!({ "messages": messages, "nextCursor": null })))
+    let (chat, messages, next_before, digest) =
+        fetch_messages_page(runtime, workspace_id, &user_id, chat_id, body.before, limit).await?;
+    let page = if known_first.as_deref() == Some(digest.as_str()) {
+        json!({ "digest": digest })
+    } else {
+        json!({
+            "digest": digest,
+            "value": {
+                "messages": messages,
+                "nextBefore": next_before,
+                "hasGitHubProposals": false,
+            },
+        })
+    };
+    Ok(Json(json!({
+        "chat": chat,
+        "pages": [page],
+    })))
 }
 
-async fn fetch_messages(
+async fn fetch_messages_page(
     runtime: &tulipfarm_workspace_storage::WorkspaceRuntime,
     workspace_id: Uuid,
     user_id: &str,
     chat_id: Uuid,
-    after_seq: i64,
+    before: Option<i64>,
     limit: i64,
-) -> Result<Vec<Value>, ConvError> {
+) -> Result<(Value, Vec<Value>, Option<i64>, String), ConvError> {
     let uid = user_id.to_string();
     runtime
         .transaction_try(
@@ -1002,40 +1088,92 @@ async fn fetch_messages(
                 Box::pin(async move {
                     let actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &uid, LockMode::Read).await?;
-                    let _ =
+                    let chat =
                         require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
                     let t_msg = qualified(&tx.schema, "tf_conversation_messages");
                     let t_parts = qualified(&tx.schema, "tf_conversation_parts");
-                    let after_seq_i32 = i32::try_from(after_seq).unwrap_or(i32::MAX);
+                    let t_turns = qualified(&tx.schema, "tf_conversation_turns");
+                    let before_i32 = before.and_then(|b| i32::try_from(b).ok());
                     let rows = tx
                         .tx
                         .client()
                         .query(
                             &format!(
-                                "SELECT m.id, m.sequence, m.author_kind, m.membership_id, m.created_at, \
-                                 COALESCE((SELECT jsonb_agg(jsonb_build_object('ordinal', p.ordinal, 'kind', p.kind, 'version', p.version, 'text', p.text) ORDER BY p.ordinal) \
-                                           FROM {t_parts} p WHERE p.message_id = m.id), '[]'::jsonb) AS parts \
+                                "SELECT m.id, m.sequence, m.author_kind, m.created_at, \
+                                 COALESCE((SELECT jsonb_agg( \
+                                   CASE p.kind \
+                                     WHEN 'text' THEN jsonb_strip_nulls(jsonb_build_object('kind', p.kind, 'text', p.text, 'content', p.rich_content)) \
+                                     WHEN 'attachment' THEN jsonb_build_object('kind', p.kind, 'attachmentId', to_jsonb(p)->>'attachment_id') \
+                                     WHEN 'file' THEN jsonb_build_object('kind', p.kind, 'fileId', to_jsonb(p)->>'file_id') \
+                                     WHEN 'google-file' THEN jsonb_build_object('kind', p.kind, 'fileId', to_jsonb(p)->'google_file'->>'fileId', 'name', to_jsonb(p)->'google_file'->>'name', 'mimeType', to_jsonb(p)->'google_file'->>'mimeType') \
+                                     WHEN 'request' THEN jsonb_build_object('kind', p.kind, 'requestId', to_jsonb(p)->>'request_id') \
+                                     WHEN 'response' THEN jsonb_build_object('kind', p.kind, 'responseId', to_jsonb(p)->>'response_id') \
+                                     WHEN 'layout' THEN jsonb_build_object('kind', p.kind, 'text', p.text, 'layout', to_jsonb(p)->'layout') \
+                                     WHEN 'layout-action' THEN jsonb_build_object('kind', p.kind, 'action', to_jsonb(p)->'layout_action') \
+                                     WHEN 'code-session' THEN jsonb_build_object('kind', p.kind, 'sessionId', to_jsonb(p)->>'code_session_id') \
+                                     WHEN 'skill' THEN jsonb_build_object('kind', p.kind, 'skillId', to_jsonb(p)->>'skill_id', 'revision', COALESCE((to_jsonb(p)->>'skill_revision')::int, 1), 'name', COALESCE(to_jsonb(p)->>'skill_name', '')) \
+                                     WHEN 'skill-use' THEN jsonb_build_object('kind', p.kind, 'skillId', to_jsonb(p)->>'skill_id', 'revision', COALESCE((to_jsonb(p)->>'skill_revision')::int, 1), 'name', COALESCE(to_jsonb(p)->>'skill_name', '')) \
+                                     ELSE jsonb_build_object('kind', p.kind, 'approvalId', to_jsonb(p)->>'approval_id') \
+                                   END ORDER BY p.ordinal) \
+                                   FROM {t_parts} p WHERE p.message_id = m.id), '[]'::jsonb) AS parts, \
+                                 CASE WHEN t.id IS NULL THEN NULL ELSE jsonb_build_object( \
+                                   'id', t.id, \
+                                   'status', t.status, \
+                                   'responder', t.responder, \
+                                   'reason', t.reason, \
+                                   'finishedAt', t.finished_at, \
+                                   'model', to_jsonb(t)->>'model', \
+                                   'inputTokens', (to_jsonb(t)->>'input_tokens')::int, \
+                                   'outputTokens', (to_jsonb(t)->>'output_tokens')::int, \
+                                   'costMicrodollars', (to_jsonb(t)->>'cost_microdollars')::bigint, \
+                                   'durationMs', (to_jsonb(t)->>'duration_ms')::int, \
+                                   'reasoningSummary', to_jsonb(t)->>'reasoning_summary' \
+                                 ) END AS turn \
                                  FROM {t_msg} m \
-                                 WHERE m.conversation_id = $1 AND m.sequence > $2 \
-                                 ORDER BY m.sequence ASC LIMIT $3"
+                                 LEFT JOIN {t_turns} t ON t.source_message_id = m.id \
+                                 WHERE m.conversation_id = $1 \
+                                   AND ($2::int IS NULL OR m.sequence < $2) \
+                                 ORDER BY m.sequence DESC LIMIT $3"
                             ),
-                            &[&chat_id, &after_seq_i32, &limit],
+                            &[&chat_id, &before_i32, &(limit + 1)],
                         )
                         .await?;
-                    Ok::<_, ConvError>(
-                        rows.into_iter()
-                            .map(|r| {
-                                json!({
-                                    "id": r.get::<_, Uuid>(0),
-                                    "sequence": get_i64(&r, 1),
-                                    "authorKind": r.get::<_, String>(2),
-                                    "membershipId": r.get::<_, Option<Uuid>>(3),
-                                    "createdAt": r.get::<_, DateTime<Utc>>(4).to_rfc3339(),
-                                    "parts": r.get::<_, Value>(5),
-                                })
+                    let has_more = rows.len() as i64 > limit;
+                    let mut page_rows = if has_more {
+                        rows[..limit as usize].to_vec()
+                    } else {
+                        rows
+                    };
+                    page_rows.reverse();
+                    let next_before = if has_more {
+                        page_rows.first().map(|r| get_i64(r, 1))
+                    } else {
+                        None
+                    };
+                    let messages: Vec<Value> = page_rows
+                        .into_iter()
+                        .map(|r| {
+                            json!({
+                                "id": r.get::<_, Uuid>(0),
+                                "sequence": get_i64(&r, 1),
+                                "author": r.get::<_, String>(2),
+                                "createdAt": r.get::<_, DateTime<Utc>>(3).to_rfc3339(),
+                                "parts": r.get::<_, Value>(4),
+                                "turn": r.get::<_, Option<Value>>(5),
+                                "tools": [],
+                                "calendarResults": [],
                             })
-                            .collect(),
-                    )
+                        })
+                        .collect();
+                    let digest = hex::encode(Sha256::digest(
+                        serde_json::to_vec(&json!({
+                            "messages": &messages,
+                            "nextBefore": &next_before,
+                            "hasGitHubProposals": false,
+                        }))
+                        .unwrap_or_default(),
+                    ));
+                    Ok::<_, ConvError>((chat, messages, next_before, digest))
                 })
             },
         )
