@@ -119,6 +119,7 @@ struct HttpErrorKey {
     error_code: String,
 }
 
+#[derive(Clone)]
 struct HistogramAcc {
     count: u64,
     sum: f64,
@@ -150,6 +151,7 @@ struct TelemetryBuffer {
     http_requests: HashMap<HttpMetricKey, u64>,
     http_errors: HashMap<HttpErrorKey, u64>,
     http_durations: HashMap<HttpMetricKey, HistogramAcc>,
+    metrics_dirty: bool,
     logs: Vec<Value>,
 }
 
@@ -166,7 +168,7 @@ struct OtlpConfig {
 
 pub struct CloudTelemetry {
     cfg: Option<OtlpConfig>,
-    last_flush_unix_nano: Mutex<u64>,
+    process_start_unix_nano: u64,
     buf: Mutex<TelemetryBuffer>,
 }
 
@@ -254,7 +256,7 @@ impl CloudTelemetry {
 
         let telemetry = Arc::new(Self {
             cfg,
-            last_flush_unix_nano: Mutex::new(now_unix_nano()),
+            process_start_unix_nano: now_unix_nano(),
             buf: Mutex::new(TelemetryBuffer::default()),
         });
 
@@ -350,6 +352,7 @@ impl CloudTelemetry {
             };
             *buf.http_errors.entry(err_key).or_insert(0) += 1;
         }
+        buf.metrics_dirty = true;
 
         if (!is_health || status >= 400) && buf.logs.len() < 500 {
             let (sev_num, sev_text) = if status >= 500 {
@@ -427,12 +430,17 @@ impl CloudTelemetry {
         };
         let (requests, errors, durations, logs) = {
             let mut buf = self.buf.lock().unwrap_or_else(|e| e.into_inner());
-            (
-                std::mem::take(&mut buf.http_requests),
-                std::mem::take(&mut buf.http_errors),
-                std::mem::take(&mut buf.http_durations),
-                std::mem::take(&mut buf.logs),
-            )
+            let (reqs, errs, durs) = if buf.metrics_dirty {
+                buf.metrics_dirty = false;
+                (
+                    buf.http_requests.clone(),
+                    buf.http_errors.clone(),
+                    buf.http_durations.clone(),
+                )
+            } else {
+                (HashMap::new(), HashMap::new(), HashMap::new())
+            };
+            (reqs, errs, durs, std::mem::take(&mut buf.logs))
         };
 
         let resource = json!({
@@ -445,17 +453,8 @@ impl CloudTelemetry {
             ]
         });
 
-        let now_u64 = now_unix_nano();
-        let now_ns = now_u64.to_string();
-        let start_ns = {
-            let mut last = self
-                .last_flush_unix_nano
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let prev = *last;
-            *last = now_u64;
-            prev.to_string()
-        };
+        let now_ns = now_unix_nano().to_string();
+        let start_ns = self.process_start_unix_nano.to_string();
 
         if let Some(url) = &cfg.metrics_url
             && (!requests.is_empty() || !errors.is_empty() || !durations.is_empty())
@@ -476,7 +475,7 @@ impl CloudTelemetry {
                 metrics.push(json!({
                     "name": "cloud_http_requests",
                     "sum": {
-                        "aggregationTemporality": 1,
+                        "aggregationTemporality": 2,
                         "isMonotonic": true,
                         "dataPoints": data_points,
                     }
@@ -497,7 +496,7 @@ impl CloudTelemetry {
                 metrics.push(json!({
                     "name": "cloud_http_errors",
                     "sum": {
-                        "aggregationTemporality": 1,
+                        "aggregationTemporality": 2,
                         "isMonotonic": true,
                         "dataPoints": data_points,
                     }
@@ -522,7 +521,7 @@ impl CloudTelemetry {
                     "name": "cloud_http_request_duration",
                     "unit": "s",
                     "histogram": {
-                        "aggregationTemporality": 1,
+                        "aggregationTemporality": 2,
                         "dataPoints": data_points,
                     }
                 }));
@@ -546,7 +545,9 @@ impl CloudTelemetry {
                 .await
             {
                 Ok(resp) if !resp.status().is_success() => {
-                    tracing::warn!(status = %resp.status(), "OTLP metrics export rejected");
+                    let status = resp.status();
+                    let body = resp.text().await.unwrap_or_default();
+                    tracing::warn!(status = %status, body = %body, "OTLP metrics export rejected");
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "failed to export OTLP metrics");
@@ -576,7 +577,9 @@ impl CloudTelemetry {
                 .await
             {
                 Ok(resp) if !resp.status().is_success() => {
-                    tracing::warn!(status = %resp.status(), "OTLP logs export rejected");
+                    let status = resp.status();
+                    let body = resp.text().await.unwrap_or_default();
+                    tracing::warn!(status = %status, body = %body, "OTLP logs export rejected");
                 }
                 Err(err) => {
                     tracing::warn!(error = %err, "failed to export OTLP logs");
