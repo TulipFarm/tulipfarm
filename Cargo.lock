@@ -3613,6 +3613,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "tulipfarm-worker"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "deadpool-postgres",
+ "futures",
+ "serde",
+ "serde_json",
+ "temporalio-client",
+ "temporalio-common",
+ "temporalio-macros",
+ "temporalio-sdk",
+ "temporalio-workflow",
+ "thiserror",
+ "tokio",
+ "tokio-postgres",
+ "tracing",
+ "tulipfarm-access",
+ "tulipfarm-config",
+ "tulipfarm-db",
+ "tulipfarm-keyring",
+ "tulipfarm-object-storage",
+ "tulipfarm-telemetry",
+ "tulipfarm-workspace-storage",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "tulipfarm-workspace-storage"
 version = "0.1.0"
 dependencies = [
