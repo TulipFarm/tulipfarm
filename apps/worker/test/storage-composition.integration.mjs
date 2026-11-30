@@ -11,9 +11,10 @@ import { provisionTableRegistry } from '@tulipfarm/workspaces/table-registry';
 import { workspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { workspaceNames } from '../../../packages/workspace-storage/src/runtime.ts';
-import { createAuth } from '../../api/src/auth.ts';
-import { buildApp } from '../../api/src/app.ts';
-import { createTemporalClient } from '../../api/src/temporal.ts';
+import { startRustApiServer } from '@tulipfarm/test-harness/api-server';
+import { createTestSession } from '@tulipfarm/test-harness/auth';
+import { createTemporalClient } from '@tulipfarm/test-harness/temporal';
+import { startTurnstileStub } from '@tulipfarm/test-harness/turnstile';
 import { readMigrations } from '../../database/src/migrations.ts';
 import { createWorkspaceMember } from '../../../packages/tables/test/fixture.mjs';
 
@@ -27,12 +28,12 @@ test(
     const oldEnv = { ...process.env };
     delete process.env.TURNSTILE_SITE_KEY;
     delete process.env.TURNSTILE_SECRET_KEY;
-    const originalFetch = globalThis.fetch;
-    t.mock.method(globalThis, 'fetch', async (url, options) => {
-      if (url !== 'https://challenges.cloudflare.com/turnstile/v0/siteverify') return originalFetch(url, options);
-      assert.equal(options.body.get('response'), 'XXXX.DUMMY.TOKEN.XXXX');
-      return Response.json({ success: true, metadata: { result_with_testing_key: true } });
+    const turnstile = await startTurnstileStub(request => {
+      assert.equal(request.response, 'XXXX.DUMMY.TOKEN.XXXX');
+      return { success: true, metadata: { result_with_testing_key: true } };
     });
+    process.env.TURNSTILE_SITEVERIFY_URL = turnstile.url;
+    t.after(() => turnstile.close());
     if (process.env.AGENT_TEST_USE_LOCAL_WRITER_FOR_READS === '1') {
       process.env.R2_SOUL_READ_ACCESS_KEY_ID = process.env.R2_ACCESS_KEY_ID;
       process.env.R2_SOUL_READ_SECRET_ACCESS_KEY = process.env.R2_SECRET_ACCESS_KEY;
@@ -148,28 +149,17 @@ test(
         delete ordinaryEnv[key];
       delete process.env.WORKSPACE_MIGRATION_KEY;
       const users = [];
+      const sessions = [];
       for (const name of ['Composition A', 'Composition B']) {
-        let link;
-        const auth = createAuth(
-          identityPool,
-          async data => {
-            link = data.url;
-          },
-          async () => {},
-        );
-        await auth.api.signInMagicLink({
-          headers: new Headers({ origin: 'http://localhost:5173' }),
-          body: { email: `${randomUUID()}@example.com`, name },
+        const session = await createTestSession(identityPool, {
+          email: `${randomUUID()}@example.com`,
+          name,
+          origin: 'http://localhost:5173',
         });
-        const result = await auth.handler(new Request(link));
-        const cookie = result.headers
-          .getSetCookie()
-          .map(value => value.split(';')[0])
-          .join('; ');
-        users.push({ cookie, origin: 'http://localhost:5173' });
+        sessions.push(session);
+        users.push(session.headers);
       }
-      app = buildApp();
-      app.log.level = 'error';
+      app = await startRustApiServer({ env: { ...process.env } });
       startWorker('src/storage-worker.ts', maintenanceEnv);
       let ordinary = startWorker('src/worker.ts', ordinaryEnv);
       for (const [index, headers] of users.entries()) {
@@ -373,16 +363,8 @@ test(
         values: { [field]: { kind: 'text', value: 'invoice-private-value' } },
       });
       assert.deepEqual(row.values, { [field]: { kind: 'text', value: 'invoice-private-value' } });
-      const recipient = await createAuth(
-        identityPool,
-        async () => {},
-        async () => {},
-      ).api.getSession({ headers: new Headers(users[1]) });
-      const inviter = await createAuth(
-        identityPool,
-        async () => {},
-        async () => {},
-      ).api.getSession({ headers: new Headers(headers) });
+      const recipient = sessions[1];
+      const inviter = sessions[0];
       const memberRuntime = workspaceRuntime(identityPool);
       let businessMember;
       try {
@@ -500,9 +482,7 @@ test(
       });
       await approve(backfill);
       await app.close();
-      app = buildApp();
-      app.log.level = 'error';
-      await app.ready();
+      app = await startRustApiServer({ env: { ...process.env } });
       await setTimeout(3000);
       assert.equal(
         (await request('GET', `${chatA.base}/${backfill.id}/status`, headers)).status,

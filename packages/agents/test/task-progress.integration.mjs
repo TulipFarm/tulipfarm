@@ -21,7 +21,7 @@ import { createModelRouteHealth } from '../src/model-health.ts';
 import { createTaskApprovals, createTaskApprovalDecision } from '../src/task-approvals.ts';
 import { createAgentExecutor } from '../src/executor.ts';
 import { savedTaskAgent } from './task-fixture.mjs';
-import { createAuth } from '../../../apps/api/dist/auth.js';
+import { createTestSession, startRustApiServer } from '@tulipfarm/test-harness';
 import { encryptCredential } from '../../workspaces/src/credentials.ts';
 import { nativeReply, useCall } from './native-fixture.mjs';
 import { modelCatalogOf } from '../../../apps/worker/test/model-catalog-fixture.mjs';
@@ -113,22 +113,12 @@ test(
         await readFile(new URL(`../../../apps/database/migrations/${name}`, import.meta.url), 'utf8'),
       );
     identity = new Pool({ connectionString: db.connectionString, options: '-c search_path=app' });
-    const links = [],
-      auth = createAuth(
-        identity,
-        async ({ url }) => links.push(url),
-        async () => {},
-      );
-    await auth.api.signInMagicLink({
-      headers: new Headers({ origin: process.env.WEB_ORIGIN }),
-      body: { email: `${randomUUID()}@example.com`, name: 'Task owner' },
+    const testSession = await createTestSession(identity, {
+      email: `${randomUUID()}@example.com`,
+      name: 'Task owner',
     });
-    const response = await auth.handler(new Request(links.pop()));
-    const cookie = response.headers
-      .getSetCookie()
-      .map(value => value.split(';')[0])
-      .join('; ');
-    const user = (await auth.api.getSession({ headers: new Headers({ cookie }) })).user.id;
+    const cookie = testSession.cookie;
+    const user = testSession.user.id;
     const stream = await workspaceTableMigrations(),
       w = await db.create(stream),
       table = name => `"${w.names.schema}"."${name}"`,
@@ -272,19 +262,16 @@ test(
         )
       ).rows;
     async function startApi() {
-      const child = fork(new URL('../../../apps/api/test/task-progress-process.mjs', import.meta.url), [], {
-        // The API validates the model catalog at startup, so it needs the same served model as the worker.
-        env: { ...process.env, MODEL_CATALOG: modelCatalogOf(['claude-opus']), ANTHROPIC_API_KEY: 'synthetic-only' },
-        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      const server = await startRustApiServer({
+        databaseUrl: db.connectionString,
+        env: {
+          ...process.env,
+          MODEL_CATALOG: modelCatalogOf(['claude-opus']),
+          ANTHROPIC_API_KEY: 'synthetic-only',
+        },
       });
-      apis.push(child);
-      const [message] = await Promise.race([
-        once(child, 'message'),
-        once(child, 'exit').then(([code]) => {
-          throw new Error(`API exited ${code}`);
-        }),
-      ]);
-      return { child, address: message.address };
+      apis.push(server.child);
+      return { child: server.child, address: server.baseUrl };
     }
     async function startWorker(holdFirst = false, lateAccountingRollback = false) {
       const child = fork(new URL('../../../apps/worker/test/task-progress-process.mjs', import.meta.url), [], {

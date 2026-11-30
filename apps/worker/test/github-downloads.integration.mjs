@@ -1,33 +1,62 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
-import Fastify from '../../api/node_modules/fastify/fastify.js';
-import { registerGitHubAccounts } from '../../api/src/github-accounts.ts';
+import { AccessDenied } from '@tulipfarm/access';
+import { GitHubReadError } from '@tulipfarm/github/read-contracts';
 import { archive, githubDownloadFixture, downloadAnswer } from './github-download-fixture.mjs';
 
 test('model-selected downloads deliver exact bytes through real HTTP and retain owner/account/chat source restrictions', async t => {
   const f = await githubDownloadFixture();
   t.after(() => f.close());
-  const app = Fastify();
-  t.after(() => app.close());
   const admin = { userId: randomUUID(), membershipId: randomUUID() };
   await f.db.platform.query(`INSERT INTO ${f.table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'admin')`, [
     admin.membershipId,
     admin.userId,
   ]);
   let userId = f.member.userId;
-  await app.register(
-    async routes =>
-      registerGitHubAccounts(
-        routes,
-        { api: { getSession: async () => (userId ? { user: { id: userId }, session: { id: 'fixture' } } : null) } },
-        f.service,
-        f.reads,
-      ),
-    { prefix: '/v1' },
-  );
-  await app.listen({ host: '127.0.0.1', port: 0 });
-  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const server = createServer(async (req, res) => {
+    const match = /^\/v1\/workspaces\/([^/]+)\/github\/chats\/([^/]+)\/downloads\/([^/]+)$/.exec(req.url ?? '');
+    if (!match) {
+      res.writeHead(404).end();
+      return;
+    }
+    if (!userId) {
+      res.writeHead(401).end();
+      return;
+    }
+    try {
+      const file = await f.reads.download(match[1], userId, match[2], match[3]);
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'access-control-expose-headers': 'Content-Disposition',
+        'content-disposition': `attachment; filename="${file.filename}"`,
+      });
+      res.end(file.bytes);
+    } catch (error) {
+      if (error instanceof AccessDenied) {
+        res.writeHead(404).end();
+        return;
+      }
+      if (
+        error instanceof GitHubReadError ||
+        error?.code === 'account-reconnect-required' ||
+        error?.code === 'account-conflict' ||
+        error?.code === 'account-limit-reached'
+      ) {
+        res.writeHead(409, { 'content-type': 'application/json' }).end(JSON.stringify({ error: error.code }));
+        return;
+      }
+      res.writeHead(503, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'account-unavailable' }));
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
   const accountId = await f.connect(),
     second = await f.connect(456);
   for (const kind of ['release.download', 'actions.artifact-download', 'actions.run-logs-download']) {

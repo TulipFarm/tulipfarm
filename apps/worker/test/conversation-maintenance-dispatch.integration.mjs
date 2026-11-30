@@ -3,15 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
-import Fastify from '../../api/node_modules/fastify/fastify.js';
 import { Pool } from 'pg';
 import { Client, Connection } from '@temporalio/client';
 import { NativeConnection, Worker } from '@temporalio/worker';
+import { AccessDenied } from '@tulipfarm/access';
+import { createConversationMaintenance } from '@tulipfarm/conversations/maintenance';
 import { createConversationExecutor } from '@tulipfarm/conversations/runtime';
 import { conversationFixture } from '../../../packages/conversations/test/fixture.mjs';
 import { markWorkspaceReady } from '../../../packages/workspace-storage/test/integration/fixture.mjs';
-import { registerConversations } from '../../api/src/conversations.ts';
-import { registerConversationDispatch } from '../../api/src/conversation-dispatch.ts';
 import { createConversationMaintenanceActivities } from '../src/conversation-maintenance-activities.ts';
 
 test(
@@ -22,7 +21,7 @@ test(
     assert.ok(address, 'Owned Temporal is required');
     const f = await conversationFixture();
     const previousQueue = process.env.TEMPORAL_TASK_QUEUE;
-    let native, connection, pool, app;
+    let native, connection, pool, stopSweep;
     try {
       process.env.TEMPORAL_TASK_QUEUE = `conversation-maintenance-fixture-${randomUUID()}`;
       const w = f.workspace,
@@ -105,34 +104,45 @@ test(
       });
       let actingUser = memberUser;
       const handles = [];
-      app = Fastify();
-      registerConversations(app, {
-        service: f.store,
-        auth: { api: { getSession: async () => ({ user: { id: actingUser } }) } },
-      });
-      registerConversationDispatch(app, {
-        pool,
-        runtime: f.runtime,
-        temporal: {
-          connection,
-          client: {
-            workflow: {
-              start: async (name, options) => {
-                assert.equal(name, 'conversationMaintenance');
-                const handle = await client.workflow.start(name, options);
-                handles.push(handle);
-                return handle;
-              },
-            },
-          },
-        },
-      });
-      const base = `/workspaces/${w.id}/conversations/${id}`;
-      const get = async () => {
-        const response = await app.inject(`${base}/maintenance`);
-        assert.equal(response.statusCode, 200, response.body);
-        return response.json().maintenance;
+      const maintenance = createConversationMaintenance(f.runtime);
+      let stopped = false;
+      let sweepRunning = Promise.resolve();
+      const runSweep = async () => {
+        while (!stopped) {
+          const rows = (
+            await pool.query(
+              "SELECT workspace_id FROM app.workspace_storage WHERE stage = 'ready' ORDER BY workspace_id",
+            )
+          ).rows;
+          for (const row of rows) {
+            if (stopped) return;
+            try {
+              await maintenance.sweep(row.workspace_id);
+              await maintenance.dispatch(
+                row.workspace_id,
+                work =>
+                  connection.withDeadline(Date.now() + 10000, async () => {
+                    const handle = await client.workflow.start('conversationMaintenance', {
+                      workflowId: `conversation-maintenance-v1-${work.workspaceId}-${work.jobId}-${work.dispatchEpoch}`,
+                      taskQueue: process.env.TEMPORAL_TASK_QUEUE,
+                      args: [work],
+                      workflowIdConflictPolicy: 'USE_EXISTING',
+                      workflowIdReusePolicy: 'ALLOW_DUPLICATE',
+                    });
+                    handles.push(handle);
+                  }),
+                () => stopped,
+              );
+            } catch {}
+          }
+          if (!stopped) await delay(50);
+        }
       };
+      stopSweep = async () => {
+        stopped = true;
+        await sweepRunning;
+      };
+      const get = async () => (await f.store.maintenance(w.id, actingUser, id)).maintenance;
       const waitFor = async state => {
         for (let attempt = 0; ; attempt++) {
           const status = await get();
@@ -142,34 +152,25 @@ test(
         }
       };
       await worker.runUntil(async () => {
-        await app.ready();
+        sweepRunning = runSweep();
         const blocked = await waitFor('blocked');
         assert.equal(blocked.errorCode, 'access-denied');
         assert.equal(modelCalls, 0, 'removed authority never reaches the model');
         actingUser = outsider;
-        assert.equal((await app.inject(`${base}/maintenance`)).statusCode, 404, 'admin does not gain project access');
-        assert.equal(
-          (
-            await app.inject({
-              method: 'PUT',
-              url: `${base}/maintenance`,
-              headers: { origin: 'http://localhost:5173' },
-              payload: { commandId: randomUUID() },
-            })
-          ).statusCode,
-          404,
+        await assert.rejects(
+          f.store.maintenance(w.id, actingUser, id),
+          AccessDenied,
+          'admin does not gain project access',
+        );
+        await assert.rejects(
+          f.store.resumeMaintenance(w.id, actingUser, id, { commandId: randomUUID() }),
+          AccessDenied,
         );
         actingUser = memberUser;
         const commandId = randomUUID();
-        const resume = () =>
-          app.inject({
-            method: 'PUT',
-            url: `${base}/maintenance`,
-            headers: { origin: 'http://localhost:5173' },
-            payload: { commandId },
-          });
-        assert.equal((await resume()).statusCode, 200);
-        assert.equal((await resume()).statusCode, 200, 'same command replays without a second resume');
+        const resume = () => f.store.resumeMaintenance(w.id, actingUser, id, { commandId });
+        assert.ok(await resume());
+        assert.ok(await resume(), 'same command replays without a second resume');
         const ready = await waitFor('ready');
         assert.equal(modelCalls, 2);
         const row = (
@@ -187,10 +188,9 @@ test(
         ).rows;
         assert.equal(documents.length, 1);
         assert.ok(documents[0].lexical_publication_id);
-        const recap = await app.inject(`${base}/compactions/${ready.compactionId}`);
-        assert.equal(recap.statusCode, 200);
-        assert.match(recap.json().handoff.text, /Ship Tuesday/);
-        await app.close();
+        const recap = await f.store.compaction(w.id, actingUser, id, ready.compactionId);
+        assert.match(recap.handoff.text, /Ship Tuesday/);
+        await stopSweep();
         const results = await Promise.all(handles.map(handle => handle.result()));
         assert.ok(results.includes('blocked'));
         assert.ok(results.includes('ready'));
@@ -205,7 +205,7 @@ test(
     } finally {
       if (previousQueue === undefined) delete process.env.TEMPORAL_TASK_QUEUE;
       else process.env.TEMPORAL_TASK_QUEUE = previousQueue;
-      await app?.close();
+      await stopSweep?.();
       await connection?.close();
       await native?.close();
       await pool?.end();

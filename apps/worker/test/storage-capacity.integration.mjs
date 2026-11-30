@@ -22,8 +22,9 @@ import {
   verifyWorkspaceIsolation,
 } from '../../../packages/workspace-storage/src/provisioning.ts';
 import { workspaceNames } from '../../../packages/workspace-storage/src/runtime.ts';
-import { createAuth } from '../../api/src/auth.ts';
-import { createTemporalClient } from '../../api/src/temporal.ts';
+import { startRustApiServer } from '@tulipfarm/test-harness/api-server';
+import { createTestSession } from '@tulipfarm/test-harness/auth';
+import { createTemporalClient } from '@tulipfarm/test-harness/temporal';
 import { readMigrations } from '../../database/src/migrations.ts';
 import { grantApplicationAccess } from '../../database/src/postgres.ts';
 import { startNativePostgres } from './capacity-native-postgres.mjs';
@@ -694,29 +695,15 @@ test(
         temporal.connection.workflowService.getSystemInfo({}),
       );
       for (let index = 0; index < dimensions.httpUsers; index++) {
-        let link;
-        const auth = createAuth(
-          identityPool,
-          async data => {
-            link = data.url;
-          },
-          async () => {},
-        );
-        await auth.api.signInMagicLink({
-          headers: new Headers({ origin: process.env.WEB_ORIGIN }),
-          body: { email: `${randomUUID()}@example.com`, name: 'Capacity synthetic user' },
+        const session = await createTestSession(identityPool, {
+          email: `${randomUUID()}@example.com`,
+          name: 'Capacity synthetic user',
+          secret: process.env.BETTER_AUTH_SECRET,
+          origin: process.env.WEB_ORIGIN,
         });
-        const result = await auth.handler(new Request(link));
-        const cookie = result.headers
-          .getSetCookie()
-          .map(value => value.split(';')[0])
-          .join('; ');
-        assert.ok(cookie);
-        knownSecrets.push(cookie);
-        const headers = { cookie, origin: process.env.WEB_ORIGIN };
-        const session = await auth.api.getSession({ headers: new Headers(headers) });
-        assert.ok(session);
-        users.push({ headers, id: session.user.id });
+        assert.ok(session.cookie);
+        knownSecrets.push(session.cookie);
+        users.push({ headers: session.headers, id: session.user.id });
       }
       sampling = true;
       sampler = (async () => {
@@ -832,15 +819,13 @@ test(
       for (let index = 0; index < 2; index++) startProcess('../src/worker.ts', ordinaryEnv, `capacity-worker-${index}`);
       const apis = [];
       for (let index = 0; index < 2; index++) {
-        const child = startProcess('../../api/src/server.ts', apiEnv, `capacity-api-${index}`);
-        const address = await waitFor(
-          async () => /Server listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(child.capacityLogs)?.[1],
-          Boolean,
-          'api-listen',
-        );
-        apis.push(address);
-        await request(address, 'GET', '/v1/health/live');
-        const session = await request(address, 'GET', '/v1/auth/get-session', users[index]);
+        const server = await startRustApiServer({ env: apiEnv });
+        server.process.capacityLabel = `capacity-api-${index}`;
+        server.process.capacityLogs = server.logs();
+        processes.push(server.process);
+        apis.push(server.origin);
+        await request(server.origin, 'GET', '/v1/health/live');
+        const session = await request(server.origin, 'GET', '/v1/auth/get-session', users[index]);
         assert.equal(session.user.id, users[index].id);
       }
       await waitFor(

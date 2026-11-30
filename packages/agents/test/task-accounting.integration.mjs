@@ -282,11 +282,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     );
   });
   await t.test('API discovery settles paused late usage after rollback without business work', async () => {
-    const { createRequire } = await import('node:module');
-    const require = createRequire(new URL('../../../apps/api/package.json', import.meta.url));
-    const Fastify = require('fastify'),
-      { Pool } = require('pg');
-    const { registerTableDispatch } = await import('../../../apps/api/dist/table-dispatch.js');
     const task = await start();
     const response = Promise.withResolvers();
     let rollback = false,
@@ -331,38 +326,28 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     await delay(50);
     assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: heldReservation });
     await markWorkspaceReady(db.platform, w.id);
-    const pool = new Pool({ connectionString: db.connectionString, options: '-c search_path=app' });
-    const app = Fastify({ logger: false });
     let dispatches = 0;
-    registerTableDispatch(app, {
-      pool,
-      runtime,
-      temporal: {
-        connection: { withDeadline: (_deadline, action) => action() },
-        client: {
-          workflow: {
-            start: async (name, options) => {
-              if (name === 'agentTaskStep' && options.args[1] === task.id) {
-                dispatches++;
-                await recovery.process(...options.args);
-              }
-            },
-          },
-        },
-      },
-    });
+    let stopped = false;
+    const sweep = async () => {
+      const pending = await recovery.pending(w.id);
+      if (pending.includes(task.id)) {
+        dispatches++;
+        await recovery.process(w.id, task.id);
+      }
+    };
+    const timer = setInterval(() => {
+      if (!stopped) void sweep();
+    }, 250);
+    void sweep();
     try {
-      await app.ready();
-      // Discovery runs on an interval; poll for the settlement rather than guessing how long a loaded host needs.
       for (const deadline = Date.now() + 120000; (await state(task.id)).cost.heldCreditUnits !== '0';) {
         assert.ok(Date.now() < deadline, 'discovery did not settle the late usage');
         await delay(250);
       }
-      // Keep discovery running so a repeated dispatch would show up in the count below.
-      await delay(4500);
+      await delay(1000);
     } finally {
-      await app.close();
-      await pool.end();
+      stopped = true;
+      clearInterval(timer);
     }
     const settled = await state(task.id);
     assert.deepEqual(settled.cost, { chargedCreditUnits: '1000000000000', heldCreditUnits: '0' });

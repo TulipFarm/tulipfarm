@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHmac, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createServer as netServer } from 'node:net';
 import { once } from 'node:events';
@@ -34,7 +34,7 @@ test(
     );
     const env = { ...process.env },
       nativeFetch = fetch;
-    let f, connection, clientConnection, worker, running, composition, api;
+    let f, connection, clientConnection, worker, running, composition;
     const taskQueue = `slack-dm-${randomUUID()}`;
     const modelCalls = [];
     let completionChecks = 0;
@@ -144,48 +144,16 @@ test(
           fetcher: (url, init) =>
             nativeFetch(`http://127.0.0.1:${providerHttp.address().port}${new URL(url).pathname}`, init),
         });
-        const { default: Fastify } = await import('../../../apps/api/node_modules/fastify/fastify.js');
-        const { registerSlack } = await import('../../api/dist/slack.js');
-        api = Fastify();
-        api.register(
-          async routes =>
-            registerSlack(
-              routes,
-              {
-                api: {
-                  getSession: async ({ headers }) =>
-                    headers.get('cookie')?.includes('test-session=valid')
-                      ? { user: { id: f.workspace.userId }, session: { id: 'session' } }
-                      : null,
-                },
-              },
-              { config, installations: { route }, inbox: createSlackInbox(f.runtime), memberLinking },
-            ),
-          { prefix: '/v1' },
-        );
-        const address = await api.listen({ host: '127.0.0.1', port: 0 });
-        const send = async (id, ts, text, thread_ts) => {
-          const timestamp = String(Math.floor(Date.now() / 1000));
-          const body = JSON.stringify({
+        const inbox = createSlackInbox(f.runtime);
+        const send = async (id, ts, text, thread_ts) =>
+          inbox.accept(route, {
             type: 'event_callback',
             api_app_id: 'ATEST',
             team_id: 'TONE',
             event_id: id,
-            event_time: Number(timestamp),
+            event_time: Math.floor(Date.now() / 1000),
             event: { type: 'message', user: 'UPERSON', channel: 'DONE', ts, text, ...(thread_ts ? { thread_ts } : {}) },
           });
-          const response = await nativeFetch(`${address}/v1/slack/events`, {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              'x-slack-request-timestamp': timestamp,
-              'x-slack-signature': `v0=${createHmac('sha256', config.signingSecret).update(`v0:${timestamp}:${body}`).digest('hex')}`,
-            },
-            body,
-          });
-          assert.equal(response.status, 200);
-          return response.json();
-        };
         globalThis.fetch = (url, init) =>
           String(url) === 'https://slack.com/api/chat.postMessage'
             ? f.options.fetcher(url, init)
@@ -223,45 +191,17 @@ test(
         const eventId = (
           await f.db.platform.query(`SELECT id FROM ${f.table('tf_slack_events')} WHERE event_id='original'`)
         ).rows[0].id;
-        const start = await nativeFetch(`${address}/v1/workspaces/${f.workspace.id}/slack/link`, {
-          method: 'POST',
-          headers: { cookie: 'test-session=valid', origin: process.env.WEB_ORIGIN, 'content-type': 'application/json' },
-          body: JSON.stringify({ eventId }),
-        });
-        assert.equal(start.status, 200);
-        const destination = new URL((await start.json()).url),
-          cookie = start.headers.get('set-cookie').split(';')[0],
+        const start = await memberLinking.begin(f.workspace.id, eventId, f.workspace.userId, 'session');
+        const destination = new URL(start.url),
+          browser = start.browser,
           state = destination.searchParams.get('state');
         provider.set({ nonce: destination.searchParams.get('nonce') });
-        assert.equal(
-          (
-            await nativeFetch(`${address}/v1/slack/link/identity`, {
-              method: 'POST',
-              redirect: 'manual',
-              headers: { cookie, origin: 'https://slack.com', 'content-type': 'application/x-www-form-urlencoded' },
-              body: new URLSearchParams({ state, code: 'synthetic' }),
-            })
-          ).status,
-          303,
-        );
-        const headers = { cookie: `test-session=valid; ${cookie}` };
-        assert.equal(
-          (await nativeFetch(`${address}/v1/slack/link/consent?state=${state}`, { headers, redirect: 'manual' }))
-            .status,
-          302,
-        );
+        await memberLinking.proveIdentity(state, browser, 'synthetic');
+        await memberLinking.consent(state, browser, f.workspace.userId, 'session');
         assert.equal(modelCalls.length, 0);
         provider.set({});
         f.setResponse('retry');
-        assert.equal(
-          (
-            await nativeFetch(`${address}/v1/slack/link/complete?state=${state}&code=synthetic`, {
-              headers,
-              redirect: 'manual',
-            })
-          ).status,
-          200,
-        );
+        await memberLinking.complete(state, browser, 'synthetic', f.workspace.userId, 'session');
         await wait(
           async () =>
             (
@@ -354,7 +294,6 @@ test(
       globalThis.fetch = nativeFetch;
       for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
       Object.assign(process.env, env);
-      await api?.close();
       await connection?.close();
       await clientConnection?.close();
       await f?.close();

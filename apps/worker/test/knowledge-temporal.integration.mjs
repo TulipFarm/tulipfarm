@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { NativeConnection, Worker } from '@temporalio/worker';
 import { Client, Connection } from '@temporalio/client';
-import { knowledgeFixture } from '../../api/test/knowledge-fixture.mjs';
-import { startKnowledgeWorkflow } from '../../api/dist/knowledge-dispatch.js';
+import { knowledgeFixture } from './helpers/knowledge-fixture.mjs';
+import { startKnowledgeWorkflow } from '@tulipfarm/test-harness/temporal';
 import { createKnowledgeActivities } from '../dist/knowledge-activities.js';
 
 test(

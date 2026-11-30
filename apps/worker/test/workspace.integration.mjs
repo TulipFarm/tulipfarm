@@ -19,9 +19,10 @@ import { provisionTableRegistry } from '@tulipfarm/workspaces/table-registry';
 import { rotateWorkspaceCredentials, disableWorkspace } from '@tulipfarm/workspaces/operators';
 import { credentialKeyring, decryptCredential } from '../../../packages/workspaces/src/credentials.ts';
 import { workspaceNames, qualified, commonTables } from '../../../packages/workspace-storage/src/runtime.ts';
-import { createAuth } from '../../api/src/auth.ts';
-import { buildApp } from '../../api/src/app.ts';
-import { createTemporalClient } from '../../api/src/temporal.ts';
+import { startRustApiServer } from '@tulipfarm/test-harness/api-server';
+import { createTestSession } from '@tulipfarm/test-harness/auth';
+import { createTemporalClient } from '@tulipfarm/test-harness/temporal';
+import { startTurnstileStub } from '@tulipfarm/test-harness/turnstile';
 import { readMigrations } from '../../database/src/migrations.ts';
 
 test(
@@ -40,12 +41,12 @@ test(
     const oldEnv = { ...process.env };
     process.env.TURNSTILE_SITE_KEY = 'lifecycle-fixture-site';
     process.env.TURNSTILE_SECRET_KEY = 'lifecycle-fixture-secret';
-    const originalFetch = globalThis.fetch;
-    t.mock.method(globalThis, 'fetch', async (url, options) => {
-      if (url !== 'https://challenges.cloudflare.com/turnstile/v0/siteverify') return originalFetch(url, options);
-      assert.equal(options.body.get('response'), 'lifecycle-fixture-token');
-      return Response.json({ success: true, hostname: 'localhost', action: 'create_workspace' });
+    const turnstile = await startTurnstileStub(request => {
+      assert.equal(request.response, 'lifecycle-fixture-token');
+      return { success: true, hostname: 'localhost', action: 'create_workspace' };
     });
+    process.env.TURNSTILE_SITEVERIFY_URL = turnstile.url;
+    t.after(() => turnstile.close());
     if (process.env.AGENT_TEST_USE_LOCAL_WRITER_FOR_READS === '1') {
       process.env.R2_SOUL_READ_ACCESS_KEY_ID = process.env.R2_ACCESS_KEY_ID;
       process.env.R2_SOUL_READ_SECRET_ACCESS_KEY = process.env.R2_SECRET_ACCESS_KEY;
@@ -131,37 +132,17 @@ test(
           'WORKSPACE_MIGRATION_PREVIOUS_KEYS',
           'WORKSPACE_MIGRATION_REGISTRY_DATABASE_URL',
         ];
-        const saved = new Map(privileged.map(key => [key, process.env[key]]));
-        for (const key of privileged) delete process.env[key];
-        const instance = buildApp();
-        instance.log.level = 'error';
-        return instance
-          .ready()
-          .then(() => instance)
-          .finally(() => {
-            for (const [key, value] of saved) if (value !== undefined) process.env[key] = value;
-          });
+        const env = { ...process.env };
+        for (const key of privileged) delete env[key];
+        return startRustApiServer({ env });
       }
       async function signIn(name) {
-        let link;
-        const auth = createAuth(
-          identityPool,
-          async data => {
-            link = data.url;
-          },
-          async () => {},
-        );
-        await auth.api.signInMagicLink({
-          headers: new Headers({ origin: 'http://localhost:5173' }),
-          body: { email: `${randomUUID()}@example.com`, name },
+        const session = await createTestSession(identityPool, {
+          email: `${randomUUID()}@example.com`,
+          name,
+          origin: 'http://localhost:5173',
         });
-        const verified = await auth.handler(new Request(link));
-        const cookie = verified.headers
-          .getSetCookie()
-          .map(value => value.split(';')[0])
-          .join('; ');
-        const session = await auth.api.getSession({ headers: new Headers({ cookie }) });
-        return { headers: { cookie, origin: 'http://localhost:5173' }, userId: session.user.id };
+        return { headers: session.headers, userId: session.user.id };
       }
       const users = [await signIn('Workspace A'), await signIn('Workspace B')];
       app = await buildRuntimeApp();

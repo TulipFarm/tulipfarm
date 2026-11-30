@@ -6,7 +6,7 @@ import { NativeConnection, Worker } from '@temporalio/worker';
 import { Client, Connection } from '@temporalio/client';
 import { heartbeatFixture } from '../../../packages/google-workspace/test/heartbeat-fixture.mjs';
 import { createGoogleHeartbeatActivities, heartbeatProcessor } from '../dist/google-heartbeat-activities.js';
-import { dispatchGmailHeartbeat } from '../../api/dist/google-heartbeat-dispatch.js';
+import { dispatchGmailHeartbeat } from '@tulipfarm/test-harness/temporal';
 import { initialModelMapping, legacyModels } from '@tulipfarm/config';
 
 test(

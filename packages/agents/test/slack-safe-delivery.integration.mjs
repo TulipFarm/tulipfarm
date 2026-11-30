@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID, createHmac } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
@@ -31,7 +31,7 @@ test('GENERAL default answers use complete current audiences and retain private 
     general = true,
     loop = false,
     failModel = false;
-  let temporal, connection, clientConnection, worker, running, composition, api;
+  let temporal, connection, clientConnection, worker, running, composition;
   const originalEnv = { ...process.env };
   const server = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
@@ -232,10 +232,6 @@ test('GENERAL default answers use complete current audiences and retain private 
         : String(url).startsWith('https://slack.com/')
           ? fetcher(url, init)
           : native(url, init);
-    const { default: Fastify } = await import('../../../apps/api/node_modules/fastify/fastify.js');
-    const { registerSlack } = await import('../../../apps/api/dist/slack.js');
-    const { registerConversations } = await import('../../../apps/api/dist/conversations.js');
-    api = Fastify();
     const config = {
       appId: 'ATEST',
       signingSecret: 'fixture-signing-secret',
@@ -253,44 +249,19 @@ test('GENERAL default answers use complete current audiences and retain private 
         },
       },
     };
+    const route = { workspaceId: f.workspace.id, installationId, generation: 1 };
     process.env.WEB_ORIGIN = 'https://app.example.test';
     process.env.BETTER_AUTH_URL = 'https://api.example.test';
     process.env.ANTHROPIC_API_KEY = 'fixture';
-    api.register(
-      async routes =>
-        registerSlack(
-          routes,
-          { api: { getSession: async () => ({ user: { id: f.workspace.userId }, session: { id: 'fixture' } }) } },
-          {
-            config,
-            inbox,
-            channels,
-            installations: { route: async () => ({ workspaceId: f.workspace.id, installationId, generation: 1 }) },
-          },
-        ),
-      { prefix: '/v1' },
-    );
-    api.register(
-      async routes =>
-        registerConversations(routes, {
-          auth: { api: { getSession: async () => ({ user: { id: f.workspace.userId }, session: { id: 'fixture' } }) } },
-          service: f.store,
-        }),
-      { prefix: '/v1' },
-    );
-    const address = await api.listen({ host: '127.0.0.1', port: 0 });
-    const chatBase = `${address}/v1/workspaces/${f.workspace.id}/conversations`;
     const privateChats = [];
     async function createPrivateChats() {
       for (let index = 0; index < 26; index++) {
         const id = randomUUID();
-        const response = await fetch(`${chatBase}/${id}`, {
-          method: 'PUT',
-          headers: { origin: 'https://app.example.test', 'content-type': 'application/json' },
-          body: JSON.stringify({ commandId: randomUUID() }),
+        const created = await f.store.create(f.workspace.id, f.workspace.userId, {
+          commandId: randomUUID(),
+          chatId: id,
         });
-        assert.equal(response.status, 200);
-        assert.deepEqual(await response.json(), { id });
+        assert.deepEqual(created, { id });
         privateChats.push(id);
       }
     }
@@ -370,16 +341,7 @@ test('GENERAL default answers use complete current audiences and retain private 
           event_time: Number(timestamp),
           event: { type: 'message', channel, user, text, ts, ...(root ? { thread_ts: root } : {}) },
         });
-      const received = await fetch(`${address}/v1/slack/events`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-slack-request-timestamp': timestamp,
-          'x-slack-signature': `v0=${createHmac('sha256', config.signingSecret).update(`v0:${timestamp}:${body}`).digest('hex')}`,
-        },
-        body,
-      });
-      assert.equal(received.status, 200);
+      await inbox.accept(route, JSON.parse(body));
       const eventId = (
         await f.db.platform.query(`SELECT id FROM ${f.table('tf_slack_events')} WHERE event_id=$1`, [`E${sequence}`])
       ).rows[0].id;
@@ -443,12 +405,7 @@ test('GENERAL default answers use complete current audiences and retain private 
     archived = true;
     assert.equal((await invoke('<@UBOT> Archived')).status, 'not-admitted');
     archived = false;
-    const attach = await fetch(`${address}/v1/workspaces/${f.workspace.id}/slack/channels/COTHER`, {
-      method: 'PUT',
-      headers: { origin: 'https://app.example.test', 'content-type': 'application/json' },
-      body: JSON.stringify({ agentId: null, expectedVersion: 0 }),
-    });
-    assert.equal(attach.status, 200);
+    await channels.configure(f.workspace.id, f.workspace.userId, 'COTHER', { agentId: null, expectedVersion: 0 });
     assert.equal((await invoke('Untagged other', { channel: 'COTHER' })).status, 'not-admitted');
     assert.equal((await invoke('<@UBOT> Attached default', { channel: 'COTHER' })).status, 'sent');
     assert.equal(posts.at(-1).channel, 'COTHER');
@@ -492,14 +449,10 @@ test('GENERAL default answers use complete current audiences and retain private 
     assert.equal((await invoke('<@UBOT> Revoke in flight')).status, 'blocked');
     assert.equal(posts.length, before);
     assert.equal(modelInputs.length, 26);
-    const firstPage = await fetch(chatBase);
-    assert.equal(firstPage.status, 200);
-    const page = await firstPage.json();
+    const page = await f.store.list(f.workspace.id, f.workspace.userId);
     assert.equal(page.chats.length, 50);
     assert.equal(typeof page.nextCursor, 'string');
-    const secondPage = await fetch(`${chatBase}?cursor=${page.nextCursor}`);
-    assert.equal(secondPage.status, 200);
-    const older = await secondPage.json();
+    const older = await f.store.list(f.workspace.id, f.workspace.userId, { cursor: page.nextCursor });
     assert.equal(older.chats.length, 2);
     assert.equal(older.nextCursor, null);
     assert.deepEqual(
@@ -507,9 +460,8 @@ test('GENERAL default answers use complete current audiences and retain private 
       privateChats.toReversed(),
     );
     for (const id of privateChats) {
-      const response = await fetch(`${chatBase}/${id}`);
-      assert.equal(response.status, 200);
-      assert.equal((await response.json()).id, id);
+      const chat = await f.store.read(f.workspace.id, f.workspace.userId, id);
+      assert.equal(chat.id, id);
     }
     const executionChats = (
       await f.db.platform.query(
@@ -520,18 +472,14 @@ test('GENERAL default answers use complete current audiences and retain private 
     assert.ok(executionChats.some(chat => chat.state === 'sent'));
     assert.ok(executionChats.some(chat => chat.state === 'blocked'));
     for (const { conversation_id: id } of executionChats) {
-      for (const suffix of ['', '/messages']) {
-        const response = await fetch(`${chatBase}/${id}${suffix}`);
-        assert.equal(response.status, 404);
-        assert.deepEqual(await response.json(), { error: 'conversation-not-found' });
-      }
-      const response = await fetch(`${chatBase}/${id}`, {
-        method: 'PATCH',
-        headers: { origin: 'https://app.example.test', 'content-type': 'application/json' },
-        body: JSON.stringify({ commandId: randomUUID(), archived: true }),
+      await assert.rejects(f.store.read(f.workspace.id, f.workspace.userId, id), { code: 'conversation-not-found' });
+      await assert.rejects(f.store.history(f.workspace.id, f.workspace.userId, id), {
+        code: 'conversation-not-found',
       });
-      assert.equal(response.status, 404);
-      assert.deepEqual(await response.json(), { error: 'conversation-not-found' });
+      await assert.rejects(
+        f.store.archive(f.workspace.id, f.workspace.userId, id, { commandId: randomUUID(), archived: true }),
+        { code: 'conversation-not-found' },
+      );
     }
   } finally {
     await composition?.close();
@@ -542,7 +490,6 @@ test('GENERAL default answers use complete current audiences and retain private 
     await connection?.close();
     await clientConnection?.close();
     temporal?.kill();
-    await api?.close();
     globalThis.fetch = native;
     for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
     Object.assign(process.env, originalEnv);

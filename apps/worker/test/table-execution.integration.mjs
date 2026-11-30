@@ -5,28 +5,20 @@ import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { S3Client } from '../../../packages/workspaces/node_modules/@aws-sdk/client-s3/dist-cjs/index.js';
-import Fastify from '../../api/node_modules/fastify/fastify.js';
 import { Pool } from 'pg';
 import { NativeConnection, Worker } from '@temporalio/worker';
+import { createTemporalClient, createTestSession, startRustApiServer } from '@tulipfarm/test-harness';
 import { fixture, loadPlatformBaseline } from '../../../packages/workspace-storage/test/integration/fixture.mjs';
 import { commonCompatibility, createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
+import { encryptCredential } from '@tulipfarm/workspaces/credentials';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { requireTableSources, requireTableFiles, requireTableImportReference } from '@tulipfarm/agents/table-sources';
-import { tableProposalOptions } from '@tulipfarm/agents/table-proposals';
 import { createTableExecution, createTablePublication } from '@tulipfarm/tables/execution';
 import { initializeSoul } from '@tulipfarm/workspaces/soul';
 import { prepareSoulRevision, readVerifiedProjection } from '@tulipfarm/workspaces/soul-revisions';
-import { createAuth } from '../../api/dist/auth.js';
-import { registerTableChanges } from '../../api/dist/table-changes.js';
-import { registerTableDispatch } from '../../api/dist/table-dispatch.js';
-import { createTemporalClient } from '../../api/dist/temporal.js';
-import { registerFilesComposition } from '../../api/dist/files-composition.js';
 import { filesObjectFixture } from '../../../packages/workspaces/test/files-object-fixture.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { importObjectFixture } from '../../../packages/tables/test/import-object-fixture.mjs';
-import { createConversations } from '@tulipfarm/conversations';
-import { createAttachments } from '@tulipfarm/conversations/attachments';
-import { registerConversations } from '../../api/dist/conversations.js';
 import { createConversationActivities } from '../src/conversation-activities.ts';
 import {
   completionReply,
@@ -56,24 +48,12 @@ test(
     assert.equal(migrations.length, commonCompatibility.maximum);
     const pool = new Pool({ connectionString: db.connectionString, options: '-c search_path=app' });
     cleanup.push(() => pool.end());
-    let link;
-    const auth = createAuth(
-      pool,
-      async data => {
-        link = data.url;
-      },
-      async () => {},
-    );
-    await auth.api.signInMagicLink({
-      headers: new Headers({ origin: webOrigin }),
-      body: { email: `${randomUUID()}@example.com`, name: 'Execution tester' },
+    const testSession = await createTestSession(pool, {
+      email: `${randomUUID()}@example.com`,
+      name: 'Execution tester',
     });
-    const login = await auth.handler(new Request(link));
-    const cookie = login.headers
-      .getSetCookie()
-      .map(value => value.split(';')[0])
-      .join('; ');
-    const session = await auth.api.getSession({ headers: new Headers({ cookie }) });
+    const cookie = testSession.cookie;
+    const session = { user: testSession.user };
     const ws = await db.create(migrations, { userId: session.user.id });
     t.diagnostic(`Workspace common stream: ${migrations.length}`);
     const s = `"${ws.names.schema}"`;
@@ -82,9 +62,31 @@ test(
       migrations.map(item => item.name),
     );
     await db.registerPlatform();
+    const runtimeKey = { keyId: 'test', material: Buffer.from('11'.repeat(32), 'hex') };
+    const migrationKey = { keyId: 'test', material: Buffer.from('22'.repeat(32), 'hex') };
+    const confirmationKey = { keyId: 'test', material: Buffer.from('33'.repeat(32), 'hex') };
     await db.platform.query(
-      "UPDATE app.workspace_storage SET stage='ready', runtime_credential='{}', migration_credential='{}', confirmation_credential='{}' WHERE workspace_id=$1",
-      [ws.id],
+      "UPDATE app.workspace_storage SET stage='ready', runtime_credential=$2, migration_credential=$3, confirmation_credential=$4 WHERE workspace_id=$1",
+      [
+        ws.id,
+        JSON.stringify(
+          encryptCredential(db.login(ws), { workspaceId: ws.id, generation: 1, capability: 'runtime' }, runtimeKey),
+        ),
+        JSON.stringify(
+          encryptCredential(
+            db.login(ws, 'migration'),
+            { workspaceId: ws.id, generation: 1, capability: 'migration' },
+            migrationKey,
+          ),
+        ),
+        JSON.stringify(
+          encryptCredential(
+            db.login(ws, 'confirmation'),
+            { workspaceId: ws.id, generation: 1, capability: 'confirmation' },
+            confirmationKey,
+          ),
+        ),
+      ],
     );
     const runtime = createWorkspaceRuntime({
       resolveCredential: async () => ({ workspaceId: ws.id, generation: 1, connectionString: db.login(ws) }),
@@ -221,44 +223,93 @@ test(
       storage.shutdown();
       await Promise.all([ordinaryRunning, storageRunning]);
     });
-    const app = Fastify();
-    let dropRequest;
-    app.addHook('onSend', async (request, reply, payload) => {
-      if (request.body?.requestId === dropRequest && dropRequest) {
-        dropRequest = undefined;
-        reply.raw.destroy();
-      }
-      return payload;
-    });
-    cleanup.push(() => app.close());
     const fileObjects = await filesObjectFixture();
     cleanup.push(() => fileObjects.close());
-    registerFilesComposition(app, { runtime, auth, objects: fileObjects.adapter, identity: pool });
     const importObjects = importObjectFixture();
-    registerConversations(app, {
-      auth,
-      service: createConversations(runtime),
-      attachments: createAttachments(runtime, importObjects.attachments),
+    await db.platform.query(
+      "UPDATE app.workspaces SET name='Acceptance support',slug='acceptance',created_by=$2,soul_commit=$3,soul_bucket='local-fixture',soul_key='unused',ready_at=clock_timestamp() WHERE id=$1",
+      [ws.id, session.user.id, initial.commit],
+    );
+    const api = await startRustApiServer({
+      databaseUrl: db.connectionString,
+      env: {
+        WEB_ORIGIN: webOrigin,
+        TEMPORAL_ADDRESS: process.env.TEMPORAL_ADDRESS,
+        TEMPORAL_TASK_QUEUE: queue,
+        TEMPORAL_STORAGE_TASK_QUEUE: storageQueue,
+        WORKSPACE_RUNTIME_KEY_ID: 'test',
+        WORKSPACE_RUNTIME_KEY: '11'.repeat(32),
+        WORKSPACE_MIGRATION_KEY_ID: 'test',
+        WORKSPACE_MIGRATION_KEY: '22'.repeat(32),
+        WORKSPACE_CONFIRMATION_KEY_ID: 'test',
+        WORKSPACE_CONFIRMATION_KEY: '33'.repeat(32),
+        R2_ENDPOINT: fileObjects.endpoint,
+        R2_BUCKET: 'private-files-fixture',
+        R2_ACCESS_KEY_ID: 'local-fixture',
+        R2_SECRET_ACCESS_KEY: 'local-fixture-secret',
+      },
     });
-    registerTableChanges(app, {
-      ...tableProposalOptions(runtime, importObjects),
-      auth,
-      resolveConfirmationCredential: async () => db.login(ws, 'confirmation'),
+    cleanup.push(() => api.close());
+    let dropRequest;
+    const proxy = createServer(async (req, res) => {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = Buffer.concat(chunks);
+      let parsedRequestId;
+      try {
+        parsedRequestId = JSON.parse(body.toString('utf8'))?.requestId;
+      } catch {}
+      const targetUrl = `${api.baseUrl}${req.url.startsWith('/v1/') ? req.url : `/v1${req.url}`}`;
+      const upstream = await fetch(targetUrl, {
+        method: req.method,
+        headers: {
+          ...(req.headers.cookie ? { cookie: req.headers.cookie } : {}),
+          ...(req.headers.origin ? { origin: req.headers.origin } : {}),
+          ...(req.headers['content-type'] ? { 'content-type': req.headers['content-type'] } : {}),
+        },
+        body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
+      });
+      if (parsedRequestId && parsedRequestId === dropRequest) {
+        dropRequest = undefined;
+        res.destroy();
+        return;
+      }
+      const responseBody = Buffer.from(await upstream.arrayBuffer());
+      res.writeHead(upstream.status, Object.fromEntries(upstream.headers.entries())).end(responseBody);
     });
-    registerTableDispatch(app, { pool, runtime, temporal });
-    const { registerTableShellApi } = await import('./table-shell-api.mjs');
-    await registerTableShellApi({
-      app,
-      auth,
-      pool,
-      runtime,
-      db,
-      ws,
-      workspaceId: ws.id,
-      userId: session.user.id,
-      soulCommit: initial.commit,
-    });
-    await app.ready();
+    cleanup.push(() => new Promise(resolve => (proxy.listening ? proxy.close(resolve) : resolve())));
+    const app = {
+      async inject(input) {
+        const opts = typeof input === 'string' ? { url: input } : input;
+        const url = opts.url.startsWith('/v1/') || opts.url.startsWith('/auth/') ? opts.url : `/v1${opts.url}`;
+        const reqHeaders = { ...opts.headers };
+        let body;
+        if (opts.payload !== undefined) {
+          if (Buffer.isBuffer(opts.payload) || typeof opts.payload === 'string') {
+            body = opts.payload;
+          } else {
+            body = JSON.stringify(opts.payload);
+            if (!Object.keys(reqHeaders).some(k => k.toLowerCase() === 'content-type'))
+              reqHeaders['content-type'] = 'application/json';
+          }
+        }
+        const response = await fetch(`${api.baseUrl}${url}`, {
+          method: opts.method ?? 'GET',
+          headers: reqHeaders,
+          body,
+        });
+        const text = await response.text();
+        return {
+          statusCode: response.status,
+          body: text,
+          json: () => JSON.parse(text),
+        };
+      },
+      async listen({ host = '127.0.0.1', port = 0 } = {}) {
+        if (!proxy.listening) await new Promise(resolve => proxy.listen(port, host, resolve));
+        return `http://${host}:${proxy.address().port}`;
+      },
+    };
     const headers = { cookie, origin: webOrigin },
       base = `/workspaces/${ws.id}/conversations/${chat}/table-changes`;
     const chatBase = `/workspaces/${ws.id}/conversations/${chat}`;

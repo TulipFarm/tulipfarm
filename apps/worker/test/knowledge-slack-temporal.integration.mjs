@@ -6,9 +6,9 @@ import { NativeConnection } from '@temporalio/worker';
 import { Client, Connection } from '@temporalio/client';
 import { createSlackKnowledgeParts } from '../dist/knowledge-slack-composition.js';
 import { createKnowledgeWorker } from '../dist/knowledge-worker.js';
-import { startSlackKnowledgeWorkflow } from '../../api/dist/knowledge-slack-dispatch.js';
-import { knowledgeFixture } from '../../api/test/knowledge-fixture.mjs';
-import { slackProviderFixture } from '../../api/test/knowledge-slack-provider-fixture.mjs';
+import { startSlackKnowledgeWorkflow } from '@tulipfarm/test-harness/temporal';
+import { knowledgeFixture } from './helpers/knowledge-fixture.mjs';
+import { slackProviderFixture } from './helpers/knowledge-slack-provider-fixture.mjs';
 
 async function eventually(operation, message) {
   const until = Date.now() + 60000;

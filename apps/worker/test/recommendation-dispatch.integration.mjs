@@ -3,16 +3,18 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
-import Fastify from '../../api/node_modules/fastify/fastify.js';
 import { Pool } from 'pg';
 import { Client, Connection } from '@temporalio/client';
 import { NativeConnection, Worker } from '@temporalio/worker';
+import { lockAndResolveHuman } from '@tulipfarm/access';
 import { createPersonalMemoryService } from '@tulipfarm/conversations/personal-memory';
+import { readSavedRecommendations } from '@tulipfarm/recommendations';
 import { createRecommendationBudget } from '@tulipfarm/recommendations/budget';
+import { recommendationEligibility } from '@tulipfarm/recommendations/configuration';
+import { createRecommendationWork } from '@tulipfarm/recommendations/work';
+import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { conversationFixture } from '../../../packages/conversations/test/fixture.mjs';
 import { markWorkspaceReady } from '../../../packages/workspace-storage/test/integration/fixture.mjs';
-import { registerRecommendationDispatch } from '../../api/src/recommendation-dispatch.ts';
-import { registerRecommendations } from '../../api/src/recommendations.ts';
 import { createRecommendationActivities } from '../src/recommendation-activities.ts';
 
 test(
@@ -22,7 +24,7 @@ test(
     const address = process.env.TASK_TEST_TEMPORAL_ADDRESS;
     assert.ok(address, 'Owned Temporal is required');
     const f = await conversationFixture();
-    let native, connection, pool, app;
+    let native, connection, pool, stopSweep;
     const previousQueue = process.env.TEMPORAL_TASK_QUEUE;
     try {
       process.env.TEMPORAL_TASK_QUEUE = `recommendation-fixture-${randomUUID()}`;
@@ -84,38 +86,61 @@ test(
         workflowsPath,
         activities,
       });
-      app = Fastify();
-      registerRecommendations(app, {
-        runtime: f.runtime,
-        eligible: async () => true,
-        auth: { api: { getSession: async () => ({ user: { id: userId } }) } },
-      });
       let blockedStarts = 0;
-      registerRecommendationDispatch(app, {
-        runtime: f.runtime,
-        pool,
-        temporal: {
-          connection,
-          client: {
-            workflow: {
-              signalWithStart: (workflow, options) => {
-                if (options.args[1] === blockedMember) {
-                  blockedStarts++;
-                  throw new Error('fixture member delivery unavailable');
-                }
-                return client.workflow.signalWithStart(workflow, options);
-              },
-            },
-          },
-        },
-      });
-      const read = async () => {
-        const response = await app.inject(`/workspaces/${workspaceId}/recommendations`);
-        assert.equal(response.statusCode, 200);
-        return response.json();
+      const work = createRecommendationWork(f.runtime);
+      const eligible = recommendationEligibility(pool);
+      let stopped = false;
+      let sweepRunning = Promise.resolve();
+      const runSweep = async () => {
+        while (!stopped) {
+          const workspaces = (
+            await pool.query(
+              "SELECT workspace_id FROM app.workspace_storage WHERE stage = 'ready' ORDER BY workspace_id",
+            )
+          ).rows;
+          for (const row of workspaces) {
+            if (stopped) return;
+            try {
+              await work.compactEvents(row.workspace_id);
+              await work.expireInvitations(row.workspace_id);
+              const members = await work.pending(row.workspace_id, null);
+              for (const member of members) {
+                if (stopped) return;
+                if (!(await eligible(row.workspace_id, member.userId))) continue;
+                try {
+                  if (member.membershipId === blockedMember) {
+                    blockedStarts++;
+                    throw new Error('fixture member delivery unavailable');
+                  }
+                  await connection.withDeadline(Date.now() + 10_000, () =>
+                    client.workflow.signalWithStart('rebuildRecommendations', {
+                      workflowId: `recommendations-v1-${row.workspace_id}-${member.membershipId}`,
+                      taskQueue: `${process.env.TEMPORAL_TASK_QUEUE}-recommendations`,
+                      args: [row.workspace_id, member.membershipId],
+                      signal: 'wakeRecommendations',
+                      signalArgs: [],
+                      workflowIdConflictPolicy: 'USE_EXISTING',
+                      workflowIdReusePolicy: 'ALLOW_DUPLICATE',
+                    }),
+                  );
+                } catch {}
+              }
+            } catch {}
+          }
+          if (!stopped) await delay(50);
+        }
       };
+      stopSweep = async () => {
+        stopped = true;
+        await sweepRunning;
+      };
+      const read = () =>
+        f.runtime.transaction(workspaceId, commonCompatibility, async tx => {
+          const actor = await lockAndResolveHuman(tx, userId);
+          return readSavedRecommendations(tx, actor.membershipId);
+        });
       await worker.runUntil(async () => {
-        await app.ready();
+        sweepRunning = runSweep();
         for (let i = 0; i < 4; i++) assert.equal((await read()).status, 'unavailable');
         assert.equal(calls, 0);
         assert.equal(
@@ -156,12 +181,12 @@ test(
           false,
         );
         assert.equal(calls, 1);
-        await app.close();
+        await stopSweep();
       });
     } finally {
       if (previousQueue === undefined) delete process.env.TEMPORAL_TASK_QUEUE;
       else process.env.TEMPORAL_TASK_QUEUE = previousQueue;
-      await app?.close();
+      await stopSweep?.();
       await connection?.close();
       await native?.close();
       await pool?.end();

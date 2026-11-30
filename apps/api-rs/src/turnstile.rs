@@ -75,11 +75,14 @@ impl TurnstileConfig {
     }
 }
 
+const DEFAULT_SITEVERIFY_URL: &str = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+
 #[derive(Clone)]
 pub struct TurnstileVerifier {
     config: Option<TurnstileConfig>,
     hostname: String,
     test_keys: bool,
+    siteverify_url: String,
     client: reqwest::Client,
 }
 
@@ -108,6 +111,15 @@ impl TurnstileVerifier {
                 TEST_SITE_KEYS.contains(&c.site_key.as_str())
                     && TEST_SECRET_KEYS.contains(&c.secret_key.as_str())
             });
+        let siteverify_url = if local {
+            std::env::var("TURNSTILE_SITEVERIFY_URL")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| DEFAULT_SITEVERIFY_URL.to_string())
+        } else {
+            DEFAULT_SITEVERIFY_URL.to_string()
+        };
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
             .redirect(Policy::none())
@@ -117,6 +129,7 @@ impl TurnstileVerifier {
             config,
             hostname,
             test_keys,
+            siteverify_url,
             client,
         }
     }
@@ -138,7 +151,7 @@ impl TurnstileVerifier {
 
         let resp = self
             .client
-            .post("https://challenges.cloudflare.com/turnstile/v0/siteverify")
+            .post(&self.siteverify_url)
             .form(&[("secret", cfg.secret_key.as_str()), ("response", token)])
             .send()
             .await
@@ -202,5 +215,11 @@ mod tests {
     async fn disabled_verifier_allows_any_token() {
         let v = TurnstileVerifier::disabled();
         assert!(v.verify(None, "create_workspace").await.is_ok());
+    }
+
+    #[test]
+    fn siteverify_url_override_is_ignored_in_production() {
+        let prod = TurnstileVerifier::new(None, "https://app.example.com", "production");
+        assert_eq!(prod.siteverify_url, DEFAULT_SITEVERIFY_URL);
     }
 }

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { NativeConnection } from '@temporalio/worker';
 import { Client, Connection } from '@temporalio/client';
-import { startKnowledgeRetentionWorkflow } from '../../api/dist/knowledge-retention-dispatch.js';
+import { startKnowledgeRetentionWorkflow } from '@tulipfarm/test-harness/temporal';
 import { createKnowledgeRetentionActivities } from '../dist/knowledge-retention-activities.js';
 import { createKnowledgeWorker } from '../dist/knowledge-worker.js';
 

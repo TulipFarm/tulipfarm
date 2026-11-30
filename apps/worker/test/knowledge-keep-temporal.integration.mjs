@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { NativeConnection } from '@temporalio/worker';
 import { Client, Connection } from '@temporalio/client';
 import { KnowledgeKeepUnavailable, keepKnowledgeMaxTimeouts } from '@tulipfarm/knowledge';
-import { startKnowledgeKeepWorkflow } from '../../api/dist/knowledge-keep-dispatch.js';
+import { startKnowledgeKeepWorkflow } from '@tulipfarm/test-harness/temporal';
 import { createKnowledgeKeepActivities } from '../dist/knowledge-keep-activities.js';
 import { createKnowledgeWorker } from '../dist/knowledge-worker.js';
 
