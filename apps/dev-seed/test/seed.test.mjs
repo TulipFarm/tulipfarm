@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { buildSessionSetCookie, signSessionCookieValue } from '../src/dev-session.ts';
 import { assertLocalTarget, SeedRefused } from '../src/env.ts';
 import { parseFlags } from '../src/options.ts';
 import { createRandom, stableId } from '../src/random.ts';
@@ -82,5 +83,29 @@ test('reset refuses workspaces outside the seed prefix before connecting', async
   await assert.rejects(
     resetSeed({ users: {}, workspaces: {} }, { slugs: ['acme'], users: false }, () => {}),
     SeedRefused,
+  );
+});
+
+test('dev session cookie signing matches Better Auth HMAC-SHA256 format', () => {
+  const signed = signSessionCookieValue('tok-123', 'test-secret');
+  const decoded = decodeURIComponent(signed);
+  assert.ok(decoded.startsWith('tok-123.'));
+  assert.equal(decoded.split('.').length, 2);
+
+  const localCookie = buildSessionSetCookie('tok-123', {
+    BETTER_AUTH_SECRET: 'test-secret',
+    BETTER_AUTH_URL: 'http://localhost:3001',
+    WEB_ORIGIN: 'http://localhost:5173',
+  });
+  assert.equal(localCookie, `better-auth.session_token=${signed}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`);
+
+  const httpsCookie = buildSessionSetCookie('tok-123', {
+    BETTER_AUTH_SECRET: 'test-secret',
+    BETTER_AUTH_URL: 'https://api.example.test',
+    WEB_ORIGIN: 'https://app.example.test',
+  });
+  assert.equal(
+    httpsCookie,
+    `__Secure-better-auth.session_token=${signed}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=604800`,
   );
 });

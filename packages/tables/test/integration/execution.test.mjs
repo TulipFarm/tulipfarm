@@ -15,7 +15,7 @@ import {
   executionCompatibility,
 } from '../../../tables/dist/execution.js';
 import { createTableCleanup } from '../../../tables/dist/cleanup.js';
-import { createTableSchemaHistory } from '../../../../apps/api/src/table-schema-history.ts';
+import { createTableSchemaHistory } from '../../../tables/dist/table-schema-history.js';
 import { generationProposalData, pruneHistoryValues } from '../../../tables/dist/store.js';
 import { createTableService } from '../../../tables/dist/service.js';
 import { AccessDenied } from '@tulipfarm/access';

@@ -20,7 +20,7 @@ import { proposalViewSchema } from '../../../tables/dist/proposal-contracts.js';
 import { createTableCleanup } from '../../../tables/dist/cleanup.js';
 import { createTableExecution } from '../../../tables/dist/execution.js';
 import { createTableImports, createTableImportObjectCleanup } from '../../../tables/dist/imports.js';
-import { createTableSchemaHistory } from '../../../../apps/api/src/table-schema-history.ts';
+import { createTableSchemaHistory } from '../../../tables/dist/table-schema-history.js';
 import { createObjectCleanupSweep } from '../../../../apps/worker/src/table-cleanup.ts';
 import { commonCompatibility } from '../../../workspaces/src/storage.ts';
 

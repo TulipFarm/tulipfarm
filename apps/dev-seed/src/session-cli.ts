@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util';
 import { Pool } from 'pg';
-import { createDevSessions } from '@tulipfarm/api/dev-session';
+import { createDevSessions } from './dev-session.ts';
 import { loadLocalEnv, SeedRefused, webOrigin } from './env.ts';
 import { signInUrl } from './workspace.ts';
 

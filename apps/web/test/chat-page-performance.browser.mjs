@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
-import { conversationPage, conversationPages } from '../../api/src/conversation-pages.ts';
+import { conversationPage, conversationPages } from '@tulipfarm/conversations/pages';
 
 test('five-page chat request and payload budgets', { timeout: 60000 }, async () => {
   const root = fileURLToPath(new URL('../../..', import.meta.url)).replace(/\/$/, '');

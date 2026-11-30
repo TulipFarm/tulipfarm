@@ -5,7 +5,7 @@ import { setTimeout } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { chatCatalog } from './chat-catalog.fixture.mjs';
 import { membership, credits, notifyChange } from './chat-query.fixture.mjs';
-import { conversationPages } from '../../api/src/conversation-pages.ts';
+import { conversationPages } from '@tulipfarm/conversations/pages';
 import { modelOption, modelPicker, openChatList } from './browser-controls.mjs';
 
 const port = Number(process.env.CONVERSATION_BROWSER_PORT ?? 5293);

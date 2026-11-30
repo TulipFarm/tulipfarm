@@ -210,6 +210,10 @@
     "./turn-image-models": {
       "types": "./dist/turn-image-models.d.ts",
       "default": "./dist/turn-image-models.js"
+    },
+    "./pages": {
+      "types": "./dist/pages.d.ts",
+      "default": "./dist/pages.js"
     }
   },
   "scripts": {

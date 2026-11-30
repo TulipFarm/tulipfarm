@@ -6,7 +6,7 @@ import { preview } from 'vite';
 import { chromium } from 'playwright';
 import { createWorkspaceFixture } from './workspace.fixture.mjs';
 import { chatCatalog } from './chat-catalog.fixture.mjs';
-import { conversationPages } from '../../api/src/conversation-pages.ts';
+import { conversationPages } from '@tulipfarm/conversations/pages';
 
 const { workspace, session } = createWorkspaceFixture();
 const chatId = randomUUID();

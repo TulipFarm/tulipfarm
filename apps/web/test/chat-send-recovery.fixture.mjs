@@ -8,7 +8,7 @@ import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { chatCatalog } from './chat-catalog.fixture.mjs';
 import { membership, credits, notifyChange } from './chat-query.fixture.mjs';
-import { conversationPages } from '../../api/src/conversation-pages.ts';
+import { conversationPages } from '@tulipfarm/conversations/pages';
 
 export function registerChatSendRecoveryTests({ shard } = {}) {
   let scenarioIndex = 0;
