@@ -1,9 +1,9 @@
 import { Pool } from 'pg';
-import { createDevSessions } from '@tulipfarm/api/dev-session';
 import { createGovernanceService } from '@tulipfarm/workspaces/governance';
 import { emailDeliveryKeys } from '@tulipfarm/workspaces/email-delivery';
 import { workspaceRuntime, commonCompatibility, type WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { createMigrationCredentialResolver } from '@tulipfarm/workspaces/capabilities';
+import { createDevSessions } from './dev-session.ts';
 import { webOrigin } from './env.ts';
 import type { Manifest } from './manifest.ts';
 import type { Random } from './random.ts';

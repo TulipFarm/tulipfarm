@@ -4,7 +4,7 @@ import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { chatCatalog } from './chat-catalog.fixture.mjs';
 import { fileURLToPath } from 'node:url';
-import { conversationPages } from '../../api/src/conversation-pages.ts';
+import { conversationPages } from '@tulipfarm/conversations/pages';
 
 test(
   'full reconciliation drains multi-page arrivals and refreshes older mutable rows and reordered filtered chat lists',

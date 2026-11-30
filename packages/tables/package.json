@@ -116,6 +116,14 @@
     "./schema-summary": {
       "types": "./dist/schema-summary.d.ts",
       "default": "./dist/schema-summary.js"
+    },
+    "./table-schema-history": {
+      "types": "./dist/table-schema-history.d.ts",
+      "default": "./dist/table-schema-history.js"
+    },
+    "./table-schema-revert": {
+      "types": "./dist/table-schema-revert.d.ts",
+      "default": "./dist/table-schema-revert.js"
     }
   },
   "scripts": {

@@ -12,8 +12,8 @@ import {
 } from '../../../tables/dist/execution.js';
 import { createTableService } from '../../../tables/dist/service.js';
 import { tableProposalOptions } from '../../../agents/src/table-proposals.ts';
-import { createTableSchemaHistory } from '../../../../apps/api/src/table-schema-history.ts';
-import { createTableSchemaRevert, SchemaRevertError } from '../../../../apps/api/src/table-schema-revert.ts';
+import { createTableSchemaHistory } from '../../../tables/dist/table-schema-history.js';
+import { createTableSchemaRevert, SchemaRevertError } from '../../../tables/dist/table-schema-revert.js';
 import { createConversations } from '../../../conversations/src/index.ts';
 
 test(

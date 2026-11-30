@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chatCatalog } from './chat-catalog.fixture.mjs';
 import { governanceSnapshot } from './governance-snapshot.mjs';
 import { shellRead } from './shell-reads.mjs';
-import { conversationPages } from '../../api/src/conversation-pages.ts';
+import { conversationPages } from '@tulipfarm/conversations/pages';
 
 export const id = '11111111-1111-4111-8111-111111111111';
 const at = '2026-10-02T00:00:00.000Z';
