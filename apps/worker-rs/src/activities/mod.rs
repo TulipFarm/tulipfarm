@@ -8,6 +8,7 @@ pub mod knowledge_keep;
 pub mod knowledge_providers;
 pub mod knowledge_retention;
 pub mod knowledge_sync;
+pub mod llm;
 
 use deadpool_postgres::Pool;
 use serde_json::Value;
@@ -318,9 +319,14 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: ConversationReplyInput,
     ) -> Result<(), ActivityError> {
-        process_conversation_reply(self.workspace_runtime.as_deref(), &input)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        process_conversation_reply(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "deliverConversationReply")]
@@ -329,9 +335,14 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: ConversationReplyInput,
     ) -> Result<(), ActivityError> {
-        process_conversation_reply(self.workspace_runtime.as_deref(), &input)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        process_conversation_reply(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "generateConversationTitle")]
@@ -343,6 +354,7 @@ impl CoreActivities {
     ) -> Result<bool, ActivityError> {
         generate_conversation_title(
             self.workspace_runtime.as_deref(),
+            &self.http,
             &workspace_id,
             &conversation_id,
         )
@@ -356,9 +368,14 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: BoundedAgentToolInput,
     ) -> Result<BoundedToolStepResult, ActivityError> {
-        execute_agent_tool(self.workspace_runtime.as_deref(), &input)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        execute_agent_tool(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "advanceWorkflow")]
@@ -367,9 +384,14 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: BusinessWorkflowInput,
     ) -> Result<AdvanceWorkflowResult, ActivityError> {
-        advance_business_workflow(self.workspace_runtime.as_deref(), &input)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        advance_business_workflow(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "processAgentTask")]
@@ -378,9 +400,14 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: AgentTaskStepInput,
     ) -> Result<AgentTaskStepResult, ActivityError> {
-        process_agent_task_step(self.workspace_runtime.as_deref(), &input)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        process_agent_task_step(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "processAgentTaskStep")]
@@ -389,9 +416,14 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: AgentTaskStepInput,
     ) -> Result<AgentTaskStepResult, ActivityError> {
-        process_agent_task_step(self.workspace_runtime.as_deref(), &input)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        process_agent_task_step(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "discoverAgentTaskWorkspaces")]
@@ -438,9 +470,14 @@ impl CoreActivities {
         _ctx: ActivityContext,
         req: PlanSpecialistRequest,
     ) -> Result<(), ActivityError> {
-        run_plan_specialist(self.workspace_runtime.as_deref(), &req)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        run_plan_specialist(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &req,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "discoverAgentPlanWorkspaces")]
@@ -499,9 +536,14 @@ impl CoreActivities {
         input: PlanDocumentInput,
         rendered: Value,
     ) -> Result<(), ActivityError> {
-        publish_plan_document(self.workspace_runtime.as_deref(), &input, &rendered)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        publish_plan_document(
+            self.workspace_runtime.as_deref(),
+            self.object_store.as_deref(),
+            &input,
+            &rendered,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "failPlanDocument")]
@@ -522,7 +564,7 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: AgentEvalRunInput,
     ) -> Result<(), ActivityError> {
-        run_agent_eval(self.workspace_runtime.as_deref(), &input)
+        run_agent_eval(self.workspace_runtime.as_deref(), &self.http, &input)
             .await
             .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
@@ -533,9 +575,14 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: CodingRunInput,
     ) -> Result<(), ActivityError> {
-        run_coding_turn(self.workspace_runtime.as_deref(), &input, "coding")
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        run_coding_turn(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            &input,
+            "coding",
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "runTaskCodingTurn")]
@@ -544,9 +591,14 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: CodingRunInput,
     ) -> Result<(), ActivityError> {
-        run_coding_turn(self.workspace_runtime.as_deref(), &input, "task-coding")
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        run_coding_turn(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            &input,
+            "task-coding",
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "advanceCodeSession")]
@@ -556,9 +608,14 @@ impl CoreActivities {
         input: CodeSessionInput,
         signal: Option<CodeSessionSignal>,
     ) -> Result<CodeSessionStepResult, ActivityError> {
-        advance_code_session(self.workspace_runtime.as_deref(), &input, signal.as_ref())
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        advance_code_session(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            &input,
+            signal.as_ref(),
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "executeWorkflowCodingStep")]
@@ -567,7 +624,7 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: WorkflowCodingStepInput,
     ) -> Result<(), ActivityError> {
-        execute_workflow_coding_step(self.workspace_runtime.as_deref(), &input)
+        execute_workflow_coding_step(self.workspace_runtime.as_deref(), &self.http, &input)
             .await
             .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
@@ -578,9 +635,15 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: AppOperationInput,
     ) -> Result<(), ActivityError> {
-        run_app_operation(self.workspace_runtime.as_deref(), &input, "build")
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        run_app_operation(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+            "build",
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "runAppPublish")]
@@ -589,9 +652,15 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: AppOperationInput,
     ) -> Result<(), ActivityError> {
-        run_app_operation(self.workspace_runtime.as_deref(), &input, "publish")
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        run_app_operation(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+            "publish",
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "runAppRollback")]
@@ -600,9 +669,15 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: AppOperationInput,
     ) -> Result<(), ActivityError> {
-        run_app_operation(self.workspace_runtime.as_deref(), &input, "rollback")
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        run_app_operation(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+            "rollback",
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "runAppProjectEdge")]
@@ -611,9 +686,15 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: AppOperationInput,
     ) -> Result<(), ActivityError> {
-        run_app_operation(self.workspace_runtime.as_deref(), &input, "project-edge")
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        run_app_operation(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+            "project-edge",
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "runAppServerPublish")]
@@ -622,9 +703,15 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: AppOperationInput,
     ) -> Result<(), ActivityError> {
-        run_app_operation(self.workspace_runtime.as_deref(), &input, "server-publish")
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        run_app_operation(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+            "server-publish",
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "runAppServerRollback")]
@@ -633,9 +720,15 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: AppOperationInput,
     ) -> Result<(), ActivityError> {
-        run_app_operation(self.workspace_runtime.as_deref(), &input, "server-rollback")
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        run_app_operation(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+            "server-rollback",
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "runAppServerResize")]
@@ -644,9 +737,15 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: AppOperationInput,
     ) -> Result<(), ActivityError> {
-        run_app_operation(self.workspace_runtime.as_deref(), &input, "server-resize")
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        run_app_operation(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+            "server-resize",
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "runAppDraftHost")]
@@ -655,9 +754,15 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: AppOperationInput,
     ) -> Result<(), ActivityError> {
-        run_app_operation(self.workspace_runtime.as_deref(), &input, "draft-host")
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        run_app_operation(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            &input,
+            "draft-host",
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 }
 
