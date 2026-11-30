@@ -181,7 +181,7 @@ impl BusinessWorkflowV1 {
             match step.action.as_str() {
                 "done" => return Ok(()),
                 "wait" => {
-                    let wait = Duration::from_millis(step.sleep_ms.unwrap_or(30_000));
+                    let wait = Duration::from_millis(step.wait_duration_ms());
                     tokio::select! {
                         biased;
                         _ = ctx.wait_condition(|s| s.woken) => {}
