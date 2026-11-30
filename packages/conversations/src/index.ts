@@ -1,4 +1,3 @@
-import { forgetChatInKeep } from './keep-chat-recall.ts';
 import { loadModelCatalog } from '@tulipfarm/config';
 import { stickyFallbackReasons } from '@tulipfarm/config/model-fallback';
 import {
@@ -13,7 +12,6 @@ import {
 } from './layout-contracts.ts';
 import { imageReceipt } from './image-outputs.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import { budCompatibility, clearBudConversation } from './bud-assistant.ts';
 import { z } from 'zod';
 import { withoutTrailingControlMarker } from './reply-text.ts';
 import { transcriptOrder } from './transcript-order.ts';
@@ -826,17 +824,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
           [chatId, title, packageInstall || codeStart ? 2 : 1],
         );
         await recordConversationActivity(tx, chatId);
-        if (tx.commonVersion >= budCompatibility.minimum) {
-          await tx.client.query(
-            `UPDATE ${table(tx, 'tf_bud_nudges')} SET status='answered'
-          WHERE membership_id=$1 AND status='opened' AND fingerprint=(SELECT active_nudge FROM ${table(tx, 'tf_bud_state')} WHERE membership_id=$1 AND conversation_id=$2)`,
-            [actor.membershipId, chatId],
-          );
-          await tx.client.query(
-            `UPDATE ${table(tx, 'tf_bud_state')} SET active_nudge=NULL WHERE membership_id=$1 AND conversation_id=$2`,
-            [actor.membershipId, chatId],
-          );
-        }
         await notifyConversationChange(tx, { workspaceId, conversationId: chatId, turnId });
         recorded?.();
         afterCommit(tx.client, () => trackEvent('message_sent', { userId: actor.userId, workspaceId }));
@@ -1534,8 +1521,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
             `UPDATE ${table(tx, 'tf_conversations')} SET deleted_at = clock_timestamp() WHERE id = $1`,
             [chatId],
           );
-          await forgetChatInKeep(tx, chatId);
-          await clearBudConversation(tx, chatId, workspaceId);
           return { deleted: true as const };
         },
         false,
@@ -1643,14 +1628,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
       command(tx, actor, chatId, input.commandId, 'move', input, movedSchema, async () => {
         const chat = await owned(tx, actor, chatId, true, 'manage');
         if (!chat.owner || chat.projectId) throw new ConversationConflict('move-conflict');
-        if (
-          tx.commonVersion >= budCompatibility.minimum &&
-          (await tx.client.query(`SELECT 1 FROM ${table(tx, 'tf_bud_state')} WHERE conversation_id=$1`, [chatId]))
-            .rowCount
-        )
-          throw new ConversationConflict('move-conflict');
-        if (tx.commonVersion >= budCompatibility.minimum)
-          await tx.client.query(`DELETE FROM ${table(tx, 'tf_bud_preferences')} WHERE conversation_id=$1`, [chatId]);
         await activeProject(tx, actor, input.projectId);
         await tx.client.query(`UPDATE ${table(tx, 'tf_conversations')} SET project_id = $2 WHERE id = $1`, [
           chatId,

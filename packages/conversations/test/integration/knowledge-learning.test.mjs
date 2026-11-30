@@ -7,9 +7,7 @@ import { createLearnedKnowledge, createLocalKnowledge } from '@tulipfarm/knowled
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 import { createConversationMaintenance } from '../../src/maintenance.ts';
 import { createConversationExecutor } from '../../src/runtime.ts';
-import { configureKeepPersonalMemory } from '../../src/personal-memory.ts';
 import { conversationFixture } from '../fixture.mjs';
-import { fakeKeep } from '../fake-keep.mjs';
 
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
@@ -50,9 +48,7 @@ function model(facts = () => []) {
 
 async function setup(t) {
   const f = await conversationFixture();
-  const reset = configureKeepPersonalMemory({ client: fakeKeep().client });
   t.after(async () => {
-    reset();
     await f.close();
   });
   const w = f.workspace;

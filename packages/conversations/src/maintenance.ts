@@ -1,4 +1,3 @@
-import { keepChatRecallOn, queueCompactedMessages } from './keep-chat-recall.ts';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
@@ -37,7 +36,6 @@ import {
   type MaintenanceWork,
 } from './maintenance-contracts.ts';
 import { errorType, log, telemetryErrorCode } from '@tulipfarm/observability';
-import { reconcileMaintenanceMemory } from './memory-reconciliation.ts';
 import {
   knowledgeLearningInstalled,
   reconcileMaintenanceKnowledge,
@@ -502,7 +500,6 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
             );
         });
         if (generated.nextChunk !== null) return 'queued';
-        const keepRecall = keepChatRecallOn();
         const recap = await handoff(
           compactor,
           fence,
@@ -543,7 +540,6 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
             }))
           )
             throw new Error('maintenance-stale');
-          if (keepRecall) await queueCompactedMessages(tx, work.conversationId, current.job.covered_through!);
           await tx.client.query(
             `INSERT INTO ${table(tx, 'tf_conversation_handoffs')} (compaction_id,conversation_id,status,text,model_family_id,fallback_from_family_id,attempts,sources)
             VALUES ($1,$2,'completed',$3,$4,$5,1,$6)`,
@@ -578,20 +574,13 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
           const { actor, job } = await requireMaintenanceFence(tx, fence);
           return operation(tx, { actor, coveredThrough: job.covered_through, policy: job.compaction_policy });
         });
-      const learningComplete =
-        (await reconcileMaintenanceMemory(
-          learning,
-          fence,
-          compactor,
-          learningGate?.memory ? { shouldLearn: learningGate.memory } : undefined,
-        )) &&
-        (await reconcileMaintenanceKnowledge(
-          learning,
-          fence,
-          compactor,
-          learned,
-          learningGate?.knowledge ? { shouldLearn: learningGate.knowledge } : undefined,
-        ));
+      const learningComplete = await reconcileMaintenanceKnowledge(
+        learning,
+        fence,
+        compactor,
+        learned,
+        learningGate?.knowledge ? { shouldLearn: learningGate.knowledge } : undefined,
+      );
       if (!learningComplete) {
         await transaction(work.workspaceId, async tx => {
           await requireMaintenanceFence(tx, fence);

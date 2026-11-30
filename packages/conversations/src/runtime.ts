@@ -84,7 +84,6 @@ import { projectReaders, requireProjectAccess } from './project-membership.ts';
 import { projectPassageFileSources } from './project-file-sources.ts';
 import { captureProjectContext, recheckProjectContext } from './projects.ts';
 import { projectContextSchema, RequiredProjectContextTooLarge, type ProjectContext } from './project-context.ts';
-import { readPersonalMemoryContext } from './personal-memory.ts';
 import { readOutputStyle, type ChosenOutputStyle } from './output-style.ts';
 import {
   insertSkillPart,
@@ -134,7 +133,6 @@ import {
   omittedBlock,
   refersToEarlierMessages,
   summaryBlock,
-  readConversationMessage,
   updateBreaker,
   type ChatMessage,
   type CompactionError,
@@ -147,13 +145,6 @@ import {
   type WorkingSummary,
 } from './compaction.ts';
 import { pinnedImageModels } from './turn-image-models.ts';
-import {
-  keepChatRecallOn,
-  keepSentThrough,
-  queueCompactedMessages,
-  recalledBlock,
-  searchEarlierMessages,
-} from './keep-chat-recall.ts';
 import {
   readTurnFiles,
   turnRecognition,
@@ -1279,7 +1270,6 @@ export function createConversationExecutor(
           }))
         )
           throw new Error('conversation-turn-stale');
-        if (next && source.keepRecall) await queueCompactedMessages(tx, fence.conversationId, next.coveredThrough);
         await recordCleanups(tx, fence.conversationId, record.id, [...cleaned]);
         if (!state.requested) await updateBreaker(tx, fence.conversationId, outcome);
         await insertStatusMessage(tx, fence.conversationId, chat.next_message_sequence, record.id);
@@ -1349,55 +1339,6 @@ export function createConversationExecutor(
     )
       return 'stale';
     return !after || fits(after) ? context : trim();
-  }
-
-  /** A `/compact` turn: compacts everything before the latest completed exchange and writes a separate handoff. It never calls the chat responder. */
-  /**
-   * Passages of the chat's compacted messages that Keep finds for the newest message, as one labelled block. Only
-   * messages the requester may still read are kept. Recall is best effort: any failure is logged and leaves it out.
-   */
-  async function recallEarlier(
-    fence: ReplyFence,
-    query: string,
-    verbatim: readonly { id: string }[],
-  ): Promise<ChatMessage[]> {
-    try {
-      if (!(await transaction(fence.workspaceId, tx => keepSentThrough(tx, fence.conversationId)))) return [];
-      const excerpts = await searchEarlierMessages({
-        workspaceId: fence.workspaceId,
-        conversationId: fence.conversationId,
-        query,
-        exclude: new Set(verbatim.map(item => item.id)),
-      });
-      if (!excerpts.length) return [];
-      const visible = await transaction(fence.workspaceId, async tx => {
-        const actor = await turnRequester(tx, fence.conversationId, fence.turnId);
-        const roles = new Map<string, 'user' | 'assistant' | null>();
-        for (const messageId of new Set(excerpts.map(excerpt => excerpt.messageId))) {
-          try {
-            roles.set(
-              messageId,
-              (await readConversationMessage(tx, actor, fence.conversationId, messageId))?.result.role ?? null,
-            );
-          } catch (error) {
-            if (!(error instanceof AccessDenied)) throw error;
-            roles.set(messageId, null);
-          }
-        }
-        return excerpts.flatMap(excerpt => {
-          const role = roles.get(excerpt.messageId);
-          return role ? [{ ...excerpt, role }] : [];
-        });
-      });
-      return visible.length ? [recalledBlock(visible)] : [];
-    } catch (error) {
-      log('warn', 'dependency', 'call_failed', {
-        ...errorAttributes(error),
-        operation: 'keep.chat.recall',
-        outcome: 'failed',
-      });
-      return [];
-    }
   }
 
   async function compactTurn(
@@ -1578,7 +1519,6 @@ export function createConversationExecutor(
         }))
       )
         throw new Error('conversation-turn-stale');
-      if (next && source.keepRecall) await queueCompactedMessages(tx, fence.conversationId, next.coveredThrough);
       if (written)
         await tx.client.query(
           `INSERT INTO ${table(tx, 'tf_conversation_handoffs')} (compaction_id, conversation_id, status, prompt, text, model_family_id, fallback_from_family_id, error_code, attempts, sources) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9)`,
@@ -2089,19 +2029,14 @@ export function createConversationExecutor(
           await requireKnowledgeSources(tx, chat.requester, inherited);
           await requireGoogleFileSources(tx, chat.requester, inherited);
           if (durable) await requireReplyMcpSources(tx, chat.requester, fence.conversationId, inherited);
-          // The reply's start read includes preference memory, so its rounds need no transaction of their own.
-          const personalMemory =
-            chat.project_id || chat.slack || chat.context || compaction?.command
-              ? undefined
-              : await requireGitHubSources(tx, chat.requester, inherited).then(() =>
-                  readPersonalMemoryContext(tx, chat.requester, currentMessage.text),
-                );
+          if (!(chat.project_id || chat.slack || chat.context || compaction?.command))
+            await requireGitHubSources(tx, chat.requester, inherited);
           const outputStyle =
             chat.project_id || chat.slack || chat.context || compaction?.command
               ? undefined
               : await readOutputStyle(tx, chat.requester);
           return {
-            personalMemory,
+            personalMemory: undefined as { content: string; revision: number } | undefined,
             outputStyle,
             model: turnModel,
             imageModels,
@@ -2135,8 +2070,7 @@ export function createConversationExecutor(
       ),
     );
     if (!source) return 'stale';
-    // Only private chats keep a working summary, so only they are sent to Keep or recall from it.
-    const keepRecallOn = Boolean(source.compaction) && keepChatRecallOn();
+    const keepRecallOn = false;
     if (source.compaction?.command && compactor && source.compactionPolicy) {
       const {
         compaction: { command },
@@ -2326,10 +2260,7 @@ export function createConversationExecutor(
             await requireGoogleFileSources(tx, chat.requester, inheritedSources);
             await requireFileSources(tx, chat.requester, fileSources);
             await requireReplyMcpSources(tx, chat.requester, fence.conversationId, inheritedSources);
-            const memory = await readPersonalMemoryContext(tx, chat.requester, source.currentMessage.text);
-            if (memory?.content)
-              inheritedSources.push({ kind: 'personal-memory', membershipId: chat.requester.membershipId });
-            return memory;
+            return undefined;
           }),
         );
       const runTool: Parameters<ConversationReply>[0]['executeTool'] = async (
@@ -3097,10 +3028,7 @@ export function createConversationExecutor(
         const tail = [...pendingGoogle, ...tableOutcomes, ...procedure, ...replay];
         return { describedHandles, sourceMessages, render, tail };
       });
-      const recalled =
-        source.compaction?.summary && keepRecallOn
-          ? await recallEarlier(fence, source.currentMessage.text, source.messages)
-          : [];
+      const recalled: ChatMessage[] = [];
       const prepared =
         source.compaction && source.compactionPolicy && compactor
           ? await staged('compaction', () =>

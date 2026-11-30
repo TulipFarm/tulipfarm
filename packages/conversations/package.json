@@ -35,10 +35,6 @@
       "types": "./dist/bud-contracts.d.ts",
       "default": "./dist/bud-contracts.js"
     },
-    "./bud-assistant": {
-      "types": "./dist/bud-assistant.d.ts",
-      "default": "./dist/bud-assistant.js"
-    },
     "./layout-contracts": {
       "types": "./dist/layout-contracts.d.ts",
       "default": "./dist/layout-contracts.js"
@@ -50,14 +46,6 @@
     "./row-view": {
       "types": "./dist/row-view.d.ts",
       "default": "./dist/row-view.js"
-    },
-    "./keep-chat-recall": {
-      "types": "./dist/keep-chat-recall.d.ts",
-      "default": "./dist/keep-chat-recall.js"
-    },
-    "./personal-memory": {
-      "types": "./dist/personal-memory.d.ts",
-      "default": "./dist/personal-memory.js"
     },
     "./tool-activity": {
       "types": "./dist/tool-activity.d.ts",
@@ -234,7 +222,6 @@
     "@tulipfarm/knowledge": "workspace:*",
     "@tulipfarm/media": "workspace:*",
     "@tulipfarm/memory-core": "workspace:*",
-    "@tulipfarm/memory-keep": "workspace:*",
     "@tulipfarm/memory-postgres": "workspace:*",
     "@tulipfarm/observability": "workspace:*",
     "@tulipfarm/sprout": "0.20.0",

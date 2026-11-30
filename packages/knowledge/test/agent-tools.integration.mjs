@@ -10,7 +10,6 @@ import { requireDraftSources } from '../../agents/dist/draft-sources.js';
 import { workspaceTableMigrations } from '../../workspaces/dist/table-migrations.js';
 import {
   createKnowledgeAgentTools,
-  createKnowledgeKeepIndex,
   createKnowledgeSearch,
   createLocalKnowledge,
   withKnowledgeSourceAuthorization,
@@ -76,7 +75,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         ]);
         return { kind: 'human', userId, membershipId };
       }
-      return { ws, table, local, tools, actor, note, member, keep: indexed.keep };
+      return { ws, table, local, tools, actor, note, member, index: indexed.index };
     }
 
     await t.test('admission, search and source metadata share one deadline; read deadlines remain errors', async () => {
@@ -92,7 +91,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       };
       const search = createKnowledgeSearch({
         runtime: tracked,
-        index: createKnowledgeKeepIndex({ client: () => w.keep.client }),
+        index: w.index,
       });
       searches.push(search);
       const tools = createKnowledgeAgentTools({ runtime: tracked, search });
