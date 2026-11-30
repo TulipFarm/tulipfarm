@@ -1,11 +1,11 @@
-//! Temporal activity implementations for `tulipfarm-worker`.
-
 pub mod agents;
 pub mod coding_apps;
 pub mod core_infra;
+pub mod credentials;
 pub mod email_delivery;
 pub mod integrations;
 pub mod knowledge_keep;
+pub mod knowledge_providers;
 pub mod knowledge_retention;
 pub mod knowledge_sync;
 
@@ -65,6 +65,9 @@ pub struct CoreActivities {
     pub email_pool: Option<Pool>,
     pub email_keyring: Option<Arc<Keyring>>,
     pub email_sender: EmailSenderConfig,
+    pub object_store: Option<Arc<ObjectStore>>,
+    pub integration_keyring: Option<Arc<Keyring>>,
+    pub slack_keyring: Option<Arc<Keyring>>,
     pub http: reqwest::Client,
 }
 
@@ -75,6 +78,7 @@ impl CoreActivities {
         email_pool: Option<Pool>,
         email_keyring: Option<Arc<Keyring>>,
         email_sender: EmailSenderConfig,
+        object_store: Option<Arc<ObjectStore>>,
     ) -> Self {
         Self {
             authoring_pool,
@@ -82,6 +86,9 @@ impl CoreActivities {
             email_pool,
             email_keyring,
             email_sender,
+            object_store,
+            integration_keyring: credentials::load_integration_keyring_from_env().map(Arc::new),
+            slack_keyring: credentials::load_slack_keyring_from_env().map(Arc::new),
             http: reqwest::Client::new(),
         }
     }
@@ -177,9 +184,15 @@ impl CoreActivities {
         _ctx: ActivityContext,
         payload: Value,
     ) -> Result<(), ActivityError> {
-        deliver_slack_link_prompt(self.workspace_runtime.as_deref(), &payload)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        deliver_slack_link_prompt(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.integration_keyring.as_deref(),
+            self.slack_keyring.as_deref(),
+            &payload,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "deliverSlackDirectMessage")]
@@ -188,9 +201,15 @@ impl CoreActivities {
         _ctx: ActivityContext,
         payload: Value,
     ) -> Result<(), ActivityError> {
-        deliver_slack_direct_message(self.workspace_runtime.as_deref(), &payload)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        deliver_slack_direct_message(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.integration_keyring.as_deref(),
+            self.slack_keyring.as_deref(),
+            &payload,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "admitSlackDirectMessageFiles")]
@@ -199,9 +218,16 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: SlackDmFilesInput,
     ) -> Result<SlackFileAdmissionResult, ActivityError> {
-        admit_slack_direct_message_files(self.workspace_runtime.as_deref(), &input)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        admit_slack_direct_message_files(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.object_store.as_deref(),
+            self.integration_keyring.as_deref(),
+            self.slack_keyring.as_deref(),
+            &input,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "admitSlackDirectMessageUnreadFiles")]
@@ -221,9 +247,15 @@ impl CoreActivities {
         _ctx: ActivityContext,
         payload: Value,
     ) -> Result<(), ActivityError> {
-        deliver_slack_channel_agent(self.workspace_runtime.as_deref(), &payload)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        deliver_slack_channel_agent(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.integration_keyring.as_deref(),
+            self.slack_keyring.as_deref(),
+            &payload,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "processGmailHeartbeat")]
@@ -232,9 +264,14 @@ impl CoreActivities {
         _ctx: ActivityContext,
         workspace_id: String,
     ) -> Result<(), ActivityError> {
-        process_gmail_heartbeat(self.workspace_runtime.as_deref(), &workspace_id)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        process_gmail_heartbeat(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.integration_keyring.as_deref(),
+            &workspace_id,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "discoverWorkspaceMcp")]
@@ -243,9 +280,14 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: WorkspaceMcpDiscoveryInput,
     ) -> Result<(), ActivityError> {
-        discover_workspace_mcp(self.workspace_runtime.as_deref(), &input)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        discover_workspace_mcp(
+            self.workspace_runtime.as_deref(),
+            &self.http,
+            self.integration_keyring.as_deref(),
+            &input,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "prepareSkillImport")]
@@ -254,7 +296,7 @@ impl CoreActivities {
         _ctx: ActivityContext,
         input: SkillImportInput,
     ) -> Result<(), ActivityError> {
-        prepare_skill_import(self.workspace_runtime.as_deref(), &input)
+        prepare_skill_import(self.workspace_runtime.as_deref(), &self.http, &input)
             .await
             .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
@@ -626,6 +668,9 @@ pub struct KnowledgeActivities {
     pub object_store: Option<Arc<ObjectStore>>,
     pub keep_live: bool,
     pub retention_purge_enabled: bool,
+    pub integration_keyring: Option<Arc<Keyring>>,
+    pub slack_keyring: Option<Arc<Keyring>>,
+    pub http: reqwest::Client,
 }
 
 impl KnowledgeActivities {
@@ -642,6 +687,9 @@ impl KnowledgeActivities {
             object_store,
             keep_live,
             retention_purge_enabled,
+            integration_keyring: credentials::load_integration_keyring_from_env().map(Arc::new),
+            slack_keyring: credentials::load_slack_keyring_from_env().map(Arc::new),
+            http: reqwest::Client::new(),
         }
     }
 }
@@ -779,9 +827,16 @@ impl KnowledgeActivities {
         _ctx: ActivityContext,
         work: ProviderKnowledgeWork,
     ) -> Result<(), ActivityError> {
-        process_provider_knowledge_work(&self.workspace_runtime, "google", &work)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        process_provider_knowledge_work(
+            &self.workspace_runtime,
+            &self.http,
+            self.integration_keyring.as_deref(),
+            self.slack_keyring.as_deref(),
+            "google",
+            &work,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "processSlackKnowledge")]
@@ -790,9 +845,16 @@ impl KnowledgeActivities {
         _ctx: ActivityContext,
         work: ProviderKnowledgeWork,
     ) -> Result<(), ActivityError> {
-        process_provider_knowledge_work(&self.workspace_runtime, "slack", &work)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        process_provider_knowledge_work(
+            &self.workspace_runtime,
+            &self.http,
+            self.integration_keyring.as_deref(),
+            self.slack_keyring.as_deref(),
+            "slack",
+            &work,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "processGitHubKnowledge")]
@@ -802,9 +864,16 @@ impl KnowledgeActivities {
         work: ProviderKnowledgeWork,
     ) -> Result<(), ActivityError> {
         let _ = ctx.record_heartbeat(()).await;
-        process_provider_knowledge_work(&self.workspace_runtime, "github", &work)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        process_provider_knowledge_work(
+            &self.workspace_runtime,
+            &self.http,
+            self.integration_keyring.as_deref(),
+            self.slack_keyring.as_deref(),
+            "github",
+            &work,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "processAtlassianKnowledge")]
@@ -813,8 +882,15 @@ impl KnowledgeActivities {
         _ctx: ActivityContext,
         work: ProviderKnowledgeWork,
     ) -> Result<(), ActivityError> {
-        process_provider_knowledge_work(&self.workspace_runtime, "atlassian", &work)
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        process_provider_knowledge_work(
+            &self.workspace_runtime,
+            &self.http,
+            self.integration_keyring.as_deref(),
+            self.slack_keyring.as_deref(),
+            "atlassian",
+            &work,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 }

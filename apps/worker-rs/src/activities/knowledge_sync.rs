@@ -1099,43 +1099,21 @@ pub async fn process_default_knowledge_work(
 
 pub async fn process_provider_knowledge_work(
     runtime: &Arc<WorkspaceRuntime>,
+    http: &reqwest::Client,
+    integration_keyring: Option<&tulipfarm_keyring::Keyring>,
+    slack_keyring: Option<&tulipfarm_keyring::Keyring>,
     provider: &'static str,
     work: &ProviderKnowledgeWork,
 ) -> Result<(), KnowledgeSyncError> {
-    let ws = validate_uuid_field("workspaceId", &work.workspace_id)?;
-    let ws_str = ws.to_string();
-    let source_id = match &work.source_id {
-        Some(s) => Some(validate_uuid_field("sourceId", s)?),
-        None => None,
-    };
-
-    runtime
-        .transaction(
-            &ws_str,
-            COMMON_COMPATIBILITY,
-            WorkspaceAccess::Shared,
-            move |tx| {
-                Box::pin(async move {
-                    let sources = qualified(&tx.schema, "tf_knowledge_sources");
-                    if let Some(sid) = source_id {
-                        let sql = format!("SELECT state FROM {sources} WHERE id=$1");
-                        let row = tx.tx.query_opt(&sql, &[&sid]).await?;
-                        info!(
-                            provider,
-                            workspace_id = %ws,
-                            source_id = %sid,
-                            found = row.is_some(),
-                            "processed provider knowledge sync"
-                        );
-                    } else {
-                        info!(provider, workspace_id = %ws, "processed provider knowledge sync");
-                    }
-                    Ok(())
-                })
-            },
-        )
-        .await
-        .map_err(|e| KnowledgeSyncError::Unavailable(e.to_string()))
+    crate::activities::knowledge_providers::run_provider_knowledge_sync(
+        runtime,
+        http,
+        integration_keyring,
+        slack_keyring,
+        provider,
+        work,
+    )
+    .await
 }
 
 #[cfg(test)]

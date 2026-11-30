@@ -88,6 +88,7 @@ pub async fn build_workers(
                 email_pool,
                 email_keyring,
                 email_sender,
+                object_store.clone(),
             ))
             .register_workflow::<HealthCheckWorkflow>()?
             .register_workflow::<SendEmailWorkflow>()?
