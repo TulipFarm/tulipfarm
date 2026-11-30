@@ -1,11 +1,11 @@
 //! Temporal client & worker construction using `temporalio-sdk 1.3`.
 
+use deadpool_postgres::Pool;
 use std::str::FromStr;
 use std::sync::Arc;
 use temporalio_client::{Client, ClientOptions, Connection, ConnectionOptions, TlsOptions, Url};
 use temporalio_common::worker::{WorkerDeploymentOptions, WorkerDeploymentVersion};
 use temporalio_sdk::{Runtime, Worker, WorkerOptions};
-use deadpool_postgres::Pool;
 use tulipfarm_keep::KeepClient;
 use tulipfarm_keyring::Keyring;
 use tulipfarm_workspace_storage::WorkspaceRuntime;

@@ -34,10 +34,7 @@ pub struct CodingRunWorkflow;
 #[workflow_methods]
 impl CodingRunWorkflow {
     #[run(name = "codingRun")]
-    pub async fn run(
-        ctx: &mut WorkflowContext<Self>,
-        input: CodingRunInput,
-    ) -> WorkflowResult<()> {
+    pub async fn run(ctx: &mut WorkflowContext<Self>, input: CodingRunInput) -> WorkflowResult<()> {
         let mut opts = ActivityOptions::start_to_close_timeout(Duration::from_secs(30 * 60));
         opts.heartbeat_timeout = Some(Duration::from_secs(60));
         opts.retry_policy = Some(RetryPolicy::builder().maximum_attempts(1).build());
@@ -54,10 +51,7 @@ pub struct TaskCodingRunWorkflow;
 #[workflow_methods]
 impl TaskCodingRunWorkflow {
     #[run(name = "taskCodingRun")]
-    pub async fn run(
-        ctx: &mut WorkflowContext<Self>,
-        input: CodingRunInput,
-    ) -> WorkflowResult<()> {
+    pub async fn run(ctx: &mut WorkflowContext<Self>, input: CodingRunInput) -> WorkflowResult<()> {
         let mut opts = ActivityOptions::start_to_close_timeout(Duration::from_secs(30 * 60));
         opts.heartbeat_timeout = Some(Duration::from_secs(60));
         opts.retry_policy = Some(RetryPolicy::builder().maximum_attempts(1).build());

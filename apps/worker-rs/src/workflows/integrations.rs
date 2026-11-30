@@ -238,8 +238,12 @@ impl ConversationMaintenanceWorkflow {
     ) -> WorkflowResult<()> {
         let mut opts = ActivityOptions::start_to_close_timeout(Duration::from_secs(9 * 60));
         opts.retry_policy = Some(RetryPolicy::builder().maximum_attempts(1).build());
-        ctx.execute_activity(CoreActivities::process_conversation_maintenance, input, opts)
-            .await?;
+        ctx.execute_activity(
+            CoreActivities::process_conversation_maintenance,
+            input,
+            opts,
+        )
+        .await?;
         Ok(())
     }
 }

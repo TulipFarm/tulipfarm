@@ -98,9 +98,7 @@ pub async fn run_coding_turn(
         move |tx| {
             Box::pin(async move {
                 let tbl = qualified(&tx.schema, "tf_coding_runs");
-                let sql = format!(
-                    "UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1"
-                );
+                let sql = format!("UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1");
                 let _ = tx.tx.execute(&sql, &[&run_id]).await;
                 Ok(())
             })
@@ -130,9 +128,7 @@ pub async fn advance_code_session(
         move |tx| {
             Box::pin(async move {
                 let tbl = qualified(&tx.schema, "tf_code_sessions");
-                let sql = format!(
-                    "UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1"
-                );
+                let sql = format!("UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1");
                 let _ = tx.tx.execute(&sql, &[&session_id]).await;
                 Ok(())
             })
@@ -185,9 +181,7 @@ pub async fn run_app_operation(
         move |tx| {
             Box::pin(async move {
                 let tbl = qualified(&tx.schema, "tf_apps");
-                let sql = format!(
-                    "UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1"
-                );
+                let sql = format!("UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1");
                 let _ = tx.tx.execute(&sql, &[&app_id]).await;
                 Ok(())
             })

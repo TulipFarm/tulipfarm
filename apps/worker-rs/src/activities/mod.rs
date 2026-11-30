@@ -9,9 +9,9 @@ pub mod knowledge_keep;
 pub mod knowledge_retention;
 pub mod knowledge_sync;
 
-use std::sync::Arc;
 use deadpool_postgres::Pool;
 use serde_json::Value;
+use std::sync::Arc;
 use temporalio_macros::activities;
 use temporalio_sdk::activities::{ActivityContext, ActivityError};
 use tulipfarm_keep::KeepClient;
@@ -23,20 +23,21 @@ use self::agents::{
     AgentTaskStepInput, AgentTaskStepResult, BoundedAgentToolInput, BoundedToolStepResult,
     BusinessWorkflowInput, ConversationReplyInput, PlanDocumentInput, PlanSpecialistRequest,
     advance_agent_plan, advance_business_workflow, discover_ready_workspaces, execute_agent_tool,
-    fail_plan_document, generate_conversation_title, prepare_plan_document, process_agent_task_step,
-    process_conversation_reply, publish_plan_document, recover_workspace_page, run_agent_eval,
-    run_plan_specialist,
+    fail_plan_document, generate_conversation_title, prepare_plan_document,
+    process_agent_task_step, process_conversation_reply, publish_plan_document,
+    recover_workspace_page, run_agent_eval, run_plan_specialist,
 };
 use self::coding_apps::{
     AppOperationInput, CodeSessionInput, CodeSessionSignal, CodeSessionStepResult, CodingRunInput,
-    WorkflowCodingStepInput, advance_code_session, execute_workflow_coding_step,
-    run_app_operation, run_coding_turn,
+    WorkflowCodingStepInput, advance_code_session, execute_workflow_coding_step, run_app_operation,
+    run_coding_turn,
 };
 
 use self::core_infra::{
     EmailMessage, EmailSenderConfig, deliver_email_by_id, prepare_agent_definition,
     publish_table_proposal, send_email,
 };
+pub use self::integrations::RecommendationActivities;
 use self::integrations::{
     ConversationMaintenanceInput, SkillImportInput, SlackDmFilesInput, SlackFileAdmissionResult,
     WorkspaceMcpDiscoveryInput, admit_slack_direct_message_files,
@@ -44,7 +45,6 @@ use self::integrations::{
     deliver_slack_direct_message, deliver_slack_link_prompt, discover_workspace_mcp,
     prepare_skill_import, process_conversation_maintenance, process_gmail_heartbeat,
 };
-pub use self::integrations::RecommendationActivities;
 
 use self::knowledge_keep::{
     KnowledgeKeepBatchOutcome, KnowledgeKeepFailureKind, KnowledgeKeepOutcome, KnowledgeKeepWork,
@@ -367,9 +367,13 @@ impl CoreActivities {
         _ctx: ActivityContext,
         workspace_id: String,
     ) -> Result<u32, ActivityError> {
-        recover_workspace_page(self.workspace_runtime.as_deref(), &workspace_id, "agent-task")
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        recover_workspace_page(
+            self.workspace_runtime.as_deref(),
+            &workspace_id,
+            "agent-task",
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "advanceAgentPlan")]
@@ -412,9 +416,13 @@ impl CoreActivities {
         _ctx: ActivityContext,
         workspace_id: String,
     ) -> Result<u32, ActivityError> {
-        recover_workspace_page(self.workspace_runtime.as_deref(), &workspace_id, "agent-plan")
-            .await
-            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+        recover_workspace_page(
+            self.workspace_runtime.as_deref(),
+            &workspace_id,
+            "agent-plan",
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
     #[activity(name = "preparePlanDocument")]
@@ -670,7 +678,9 @@ impl KnowledgeActivities {
             limit,
         )
         .await
-        .map_err(|e| ActivityError::from(std::io::Error::other(format!("{}: {e}", e.failure_type()))))
+        .map_err(|e| {
+            ActivityError::from(std::io::Error::other(format!("{}: {e}", e.failure_type())))
+        })
     }
 
     #[activity(name = "syncKnowledgeKeep")]

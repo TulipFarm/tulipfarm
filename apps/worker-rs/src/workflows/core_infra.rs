@@ -126,7 +126,12 @@ impl ExecuteTableProposalWorkflow {
 
         Err(ctx
             .continue_as_new(
-                (workspace_id, proposal_id, storage_queue, Some(current_waits)),
+                (
+                    workspace_id,
+                    proposal_id,
+                    storage_queue,
+                    Some(current_waits),
+                ),
                 ContinueAsNewOptions::default(),
             )
             .unwrap_err())

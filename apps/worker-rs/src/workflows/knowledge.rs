@@ -15,9 +15,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use temporalio_common::RetryPolicy;
 use temporalio_macros::{workflow, workflow_methods};
-use temporalio_workflow::{
-    ActivityOptions, ContinueAsNewOptions, WorkflowContext, WorkflowResult,
-};
+use temporalio_workflow::{ActivityOptions, ContinueAsNewOptions, WorkflowContext, WorkflowResult};
 
 use crate::activities::KnowledgeActivities;
 use crate::activities::knowledge_keep::{
@@ -208,12 +206,18 @@ impl KnowledgeKeepSyncWorkflow {
                         let recorded = ctx
                             .execute_activity(
                                 KnowledgeActivities::record_knowledge_keep_failure,
-                                (input.workspace_id.clone(), work.document_id.clone(), msg, kind),
+                                (
+                                    input.workspace_id.clone(),
+                                    work.document_id.clone(),
+                                    msg,
+                                    kind,
+                                ),
                                 due_opts.clone(),
                             )
                             .await?;
                         if recorded == KnowledgeKeepFailureKind::Keep {
-                            wait = (wait.saturating_mul(2).max(first_wait)).min(KEEP_LONGEST_WAIT_MS);
+                            wait =
+                                (wait.saturating_mul(2).max(first_wait)).min(KEEP_LONGEST_WAIT_MS);
                             ctx.timer(Duration::from_millis(wait)).await;
                             outage = true;
                             break;

@@ -169,7 +169,11 @@ pub async fn run_sweep_once(spec: SweepSpec, ctx: &SweepContext) {
             if let Some(pool) = &ctx.email_pool {
                 match list_pending_email_deliveries(pool).await {
                     Ok(ids) if !ids.is_empty() => {
-                        info!(sweep = spec.name, pending = ids.len(), "email deliveries pending");
+                        info!(
+                            sweep = spec.name,
+                            pending = ids.len(),
+                            "email deliveries pending"
+                        );
                     }
                     Ok(_) => {}
                     Err(err) => error!(sweep = spec.name, error = %err, "sweep tick failed"),
@@ -186,7 +190,9 @@ pub async fn run_sweep_once(spec: SweepSpec, ctx: &SweepContext) {
                             }
                         }
                     }
-                    Err(err) => error!(sweep = spec.name, error = %err, "failed to list workspaces"),
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
                 }
             }
         }
@@ -194,7 +200,11 @@ pub async fn run_sweep_once(spec: SweepSpec, ctx: &SweepContext) {
             if let Some(pool) = &ctx.authoring_pool {
                 match list_ready_workspaces_page(pool, None, 100).await {
                     Ok(workspaces) => {
-                        debug!(sweep = spec.name, ready_workspaces = workspaces.len(), "sweep tick completed");
+                        debug!(
+                            sweep = spec.name,
+                            ready_workspaces = workspaces.len(),
+                            "sweep tick completed"
+                        );
                     }
                     Err(err) => error!(sweep = spec.name, error = %err, "sweep tick failed"),
                 }

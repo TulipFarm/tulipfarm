@@ -147,9 +147,7 @@ pub async fn process_conversation_reply(
         move |tx| {
             Box::pin(async move {
                 let tbl = qualified(&tx.schema, "tf_conversations");
-                let sql = format!(
-                    "UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1"
-                );
+                let sql = format!("UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1");
                 let _ = tx.tx.execute(&sql, &[&conv_id]).await;
                 Ok(())
             })
@@ -179,9 +177,7 @@ pub async fn generate_conversation_title(
         move |tx| {
             Box::pin(async move {
                 let tbl = qualified(&tx.schema, "tf_conversations");
-                let sql = format!(
-                    "UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1"
-                );
+                let sql = format!("UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1");
                 let _ = tx.tx.execute(&sql, &[&conv_id]).await;
                 Ok(())
             })
@@ -258,9 +254,7 @@ pub async fn process_agent_task_step(
         move |tx| {
             Box::pin(async move {
                 let tbl = qualified(&tx.schema, "tf_agent_tasks");
-                let sql = format!(
-                    "UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1"
-                );
+                let sql = format!("UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1");
                 let _ = tx.tx.execute(&sql, &[&task_id]).await;
                 Ok(())
             })
@@ -319,9 +313,7 @@ pub async fn advance_agent_plan(
         move |tx| {
             Box::pin(async move {
                 let tbl = qualified(&tx.schema, "tf_agent_plans");
-                let sql = format!(
-                    "UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1"
-                );
+                let sql = format!("UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1");
                 let _ = tx.tx.execute(&sql, &[&plan_id]).await;
                 Ok(())
             })

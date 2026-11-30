@@ -349,6 +349,10 @@ mod tests {
             from: None,
             reply_to: None,
         };
-        assert!(send_email(&http, &cfg, "user@example.com", &msg).await.is_ok());
+        assert!(
+            send_email(&http, &cfg, "user@example.com", &msg)
+                .await
+                .is_ok()
+        );
     }
 }

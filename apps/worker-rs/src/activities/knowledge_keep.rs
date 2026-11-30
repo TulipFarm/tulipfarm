@@ -142,9 +142,7 @@ pub fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> String {
 }
 
 /// Splits chunks into bounded Keep ingest batches (<=128 KiB and <=32 episodes).
-pub fn batch_keep_episodes(
-    episodes: Vec<KeepKnowledgeEpisode>,
-) -> Vec<Vec<KeepKnowledgeEpisode>> {
+pub fn batch_keep_episodes(episodes: Vec<KeepKnowledgeEpisode>) -> Vec<Vec<KeepKnowledgeEpisode>> {
     let mut batches = Vec::new();
     let mut current = Vec::new();
     let mut current_bytes = 0usize;
@@ -587,9 +585,8 @@ pub async fn forget_knowledge_keep_batch(
     let ws_str = ws.to_string();
     let mut doc_uuids = Vec::with_capacity(documents.len());
     for d in documents {
-        doc_uuids.push(
-            Uuid::parse_str(d).map_err(|_| KnowledgeKeepError::InvalidUuid(d.to_string()))?,
-        );
+        doc_uuids
+            .push(Uuid::parse_str(d).map_err(|_| KnowledgeKeepError::InvalidUuid(d.to_string()))?);
     }
     if doc_uuids.is_empty() {
         return Ok(KnowledgeKeepBatchOutcome::Forgotten {

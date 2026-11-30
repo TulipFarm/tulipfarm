@@ -172,7 +172,11 @@ impl BusinessWorkflowV1 {
         for _ in 0..BUSINESS_WORKFLOW_MAX_STEPS {
             ctx.state_mut(|s| s.woken = false);
             let step = ctx
-                .execute_activity(CoreActivities::advance_workflow, input.clone(), opts.clone())
+                .execute_activity(
+                    CoreActivities::advance_workflow,
+                    input.clone(),
+                    opts.clone(),
+                )
                 .await?;
             match step.action.as_str() {
                 "done" => return Ok(()),

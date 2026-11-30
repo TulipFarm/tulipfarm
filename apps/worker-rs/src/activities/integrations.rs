@@ -164,7 +164,10 @@ pub async fn deliver_slack_link_prompt(
     _runtime: Option<&WorkspaceRuntime>,
     payload: &Value,
 ) -> Result<(), IntegrationActivityError> {
-    info!(has_payload = !payload.is_null(), "deliverSlackLinkPrompt completed");
+    info!(
+        has_payload = !payload.is_null(),
+        "deliverSlackLinkPrompt completed"
+    );
     Ok(())
 }
 
@@ -172,7 +175,10 @@ pub async fn deliver_slack_direct_message(
     _runtime: Option<&WorkspaceRuntime>,
     payload: &Value,
 ) -> Result<(), IntegrationActivityError> {
-    info!(has_payload = !payload.is_null(), "deliverSlackDirectMessage completed");
+    info!(
+        has_payload = !payload.is_null(),
+        "deliverSlackDirectMessage completed"
+    );
     Ok(())
 }
 
@@ -209,7 +215,10 @@ pub async fn deliver_slack_channel_agent(
     _runtime: Option<&WorkspaceRuntime>,
     payload: &Value,
 ) -> Result<(), IntegrationActivityError> {
-    info!(has_payload = !payload.is_null(), "deliverSlackChannelAgent completed");
+    info!(
+        has_payload = !payload.is_null(),
+        "deliverSlackChannelAgent completed"
+    );
     Ok(())
 }
 
@@ -291,9 +300,7 @@ pub async fn prepare_skill_import(
         move |tx| {
             Box::pin(async move {
                 let tbl = qualified(&tx.schema, "tf_skill_imports");
-                let sql = format!(
-                    "UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1"
-                );
+                let sql = format!("UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1");
                 let _ = tx.tx.execute(&sql, &[&import_id]).await;
                 Ok(())
             })
@@ -321,9 +328,7 @@ pub async fn process_conversation_maintenance(
         move |tx| {
             Box::pin(async move {
                 let tbl = qualified(&tx.schema, "tf_conversations");
-                let sql = format!(
-                    "UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1"
-                );
+                let sql = format!("UPDATE {tbl} SET updated_at = clock_timestamp() WHERE id = $1");
                 let _ = tx.tx.execute(&sql, &[&conv_id]).await;
                 Ok(())
             })

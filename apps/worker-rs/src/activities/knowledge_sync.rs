@@ -160,8 +160,6 @@ mod tests {
     #[test]
     fn validate_uuid_field_rejects_non_uuid() {
         assert!(validate_uuid_field("workspaceId", "not-a-uuid").is_err());
-        assert!(
-            validate_uuid_field("workspaceId", "00000000-0000-0000-0000-000000000001").is_ok()
-        );
+        assert!(validate_uuid_field("workspaceId", "00000000-0000-0000-0000-000000000001").is_ok());
     }
 }
