@@ -7,12 +7,13 @@ publish = false
 
 [dependencies]
 bytes.workspace = true
+futures-util.workspace = true
 hex.workspace = true
-percent-encoding.workspace = true
 reqwest = { workspace = true, features = ["json", "stream"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+spawnbox.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 tracing.workspace = true
