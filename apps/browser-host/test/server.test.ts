@@ -122,6 +122,21 @@ test('the live view streams state and frames as server-sent events', async t => 
   assert.equal(unsubscribed, true);
 });
 
+test('the live view flushes SSE headers immediately before the first frame arrives', async t => {
+  const { server, call } = await serve({
+    subscribe: async () => () => {},
+  });
+  t.after(() => server.close());
+  const controller = new AbortController();
+  const response = await call(`/v1/sessions/${sessionId}/frames`, { signal: controller.signal });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'text/event-stream');
+  const reader = response.body.getReader();
+  const chunk = new TextDecoder().decode((await reader.read()).value);
+  assert.match(chunk, /: connected/);
+  controller.abort();
+});
+
 test('the client uploads a file as the body and takes a download once', async t => {
   const uploads = [];
   let taken = 0;

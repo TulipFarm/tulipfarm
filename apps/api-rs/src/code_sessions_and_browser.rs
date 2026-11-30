@@ -708,17 +708,77 @@ async fn stream_code_terminal(
     Ok(Sse::new(stream::once(async move { Ok(init) })).keep_alive(KeepAlive::default()))
 }
 
-// --- Browser live control ---
+async fn stream_browser_live(
+    state: &AppState,
+    session_id: &str,
+) -> Result<axum::response::Response, ApiError> {
+    let client = state.browser_host.as_ref().ok_or_else(|| {
+        ApiError::service_unavailable("browser-unavailable", "Browser host is not configured")
+    })?;
+    let upstream = client
+        .frames_stream(session_id)
+        .await
+        .map_err(map_browser_host_error)?;
+    let body = axum::body::Body::from_stream(upstream.bytes_stream());
+    axum::response::Response::builder()
+        .status(StatusCode::OK)
+        .header(
+            axum::http::header::CONTENT_TYPE,
+            "text/event-stream; charset=utf-8",
+        )
+        .header(axum::http::header::CACHE_CONTROL, "no-cache, no-transform")
+        .header("x-accel-buffering", "no")
+        .body(body)
+        .map_err(|err| ApiError::internal(err.to_string()))
+}
+
+async fn forward_browser_input(
+    state: &AppState,
+    session_id: &str,
+    body: Value,
+) -> Result<StatusCode, ApiError> {
+    let client = state.browser_host.as_ref().ok_or_else(|| {
+        ApiError::service_unavailable("browser-unavailable", "Browser host is not configured")
+    })?;
+    client
+        .input(session_id, body)
+        .await
+        .map_err(map_browser_host_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn map_browser_host_error(err: tulipfarm_browser::BrowserHostError) -> ApiError {
+    match err {
+        tulipfarm_browser::BrowserHostError::SessionNotFound => {
+            ApiError::not_found("session-not-found", "Browser session is not open")
+        }
+        tulipfarm_browser::BrowserHostError::Unavailable(msg) => {
+            ApiError::service_unavailable("browser-unavailable", msg)
+        }
+        tulipfarm_browser::BrowserHostError::InvalidConfig(msg) => ApiError::internal(msg),
+        tulipfarm_browser::BrowserHostError::Remote {
+            status, message, ..
+        } => {
+            if status == 404 {
+                ApiError::not_found("session-not-found", message)
+            } else if status >= 500 {
+                ApiError::service_unavailable("browser-unavailable", message)
+            } else {
+                ApiError::bad_request("browser-error", message)
+            }
+        }
+    }
+}
 
 async fn chat_browser_live(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((workspace_id, chat_id)): Path<(String, String)>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
     let _uid = require_session_user(&state, &headers).await?;
     let _wid = workspace_uuid(&workspace_id)?;
     let cid = parse_uuid(&chat_id, "chatId")?;
-    Ok(Json(json!({ "chatId": cid.to_string(), "active": false })))
+    stream_browser_live(&state, &cid.to_string()).await
 }
 
 async fn chat_browser_input(
@@ -726,25 +786,23 @@ async fn chat_browser_input(
     headers: HeaderMap,
     Path((workspace_id, chat_id)): Path<(String, String)>,
     Json(body): Json<Value>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<StatusCode, ApiError> {
     require_csrf(&state, &headers)?;
     let _uid = require_session_user(&state, &headers).await?;
     let _wid = workspace_uuid(&workspace_id)?;
     let cid = parse_uuid(&chat_id, "chatId")?;
-    Ok(Json(
-        json!({ "chatId": cid.to_string(), "accepted": true, "input": body }),
-    ))
+    forward_browser_input(&state, &cid.to_string(), body).await
 }
 
 async fn task_browser_live(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((workspace_id, task_id)): Path<(String, String)>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
     let _uid = require_session_user(&state, &headers).await?;
     let _wid = workspace_uuid(&workspace_id)?;
     let tid = parse_uuid(&task_id, "taskId")?;
-    Ok(Json(json!({ "taskId": tid.to_string(), "active": false })))
+    stream_browser_live(&state, &tid.to_string()).await
 }
 
 async fn task_browser_input(
@@ -752,14 +810,12 @@ async fn task_browser_input(
     headers: HeaderMap,
     Path((workspace_id, task_id)): Path<(String, String)>,
     Json(body): Json<Value>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<StatusCode, ApiError> {
     require_csrf(&state, &headers)?;
     let _uid = require_session_user(&state, &headers).await?;
     let _wid = workspace_uuid(&workspace_id)?;
     let tid = parse_uuid(&task_id, "taskId")?;
-    Ok(Json(
-        json!({ "taskId": tid.to_string(), "accepted": true, "input": body }),
-    ))
+    forward_browser_input(&state, &tid.to_string(), body).await
 }
 
 // --- Browser logins ---

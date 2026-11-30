@@ -173,6 +173,14 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
 
     let http_client = reqwest::Client::new();
     let hosted = tulipfarm_api::hosted::HostedExtensionConfig::from_env_map(&env_map);
+    let browser_host = tulipfarm_browser::BrowserHostConfig::from_env_map(&env_map)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?
+        .map(|cfg| {
+            Arc::new(tulipfarm_browser::BrowserHostClient::new(
+                cfg,
+                http_client.clone(),
+            ))
+        });
     let mut feature_flags_eval = FeatureFlagEvaluator::from_env_map(env_map);
     if let Some(provider) = hosted.build_flag_provider(http_client.clone()) {
         feature_flags_eval = feature_flags_eval.with_provider(provider);
@@ -191,6 +199,7 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
         workspace_runtime,
         email_delivery_keys,
         keep,
+        browser_host,
         object_store,
         file_transfers: Arc::new(tokio::sync::Semaphore::new(4)),
         feature_flags,

@@ -41,6 +41,7 @@ tokio = { workspace = true, features = [
 tokio-postgres = { workspace = true }
 tracing = { workspace = true }
 tulipfarm-access = { workspace = true }
+tulipfarm-browser = { workspace = true }
 tulipfarm-config = { workspace = true }
 tulipfarm-db = { workspace = true }
 tulipfarm-keep = { workspace = true }
