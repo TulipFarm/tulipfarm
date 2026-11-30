@@ -59,11 +59,13 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Duration, Timelike, Utc};
+use hmac::{Hmac, Mac};
 use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 use tokio_postgres::GenericClient;
 use tulipfarm_access::{
     AccessError, HumanActor, LockMode, WorkspaceRole, current_member, lock_authorization,
@@ -267,7 +269,6 @@ pub fn router() -> Router<AppState> {
 enum WorkflowError {
     Auth(AuthRejection),
     BadRequest(&'static str),
-    Unauthorized(&'static str),
     NotFound,
     Conflict(&'static str),
     Unavailable,
@@ -307,7 +308,6 @@ impl IntoResponse for WorkflowError {
         match self {
             Self::Auth(r) => return r.into_response(),
             Self::BadRequest(code) => (StatusCode::BAD_REQUEST, Json(json!({ "error": code }))),
-            Self::Unauthorized(code) => (StatusCode::UNAUTHORIZED, Json(json!({ "error": code }))),
             Self::NotFound => (
                 StatusCode::NOT_FOUND,
                 Json(json!({ "error": "workflow-not-found" })),
@@ -380,13 +380,269 @@ async fn require_workflow_access(
     Ok(())
 }
 
-fn workflow_summary_json(row: &tokio_postgres::Row) -> Value {
+fn iso_utc(dt: DateTime<Utc>) -> String {
+    dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn parse_cron_field(field: &str, min: u32, max: u32, is_dow: bool) -> Option<Vec<bool>> {
+    let mut allowed = vec![false; (max + 1) as usize];
+    let max_input = if is_dow { 7 } else { max };
+    for part in field.split(',') {
+        let (range_part, step) = match part.split_once('/') {
+            Some((r, s)) => {
+                let st = s.parse::<u32>().ok()?;
+                if st == 0 {
+                    return None;
+                }
+                (r, st)
+            }
+            None => (part, 1),
+        };
+        let (start, end) = if range_part == "*" {
+            (min, max)
+        } else if let Some((a, b)) = range_part.split_once('-') {
+            (a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)
+        } else {
+            let v = range_part.parse::<u32>().ok()?;
+            (v, if part.contains('/') { max } else { v })
+        };
+        if start < min || end > max_input || start > end {
+            return None;
+        }
+        let mut cur = start;
+        while cur <= end {
+            let norm = if is_dow && cur == 7 { 0 } else { cur };
+            allowed[norm as usize] = true;
+            cur = cur.checked_add(step)?;
+        }
+    }
+    if allowed.iter().any(|&v| v) {
+        Some(allowed)
+    } else {
+        None
+    }
+}
+
+fn is_valid_iana_timezone(tz: &str) -> bool {
+    if tz == "UTC" || tz == "GMT" || tz == "Etc/UTC" || tz == "Etc/GMT" {
+        return true;
+    }
+    const PREFIXES: &[&str] = &[
+        "Africa/",
+        "America/",
+        "Antarctica/",
+        "Arctic/",
+        "Asia/",
+        "Atlantic/",
+        "Australia/",
+        "Europe/",
+        "Indian/",
+        "Pacific/",
+    ];
+    PREFIXES
+        .iter()
+        .any(|p| tz.starts_with(p) && tz.len() > p.len())
+}
+
+fn validate_definition_triggers(definition: &Value) -> Result<(), WorkflowError> {
+    let Some(triggers) = definition.get("triggers").and_then(Value::as_array) else {
+        return Ok(());
+    };
+    let now = Utc::now();
+    for trig in triggers {
+        match trig.get("kind").and_then(Value::as_str) {
+            Some("interval") => {
+                let mins = trig.get("minutes").and_then(Value::as_i64).unwrap_or(0);
+                if mins < 1 {
+                    return Err(WorkflowError::BadRequest("invalid-request"));
+                }
+            }
+            Some("cron") => {
+                let expr = trig.get("expression").and_then(Value::as_str).unwrap_or("");
+                let tz = trig
+                    .get("timezone")
+                    .and_then(Value::as_str)
+                    .unwrap_or("UTC");
+                if !is_valid_iana_timezone(tz) || next_cron_occurrence(expr, now).is_none() {
+                    return Err(WorkflowError::Conflict("invalid-schedule"));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn next_cron_occurrence(expression: &str, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let fields: Vec<&str> = expression.split_whitespace().collect();
+    if fields.len() != 5 {
+        return None;
+    }
+    let mins = parse_cron_field(fields[0], 0, 59, false)?;
+    let hours = parse_cron_field(fields[1], 0, 23, false)?;
+    let doms = parse_cron_field(fields[2], 1, 31, false)?;
+    let mons = parse_cron_field(fields[3], 1, 12, false)?;
+    let dows = parse_cron_field(fields[4], 0, 6, true)?;
+    let dom_wild = fields[2] == "*";
+    let dow_wild = fields[4] == "*";
+
+    let mut cur = after.with_second(0)?.with_nanosecond(0)? + Duration::minutes(1);
+    for _ in 0..(366 * 24 * 60) {
+        let mon = cur.month() as usize;
+        if !mons[mon] {
+            cur = (cur + Duration::days(1)).with_hour(0)?.with_minute(0)?;
+            continue;
+        }
+        let dom = cur.day() as usize;
+        let dow = cur.weekday().num_days_from_sunday() as usize;
+        let day_ok = if dom_wild && dow_wild {
+            true
+        } else if dom_wild {
+            dows[dow]
+        } else if dow_wild {
+            doms[dom]
+        } else {
+            doms[dom] || dows[dow]
+        };
+        if !day_ok {
+            cur = (cur + Duration::days(1)).with_hour(0)?.with_minute(0)?;
+            continue;
+        }
+        let hour = cur.hour() as usize;
+        if !hours[hour] {
+            cur = (cur + Duration::hours(1)).with_minute(0)?;
+            continue;
+        }
+        let min = cur.minute() as usize;
+        if mins[min] {
+            return Some(cur);
+        }
+        cur += Duration::minutes(1);
+    }
+    None
+}
+
+fn compute_next_run_at(trigger: &Value, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    match trigger.get("kind").and_then(Value::as_str)? {
+        "interval" => {
+            let mins = trigger
+                .get("minutes")
+                .and_then(Value::as_i64)
+                .unwrap_or(60)
+                .max(1);
+            Some(now + Duration::minutes(mins))
+        }
+        "once" => trigger
+            .get("at")
+            .and_then(Value::as_str)
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&Utc)),
+        "cron" => trigger
+            .get("expression")
+            .and_then(Value::as_str)
+            .and_then(|expr| next_cron_occurrence(expr, now)),
+        _ => None,
+    }
+}
+
+fn trigger_db_kind(kind: &str) -> &'static str {
+    match kind {
+        "record" => "record",
+        "row" => "row",
+        "github" => "github",
+        "webhook" => "webhook",
+        "event" => "event",
+        "once" => "once",
+        "interval" => "interval",
+        "cron" => "cron",
+        _ => "provider",
+    }
+}
+
+fn trigger_summary_text(trigger: &Value) -> String {
+    match trigger
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("trigger")
+    {
+        "cron" => trigger
+            .get("expression")
+            .and_then(Value::as_str)
+            .map(|e| format!("Cron {e}"))
+            .unwrap_or_else(|| "Cron schedule".to_string()),
+        "interval" => trigger
+            .get("minutes")
+            .and_then(Value::as_i64)
+            .map(|m| format!("Every {m} minutes"))
+            .unwrap_or_else(|| "Interval schedule".to_string()),
+        "once" => trigger
+            .get("at")
+            .and_then(Value::as_str)
+            .map(|a| format!("Once at {a}"))
+            .unwrap_or_else(|| "One-time schedule".to_string()),
+        "webhook" => "Webhook".to_string(),
+        other => other.to_string(),
+    }
+}
+
+struct TriggerDbState {
+    enabled: bool,
+    next_run_at: Option<DateTime<Utc>>,
+    webhook_digest: Option<String>,
+    webhook_secret: Option<Value>,
+    webhook_previous: Option<Value>,
+    webhook_previous_expires_at: Option<DateTime<Utc>>,
+}
+
+fn build_trigger_webhook_json(state: Option<&TriggerDbState>, now: DateTime<Utc>) -> Value {
+    let Some(st) = state else {
+        return json!({
+            "configured": false,
+            "mode": null,
+            "rotation": true,
+            "previous": null,
+        });
+    };
+    let (configured, mode) = if st.webhook_digest.is_some() {
+        (true, Some("bearer"))
+    } else if let Some(ref secret) = st.webhook_secret {
+        let m = secret
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("signed");
+        (true, Some(m))
+    } else {
+        (false, None)
+    };
+    let previous = match (&st.webhook_previous, st.webhook_previous_expires_at) {
+        (Some(prev), Some(exp)) if exp > now => {
+            let pm = prev.get("mode").and_then(Value::as_str).unwrap_or("bearer");
+            Some(json!({
+                "mode": pm,
+                "expiresAt": exp.to_rfc3339(),
+            }))
+        }
+        _ => None,
+    };
+    json!({
+        "configured": configured,
+        "mode": mode,
+        "rotation": true,
+        "previous": previous,
+    })
+}
+
+fn workflow_summary_with_triggers(
+    row: &tokio_postgres::Row,
+    active_definition: Option<&Value>,
+    trigger_states: &std::collections::HashMap<String, TriggerDbState>,
+) -> Value {
     let id: Uuid = row.get("id");
     let revision: Uuid = row.get("revision");
     let active_revision: Option<Uuid> = row.get("active_revision");
     let enabled: bool = row.get("enabled");
     let generation: i32 = row.get("generation");
-    let next_run_at: Option<DateTime<Utc>> = row.get("next_run_at");
+    let row_next_run_at: Option<DateTime<Utc>> = row.get("next_run_at");
     let archived_at: Option<DateTime<Utc>> = row.get("archived_at");
     let activated_at: Option<DateTime<Utc>> = row.get("activated_at");
     let sponsor_membership_id: Option<Uuid> = row.get("sponsor_membership_id");
@@ -394,7 +650,61 @@ fn workflow_summary_json(row: &tokio_postgres::Row) -> Value {
     let name = definition
         .get("name")
         .and_then(Value::as_str)
-        .unwrap_or("Workflow");
+        .unwrap_or("Workflow")
+        .to_string();
+    let active_def = active_definition.or(if active_revision.is_some() {
+        Some(&definition)
+    } else {
+        None
+    });
+    let active_triggers = match active_def {
+        Some(def) => def.get("triggers").cloned().unwrap_or_else(|| json!([])),
+        None => Value::Null,
+    };
+    let now = Utc::now();
+    let mut earliest_next: Option<DateTime<Utc>> = None;
+    let triggers: Vec<Value> = active_triggers
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|t| {
+                    let tid = t.get("id").and_then(Value::as_str)?;
+                    let kind = t.get("kind").and_then(Value::as_str)?;
+                    let st = trigger_states.get(tid);
+                    let trig_enabled = st.map(|s| s.enabled).unwrap_or(true);
+                    let trig_next = if enabled && trig_enabled {
+                        st.and_then(|s| s.next_run_at)
+                    } else {
+                        None
+                    };
+                    if let Some(nt) = trig_next {
+                        earliest_next = Some(match earliest_next {
+                            Some(cur) if cur <= nt => cur,
+                            _ => nt,
+                        });
+                    }
+                    let webhook = if kind == "webhook" {
+                        build_trigger_webhook_json(st, now)
+                    } else {
+                        Value::Null
+                    };
+                    Some(json!({
+                        "id": tid,
+                        "kind": kind,
+                        "enabled": trig_enabled,
+                        "summary": trigger_summary_text(t),
+                        "nextRunAt": trig_next.map(|dt| dt.to_rfc3339()),
+                        "webhook": webhook,
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let effective_next = if enabled {
+        earliest_next.or(row_next_run_at)
+    } else {
+        None
+    };
     json!({
         "id": id,
         "name": name,
@@ -402,11 +712,101 @@ fn workflow_summary_json(row: &tokio_postgres::Row) -> Value {
         "activeRevision": active_revision,
         "enabled": enabled,
         "generation": generation,
-        "nextRunAt": next_run_at.map(|t| t.to_rfc3339()),
-        "archivedAt": archived_at.map(|t| t.to_rfc3339()),
-        "activatedAt": activated_at.map(|t| t.to_rfc3339()),
+        "nextRunAt": effective_next.map(iso_utc),
+        "archivedAt": archived_at.map(iso_utc),
+        "activatedAt": activated_at.map(iso_utc),
         "sponsorMembershipId": sponsor_membership_id,
+        "definition": definition,
+        "activeTriggers": active_triggers,
+        "triggers": triggers,
+        "capabilities": {
+            "read": true,
+            "invoke": true,
+            "manage": true,
+        },
     })
+}
+
+fn workflow_summary_json(row: &tokio_postgres::Row) -> Value {
+    workflow_summary_with_triggers(row, None, &std::collections::HashMap::new())
+}
+
+async fn load_trigger_states_for_workflows<C: GenericClient>(
+    client: &C,
+    schema: &str,
+    workflow_ids: &[Uuid],
+) -> Result<
+    std::collections::HashMap<Uuid, std::collections::HashMap<String, TriggerDbState>>,
+    WorkflowError,
+> {
+    let mut map: std::collections::HashMap<
+        Uuid,
+        std::collections::HashMap<String, TriggerDbState>,
+    > = std::collections::HashMap::new();
+    if workflow_ids.is_empty() {
+        return Ok(map);
+    }
+    let t_trig = qualified(schema, "tf_workflow_triggers");
+    let rows = client
+        .query(
+            &format!(
+                "SELECT workflow_id, trigger_id, enabled, next_run_at, webhook_digest,
+                        webhook_secret, webhook_previous, webhook_previous_expires_at
+                 FROM {t_trig}
+                 WHERE workflow_id = ANY($1)"
+            ),
+            &[&workflow_ids],
+        )
+        .await?;
+    for r in rows {
+        let wf_id: Uuid = r.get("workflow_id");
+        let tid: String = r.get("trigger_id");
+        map.entry(wf_id).or_default().insert(
+            tid,
+            TriggerDbState {
+                enabled: r.get("enabled"),
+                next_run_at: r.get("next_run_at"),
+                webhook_digest: r.get("webhook_digest"),
+                webhook_secret: r.get("webhook_secret"),
+                webhook_previous: r.get("webhook_previous"),
+                webhook_previous_expires_at: r.get("webhook_previous_expires_at"),
+            },
+        );
+    }
+    Ok(map)
+}
+
+async fn load_workflow_summary<C: GenericClient>(
+    client: &C,
+    schema: &str,
+    workflow_id: Uuid,
+) -> Result<Value, WorkflowError> {
+    let t_wf = qualified(schema, "tf_workflows");
+    let t_rev = qualified(schema, "tf_workflow_revisions");
+    let row = client
+        .query_opt(
+            &format!(
+                "SELECT w.id, w.revision, w.active_revision, w.enabled, w.generation,
+                        w.next_run_at, w.archived_at, w.activated_at, w.sponsor_membership_id,
+                        r.definition, ar.definition AS active_definition
+                 FROM {t_wf} w
+                 JOIN {t_rev} r ON r.workflow_id = w.id AND r.id = w.revision
+                 LEFT JOIN {t_rev} ar ON ar.workflow_id = w.id AND ar.id = w.active_revision
+                 WHERE w.id = $1"
+            ),
+            &[&workflow_id],
+        )
+        .await?
+        .ok_or(WorkflowError::NotFound)?;
+    let active_def: Option<Value> = row.get("active_definition");
+    let states = load_trigger_states_for_workflows(client, schema, &[workflow_id]).await?;
+    let empty = std::collections::HashMap::new();
+    let wf_states = states.get(&workflow_id).unwrap_or(&empty);
+    Ok(workflow_summary_with_triggers(
+        &row,
+        active_def.as_ref(),
+        wf_states,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -1562,9 +1962,11 @@ async fn list_workflows_handler(
                         .query(
                             &format!(
                                 "SELECT w.id, w.revision, w.active_revision, w.enabled, w.generation,
-                                        w.next_run_at, w.archived_at, w.activated_at, w.sponsor_membership_id, r.definition
+                                        w.next_run_at, w.archived_at, w.activated_at, w.sponsor_membership_id,
+                                        r.definition, ar.definition AS active_definition
                                  FROM {t_wf} w
                                  JOIN {t_rev} r ON r.workflow_id = w.id AND r.id = w.revision
+                                 LEFT JOIN {t_rev} ar ON ar.workflow_id = w.id AND ar.id = w.active_revision
                                  WHERE {arch_clause}
                                    AND ({is_admin} OR EXISTS(
                                      SELECT 1 FROM {t_grants} g
@@ -1577,7 +1979,20 @@ async fn list_workflows_handler(
                             &[&actor.membership_id, &actor.team_ids],
                         )
                         .await?;
-                    let items: Vec<Value> = rows.iter().map(workflow_summary_json).collect();
+                    let wf_ids: Vec<Uuid> = rows.iter().map(|r| r.get::<_, Uuid>("id")).collect();
+                    let trigger_states =
+                        load_trigger_states_for_workflows(tx.tx.client(), &tx.schema, &wf_ids)
+                            .await?;
+                    let empty = std::collections::HashMap::new();
+                    let items: Vec<Value> = rows
+                        .iter()
+                        .map(|r| {
+                            let wf_id: Uuid = r.get("id");
+                            let active_def: Option<Value> = r.get("active_definition");
+                            let st = trigger_states.get(&wf_id).unwrap_or(&empty);
+                            workflow_summary_with_triggers(r, active_def.as_ref(), st)
+                        })
+                        .collect();
                     Ok::<_, WorkflowError>(items)
                 })
             },
@@ -1589,7 +2004,7 @@ async fn list_workflows_handler(
 #[derive(Debug, Deserialize)]
 struct WorkflowDefinitionQuery {
     #[serde(default)]
-    revision: Option<Uuid>,
+    revision: Option<String>,
 }
 
 async fn get_workflow_handler(
@@ -1605,6 +2020,16 @@ async fn get_workflow_handler(
         .ok_or(WorkflowError::Unavailable)?;
     let user_id = user.id.clone();
 
+    let requested_rev = match query.revision.as_deref() {
+        None | Some("saved") => None,
+        Some("active") => Some(Err(())),
+        Some(s) => {
+            let parsed =
+                Uuid::parse_str(s).map_err(|_| WorkflowError::BadRequest("invalid-revision"))?;
+            Some(Ok(parsed))
+        }
+    };
+
     let result = runtime
         .transaction_try(
             &workspace_id.to_string(),
@@ -1617,34 +2042,69 @@ async fn get_workflow_handler(
                             .await?;
                     require_workflow_access(tx.tx.client(), &tx.schema, &actor, workflow_id, "read")
                         .await?;
+                    let can_manage = require_workflow_access(
+                        tx.tx.client(),
+                        &tx.schema,
+                        &actor,
+                        workflow_id,
+                        "manage",
+                    )
+                    .await
+                    .is_ok();
                     let t_wf = qualified(&tx.schema, "tf_workflows");
                     let t_rev = qualified(&tx.schema, "tf_workflow_revisions");
-                    let row = tx
-                        .tx
-                        .client()
-                        .query_opt(
-                            &format!(
-                                "SELECT w.id, w.revision, w.active_revision, w.enabled, w.generation,
-                                        w.next_run_at, w.archived_at, w.activated_at, w.sponsor_membership_id,
-                                        r.id AS loaded_revision, r.definition, r.created_at
-                                 FROM {t_wf} w
-                                 JOIN {t_rev} r
-                                   ON r.workflow_id = w.id AND r.id = COALESCE($2, w.revision)
-                                 WHERE w.id = $1"
-                            ),
-                            &[&workflow_id, &query.revision],
-                        )
-                        .await?
-                        .ok_or(WorkflowError::NotFound)?;
-                    let mut val = workflow_summary_json(&row);
-                    if let Some(obj) = val.as_object_mut() {
-                        let def: Value = row.get("definition");
-                        let created_at: DateTime<Utc> = row.get("created_at");
-                        obj.insert("loadedRevision".into(), json!(row.get::<_, Uuid>("loaded_revision")));
-                        obj.insert("definition".into(), def);
-                        obj.insert("createdAt".into(), json!(created_at.to_rfc3339()));
-                    }
-                    Ok::<_, WorkflowError>(val)
+                    let row = match requested_rev {
+                        Some(Err(())) => tx
+                            .tx
+                            .client()
+                            .query_opt(
+                                &format!(
+                                    "SELECT w.id, w.revision, w.active_revision, w.archived_at,
+                                            r.id AS loaded_revision, r.definition
+                                     FROM {t_wf} w
+                                     JOIN {t_rev} r
+                                       ON r.workflow_id = w.id AND r.id = w.active_revision
+                                     WHERE w.id = $1"
+                                ),
+                                &[&workflow_id],
+                            )
+                            .await?
+                            .ok_or(WorkflowError::NotFound)?,
+                        other => {
+                            let explicit_rev = other.and_then(Result::ok);
+                            tx.tx
+                                .client()
+                                .query_opt(
+                                    &format!(
+                                        "SELECT w.id, w.revision, w.active_revision, w.archived_at,
+                                                r.id AS loaded_revision, r.definition
+                                         FROM {t_wf} w
+                                         JOIN {t_rev} r
+                                           ON r.workflow_id = w.id AND r.id = COALESCE($2, w.revision)
+                                         WHERE w.id = $1"
+                                    ),
+                                    &[&workflow_id, &explicit_rev],
+                                )
+                                .await?
+                                .ok_or(WorkflowError::NotFound)?
+                        }
+                    };
+                    let id: Uuid = row.get("id");
+                    let saved_revision: Uuid = row.get("revision");
+                    let active_revision: Option<Uuid> = row.get("active_revision");
+                    let archived_at: Option<DateTime<Utc>> = row.get("archived_at");
+                    let loaded_revision: Uuid = row.get("loaded_revision");
+                    let definition: Value = row.get("definition");
+                    Ok::<_, WorkflowError>(json!({
+                        "workflowId": id,
+                        "revision": loaded_revision,
+                        "savedRevision": saved_revision,
+                        "activeRevision": active_revision,
+                        "definition": definition,
+                        "actor": Value::Null,
+                        "canManage": can_manage,
+                        "archived": archived_at.is_some(),
+                    }))
                 })
             },
         )
@@ -1670,6 +2130,7 @@ async fn save_workflow_handler(
     if !body.definition.is_object() {
         return Err(WorkflowError::BadRequest("invalid-request"));
     }
+    validate_definition_triggers(&body.definition)?;
     let runtime = state
         .workspace_runtime
         .as_deref()
@@ -1819,6 +2280,7 @@ async fn activate_workflow_handler(
                     .await?;
                     let t_wf = qualified(&tx.schema, "tf_workflows");
                     let t_rev = qualified(&tx.schema, "tf_workflow_revisions");
+                    let t_trig = qualified(&tx.schema, "tf_workflow_triggers");
                     let n = tx
                         .tx
                         .client()
@@ -1828,6 +2290,12 @@ async fn activate_workflow_handler(
                                  SET enabled = $2,
                                      active_revision = CASE WHEN $2 THEN COALESCE($3, revision) ELSE active_revision END,
                                      activated_at = CASE WHEN $2 THEN clock_timestamp() ELSE activated_at END,
+                                     sponsorship_active_revision = CASE
+                                       WHEN $2 AND sponsorship_id IS NOT NULL AND sponsorship_revision = COALESCE($3, revision)
+                                       THEN COALESCE($3, revision)
+                                       ELSE sponsorship_active_revision
+                                     END,
+                                     next_run_at = CASE WHEN $2 THEN next_run_at ELSE NULL END,
                                      generation = generation + 1
                                  WHERE id = $1 AND archived_at IS NULL"
                             ),
@@ -1837,21 +2305,99 @@ async fn activate_workflow_handler(
                     if n == 0 {
                         return Err(WorkflowError::NotFound);
                     }
-                    let row = tx
-                        .tx
-                        .client()
-                        .query_one(
-                            &format!(
-                                "SELECT w.id, w.revision, w.active_revision, w.enabled, w.generation,
-                                        w.next_run_at, w.archived_at, w.activated_at, w.sponsor_membership_id, r.definition
-                                 FROM {t_wf} w
-                                 JOIN {t_rev} r ON r.workflow_id = w.id AND r.id = w.revision
-                                 WHERE w.id = $1"
-                            ),
-                            &[&workflow_id],
-                        )
-                        .await?;
-                    Ok::<_, WorkflowError>(workflow_summary_json(&row))
+                    if body.enabled {
+                        let rev_row = tx
+                            .tx
+                            .client()
+                            .query_one(
+                                &format!(
+                                    "SELECT r.definition
+                                     FROM {t_wf} w
+                                     JOIN {t_rev} r ON r.workflow_id = w.id AND r.id = w.active_revision
+                                     WHERE w.id = $1"
+                                ),
+                                &[&workflow_id],
+                            )
+                            .await?;
+                        let active_def: Value = rev_row.get("definition");
+                        let now = Utc::now();
+                        let mut earliest: Option<DateTime<Utc>> = None;
+                        let mut active_ids: Vec<String> = Vec::new();
+                        if let Some(triggers) = active_def.get("triggers").and_then(Value::as_array)
+                        {
+                            for trig in triggers {
+                                if let (Some(tid), Some(kind)) = (
+                                    trig.get("id").and_then(Value::as_str),
+                                    trig.get("kind").and_then(Value::as_str),
+                                ) {
+                                    active_ids.push(tid.to_string());
+                                    let db_kind = trigger_db_kind(kind);
+                                    tx.tx
+                                        .client()
+                                        .execute(
+                                            &format!(
+                                                "INSERT INTO {t_trig} (workflow_id, trigger_id, kind)
+                                                 VALUES ($1, $2, $3)
+                                                 ON CONFLICT DO NOTHING"
+                                            ),
+                                            &[&workflow_id, &tid, &db_kind],
+                                        )
+                                        .await?;
+                                    let next_at = compute_next_run_at(trig, now);
+                                    if let Some(nt) = next_at {
+                                        earliest = Some(match earliest {
+                                            Some(cur) if cur <= nt => cur,
+                                            _ => nt,
+                                        });
+                                    }
+                                    tx.tx
+                                        .client()
+                                        .execute(
+                                            &format!(
+                                                "UPDATE {t_trig}
+                                                 SET next_run_at = CASE WHEN enabled THEN $3::timestamptz ELSE NULL END
+                                                 WHERE workflow_id = $1 AND trigger_id = $2"
+                                            ),
+                                            &[&workflow_id, &tid, &next_at],
+                                        )
+                                        .await?;
+                                }
+                            }
+                        }
+                        tx.tx
+                            .client()
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_trig}
+                                     SET next_run_at = NULL,
+                                         webhook_digest = NULL,
+                                         webhook_secret = NULL,
+                                         webhook_previous = NULL,
+                                         webhook_previous_expires_at = NULL
+                                     WHERE workflow_id = $1 AND trigger_id <> ALL($2::text[])"
+                                ),
+                                &[&workflow_id, &active_ids],
+                            )
+                            .await?;
+                        tx.tx
+                            .client()
+                            .execute(
+                                &format!("UPDATE {t_wf} SET next_run_at = $2 WHERE id = $1"),
+                                &[&workflow_id, &earliest],
+                            )
+                            .await?;
+                    } else {
+                        tx.tx
+                            .client()
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_trig} SET next_run_at = NULL WHERE workflow_id = $1"
+                                ),
+                                &[&workflow_id],
+                            )
+                            .await?;
+                    }
+                    load_workflow_summary(tx.tx.client(), &tx.schema, workflow_id).await
                 })
             },
         )
@@ -1913,7 +2459,7 @@ async fn archive_workflow_handler(
                         .client()
                         .execute(
                             &format!(
-                                "UPDATE {t_runs} SET status = 'cancelled'
+                                "UPDATE {t_runs} SET status = 'blocked', error = 'workflow-archived'
                                  WHERE workflow_id = $1 AND status IN ('queued', 'running', 'waiting')"
                             ),
                             &[&workflow_id],
@@ -2247,11 +2793,38 @@ async fn start_run_handler(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ListRunsQuery {
     #[serde(default)]
     status: Option<String>,
     #[serde(default)]
     limit: Option<i64>,
+    #[serde(default)]
+    before: Option<String>,
+    #[serde(default)]
+    trigger_id: Option<String>,
+}
+
+fn parse_run_cursor(raw: &str) -> Option<(DateTime<Utc>, Uuid)> {
+    let (ts, id) = raw.split_once('~')?;
+    let dt = DateTime::parse_from_rfc3339(ts).ok()?.with_timezone(&Utc);
+    let uuid = Uuid::parse_str(id).ok()?;
+    Some((dt, uuid))
+}
+
+fn run_source_from_request_key(req_key: &str) -> &'static str {
+    match req_key.split(':').next().unwrap_or("manual") {
+        "webhook" => "webhook",
+        "webhook-test" => "webhook",
+        "schedule" => "schedule",
+        "event" => "event",
+        "provider" => "provider",
+        "github" => "github",
+        "gmail" => "gmail",
+        "record" => "record",
+        "row" | "table" => "row",
+        _ => "manual",
+    }
 }
 
 async fn list_runs_handler(
@@ -2261,7 +2834,13 @@ async fn list_runs_handler(
     Query(query): Query<ListRunsQuery>,
 ) -> Result<Json<Value>, WorkflowError> {
     let user = extract_user(&state, &headers).await?;
-    let limit = query.limit.unwrap_or(25).clamp(1, 100);
+    let limit = query.limit.unwrap_or(50).clamp(1, 100);
+    let before_cursor = match query.before.as_deref() {
+        Some(raw) if !raw.is_empty() => {
+            Some(parse_run_cursor(raw).ok_or(WorkflowError::BadRequest("invalid-request"))?)
+        }
+        _ => None,
+    };
     let runtime = state
         .workspace_runtime
         .as_deref()
@@ -2275,6 +2854,7 @@ async fn list_runs_handler(
             WorkspaceAccess::Shared,
             |tx| {
                 let status = query.status.clone();
+                let trigger_id = query.trigger_id.clone();
                 Box::pin(async move {
                     let actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
@@ -2288,35 +2868,169 @@ async fn list_runs_handler(
                     )
                     .await?;
                     let t_runs = qualified(&tx.schema, "tf_workflow_runs");
-                    let rows = tx
-                        .tx
-                        .client()
-                        .query(
-                            &format!(
-                                "SELECT id, revision, status, error, created_at
-                                 FROM {t_runs}
-                                 WHERE workflow_id = $1
-                                   AND ($2::text IS NULL OR status = $2)
-                                 ORDER BY created_at DESC, id DESC
-                                 LIMIT $3"
-                            ),
-                            &[&workflow_id, &status, &limit],
-                        )
-                        .await?;
-                    let runs: Vec<Value> = rows
+                    let t_steps = qualified(&tx.schema, "tf_workflow_steps");
+                    let before_at = before_cursor.map(|(dt, _)| dt);
+                    let before_id = before_cursor.map(|(_, id)| id);
+                    let fetch_limit = limit + 1;
+
+                    let mut pinned: Vec<tokio_postgres::Row> = Vec::new();
+                    let page_rows = if status.is_none() && before_cursor.is_none() {
+                        pinned = tx
+                            .tx
+                            .client()
+                            .query(
+                                &format!(
+                                    "SELECT id, workflow_id, revision, request_key, status, input, error,
+                                            trigger_id, fired_trigger_ids, created_at, scheduled_for, started_at, finished_at
+                                     FROM {t_runs}
+                                     WHERE workflow_id = $1
+                                       AND status IN ('queued', 'running', 'waiting')
+                                       AND ($2::text IS NULL OR trigger_id = $2 OR $2 = ANY(fired_trigger_ids))
+                                     ORDER BY created_at DESC, id DESC"
+                                ),
+                                &[&workflow_id, &trigger_id],
+                            )
+                            .await?;
+                        tx.tx
+                            .client()
+                            .query(
+                                &format!(
+                                    "SELECT id, workflow_id, revision, request_key, status, input, error,
+                                            trigger_id, fired_trigger_ids, created_at, scheduled_for, started_at, finished_at
+                                     FROM {t_runs}
+                                     WHERE workflow_id = $1
+                                       AND status NOT IN ('queued', 'running', 'waiting')
+                                       AND (status <> 'skipped' OR error = 'github-repository-not-connected')
+                                       AND ($2::text IS NULL OR trigger_id = $2 OR $2 = ANY(fired_trigger_ids))
+                                     ORDER BY created_at DESC, id DESC
+                                     LIMIT $3"
+                                ),
+                                &[&workflow_id, &trigger_id, &fetch_limit],
+                            )
+                            .await?
+                    } else if status.is_none() {
+                        tx.tx
+                            .client()
+                            .query(
+                                &format!(
+                                    "SELECT id, workflow_id, revision, request_key, status, input, error,
+                                            trigger_id, fired_trigger_ids, created_at, scheduled_for, started_at, finished_at
+                                     FROM {t_runs}
+                                     WHERE workflow_id = $1
+                                       AND status NOT IN ('queued', 'running', 'waiting')
+                                       AND (status <> 'skipped' OR error = 'github-repository-not-connected')
+                                       AND ($2::text IS NULL OR trigger_id = $2 OR $2 = ANY(fired_trigger_ids))
+                                       AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4))
+                                     ORDER BY created_at DESC, id DESC
+                                     LIMIT $5"
+                                ),
+                                &[&workflow_id, &trigger_id, &before_at, &before_id, &fetch_limit],
+                            )
+                            .await?
+                    } else {
+                        tx.tx
+                            .client()
+                            .query(
+                                &format!(
+                                    "SELECT id, workflow_id, revision, request_key, status, input, error,
+                                            trigger_id, fired_trigger_ids, created_at, scheduled_for, started_at, finished_at
+                                     FROM {t_runs}
+                                     WHERE workflow_id = $1
+                                       AND status = $2
+                                       AND ($3::text IS NULL OR trigger_id = $3 OR $3 = ANY(fired_trigger_ids))
+                                       AND ($4::timestamptz IS NULL OR (created_at, id) < ($4, $5))
+                                     ORDER BY created_at DESC, id DESC
+                                     LIMIT $6"
+                                ),
+                                &[&workflow_id, &status, &trigger_id, &before_at, &before_id, &fetch_limit],
+                            )
+                            .await?
+                    };
+
+                    let has_more = (page_rows.len() as i64) > limit;
+                    let page_slice = if has_more {
+                        &page_rows[..(limit as usize)]
+                    } else {
+                        &page_rows[..]
+                    };
+                    let next_cursor = if has_more {
+                        page_slice.last().map(|r| {
+                            let ca: DateTime<Utc> = r.get("created_at");
+                            let id: Uuid = r.get("id");
+                            format!(
+                                "{}~{}",
+                                ca.to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+                                id
+                            )
+                        })
+                    } else {
+                        None
+                    };
+
+                    let all_rows: Vec<&tokio_postgres::Row> =
+                        pinned.iter().chain(page_slice.iter()).collect();
+                    let run_ids: Vec<Uuid> = all_rows.iter().map(|r| r.get::<_, Uuid>("id")).collect();
+                    let step_rows = if run_ids.is_empty() {
+                        Vec::new()
+                    } else {
+                        tx.tx
+                            .client()
+                            .query(
+                                &format!(
+                                    "SELECT run_id, step_id, ordinal, status, output, prompt, due_at
+                                     FROM {t_steps}
+                                     WHERE run_id = ANY($1)
+                                     ORDER BY ordinal ASC"
+                                ),
+                                &[&run_ids],
+                            )
+                            .await?
+                    };
+                    let mut steps_by_run: std::collections::HashMap<Uuid, Vec<Value>> =
+                        std::collections::HashMap::new();
+                    for sr in step_rows {
+                        let rid: Uuid = sr.get("run_id");
+                        let due_at: Option<DateTime<Utc>> = sr.get("due_at");
+                        steps_by_run.entry(rid).or_default().push(json!({
+                            "stepId": sr.get::<_, String>("step_id"),
+                            "ordinal": sr.get::<_, i32>("ordinal"),
+                            "status": sr.get::<_, String>("status"),
+                            "output": sr.get::<_, Option<Value>>("output"),
+                            "prompt": sr.get::<_, Option<String>>("prompt"),
+                            "dueAt": due_at.map(|t| t.to_rfc3339()),
+                        }));
+                    }
+                    let runs: Vec<Value> = all_rows
                         .iter()
                         .map(|r| {
+                            let id: Uuid = r.get("id");
+                            let wf_id: Uuid = r.get("workflow_id");
+                            let req_key: String = r.get("request_key");
+                            let source = run_source_from_request_key(&req_key);
                             let created_at: DateTime<Utc> = r.get("created_at");
+                            let scheduled_for: Option<DateTime<Utc>> = r.get("scheduled_for");
+                            let started_at: Option<DateTime<Utc>> = r.get("started_at");
+                            let finished_at: Option<DateTime<Utc>> = r.get("finished_at");
+                            let steps = steps_by_run.remove(&id).unwrap_or_default();
                             json!({
-                                "runId": r.get::<_, Uuid>("id"),
+                                "id": id,
+                                "workflowId": wf_id,
                                 "revision": r.get::<_, Uuid>("revision"),
                                 "status": r.get::<_, String>("status"),
+                                "source": source,
+                                "triggerId": r.get::<_, Option<String>>("trigger_id"),
+                                "firedTriggerIds": r.get::<_, Vec<String>>("fired_trigger_ids"),
+                                "input": r.get::<_, Value>("input"),
+                                "createdAt": iso_utc(created_at),
+                                "scheduledFor": scheduled_for.map(iso_utc),
+                                "startedAt": started_at.map(iso_utc),
+                                "finishedAt": finished_at.map(iso_utc),
                                 "error": r.get::<_, Option<String>>("error"),
-                                "createdAt": created_at.to_rfc3339(),
+                                "steps": steps,
                             })
                         })
                         .collect();
-                    Ok::<_, WorkflowError>(json!({ "runs": runs, "nextCursor": null }))
+                    Ok::<_, WorkflowError>(json!({ "runs": runs, "nextCursor": next_cursor }))
                 })
             },
         )
@@ -2348,6 +3062,15 @@ async fn get_run_detail_handler(
                             .await?;
                     require_workflow_access(tx.tx.client(), &tx.schema, &actor, workflow_id, "read")
                         .await?;
+                    let can_manage = require_workflow_access(
+                        tx.tx.client(),
+                        &tx.schema,
+                        &actor,
+                        workflow_id,
+                        "manage",
+                    )
+                    .await
+                    .is_ok();
                     let t_runs = qualified(&tx.schema, "tf_workflow_runs");
                     let t_steps = qualified(&tx.schema, "tf_workflow_steps");
                     let t_rev = qualified(&tx.schema, "tf_workflow_revisions");
@@ -2356,7 +3079,9 @@ async fn get_run_detail_handler(
                         .client()
                         .query_opt(
                             &format!(
-                                "SELECT r.id, r.revision, r.status, r.error, r.input, r.created_at, rev.definition
+                                "SELECT r.id, r.workflow_id, r.revision, r.request_key, r.status, r.error,
+                                        r.input, r.trigger_id, r.fired_trigger_ids, r.created_at,
+                                        r.scheduled_for, r.started_at, r.finished_at, rev.definition
                                  FROM {t_runs} r
                                  JOIN {t_rev} rev ON rev.workflow_id = r.workflow_id AND rev.id = r.revision
                                  WHERE r.id = $1 AND r.workflow_id = $2"
@@ -2392,17 +3117,31 @@ async fn get_run_detail_handler(
                             })
                         })
                         .collect();
+                    let req_key: String = row.get("request_key");
                     let created_at: DateTime<Utc> = row.get("created_at");
+                    let scheduled_for: Option<DateTime<Utc>> = row.get("scheduled_for");
+                    let started_at: Option<DateTime<Utc>> = row.get("started_at");
+                    let finished_at: Option<DateTime<Utc>> = row.get("finished_at");
                     Ok::<_, WorkflowError>(json!({
-                        "runId": row.get::<_, Uuid>("id"),
-                        "workflowId": workflow_id,
-                        "revision": row.get::<_, Uuid>("revision"),
-                        "status": row.get::<_, String>("status"),
-                        "error": row.get::<_, Option<String>>("error"),
-                        "input": row.get::<_, Value>("input"),
+                        "run": {
+                            "id": row.get::<_, Uuid>("id"),
+                            "workflowId": row.get::<_, Uuid>("workflow_id"),
+                            "revision": row.get::<_, Uuid>("revision"),
+                            "status": row.get::<_, String>("status"),
+                            "source": run_source_from_request_key(&req_key),
+                            "triggerId": row.get::<_, Option<String>>("trigger_id"),
+                            "firedTriggerIds": row.get::<_, Vec<String>>("fired_trigger_ids"),
+                            "input": row.get::<_, Value>("input"),
+                            "createdAt": iso_utc(created_at),
+                            "scheduledFor": scheduled_for.map(iso_utc),
+                            "startedAt": started_at.map(iso_utc),
+                            "finishedAt": finished_at.map(iso_utc),
+                            "error": row.get::<_, Option<String>>("error"),
+                            "steps": steps,
+                        },
                         "definition": row.get::<_, Value>("definition"),
-                        "createdAt": created_at.to_rfc3339(),
-                        "steps": steps,
+                        "actor": Value::Null,
+                        "canManage": can_manage,
                     }))
                 })
             },
@@ -2565,13 +3304,143 @@ async fn rotate_trigger_webhook_key_handler(
     .await
 }
 
+fn hmac_sha256_hex(secret: &str, msg: &[u8]) -> Option<String> {
+    let mut mac = <Hmac<Sha256>>::new_from_slice(secret.as_bytes()).ok()?;
+    mac.update(msg);
+    Some(hex::encode(mac.finalize().into_bytes()))
+}
+
+fn ct_eq_hex(a: &str, b: &str) -> bool {
+    a.len() == b.len() && bool::from(a.as_bytes().ct_eq(b.as_bytes()))
+}
+
+fn verify_webhook_key(
+    mode: &str,
+    digest: Option<&str>,
+    secret: Option<&str>,
+    headers: &HeaderMap,
+    body: &[u8],
+    now_secs: i64,
+) -> bool {
+    match mode {
+        "bearer" => {
+            let Some(expected) = digest else {
+                return false;
+            };
+            let Some(token) = headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| {
+                    s.strip_prefix("Bearer ")
+                        .or_else(|| s.strip_prefix("bearer "))
+                })
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return false;
+            };
+            let provided = hex::encode(Sha256::digest(token.as_bytes()));
+            ct_eq_hex(expected, &provided)
+        }
+        "signed" => {
+            let Some(sec) = secret else {
+                return false;
+            };
+            let Some(ts_str) = headers
+                .get("x-tulipfarm-timestamp")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+            else {
+                return false;
+            };
+            let Ok(ts) = ts_str.parse::<i64>() else {
+                return false;
+            };
+            if (now_secs - ts).abs() > 300 {
+                return false;
+            }
+            let Some(sig) = headers
+                .get("x-tulipfarm-signature")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.strip_prefix("sha256="))
+                .map(str::trim)
+            else {
+                return false;
+            };
+            let mut msg = Vec::with_capacity(ts_str.len() + 1 + body.len());
+            msg.extend_from_slice(ts_str.as_bytes());
+            msg.push(b'.');
+            msg.extend_from_slice(body);
+            hmac_sha256_hex(sec, &msg)
+                .map(|expected| ct_eq_hex(&expected, sig))
+                .unwrap_or(false)
+        }
+        "stripe" => {
+            let Some(sec) = secret else {
+                return false;
+            };
+            let Some(header) = headers
+                .get("stripe-signature")
+                .and_then(|v| v.to_str().ok())
+            else {
+                return false;
+            };
+            let mut ts_str: Option<&str> = None;
+            let mut v1s: Vec<&str> = Vec::new();
+            for part in header.split(',') {
+                if let Some((k, v)) = part.trim().split_once('=') {
+                    if k == "t" {
+                        ts_str = Some(v);
+                    } else if k == "v1" {
+                        v1s.push(v);
+                    }
+                }
+            }
+            let Some(ts_str) = ts_str else {
+                return false;
+            };
+            let Ok(ts) = ts_str.parse::<i64>() else {
+                return false;
+            };
+            if (now_secs - ts).abs() > 300 {
+                return false;
+            }
+            let mut msg = Vec::with_capacity(ts_str.len() + 1 + body.len());
+            msg.extend_from_slice(ts_str.as_bytes());
+            msg.push(b'.');
+            msg.extend_from_slice(body);
+            let Some(expected) = hmac_sha256_hex(sec, &msg) else {
+                return false;
+            };
+            v1s.into_iter().any(|sig| ct_eq_hex(&expected, sig))
+        }
+        "github" => {
+            let Some(sec) = secret else {
+                return false;
+            };
+            let Some(sig) = headers
+                .get("x-hub-signature-256")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.strip_prefix("sha256="))
+                .map(str::trim)
+            else {
+                return false;
+            };
+            hmac_sha256_hex(sec, body)
+                .map(|expected| ct_eq_hex(&expected, sig))
+                .unwrap_or(false)
+        }
+        _ => false,
+    }
+}
+
 async fn rotate_webhook_key_impl(
     state: &AppState,
     headers: &HeaderMap,
     workspace_id: Uuid,
     workflow_id: Uuid,
     trigger_id: Option<String>,
-    _body: Value,
+    body: Value,
 ) -> Result<Json<Value>, WorkflowError> {
     let user = extract_user(state, headers).await?;
     let runtime = state
@@ -2580,18 +3449,50 @@ async fn rotate_webhook_key_impl(
         .ok_or(WorkflowError::Unavailable)?;
     let user_id = user.id.clone();
 
-    let mut raw_key = [0u8; 32];
-    rand::rng().fill_bytes(&mut raw_key);
-    let key_plain = format!("tfwh_{}", hex::encode(raw_key));
-    let digest = hex::encode(Sha256::digest(key_plain.as_bytes()));
+    let mode = body
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("signed")
+        .to_string();
+    let grace_seconds = body
+        .get("graceSeconds")
+        .and_then(Value::as_i64)
+        .unwrap_or(86400)
+        .clamp(0, 7 * 86400);
+    let supplied_secret = body
+        .get("secret")
+        .and_then(Value::as_str)
+        .map(str::to_string);
 
-    runtime
+    let (key_plain, digest, secret_val): (Option<String>, Option<String>, Option<Value>) =
+        if mode == "bearer" {
+            let mut raw_key = [0u8; 32];
+            rand::rng().fill_bytes(&mut raw_key);
+            let k = hex::encode(raw_key);
+            let d = hex::encode(Sha256::digest(k.as_bytes()));
+            (Some(k), Some(d), None)
+        } else if mode == "stripe" {
+            let sec = supplied_secret.ok_or(WorkflowError::BadRequest("invalid-request"))?;
+            (None, None, Some(json!({ "mode": "stripe", "secret": sec })))
+        } else {
+            let mut raw_key = [0u8; 32];
+            rand::rng().fill_bytes(&mut raw_key);
+            let k = hex::encode(raw_key);
+            (
+                Some(k.clone()),
+                None,
+                Some(json!({ "mode": mode, "secret": k })),
+            )
+        };
+
+    let workflow = runtime
         .transaction_try(
             &workspace_id.to_string(),
             COMMON_COMPATIBILITY,
             WorkspaceAccess::Shared,
             |tx| {
                 let digest = digest.clone();
+                let secret_val = secret_val.clone();
                 let trigger_id = trigger_id.clone();
                 Box::pin(async move {
                     let actor =
@@ -2605,43 +3506,84 @@ async fn rotate_webhook_key_impl(
                         "manage",
                     )
                     .await?;
-                    if let Some(tid) = trigger_id {
-                        let t_trig = qualified(&tx.schema, "tf_workflow_triggers");
-                        let n = tx
-                            .tx
-                            .client()
-                            .execute(
-                                &format!(
-                                    "UPDATE {t_trig}
-                                     SET webhook_digest = $3, webhook_secret = NULL
-                                     WHERE workflow_id = $1 AND trigger_id = $2"
-                                ),
-                                &[&workflow_id, &tid, &digest],
-                            )
-                            .await?;
-                        if n == 0 {
-                            return Err(WorkflowError::NotFound);
-                        }
+                    let t_wf = qualified(&tx.schema, "tf_workflows");
+                    let t_trig = qualified(&tx.schema, "tf_workflow_triggers");
+                    let tid = trigger_id.unwrap_or_else(|| "webhook".to_string());
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "INSERT INTO {t_trig} (workflow_id, trigger_id, kind)
+                                 VALUES ($1, $2, 'webhook')
+                                 ON CONFLICT DO NOTHING"
+                            ),
+                            &[&workflow_id, &tid],
+                        )
+                        .await?;
+                    let prev_row = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT webhook_digest, webhook_secret
+                                 FROM {t_trig}
+                                 WHERE workflow_id = $1 AND trigger_id = $2"
+                            ),
+                            &[&workflow_id, &tid],
+                        )
+                        .await?;
+                    let previous: Option<Value> = if grace_seconds > 0 {
+                        prev_row.and_then(|r| {
+                            let d: Option<String> = r.get("webhook_digest");
+                            let s: Option<Value> = r.get("webhook_secret");
+                            if let Some(d) = d {
+                                Some(json!({ "mode": "bearer", "digest": d }))
+                            } else {
+                                s
+                            }
+                        })
                     } else {
-                        let t_wf = qualified(&tx.schema, "tf_workflows");
-                        let n = tx
-                            .tx
-                            .client()
-                            .execute(
-                                &format!("UPDATE {t_wf} SET webhook_digest = $2 WHERE id = $1"),
-                                &[&workflow_id, &digest],
-                            )
-                            .await?;
-                        if n == 0 {
-                            return Err(WorkflowError::NotFound);
-                        }
-                    }
-                    Ok::<_, WorkflowError>(())
+                        None
+                    };
+                    let prev_expires = if previous.is_some() {
+                        Some(Utc::now() + Duration::seconds(grace_seconds))
+                    } else {
+                        None
+                    };
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "UPDATE {t_trig}
+                                 SET webhook_digest = $3,
+                                     webhook_secret = $4,
+                                     webhook_previous = $5,
+                                     webhook_previous_expires_at = $6
+                                 WHERE workflow_id = $1 AND trigger_id = $2"
+                            ),
+                            &[
+                                &workflow_id,
+                                &tid,
+                                &digest,
+                                &secret_val,
+                                &previous,
+                                &prev_expires,
+                            ],
+                        )
+                        .await?;
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!("UPDATE {t_wf} SET generation = generation + 1 WHERE id = $1"),
+                            &[&workflow_id],
+                        )
+                        .await?;
+                    load_workflow_summary(tx.tx.client(), &tx.schema, workflow_id).await
                 })
             },
         )
         .await?;
-    Ok(Json(json!({ "key": key_plain, "digest": digest })))
+    Ok(Json(json!({ "workflow": workflow, "key": key_plain })))
 }
 
 async fn revoke_previous_webhook_key_handler(
@@ -2705,38 +3647,28 @@ async fn revoke_previous_impl(
                         "manage",
                     )
                     .await?;
-                    if let Some(tid) = trigger_id {
-                        let t_trig = qualified(&tx.schema, "tf_workflow_triggers");
-                        tx.tx
-                            .client()
-                            .execute(
-                                &format!(
-                                    "UPDATE {t_trig}
-                                     SET webhook_previous = NULL, webhook_previous_expires_at = NULL
-                                     WHERE workflow_id = $1 AND trigger_id = $2"
-                                ),
-                                &[&workflow_id, &tid],
-                            )
-                            .await?;
-                    }
+                    let tid = trigger_id.unwrap_or_else(|| "webhook".to_string());
+                    let t_trig = qualified(&tx.schema, "tf_workflow_triggers");
                     let t_wf = qualified(&tx.schema, "tf_workflows");
-                    let t_rev = qualified(&tx.schema, "tf_workflow_revisions");
-                    let row = tx
-                        .tx
+                    tx.tx
                         .client()
-                        .query_opt(
+                        .execute(
                             &format!(
-                                "SELECT w.id, w.revision, w.active_revision, w.enabled, w.generation,
-                                        w.next_run_at, w.archived_at, w.activated_at, w.sponsor_membership_id, r.definition
-                                 FROM {t_wf} w
-                                 JOIN {t_rev} r ON r.workflow_id = w.id AND r.id = w.revision
-                                 WHERE w.id = $1"
+                                "UPDATE {t_trig}
+                                 SET webhook_previous = NULL, webhook_previous_expires_at = NULL
+                                 WHERE workflow_id = $1 AND trigger_id = $2"
                             ),
+                            &[&workflow_id, &tid],
+                        )
+                        .await?;
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!("UPDATE {t_wf} SET generation = generation + 1 WHERE id = $1"),
                             &[&workflow_id],
                         )
-                        .await?
-                        .ok_or(WorkflowError::NotFound)?;
-                    Ok::<_, WorkflowError>(workflow_summary_json(&row))
+                        .await?;
+                    load_workflow_summary(tx.tx.client(), &tx.schema, workflow_id).await
                 })
             },
         )
@@ -2775,7 +3707,7 @@ async fn list_deliveries_impl(
     headers: &HeaderMap,
     workspace_id: Uuid,
     workflow_id: Uuid,
-    _trigger_id: Option<String>,
+    trigger_id: Option<String>,
 ) -> Result<Json<Value>, WorkflowError> {
     let user = extract_user(state, headers).await?;
     let runtime = state
@@ -2790,6 +3722,7 @@ async fn list_deliveries_impl(
             COMMON_COMPATIBILITY,
             WorkspaceAccess::Shared,
             |tx| {
+                let trigger_id = trigger_id.clone();
                 Box::pin(async move {
                     let actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
@@ -2803,32 +3736,37 @@ async fn list_deliveries_impl(
                     )
                     .await?;
                     let t_del = qualified(&tx.schema, "tf_workflow_webhook_deliveries");
+                    let tid = trigger_id.unwrap_or_else(|| "webhook".to_string());
                     let rows = tx
                         .tx
                         .client()
                         .query(
                             &format!(
-                                "SELECT id, status, outcome, test, run_id, body_bytes, created_at
+                                "SELECT id, received_at, status, outcome, request_id, body_bytes, run_id, test
                                  FROM {t_del}
-                                 WHERE workflow_id = $1
-                                 ORDER BY created_at DESC
+                                 WHERE workflow_id = $1 AND trigger_id = $2
+                                 ORDER BY received_at DESC, id DESC
                                  LIMIT 50"
                             ),
-                            &[&workflow_id],
+                            &[&workflow_id, &tid],
                         )
                         .await?;
                     let items: Vec<Value> = rows
                         .iter()
                         .map(|r| {
-                            let created_at: DateTime<Utc> = r.get("created_at");
+                            let received_at: DateTime<Utc> = r.get("received_at");
+                            let status: i16 = r.get("status");
+                            let run_id: Option<Uuid> = r.get("run_id");
                             json!({
                                 "id": r.get::<_, Uuid>("id"),
-                                "status": r.get::<_, i32>("status"),
+                                "receivedAt": received_at.to_rfc3339(),
+                                "status": status as i32,
                                 "outcome": r.get::<_, String>("outcome"),
-                                "test": r.get::<_, bool>("test"),
-                                "runId": r.get::<_, Option<Uuid>>("run_id"),
+                                "requestId": r.get::<_, Option<String>>("request_id"),
                                 "bodyBytes": r.get::<_, Option<i32>>("body_bytes"),
-                                "createdAt": created_at.to_rfc3339(),
+                                "runStarted": run_id.is_some(),
+                                "runId": run_id,
+                                "test": r.get::<_, bool>("test"),
                             })
                         })
                         .collect();
@@ -2837,7 +3775,7 @@ async fn list_deliveries_impl(
             },
         )
         .await?;
-    Ok(Json(json!({ "deliveries": deliveries })))
+    Ok(Json(json!({ "available": true, "deliveries": deliveries })))
 }
 
 async fn receive_webhook_handler(
@@ -2877,90 +3815,206 @@ async fn receive_webhook_impl(
     headers: &HeaderMap,
     body: &Bytes,
 ) -> Result<Json<Value>, WorkflowError> {
-    let bearer = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| {
-            s.strip_prefix("Bearer ")
-                .or_else(|| s.strip_prefix("bearer "))
-        })
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or(WorkflowError::Unauthorized("webhook-unauthorized"))?;
-    let provided_digest = hex::encode(Sha256::digest(bearer.as_bytes()));
-    let payload: Value = serde_json::from_slice(body).unwrap_or_else(|_| json!({}));
     let runtime = state
         .workspace_runtime
         .as_deref()
         .ok_or(WorkflowError::Unavailable)?;
+    let headers_owned = headers.clone();
+    let body_vec = body.to_vec();
+    let tid = trigger_id.unwrap_or_else(|| "webhook".to_string());
 
-    let run_id = runtime
+    let outcome = runtime
         .transaction_try(
             &workspace_id.to_string(),
             COMMON_COMPATIBILITY,
             WorkspaceAccess::Shared,
             |tx| {
-                let provided_digest = provided_digest.clone();
-                let trigger_id = trigger_id.clone();
-                let payload = payload.clone();
+                let headers = headers_owned.clone();
+                let body_vec = body_vec.clone();
+                let tid = tid.clone();
                 Box::pin(async move {
                     let t_wf = qualified(&tx.schema, "tf_workflows");
                     let t_trig = qualified(&tx.schema, "tf_workflow_triggers");
                     let t_runs = qualified(&tx.schema, "tf_workflow_runs");
+                    let t_del = qualified(&tx.schema, "tf_workflow_webhook_deliveries");
+                    let body_bytes = body_vec.len() as i32;
+                    let parsed_body: Value =
+                        serde_json::from_slice(&body_vec).unwrap_or_else(|_| json!({}));
+                    let req_id_hdr = headers
+                        .get("x-github-delivery")
+                        .or_else(|| headers.get("x-request-id"))
+                        .and_then(|v| v.to_str().ok())
+                        .or_else(|| parsed_body.get("requestId").and_then(Value::as_str))
+                        .map(|s| s.chars().take(200).collect::<String>());
+
                     let wf = tx
                         .tx
                         .client()
                         .query_opt(
                             &format!(
-                                "SELECT active_revision, enabled, archived_at, webhook_digest FROM {t_wf} WHERE id = $1"
+                                "SELECT active_revision, enabled, archived_at FROM {t_wf} WHERE id = $1"
                             ),
                             &[&workflow_id],
                         )
-                        .await?
-                        .ok_or(WorkflowError::Unauthorized("webhook-unauthorized"))?;
+                        .await?;
+                    let Some(wf) = wf else {
+                        return Ok::<_, WorkflowError>(Err(WorkflowError::NotFound));
+                    };
                     let enabled: bool = wf.get("enabled");
                     let active_rev: Option<Uuid> = wf.get("active_revision");
                     let archived_at: Option<DateTime<Utc>> = wf.get("archived_at");
-                    let wf_digest: Option<String> = wf.get("webhook_digest");
 
-                    let expected_digest = if let Some(ref tid) = trigger_id {
+                    let trig_row = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT enabled, webhook_digest, webhook_secret,
+                                        CASE WHEN webhook_previous_expires_at > clock_timestamp() THEN webhook_previous END AS webhook_previous
+                                 FROM {t_trig}
+                                 WHERE workflow_id = $1 AND trigger_id = $2"
+                            ),
+                            &[&workflow_id, &tid],
+                        )
+                        .await?;
+                    let Some(trig_row) = trig_row else {
+                        return Ok(Err(WorkflowError::NotFound));
+                    };
+                    let trig_enabled: bool = trig_row.get("enabled");
+                    if !enabled || archived_at.is_some() || !trig_enabled || active_rev.is_none() {
+                        let del_id = Uuid::new_v4();
+                        let status_code: i16 = 404;
+                        let _ = tx
+                            .tx
+                            .client()
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {t_del} (id, workflow_id, trigger_id, status, outcome, request_id, body_bytes, run_id, test)
+                                     VALUES ($1, $2, $3, $4, 'inactive', $5, $6, NULL, false)"
+                                ),
+                                &[&del_id, &workflow_id, &tid, &status_code, &req_id_hdr, &body_bytes],
+                            )
+                            .await;
+                        return Ok(Err(WorkflowError::NotFound));
+                    }
+
+                    let now_secs = Utc::now().timestamp();
+                    let cur_digest: Option<String> = trig_row.get("webhook_digest");
+                    let cur_secret: Option<Value> = trig_row.get("webhook_secret");
+                    let prev_key: Option<Value> = trig_row.get("webhook_previous");
+
+                    let mut authed = false;
+                    if let Some(ref d) = cur_digest {
+                        authed = verify_webhook_key("bearer", Some(d.as_str()), None, &headers, &body_vec, now_secs);
+                    } else if let Some(ref sv) = cur_secret {
+                        let mode = sv.get("mode").and_then(Value::as_str).unwrap_or("signed");
+                        let sec = sv.get("secret").and_then(Value::as_str);
+                        authed = verify_webhook_key(mode, None, sec, &headers, &body_vec, now_secs);
+                    }
+                    if !authed && let Some(ref pv) = prev_key {
+                        let mode = pv.get("mode").and_then(Value::as_str).unwrap_or("bearer");
+                        let d = pv.get("digest").and_then(Value::as_str);
+                        let sec = pv.get("secret").and_then(Value::as_str);
+                        authed = verify_webhook_key(mode, d, sec, &headers, &body_vec, now_secs);
+                    }
+
+                    if !authed {
+                        let del_id = Uuid::new_v4();
+                        let status_code: i16 = 404;
+                        let _ = tx
+                            .tx
+                            .client()
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {t_del} (id, workflow_id, trigger_id, status, outcome, request_id, body_bytes, run_id, test)
+                                     VALUES ($1, $2, $3, $4, 'key-rejected', $5, $6, NULL, false)"
+                                ),
+                                &[&del_id, &workflow_id, &tid, &status_code, &req_id_hdr, &body_bytes],
+                            )
+                            .await;
+                        return Ok(Err(WorkflowError::NotFound));
+                    }
+
+                    let rev = active_rev.unwrap();
+                    let payload: Value =
+                        serde_json::from_slice(&body_vec).unwrap_or_else(|_| json!({}));
+                    let run_id = Uuid::new_v4();
+                    let req_key = if let Some(ref rid) = req_id_hdr {
+                        format!("webhook:{tid}:{rid}")
+                    } else {
+                        format!("webhook:{tid}:{run_id}")
+                    };
+                    let fired = vec![tid.clone()];
+                    let actual_run_id = if let Some(existing) = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT id FROM {t_runs} WHERE workflow_id = $1 AND request_key = $2"
+                            ),
+                            &[&workflow_id, &req_key],
+                        )
+                        .await?
+                    {
+                        existing.get::<_, Uuid>("id")
+                    } else {
                         tx.tx
                             .client()
-                            .query_opt(
+                            .execute(
                                 &format!(
-                                    "SELECT webhook_digest FROM {t_trig} WHERE workflow_id = $1 AND trigger_id = $2 AND enabled = true"
+                                    "INSERT INTO {t_runs} (id, workflow_id, revision, request_key, trigger_id, fired_trigger_ids, input, status)
+                                     VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued')"
                                 ),
-                                &[&workflow_id, tid],
+                                &[&run_id, &workflow_id, &rev, &req_key, &tid, &fired, &payload],
                             )
-                            .await?
-                            .and_then(|r| r.get::<_, Option<String>>("webhook_digest"))
-                    } else {
-                        wf_digest
+                            .await?;
+                        let t_aud = qualified(&tx.schema, "tf_workflow_run_audience");
+                        let t_mem = qualified(&tx.schema, "tf_memberships");
+                        let t_grants = qualified(&tx.schema, "tf_workflow_grants");
+                        let _ = tx
+                            .tx
+                            .client()
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {t_aud} (run_id, membership_id)
+                                     SELECT $1, m.id FROM {t_mem} m
+                                     WHERE m.role = 'admin' OR EXISTS(
+                                       SELECT 1 FROM {t_grants} g
+                                       WHERE g.workflow_id = $2 AND g.membership_id = m.id
+                                     )
+                                     ON CONFLICT DO NOTHING"
+                                ),
+                                &[&run_id, &workflow_id],
+                            )
+                            .await;
+                        run_id
                     };
-                    if expected_digest.as_deref() != Some(provided_digest.as_str()) {
-                        return Err(WorkflowError::Unauthorized("webhook-unauthorized"));
-                    }
-                    if !enabled || archived_at.is_some() {
-                        return Err(WorkflowError::Conflict("workflow-not-active"));
-                    }
-                    let rev = active_rev.ok_or(WorkflowError::Conflict("workflow-not-active"))?;
-                    let run_id = Uuid::new_v4();
-                    let req_key = format!("webhook:{run_id}");
+                    let del_id = Uuid::new_v4();
+                    let status_code: i16 = 200;
                     tx.tx
                         .client()
                         .execute(
                             &format!(
-                                "INSERT INTO {t_runs} (id, workflow_id, revision, request_key, input, status)
-                                 VALUES ($1, $2, $3, $4, $5, 'queued')"
+                                "INSERT INTO {t_del} (id, workflow_id, trigger_id, status, outcome, request_id, body_bytes, run_id, test)
+                                 VALUES ($1, $2, $3, $4, 'accepted', $5, $6, $7, false)"
                             ),
-                            &[&run_id, &workflow_id, &rev, &req_key, &payload],
+                            &[
+                                &del_id,
+                                &workflow_id,
+                                &tid,
+                                &status_code,
+                                &req_id_hdr,
+                                &body_bytes,
+                                &actual_run_id,
+                            ],
                         )
                         .await?;
-                    Ok::<_, WorkflowError>(run_id)
+                    Ok(Ok(actual_run_id))
                 })
             },
         )
         .await?;
+    let run_id = outcome?;
     Ok(Json(json!({ "runId": run_id })))
 }
 
@@ -3004,7 +4058,7 @@ async fn test_webhook_impl(
     headers: &HeaderMap,
     workspace_id: Uuid,
     workflow_id: Uuid,
-    _trigger_id: Option<String>,
+    trigger_id: Option<String>,
     body: WebhookTestBody,
 ) -> Result<Json<Value>, WorkflowError> {
     let user = extract_user(state, headers).await?;
@@ -3014,12 +4068,13 @@ async fn test_webhook_impl(
         .ok_or(WorkflowError::Unavailable)?;
     let user_id = user.id.clone();
 
-    let run_id = runtime
+    let (run_id, reused) = runtime
         .transaction_try(
             &workspace_id.to_string(),
             COMMON_COMPATIBILITY,
             WorkspaceAccess::Shared,
             |tx| {
+                let trigger_id = trigger_id.clone();
                 Box::pin(async move {
                     let actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
@@ -3034,6 +4089,8 @@ async fn test_webhook_impl(
                     .await?;
                     let t_wf = qualified(&tx.schema, "tf_workflows");
                     let t_runs = qualified(&tx.schema, "tf_workflow_runs");
+                    let t_del = qualified(&tx.schema, "tf_workflow_webhook_deliveries");
+                    let t_trig = qualified(&tx.schema, "tf_workflow_triggers");
                     let wf = tx
                         .tx
                         .client()
@@ -3049,7 +4106,8 @@ async fn test_webhook_impl(
                         return Err(WorkflowError::Conflict("workflow-not-active"));
                     }
                     let rev = active_rev.ok_or(WorkflowError::Conflict("workflow-not-active"))?;
-                    let req_key = format!("webhook-test:{}", body.request_id);
+                    let tid = trigger_id.unwrap_or_else(|| "webhook".to_string());
+                    let req_key = format!("webhook:test:{}", body.request_id);
                     if let Some(prev) = tx
                         .tx
                         .client()
@@ -3061,15 +4119,16 @@ async fn test_webhook_impl(
                         )
                         .await?
                     {
-                        return Ok(prev.get::<_, Uuid>("id"));
+                        return Ok((prev.get::<_, Uuid>("id"), true));
                     }
                     let run_id = Uuid::new_v4();
+                    let fired = vec![tid.clone()];
                     tx.tx
                         .client()
                         .execute(
                             &format!(
-                                "INSERT INTO {t_runs} (id, workflow_id, revision, request_key, membership_id, input, status)
-                                 VALUES ($1, $2, $3, $4, $5, $6, 'queued')"
+                                "INSERT INTO {t_runs} (id, workflow_id, revision, request_key, membership_id, trigger_id, fired_trigger_ids, input, status)
+                                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'queued')"
                             ),
                             &[
                                 &run_id,
@@ -3077,16 +4136,64 @@ async fn test_webhook_impl(
                                 &rev,
                                 &req_key,
                                 &actor.membership_id,
+                                &tid,
+                                &fired,
                                 &json!({ "test": true }),
                             ],
                         )
                         .await?;
-                    Ok::<_, WorkflowError>(run_id)
+                    let t_aud = qualified(&tx.schema, "tf_workflow_run_audience");
+                    let _ = tx
+                        .tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "INSERT INTO {t_aud} (run_id, membership_id)
+                                 VALUES ($1, $2)
+                                 ON CONFLICT DO NOTHING"
+                            ),
+                            &[&run_id, &actor.membership_id],
+                        )
+                        .await;
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "INSERT INTO {t_trig} (workflow_id, trigger_id, kind)
+                                 VALUES ($1, $2, 'webhook')
+                                 ON CONFLICT DO NOTHING"
+                            ),
+                            &[&workflow_id, &tid],
+                        )
+                        .await?;
+                    let del_id = Uuid::new_v4();
+                    let status_code: i16 = 200;
+                    let req_id_str = body.request_id.to_string();
+                    let body_bytes: i32 = 13;
+                    tx.tx
+                        .client()
+                        .execute(
+                            &format!(
+                                "INSERT INTO {t_del} (id, workflow_id, trigger_id, status, outcome, request_id, body_bytes, run_id, test)
+                                 VALUES ($1, $2, $3, $4, 'accepted', $5, $6, $7, true)"
+                            ),
+                            &[
+                                &del_id,
+                                &workflow_id,
+                                &tid,
+                                &status_code,
+                                &req_id_str,
+                                &body_bytes,
+                                &run_id,
+                            ],
+                        )
+                        .await?;
+                    Ok::<_, WorkflowError>((run_id, false))
                 })
             },
         )
         .await?;
-    Ok(Json(json!({ "runId": run_id })))
+    Ok(Json(json!({ "runId": run_id, "reused": reused })))
 }
 
 #[derive(Debug, Deserialize)]

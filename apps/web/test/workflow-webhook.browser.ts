@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { createHmac, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
@@ -9,20 +8,15 @@ import { test } from 'node:test';
 import { fixture } from '../../../packages/workspace-storage/test/integration/fixture.mjs';
 import { workspaceTableMigrations } from '../../../packages/workspaces/src/table-migrations.ts';
 import { createWorkspaceRuntime } from '../../../packages/workspace-storage/src/runtime.ts';
-import { registerWorkflows } from '../../api/src/workflows.ts';
-import { protectBusinessRequests } from '../../api/src/business.ts';
+import { createWorkflows } from '../../../packages/workflows/src/service.ts';
 import {
   saveWorkflow,
   openWorkflow,
   assertConfiguration,
   showWorkflowSettings,
 } from './workflow-definition.fixture.ts';
+import { startWorkflowTestApi } from './workflow-api.fixture.ts';
 
-const requireApi = createRequire(new URL('../../api/package.json', import.meta.url));
-const Fastify = requireApi('fastify'),
-  cors = requireApi('@fastify/cors');
-// The service comes from the same build the API routes import, so errors it throws match the routes' error classes.
-const { createWorkflows } = await import(pathToFileURL(requireApi.resolve('@tulipfarm/workflows')).href);
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : 'playwright'
 );
@@ -84,33 +78,14 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         session: { id: 'local-test-session', userId: w.userId },
         user: { id: w.userId, name: 'Webhook tester', email: 'webhook@example.com' },
       };
-      app = Fastify();
-      app.register(cors, { origin, credentials: true, methods: ['GET', 'POST', 'PUT', 'OPTIONS'] });
-      app.get('/v1/auth/get-session', async () => session);
-      app.get('/v1/workspaces', async () => [workspace]);
-      app.get('/v1/workspaces/webhook-proof', async () => workspace);
-      app.get(`/v1/workspaces/${w.id}/governance/me`, async () => ({
-        membershipId: w.membershipId,
-        role: 'admin',
-        teams: [],
-        capabilities: { manageGovernance: true, canLeave: true },
-      }));
-      app.register(
-        async routes => {
-          protectBusinessRequests(routes);
-          registerWorkflows(routes, {
-            service,
-            auth: {
-              api: {
-                getSession: async ({ headers }) =>
-                  headers.get('cookie')?.includes('workflow-test=1') ? session : null,
-              },
-            },
-          });
-        },
-        { prefix: '/v1' },
-      );
-      await app.listen({ host: '127.0.0.1', port: 3395 });
+      app = await startWorkflowTestApi({
+        db,
+        workspaceRecord: w,
+        workspace,
+        session,
+        origin,
+        port: 3395,
+      });
       vite = spawn(process.execPath, ['test/serve-built-app.ts', '--host', '127.0.0.1', '--port', '5395'], {
         cwd: new URL('..', import.meta.url),
         env: { ...process.env, VITE_API_URL: apiOrigin },
@@ -400,33 +375,14 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         session: { id: 'local-test-session', userId: w.userId },
         user: { id: w.userId, name: 'Webhook tester', email: 'webhook@example.com' },
       };
-      app = Fastify();
-      app.register(cors, { origin, credentials: true, methods: ['GET', 'POST', 'PUT', 'OPTIONS'] });
-      app.get('/v1/auth/get-session', async () => session);
-      app.get('/v1/workspaces', async () => [workspace]);
-      app.get('/v1/workspaces/webhook-log-proof', async () => workspace);
-      app.get(`/v1/workspaces/${w.id}/governance/me`, async () => ({
-        membershipId: w.membershipId,
-        role: 'admin',
-        teams: [],
-        capabilities: { manageGovernance: true, canLeave: true },
-      }));
-      app.register(
-        async routes => {
-          protectBusinessRequests(routes);
-          registerWorkflows(routes, {
-            service,
-            auth: {
-              api: {
-                getSession: async ({ headers }) =>
-                  headers.get('cookie')?.includes('workflow-test=1') ? session : null,
-              },
-            },
-          });
-        },
-        { prefix: '/v1' },
-      );
-      await app.listen({ host: '127.0.0.1', port: 3396 });
+      app = await startWorkflowTestApi({
+        db,
+        workspaceRecord: w,
+        workspace,
+        session,
+        origin,
+        port: 3396,
+      });
       vite = spawn(process.execPath, ['test/serve-built-app.ts', '--host', '127.0.0.1', '--port', '5396'], {
         cwd: new URL('..', import.meta.url),
         env: { ...process.env, VITE_API_URL: apiOrigin },

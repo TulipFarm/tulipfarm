@@ -3,37 +3,28 @@ import { openGitHubReview, openGitHubDetails } from './github-review.fixture.ts'
 import { spawn } from 'node:child_process';
 import { setTimeout } from 'node:timers/promises';
 import { chromium } from 'playwright';
-import Fastify from '../../api/node_modules/fastify/fastify.js';
 import { githubFileFixture } from '../../worker/test/github-file-fixture.mjs';
 import { fileTarget, headSha, blob } from '../../../packages/github/test/file-provider-fixture.mjs';
-import { registerGitHubAccounts } from '../../api/src/github-accounts.ts';
-import { registerGitHubBatches } from '../../api/src/github-batches.ts';
-import { registerConversations } from '../../api/src/conversations.ts';
 import { createGitHubBatchDecision } from '../../../packages/github/dist/batch-approval.js';
 import { chatCatalog } from './chat-catalog.fixture.ts';
+import { createGitHubTestApp } from './github-api.fixture.ts';
 
 const port = 5235,
   origin = `http://127.0.0.1:${port}`;
 process.env.WEB_ORIGIN = origin;
-const f = await githubFileFixture(),
-  app = Fastify();
-const auth = { api: { getSession: async () => ({ user: { id: f.member.userId }, session: { id: 'browser' } }) } };
-await app.register(
-  async routes => {
-    registerGitHubAccounts(routes, auth, f.options.accounts, f.reads);
-    registerGitHubBatches(routes, {
-      auth,
-      batches: f.batches,
-      decide: createGitHubBatchDecision({
-        ...f.options,
-        resolveConfirmationCredential: async () => f.db.login(f.one, 'confirmation'),
-      }),
-    });
-    registerConversations(routes, { auth, service: f.store });
-  },
-  { prefix: '/v1' },
-);
-await app.ready();
+const f = await githubFileFixture();
+const app = createGitHubTestApp({
+  userId: f.member.userId,
+  sessionId: 'browser',
+  accounts: f.options.accounts,
+  reads: f.reads,
+  batches: f.batches,
+  decide: createGitHubBatchDecision({
+    ...f.options,
+    resolveConfirmationCredential: async () => f.db.login(f.one, 'confirmation'),
+  }),
+  conversations: f.store,
+});
 const server = spawn(
   process.execPath,
   ['test/serve-built-app.ts', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],

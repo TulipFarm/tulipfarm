@@ -4,27 +4,22 @@ import { setTimeout } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import Fastify from '../../api/node_modules/fastify/fastify.js';
 import { githubChatFixture } from '../../worker/test/github-read-fixture.mjs';
-import { registerGitHubAccounts } from '../../api/src/github-accounts.ts';
-import { registerConversations } from '../../api/src/conversations.ts';
 import { chatCatalog } from './chat-catalog.fixture.ts';
 import { clearEditor, openChatList } from './browser-controls.ts';
+import { createGitHubTestApp } from './github-api.fixture.ts';
 
 const port = 5229,
   origin = `http://127.0.0.1:${port}`;
 process.env.WEB_ORIGIN = origin;
-const f = await githubChatFixture(),
-  app = Fastify();
-const auth = { api: { getSession: async () => ({ user: { id: f.member.userId }, session: { id: 'browser' } }) } };
-await app.register(
-  async routes => {
-    registerGitHubAccounts(routes, auth, f.service, f.reads);
-    registerConversations(routes, { auth, service: f.store });
-  },
-  { prefix: '/v1' },
-);
-await app.ready();
+const f = await githubChatFixture();
+const app = createGitHubTestApp({
+  userId: f.member.userId,
+  sessionId: 'browser',
+  accounts: f.service,
+  reads: f.reads,
+  conversations: f.store,
+});
 const server = spawn(
   process.execPath,
   ['test/serve-built-app.ts', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],

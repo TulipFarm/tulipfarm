@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -14,19 +13,12 @@ import { createGoogleApproval } from '@tulipfarm/google-workspace/operation-appr
 import { createModelPolicyService } from '@tulipfarm/agents/model-policy';
 import { createGoogleHeartbeatActivities, heartbeatProcessor } from '../../worker/dist/google-heartbeat-activities.js';
 import { conversationModel } from '../../worker/dist/conversation-model.js';
-import { registerGoogleWorkspace } from '../../api/src/google-workspace.ts';
-import { registerGoogleOperations } from '../../api/src/google-operations.ts';
-import { registerGoogleHeartbeat } from '../../api/src/google-heartbeat.ts';
 import { googleCallbackOutcomeSchema } from '../../../packages/google-workspace/src/public-contracts.ts';
 import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
+import { startGoogleTestApi } from './google-api.fixture.ts';
 
-// Credits are unlimited unless a gate is registered; exhaustion reads the fixture's tf_credit_account (packages/workspace-storage/src/credit-account.ts).
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
-
-const requireApi = createRequire(new URL('../../api/package.json', import.meta.url));
-const Fastify = requireApi('fastify');
-const cors = requireApi('@fastify/cors');
 
 test(
   'built Chromium Google journeys with real routes, PostgreSQL, and worker processing',
@@ -124,62 +116,53 @@ test(
           },
         },
       };
-      app = Fastify({ logger: false, forceCloseConnections: true });
-      await app.register(cors, { origin, credentials: true, methods: ['GET', 'POST', 'DELETE', 'OPTIONS'] });
       const base = `/v1/workspaces/${f.workspace.id}/google-workspace`;
-      app.addHook('onRequest', async (request, reply) => {
-        if (request.method === 'OPTIONS') return;
-        if (request.url === base && request.method === 'GET') {
-          await delay(faults.slow);
-          if (faults.initial-- > 0 || faults.status !== 200)
-            return reply
-              .code(faults.status === 200 ? 503 : faults.status)
-              .send({ error: faults.status === 401 ? 'sign-in-required' : 'integrations-unavailable' });
-        }
-        if (request.url.startsWith(`${base}/heartbeat/results`)) {
-          await faults.resultsGate;
-          if (faults.results !== 200)
-            return reply
-              .code(faults.results)
-              .send({ error: faults.results === 404 ? 'heartbeat-not-found' : 'heartbeat-unavailable' });
-        }
-        if (request.url === `${base}/heartbeat` && request.method === 'GET' && faults.settings !== 200)
-          return reply.code(faults.settings).send({ error: 'heartbeat-unavailable' });
-      });
-      app.addHook('preHandler', async request => {
-        if (['POST', 'DELETE'].includes(request.method))
-          mutations.push({ path: request.url, method: request.method, body: request.body });
-      });
-      app.addHook('onSend', async (request, reply, payload) => {
-        if (request.method !== 'OPTIONS')
-          responses.push({
-            path: request.url,
-            status: reply.statusCode,
-            error: reply.statusCode >= 400 ? payload : undefined,
-          });
-        if (request.url === '/v1/google-workspace/availability' && request.method === 'GET' && reply.statusCode === 200)
-          return JSON.stringify({ configured: faults.availability });
-        if (
-          faults.drop &&
-          request.method !== 'GET' &&
-          request.method !== 'OPTIONS' &&
-          request.url.endsWith(faults.drop) &&
-          reply.statusCode === 200
-        ) {
-          faults.drop = null;
-          return '{';
-        }
-        return payload;
-      });
-      await app.register(
-        async routes => {
-          registerGoogleWorkspace(routes, { auth, service: f.service });
-          registerGoogleOperations(routes, { auth, runtime: f.runtime, operations, approve });
-          registerGoogleHeartbeat(routes, { auth, service: heartbeat });
+      app = await startGoogleTestApi({
+        origin,
+        auth,
+        runtime: f.runtime,
+        service: f.service,
+        operations,
+        approve,
+        heartbeat,
+        onRequest: async request => {
+          if (request.url === base && request.method === 'GET') {
+            await delay(faults.slow);
+            if (faults.initial-- > 0 || faults.status !== 200) {
+              return {
+                status: faults.status === 200 ? 503 : faults.status,
+                body: { error: faults.status === 401 ? 'sign-in-required' : 'integrations-unavailable' },
+              };
+            }
+          }
+          if (request.url.startsWith(`${base}/heartbeat/results`)) {
+            await faults.resultsGate;
+            if (faults.results !== 200) {
+              return {
+                status: faults.results,
+                body: { error: faults.results === 404 ? 'heartbeat-not-found' : 'heartbeat-unavailable' },
+              };
+            }
+          }
+          if (request.url === `${base}/heartbeat` && request.method === 'GET' && faults.settings !== 200) {
+            return { status: faults.settings, body: { error: 'heartbeat-unavailable' } };
+          }
         },
-        { prefix: '/v1' },
-      );
-      const apiOrigin = await app.listen({ host: '127.0.0.1', port: 0 });
+        onMutation: info => {
+          mutations.push(info);
+        },
+        onResponse: ({ path, method, status, payload }) => {
+          responses.push({ path, status, error: status >= 400 ? payload : undefined });
+          if (path === '/v1/google-workspace/availability' && method === 'GET' && status === 200) {
+            return JSON.stringify({ configured: faults.availability });
+          }
+          if (faults.drop && method !== 'GET' && path.endsWith(faults.drop) && status === 200) {
+            faults.drop = null;
+            return '{';
+          }
+        },
+      });
+      const apiOrigin = app.listeningOrigin;
       server = await startBuiltApp({
         host: '127.0.0.1',
         port: Number(new URL(origin).port),

@@ -2,28 +2,21 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer as createHttpServer } from 'node:http';
 import { mkdir, readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createBuiltAppServer as createServer } from './built-app.fixture.ts';
 import { googleFixture } from '../../../packages/google-workspace/test/fixture.mjs';
+import { createFiles } from '@tulipfarm/files';
 import { createGoogleOperations } from '@tulipfarm/google-workspace/operations';
 import { createGoogleApproval } from '@tulipfarm/google-workspace/operation-approval';
-import { authConfig } from '../../api/src/auth.ts';
-import { registerGoogleWorkspace } from '../../api/src/google-workspace.ts';
-import { registerGoogleOperations } from '../../api/src/google-operations.ts';
-import { registerSecurity, securityServerOptions } from '../../api/src/security.ts';
-import { registerFilesComposition } from '../../api/src/files-composition.ts';
-import { registerFilesGoogleCopy } from '../../api/src/files-google-copy.ts';
 import { filesObjectFixture } from '../../../packages/workspaces/test/files-object-fixture.mjs';
 import { createWorkspaceFixture, workspaceShellReads, serveWorkspaceShellEvent } from './workspace.fixture.ts';
 import { chooseOption, captureEvidence, evidenceBrowserArgs } from './browser-controls.ts';
 import { viewerPdf, assertRenderedPdf } from './pdf-viewer.fixture.ts';
+import { startGoogleTestApi } from './google-api.fixture.ts';
 
-const requireApi = createRequire(new URL('../../api/package.json', import.meta.url));
-const Fastify = requireApi('fastify');
-const swagger = requireApi('@fastify/swagger');
+const webOrigin = process.env.WEB_ORIGIN ?? 'http://localhost:5173';
 const shots = process.env.FILES_SCREENSHOTS ?? 'reports/check/files-browser';
 const pdf = viewerPdf;
 
@@ -128,28 +121,20 @@ test(
               : null,
         },
       };
-      app = Fastify(securityServerOptions());
-      registerSecurity(app, authConfig().webOrigin);
-      await app.register(swagger, { openapi: { openapi: '3.0.3', info: { title: 'Files Google', version: '1' } } });
       object = await filesObjectFixture();
-      await app.register(
-        async routes => {
-          registerGoogleWorkspace(routes, { auth, service: f.service });
-          registerGoogleOperations(routes, {
-            auth,
-            runtime: f.runtime,
-            operations,
-            approve: createGoogleApproval({
-              runtime: f.runtime,
-              resolveConfirmationCredential: async () => f.db.login(f.workspace, 'confirmation'),
-            }),
-          });
-          const files = registerFilesComposition(routes, { runtime: f.runtime, auth, objects: object.adapter });
-          registerFilesGoogleCopy(routes, { auth, files, google: operations });
-        },
-        { prefix: '/v1' },
-      );
-      await app.listen({ host: '127.0.0.1', port: 0 });
+      const files = createFiles(f.runtime, object.adapter);
+      app = await startGoogleTestApi({
+        origin: webOrigin,
+        auth,
+        runtime: f.runtime,
+        service: f.service,
+        operations,
+        approve: createGoogleApproval({
+          runtime: f.runtime,
+          resolveConfirmationCredential: async () => f.db.login(f.workspace, 'confirmation'),
+        }),
+        files,
+      });
 
       const { workspace, session } = createWorkspaceFixture({
         id: f.workspace.id,
@@ -199,7 +184,7 @@ test(
               method,
               headers: {
                 cookie: 'session=member',
-                origin: authConfig().webOrigin,
+                origin: webOrigin,
                 ...(body === null ? {} : { 'content-type': 'application/json' }),
               },
               ...(body === null ? {} : { body }),

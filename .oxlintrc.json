@@ -13,7 +13,7 @@
       }
     },
     {
-      "files": ["apps/api/**/*.{js,ts,mjs}", "apps/web/**/*.{js,jsx,ts,tsx,mjs}"],
+      "files": ["apps/web/**/*.{js,jsx,ts,tsx,mjs}"],
       "rules": {
         "no-restricted-imports": [
           "error",

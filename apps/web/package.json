@@ -78,8 +78,10 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",
+    "@tulipfarm/access": "workspace:*",
     "@tulipfarm/api-calls": "workspace:*",
     "@tulipfarm/secrets": "workspace:*",
+    "@tulipfarm/test-harness": "workspace:*",
     "@tulipfarm/typescript-config": "workspace:*",
     "@types/node": "26.6.3",
     "@types/react": "19.3.0",

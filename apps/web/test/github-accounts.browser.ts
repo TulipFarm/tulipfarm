@@ -2,20 +2,14 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { setTimeout } from 'node:timers/promises';
 import { chromium } from 'playwright';
-import Fastify from '../../api/node_modules/fastify/fastify.js';
 import { githubFixture } from '../../../packages/github/test/fixture.mjs';
-import { registerGitHubAccounts } from '../../api/src/github-accounts.ts';
+import { createGitHubTestApp } from './github-api.fixture.ts';
 
 const port = Number(process.env.GITHUB_BROWSER_PORT ?? 5218);
 const origin = `http://127.0.0.1:${port}`;
 process.env.WEB_ORIGIN = origin;
 const f = await githubFixture();
-const app = Fastify();
-const auth = {
-  api: { getSession: async () => ({ user: { id: f.member.userId }, session: { id: 'browser-session' } }) },
-};
-await app.register(async routes => registerGitHubAccounts(routes, auth, f.service), { prefix: '/v1' });
-await app.ready();
+const app = createGitHubTestApp({ userId: f.member.userId, sessionId: 'browser-session', accounts: f.service });
 const server = spawn(
   process.execPath,
   ['test/serve-built-app.ts', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],

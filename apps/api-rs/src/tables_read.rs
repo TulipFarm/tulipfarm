@@ -120,8 +120,8 @@ async fn resolve_user_names(
         .map_err(|e| TableApiError::Internal(e.to_string()))?;
     let rows = client
         .query(
-            "SELECT id, COALESCE(NULLIF(BTRIM(name), ''), email) AS display_name \
-             FROM app.users WHERE id = ANY($1::text[])",
+            "SELECT id::text, COALESCE(NULLIF(BTRIM(name), ''), email) AS display_name \
+             FROM app.users WHERE id::text = ANY($1::text[])",
             &[&user_ids],
         )
         .await?;
@@ -509,7 +509,7 @@ struct TableDefinitionStateResponse {
     id: Uuid,
     #[serde(skip_serializing_if = "Option::is_none")]
     system_kind: Option<&'static str>,
-    saved: bool,
+    saved: Option<serde_json::Value>,
     applied: Option<AppliedTableInfo>,
     row_permissions: RowPermissions,
     archived: bool,
@@ -554,10 +554,11 @@ async fn get_table_state(
             let catalog = qualified_table(&tx.schema, "tf_table_catalog");
             let gens = qualified_table(&tx.schema, "tf_table_generations");
             let sql = format!(
-                "SELECT c.id, c.applied_revision, COALESCE(g.activated_at, g.created_at) AS applied_at, c.archived_at, \
+                "SELECT c.id, COALESCE(c.applied_revision, g.revision) AS applied_revision, \
+                     COALESCE(g.activated_at, g.created_at) AS applied_at, c.archived_at, \
                      g.definition \
                      FROM {catalog} c \
-                     LEFT JOIN {gens} g ON g.table_id = c.id AND g.revision = c.applied_revision \
+                     LEFT JOIN {gens} g ON g.table_id = c.id AND (g.revision = c.applied_revision OR (c.applied_revision IS NULL AND g.state = 'active')) \
                      WHERE c.id = $1"
             );
             let Some(row) = tx.tx.client().query_opt(&sql, &[&table_id]).await? else {
@@ -622,7 +623,7 @@ async fn get_table_state(
             Ok(TableDefinitionStateResponse {
                 id: table_id,
                 system_kind: system_ids.kind_for(table_id),
-                saved: has_applied,
+                saved: None,
                 applied,
                 row_permissions,
                 archived,

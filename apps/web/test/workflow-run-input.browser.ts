@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { mkdir, readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
@@ -13,13 +12,9 @@ import { createWorkspaceRuntime } from '../../../packages/workspace-storage/src/
 import { createWorkflows } from '../../../packages/workflows/dist/service.js';
 import { createGeneration, activateGeneration } from '../../../packages/tables/dist/store.js';
 import { inTransaction } from '../../../packages/workspace-storage/dist/provisioning.js';
-import { registerWorkflows } from '../../api/src/workflows.ts';
-import { protectBusinessRequests } from '../../api/src/business.ts';
+import { startWorkflowTestApi } from './workflow-api.fixture.ts';
 
-const requireApi = createRequire(new URL('../../api/package.json', import.meta.url));
 const runCommand = promisify(execFile);
-const Fastify = requireApi('fastify'),
-  cors = requireApi('@fastify/cors');
 
 test(
   'manual runs use active input fields, preserve JSON, write rows and explain input failures',
@@ -116,38 +111,23 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         user: { id: w.userId, name: 'Author', email: 'author@example.test' },
       };
       const inputs = [];
-      app = Fastify();
-      app.register(cors, { origin, credentials: true, methods: ['GET', 'POST', 'PUT', 'OPTIONS'] });
-      app.get('/v1/auth/get-session', async () => session);
-      app.get('/v1/workspaces', async () => [workspace]);
-      app.get('/v1/workspaces/manual-runs', async () => workspace);
-      app.get(`/v1/workspaces/${w.id}/governance/me`, async () => ({
-        membershipId: w.membershipId,
-        role: 'admin',
-        teams: [],
-        capabilities: { manageGovernance: true, canLeave: true },
-      }));
-      app.register(
-        async routes => {
-          protectBusinessRequests(routes);
-          registerWorkflows(routes, {
-            service: {
-              ...service,
-              start: async (...args) => {
-                const result = await service.start(...args);
-                inputs.push(args[3].input);
-                for (let n = 0; n < 5; n++) {
-                  if ((await service.advance({ workspaceId: w.id, runId: result.runId })).kind === 'done') break;
-                }
-                return result;
-              },
-            },
-            auth: { api: { getSession: async () => session } },
-          });
+      app = await startWorkflowTestApi({
+        db,
+        workspaceRecord: w,
+        workspace,
+        session,
+        origin,
+        port: 3692,
+        onResponse: async info => {
+          if (info.method !== 'POST' || !/\/workflows\/[^/]+\/runs$/.test(info.url) || info.status >= 400) return;
+          const parsedReq = JSON.parse(info.requestBody.toString('utf8'));
+          const parsedRes = JSON.parse(info.responseBody.toString('utf8'));
+          inputs.push(parsedReq.input);
+          for (let n = 0; n < 5; n++) {
+            if ((await service.advance({ workspaceId: w.id, runId: parsedRes.runId })).kind === 'done') break;
+          }
         },
-        { prefix: '/v1' },
-      );
-      await app.listen({ host: '127.0.0.1', port: 3692 });
+      });
       server = spawn(
         process.execPath,
         [

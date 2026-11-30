@@ -207,7 +207,7 @@ impl From<AccessError> for FilesError {
 
 impl From<tokio_postgres::Error> for FilesError {
     fn from(err: tokio_postgres::Error) -> Self {
-        Self::Internal(err.to_string())
+        Self::Internal(format!("{err:?}"))
     }
 }
 
@@ -321,7 +321,7 @@ impl FileItemRow {
             created_at: row.try_get("created_at")?,
             object_key: row.try_get("object_key")?,
             media_type: row.try_get("media_type")?,
-            size: row.try_get("size")?,
+            size: row.try_get::<_, Option<i32>>("size")?.map(i64::from),
             sha256: row.try_get("sha256")?,
             ready: row.try_get("ready")?,
             deleting_at: row.try_get("deleting_at").unwrap_or(None),
@@ -424,7 +424,7 @@ impl FileVersionRow {
             version: row.try_get("version")?,
             object_key: row.try_get("object_key")?,
             object_owner: row.try_get("object_owner")?,
-            size: row.try_get("size")?,
+            size: i64::from(row.try_get::<_, i32>("size")?),
             media_type: row.try_get("media_type")?,
             sha256: row.try_get("sha256")?,
             created_by_membership_id: row.try_get("created_by_membership_id")?,
@@ -522,7 +522,7 @@ async fn resolve_people(
     let client = pool.get().await?;
     let rows = client
         .query(
-            "SELECT id, name, email FROM app.users WHERE id = ANY($1::text[])",
+            "SELECT id::text, name, email FROM app.users WHERE id::text = ANY($1::text[])",
             &[&user_ids],
         )
         .await?;
@@ -2870,6 +2870,7 @@ async fn upload_file_handler(
                         return Ok::<_, FilesError>((existing.object_key, item.summary(role)));
                     }
 
+                    let size_i32 = size as i32;
                     tx.tx
                         .client()
                         .execute(
@@ -2885,7 +2886,7 @@ async fn upload_file_handler(
                                 &name,
                                 &key,
                                 &media_type,
-                                &size,
+                                &size_i32,
                                 &hash,
                             ],
                         )
@@ -3407,6 +3408,7 @@ async fn restore_version_handler(
                 }
                 let t_versions = qualified(&tx.schema, "tf_file_versions");
                 let next_ver = latest.version + 1;
+                let size_i32 = size as i32;
                 let row = tx
                     .tx
                     .client()
@@ -3420,7 +3422,7 @@ async fn restore_version_handler(
                             &file_id,
                             &next_ver,
                             &key,
-                            &size,
+                            &size_i32,
                             &media_type,
                             &sha256,
                             &actor.membership_id,
