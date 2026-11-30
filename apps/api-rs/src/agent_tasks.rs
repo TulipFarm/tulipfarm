@@ -185,6 +185,11 @@ fn format_task_row(row: &tokio_postgres::Row) -> Value {
         "activeMilliseconds": row.get::<_, String>("active_milliseconds"),
         "toolCalls": row.get::<_, i32>("tool_calls"),
         "createdAt": row.get::<_, String>("created_at"),
+        "cost": {
+            "chargedCreditUnits": "0",
+            "heldCreditUnits": "0",
+        },
+        "activity": [],
     })
 }
 
@@ -448,9 +453,9 @@ async fn start_agent_task_handler(
                     let act_id: Uuid = act.get("id");
                     let def_rev: String = act.get("definition_revision");
                     let scope: Value = act.get("scope");
-                    let limits = body
-                        .limits
-                        .unwrap_or_else(|| json!({ "toolCalls": 50, "activeMilliseconds": 300000 }));
+                    let limits = body.limits.unwrap_or_else(|| {
+                        json!({ "toolCalls": 100, "activeMilliseconds": 300000, "credits": 100 })
+                    });
                     let task_id = Uuid::new_v4();
                     let empty_skills = json!([]);
 

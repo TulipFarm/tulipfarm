@@ -219,7 +219,7 @@ async fn list_atlassian_sites(
                         .await
                         .map_err(ApiError::from)?;
                     let sites: Vec<Value> = rows.iter().map(|r| r.get("binding")).collect();
-                    Ok::<_, ApiError>(json!({ "sites": sites }))
+                    Ok::<_, ApiError>(json!({ "items": sites }))
                 })
             },
         )
@@ -271,22 +271,27 @@ async fn list_sources(
                         .map(|r| {
                             let next_at: DateTime<Utc> = r.get("next_attempt_at");
                             let synced_at: Option<DateTime<Utc>> = r.get("synced_at");
+                            let source_id = r.get::<_, Uuid>("source_id").to_string();
                             json!({
-                                "id": r.get::<_, Uuid>("source_id").to_string(),
+                                "sourceId": source_id,
+                                "id": source_id,
                                 "provider": r.get::<_, String>("provider"),
                                 "title": r.get::<_, String>("title"),
                                 "binding": r.get::<_, Value>("binding"),
                                 "selection": r.get::<_, Value>("selection"),
+                                "memberIds": [],
                                 "generation": r.get::<_, i32>("generation"),
                                 "state": r.get::<_, String>("state"),
                                 "syncState": r.get::<_, String>("sync_state"),
                                 "failure": r.get::<_, Option<String>>("failure"),
                                 "nextAttemptAt": next_at.to_rfc3339(),
                                 "syncedAt": synced_at.map(|t| t.to_rfc3339()),
+                                "counts": Value::Null,
+                                "canManage": true,
                             })
                         })
                         .collect();
-                    Ok::<_, ApiError>(json!({ "sources": sources }))
+                    Ok::<_, ApiError>(json!({ "items": sources }))
                 })
             },
         )

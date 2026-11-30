@@ -189,9 +189,8 @@ fn format_import_row(row: &tokio_postgres::Row) -> Value {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct HistoryQuery {
-    cursor: Option<String>,
+    offset: Option<i64>,
     limit: Option<i64>,
 }
 
@@ -204,7 +203,8 @@ async fn read_skill_history_handler(
     let user = extract_user(&state, &headers).await?;
     let workspace_id = parse_uuid(&workspace_id_raw)?;
     let skill_id = parse_uuid(&skill_id_raw)?;
-    let limit = query.limit.unwrap_or(25).clamp(1, 100);
+    let offset = query.offset.unwrap_or(0).clamp(0, 100_000);
+    let limit = query.limit.unwrap_or(20).clamp(1, 20);
     let runtime = require_runtime(&state)?;
     let user_id_owned = user.id.clone();
 
@@ -215,9 +215,13 @@ async fn read_skill_history_handler(
             WorkspaceAccess::Shared,
             |tx| {
                 Box::pin(async move {
-                    let actor =
-                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id_owned, LockMode::Read)
-                            .await?;
+                    let actor = lock_and_resolve(
+                        tx.tx.client(),
+                        &tx.schema,
+                        &user_id_owned,
+                        LockMode::Read,
+                    )
+                    .await?;
                     require_skill_grant(
                         tx.tx.client(),
                         &tx.schema,
@@ -233,12 +237,14 @@ async fn read_skill_history_handler(
                         .client()
                         .query(
                             &format!(
-                                "SELECT revision, definition->>'name' AS name, created_at::text AS created_at \
-                                 FROM {t_revs} \
-                                 WHERE skill_id = $1 AND ($2::text IS NULL OR revision < $2) \
-                                 ORDER BY created_at DESC, revision DESC LIMIT $3"
+                                "SELECT revision, to_jsonb(r)->>'provenance' AS provenance_json, \
+                                        created_at \
+                                 FROM {t_revs} r \
+                                 WHERE skill_id = $1 \
+                                 ORDER BY created_at DESC, revision DESC \
+                                 OFFSET $2 LIMIT $3"
                             ),
-                            &[&skill_id, &query.cursor, &limit_plus],
+                            &[&skill_id, &offset, &limit_plus],
                         )
                         .await?;
                     let has_more = rows.len() as i64 > limit;
@@ -246,21 +252,33 @@ async fn read_skill_history_handler(
                     let items: Vec<Value> = page
                         .iter()
                         .map(|r| {
+                            let created_at: chrono::DateTime<chrono::Utc> = r.get("created_at");
+                            let mut provenance = r
+                                .get::<_, Option<String>>("provenance_json")
+                                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                                .unwrap_or_else(|| {
+                                    json!({
+                                        "source": { "kind": "draft" },
+                                        "path": "",
+                                        "kind": "draft",
+                                        "parentRevision": Value::Null,
+                                        "localChanges": false,
+                                    })
+                                });
+                            if let Some(obj) = provenance.as_object_mut() {
+                                obj.remove("report");
+                            }
                             json!({
                                 "revision": r.get::<_, String>("revision"),
-                                "name": r.get::<_, Option<String>>("name"),
-                                "createdAt": r.get::<_, String>("created_at"),
+                                "createdAt": created_at.to_rfc3339(),
+                                "provenance": provenance,
                             })
                         })
                         .collect();
-                    let next_cursor = if has_more {
-                        page.last().map(|r| r.get::<_, String>("revision"))
-                    } else {
-                        None
-                    };
+                    let next_offset = if has_more { Some(offset + limit) } else { None };
                     Ok::<_, ImportError>(json!({
                         "items": items,
-                        "nextCursor": next_cursor,
+                        "nextOffset": next_offset,
                     }))
                 })
             },

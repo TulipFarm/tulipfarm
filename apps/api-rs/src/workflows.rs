@@ -816,16 +816,16 @@ async fn load_workflow_summary<C: GenericClient>(
 #[derive(Debug, Deserialize)]
 struct CalendarQuery {
     #[serde(default)]
-    from: Option<String>,
+    _from: Option<String>,
     #[serde(default)]
-    to: Option<String>,
+    _to: Option<String>,
 }
 
 async fn calendar_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(workspace_id): Path<Uuid>,
-    Query(query): Query<CalendarQuery>,
+    Query(_query): Query<CalendarQuery>,
 ) -> Result<Json<Value>, WorkflowError> {
     let user = extract_user(&state, &headers).await?;
     let runtime = state
@@ -863,26 +863,36 @@ async fn calendar_handler(
                             &[&actor.membership_id],
                         )
                         .await?;
-                    let occurrences: Vec<Value> = rows
+                    let workflows: Vec<Value> = rows
                         .iter()
                         .map(|r| {
                             let id: Uuid = r.get("id");
                             let next_run_at: Option<DateTime<Utc>> = r.get("next_run_at");
                             let def: Value = r.get("definition");
                             let followed: bool = r.get("followed");
+                            let occurrences: Vec<Value> = next_run_at
+                                .map(|t| {
+                                    vec![json!({
+                                        "at": t.to_rfc3339(),
+                                        "status": "scheduled",
+                                    })]
+                                })
+                                .unwrap_or_default();
                             json!({
-                                "workflowId": id,
+                                "id": id,
                                 "name": def.get("name").and_then(Value::as_str).unwrap_or("Workflow"),
-                                "scheduledAt": next_run_at.map(|t| t.to_rfc3339()),
-                                "followed": followed,
+                                "following": followed,
+                                "personal": false,
+                                "enabled": true,
+                                "occurrences": occurrences,
+                                "more": false,
                             })
                         })
                         .collect();
                     Ok::<_, WorkflowError>(json!({
-                        "from": query.from,
-                        "to": query.to,
-                        "occurrences": occurrences,
-                        "pendingActions": [],
+                        "workflows": workflows,
+                        "actions": [],
+                        "more": false,
                     }))
                 })
             },
@@ -893,7 +903,8 @@ async fn calendar_handler(
 
 #[derive(Debug, Deserialize)]
 struct CalendarFollowBody {
-    followed: bool,
+    #[serde(alias = "followed")]
+    following: bool,
 }
 
 async fn calendar_follow_handler(
@@ -922,7 +933,7 @@ async fn calendar_follow_handler(
                     require_workflow_access(tx.tx.client(), &tx.schema, &actor, workflow_id, "read")
                         .await?;
                     let t_follow = qualified(&tx.schema, "tf_calendar_workflow_follows");
-                    if body.followed {
+                    if body.following {
                         tx.tx
                             .client()
                             .execute(
@@ -949,7 +960,7 @@ async fn calendar_follow_handler(
             },
         )
         .await?;
-    Ok(Json(json!({ "followed": body.followed })))
+    Ok(Json(json!({ "following": body.following })))
 }
 
 async fn recent_workflows_handler(
@@ -1175,7 +1186,7 @@ async fn sharing_candidates_handler(
         .ok_or(WorkflowError::Unavailable)?;
     let user_id = user.id.clone();
 
-    let (people_raw, teams) = runtime
+    let (caller_membership_id, people_raw, teams) = runtime
         .transaction_try(
             &workspace_id.to_string(),
             COMMON_COMPATIBILITY,
@@ -1221,12 +1232,12 @@ async fn sharing_candidates_handler(
                         .iter()
                         .map(|r| {
                             json!({
-                                "teamId": r.get::<_, Uuid>("id"),
+                                "id": r.get::<_, Uuid>("id"),
                                 "name": r.get::<_, String>("name"),
                             })
                         })
                         .collect();
-                    Ok::<_, WorkflowError>((people_raw, teams))
+                    Ok::<_, WorkflowError>((actor.membership_id, people_raw, teams))
                 })
             },
         )
@@ -1261,10 +1272,14 @@ async fn sharing_candidates_handler(
                 .get(&uid)
                 .cloned()
                 .unwrap_or_else(|| "Workspace member".to_string());
-            json!({ "membershipId": membership_id, "userId": uid, "name": name })
+            json!({ "id": membership_id, "userId": uid, "name": name })
         })
         .collect();
-    Ok(Json(json!({ "people": people, "teams": teams })))
+    Ok(Json(json!({
+        "membershipId": caller_membership_id,
+        "people": people,
+        "teams": teams,
+    })))
 }
 
 async fn get_grants_handler(
