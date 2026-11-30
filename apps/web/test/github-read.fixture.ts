@@ -55,12 +55,12 @@ export async function githubChatFixture(options?: Parameters<typeof githubFixtur
       const call = typeof entry === 'function' ? entry({}) : entry;
       const tool = String(call.tool);
       if (tool === 'github.personal.account') {
-        await executeTool('github.personal.account', false, async () => {
+        await executeTool('github.personal.account', true, async () => {
           const current = await reads.current(workspaceId, actor, conversationId);
           return { provider: 'github-personal', selected: current?.login ?? null };
         });
       } else if (tool === 'github.personal.read') {
-        await executeTool('github.personal.read', false, async () => {
+        await executeTool('github.personal.read', true, async () => {
           try {
             return await reads.read(workspaceId, actor, readOrigin, call.operation as never);
           } catch (error) {
@@ -68,7 +68,7 @@ export async function githubChatFixture(options?: Parameters<typeof githubFixtur
           }
         });
       } else if (tool === 'github.personal.propose') {
-        await executeTool('github.personal.propose', false, async () => {
+        await executeTool('github.personal.propose', true, async () => {
           const view = await batches.propose(workspaceId, actor, randomUUID(), proposeOrigin, {
             actions: call.actions as never,
           });
@@ -79,7 +79,7 @@ export async function githubChatFixture(options?: Parameters<typeof githubFixtur
           };
         });
       } else if (tool === 'github.personal.execute') {
-        await executeTool('github.personal.execute', false, async () => {
+        await executeTool('github.personal.execute', true, async () => {
           const view = await batches.execute(workspaceId, actor, conversationId, String(call.batchId), turnId);
           return {
             batchId: view.snapshot.id,
