@@ -28,7 +28,16 @@ temporalio-macros = { workspace = true }
 temporalio-sdk = { workspace = true }
 temporalio-workflow = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "net",
+  "process",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
 tokio-postgres = { workspace = true }
 tracing = { workspace = true }
 tulipfarm-access = { workspace = true }
