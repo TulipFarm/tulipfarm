@@ -314,9 +314,12 @@ async fn list_subscriptions(
                         .client()
                         .query(
                             &format!(
-                                "SELECT id, provider, owner_membership_id, email, state, models, \
-                                 disabled_models, plan, created_at \
-                                 FROM {t_conn} ORDER BY created_at ASC"
+                                "SELECT c.id, c.provider, c.owner_membership_id, c.email, c.state, c.models, \
+                                 c.disabled_models, c.plan, c.created_at, \
+                                 COALESCE((to_jsonb(c)->>'use_for_chat')::boolean, true), \
+                                 COALESCE((to_jsonb(c)->>'use_for_coding')::boolean, true), \
+                                 to_jsonb(c)->>'endpoint' \
+                                 FROM {t_conn} c ORDER BY c.created_at ASC"
                             ),
                             &[],
                         )
@@ -361,11 +364,11 @@ async fn list_subscriptions(
                                         let tid: Option<Uuid> = g.get(2);
                                         let role: String = g.get(3);
                                         if grantee == "workspace" {
-                                            json!({ "scope": "workspace", "role": role })
+                                            json!({ "grantee": { "kind": "workspace" }, "role": role })
                                         } else if let Some(m) = mid {
-                                            json!({ "scope": "member", "membershipId": m.to_string(), "role": role })
+                                            json!({ "grantee": { "kind": "member", "membershipId": m.to_string() }, "role": role })
                                         } else {
-                                            json!({ "scope": "team", "teamId": tid.map(|u| u.to_string()), "role": role })
+                                            json!({ "grantee": { "kind": "team", "teamId": tid.map(|u| u.to_string()) }, "role": role })
                                         }
                                     })
                                     .collect(),
@@ -376,6 +379,9 @@ async fn list_subscriptions(
 
                         let models = r.get::<_, Option<Value>>(5).unwrap_or_else(|| json!([]));
                         let disabled_models: Vec<String> = r.get(6);
+                        let use_for_chat: bool = r.get(9);
+                        let use_for_coding: bool = r.get(10);
+                        let endpoint: Option<String> = r.get(11);
 
                         out.push(json!({
                             "connectionId": conn_id.to_string(),
@@ -389,9 +395,9 @@ async fn list_subscriptions(
                             "canShare": can_share,
                             "grants": grants,
                             "plan": r.get::<_, Option<String>>(7),
-                            "useForChat": true,
-                            "useForCoding": true,
-                            "endpoint": Value::Null,
+                            "useForChat": use_for_chat,
+                            "useForCoding": use_for_coding,
+                            "endpoint": endpoint,
                             "createdAt": r.get::<_, DateTime<Utc>>(8).to_rfc3339(),
                         }));
                     }

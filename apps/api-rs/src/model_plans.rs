@@ -172,13 +172,20 @@ fn format_connection_row(r: &tokio_postgres::Row) -> Value {
     let welcome: Option<DateTime<Utc>> = r.get("welcome_acknowledged_at");
     let fetched: Option<DateTime<Utc>> = r.get("models_fetched_at");
     let expires: Option<DateTime<Utc>> = r.get("expires_at");
+    let id = r.get::<_, Uuid>("id").to_string();
+    let email: Option<String> = r.get("email");
+    let models = r
+        .get::<_, Option<Value>>("models")
+        .unwrap_or_else(|| json!([]));
     json!({
-        "id": r.get::<_, Uuid>("id").to_string(),
+        "id": id,
+        "connectionId": id,
         "provider": r.get::<_, String>("provider"),
         "state": r.get::<_, String>("state"),
-        "email": r.get::<_, Option<String>>("email"),
+        "email": email,
+        "account": email,
         "plan": r.get::<_, Option<String>>("plan"),
-        "models": r.get::<_, Option<Value>>("models"),
+        "models": models,
         "modelsFetchedAt": fetched.map(|t| t.to_rfc3339()),
         "disabledModels": r.get::<_, Vec<String>>("disabled_models"),
         "welcomeAcknowledgedAt": welcome.map(|t| t.to_rfc3339()),

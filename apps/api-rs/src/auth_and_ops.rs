@@ -108,6 +108,37 @@ pub fn router() -> Router<AppState> {
 
 // --- Model catalog ---
 
+fn is_valid_family_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 100
+        && bytes[0].is_ascii_lowercase()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+fn is_encodable_subscription_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.split(['.', '-']).all(|seg| {
+            !seg.is_empty()
+                && seg
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+}
+
+fn is_encodable_byok_slug(lower: &str) -> bool {
+    let bytes = lower.as_bytes();
+    !bytes.is_empty()
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes.iter().all(|b| {
+            b.is_ascii_lowercase()
+                || b.is_ascii_digit()
+                || matches!(*b, b'.' | b'/' | b'_' | b':' | b'-')
+        })
+}
+
 fn plan_model_family_id(provider: &str, slug: &str, connection_id: Uuid) -> Option<String> {
     if slug == "auto" || slug.is_empty() {
         return None;
@@ -126,6 +157,9 @@ fn plan_model_family_id(provider: &str, slug: &str, connection_id: Uuid) -> Opti
     };
     let id = if is_byok {
         let lower = slug.to_ascii_lowercase();
+        if !is_encodable_byok_slug(&lower) {
+            return None;
+        }
         let encoded = lower
             .replace("--", "--h")
             .replace('.', "--d")
@@ -139,9 +173,16 @@ fn plan_model_family_id(provider: &str, slug: &str, connection_id: Uuid) -> Opti
             format!("{prefix}{encoded}")
         }
     } else {
+        if !is_encodable_subscription_slug(slug) {
+            return None;
+        }
         format!("{prefix}{}", slug.replace('.', "--"))
     };
-    if id.len() <= 100 { Some(id) } else { None }
+    if is_valid_family_id(&id) {
+        Some(id)
+    } else {
+        None
+    }
 }
 
 fn plan_model_vendor(provider: &str, slug: &str) -> &'static str {
@@ -178,6 +219,8 @@ struct ConnectedPlanModel {
     slug: String,
     label: String,
     image_input: bool,
+    own: bool,
+    limited_at: Option<String>,
 }
 
 async fn get_model_catalog(
@@ -221,7 +264,9 @@ async fn get_model_catalog(
                         .tx
                         .query(
                             &format!(
-                                "SELECT c.id, c.provider, c.models, c.disabled_models \
+                                "SELECT c.id, c.provider, c.models, c.disabled_models, \
+                                        (c.owner_membership_id = $1) AS own, \
+                                        (to_jsonb(c)->>'usage_limited_at') AS usage_limited_at \
                                  FROM {t_conn} c \
                                  WHERE c.state = 'connected' \
                                    AND COALESCE((to_jsonb(c)->>'use_for_chat')::boolean, true) \
@@ -257,6 +302,11 @@ async fn get_model_catalog(
                         let provider: String = r.get(1);
                         let models_val: Option<Value> = r.get(2);
                         let disabled_slugs: Vec<String> = r.get(3);
+                        let own: bool = r.get(4);
+                        let limited_at: Option<String> = r
+                            .get::<_, Option<String>>(5)
+                            .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+                            .map(|dt| dt.to_rfc3339());
                         let disabled_set: std::collections::HashSet<&str> =
                             disabled_slugs.iter().map(String::as_str).collect();
                         let Some(models_arr) = models_val.and_then(|v| v.as_array().cloned())
@@ -293,6 +343,8 @@ async fn get_model_catalog(
                                 slug: slug.to_string(),
                                 label,
                                 image_input,
+                                own,
+                                limited_at: limited_at.clone(),
                             });
                         }
                     }
@@ -325,6 +377,12 @@ async fn get_model_catalog(
         }
         let is_disabled = disabled_families.contains(&pm.family_id);
         let available = !is_disabled;
+        let plan_usage = json!({
+            "plan": if pm.own { "own" } else { "shared" },
+            "status": if pm.limited_at.is_some() { "limit-reached" } else { "available" },
+            "limitedAt": pm.limited_at,
+            "premiumRequests": Value::Null,
+        });
         projected.families.push(json!({
             "id": pm.family_id,
             "displayName": pm.label,
@@ -337,6 +395,7 @@ async fn get_model_catalog(
             "quality": 3,
             "imageInput": pm.image_input,
             "imageModelId": Value::Null,
+            "planUsage": plan_usage,
             "available": available,
             "unavailableReason": if available { Value::Null } else { json!("workspace-disabled") },
             "mappingRevision": if available { json!("plan-v1") } else { Value::Null },
@@ -995,4 +1054,40 @@ async fn review_system_package_installation(
         "resourceKey": body.resource_key,
         "decision": body.decision,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_model_family_id_validates_slugs_for_catalog_schema() {
+        let conn = Uuid::parse_str("12345678-1234-1234-1234-123456789abc").unwrap();
+        assert_eq!(
+            plan_model_family_id("chatgpt", "gpt-5.1-codex", conn).as_deref(),
+            Some("chatgpt-gpt-5--1-codex")
+        );
+        assert_eq!(
+            plan_model_family_id("claude", "claude-sonnet-4-5", conn).as_deref(),
+            Some("claude-plan-claude-sonnet-4-5")
+        );
+        assert_eq!(
+            plan_model_family_id("copilot", "claude-3.7-sonnet", conn).as_deref(),
+            Some("copilot-claude-3--7-sonnet")
+        );
+        // Non-encodable subscription slugs must be skipped so modelCatalogSchema.parse never fails.
+        assert_eq!(plan_model_family_id("copilot", "auto", conn), None);
+        assert_eq!(
+            plan_model_family_id("copilot", "claude_3_5_sonnet", conn),
+            None
+        );
+        assert_eq!(plan_model_family_id("chatgpt", "GPT-5", conn), None);
+        assert_eq!(plan_model_family_id("copilot", "foo/bar", conn), None);
+        // BYOK slugs allow `/`, `_`, `:`, and uppercase (lowercased + encoded).
+        assert_eq!(
+            plan_model_family_id("byok-openai-compatible", "Anthropic/claude_4:beta", conn)
+                .as_deref(),
+            Some("byok-compat-12345678-anthropic--sclaude--u4--cbeta")
+        );
+    }
 }

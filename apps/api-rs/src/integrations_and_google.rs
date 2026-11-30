@@ -707,7 +707,7 @@ async fn get_google_workspace(
                     let row = client
                         .query_opt(
                             &format!(
-                                "SELECT id, status, account_id, email, scopes, generation FROM {conns_t} WHERE membership_id = $1"
+                                "SELECT id, status, account_id, email, scopes, generation FROM {conns_t} WHERE membership_id = $1 ORDER BY (status = 'connected') DESC, id ASC LIMIT 1"
                             ),
                             &[&member.id],
                         )
