@@ -8,8 +8,10 @@ use temporalio_common::worker::{WorkerDeploymentOptions, WorkerDeploymentVersion
 use temporalio_sdk::{Runtime, Worker, WorkerOptions};
 use tulipfarm_keep::KeepClient;
 use tulipfarm_keyring::Keyring;
+use tulipfarm_object_storage::ObjectStore;
 use tulipfarm_workspace_storage::WorkspaceRuntime;
 
+use crate::activities::core_infra::EmailSenderConfig;
 use crate::activities::{CoreActivities, KnowledgeActivities, RecommendationActivities};
 use crate::config::WorkerConfig;
 use crate::workflows::{
@@ -31,20 +33,17 @@ use crate::workflows::{
 
 pub struct BuiltWorkers {
     pub runtime: Runtime,
+    pub client: Client,
     pub workers: Vec<(&'static str, String, Worker)>,
 }
 
-/// Connects to Temporal and builds the role-appropriate worker(s) for Wave 1.
-///
-/// By default, Wave 1 polls `{TEMPORAL_TASK_QUEUE}-rust-v1` (core) and
-/// `{TEMPORAL_TASK_QUEUE}-knowledge-rust-v1` (knowledge) unless overridden via
-/// `TEMPORAL_RUST_TASK_QUEUE`, ensuring zero interference with live TS workers.
 pub async fn build_workers(
     config: &WorkerConfig,
     authoring_pool: Option<Pool>,
     workspace_runtime: Option<Arc<WorkspaceRuntime>>,
     email_pool: Option<Pool>,
     email_keyring: Option<Arc<Keyring>>,
+    object_store: Option<Arc<ObjectStore>>,
 ) -> Result<BuiltWorkers, Box<dyn std::error::Error + Send + Sync>> {
     let url = Url::from_str(&config.temporal_address)?;
     let tls_options = if config.temporal_tls || config.temporal_address.starts_with("https://") {
@@ -66,6 +65,11 @@ pub async fn build_workers(
 
     let mut workers = Vec::new();
 
+    let email_sender = match &config.email_delivery {
+        Some(cfg) => EmailSenderConfig::from_transport(Some(cfg.transport.clone())),
+        None => EmailSenderConfig::from_env(),
+    };
+
     if config.role.runs_core() {
         let queue = config.core_task_queue();
         let worker_options = WorkerOptions::new(queue.clone())
@@ -83,6 +87,7 @@ pub async fn build_workers(
                 workspace_runtime.clone(),
                 email_pool,
                 email_keyring,
+                email_sender,
             ))
             .register_workflow::<HealthCheckWorkflow>()?
             .register_workflow::<SendEmailWorkflow>()?
@@ -161,6 +166,7 @@ pub async fn build_workers(
             .register_activities(KnowledgeActivities::new(
                 ws_rt,
                 keep_client,
+                object_store,
                 config.keep_live(),
                 true,
             ))
@@ -173,9 +179,13 @@ pub async fn build_workers(
             .register_workflow::<GithubKnowledgeSyncWorkflow>()?
             .register_workflow::<AtlassianKnowledgeSyncWorkflow>()?
             .build();
-        let worker = Worker::new(&runtime, client, worker_options)?;
+        let worker = Worker::new(&runtime, client.clone(), worker_options)?;
         workers.push(("knowledge", queue, worker));
     }
 
-    Ok(BuiltWorkers { runtime, workers })
+    Ok(BuiltWorkers {
+        runtime,
+        client,
+        workers,
+    })
 }

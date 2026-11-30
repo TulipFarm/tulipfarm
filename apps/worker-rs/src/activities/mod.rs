@@ -16,6 +16,7 @@ use temporalio_macros::activities;
 use temporalio_sdk::activities::{ActivityContext, ActivityError};
 use tulipfarm_keep::KeepClient;
 use tulipfarm_keyring::Keyring;
+use tulipfarm_object_storage::ObjectStore;
 use tulipfarm_workspace_storage::WorkspaceRuntime;
 
 use self::agents::{
@@ -53,7 +54,8 @@ use self::knowledge_keep::{
 };
 use self::knowledge_retention::{KNOWLEDGE_PURGE_BATCH, purge_expired_knowledge_batch};
 use self::knowledge_sync::{
-    KnowledgeWork, ProviderKnowledgeWork, process_knowledge_work, process_provider_knowledge_work,
+    KnowledgeWork, ProviderKnowledgeWork, process_default_knowledge_work, process_knowledge_work,
+    process_provider_knowledge_work,
 };
 
 #[derive(Clone)]
@@ -72,13 +74,14 @@ impl CoreActivities {
         workspace_runtime: Option<Arc<WorkspaceRuntime>>,
         email_pool: Option<Pool>,
         email_keyring: Option<Arc<Keyring>>,
+        email_sender: EmailSenderConfig,
     ) -> Self {
         Self {
             authoring_pool,
             workspace_runtime,
             email_pool,
             email_keyring,
-            email_sender: EmailSenderConfig::from_env(),
+            email_sender,
             http: reqwest::Client::new(),
         }
     }
@@ -620,6 +623,7 @@ impl CoreActivities {
 pub struct KnowledgeActivities {
     pub workspace_runtime: Arc<WorkspaceRuntime>,
     pub keep_client: Option<Arc<KeepClient>>,
+    pub object_store: Option<Arc<ObjectStore>>,
     pub keep_live: bool,
     pub retention_purge_enabled: bool,
 }
@@ -628,12 +632,14 @@ impl KnowledgeActivities {
     pub fn new(
         workspace_runtime: Arc<WorkspaceRuntime>,
         keep_client: Option<Arc<KeepClient>>,
+        object_store: Option<Arc<ObjectStore>>,
         keep_live: bool,
         retention_purge_enabled: bool,
     ) -> Self {
         Self {
             workspace_runtime,
             keep_client,
+            object_store,
             keep_live,
             retention_purge_enabled,
         }
@@ -751,7 +757,7 @@ impl KnowledgeActivities {
         _ctx: ActivityContext,
         work: KnowledgeWork,
     ) -> Result<(), ActivityError> {
-        process_knowledge_work(&self.workspace_runtime, &work)
+        process_knowledge_work(&self.workspace_runtime, self.object_store.as_deref(), &work)
             .await
             .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
@@ -762,7 +768,7 @@ impl KnowledgeActivities {
         _ctx: ActivityContext,
         work: ProviderKnowledgeWork,
     ) -> Result<(), ActivityError> {
-        process_provider_knowledge_work(&self.workspace_runtime, "defaults", &work)
+        process_default_knowledge_work(&self.workspace_runtime, &work)
             .await
             .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }

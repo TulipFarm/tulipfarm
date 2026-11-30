@@ -10,19 +10,25 @@ name = "tulipfarm-worker"
 path = "src/main.rs"
 
 [dependencies]
+base64 = { workspace = true }
+bytes = { workspace = true }
 chrono = { workspace = true }
 deadpool-postgres = { workspace = true }
 futures = { workspace = true }
+hex = { workspace = true }
+hmac = { workspace = true }
+regex = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 temporalio-client = { workspace = true }
 temporalio-common = { workspace = true }
 temporalio-macros = { workspace = true }
 temporalio-sdk = { workspace = true }
 temporalio-workflow = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-postgres = { workspace = true }
 tracing = { workspace = true }
 tulipfarm-access = { workspace = true }
@@ -31,7 +37,9 @@ tulipfarm-db = { workspace = true }
 tulipfarm-keep = { workspace = true }
 tulipfarm-keyring = { workspace = true }
 tulipfarm-object-storage = { workspace = true }
+tulipfarm-tables = { workspace = true }
 tulipfarm-telemetry = { workspace = true }
 tulipfarm-workspace-storage = { workspace = true }
+unicode-normalization = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }

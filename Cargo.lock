@@ -3616,12 +3616,18 @@ dependencies = [
 name = "tulipfarm-worker"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "bytes",
  "chrono",
  "deadpool-postgres",
  "futures",
+ "hex",
+ "hmac 0.12.1",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "temporalio-client",
  "temporalio-common",
  "temporalio-macros",
@@ -3637,8 +3643,10 @@ dependencies = [
  "tulipfarm-keep",
  "tulipfarm-keyring",
  "tulipfarm-object-storage",
+ "tulipfarm-tables",
  "tulipfarm-telemetry",
  "tulipfarm-workspace-storage",
+ "unicode-normalization",
  "url",
  "uuid",
 ]

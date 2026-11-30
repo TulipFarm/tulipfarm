@@ -8,13 +8,15 @@ pub mod sweeps;
 pub mod temporal;
 pub mod workflows;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use futures::future::join_all;
 use tokio::sync::watch;
 use tracing::{error, info, warn};
 use tulipfarm_db::create_pool;
+use tulipfarm_object_storage::ObjectStore;
 use tulipfarm_workspace_storage::WorkspaceRuntime;
 
 use crate::activities::email_delivery::verify_restricted_delivery_login;
@@ -53,12 +55,22 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         (None, None)
     };
 
+    let object_store = match &config.files_storage {
+        Some(cfg) => {
+            Some(Arc::new(ObjectStore::new(cfg.clone()).map_err(|e| {
+                format!("failed to configure object storage: {e}")
+            })?))
+        }
+        None => None,
+    };
+
     let built = temporal::build_workers(
         &config,
         authoring_pool.clone(),
         workspace_runtime.clone(),
         email_pool.clone(),
         email_keyring,
+        object_store.clone(),
     )
     .await?;
     let _runtime = built.runtime;
@@ -75,6 +87,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 authoring_pool,
                 workspace_runtime: workspace_runtime.clone(),
                 email_pool,
+                object_store,
+                temporal_client: Some(built.client.clone()),
+                core_task_queue: config.core_task_queue(),
+                cursors: Arc::new(Mutex::new(HashMap::new())),
             },
             shutdown_rx,
         )
