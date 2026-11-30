@@ -367,16 +367,6 @@ export const settings: readonly Setting[] = [
     description: 'Listen port.',
   },
   {
-    name: 'CHAT_DISPATCH_GRACE_MS',
-    group: 'Runtime',
-    services: ['api'],
-    requirement: 'optional',
-    secret: false,
-    default: '5000',
-    description:
-      'How long a chat reply started on send may stay unclaimed before the background sweep starts it again.',
-  },
-  {
     name: 'TULIPFARM_API_ROLE',
     group: 'Runtime',
     services: ['api'],
@@ -395,16 +385,6 @@ export const settings: readonly Setting[] = [
     default: '300',
     description:
       'Requests one client address may make per minute before the API answers 429. Raise it only for a load test.',
-  },
-  {
-    name: 'API_USER_RATE_LIMIT_MULTIPLIER',
-    group: 'Runtime',
-    services: ['api'],
-    requirement: 'optional',
-    secret: false,
-    default: '1',
-    description:
-      'Multiplies the per-user limits on writes such as creating chats and sending messages. Raise it only for a load test.',
   },
   {
     name: 'API_PROXY_MODE',
@@ -507,15 +487,6 @@ export const settings: readonly Setting[] = [
     requirement: 'optional',
     secret: false,
     description: 'Marketing website origin allowed by CORS. Defaults to WEB_ORIGIN in production.',
-  },
-  {
-    name: 'PUBLIC_GUIDE_ORIGINS',
-    group: 'Public origins',
-    services: ['api'],
-    requirement: 'optional',
-    secret: false,
-    default: 'http://localhost:5100,http://127.0.0.1:5100',
-    description: 'Comma-separated origins allowed to call the public guide API.',
   },
   {
     name: 'HUNTSMAN_ENDPOINT',
@@ -1383,16 +1354,6 @@ export const settings: readonly Setting[] = [
       'Local development only: the web app signs in as the mock dev user (`dev@tulipfarm.test`) instead of showing the login page. `false` shows the login page. Never applies in production, with an email transport, or off loopback.',
   },
   {
-    name: 'TULIPFARM_DEV_ENV_FILE',
-    group: 'Sign-in',
-    services: ['api'],
-    requirement: 'optional',
-    secret: false,
-    default: '~/.tulipfarm/dev.env',
-    description:
-      "Local development only: the machine-wide file every worktree's API reads for `TULIPFARM_DEV_PLAN_CLAUDE_TOKEN` and `TULIPFARM_DEV_PLAN_COPILOT_TOKEN` (or `..._TOKEN_COMMAND`, a command that prints one). With a token, each member's own plan connects the first time their models load. Applies only where local sign-in does.",
-  },
-  {
     name: 'AUTH_METHODS',
     group: 'Sign-in',
     services: ['api'],
@@ -1550,14 +1511,6 @@ export const settings: readonly Setting[] = [
       'Numeric ID of the GitHub App that sends webhooks to `/v1/github/knowledge/events`. Unset disables GitHub webhooks; GitHub Knowledge then relies on polling.',
   },
   {
-    name: 'GITHUB_WEBHOOK_SECRET',
-    group: 'GitHub',
-    services: ['api'],
-    requirement: 'conditional',
-    secret: true,
-    description: 'Webhook secret of that GitHub App, 32 to 4096 characters. Required with `GITHUB_WEBHOOK_APP_ID`.',
-  },
-  {
     name: 'GITHUB_KNOWLEDGE_RECHECK_MINUTES',
     group: 'GitHub',
     services: ['worker'],
@@ -1622,15 +1575,6 @@ export const settings: readonly Setting[] = [
     requirement: 'conditional',
     secret: true,
     description: 'Slack app JSON, including the client and signing secrets.',
-  },
-  {
-    name: 'SLACK_INTAKE_ENABLED',
-    group: 'Slack',
-    services: ['api'],
-    requirement: 'optional',
-    secret: false,
-    default: 'false',
-    description: '`true` accepts Slack events.',
   },
   {
     name: 'SLACK_OUTBOUND_ENABLED',

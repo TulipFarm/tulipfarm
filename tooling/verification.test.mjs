@@ -54,8 +54,8 @@ test('Slack preflight checks reader credentials before launching any suite', asy
   );
   assert.equal(localServiceUrl('TEST_ADMIN_DATABASE_URL', 'postgres://test@localhost/postgres').hostname, 'localhost');
   await assert.rejects(
-    checkPrerequisites({ files: ['apps/api/dist/absent-navigation-test-artifact.js'] }),
-    /Build or install apps\/api\/dist\/absent-navigation-test-artifact.js/,
+    checkPrerequisites({ files: ['apps/worker/dist/absent-navigation-test-artifact.js'] }),
+    /Build or install apps\/worker\/dist\/absent-navigation-test-artifact.js/,
   );
 });
 

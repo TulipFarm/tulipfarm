@@ -14,7 +14,7 @@ const credentials = {
   CHAT_R2_SECRET_ACCESS_KEY: 'synthetic-attachment-secret',
 };
 
-test('Turbo resolves attachment credentials only for API and worker dev, never builds or maintenance', () => {
+test('Turbo resolves attachment credentials only for worker dev, never builds or maintenance', () => {
   const result = spawnSync('pnpm', ['exec', 'turbo', 'run', 'dev', 'dev:storage', 'build', '--dry=json'], {
     cwd: root,
     encoding: 'utf8',
@@ -24,10 +24,6 @@ test('Turbo resolves attachment credentials only for API and worker dev, never b
   });
   assert.equal(result.status, 0, result.stderr);
   const tasks = JSON.parse(result.stdout).tasks;
-  assert.equal(
-    tasks.some(task => task.taskId === '@tulipfarm/api#dev'),
-    true,
-  );
   assert.equal(
     tasks.some(task => task.taskId === '@tulipfarm/worker#dev'),
     true,
@@ -41,7 +37,7 @@ test('Turbo resolves attachment credentials only for API and worker dev, never b
     true,
   );
   for (const task of tasks) {
-    const expected = ['@tulipfarm/api#dev', '@tulipfarm/worker#dev'].includes(task.taskId);
+    const expected = task.taskId === '@tulipfarm/worker#dev';
     for (const name of Object.keys(credentials)) {
       assert.equal(JSON.stringify(task.environmentVariables).includes(name), expected, `${task.taskId} ${name}`);
     }
@@ -59,10 +55,10 @@ test('actual strict-mode Turbo dev children receive scoped attachment values', a
     await writeFile(join(directory, 'pnpm-workspace.yaml'), 'packages:\n  - apps/*\n');
     await writeFile(
       join(directory, 'pnpm-lock.yaml'),
-      'lockfileVersion: 9.0\nimporters:\n  .: {}\n  apps/api: {}\n  apps/worker: {}\n  apps/web: {}\n',
+      'lockfileVersion: 9.0\nimporters:\n  .: {}\n  apps/worker: {}\n  apps/web: {}\n',
     );
     await copyFile(join(root, 'turbo.json'), join(directory, 'turbo.json'));
-    for (const service of ['api', 'worker', 'web']) {
+    for (const service of ['worker', 'web']) {
       const app = join(directory, 'apps', service);
       await mkdir(app, { recursive: true });
       if (service !== 'web') await copyFile(join(root, 'apps', service, 'turbo.json'), join(app, 'turbo.json'));
@@ -98,15 +94,7 @@ console.log('attachment-env-verified-${service}-' + process.argv[2]);
       },
     );
     assert.equal(result.status, 0, result.stdout + result.stderr);
-    for (const name of [
-      'api-dev',
-      'worker-dev',
-      'web-dev',
-      'api-build',
-      'worker-build',
-      'web-build',
-      'worker-dev:storage',
-    ]) {
+    for (const name of ['worker-dev', 'web-dev', 'worker-build', 'web-build', 'worker-dev:storage']) {
       assert.ok(result.stdout.includes(`attachment-env-verified-${name}`), name);
     }
   } finally {

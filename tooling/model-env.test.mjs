@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 
-test('Turbo forwards model credentials only to API and ordinary worker development', () => {
+test('Turbo forwards model credentials only to ordinary worker development', () => {
   const result = spawnSync('pnpm', ['exec', 'turbo', 'run', 'dev', '--dry=json'], {
     cwd: new URL('..', import.meta.url),
     encoding: 'utf8',
@@ -11,10 +11,6 @@ test('Turbo forwards model credentials only to API and ordinary worker developme
   });
   assert.equal(result.status, 0, result.stderr);
   const tasks = JSON.parse(result.stdout).tasks;
-  assert.equal(
-    tasks.some(task => task.package === '@tulipfarm/api'),
-    true,
-  );
   assert.equal(
     tasks.some(task => task.package === '@tulipfarm/web'),
     true,
@@ -25,14 +21,8 @@ test('Turbo forwards model credentials only to API and ordinary worker developme
   );
   for (const task of tasks) {
     const forwarded = task.environmentVariables.specified.passThroughEnv ?? [];
-    assert.equal(
-      forwarded.includes('MODEL_CATALOG_FILE'),
-      ['@tulipfarm/api', '@tulipfarm/worker'].includes(task.package),
-    );
-    assert.equal(
-      forwarded.includes('AZURE_FOUNDRY_API_KEY'),
-      ['@tulipfarm/api', '@tulipfarm/worker'].includes(task.package),
-    );
+    assert.equal(forwarded.includes('MODEL_CATALOG_FILE'), task.package === '@tulipfarm/worker');
+    assert.equal(forwarded.includes('AZURE_FOUNDRY_API_KEY'), task.package === '@tulipfarm/worker');
   }
 });
 

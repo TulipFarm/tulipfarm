@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
@@ -10,13 +9,9 @@ import { fixture } from '../../../packages/workspace-storage/test/integration/fi
 import { workspaceTableMigrations } from '../../../packages/workspaces/src/table-migrations.ts';
 import { createWorkspaceRuntime, qualified } from '../../../packages/workspace-storage/src/runtime.ts';
 import { createWorkflows } from '../../../packages/workflows/src/service.ts';
-import { registerWorkflows } from '../../api/src/workflows.ts';
-import { protectBusinessRequests } from '../../api/src/business.ts';
 import { showWorkflowList } from './workflow-definition.fixture.ts';
+import { startWorkflowTestApi } from './workflow-api.fixture.ts';
 
-const requireApi = createRequire(new URL('../../api/package.json', import.meta.url));
-const Fastify = requireApi('fastify'),
-  cors = requireApi('@fastify/cors');
 const { chromium } = await import(
   process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : 'playwright'
 );
@@ -83,43 +78,25 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       const held = new Promise(resolve => {
         release = resolve;
       });
-      app = Fastify();
-      app.register(cors, { origin, credentials: true, methods: ['GET', 'POST', 'PUT', 'OPTIONS'] });
-      app.addHook('onRequest', async (request, reply) => {
-        if (request.method === 'GET' && request.url.endsWith('/workflows?archived=true') && archivedReadsFail)
-          return reply.code(503).send({ error: 'workflows-unavailable' });
-        if (!request.url.endsWith('/archive') || request.method !== 'POST') return;
-        archiveRequests++;
-        if (archiveRequests === 1) {
-          await held;
-          return reply.code(503).send({ error: 'workflows-unavailable' });
-        }
-      });
-      app.get('/v1/auth/get-session', async () => session);
-      app.get('/v1/workspaces', async () => [workspace]);
-      app.get('/v1/workspaces/archive-proof', async () => workspace);
-      app.get(`/v1/workspaces/${w.id}/governance/me`, async () => ({
-        membershipId: w.membershipId,
-        role: 'admin',
-        teams: [],
-        capabilities: { manageGovernance: true, canLeave: true },
-      }));
-      app.register(
-        async routes => {
-          protectBusinessRequests(routes);
-          registerWorkflows(routes, {
-            service,
-            auth: {
-              api: {
-                getSession: async ({ headers }) =>
-                  headers.get('cookie')?.includes('workflow-test=1') ? session : null,
-              },
-            },
-          });
+      app = await startWorkflowTestApi({
+        db,
+        workspaceRecord: w,
+        workspace,
+        session,
+        origin,
+        port: 3396,
+        onRequest: async request => {
+          if (request.method === 'GET' && request.url.endsWith('/workflows?archived=true') && archivedReadsFail) {
+            return { status: 503, body: { error: 'workflows-unavailable' } };
+          }
+          if (!request.url.endsWith('/archive') || request.method !== 'POST') return;
+          archiveRequests++;
+          if (archiveRequests === 1) {
+            await held;
+            return { status: 503, body: { error: 'workflows-unavailable' } };
+          }
         },
-        { prefix: '/v1' },
-      );
-      await app.listen({ host: '127.0.0.1', port: 3396 });
+      });
       vite = spawn(process.execPath, ['test/serve-built-app.ts', '--host', '127.0.0.1', '--port', '5396'], {
         cwd: new URL('..', import.meta.url),
         env: { ...process.env, VITE_API_URL: apiOrigin },

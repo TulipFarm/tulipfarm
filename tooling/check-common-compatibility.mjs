@@ -5,7 +5,7 @@ import { commonCompatibility } from '../packages/workspaces/dist/storage.js';
 
 const stream = await workspaceTableMigrations();
 assert.equal(commonCompatibility.maximum, stream.length);
-for await (const path of glob(['packages/*/src/**/*.ts', 'apps/api/src/**/*.ts', 'apps/worker/src/**/*.ts'], {
+for await (const path of glob(['packages/*/src/**/*.ts', 'apps/worker/src/**/*.ts'], {
   cwd: new URL('../', import.meta.url),
 })) {
   const source = await readFile(new URL(`../${path}`, import.meta.url), 'utf8');

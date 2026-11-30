@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
-import { knowledgeFixture } from '../../api/test/knowledge-fixture.mjs';
+import { filesKnowledgeFixture as knowledgeFixture } from './files-knowledge.fixture.ts';
 import { createWorkspaceFixture, workspaceShellReads, serveWorkspaceShellEvent } from './workspace.fixture.ts';
 import { chooseOption, assertVisibleFocus, captureEvidence, evidenceBrowserArgs } from './browser-controls.ts';
 
@@ -351,6 +351,9 @@ test(
       await page.getByRole('navigation', { name: 'Folder path' }).getByRole('link', { name: 'My files' }).click();
       await page.getByRole('link', { name: 'Region 29' }).scrollIntoViewIfNeeded();
       const scroller = page.locator('[data-scroll-restoration-id="files-library"]');
+      await scroller.evaluate(
+        () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
       const offset = await scroller.evaluate(element => element.scrollTop);
       assert.ok(offset > 100, `list scrolled (${offset})`);
       await page.getByRole('link', { name: 'Region 29' }).click();

@@ -206,7 +206,7 @@ impl From<AccessError> for KnowledgeError {
 
 impl From<tokio_postgres::Error> for KnowledgeError {
     fn from(err: tokio_postgres::Error) -> Self {
-        Self::Internal(err.to_string())
+        Self::Internal(format!("{err:?}"))
     }
 }
 
@@ -484,7 +484,7 @@ async fn load_local_context(
             .client()
             .query_opt(
                 &format!(
-                    "SELECT sha256, byte_length, trashed_at, deleted_at FROM {t_files} WHERE id = $1"
+                    "SELECT sha256, size, trashed_at, deleting_at FROM {t_files} WHERE id = $1"
                 ),
                 &[&file_id],
             )
@@ -492,11 +492,11 @@ async fn load_local_context(
         let Some(frow) = file_row else {
             return Err(KnowledgeError::NotFound);
         };
-        let deleted_at: Option<DateTime<Utc>> = frow.get("deleted_at");
+        let deleting_at: Option<DateTime<Utc>> = frow.get("deleting_at");
         let trashed_at: Option<DateTime<Utc>> = frow.get("trashed_at");
         let f_sha: Option<String> = frow.get("sha256");
-        let f_size: Option<i64> = frow.get("byte_length");
-        if deleted_at.is_some()
+        let f_size: Option<i64> = frow.get::<_, Option<i32>>("size").map(i64::from);
+        if deleting_at.is_some()
             || (!include_trash && trashed_at.is_some())
             || f_sha.as_deref() != Some(expected_sha)
             || f_size != Some(expected_bytes)
@@ -1676,23 +1676,23 @@ async fn save_document_handler(
                     }
 
                     // Resolve file metadata if promoting a file
-                    let (filename, media_type, original_json) = if let Some(file_id) = file_id_opt {
+                    let (filename, media_type, original_bytes, original_json) = if let Some(file_id) = file_id_opt {
                         let t_files = qualified(&tx.schema, "tf_files");
                         let frow = tx
                             .tx
                             .client()
                             .query_opt(
                                 &format!(
-                                    "SELECT name, media_type, sha256, byte_length, trashed_at, deleted_at \
+                                    "SELECT name, media_type, sha256, size, trashed_at, deleting_at \
                                      FROM {t_files} WHERE id = $1"
                                 ),
                                 &[&file_id],
                             )
                             .await?
                             .ok_or(KnowledgeError::NotFound)?;
-                        let deleted_at: Option<DateTime<Utc>> = frow.get("deleted_at");
+                        let deleting_at: Option<DateTime<Utc>> = frow.get("deleting_at");
                         let trashed_at: Option<DateTime<Utc>> = frow.get("trashed_at");
-                        if deleted_at.is_some() || trashed_at.is_some() {
+                        if deleting_at.is_some() || trashed_at.is_some() {
                             return Err(KnowledgeError::NotFound);
                         }
                         let name: String = frow.get("name");
@@ -1702,8 +1702,8 @@ async fn save_document_handler(
                         let sha: String = frow
                             .get::<_, Option<String>>("sha256")
                             .ok_or(KnowledgeError::Integrity)?;
-                        let size: i64 = frow
-                            .get::<_, Option<i64>>("byte_length")
+                        let size: i32 = frow
+                            .get::<_, Option<i32>>("size")
                             .ok_or(KnowledgeError::Integrity)?;
                         if size < 1 || size as usize > MAX_NOTE_BYTES {
                             return Err(KnowledgeError::Quota);
@@ -1711,6 +1711,7 @@ async fn save_document_handler(
                         (
                             name,
                             mtype,
+                            size,
                             json!({
                                 "kind": "file",
                                 "fileId": file_id,
@@ -1720,14 +1721,16 @@ async fn save_document_handler(
                         )
                     } else {
                         let bytes = note_bytes_opt.as_ref().expect("note bytes present");
+                        let size = bytes.len() as i32;
                         (
                             "note.md".to_string(),
                             "text/markdown".to_string(),
+                            size,
                             json!({
                                 "kind": "object",
                                 "key": body.command_id,
                                 "sha256": sha256_hex(bytes),
-                                "bytes": bytes.len() as i64,
+                                "bytes": size,
                             }),
                         )
                     };
@@ -1774,13 +1777,23 @@ async fn save_document_handler(
                         "ocr": "disabled",
                     });
                     let empty_sources = json!([]);
+                    let rev_fingerprint = sha256_hex(
+                        json!({
+                            "title": title,
+                            "original": original_json,
+                            "parserProfile": parser_profile,
+                            "sources": empty_sources,
+                        })
+                        .to_string()
+                        .as_bytes(),
+                    );
                     tx.tx
                         .client()
                         .execute(
                             &format!(
                                 "INSERT INTO {t_revs} \
-                                   (id, document_id, source_revision, title, canonical_url, original, parser_profile, sources) \
-                                 VALUES ($1, $2, $3, $4, NULL, $5, $6, $7)"
+                                   (id, document_id, source_revision, title, canonical_url, original, original_bytes, parser_profile, sources, fingerprint) \
+                                 VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9)"
                             ),
                             &[
                                 &body.command_id,
@@ -1788,8 +1801,10 @@ async fn save_document_handler(
                                 &body.command_id.to_string(),
                                 &title,
                                 &original_json,
+                                &original_bytes,
                                 &parser_profile,
                                 &empty_sources,
+                                &rev_fingerprint,
                             ],
                         )
                         .await?;

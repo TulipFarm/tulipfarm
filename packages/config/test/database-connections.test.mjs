@@ -45,7 +45,6 @@ test('services declare only known pools and every pool belongs to a service', ()
 
 // One-off commands and the workspace pools, which the fleet counts from each service's workspace limits.
 const unservedPools = new Set([
-  'apps/api/src/auth-reset-password.ts',
   'apps/worker/src/recommendation-operations.ts',
   'packages/workspace-storage/src/runtime.ts',
 ]);
@@ -53,7 +52,6 @@ const unservedPools = new Set([
 test('every pool a deployed service opens takes its size from the declared pools', () => {
   const root = new URL('../../../', import.meta.url).pathname;
   const sources = [
-    'apps/api',
     'apps/worker',
     'apps/gateway',
     ...readdirSync(join(root, 'packages')).map(name => `packages/${name}`),

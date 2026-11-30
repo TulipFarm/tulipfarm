@@ -5,7 +5,6 @@ import { test } from 'node:test';
 // Sources and tests import commonCompatibility so a stream bump cannot leave a reader rejected with incompatible_version.
 // Tests that stub the runtime or build a historical stream may pin an older maximum.
 const historicalPins = {
-  'apps/api/test/security.test.mjs': [26],
   'apps/database/test/integration/workspace-operations-tombstone.test.mjs': [6],
   'apps/worker/test/workspace.integration.mjs': [1, 2],
   'packages/agents/test/store.integration.mjs': [26],

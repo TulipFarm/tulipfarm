@@ -20,7 +20,7 @@ const patch = [];
 let inspected = 0;
 for (const path of files) {
   if (!/\.(?:ts|mjs)$/.test(path) || !/(?:\/src\/|\/test\/)/.test(path)) continue;
-  if (path.startsWith('apps/api/src/')) continue;
+  if (path.startsWith('apps/api/')) continue;
   const source = readFileSync(resolve(root, path), 'utf8');
   const changed = source
     .replace(ceilings, '62')

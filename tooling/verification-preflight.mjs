@@ -37,14 +37,7 @@ export async function taskPrerequisites(env = process.env, temporal = false) {
         RUSTFS_BINARY: env.RUSTFS_BINARY,
         ...(temporal ? { TEMPORAL_BINARY: env.TEMPORAL_BINARY } : {}),
       },
-      files: [
-        'packages/agents/dist/tasks.js',
-        'apps/worker/dist/workflows.js',
-        'apps/api/dist/agent-tasks.js',
-        'apps/api/dist/table-dispatch.js',
-        'apps/api/dist/conversations.js',
-        'apps/api/dist/auth.js',
-      ],
+      files: ['packages/agents/dist/tasks.js', 'apps/worker/dist/workflows.js'],
     },
     env,
   );
@@ -92,13 +85,7 @@ export async function slackPrerequisites(env = process.env) {
         'R2_SOUL_READ_SECRET_ACCESS_KEY',
       ],
       executables: { TEST_TEMPORAL_CLI: env.TEST_TEMPORAL_CLI },
-      files: [
-        'apps/worker/dist/workflows.js',
-        'apps/web/node_modules/playwright/index.mjs',
-        'apps/api/dist/agents.js',
-        'apps/api/dist/skills.js',
-        'apps/api/dist/slack.js',
-      ],
+      files: ['apps/worker/dist/workflows.js', 'apps/web/node_modules/playwright/index.mjs'],
     },
     env,
   );

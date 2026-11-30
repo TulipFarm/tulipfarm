@@ -106,7 +106,7 @@ async function main() {
       .filter(name => process.env[name] !== undefined)
       .map(name => [name, process.env[name]!]),
   );
-  await write('apps/api/.env.local', { ...env.api, ...keep, ...browserHost, ...connections });
+  await write('apps/api-rs/.env.local', { ...env.api, ...keep, ...browserHost, ...connections });
   await write('apps/worker/.env.local', {
     ...env.worker,
     ...keep,

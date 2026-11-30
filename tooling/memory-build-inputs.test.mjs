@@ -11,7 +11,6 @@ const packages = [
   ['@tulipfarm/memory-postgres', 'packages/memory-postgres'],
   ['@tulipfarm/knowledge', 'packages/knowledge'],
   ['@tulipfarm/conversations', 'packages/conversations'],
-  ['@tulipfarm/api', 'apps/api'],
   ['@tulipfarm/worker', 'apps/worker'],
 ];
 // The worker also prebuilds its Temporal workflow bundles from the compiled output.
