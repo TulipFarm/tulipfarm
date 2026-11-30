@@ -44,51 +44,53 @@ export async function githubChatFixture(options?: Parameters<typeof githubFixtur
     requireSources: requireDraftSources,
   });
 
-  const executor = createConversationExecutor(
-    f.runtime,
-    async ({ workspaceId, actor, conversationId, turnId, executeTool }) => {
-      const origin = { conversationId, turnId };
-      for (const entry of scriptedCalls) {
-        const call = typeof entry === 'function' ? entry({}) : entry;
-        const tool = String(call.tool);
-        if (tool === 'github.personal.account') {
-          await executeTool('github.personal.account', false, async () => {
-            const current = await reads.current(workspaceId, actor, conversationId);
-            return { provider: 'github-personal', selected: current?.login ?? null };
+  const executor = createConversationExecutor(f.runtime, async ({ fence, executeTool }) => {
+    const workspaceId = fence.workspaceId;
+    const actor = f.member.userId;
+    const conversationId = fence.conversationId;
+    const turnId = fence.turnId;
+    const readOrigin = { conversationId, turnId };
+    const proposeOrigin = { conversationId, turnId, sources: [] as const };
+    for (const entry of scriptedCalls) {
+      const call = typeof entry === 'function' ? entry({}) : entry;
+      const tool = String(call.tool);
+      if (tool === 'github.personal.account') {
+        await executeTool('github.personal.account', false, async () => {
+          const current = await reads.current(workspaceId, actor, conversationId);
+          return { provider: 'github-personal', selected: current?.login ?? null };
+        });
+      } else if (tool === 'github.personal.read') {
+        await executeTool('github.personal.read', false, async () => {
+          try {
+            return await reads.read(workspaceId, actor, readOrigin, call.operation as never);
+          } catch (error) {
+            return { error: error instanceof Error ? error.message : String(error) };
+          }
+        });
+      } else if (tool === 'github.personal.propose') {
+        await executeTool('github.personal.propose', false, async () => {
+          const view = await batches.propose(workspaceId, actor, randomUUID(), proposeOrigin, {
+            actions: call.actions as never,
           });
-        } else if (tool === 'github.personal.read') {
-          await executeTool('github.personal.read', false, async () => {
-            try {
-              return await reads.read(workspaceId, actor, origin, call.operation as never);
-            } catch (error) {
-              return { error: error instanceof Error ? error.message : String(error) };
-            }
-          });
-        } else if (tool === 'github.personal.propose') {
-          await executeTool('github.personal.propose', false, async () => {
-            const view = await batches.propose(workspaceId, actor, randomUUID(), origin, {
-              actions: call.actions as never,
-            });
-            return {
-              batchId: view.snapshot.id,
-              decision: view.decision,
-              statuses: view.actions.map(action => action.status),
-            };
-          });
-        } else if (tool === 'github.personal.execute') {
-          await executeTool('github.personal.execute', false, async () => {
-            const view = await batches.execute(workspaceId, actor, conversationId, String(call.batchId), turnId);
-            return {
-              batchId: view.snapshot.id,
-              decision: view.decision,
-              statuses: view.actions.map(action => action.status),
-            };
-          });
-        }
+          return {
+            batchId: view.snapshot.id,
+            decision: view.decision,
+            statuses: view.actions.map(action => action.status),
+          };
+        });
+      } else if (tool === 'github.personal.execute') {
+        await executeTool('github.personal.execute', false, async () => {
+          const view = await batches.execute(workspaceId, actor, conversationId, String(call.batchId), turnId);
+          return {
+            batchId: view.snapshot.id,
+            decision: view.decision,
+            statuses: view.actions.map(action => action.status),
+          };
+        });
       }
-      return typeof scriptedAnswer === 'function' ? scriptedAnswer({}) : scriptedAnswer;
-    },
-  );
+    }
+    return typeof scriptedAnswer === 'function' ? scriptedAnswer({}) : scriptedAnswer;
+  });
 
   async function chat() {
     const id = randomUUID();
