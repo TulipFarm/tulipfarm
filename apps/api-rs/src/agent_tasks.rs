@@ -245,7 +245,7 @@ async fn recent_agent_tasks_handler(
                         .query(
                             &format!(
                                 "SELECT t.id, \
-                                        COALESCE((SELECT left(m.content, 120) FROM {t_msgs} m \
+                                        COALESCE((SELECT left(m.text, 120) FROM {t_msgs} m \
                                                   WHERE m.task_id = t.id ORDER BY m.sequence ASC LIMIT 1), 'Task') AS name \
                                  FROM {t_tasks} t \
                                  WHERE t.owner_user_id = $1 AND t.owner_membership_id = $2 \
@@ -480,8 +480,8 @@ async fn start_agent_task_handler(
                         .client()
                         .execute(
                             &format!(
-                                "INSERT INTO {t_msgs} (task_id, sequence, role, content) \
-                                 VALUES ($1, 0, 'user', $2)"
+                                "INSERT INTO {t_msgs} (task_id, sequence, generation, role, text, sources) \
+                                 VALUES ($1, 0, 1, 'owner', $2, '[]'::jsonb)"
                             ),
                             &[&task_id, &body.prompt],
                         )
@@ -626,10 +626,10 @@ async fn continue_agent_task_handler(
                             .client()
                             .execute(
                                 &format!(
-                                    "INSERT INTO {t_msgs} (task_id, sequence, role, content) \
-                                     VALUES ($1, $2, 'user', $3)"
+                                    "INSERT INTO {t_msgs} (task_id, sequence, generation, role, text, sources) \
+                                     VALUES ($1, $2, $3, 'owner', $4, '[]'::jsonb)"
                                 ),
-                                &[&task_id, &next_seq, msg],
+                                &[&task_id, &next_seq, &next_gen, msg],
                             )
                             .await?;
                     }
@@ -719,10 +719,10 @@ async fn reopen_agent_task_handler(
                         .client()
                         .execute(
                             &format!(
-                                "INSERT INTO {t_msgs} (task_id, sequence, role, content) \
-                                 VALUES ($1, $2, 'user', $3)"
+                                "INSERT INTO {t_msgs} (task_id, sequence, generation, role, text, sources) \
+                                 VALUES ($1, $2, $3, 'owner', $4, '[]'::jsonb)"
                             ),
-                            &[&task_id, &next_seq, &body.message],
+                            &[&task_id, &next_seq, &next_gen, &body.message],
                         )
                         .await?;
                     tx.tx

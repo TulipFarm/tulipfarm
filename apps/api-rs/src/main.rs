@@ -98,6 +98,15 @@ async fn async_main() -> Result<(), Box<dyn std::error::Error>> {
     let role = ApiRole::from_env(&env_map)
         .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))?;
     let config = Arc::new(ApiConfig::from_env()?);
+    let service_name = match role {
+        ApiRole::Jobs => "tulipfarm-api-jobs",
+        _ => "tulipfarm-api",
+    };
+    let _telemetry = tulipfarm_telemetry::CloudTelemetry::init_global(
+        service_name,
+        &config.version,
+        &config.commit,
+    );
     let bind_addr = config.bind_addr()?;
 
     let pool = create_pool(&config.database_url, 20)?;

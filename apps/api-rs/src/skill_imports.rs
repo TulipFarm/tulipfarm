@@ -625,11 +625,11 @@ async fn prepare_skill_update_handler(
                         .client()
                         .execute(
                             &format!(
-                                "INSERT INTO {t_imports} (id, membership_id, user_id, status, input, sources, candidates, selected, expires_at) \
-                                 VALUES ($1, $2, $3, 'pending', $4, '[]'::jsonb, '[]'::jsonb, '{{}}'::uuid[], clock_timestamp() + interval '1 hour') \
+                                "INSERT INTO {t_imports} (id, membership_id, status, input, sources, candidates, selected, expires_at) \
+                                 VALUES ($1, $2, 'pending', $3, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, clock_timestamp() + interval '1 hour') \
                                  ON CONFLICT (id) DO NOTHING"
                             ),
-                            &[&import_id, &actor.membership_id, &actor.user_id, &input],
+                            &[&import_id, &actor.membership_id, &input],
                         )
                         .await?;
                     let row = tx
@@ -700,19 +700,18 @@ async fn prepare_skill_procedure_handler(
                     )
                     .await?;
                     let t_imports = qualified(&tx.schema, "tf_skill_imports");
-                    let selected = vec![candidate_id];
+                    let selected = json!([candidate_id]);
                     tx.tx
                         .client()
                         .execute(
                             &format!(
-                                "INSERT INTO {t_imports} (id, membership_id, user_id, status, input, sources, candidates, selected, expires_at) \
-                                 VALUES ($1, $2, $3, 'ready', $4, '[]'::jsonb, $5, $6, clock_timestamp() + interval '1 hour') \
+                                "INSERT INTO {t_imports} (id, membership_id, status, input, sources, candidates, selected, expires_at) \
+                                 VALUES ($1, $2, 'ready', $3, '[]'::jsonb, $4, $5, clock_timestamp() + interval '1 hour') \
                                  ON CONFLICT (id) DO NOTHING"
                             ),
                             &[
                                 &import_id,
                                 &actor.membership_id,
-                                &actor.user_id,
                                 &input,
                                 &candidates,
                                 &selected,
@@ -816,10 +815,10 @@ async fn prepare_skill_import_handler(
                             .client()
                             .execute(
                                 &format!(
-                                    "INSERT INTO {t_imports} (id, membership_id, user_id, status, input, sources, candidates, selected, expires_at) \
-                                     VALUES ($1, $2, $3, 'pending', $4, '[]'::jsonb, '[]'::jsonb, '{{}}'::uuid[], clock_timestamp() + interval '1 hour')"
+                                    "INSERT INTO {t_imports} (id, membership_id, status, input, sources, candidates, selected, expires_at) \
+                                     VALUES ($1, $2, 'pending', $3, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, clock_timestamp() + interval '1 hour')"
                                 ),
-                                &[&import_id, &actor.membership_id, &actor.user_id, &body],
+                                &[&import_id, &actor.membership_id, &body],
                             )
                             .await?;
                     }

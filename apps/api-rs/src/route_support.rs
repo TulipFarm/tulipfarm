@@ -78,9 +78,28 @@ impl From<StorageError> for ApiError {
     }
 }
 
+pub fn format_pg_error(err: &tokio_postgres::Error) -> String {
+    if let Some(db) = err.as_db_error() {
+        format!(
+            "pg {} ({}): {}{}{}",
+            db.code().code(),
+            db.severity(),
+            db.message(),
+            db.detail()
+                .map(|d| format!(" | detail: {d}"))
+                .unwrap_or_default(),
+            db.hint()
+                .map(|h| format!(" | hint: {h}"))
+                .unwrap_or_default(),
+        )
+    } else {
+        err.to_string()
+    }
+}
+
 impl From<tokio_postgres::Error> for ApiError {
     fn from(value: tokio_postgres::Error) -> Self {
-        Self::Internal(value.to_string())
+        Self::Internal(format_pg_error(&value))
     }
 }
 
@@ -125,16 +144,25 @@ impl IntoResponse for ApiError {
                 Json(json!({ "error": code, "message": msg })),
             )
                 .into_response(),
-            Self::ServiceUnavailable(code, msg) => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "error": code, "message": msg })),
-            )
-                .into_response(),
-            Self::Internal(msg) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": "internal-error", "message": msg })),
-            )
-                .into_response(),
+            Self::ServiceUnavailable(code, msg) => {
+                tracing::warn!(error_code = code, error = %msg, "service unavailable API error");
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({ "error": code, "message": msg })),
+                )
+                    .into_response()
+            }
+            Self::Internal(msg) => {
+                tracing::error!(error = %msg, "internal API error");
+                if let Some(t) = tulipfarm_telemetry::CloudTelemetry::global() {
+                    t.record_error_log("tulipfarm_api::route_support", "internal API error", &msg);
+                }
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "internal-error", "message": "Internal server error" })),
+                )
+                    .into_response()
+            }
         };
         resp.headers_mut()
             .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());

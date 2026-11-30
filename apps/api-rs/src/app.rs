@@ -263,12 +263,56 @@ pub fn build_app(state: AppState) -> Router {
         .merge(social_integration::router())
         .merge(knowledge_integrations::router())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
+        .route_layer(middleware::from_fn(http_telemetry_middleware))
         .layer(middleware::from_fn(catch_panic_middleware))
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
             security_middleware,
         ))
         .with_state(state)
+}
+
+pub(crate) async fn http_telemetry_middleware(req: AxumRequest, next: Next) -> Response {
+    let method = req.method().as_str().to_owned();
+    let route = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|p| p.as_str().to_owned())
+        .unwrap_or_else(|| "unmatched".to_owned());
+    let start = std::time::Instant::now();
+    let resp = next.run(req).await;
+    let status = resp.status().as_u16();
+    let duration_secs = start.elapsed().as_secs_f64();
+    let error_code = if status >= 500 {
+        Some("http-5xx")
+    } else if status >= 400 {
+        Some("http-4xx")
+    } else {
+        None
+    };
+    if let Some(telemetry) = tulipfarm_telemetry::CloudTelemetry::global() {
+        telemetry.record_http_request(&method, &route, status, duration_secs, error_code);
+    } else {
+        let is_health = route.starts_with("/v1/health") || route.starts_with("/health");
+        if status >= 500 {
+            tracing::error!(
+                http.request.method = %method,
+                http.route = %route,
+                http.response.status_code = status,
+                duration_ms = (duration_secs * 1000.0 * 100.0).round() / 100.0,
+                "http.request_completed"
+            );
+        } else if status >= 400 && !is_health {
+            tracing::warn!(
+                http.request.method = %method,
+                http.route = %route,
+                http.response.status_code = status,
+                duration_ms = (duration_secs * 1000.0 * 100.0).round() / 100.0,
+                "http.request_completed"
+            );
+        }
+    }
+    resp
 }
 
 pub(crate) async fn catch_panic_middleware(req: AxumRequest, next: Next) -> Response {

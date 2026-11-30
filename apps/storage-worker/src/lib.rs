@@ -28,6 +28,12 @@ pub async fn run_with_hooks(
     let started = Instant::now();
     let config =
         Config::from_env().map_err(|e| format!("storage-worker configuration error: {e}"))?;
+    let build = tulipfarm_config::read_build_identity(std::path::Path::new("version.json"));
+    let _telemetry = tulipfarm_telemetry::CloudTelemetry::init_global(
+        "tulipfarm-storage-worker",
+        &build.version,
+        &build.commit,
+    );
 
     let registry_pool = create_registry_pool(&config.registry_database_url)
         .map_err(|e| format!("failed to configure workspace migration registry pool: {e}"))?;

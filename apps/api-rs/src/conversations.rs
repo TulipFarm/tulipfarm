@@ -199,7 +199,17 @@ impl From<StorageError> for ConvError {
 
 impl From<tokio_postgres::Error> for ConvError {
     fn from(err: tokio_postgres::Error) -> Self {
-        Self::Internal(err.to_string())
+        if let Some(db) = err.as_db_error() {
+            Self::Internal(format!(
+                "db error [{}]: {} (detail: {:?}, hint: {:?})",
+                db.code().code(),
+                db.message(),
+                db.detail(),
+                db.hint()
+            ))
+        } else {
+            Self::Internal(format!("{err:?}"))
+        }
     }
 }
 
@@ -340,18 +350,15 @@ async fn query_conversation_page<C: GenericClient>(
     } else {
         "c.archived_at IS NULL"
     };
-    let scope_clause = if project_id.is_some() {
-        format!(
-            "c.project_id = $2 AND EXISTS ( \
-               SELECT 1 FROM {t_pm} pm \
-               WHERE pm.project_id = c.project_id \
-                 AND pm.membership_id = $1 \
-                 AND pm.removed_at IS NULL \
-             )"
-        )
-    } else {
-        "c.owner_membership_id = $1 AND c.project_id IS NULL".to_string()
-    };
+    let scope_clause = format!(
+        "(($2::uuid IS NULL AND c.owner_membership_id = $1 AND c.project_id IS NULL) \
+          OR ($2::uuid IS NOT NULL AND c.project_id = $2 AND EXISTS ( \
+            SELECT 1 FROM {t_pm} pm \
+            WHERE pm.project_id = c.project_id \
+              AND pm.membership_id = $1 \
+              AND pm.removed_at IS NULL \
+          )))"
+    );
     let rows = client
         .query(
             &format!(
@@ -1116,19 +1123,14 @@ async fn fetch_messages_page(
                                      ELSE jsonb_build_object('kind', p.kind, 'approvalId', to_jsonb(p)->>'approval_id') \
                                    END ORDER BY p.ordinal) \
                                    FROM {t_parts} p WHERE p.message_id = m.id), '[]'::jsonb) AS parts, \
-                                 CASE WHEN t.id IS NULL THEN NULL ELSE jsonb_build_object( \
+                                 CASE WHEN t.id IS NULL THEN NULL ELSE jsonb_strip_nulls(jsonb_build_object( \
                                    'id', t.id, \
                                    'status', t.status, \
-                                   'responder', t.responder, \
-                                   'reason', t.reason, \
-                                   'finishedAt', t.finished_at, \
-                                   'model', to_jsonb(t)->>'model', \
-                                   'inputTokens', (to_jsonb(t)->>'input_tokens')::int, \
-                                   'outputTokens', (to_jsonb(t)->>'output_tokens')::int, \
-                                   'costMicrodollars', (to_jsonb(t)->>'cost_microdollars')::bigint, \
-                                   'durationMs', (to_jsonb(t)->>'duration_ms')::int, \
-                                   'reasoningSummary', to_jsonb(t)->>'reasoning_summary' \
-                                 ) END AS turn \
+                                   'generation', t.generation, \
+                                   'epoch', t.attempt_epoch, \
+                                   'errorCode', t.error_code, \
+                                   'mode', CASE WHEN (to_jsonb(t)->>'planning_mode')::boolean THEN 'plan' END \
+                                 )) END AS turn \
                                  FROM {t_msg} m \
                                  LEFT JOIN {t_turns} t ON t.source_message_id = m.id \
                                  WHERE m.conversation_id = $1 \

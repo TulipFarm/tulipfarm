@@ -108,6 +108,78 @@ pub fn router() -> Router<AppState> {
 
 // --- Model catalog ---
 
+fn plan_model_family_id(provider: &str, slug: &str, connection_id: Uuid) -> Option<String> {
+    if slug == "auto" || slug.is_empty() {
+        return None;
+    }
+    let is_byok = provider.starts_with("byok-");
+    let prefix = match provider {
+        "chatgpt" => "chatgpt-",
+        "claude" => "claude-plan-",
+        "copilot" => "copilot-",
+        "byok-anthropic" => "byok-anthropic-",
+        "byok-openai" => "byok-openai-",
+        "byok-google" => "byok-google-",
+        "byok-xai" => "byok-xai-",
+        "byok-openai-compatible" => "byok-compat-",
+        _ => return None,
+    };
+    let id = if is_byok {
+        let lower = slug.to_ascii_lowercase();
+        let encoded = lower
+            .replace("--", "--h")
+            .replace('.', "--d")
+            .replace('/', "--s")
+            .replace('_', "--u")
+            .replace(':', "--c");
+        if provider == "byok-openai-compatible" {
+            let tag = &connection_id.simple().to_string()[..8];
+            format!("{prefix}{tag}-{encoded}")
+        } else {
+            format!("{prefix}{encoded}")
+        }
+    } else {
+        format!("{prefix}{}", slug.replace('.', "--"))
+    };
+    if id.len() <= 100 { Some(id) } else { None }
+}
+
+fn plan_model_vendor(provider: &str, slug: &str) -> &'static str {
+    let lower = slug.to_ascii_lowercase();
+    if lower.starts_with("claude") {
+        return "anthropic";
+    }
+    if lower.starts_with("gpt")
+        || lower.starts_with("codex")
+        || lower.starts_with("chatgpt")
+        || (lower.starts_with('o') && lower.as_bytes().get(1).is_some_and(u8::is_ascii_digit))
+    {
+        return "openai";
+    }
+    if lower.starts_with("gemini") {
+        return "google";
+    }
+    if lower.starts_with("grok") {
+        return "xai";
+    }
+    match provider {
+        "chatgpt" | "byok-openai" => "openai",
+        "claude" | "byok-anthropic" => "anthropic",
+        "copilot" => "github",
+        "byok-google" => "google",
+        "byok-xai" => "xai",
+        _ => "openai-compatible",
+    }
+}
+
+struct ConnectedPlanModel {
+    family_id: String,
+    provider: String,
+    slug: String,
+    label: String,
+    image_input: bool,
+}
+
 async fn get_model_catalog(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -116,7 +188,7 @@ async fn get_model_catalog(
     let uid = require_session_user(&state, &headers).await?;
     let wid = workspace_uuid(&workspace_id)?;
     let runtime = require_runtime(&state)?;
-    let disabled_families = runtime
+    let (disabled_families, plan_models) = runtime
         .transaction_try(
             &wid.to_string(),
             COMMON_COMPATIBILITY,
@@ -127,7 +199,7 @@ async fn get_model_catalog(
                     lock_authorization(tx.tx.client(), &tx.schema, LockMode::Read, true, None)
                         .await?;
                     let actor = resolve_human(tx.tx.client(), &tx.schema, &uid).await?;
-                    let _member = current_member(tx.tx.client(), &tx.schema, &actor).await?;
+                    let member = current_member(tx.tx.client(), &tx.schema, &actor).await?;
                     let tbl = qualified(&tx.schema, "tf_model_availability");
                     let rows = tx
                         .tx
@@ -141,7 +213,93 @@ async fn get_model_catalog(
                         .iter()
                         .map(|r| r.get::<_, String>("family_id"))
                         .collect();
-                    Ok::<std::collections::HashSet<String>, ApiError>(disabled)
+
+                    let t_conn = qualified(&tx.schema, "tf_subscription_connections");
+                    let t_grants = qualified(&tx.schema, "tf_subscription_grants");
+                    let t_tm = qualified(&tx.schema, "tf_member_teams");
+                    let conn_rows = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT c.id, c.provider, c.models, c.disabled_models \
+                                 FROM {t_conn} c \
+                                 WHERE c.state = 'connected' \
+                                   AND COALESCE((to_jsonb(c)->>'use_for_chat')::boolean, true) \
+                                   AND ( \
+                                     c.owner_membership_id = $1 \
+                                     OR EXISTS ( \
+                                       SELECT 1 FROM {t_grants} g \
+                                       WHERE g.connection_id = c.id \
+                                         AND ( \
+                                           g.grantee = 'workspace' \
+                                           OR g.membership_id = $1 \
+                                           OR g.team_id IN ( \
+                                             SELECT tm.team_id FROM {t_tm} tm \
+                                             WHERE tm.membership_id = $1 \
+                                           ) \
+                                         ) \
+                                     ) \
+                                   ) \
+                                 ORDER BY (c.owner_membership_id = $1) DESC, c.created_at ASC"
+                            ),
+                            &[&member.id],
+                        )
+                        .await
+                        .map_err(|e| {
+                            tracing::error!(error = %e, "model catalog subscription query failed");
+                            ApiError::from(e)
+                        })?;
+
+                    let mut seen = std::collections::HashSet::new();
+                    let mut offered = Vec::new();
+                    for r in conn_rows {
+                        let conn_id: Uuid = r.get(0);
+                        let provider: String = r.get(1);
+                        let models_val: Option<Value> = r.get(2);
+                        let disabled_slugs: Vec<String> = r.get(3);
+                        let disabled_set: std::collections::HashSet<&str> =
+                            disabled_slugs.iter().map(String::as_str).collect();
+                        let Some(models_arr) = models_val.and_then(|v| v.as_array().cloned())
+                        else {
+                            continue;
+                        };
+                        for item in models_arr {
+                            let Some(slug) = item.get("slug").and_then(Value::as_str) else {
+                                continue;
+                            };
+                            if disabled_set.contains(slug) {
+                                continue;
+                            }
+                            let Some(family_id) = plan_model_family_id(&provider, slug, conn_id)
+                            else {
+                                continue;
+                            };
+                            if !seen.insert(family_id.clone()) {
+                                continue;
+                            }
+                            let label = item
+                                .get("label")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.trim().is_empty())
+                                .unwrap_or(slug)
+                                .to_string();
+                            let image_input = item
+                                .get("imageInput")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(true);
+                            offered.push(ConnectedPlanModel {
+                                family_id,
+                                provider: provider.clone(),
+                                slug: slug.to_string(),
+                                label,
+                                image_input,
+                            });
+                        }
+                    }
+
+                    Ok::<(std::collections::HashSet<String>, Vec<ConnectedPlanModel>), ApiError>((
+                        disabled, offered,
+                    ))
                 })
             },
         )
@@ -150,12 +308,42 @@ async fn get_model_catalog(
     let credits_per_usd = state.hosted.credits_per_usd;
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let catalog = tulipfarm_config::load_model_catalog();
-    let projected = tulipfarm_config::project_model_catalog(
+    let mut projected = tulipfarm_config::project_model_catalog(
         &catalog,
         &today,
         &disabled_families,
         credits_per_usd,
     );
+    let existing_ids: std::collections::HashSet<String> = projected
+        .families
+        .iter()
+        .filter_map(|f| f.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    for pm in plan_models {
+        if existing_ids.contains(&pm.family_id) {
+            continue;
+        }
+        let is_disabled = disabled_families.contains(&pm.family_id);
+        let available = !is_disabled;
+        projected.families.push(json!({
+            "id": pm.family_id,
+            "displayName": pm.label,
+            "vendor": plan_model_vendor(&pm.provider, &pm.slug),
+            "currentVersion": pm.slug,
+            "provider": pm.provider,
+            "inputCreditsPerMillionTokens": Value::Null,
+            "outputCreditsPerMillionTokens": Value::Null,
+            "speed": 2,
+            "quality": 3,
+            "imageInput": pm.image_input,
+            "imageModelId": Value::Null,
+            "available": available,
+            "unavailableReason": if available { Value::Null } else { json!("workspace-disabled") },
+            "mappingRevision": if available { json!("plan-v1") } else { Value::Null },
+            "pricingRevision": if available { json!("plan-v1") } else { Value::Null },
+            "fallbackFor": [],
+        }));
+    }
     Ok(Json(json!({
         "families": projected.families,
         "imageModels": projected.image_models,

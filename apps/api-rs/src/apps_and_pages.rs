@@ -527,10 +527,10 @@ async fn open_app_chat(
                     tx.tx
                         .execute(
                             &format!(
-                                "INSERT INTO {convs} (id, membership_id, app_id, title) \
-                             VALUES ($1, $2, $3, 'App editor')"
+                                "INSERT INTO {convs} (id, owner_user_id, owner_membership_id, app_id, title) \
+                             VALUES ($1, $2, $3, $4, 'App editor')"
                             ),
-                            &[&id, &member.id, &aid],
+                            &[&id, &uid, &member.id, &aid],
                         )
                         .await
                         .map_err(ApiError::from)?;
