@@ -5,6 +5,7 @@
 pub mod capabilities;
 pub mod names;
 pub mod pool;
+pub mod row;
 
 pub use capabilities::{CapabilityError, MigrationCredentialResolver, ResolvedMigrationCredential};
 pub use deadpool_postgres::{Object as PgConn, Pool as PgPool, PoolError};
@@ -13,4 +14,5 @@ pub use pool::{
     DbError, build_root_cert_store, connect_client, connect_notification_client, create_pool,
     load_extra_root_certs,
 };
+pub use row::{get_i64, get_opt_i64, try_get_i64, try_get_opt_i64};
 pub use tokio_postgres;

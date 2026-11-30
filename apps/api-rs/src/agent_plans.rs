@@ -611,7 +611,7 @@ async fn read_agent_plan_document_handler(
                         .await?
                         .ok_or(PlanError::NotFound("document-unavailable"))?;
                     Ok::<_, PlanError>((
-                        doc_row.get::<_, String>("html_object_key"),
+                        doc_row.get::<_, Uuid>("html_object_key").to_string(),
                         doc_row.get::<_, String>("html_sha256"),
                     ))
                 })

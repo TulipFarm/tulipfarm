@@ -17,3 +17,6 @@ tulipfarm-keyring.workspace = true
 url.workspace = true
 uuid.workspace = true
 webpki-roots.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

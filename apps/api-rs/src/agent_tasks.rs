@@ -877,7 +877,7 @@ async fn download_task_attachment_handler(
                         .await?
                         .ok_or(TaskError::NotFound)?;
                     Ok::<_, TaskError>((
-                        row.get::<_, String>("object_key"),
+                        row.get::<_, Uuid>("object_key").to_string(),
                         row.get::<_, String>("content_type"),
                     ))
                 })

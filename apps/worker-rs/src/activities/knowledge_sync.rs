@@ -671,7 +671,9 @@ pub async fn process_knowledge_work(
                                     "file not found".into(),
                                 ));
                             };
-                            let key: Option<String> = row.get("object_key");
+                            let key: Option<String> = row
+                                .get::<_, Option<Uuid>>("object_key")
+                                .map(|u| u.to_string());
                             let owner: String = row.get("object_owner");
                             let key = key.ok_or_else(|| {
                                 tulipfarm_workspace_storage::StorageError::InvalidInput(

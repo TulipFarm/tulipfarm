@@ -11,7 +11,7 @@ use temporalio_common::protos::coresdk::AsJsonPayloadExt;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::{debug, error, info, warn};
-use tulipfarm_db::PgPool;
+use tulipfarm_db::{PgPool, get_i64};
 use tulipfarm_object_storage::ObjectStore;
 use tulipfarm_workspace_storage::{
     COMMON_COMPATIBILITY, WorkspaceAccess, WorkspaceRuntime, qualified,
@@ -341,7 +341,7 @@ pub async fn sweep_workspace_object_cleanup(
 
                         let mut out: Vec<(String, String)> = file_rows
                             .into_iter()
-                            .map(|r| (r.get::<_, String>(0), r.get::<_, String>(1)))
+                            .map(|r| (r.get::<_, Uuid>(0).to_string(), r.get::<_, String>(1)))
                             .collect();
 
                         if tx.common_version >= 33 {
@@ -363,7 +363,7 @@ pub async fn sweep_workspace_object_cleanup(
                                 )
                                 .await?;
                             for vr in ver_rows {
-                                out.push((vr.get::<_, String>(0), "file".to_string()));
+                                out.push((vr.get::<_, Uuid>(0).to_string(), "file".to_string()));
                             }
                         }
 
@@ -924,7 +924,7 @@ pub async fn dispatch_workspace_knowledge_ingest(
                             (
                                 r.get::<_, Uuid>("document_id"),
                                 r.get::<_, Uuid>("revision_id"),
-                                r.get::<_, i64>("generation"),
+                                get_i64(&r, "generation"),
                             )
                         })
                         .collect())

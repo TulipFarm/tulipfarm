@@ -1069,7 +1069,9 @@ async fn approve_skill_import_handler(
                     }
 
                     let candidates: Value = row.get("candidates");
-                    let selected: Vec<Uuid> = body.selected.unwrap_or_else(|| row.get("selected"));
+                    let selected: Vec<Uuid> = body.selected.unwrap_or_else(|| {
+                        serde_json::from_value(row.get::<_, Value>("selected")).unwrap_or_default()
+                    });
                     let t_skills = qualified(&tx.schema, "tf_workspace_skills");
                     let t_revs = qualified(&tx.schema, "tf_workspace_skill_revisions");
                     let t_person = qualified(&tx.schema, "tf_skill_person_grants");

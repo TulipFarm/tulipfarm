@@ -28,6 +28,7 @@ use tokio_postgres::GenericClient;
 use tulipfarm_access::{
     AccessError, HumanActor, LockMode, current_member, lock_authorization, resolve_human,
 };
+use tulipfarm_db::get_i64;
 use tulipfarm_workspace_storage::{COMMON_COMPATIBILITY, StorageError, WorkspaceAccess, qualified};
 use uuid::Uuid;
 
@@ -209,7 +210,7 @@ async fn list_projects_handler(
                                 "id": r.get::<_, Uuid>(0),
                                 "name": r.get::<_, String>(1),
                                 "instructions": r.get::<_, Option<String>>(2).unwrap_or_default(),
-                                "revision": r.get::<_, i64>(3),
+                                "revision": get_i64(&r, 3),
                                 "creatorMembershipId": r.get::<_, Uuid>(4),
                                 "archivedAt": r.get::<_, Option<DateTime<Utc>>>(5).map(|t| t.to_rfc3339()),
                                 "createdAt": r.get::<_, DateTime<Utc>>(6).to_rfc3339(),
@@ -292,7 +293,7 @@ async fn load_project<C: GenericClient>(
         "id": row.get::<_, Uuid>(0),
         "name": row.get::<_, String>(1),
         "instructions": row.get::<_, Option<String>>(2),
-        "revision": row.get::<_, i64>(3),
+        "revision": get_i64(&row, 3),
         "creatorMembershipId": row.get::<_, Uuid>(4),
         "archivedAt": row.get::<_, Option<DateTime<Utc>>>(5).map(|t| t.to_rfc3339()),
         "createdAt": row.get::<_, DateTime<Utc>>(6).to_rfc3339(),
@@ -785,7 +786,7 @@ async fn get_project_source_handler(
                         "knowledgeId": row.get::<_, Uuid>(1),
                         "filename": row.get::<_, String>(2),
                         "digest": row.get::<_, String>(3),
-                        "bytes": row.get::<_, i64>(4),
+                        "bytes": get_i64(&row, 4),
                         "content": row.get::<_, String>(5),
                         "createdAt": row.get::<_, DateTime<Utc>>(6).to_rfc3339(),
                     }))
