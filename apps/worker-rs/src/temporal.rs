@@ -5,15 +5,19 @@ use std::sync::Arc;
 use temporalio_client::{Client, ClientOptions, Connection, ConnectionOptions, TlsOptions, Url};
 use temporalio_common::worker::{WorkerDeploymentOptions, WorkerDeploymentVersion};
 use temporalio_sdk::{Runtime, Worker, WorkerOptions};
+use deadpool_postgres::Pool;
 use tulipfarm_keep::KeepClient;
+use tulipfarm_keyring::Keyring;
 use tulipfarm_workspace_storage::WorkspaceRuntime;
 
 use crate::activities::{CoreActivities, KnowledgeActivities};
 use crate::config::WorkerConfig;
 use crate::workflows::{
-    AtlassianKnowledgeSyncWorkflow, GithubKnowledgeSyncWorkflow, GoogleKnowledgeSyncWorkflow,
-    HealthCheckWorkflow, KnowledgeDefaultsSyncWorkflow, KnowledgeIngestWorkflow,
-    KnowledgeKeepSyncWorkflow, KnowledgeRetentionPurgeWorkflow, SlackKnowledgeSyncWorkflow,
+    AtlassianKnowledgeSyncWorkflow, DeliverEmailWorkflow, ExecuteTableProposalWorkflow,
+    GithubKnowledgeSyncWorkflow, GoogleKnowledgeSyncWorkflow, HealthCheckWorkflow,
+    KnowledgeDefaultsSyncWorkflow, KnowledgeIngestWorkflow, KnowledgeKeepSyncWorkflow,
+    KnowledgeRetentionPurgeWorkflow, PrepareAgentSaveWorkflow, SendEmailWorkflow,
+    SlackKnowledgeSyncWorkflow,
 };
 
 pub struct BuiltWorkers {
@@ -29,6 +33,8 @@ pub struct BuiltWorkers {
 pub async fn build_workers(
     config: &WorkerConfig,
     workspace_runtime: Option<Arc<WorkspaceRuntime>>,
+    email_pool: Option<Pool>,
+    email_keyring: Option<Arc<Keyring>>,
 ) -> Result<BuiltWorkers, Box<dyn std::error::Error + Send + Sync>> {
     let url = Url::from_str(&config.temporal_address)?;
     let tls_options = if config.temporal_tls || config.temporal_address.starts_with("https://") {
@@ -62,8 +68,16 @@ pub async fn build_workers(
                 )
                 .build(),
             )
-            .register_activities(CoreActivities::new(workspace_runtime.clone()))
+            .register_activities(CoreActivities::new(
+                workspace_runtime.clone(),
+                email_pool,
+                email_keyring,
+            ))
             .register_workflow::<HealthCheckWorkflow>()?
+            .register_workflow::<SendEmailWorkflow>()?
+            .register_workflow::<DeliverEmailWorkflow>()?
+            .register_workflow::<ExecuteTableProposalWorkflow>()?
+            .register_workflow::<PrepareAgentSaveWorkflow>()?
             .build();
         let worker = Worker::new(&runtime, client.clone(), worker_options)?;
         workers.push(("core", queue, worker));

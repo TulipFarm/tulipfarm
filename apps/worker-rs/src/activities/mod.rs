@@ -1,15 +1,23 @@
 //! Temporal activity implementations for `tulipfarm-worker`.
 
+pub mod core_infra;
 pub mod email_delivery;
 pub mod knowledge_keep;
 pub mod knowledge_retention;
 pub mod knowledge_sync;
 
 use std::sync::Arc;
+use deadpool_postgres::Pool;
 use temporalio_macros::activities;
 use temporalio_sdk::activities::{ActivityContext, ActivityError};
 use tulipfarm_keep::KeepClient;
+use tulipfarm_keyring::Keyring;
 use tulipfarm_workspace_storage::WorkspaceRuntime;
+
+use self::core_infra::{
+    EmailMessage, EmailSenderConfig, deliver_email_by_id, prepare_agent_definition,
+    publish_table_proposal, send_email,
+};
 
 use self::knowledge_keep::{
     KnowledgeKeepBatchOutcome, KnowledgeKeepFailureKind, KnowledgeKeepOutcome, KnowledgeKeepWork,
@@ -24,11 +32,25 @@ use self::knowledge_sync::{
 #[derive(Clone)]
 pub struct CoreActivities {
     pub workspace_runtime: Option<Arc<WorkspaceRuntime>>,
+    pub email_pool: Option<Pool>,
+    pub email_keyring: Option<Arc<Keyring>>,
+    pub email_sender: EmailSenderConfig,
+    pub http: reqwest::Client,
 }
 
 impl CoreActivities {
-    pub fn new(workspace_runtime: Option<Arc<WorkspaceRuntime>>) -> Self {
-        Self { workspace_runtime }
+    pub fn new(
+        workspace_runtime: Option<Arc<WorkspaceRuntime>>,
+        email_pool: Option<Pool>,
+        email_keyring: Option<Arc<Keyring>>,
+    ) -> Self {
+        Self {
+            workspace_runtime,
+            email_pool,
+            email_keyring,
+            email_sender: EmailSenderConfig::from_env(),
+            http: reqwest::Client::new(),
+        }
     }
 }
 
@@ -38,6 +60,82 @@ impl CoreActivities {
     #[activity(name = "ping")]
     pub async fn ping(self: Arc<Self>, _ctx: ActivityContext) -> Result<String, ActivityError> {
         Ok("ok".to_string())
+    }
+
+    #[activity(name = "sendEmail")]
+    pub async fn send_email(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        to: String,
+        message: EmailMessage,
+    ) -> Result<(), ActivityError> {
+        send_email(&self.http, &self.email_sender, &to, &message)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "deliverEmail")]
+    pub async fn deliver_email(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        id: String,
+    ) -> Result<(), ActivityError> {
+        deliver_email_by_id(
+            self.email_pool.as_ref(),
+            self.email_keyring.as_deref(),
+            &self.http,
+            &self.email_sender,
+            &id,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    /// Cross-queue activity executed by `storage-worker` (`advanceTableProposal`).
+    #[activity(name = "advanceTableProposal")]
+    pub async fn advance_table_proposal(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        _workspace_id: String,
+        _proposal_id: String,
+    ) -> Result<String, ActivityError> {
+        Err(ActivityError::from(std::io::Error::other(
+            "advanceTableProposal must be dispatched to the storage task queue",
+        )))
+    }
+
+    #[activity(name = "publishTableProposal")]
+    pub async fn publish_table_proposal(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        workspace_id: String,
+        proposal_id: String,
+    ) -> Result<(), ActivityError> {
+        let Some(rt) = &self.workspace_runtime else {
+            return Err(ActivityError::from(std::io::Error::other(
+                "workspace runtime not configured",
+            )));
+        };
+        publish_table_proposal(rt, &workspace_id, &proposal_id)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "prepareAgentDefinition")]
+    pub async fn prepare_agent_definition(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        workspace_id: String,
+        command_id: String,
+    ) -> Result<String, ActivityError> {
+        let Some(rt) = &self.workspace_runtime else {
+            return Err(ActivityError::from(std::io::Error::other(
+                "workspace runtime not configured",
+            )));
+        };
+        prepare_agent_definition(rt, &workspace_id, &command_id)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 }
 

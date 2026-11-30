@@ -1,5 +1,6 @@
 //! Temporal workflows for `tulipfarm-worker`.
 
+pub mod core_infra;
 pub mod knowledge;
 
 use std::time::Duration;
@@ -10,6 +11,10 @@ use temporalio_workflow::{ActivityOptions, WorkflowContext, WorkflowResult};
 
 use crate::activities::CoreActivities;
 
+pub use core_infra::{
+    DeliverEmailWorkflow, ExecuteTableProposalWorkflow, PrepareAgentSaveWorkflow,
+    SendEmailWorkflow,
+};
 pub use knowledge::{
     AtlassianKnowledgeSyncWorkflow, GithubKnowledgeSyncWorkflow, GoogleKnowledgeSyncWorkflow,
     KnowledgeDefaultsSyncWorkflow, KnowledgeIngestWorkflow, KnowledgeKeepSyncInput,
