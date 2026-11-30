@@ -3,7 +3,7 @@ import { openGitHubReview, openGitHubDetails } from './github-review.fixture.ts'
 import { spawn } from 'node:child_process';
 import { setTimeout } from 'node:timers/promises';
 import { chromium } from 'playwright';
-import { githubChatFixture } from '../../worker/test/github-read-fixture.mjs';
+import { githubChatFixture } from './github-read.fixture.ts';
 import { createGitHubBatches } from '../../../packages/github/dist/batches.js';
 import { createGitHubBatchDecision } from '../../../packages/github/dist/batch-approval.js';
 import { requireDraftSources } from '../../../packages/agents/dist/draft-sources.js';

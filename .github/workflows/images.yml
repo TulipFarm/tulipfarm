@@ -46,11 +46,11 @@ jobs:
             dockerfile: apps/api-rs/Dockerfile
             target: production
           - image: worker
-            dockerfile: apps/worker/Dockerfile
+            dockerfile: apps/worker-rs/Dockerfile
             target: worker
           - image: storage-maintenance
-            dockerfile: apps/worker/Dockerfile
-            target: storage-maintenance
+            dockerfile: apps/storage-worker/Dockerfile.rust
+            target: ''
           - image: render-worker
             dockerfile: apps/render-worker/Dockerfile
             target: render-worker

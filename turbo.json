@@ -95,11 +95,6 @@
         "TULIPFARM_OBJECT_STORAGE_SOUL_BUCKET"
       ]
     },
-    "dev:storage": {
-      "dependsOn": ["^build"],
-      "cache": false,
-      "persistent": true
-    },
     "build": {
       "env": [
         "VITE_API_URL",
@@ -154,11 +149,6 @@
     "test": {
       "dependsOn": ["build"],
       "outputs": []
-    },
-    "test:behind-workspace": {
-      "dependsOn": ["^build"],
-      "cache": false,
-      "passThroughEnv": ["TEST_ADMIN_DATABASE_URL"]
     }
   }
 }
