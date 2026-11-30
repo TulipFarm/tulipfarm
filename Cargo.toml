@@ -14,6 +14,7 @@ members = [
   "apps/gateway",
   "apps/storage-worker",
   "apps/api-rs",
+  "apps/worker-rs",
 ]
 
 [workspace.package]

@@ -1,0 +1,89 @@
+//! Temporal client & worker construction using `temporalio-sdk 1.3`.
+
+use std::str::FromStr;
+use std::sync::Arc;
+use temporalio_client::{Client, ClientOptions, Connection, ConnectionOptions, TlsOptions, Url};
+use temporalio_common::worker::{WorkerDeploymentOptions, WorkerDeploymentVersion};
+use temporalio_sdk::{Runtime, Worker, WorkerOptions};
+use tulipfarm_workspace_storage::WorkspaceRuntime;
+
+use crate::activities::{CoreActivities, KnowledgeActivities};
+use crate::config::WorkerConfig;
+use crate::workflows::{HealthCheckWorkflow, KnowledgeRetentionPurgeWorkflow};
+
+pub struct BuiltWorkers {
+    pub runtime: Runtime,
+    pub workers: Vec<(&'static str, String, Worker)>,
+}
+
+/// Connects to Temporal and builds the role-appropriate worker(s) for Wave 1.
+///
+/// By default, Wave 1 polls `{TEMPORAL_TASK_QUEUE}-rust-v1` (core) and
+/// `{TEMPORAL_TASK_QUEUE}-knowledge-rust-v1` (knowledge) unless overridden via
+/// `TEMPORAL_RUST_TASK_QUEUE`, ensuring zero interference with live TS workers.
+pub async fn build_workers(
+    config: &WorkerConfig,
+    workspace_runtime: Option<Arc<WorkspaceRuntime>>,
+) -> Result<BuiltWorkers, Box<dyn std::error::Error + Send + Sync>> {
+    let url = Url::from_str(&config.temporal_address)?;
+    let tls_options = if config.temporal_tls || config.temporal_address.starts_with("https://") {
+        Some(TlsOptions::default())
+    } else {
+        None
+    };
+    let connection_options = ConnectionOptions::new(url)
+        .maybe_tls_options(tls_options)
+        .maybe_api_key(config.temporal_api_key.clone())
+        .build();
+
+    let runtime = Runtime::from_current_tokio(Default::default())?;
+    let connection = Connection::connect(connection_options).await?;
+    let client = Client::new(
+        connection,
+        ClientOptions::new(config.temporal_namespace.clone()).build(),
+    )?;
+
+    let mut workers = Vec::new();
+
+    if config.role.runs_core() {
+        let queue = config.core_task_queue();
+        let worker_options = WorkerOptions::new(queue.clone())
+            .deployment_options(
+                WorkerDeploymentOptions::new(
+                    WorkerDeploymentVersion::builder()
+                        .deployment_name("tulipfarm-worker-rust")
+                        .build_id("0.1.0-wave1")
+                        .build(),
+                )
+                .build(),
+            )
+            .register_activities(CoreActivities::new(workspace_runtime.clone()))
+            .register_workflow::<HealthCheckWorkflow>()?
+            .build();
+        let worker = Worker::new(&runtime, client.clone(), worker_options)?;
+        workers.push(("core", queue, worker));
+    }
+
+    if config.role.runs_knowledge()
+        && let Some(ws_rt) = workspace_runtime
+    {
+        let queue = config.knowledge_task_queue();
+        let worker_options = WorkerOptions::new(queue.clone())
+            .deployment_options(
+                WorkerDeploymentOptions::new(
+                    WorkerDeploymentVersion::builder()
+                        .deployment_name("tulipfarm-knowledge-worker-rust")
+                        .build_id("0.1.0-wave1")
+                        .build(),
+                )
+                .build(),
+            )
+            .register_activities(KnowledgeActivities::new(ws_rt, config.keep_live(), true))
+            .register_workflow::<KnowledgeRetentionPurgeWorkflow>()?
+            .build();
+        let worker = Worker::new(&runtime, client, worker_options)?;
+        workers.push(("knowledge", queue, worker));
+    }
+
+    Ok(BuiltWorkers { runtime, workers })
+}
