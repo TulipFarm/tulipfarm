@@ -439,7 +439,9 @@ fn is_valid_iana_timezone(tz: &str) -> bool {
         "Indian/",
         "Pacific/",
     ];
-    PREFIXES.iter().any(|p| tz.starts_with(p) && tz.len() > p.len())
+    PREFIXES
+        .iter()
+        .any(|p| tz.starts_with(p) && tz.len() > p.len())
 }
 
 fn validate_definition_triggers(definition: &Value) -> Result<(), WorkflowError> {
@@ -456,10 +458,7 @@ fn validate_definition_triggers(definition: &Value) -> Result<(), WorkflowError>
                 }
             }
             Some("cron") => {
-                let expr = trig
-                    .get("expression")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let expr = trig.get("expression").and_then(Value::as_str).unwrap_or("");
                 let tz = trig
                     .get("timezone")
                     .and_then(Value::as_str)
@@ -487,16 +486,11 @@ fn next_cron_occurrence(expression: &str, after: DateTime<Utc>) -> Option<DateTi
     let dom_wild = fields[2] == "*";
     let dow_wild = fields[4] == "*";
 
-    let mut cur = after
-        .with_second(0)?
-        .with_nanosecond(0)?
-        + Duration::minutes(1);
+    let mut cur = after.with_second(0)?.with_nanosecond(0)? + Duration::minutes(1);
     for _ in 0..(366 * 24 * 60) {
         let mon = cur.month() as usize;
         if !mons[mon] {
-            cur = (cur + Duration::days(1))
-                .with_hour(0)?
-                .with_minute(0)?;
+            cur = (cur + Duration::days(1)).with_hour(0)?.with_minute(0)?;
             continue;
         }
         let dom = cur.day() as usize;
@@ -511,9 +505,7 @@ fn next_cron_occurrence(expression: &str, after: DateTime<Utc>) -> Option<DateTi
             doms[dom] || dows[dow]
         };
         if !day_ok {
-            cur = (cur + Duration::days(1))
-                .with_hour(0)?
-                .with_minute(0)?;
+            cur = (cur + Duration::days(1)).with_hour(0)?.with_minute(0)?;
             continue;
         }
         let hour = cur.hour() as usize;
@@ -533,7 +525,11 @@ fn next_cron_occurrence(expression: &str, after: DateTime<Utc>) -> Option<DateTi
 fn compute_next_run_at(trigger: &Value, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     match trigger.get("kind").and_then(Value::as_str)? {
         "interval" => {
-            let mins = trigger.get("minutes").and_then(Value::as_i64).unwrap_or(60).max(1);
+            let mins = trigger
+                .get("minutes")
+                .and_then(Value::as_i64)
+                .unwrap_or(60)
+                .max(1);
             Some(now + Duration::minutes(mins))
         }
         "once" => trigger
@@ -564,7 +560,11 @@ fn trigger_db_kind(kind: &str) -> &'static str {
 }
 
 fn trigger_summary_text(trigger: &Value) -> String {
-    match trigger.get("kind").and_then(Value::as_str).unwrap_or("trigger") {
+    match trigger
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("trigger")
+    {
         "cron" => trigger
             .get("expression")
             .and_then(Value::as_str)
@@ -616,10 +616,7 @@ fn build_trigger_webhook_json(state: Option<&TriggerDbState>, now: DateTime<Utc>
     };
     let previous = match (&st.webhook_previous, st.webhook_previous_expires_at) {
         (Some(prev), Some(exp)) if exp > now => {
-            let pm = prev
-                .get("mode")
-                .and_then(Value::as_str)
-                .unwrap_or("bearer");
+            let pm = prev.get("mode").and_then(Value::as_str).unwrap_or("bearer");
             Some(json!({
                 "mode": pm,
                 "expiresAt": exp.to_rfc3339(),
@@ -661,10 +658,7 @@ fn workflow_summary_with_triggers(
         None
     });
     let active_triggers = match active_def {
-        Some(def) => def
-            .get("triggers")
-            .cloned()
-            .unwrap_or_else(|| json!([])),
+        Some(def) => def.get("triggers").cloned().unwrap_or_else(|| json!([])),
         None => Value::Null,
     };
     let now = Utc::now();
@@ -741,9 +735,14 @@ async fn load_trigger_states_for_workflows<C: GenericClient>(
     client: &C,
     schema: &str,
     workflow_ids: &[Uuid],
-) -> Result<std::collections::HashMap<Uuid, std::collections::HashMap<String, TriggerDbState>>, WorkflowError> {
-    let mut map: std::collections::HashMap<Uuid, std::collections::HashMap<String, TriggerDbState>> =
-        std::collections::HashMap::new();
+) -> Result<
+    std::collections::HashMap<Uuid, std::collections::HashMap<String, TriggerDbState>>,
+    WorkflowError,
+> {
+    let mut map: std::collections::HashMap<
+        Uuid,
+        std::collections::HashMap<String, TriggerDbState>,
+    > = std::collections::HashMap::new();
     if workflow_ids.is_empty() {
         return Ok(map);
     }
@@ -803,7 +802,11 @@ async fn load_workflow_summary<C: GenericClient>(
     let states = load_trigger_states_for_workflows(client, schema, &[workflow_id]).await?;
     let empty = std::collections::HashMap::new();
     let wf_states = states.get(&workflow_id).unwrap_or(&empty);
-    Ok(workflow_summary_with_triggers(&row, active_def.as_ref(), wf_states))
+    Ok(workflow_summary_with_triggers(
+        &row,
+        active_def.as_ref(),
+        wf_states,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -2021,8 +2024,8 @@ async fn get_workflow_handler(
         None | Some("saved") => None,
         Some("active") => Some(Err(())),
         Some(s) => {
-            let parsed = Uuid::parse_str(s)
-                .map_err(|_| WorkflowError::BadRequest("invalid-revision"))?;
+            let parsed =
+                Uuid::parse_str(s).map_err(|_| WorkflowError::BadRequest("invalid-revision"))?;
             Some(Ok(parsed))
         }
     };
@@ -2833,10 +2836,9 @@ async fn list_runs_handler(
     let user = extract_user(&state, &headers).await?;
     let limit = query.limit.unwrap_or(50).clamp(1, 100);
     let before_cursor = match query.before.as_deref() {
-        Some(raw) if !raw.is_empty() => Some(
-            parse_run_cursor(raw)
-                .ok_or(WorkflowError::BadRequest("invalid-request"))?,
-        ),
+        Some(raw) if !raw.is_empty() => {
+            Some(parse_run_cursor(raw).ok_or(WorkflowError::BadRequest("invalid-request"))?)
+        }
         _ => None,
     };
     let runtime = state
@@ -3471,11 +3473,7 @@ async fn rotate_webhook_key_impl(
             (Some(k), Some(d), None)
         } else if mode == "stripe" {
             let sec = supplied_secret.ok_or(WorkflowError::BadRequest("invalid-request"))?;
-            (
-                None,
-                None,
-                Some(json!({ "mode": "stripe", "secret": sec })),
-            )
+            (None, None, Some(json!({ "mode": "stripe", "secret": sec })))
         } else {
             let mut raw_key = [0u8; 32];
             rand::rng().fill_bytes(&mut raw_key);
@@ -3576,9 +3574,7 @@ async fn rotate_webhook_key_impl(
                     tx.tx
                         .client()
                         .execute(
-                            &format!(
-                                "UPDATE {t_wf} SET generation = generation + 1 WHERE id = $1"
-                            ),
+                            &format!("UPDATE {t_wf} SET generation = generation + 1 WHERE id = $1"),
                             &[&workflow_id],
                         )
                         .await?;
@@ -3668,9 +3664,7 @@ async fn revoke_previous_impl(
                     tx.tx
                         .client()
                         .execute(
-                            &format!(
-                                "UPDATE {t_wf} SET generation = generation + 1 WHERE id = $1"
-                            ),
+                            &format!("UPDATE {t_wf} SET generation = generation + 1 WHERE id = $1"),
                             &[&workflow_id],
                         )
                         .await?;
@@ -3917,13 +3911,11 @@ async fn receive_webhook_impl(
                         let sec = sv.get("secret").and_then(Value::as_str);
                         authed = verify_webhook_key(mode, None, sec, &headers, &body_vec, now_secs);
                     }
-                    if !authed {
-                        if let Some(ref pv) = prev_key {
-                            let mode = pv.get("mode").and_then(Value::as_str).unwrap_or("bearer");
-                            let d = pv.get("digest").and_then(Value::as_str);
-                            let sec = pv.get("secret").and_then(Value::as_str);
-                            authed = verify_webhook_key(mode, d, sec, &headers, &body_vec, now_secs);
-                        }
+                    if !authed && let Some(ref pv) = prev_key {
+                        let mode = pv.get("mode").and_then(Value::as_str).unwrap_or("bearer");
+                        let d = pv.get("digest").and_then(Value::as_str);
+                        let sec = pv.get("secret").and_then(Value::as_str);
+                        authed = verify_webhook_key(mode, d, sec, &headers, &body_vec, now_secs);
                     }
 
                     if !authed {
