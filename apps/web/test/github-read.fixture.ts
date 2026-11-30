@@ -56,46 +56,61 @@ export async function githubChatFixture(options?: Parameters<typeof githubFixtur
           return { provider: 'github-personal', selected: current?.login ?? null };
         });
       } else if (tool === 'github.personal.read') {
-        await executeTool('github.personal.read', true, async context => {
-          try {
-            const output = await reads.read(
+        await executeTool(
+          'github.personal.read',
+          true,
+          async context => {
+            try {
+              const output = await reads.read(
+                context.workspaceId,
+                context.actor,
+                context.origin,
+                call.operation as never,
+              );
+              sources.push(...output.sources);
+              return output.result;
+            } catch (error) {
+              return { error: error instanceof Error ? error.message : String(error) };
+            }
+          },
+          sources,
+        );
+      } else if (tool === 'github.personal.propose') {
+        await executeTool(
+          'github.personal.propose',
+          true,
+          async context => {
+            const view = await batches.propose(context.workspaceId, context.actor, context.callId, context.origin, {
+              actions: call.actions as never,
+            });
+            return {
+              batchId: view.snapshot.id,
+              decision: view.decision,
+              statuses: view.actions.map(action => action.status),
+            };
+          },
+          sources,
+        );
+      } else if (tool === 'github.personal.execute') {
+        await executeTool(
+          'github.personal.execute',
+          true,
+          async context => {
+            const view = await batches.execute(
               context.workspaceId,
               context.actor,
-              context.origin,
-              call.operation as never,
+              context.origin.conversationId,
+              String(call.batchId),
+              context.origin.turnId,
             );
-            if (output.source) sources.push(output.source);
-            return output;
-          } catch (error) {
-            return { error: error instanceof Error ? error.message : String(error) };
-          }
-        });
-      } else if (tool === 'github.personal.propose') {
-        await executeTool('github.personal.propose', true, async context => {
-          const view = await batches.propose(context.workspaceId, context.actor, context.callId, context.origin, {
-            actions: call.actions as never,
-          });
-          return {
-            batchId: view.snapshot.id,
-            decision: view.decision,
-            statuses: view.actions.map(action => action.status),
-          };
-        });
-      } else if (tool === 'github.personal.execute') {
-        await executeTool('github.personal.execute', true, async context => {
-          const view = await batches.execute(
-            context.workspaceId,
-            context.actor,
-            context.origin.conversationId,
-            String(call.batchId),
-            context.origin.turnId,
-          );
-          return {
-            batchId: view.snapshot.id,
-            decision: view.decision,
-            statuses: view.actions.map(action => action.status),
-          };
-        });
+            return {
+              batchId: view.snapshot.id,
+              decision: view.decision,
+              statuses: view.actions.map(action => action.status),
+            };
+          },
+          sources,
+        );
       }
     }
     return {
