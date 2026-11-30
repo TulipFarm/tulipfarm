@@ -1,6 +1,7 @@
 //! Temporal workflows for `tulipfarm-worker`.
 
 pub mod agents;
+pub mod coding_apps;
 pub mod core_infra;
 pub mod integrations;
 pub mod knowledge;
@@ -17,6 +18,12 @@ pub use agents::{
     AgentEvalRunWorkflow, AgentPlanRecoveryWorkflow, AgentPlanStepWorkflow,
     AgentTaskRecoveryWorkflow, AgentTaskStepWorkflow, BoundedAgentToolWorkflow,
     BusinessWorkflowV1, ConversationReplyWorkflow, PlanDocumentWorkflow,
+};
+pub use coding_apps::{
+    AppBuildWorkflow, AppDraftHostWorkflow, AppProjectEdgeWorkflow, AppPublishWorkflow,
+    AppRollbackWorkflow, AppServerPublishWorkflow, AppServerResizeWorkflow,
+    AppServerRollbackWorkflow, CodeSessionWorkflow, CodingRunWorkflow, TaskCodingRunWorkflow,
+    WorkflowCodingStepV1Workflow,
 };
 
 pub use core_infra::{

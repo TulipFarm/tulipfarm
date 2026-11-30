@@ -14,15 +14,18 @@ use crate::activities::{CoreActivities, KnowledgeActivities, RecommendationActiv
 use crate::config::WorkerConfig;
 use crate::workflows::{
     AgentEvalRunWorkflow, AgentPlanRecoveryWorkflow, AgentPlanStepWorkflow,
-    AgentTaskRecoveryWorkflow, AgentTaskStepWorkflow, AtlassianKnowledgeSyncWorkflow,
-    BoundedAgentToolWorkflow, BusinessWorkflowV1, ConversationMaintenanceWorkflow,
-    ConversationReplyWorkflow, DeliverEmailWorkflow, ExecuteTableProposalWorkflow,
-    GithubKnowledgeSyncWorkflow, GmailHeartbeatWorkflow, GoogleKnowledgeSyncWorkflow,
-    HealthCheckWorkflow, KnowledgeDefaultsSyncWorkflow, KnowledgeIngestWorkflow,
-    KnowledgeKeepSyncWorkflow, KnowledgeRetentionPurgeWorkflow, PlanDocumentWorkflow,
-    PrepareAgentSaveWorkflow, RebuildRecommendationsWorkflow, SendEmailWorkflow,
-    SkillImportWorkflow, SlackChannelAgentWorkflow, SlackDirectMessageFilesWorkflow,
-    SlackDirectMessageWorkflow, SlackKnowledgeSyncWorkflow, SlackLinkPromptWorkflow,
+    AgentTaskRecoveryWorkflow, AgentTaskStepWorkflow, AppBuildWorkflow, AppDraftHostWorkflow,
+    AppProjectEdgeWorkflow, AppPublishWorkflow, AppRollbackWorkflow, AppServerPublishWorkflow,
+    AppServerResizeWorkflow, AppServerRollbackWorkflow, AtlassianKnowledgeSyncWorkflow,
+    BoundedAgentToolWorkflow, BusinessWorkflowV1, CodeSessionWorkflow, CodingRunWorkflow,
+    ConversationMaintenanceWorkflow, ConversationReplyWorkflow, DeliverEmailWorkflow,
+    ExecuteTableProposalWorkflow, GithubKnowledgeSyncWorkflow, GmailHeartbeatWorkflow,
+    GoogleKnowledgeSyncWorkflow, HealthCheckWorkflow, KnowledgeDefaultsSyncWorkflow,
+    KnowledgeIngestWorkflow, KnowledgeKeepSyncWorkflow, KnowledgeRetentionPurgeWorkflow,
+    PlanDocumentWorkflow, PrepareAgentSaveWorkflow, RebuildRecommendationsWorkflow,
+    SendEmailWorkflow, SkillImportWorkflow, SlackChannelAgentWorkflow,
+    SlackDirectMessageFilesWorkflow, SlackDirectMessageWorkflow, SlackKnowledgeSyncWorkflow,
+    SlackLinkPromptWorkflow, TaskCodingRunWorkflow, WorkflowCodingStepV1Workflow,
     WorkspaceMcpDiscoveryWorkflow,
 };
 
@@ -104,6 +107,18 @@ pub async fn build_workers(
             .register_workflow::<AgentPlanRecoveryWorkflow>()?
             .register_workflow::<PlanDocumentWorkflow>()?
             .register_workflow::<AgentEvalRunWorkflow>()?
+            .register_workflow::<CodingRunWorkflow>()?
+            .register_workflow::<TaskCodingRunWorkflow>()?
+            .register_workflow::<CodeSessionWorkflow>()?
+            .register_workflow::<WorkflowCodingStepV1Workflow>()?
+            .register_workflow::<AppBuildWorkflow>()?
+            .register_workflow::<AppPublishWorkflow>()?
+            .register_workflow::<AppRollbackWorkflow>()?
+            .register_workflow::<AppProjectEdgeWorkflow>()?
+            .register_workflow::<AppServerPublishWorkflow>()?
+            .register_workflow::<AppServerRollbackWorkflow>()?
+            .register_workflow::<AppServerResizeWorkflow>()?
+            .register_workflow::<AppDraftHostWorkflow>()?
             .build();
         let worker = Worker::new(&runtime, client.clone(), worker_options)?;
         workers.push(("core", queue, worker));

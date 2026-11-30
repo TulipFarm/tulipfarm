@@ -1,6 +1,7 @@
 //! Temporal activity implementations for `tulipfarm-worker`.
 
 pub mod agents;
+pub mod coding_apps;
 pub mod core_infra;
 pub mod email_delivery;
 pub mod integrations;
@@ -25,6 +26,11 @@ use self::agents::{
     fail_plan_document, generate_conversation_title, prepare_plan_document, process_agent_task_step,
     process_conversation_reply, publish_plan_document, recover_workspace_page, run_agent_eval,
     run_plan_specialist,
+};
+use self::coding_apps::{
+    AppOperationInput, CodeSessionInput, CodeSessionSignal, CodeSessionStepResult, CodingRunInput,
+    WorkflowCodingStepInput, advance_code_session, execute_workflow_coding_step,
+    run_app_operation, run_coding_turn,
 };
 
 use self::core_infra::{
@@ -464,6 +470,139 @@ impl CoreActivities {
         input: AgentEvalRunInput,
     ) -> Result<(), ActivityError> {
         run_agent_eval(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "runCodingTurn")]
+    pub async fn run_coding_turn(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: CodingRunInput,
+    ) -> Result<(), ActivityError> {
+        run_coding_turn(self.workspace_runtime.as_deref(), &input, "coding")
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "runTaskCodingTurn")]
+    pub async fn run_task_coding_turn(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: CodingRunInput,
+    ) -> Result<(), ActivityError> {
+        run_coding_turn(self.workspace_runtime.as_deref(), &input, "task-coding")
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "advanceCodeSession")]
+    pub async fn advance_code_session(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: CodeSessionInput,
+        signal: Option<CodeSessionSignal>,
+    ) -> Result<CodeSessionStepResult, ActivityError> {
+        advance_code_session(self.workspace_runtime.as_deref(), &input, signal.as_ref())
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "executeWorkflowCodingStep")]
+    pub async fn execute_workflow_coding_step(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: WorkflowCodingStepInput,
+    ) -> Result<(), ActivityError> {
+        execute_workflow_coding_step(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "runAppBuild")]
+    pub async fn run_app_build(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: AppOperationInput,
+    ) -> Result<(), ActivityError> {
+        run_app_operation(self.workspace_runtime.as_deref(), &input, "build")
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "runAppPublish")]
+    pub async fn run_app_publish(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: AppOperationInput,
+    ) -> Result<(), ActivityError> {
+        run_app_operation(self.workspace_runtime.as_deref(), &input, "publish")
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "runAppRollback")]
+    pub async fn run_app_rollback(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: AppOperationInput,
+    ) -> Result<(), ActivityError> {
+        run_app_operation(self.workspace_runtime.as_deref(), &input, "rollback")
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "runAppProjectEdge")]
+    pub async fn run_app_project_edge(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: AppOperationInput,
+    ) -> Result<(), ActivityError> {
+        run_app_operation(self.workspace_runtime.as_deref(), &input, "project-edge")
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "runAppServerPublish")]
+    pub async fn run_app_server_publish(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: AppOperationInput,
+    ) -> Result<(), ActivityError> {
+        run_app_operation(self.workspace_runtime.as_deref(), &input, "server-publish")
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "runAppServerRollback")]
+    pub async fn run_app_server_rollback(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: AppOperationInput,
+    ) -> Result<(), ActivityError> {
+        run_app_operation(self.workspace_runtime.as_deref(), &input, "server-rollback")
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "runAppServerResize")]
+    pub async fn run_app_server_resize(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: AppOperationInput,
+    ) -> Result<(), ActivityError> {
+        run_app_operation(self.workspace_runtime.as_deref(), &input, "server-resize")
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "runAppDraftHost")]
+    pub async fn run_app_draft_host(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: AppOperationInput,
+    ) -> Result<(), ActivityError> {
+        run_app_operation(self.workspace_runtime.as_deref(), &input, "draft-host")
             .await
             .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
