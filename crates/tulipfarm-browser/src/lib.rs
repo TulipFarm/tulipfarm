@@ -1,13 +1,20 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use reqwest::{Client, Method, Response, StatusCode};
+use bytes::Bytes;
+use futures_util::{Stream, StreamExt};
+use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use spawnbox::{
+    ForwardClient, Method, RequestBuilder as SpawnboxRequestBuilder, Response as SpawnboxResponse,
+    SpawnboxClient, SpawnboxError, encode_path_segment,
+};
 use thiserror::Error;
 use tokio::sync::Mutex;
 use url::Url;
@@ -282,10 +289,6 @@ fn parse_csv_list(env: &HashMap<String, String>, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn encode_segment(value: &str) -> String {
-    percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
-}
-
 #[derive(Debug, Deserialize)]
 struct RemoteErrorBody {
     error: String,
@@ -293,52 +296,87 @@ struct RemoteErrorBody {
     position: Option<u64>,
 }
 
-#[derive(Debug, Deserialize)]
-struct BuildInfo {
-    id: String,
-    state: String,
+pub struct FramesStream(FramesStreamInner);
+
+enum FramesStreamInner {
+    Direct(reqwest::Response),
+    Spawnbox(SpawnboxResponse),
 }
 
-#[derive(Debug, Deserialize)]
-struct TemplateInfo {
-    current_build: Option<String>,
-    latest_build: Option<BuildInfo>,
+impl FramesStream {
+    pub fn bytes_stream(
+        self,
+    ) -> Pin<Box<dyn Stream<Item = Result<Bytes, BrowserHostError>> + Send + 'static>> {
+        match self.0 {
+            FramesStreamInner::Direct(resp) => Box::pin(
+                resp.bytes_stream()
+                    .map(|item| item.map_err(|err| BrowserHostError::Unavailable(err.to_string()))),
+            ),
+            FramesStreamInner::Spawnbox(resp) => Box::pin(
+                resp.bytes_stream()
+                    .map(|item| item.map_err(|err| BrowserHostError::Unavailable(err.to_string()))),
+            ),
+        }
+    }
+
+    pub async fn text(self) -> Result<String, BrowserHostError> {
+        match self.0 {
+            FramesStreamInner::Direct(resp) => resp
+                .text()
+                .await
+                .map_err(|err| BrowserHostError::Unavailable(err.to_string())),
+            FramesStreamInner::Spawnbox(resp) => resp
+                .text()
+                .await
+                .map_err(|err| BrowserHostError::Unavailable(err.to_string())),
+        }
+    }
 }
 
-#[derive(Debug, Deserialize)]
-struct SandboxInfo {
-    id: String,
-    state: String,
-    #[serde(default)]
-    labels: HashMap<String, String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SandboxListResponse {
-    sandboxes: Vec<SandboxInfo>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ReadyResponse {
-    ready: bool,
-    state: String,
+#[derive(Clone)]
+struct SpawnboxClients {
+    control: SpawnboxClient,
+    forward: ForwardClient,
 }
 
 #[derive(Clone)]
 pub struct BrowserHostClient {
     http: Client,
     config: BrowserHostConfig,
+    spawnbox: Option<Result<SpawnboxClients, String>>,
     sandboxes: Arc<Mutex<HashMap<String, String>>>,
     template_ready: Arc<Mutex<Option<String>>>,
 }
 
 impl BrowserHostClient {
     pub fn new(config: BrowserHostConfig, http: Client) -> Self {
+        let spawnbox = match &config {
+            BrowserHostConfig::Direct(_) => None,
+            BrowserHostConfig::Spawnbox(cfg) => Some(
+                SpawnboxClient::new(&cfg.api_url, &cfg.api_key)
+                    .and_then(|control| {
+                        ForwardClient::new(&cfg.forward_url, Some(cfg.forward_key.clone()))
+                            .map(|forward| SpawnboxClients { control, forward })
+                    })
+                    .map_err(|err| err.to_string()),
+            ),
+        };
         Self {
             http,
             config,
+            spawnbox,
             sandboxes: Arc::new(Mutex::new(HashMap::new())),
             template_ready: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn spawnbox_clients(&self) -> Result<&SpawnboxClients, BrowserHostError> {
+        match &self.spawnbox {
+            Some(Ok(clients)) => Ok(clients),
+            Some(Err(msg)) => Err(BrowserHostError::InvalidConfig(msg.clone())),
+            None => Err(BrowserHostError::InvalidConfig(
+                "spawnbox client not configured".to_owned(),
+            )),
         }
     }
 
@@ -388,19 +426,19 @@ impl BrowserHostClient {
     }
 
     pub async fn state(&self, session_id: &str) -> Result<Value, BrowserHostError> {
-        let path = format!("/v1/sessions/{}", encode_segment(session_id));
+        let path = format!("/v1/sessions/{}", encode_path_segment(session_id));
         self.session_json(session_id, Method::GET, &path, None)
             .await
     }
 
     pub async fn act(&self, session_id: &str, action: Value) -> Result<Value, BrowserHostError> {
-        let path = format!("/v1/sessions/{}/actions", encode_segment(session_id));
+        let path = format!("/v1/sessions/{}/actions", encode_path_segment(session_id));
         self.session_json(session_id, Method::POST, &path, Some(action))
             .await
     }
 
     pub async fn input(&self, session_id: &str, body: Value) -> Result<(), BrowserHostError> {
-        let path = format!("/v1/sessions/{}/input", encode_segment(session_id));
+        let path = format!("/v1/sessions/{}/input", encode_path_segment(session_id));
         self.session_empty(session_id, Method::POST, &path, Some(body))
             .await
     }
@@ -410,7 +448,7 @@ impl BrowserHostClient {
         session_id: &str,
         body: Value,
     ) -> Result<Value, BrowserHostError> {
-        let path = format!("/v1/sessions/{}/secrets", encode_segment(session_id));
+        let path = format!("/v1/sessions/{}/secrets", encode_path_segment(session_id));
         self.session_json(session_id, Method::POST, &path, Some(body))
             .await
     }
@@ -420,7 +458,7 @@ impl BrowserHostClient {
         session_id: &str,
         body: Value,
     ) -> Result<Value, BrowserHostError> {
-        let path = format!("/v1/sessions/{}/logins", encode_segment(session_id));
+        let path = format!("/v1/sessions/{}/logins", encode_path_segment(session_id));
         self.session_json(session_id, Method::POST, &path, Some(body))
             .await
     }
@@ -430,7 +468,10 @@ impl BrowserHostClient {
         session_id: &str,
         site: &str,
     ) -> Result<Value, BrowserHostError> {
-        let path = format!("/v1/sessions/{}/site-state", encode_segment(session_id));
+        let path = format!(
+            "/v1/sessions/{}/site-state",
+            encode_path_segment(session_id)
+        );
         self.session_json(
             session_id,
             Method::POST,
@@ -445,54 +486,55 @@ impl BrowserHostClient {
         session_id: &str,
         body: Value,
     ) -> Result<Value, BrowserHostError> {
-        let path = format!("/v1/sessions/{}/needs-person", encode_segment(session_id));
+        let path = format!(
+            "/v1/sessions/{}/needs-person",
+            encode_path_segment(session_id)
+        );
         self.session_json(session_id, Method::POST, &path, Some(body))
             .await
     }
 
-    pub async fn frames_stream(&self, session_id: &str) -> Result<Response, BrowserHostError> {
-        let path = format!("/v1/sessions/{}/frames", encode_segment(session_id));
-        let response = match &self.config {
+    pub async fn frames_stream(&self, session_id: &str) -> Result<FramesStream, BrowserHostError> {
+        let path = format!("/v1/sessions/{}/frames", encode_path_segment(session_id));
+        match &self.config {
             BrowserHostConfig::Direct(cfg) => {
                 let url = format!("{}{path}", cfg.endpoint);
-                self.http
+                let response = self
+                    .http
                     .get(&url)
                     .header("authorization", format!("Bearer {}", cfg.token))
                     .header("accept", "text/event-stream")
                     .send()
                     .await
-                    .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?
+                    .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
+                if response.status().is_success() {
+                    Ok(FramesStream(FramesStreamInner::Direct(response)))
+                } else {
+                    Err(parse_direct_error_response(response).await)
+                }
             }
             BrowserHostConfig::Spawnbox(cfg) => {
                 let sandbox_id = self
-                    .resolve_sandbox(cfg, session_id)
+                    .resolve_sandbox(session_id)
                     .await?
                     .ok_or(BrowserHostError::SessionNotFound)?;
-                let url = format!("{}{path}", cfg.forward_url);
-                self.http
-                    .get(&url)
-                    .header("x-spawnbox-key", &cfg.forward_key)
-                    .header(
-                        "x-spawnbox-target",
-                        format!("{sandbox_id}:{BROWSER_HOST_PORT}"),
-                    )
-                    .header("authorization", format!("Bearer {}", cfg.token))
+                let response = self
+                    .forward_request(cfg, &sandbox_id, Method::GET, &path)?
                     .header("accept", "text/event-stream")
                     .send()
                     .await
-                    .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?
+                    .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
+                if response.status().is_success() {
+                    Ok(FramesStream(FramesStreamInner::Spawnbox(response)))
+                } else {
+                    Err(parse_spawnbox_error_response(response).await)
+                }
             }
-        };
-
-        if response.status().is_success() {
-            Ok(response)
-        } else {
-            Err(parse_error_response(response).await)
         }
     }
 
     pub async fn close(&self, session_id: &str) -> Result<(), BrowserHostError> {
-        let path = format!("/v1/sessions/{}", encode_segment(session_id));
+        let path = format!("/v1/sessions/{}", encode_path_segment(session_id));
         match &self.config {
             BrowserHostConfig::Direct(cfg) => {
                 let res = self.direct_empty(cfg, Method::DELETE, &path, None).await;
@@ -502,12 +544,11 @@ impl BrowserHostClient {
                 res
             }
             BrowserHostConfig::Spawnbox(cfg) => {
-                let sandbox_id = self.resolve_sandbox(cfg, session_id).await?;
-                if let Some(sandbox_id) = sandbox_id {
+                if let Some(sandbox_id) = self.resolve_sandbox(session_id).await? {
                     let _ = self
                         .forward_empty(cfg, &sandbox_id, Method::DELETE, &path, None)
                         .await;
-                    self.delete_sandbox(cfg, &sandbox_id).await?;
+                    self.delete_sandbox(&sandbox_id).await?;
                     self.sandboxes.lock().await.remove(session_id);
                 }
                 Ok(())
@@ -526,7 +567,7 @@ impl BrowserHostClient {
             BrowserHostConfig::Direct(cfg) => self.direct_json(cfg, method, path, body).await,
             BrowserHostConfig::Spawnbox(cfg) => {
                 let sandbox_id = self
-                    .resolve_sandbox(cfg, session_id)
+                    .resolve_sandbox(session_id)
                     .await?
                     .ok_or(BrowserHostError::SessionNotFound)?;
                 self.forward_json(cfg, &sandbox_id, method, path, body)
@@ -546,7 +587,7 @@ impl BrowserHostClient {
             BrowserHostConfig::Direct(cfg) => self.direct_empty(cfg, method, path, body).await,
             BrowserHostConfig::Spawnbox(cfg) => {
                 let sandbox_id = self
-                    .resolve_sandbox(cfg, session_id)
+                    .resolve_sandbox(session_id)
                     .await?
                     .ok_or(BrowserHostError::SessionNotFound)?;
                 self.forward_empty(cfg, &sandbox_id, method, path, body)
@@ -574,7 +615,14 @@ impl BrowserHostClient {
             .send()
             .await
             .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-        decode_json_response(response).await
+        if response.status().is_success() {
+            response
+                .json::<Value>()
+                .await
+                .map_err(|err| BrowserHostError::Unavailable(err.to_string()))
+        } else {
+            Err(parse_direct_error_response(response).await)
+        }
     }
 
     async fn direct_empty(
@@ -599,8 +647,21 @@ impl BrowserHostClient {
         if response.status().is_success() {
             Ok(())
         } else {
-            Err(parse_error_response(response).await)
+            Err(parse_direct_error_response(response).await)
         }
+    }
+
+    fn forward_request(
+        &self,
+        cfg: &SpawnboxBrowserHostConfig,
+        sandbox_id: &str,
+        method: Method,
+        path: &str,
+    ) -> Result<SpawnboxRequestBuilder, BrowserHostError> {
+        let forward = &self.spawnbox_clients()?.forward;
+        Ok(forward
+            .request(method, sandbox_id, BROWSER_HOST_PORT, path)
+            .header("authorization", format!("Bearer {}", cfg.token)))
     }
 
     async fn forward_json(
@@ -612,14 +673,7 @@ impl BrowserHostClient {
         body: Option<Value>,
     ) -> Result<Value, BrowserHostError> {
         let mut req = self
-            .http
-            .request(method, format!("{}{path}", cfg.forward_url))
-            .header("x-spawnbox-key", &cfg.forward_key)
-            .header(
-                "x-spawnbox-target",
-                format!("{sandbox_id}:{BROWSER_HOST_PORT}"),
-            )
-            .header("authorization", format!("Bearer {}", cfg.token))
+            .forward_request(cfg, sandbox_id, method, path)?
             .timeout(Duration::from_secs(60));
         if let Some(payload) = body {
             req = req.json(&payload);
@@ -628,7 +682,14 @@ impl BrowserHostClient {
             .send()
             .await
             .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-        decode_json_response(response).await
+        if response.status().is_success() {
+            response
+                .json::<Value>()
+                .await
+                .map_err(|err| BrowserHostError::Unavailable(err.to_string()))
+        } else {
+            Err(parse_spawnbox_error_response(response).await)
+        }
     }
 
     async fn forward_empty(
@@ -640,14 +701,7 @@ impl BrowserHostClient {
         body: Option<Value>,
     ) -> Result<(), BrowserHostError> {
         let mut req = self
-            .http
-            .request(method, format!("{}{path}", cfg.forward_url))
-            .header("x-spawnbox-key", &cfg.forward_key)
-            .header(
-                "x-spawnbox-target",
-                format!("{sandbox_id}:{BROWSER_HOST_PORT}"),
-            )
-            .header("authorization", format!("Bearer {}", cfg.token))
+            .forward_request(cfg, sandbox_id, method, path)?
             .timeout(Duration::from_secs(60));
         if let Some(payload) = body {
             req = req.json(&payload);
@@ -659,7 +713,7 @@ impl BrowserHostClient {
         if response.status().is_success() {
             Ok(())
         } else {
-            Err(parse_error_response(response).await)
+            Err(parse_spawnbox_error_response(response).await)
         }
     }
 
@@ -672,154 +726,67 @@ impl BrowserHostClient {
             return Ok(name);
         }
 
-        let get_url = format!("{}/v1/templates/{}", cfg.api_url, encode_segment(&name));
-        let existing = self
-            .http
-            .get(&get_url)
-            .header("authorization", format!("Bearer {}", cfg.api_key))
-            .send()
-            .await
-            .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-
-        let build_id = if existing.status() == StatusCode::OK {
-            let info: TemplateInfo = existing
-                .json()
-                .await
-                .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-            if info.current_build.is_some() {
-                *self.template_ready.lock().await = Some(name.clone());
-                return Ok(name);
-            }
-            info.latest_build.map(|b| b.id)
-        } else if existing.status() == StatusCode::NOT_FOUND {
-            let create_url = format!("{}/v1/templates", cfg.api_url);
-            let mut spec = json!({
-                "name": name,
-                "base": cfg.image,
-                "resources": {
-                    "vcpus": cfg.vcpu,
-                    "memory_mib": cfg.memory_mib,
-                    "disk_gib": DEFAULT_DISK_GIB,
-                },
-            });
-            if !cfg.registry_secrets.is_empty() {
-                spec["registry_secrets"] = json!(cfg.registry_secrets);
-            }
-            let created = self
-                .http
-                .post(&create_url)
-                .header("authorization", format!("Bearer {}", cfg.api_key))
-                .json(&spec)
-                .send()
-                .await
-                .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-            if !created.status().is_success() && created.status() != StatusCode::CONFLICT {
-                return Err(BrowserHostError::Unavailable(format!(
-                    "spawnbox template create failed with {}",
-                    created.status()
-                )));
-            }
-            let body: Value = created.json().await.unwrap_or(Value::Null);
-            body.get("build")
-                .and_then(|b| b.get("id"))
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned)
-        } else {
-            return Err(BrowserHostError::Unavailable(format!(
-                "spawnbox template lookup failed with {}",
-                existing.status()
-            )));
-        };
-
-        let deadline =
-            tokio::time::Instant::now() + Duration::from_secs(DEFAULT_TEMPLATE_TIMEOUT_S);
-        while tokio::time::Instant::now() < deadline {
-            if let Some(ref bid) = build_id {
-                let b_url = format!("{}/v1/builds/{}", cfg.api_url, encode_segment(bid));
-                let res = self
-                    .http
-                    .get(&b_url)
-                    .header("authorization", format!("Bearer {}", cfg.api_key))
-                    .send()
-                    .await
-                    .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-                if res.status() == StatusCode::OK {
-                    let info: BuildInfo = res
-                        .json()
-                        .await
-                        .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-                    if info.state == "ready" {
-                        *self.template_ready.lock().await = Some(name.clone());
-                        return Ok(name);
-                    }
-                    if info.state == "failed" {
-                        return Err(BrowserHostError::Unavailable(
-                            "spawnbox browser-host template build failed".to_owned(),
-                        ));
-                    }
-                }
-            } else {
-                let res = self
-                    .http
-                    .get(&get_url)
-                    .header("authorization", format!("Bearer {}", cfg.api_key))
-                    .send()
-                    .await
-                    .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-                if res.status() == StatusCode::OK {
-                    let info: TemplateInfo = res
-                        .json()
-                        .await
-                        .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-                    if info.current_build.is_some() {
-                        *self.template_ready.lock().await = Some(name.clone());
-                        return Ok(name);
-                    }
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(cfg.poll_ms)).await;
+        let control = &self.spawnbox_clients()?.control;
+        let mut spec = json!({
+            "name": name,
+            "base": cfg.image,
+            "resources": {
+                "vcpus": cfg.vcpu,
+                "memory_mib": cfg.memory_mib,
+                "disk_gib": DEFAULT_DISK_GIB,
+            },
+        });
+        if !cfg.registry_secrets.is_empty() {
+            spec["registry_secrets"] = json!(cfg.registry_secrets);
         }
-        Err(BrowserHostError::Unavailable(
-            "timed out waiting for spawnbox browser-host template".to_owned(),
-        ))
+
+        let poll_ms = cfg.poll_ms.max(1);
+        let poll_interval = Duration::from_millis(poll_ms);
+        let max_polls = usize::try_from((DEFAULT_TEMPLATE_TIMEOUT_S * 1000 / poll_ms).max(1))
+            .unwrap_or(usize::MAX);
+
+        match control
+            .ensure_template(&name, &spec, poll_interval, max_polls)
+            .await
+        {
+            Ok(_) => {}
+            Err(SpawnboxError::Api { status: 409, .. }) => {
+                control
+                    .ensure_template(&name, &spec, poll_interval, max_polls)
+                    .await
+                    .map_err(map_spawnbox_error)?;
+            }
+            Err(err) => return Err(map_spawnbox_error(err)),
+        }
+
+        *self.template_ready.lock().await = Some(name.clone());
+        Ok(name)
     }
 
-    async fn resolve_sandbox(
-        &self,
-        cfg: &SpawnboxBrowserHostConfig,
-        session_id: &str,
-    ) -> Result<Option<String>, BrowserHostError> {
+    async fn resolve_sandbox(&self, session_id: &str) -> Result<Option<String>, BrowserHostError> {
         if let Some(cached) = self.sandboxes.lock().await.get(session_id).cloned() {
             return Ok(Some(cached));
         }
 
-        let list_url = format!("{}/v1/sandboxes", cfg.api_url);
-        let res = self
-            .http
-            .get(&list_url)
-            .header("authorization", format!("Bearer {}", cfg.api_key))
-            .send()
+        let listed = self
+            .spawnbox_clients()?
+            .control
+            .list_sandboxes()
             .await
-            .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-        if !res.status().is_success() {
-            return Err(BrowserHostError::Unavailable(format!(
-                "spawnbox list sandboxes failed with {}",
-                res.status()
-            )));
-        }
-        let listed: SandboxListResponse = res
-            .json()
-            .await
-            .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
+            .map_err(map_spawnbox_error)?;
         let found = listed
-            .sandboxes
             .into_iter()
             .find(|sbx| {
-                sbx.state != "deleted"
-                    && sbx.state != "failed"
-                    && sbx.labels.get(BROWSER_SESSION_LABEL).map(String::as_str) == Some(session_id)
+                let state = sbx.get("state").and_then(Value::as_str).unwrap_or("");
+                state != "deleted"
+                    && state != "failed"
+                    && sbx
+                        .get("labels")
+                        .and_then(|labels| labels.get(BROWSER_SESSION_LABEL))
+                        .and_then(Value::as_str)
+                        == Some(session_id)
             })
-            .map(|sbx| sbx.id);
+            .and_then(|sbx| sbx.get("id").and_then(Value::as_str).map(ToOwned::to_owned));
         if let Some(ref id) = found {
             self.sandboxes
                 .lock()
@@ -836,7 +803,7 @@ impl BrowserHostClient {
         workspace_id: Option<&str>,
         allowed_sites: Option<&[String]>,
     ) -> Result<String, BrowserHostError> {
-        if let Some(existing) = self.resolve_sandbox(cfg, session_id).await? {
+        if let Some(existing) = self.resolve_sandbox(session_id).await? {
             return Ok(existing);
         }
 
@@ -881,26 +848,19 @@ impl BrowserHostClient {
             });
         }
 
-        let create_url = format!("{}/v1/sandboxes", cfg.api_url);
-        let res = self
-            .http
-            .post(&create_url)
-            .header("authorization", format!("Bearer {}", cfg.api_key))
-            .json(&spec)
-            .send()
+        let created = self
+            .spawnbox_clients()?
+            .control
+            .create_sandbox(&spec)
             .await
-            .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-        if !res.status().is_success() {
-            return Err(BrowserHostError::Unavailable(format!(
-                "spawnbox sandbox create failed with {}",
-                res.status()
-            )));
-        }
-        let created: SandboxInfo = res
-            .json()
-            .await
-            .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-        let sandbox_id = created.id;
+            .map_err(map_spawnbox_error)?;
+        let sandbox_id = created
+            .get("id")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| {
+                BrowserHostError::Unavailable("spawnbox sandbox create missing id".to_owned())
+            })?;
 
         self.wait_for_port_ready(cfg, &sandbox_id).await?;
         self.sandboxes
@@ -915,32 +875,26 @@ impl BrowserHostClient {
         cfg: &SpawnboxBrowserHostConfig,
         sandbox_id: &str,
     ) -> Result<(), BrowserHostError> {
-        let ready_url = format!(
-            "{}/v1/sandboxes/{}/ready?port={BROWSER_HOST_PORT}",
-            cfg.api_url,
-            encode_segment(sandbox_id)
+        let control = &self.spawnbox_clients()?.control;
+        let ready_path = format!(
+            "/sandboxes/{}/ready?port={BROWSER_HOST_PORT}",
+            encode_path_segment(sandbox_id)
         );
         let deadline = tokio::time::Instant::now() + Duration::from_secs(DEFAULT_READY_TIMEOUT_S);
         while tokio::time::Instant::now() < deadline {
-            let res = self
-                .http
-                .get(&ready_url)
-                .header("authorization", format!("Bearer {}", cfg.api_key))
-                .send()
+            if let Some(body) = control
+                .get_json(&ready_path, None)
                 .await
-                .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-            if res.status() == StatusCode::OK {
-                let body: ReadyResponse = res
-                    .json()
-                    .await
-                    .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-                if body.ready {
+                .map_err(map_spawnbox_error)?
+            {
+                if body.get("ready").and_then(Value::as_bool).unwrap_or(false) {
                     return Ok(());
                 }
-                if body.state == "failed" || body.state == "deleted" {
+                if let Some(state) = body.get("state").and_then(Value::as_str)
+                    && matches!(state, "failed" | "deleted")
+                {
                     return Err(BrowserHostError::Unavailable(format!(
-                        "browser sandbox entered state {}",
-                        body.state
+                        "browser sandbox entered state {state}"
                     )));
                 }
             }
@@ -951,51 +905,28 @@ impl BrowserHostClient {
         ))
     }
 
-    async fn delete_sandbox(
-        &self,
-        cfg: &SpawnboxBrowserHostConfig,
-        sandbox_id: &str,
-    ) -> Result<(), BrowserHostError> {
-        let url = format!(
-            "{}/v1/sandboxes/{}",
-            cfg.api_url,
-            encode_segment(sandbox_id)
-        );
-        let res = self
-            .http
-            .delete(&url)
-            .header("authorization", format!("Bearer {}", cfg.api_key))
-            .send()
+    async fn delete_sandbox(&self, sandbox_id: &str) -> Result<(), BrowserHostError> {
+        self.spawnbox_clients()?
+            .control
+            .delete_sandbox(sandbox_id)
             .await
-            .map_err(|err| BrowserHostError::Unavailable(err.to_string()))?;
-        if res.status().is_success() || res.status() == StatusCode::NOT_FOUND {
-            Ok(())
-        } else {
-            Err(BrowserHostError::Unavailable(format!(
-                "spawnbox sandbox delete failed with {}",
-                res.status()
-            )))
-        }
+            .map_err(map_spawnbox_error)?;
+        Ok(())
     }
 }
 
-async fn decode_json_response(response: Response) -> Result<Value, BrowserHostError> {
-    if response.status().is_success() {
-        response
-            .json::<Value>()
-            .await
-            .map_err(|err| BrowserHostError::Unavailable(err.to_string()))
-    } else {
-        Err(parse_error_response(response).await)
+fn map_spawnbox_error(err: SpawnboxError) -> BrowserHostError {
+    match err {
+        SpawnboxError::InvalidUrl(msg) => BrowserHostError::InvalidConfig(msg),
+        other => BrowserHostError::Unavailable(other.to_string()),
     }
 }
 
-async fn parse_error_response(response: Response) -> BrowserHostError {
-    let status = response.status();
+fn parse_error_body(status: StatusCode, body: &[u8]) -> BrowserHostError {
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
         return BrowserHostError::Unavailable("browser host refused credentials".to_owned());
     }
-    if let Ok(parsed) = response.json::<RemoteErrorBody>().await {
+    if let Ok(parsed) = serde_json::from_slice::<RemoteErrorBody>(body) {
         if parsed.error == "session-not-found" {
             return BrowserHostError::SessionNotFound;
         }
@@ -1010,6 +941,18 @@ async fn parse_error_response(response: Response) -> BrowserHostError {
         return BrowserHostError::SessionNotFound;
     }
     BrowserHostError::Unavailable(format!("browser host answered {status}"))
+}
+
+async fn parse_direct_error_response(response: reqwest::Response) -> BrowserHostError {
+    let status = response.status();
+    let body = response.bytes().await.unwrap_or_default();
+    parse_error_body(status, &body)
+}
+
+async fn parse_spawnbox_error_response(response: SpawnboxResponse) -> BrowserHostError {
+    let status = response.status();
+    let body = response.bytes().await.unwrap_or_default();
+    parse_error_body(status, &body)
 }
 
 #[cfg(test)]
@@ -1269,7 +1212,7 @@ mod tests {
                 }),
             )
             .route(
-                "/v1/builds/{id}",
+                "/v1/templates/{name}/builds/{id}",
                 get(|| async { Json(json!({ "id": "bld_1", "state": "ready" })) }),
             );
 
