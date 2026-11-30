@@ -247,7 +247,7 @@ impl WorkerConfig {
             .filter(|&v| v > 0)
             .unwrap_or(60_000);
         let enable_background_sweeps =
-            parse_optional_bool(env, "WORKER_ENABLE_BACKGROUND_SWEEPS", false)?;
+            parse_optional_bool(env, "WORKER_ENABLE_BACKGROUND_SWEEPS", true)?;
         let default_grace = if role == WorkerRole::Knowledge { 40 } else { 5 };
         let shutdown_grace_secs = optional_env(env, "WORKER_SHUTDOWN_GRACE_SECS")
             .and_then(|s| s.parse::<u64>().ok())
@@ -587,7 +587,16 @@ mod tests {
             "tulipfarm-recommendations"
         );
         assert!(!cfg.keep_live());
+        assert!(cfg.enable_background_sweeps);
         assert_eq!(cfg.shutdown_grace, Duration::from_secs(5));
+
+        let mut sweeps_off_env = HashMap::new();
+        sweeps_off_env.insert(
+            "WORKER_ENABLE_BACKGROUND_SWEEPS".to_string(),
+            "false".to_string(),
+        );
+        let sweeps_off = WorkerConfig::from_map(&sweeps_off_env).expect("sweeps override parses");
+        assert!(!sweeps_off.enable_background_sweeps);
 
         let mut override_env = HashMap::new();
         override_env.insert(
