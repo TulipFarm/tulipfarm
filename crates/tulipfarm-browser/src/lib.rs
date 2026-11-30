@@ -230,8 +230,8 @@ pub fn workspace_tenant(workspace_id: &str) -> String {
 }
 
 fn validate_http_url(raw: &str, name: &str) -> Result<String, BrowserHostError> {
-    let parsed = Url::parse(raw)
-        .map_err(|_| BrowserHostError::InvalidConfig(format!("invalid {name}")))?;
+    let parsed =
+        Url::parse(raw).map_err(|_| BrowserHostError::InvalidConfig(format!("invalid {name}")))?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(BrowserHostError::InvalidConfig(format!(
             "{name} must be an http(s) URL"
@@ -431,8 +431,13 @@ impl BrowserHostClient {
         site: &str,
     ) -> Result<Value, BrowserHostError> {
         let path = format!("/v1/sessions/{}/site-state", encode_segment(session_id));
-        self.session_json(session_id, Method::POST, &path, Some(json!({ "site": site })))
-            .await
+        self.session_json(
+            session_id,
+            Method::POST,
+            &path,
+            Some(json!({ "site": site })),
+        )
+        .await
     }
 
     pub async fn needs_person(
@@ -467,7 +472,10 @@ impl BrowserHostClient {
                 self.http
                     .get(&url)
                     .header("x-spawnbox-key", &cfg.forward_key)
-                    .header("x-spawnbox-target", format!("{sandbox_id}:{BROWSER_HOST_PORT}"))
+                    .header(
+                        "x-spawnbox-target",
+                        format!("{sandbox_id}:{BROWSER_HOST_PORT}"),
+                    )
                     .header("authorization", format!("Bearer {}", cfg.token))
                     .header("accept", "text/event-stream")
                     .send()
@@ -607,7 +615,10 @@ impl BrowserHostClient {
             .http
             .request(method, format!("{}{path}", cfg.forward_url))
             .header("x-spawnbox-key", &cfg.forward_key)
-            .header("x-spawnbox-target", format!("{sandbox_id}:{BROWSER_HOST_PORT}"))
+            .header(
+                "x-spawnbox-target",
+                format!("{sandbox_id}:{BROWSER_HOST_PORT}"),
+            )
             .header("authorization", format!("Bearer {}", cfg.token))
             .timeout(Duration::from_secs(60));
         if let Some(payload) = body {
@@ -632,7 +643,10 @@ impl BrowserHostClient {
             .http
             .request(method, format!("{}{path}", cfg.forward_url))
             .header("x-spawnbox-key", &cfg.forward_key)
-            .header("x-spawnbox-target", format!("{sandbox_id}:{BROWSER_HOST_PORT}"))
+            .header(
+                "x-spawnbox-target",
+                format!("{sandbox_id}:{BROWSER_HOST_PORT}"),
+            )
             .header("authorization", format!("Bearer {}", cfg.token))
             .timeout(Duration::from_secs(60));
         if let Some(payload) = body {
@@ -717,7 +731,8 @@ impl BrowserHostClient {
             )));
         };
 
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(DEFAULT_TEMPLATE_TIMEOUT_S);
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_secs(DEFAULT_TEMPLATE_TIMEOUT_S);
         while tokio::time::Instant::now() < deadline {
             if let Some(ref bid) = build_id {
                 let b_url = format!("{}/v1/builds/{}", cfg.api_url, encode_segment(bid));
@@ -802,8 +817,7 @@ impl BrowserHostClient {
             .find(|sbx| {
                 sbx.state != "deleted"
                     && sbx.state != "failed"
-                    && sbx.labels.get(BROWSER_SESSION_LABEL).map(String::as_str)
-                        == Some(session_id)
+                    && sbx.labels.get(BROWSER_SESSION_LABEL).map(String::as_str) == Some(session_id)
             })
             .map(|sbx| sbx.id);
         if let Some(ref id) = found {
@@ -1027,7 +1041,10 @@ mod tests {
 
         let mut sbx_env = HashMap::new();
         sbx_env.insert("BROWSER_HOST_RUNTIME".to_owned(), "spawnbox".to_owned());
-        sbx_env.insert("SPAWNBOX_URL".to_owned(), "http://10.42.10.58:8080".to_owned());
+        sbx_env.insert(
+            "SPAWNBOX_URL".to_owned(),
+            "http://10.42.10.58:8080".to_owned(),
+        );
         sbx_env.insert(
             "SPAWNBOX_APP_FORWARD_URL".to_owned(),
             "http://10.42.10.58:8082".to_owned(),
@@ -1056,71 +1073,77 @@ mod tests {
         }
 
         let state = MockState::default();
-        let app = Router::new()
-            .route(
-                "/v1/templates/{name}",
-                get(|| async {
-                    Json(json!({
-                        "current_build": "bld_1",
-                        "latest_build": { "id": "bld_1", "state": "ready" }
-                    }))
-                }),
-            )
-            .route(
-                "/v1/sandboxes",
-                get(|| async { Json(json!({ "sandboxes": [] })) }).post(
-                    |State(st): State<MockState>, Json(body): Json<Value>| async move {
-                        *st.created_egress.lock().await = body.get("egress").cloned();
+        let app =
+            Router::new()
+                .route(
+                    "/v1/templates/{name}",
+                    get(|| async {
                         Json(json!({
-                            "id": "sbx_0123456789abcdef",
-                            "state": "running",
-                            "labels": body["labels"],
+                            "current_build": "bld_1",
+                            "latest_build": { "id": "bld_1", "state": "ready" }
                         }))
-                    },
-                ),
-            )
-            .route(
-                "/v1/sandboxes/{id}/ready",
-                get(|| async { Json(json!({ "ready": true, "state": "running" })) }),
-            )
-            .route(
-                "/v1/sandboxes/{id}",
-                delete(
-                    |State(st): State<MockState>, Path(id): Path<String>| async move {
-                        st.deleted.lock().await.push(id);
-                        StatusCode::NO_CONTENT
-                    },
-                ),
-            )
-            .route(
-                "/v1/sessions",
-                post(
-                    |State(st): State<MockState>, headers: HeaderMap, Json(body): Json<Value>| async move {
-                        if let Some(target) = headers.get("x-spawnbox-target").and_then(|v| v.to_str().ok()) {
-                            st.forwarded_targets.lock().await.push(target.to_owned());
-                        }
-                        Json(json!({
-                            "sessionId": body["sessionId"],
-                            "url": "about:blank",
-                            "title": "",
-                        }))
-                    },
-                ),
-            )
-            .route(
-                "/v1/sessions/{id}/frames",
-                get(|| async {
-                    (
-                        [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
-                        ": connected\nevent: state\ndata: {\"ok\":true}\n\n",
-                    )
-                }),
-            )
-            .route(
-                "/v1/sessions/{id}",
-                delete(|| async { StatusCode::NO_CONTENT }),
-            )
-            .with_state(state.clone());
+                    }),
+                )
+                .route(
+                    "/v1/sandboxes",
+                    get(|| async { Json(json!({ "sandboxes": [] })) }).post(
+                        |State(st): State<MockState>, Json(body): Json<Value>| async move {
+                            *st.created_egress.lock().await = body.get("egress").cloned();
+                            Json(json!({
+                                "id": "sbx_0123456789abcdef",
+                                "state": "running",
+                                "labels": body["labels"],
+                            }))
+                        },
+                    ),
+                )
+                .route(
+                    "/v1/sandboxes/{id}/ready",
+                    get(|| async { Json(json!({ "ready": true, "state": "running" })) }),
+                )
+                .route(
+                    "/v1/sandboxes/{id}",
+                    delete(
+                        |State(st): State<MockState>, Path(id): Path<String>| async move {
+                            st.deleted.lock().await.push(id);
+                            StatusCode::NO_CONTENT
+                        },
+                    ),
+                )
+                .route(
+                    "/v1/sessions",
+                    post(
+                        |State(st): State<MockState>,
+                         headers: HeaderMap,
+                         Json(body): Json<Value>| async move {
+                            if let Some(target) = headers
+                                .get("x-spawnbox-target")
+                                .and_then(|v| v.to_str().ok())
+                            {
+                                st.forwarded_targets.lock().await.push(target.to_owned());
+                            }
+                            Json(json!({
+                                "sessionId": body["sessionId"],
+                                "url": "about:blank",
+                                "title": "",
+                            }))
+                        },
+                    ),
+                )
+                .route(
+                    "/v1/sessions/{id}/frames",
+                    get(|| async {
+                        (
+                            [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                            ": connected\nevent: state\ndata: {\"ok\":true}\n\n",
+                        )
+                    }),
+                )
+                .route(
+                    "/v1/sessions/{id}",
+                    delete(|| async { StatusCode::NO_CONTENT }),
+                )
+                .with_state(state.clone());
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1147,11 +1170,7 @@ mod tests {
         );
 
         let opened = client
-            .open(
-                "sess-1",
-                Some("ws-1"),
-                Some(&["example.com".to_owned()]),
-            )
+            .open("sess-1", Some("ws-1"), Some(&["example.com".to_owned()]))
             .await
             .unwrap();
         assert_eq!(opened["sessionId"], "sess-1");
@@ -1180,7 +1199,10 @@ mod tests {
         let base_env = || {
             let mut env = HashMap::new();
             env.insert("BROWSER_HOST_RUNTIME".to_owned(), "spawnbox".to_owned());
-            env.insert("SPAWNBOX_URL".to_owned(), "http://10.42.10.58:8080".to_owned());
+            env.insert(
+                "SPAWNBOX_URL".to_owned(),
+                "http://10.42.10.58:8080".to_owned(),
+            );
             env.insert(
                 "SPAWNBOX_APP_FORWARD_URL".to_owned(),
                 "http://10.42.10.58:8082".to_owned(),
@@ -1205,7 +1227,10 @@ mod tests {
         assert!(extract(&base_env()).is_empty());
 
         let mut empty_env = base_env();
-        empty_env.insert("BROWSER_HOST_REGISTRY_SECRETS".to_owned(), " ,  , ".to_owned());
+        empty_env.insert(
+            "BROWSER_HOST_REGISTRY_SECRETS".to_owned(),
+            " ,  , ".to_owned(),
+        );
         assert!(extract(&empty_env).is_empty());
 
         let mut list_env = base_env();
@@ -1270,10 +1295,8 @@ mod tests {
         };
 
         let cfg_with = make_cfg(vec!["ecr-pull".to_owned(), "ghcr-pull".to_owned()]);
-        let client_with = BrowserHostClient::new(
-            BrowserHostConfig::Spawnbox(cfg_with.clone()),
-            Client::new(),
-        );
+        let client_with =
+            BrowserHostClient::new(BrowserHostConfig::Spawnbox(cfg_with.clone()), Client::new());
         client_with.ensure_template(&cfg_with).await.unwrap();
 
         let cfg_without = make_cfg(Vec::new());

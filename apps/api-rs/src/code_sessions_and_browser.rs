@@ -712,12 +712,9 @@ async fn stream_browser_live(
     state: &AppState,
     session_id: &str,
 ) -> Result<axum::response::Response, ApiError> {
-    let client = state
-        .browser_host
-        .as_ref()
-        .ok_or_else(|| {
-            ApiError::service_unavailable("browser-unavailable", "Browser host is not configured")
-        })?;
+    let client = state.browser_host.as_ref().ok_or_else(|| {
+        ApiError::service_unavailable("browser-unavailable", "Browser host is not configured")
+    })?;
     let upstream = client
         .frames_stream(session_id)
         .await
@@ -725,7 +722,10 @@ async fn stream_browser_live(
     let body = axum::body::Body::from_stream(upstream.bytes_stream());
     axum::response::Response::builder()
         .status(StatusCode::OK)
-        .header(axum::http::header::CONTENT_TYPE, "text/event-stream; charset=utf-8")
+        .header(
+            axum::http::header::CONTENT_TYPE,
+            "text/event-stream; charset=utf-8",
+        )
         .header(axum::http::header::CACHE_CONTROL, "no-cache, no-transform")
         .header("x-accel-buffering", "no")
         .body(body)
@@ -737,12 +737,9 @@ async fn forward_browser_input(
     session_id: &str,
     body: Value,
 ) -> Result<StatusCode, ApiError> {
-    let client = state
-        .browser_host
-        .as_ref()
-        .ok_or_else(|| {
-            ApiError::service_unavailable("browser-unavailable", "Browser host is not configured")
-        })?;
+    let client = state.browser_host.as_ref().ok_or_else(|| {
+        ApiError::service_unavailable("browser-unavailable", "Browser host is not configured")
+    })?;
     client
         .input(session_id, body)
         .await
@@ -760,9 +757,7 @@ fn map_browser_host_error(err: tulipfarm_browser::BrowserHostError) -> ApiError 
         }
         tulipfarm_browser::BrowserHostError::InvalidConfig(msg) => ApiError::internal(msg),
         tulipfarm_browser::BrowserHostError::Remote {
-            status,
-            message,
-            ..
+            status, message, ..
         } => {
             if status == 404 {
                 ApiError::not_found("session-not-found", message)

@@ -211,12 +211,13 @@ impl WorkerConfig {
         };
 
         let keep = parse_keep_config(env)?;
-        let browser_host = tulipfarm_browser::BrowserHostConfig::from_env_map(env).map_err(|e| {
-            WorkerConfigError::InvalidValue {
-                name: "BROWSER_HOST_RUNTIME",
-                message: e.to_string(),
-            }
-        })?;
+        let browser_host =
+            tulipfarm_browser::BrowserHostConfig::from_env_map(env).map_err(|e| {
+                WorkerConfigError::InvalidValue {
+                    name: "BROWSER_HOST_RUNTIME",
+                    message: e.to_string(),
+                }
+            })?;
         let files_storage =
             ObjectStorageConfig::from_lookup(|k| env.get(k).cloned()).map_err(|e| {
                 WorkerConfigError::InvalidValue {
