@@ -206,15 +206,19 @@ async fn list_projects_handler(
                     let items: Vec<Value> = rows
                         .into_iter()
                         .map(|r| {
+                            let archived_at: Option<DateTime<Utc>> = r.get(5);
+                            let role: String = r.get(7);
                             json!({
                                 "id": r.get::<_, Uuid>(0),
                                 "name": r.get::<_, String>(1),
                                 "instructions": r.get::<_, Option<String>>(2).unwrap_or_default(),
                                 "revision": get_i64(&r, 3),
+                                "archived": archived_at.is_some(),
+                                "manager": role == "manager",
                                 "creatorMembershipId": r.get::<_, Uuid>(4),
-                                "archivedAt": r.get::<_, Option<DateTime<Utc>>>(5).map(|t| t.to_rfc3339()),
+                                "archivedAt": archived_at.map(|t| t.to_rfc3339()),
                                 "createdAt": r.get::<_, DateTime<Utc>>(6).to_rfc3339(),
-                                "role": r.get::<_, String>(7),
+                                "role": role,
                             })
                         })
                         .collect();
@@ -234,7 +238,9 @@ async fn load_project<C: GenericClient>(
 ) -> Result<Value, ProjectError> {
     let t_proj = qualified(schema, "tf_projects");
     let t_pm = qualified(schema, "tf_project_members");
+    let t_mem = qualified(schema, "tf_memberships");
     let t_pk = qualified(schema, "tf_project_knowledge");
+    let t_pkr = qualified(schema, "tf_project_knowledge_revisions");
     let row = client
         .query_opt(
             &format!(
@@ -252,7 +258,10 @@ async fn load_project<C: GenericClient>(
     let member_rows = client
         .query(
             &format!(
-                "SELECT membership_id, role FROM {t_pm} WHERE project_id = $1 AND removed_at IS NULL"
+                "SELECT pm.membership_id, m.user_id, pm.role \
+                 FROM {t_pm} pm \
+                 JOIN {t_mem} m ON m.id = pm.membership_id \
+                 WHERE pm.project_id = $1 AND pm.removed_at IS NULL"
             ),
             &[&project_id],
         )
@@ -260,9 +269,13 @@ async fn load_project<C: GenericClient>(
     let members: Vec<Value> = member_rows
         .into_iter()
         .map(|r| {
+            let user_id: String = r.get(1);
             json!({
                 "membershipId": r.get::<_, Uuid>(0),
-                "role": r.get::<_, String>(1),
+                "userId": user_id,
+                "name": "Workspace member",
+                "email": "",
+                "role": r.get::<_, String>(2),
             })
         })
         .collect();
@@ -270,36 +283,51 @@ async fn load_project<C: GenericClient>(
     let knowledge_rows = client
         .query(
             &format!(
-                "SELECT id, title, pinned, current_revision, created_at \
-                 FROM {t_pk} WHERE project_id = $1 AND removed_at IS NULL ORDER BY created_at DESC"
+                "SELECT k.id, k.title, k.pinned, k.current_revision, r.filename, r.bytes, \
+                        r.created_at, to_jsonb(r)->>'gaps' AS gaps_json \
+                 FROM {t_pk} k \
+                 JOIN {t_pkr} r ON r.knowledge_id = k.id AND r.id = k.current_revision \
+                 WHERE k.project_id = $1 AND k.removed_at IS NULL \
+                 ORDER BY k.created_at DESC"
             ),
             &[&project_id],
         )
         .await?;
-    let knowledge: Vec<Value> = knowledge_rows
+    let files: Vec<Value> = knowledge_rows
         .into_iter()
         .map(|r| {
+            let gaps = r
+                .get::<_, Option<String>>(7)
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok());
             json!({
                 "id": r.get::<_, Uuid>(0),
                 "title": r.get::<_, String>(1),
                 "pinned": r.get::<_, bool>(2),
-                "currentRevision": r.get::<_, Option<Uuid>>(3),
-                "createdAt": r.get::<_, DateTime<Utc>>(4).to_rfc3339(),
+                "revisionId": r.get::<_, Uuid>(3),
+                "filename": r.get::<_, String>(4),
+                "bytes": get_i64(&r, 5),
+                "updatedAt": r.get::<_, DateTime<Utc>>(6).to_rfc3339(),
+                "source": Value::Null,
+                "gaps": gaps,
             })
         })
         .collect();
 
-    Ok(json!({
+    let archived_at: Option<DateTime<Utc>> = row.get(5);
+    let role: String = row.get(7);
+    let project = json!({
         "id": row.get::<_, Uuid>(0),
         "name": row.get::<_, String>(1),
-        "instructions": row.get::<_, Option<String>>(2),
+        "instructions": row.get::<_, Option<String>>(2).unwrap_or_default(),
         "revision": get_i64(&row, 3),
-        "creatorMembershipId": row.get::<_, Uuid>(4),
-        "archivedAt": row.get::<_, Option<DateTime<Utc>>>(5).map(|t| t.to_rfc3339()),
-        "createdAt": row.get::<_, DateTime<Utc>>(6).to_rfc3339(),
-        "viewerRole": row.get::<_, String>(7),
+        "archived": archived_at.is_some(),
+        "manager": role == "manager",
+    });
+
+    Ok(json!({
+        "project": project,
         "members": members,
-        "knowledge": knowledge,
+        "files": files,
     }))
 }
 

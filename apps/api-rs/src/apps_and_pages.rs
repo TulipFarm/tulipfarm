@@ -164,22 +164,46 @@ fn slug_from_title(title: &str) -> String {
 }
 
 fn app_row_to_json(row: &tokio_postgres::Row) -> Value {
+    let disabled_at: Option<String> = row.get("disabled_at");
+    let editor_paused_at: Option<String> = row.get("editor_paused_at");
+    let budget_paused_at: Option<String> = row.get("budget_paused_at");
+    let live_release_id: Option<Uuid> = row.get("live_release_id");
+    let created_at: String = row.get("created_at");
+    let approval_state: String = row.get("approval_state");
+    let approval = match approval_state.as_str() {
+        "requested" => json!({ "state": "requested", "requestedBy": "", "at": created_at }),
+        "approved" => {
+            json!({ "state": "approved", "approvedBy": "", "at": created_at, "monthlyLimitUnits": null })
+        }
+        "rejected" => json!({ "state": "rejected", "rejectedBy": "", "at": created_at }),
+        _ => json!({ "state": "not-requested" }),
+    };
+    let edge_status = if disabled_at.is_some() {
+        Some("disabled")
+    } else if editor_paused_at.is_some() || budget_paused_at.is_some() {
+        Some("paused")
+    } else if live_release_id.is_some() {
+        Some("active")
+    } else {
+        None
+    };
     json!({
         "id": row.get::<_, Uuid>("id").to_string(),
         "kind": row.get::<_, String>("kind"),
         "slug": row.get::<_, String>("slug"),
         "title": row.get::<_, String>("title"),
         "publicName": row.get::<_, Option<String>>("public_name"),
-        "approvalState": row.get::<_, String>("approval_state"),
-        "releaseGeneration": row.get::<_, i64>("release_generation"),
-        "liveReleaseId": row.get::<_, Option<Uuid>>("live_release_id").map(|u| u.to_string()),
-        "liveVersionId": row.get::<_, Option<Uuid>>("live_version_id").map(|u| u.to_string()),
-        "edgeVersion": row.get::<_, i64>("edge_version"),
-        "editorPausedAt": row.get::<_, Option<String>>("editor_paused_at"),
-        "budgetPausedAt": row.get::<_, Option<String>>("budget_paused_at"),
-        "disabledAt": row.get::<_, Option<String>>("disabled_at"),
-        "archivedAt": row.get::<_, Option<String>>("archived_at"),
-        "createdAt": row.get::<_, String>("created_at"),
+        "webAddress": Value::Null,
+        "role": "edit",
+        "approval": approval,
+        "liveReleaseId": live_release_id.map(|u| u.to_string()),
+        "edgeStatus": edge_status,
+        "stops": {
+            "disabledAt": disabled_at,
+            "editorPausedAt": editor_paused_at,
+            "budgetPausedAt": budget_paused_at,
+        },
+        "createdAt": created_at,
     })
 }
 
@@ -305,7 +329,7 @@ async fn create_app(
             })
         })
         .await?;
-    Ok((StatusCode::CREATED, Json(json!({ "app": app }))))
+    Ok((StatusCode::CREATED, Json(app)))
 }
 
 async fn check_app_name(
@@ -378,11 +402,25 @@ async fn get_app(
                     .await
                     .map_err(ApiError::from)?
                     .ok_or_else(|| ApiError::not_found("app-not-found", "App not found"))?;
-                Ok::<Value, ApiError>(app_row_to_json(&row))
+                let mut detail = app_row_to_json(&row);
+                if let Some(obj) = detail.as_object_mut() {
+                    obj.insert(
+                        "draft".to_string(),
+                        json!({
+                            "state": "empty",
+                            "revision": 0,
+                            "headCommit": Value::Null,
+                            "previewBuildId": Value::Null,
+                        }),
+                    );
+                    obj.insert("liveRelease".to_string(), Value::Null);
+                    obj.insert("sitesDomain".to_string(), Value::Null);
+                }
+                Ok::<Value, ApiError>(detail)
             })
         })
         .await?;
-    Ok(Json(json!({ "app": app })))
+    Ok(Json(app))
 }
 
 #[derive(Debug, Deserialize)]
@@ -438,7 +476,7 @@ async fn update_app(
             })
         })
         .await?;
-    Ok(Json(json!({ "app": app })))
+    Ok(Json(app))
 }
 
 async fn delete_app(

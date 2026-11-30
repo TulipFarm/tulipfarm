@@ -1381,15 +1381,16 @@ async fn list_row_history(
 #[serde(rename_all = "camelCase")]
 struct ReverseFieldItem {
     field_id: Uuid,
+    table_id: Uuid,
     label: String,
-    source_table_id: Uuid,
-    source_field_id: Uuid,
+    cardinality: String,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ReverseFieldsResponse {
     fields: Vec<ReverseFieldItem>,
+    next_cursor: Option<Uuid>,
 }
 
 async fn list_reverse_fields(
@@ -1423,7 +1424,7 @@ async fn list_reverse_fields(
 
             let rev_rel = qualified_table(&tx.schema, "tf_table_reverse_fields");
             let sql = format!(
-                "SELECT field_id, label, source_table, source_field \
+                "SELECT field_id, label, source_table, cardinality \
                      FROM {rev_rel} \
                      WHERE target_table = $1 \
                      ORDER BY field_id ASC"
@@ -1445,9 +1446,9 @@ async fn list_reverse_fields(
                 }
                 fields.push(ReverseFieldItem {
                     field_id: row.get("field_id"),
+                    table_id: source_table_id,
                     label: row.get("label"),
-                    source_table_id,
-                    source_field_id: row.get("source_field"),
+                    cardinality: row.get("cardinality"),
                 });
             }
             Ok(fields)
@@ -1455,7 +1456,10 @@ async fn list_reverse_fields(
     })
     .await?;
 
-    Ok(Json(ReverseFieldsResponse { fields }))
+    Ok(Json(ReverseFieldsResponse {
+        fields,
+        next_cursor: None,
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1465,8 +1469,9 @@ async fn list_reverse_fields(
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ReverseLinksResponse {
-    source_table_id: Uuid,
-    source_field_id: Uuid,
+    kind: &'static str,
+    table_id: Uuid,
+    cardinality: String,
     record_ids: Vec<Uuid>,
     next_cursor: Option<String>,
 }
@@ -1508,7 +1513,7 @@ async fn list_reverse_links(
 
                 let rev_rel = qualified_table(&tx.schema, "tf_table_reverse_fields");
                 let lookup_sql = format!(
-                    "SELECT source_table, source_field \
+                    "SELECT source_table, source_field, cardinality \
                      FROM {rev_rel} \
                      WHERE target_table = $1 AND field_id = $2"
                 );
@@ -1522,6 +1527,7 @@ async fn list_reverse_links(
                 };
                 let source_table_id: Uuid = rev_row.get("source_table");
                 let source_field_id: Uuid = rev_row.get("source_field");
+                let cardinality: String = rev_row.get("cardinality");
 
                 lock_catalogs(
                     tx.tx.client(),
@@ -1596,8 +1602,9 @@ async fn list_reverse_links(
                     None
                 };
                 Ok(ReverseLinksResponse {
-                    source_table_id,
-                    source_field_id,
+                    kind: "relationship",
+                    table_id: source_table_id,
+                    cardinality,
                     record_ids,
                     next_cursor,
                 })

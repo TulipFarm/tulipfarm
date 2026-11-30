@@ -279,7 +279,8 @@ async fn load_proposal_status<C: GenericClient>(
         }));
     }
 
-    let overall_status = if control_op.as_deref() == Some("cancel") {
+    let cancelled = control_op.as_deref() == Some("cancel");
+    let overall_status = if cancelled {
         "cancelled"
     } else if decision.as_deref() == Some("reject") {
         "rejected"
@@ -304,6 +305,8 @@ async fn load_proposal_status<C: GenericClient>(
         "digest": digest,
         "status": overall_status,
         "decision": decision,
+        "cancelled": cancelled,
+        "expired": expired,
         "control": control_op,
         "expiresAt": format_iso_ms(expires_at),
         "plans": plan_statuses,
@@ -534,10 +537,28 @@ async fn read_proposal(
                         )
                         .await?;
                     let manifest: Value = row.get("manifest");
-                    Ok::<_, TableApiError>(json!({
-                        "status": status,
-                        "manifest": manifest,
-                    }))
+                    let redacted = manifest.get("redactedAt").is_some();
+                    let is_expired = status
+                        .get("expired")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let mut view = status;
+                    if let Some(obj) = view.as_object_mut() {
+                        obj.insert(
+                            "content".to_string(),
+                            json!(if redacted { "redacted" } else { "available" }),
+                        );
+                        obj.insert(
+                            "freshness".to_string(),
+                            json!(if redacted || is_expired {
+                                "expired"
+                            } else {
+                                "current"
+                            }),
+                        );
+                        obj.insert("manifest".to_string(), manifest);
+                    }
+                    Ok::<_, TableApiError>(view)
                 })
             },
         )
@@ -672,7 +693,7 @@ async fn proposal_effects(
                     lock_authorization(client, &tx.schema, LockMode::Read, false, None).await?;
                     let actor = resolve_human(client, &tx.schema, &user.id).await?;
                     // Ensure caller owns the proposal.
-                    let _ = load_proposal_status(
+                    let status = load_proposal_status(
                         client,
                         &tx.schema,
                         proposal_id,
@@ -682,6 +703,21 @@ async fn proposal_effects(
                     )
                     .await?;
                     let effects = qualified_table(&tx.schema, "tf_table_proposal_effects");
+                    let total_row = client
+                        .query_one(
+                            &format!(
+                                "SELECT COUNT(*)::bigint AS total FROM {effects} \
+                                 WHERE proposal_id = $1 AND table_id = $2"
+                            ),
+                            &[&proposal_id, &table_id],
+                        )
+                        .await?;
+                    let total: i64 = total_row.get("total");
+                    let digest = status
+                        .get("digest")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     let fetch_limit = limit + 1;
                     let rows = client
                         .query(
@@ -702,12 +738,18 @@ async fn proposal_effects(
                     let mut items = Vec::with_capacity(slice.len());
                     let mut last_ordinal: Option<i32> = None;
                     for row in slice {
-                        last_ordinal = Some(row.get("ordinal"));
+                        let ordinal: i32 = row.get("ordinal");
+                        last_ordinal = Some(ordinal);
                         let effect: Value = row.get("effect");
-                        items.push(effect);
+                        items.push(json!({
+                            "ordinal": ordinal,
+                            "effect": effect,
+                        }));
                     }
                     let next_cursor = if has_more { last_ordinal } else { None };
                     Ok::<_, TableApiError>(json!({
+                        "digest": digest,
+                        "total": total,
                         "items": items,
                         "nextCursor": next_cursor,
                     }))
