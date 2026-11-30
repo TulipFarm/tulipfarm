@@ -89,9 +89,44 @@ pub struct BusinessWorkflowInput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdvanceWorkflowResult {
+    #[serde(alias = "kind")]
     pub action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sleep_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u64>,
+}
+
+impl AdvanceWorkflowResult {
+    pub fn done() -> Self {
+        Self {
+            action: "done".to_string(),
+            sleep_ms: None,
+            seconds: None,
+        }
+    }
+
+    pub fn cont() -> Self {
+        Self {
+            action: "continue".to_string(),
+            sleep_ms: None,
+            seconds: None,
+        }
+    }
+
+    pub fn wait_ms(ms: u64) -> Self {
+        Self {
+            action: "wait".to_string(),
+            sleep_ms: Some(ms),
+            seconds: None,
+        }
+    }
+
+    pub fn wait_duration_ms(&self) -> u64 {
+        self.sleep_ms
+            .or_else(|| self.seconds.map(|s| s.saturating_mul(1_000)))
+            .unwrap_or(30_000)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1501,20 +1536,14 @@ pub async fn advance_business_workflow(
         .map_err(|e| AgentActivityError::Storage(e.to_string()))?;
 
     let Some((status, run_input, definition, recorded_steps, review_policy)) = state else {
-        return Ok(AdvanceWorkflowResult {
-            action: "done".to_string(),
-            sleep_ms: None,
-        });
+        return Ok(AdvanceWorkflowResult::done());
     };
 
     if matches!(
         status.as_str(),
         "completed" | "failed" | "cancelled" | "blocked"
     ) {
-        return Ok(AdvanceWorkflowResult {
-            action: "done".to_string(),
-            sleep_ms: None,
-        });
+        return Ok(AdvanceWorkflowResult::done());
     }
 
     let steps = definition
@@ -1572,10 +1601,7 @@ pub async fn advance_business_workflow(
         )
         .await
         .map_err(|e| AgentActivityError::Storage(e.to_string()))?;
-        return Ok(AdvanceWorkflowResult {
-            action: "done".to_string(),
-            sleep_ms: None,
-        });
+        return Ok(AdvanceWorkflowResult::done());
     };
 
     let kind = step_def
@@ -1591,10 +1617,7 @@ pub async fn advance_business_workflow(
                 && *due > now
             {
                 let remaining_ms = (*due - now).num_milliseconds().max(1_000) as u64;
-                return Ok(AdvanceWorkflowResult {
-                    action: "wait".to_string(),
-                    sleep_ms: Some(remaining_ms),
-                });
+                return Ok(AdvanceWorkflowResult::wait_ms(remaining_ms));
             }
             record_workflow_step_completed(
                 rt,
@@ -1605,10 +1628,7 @@ pub async fn advance_business_workflow(
                 json!({ "waited": true }),
             )
             .await?;
-            return Ok(AdvanceWorkflowResult {
-                action: "continue".to_string(),
-                sleep_ms: None,
-            });
+            return Ok(AdvanceWorkflowResult::cont());
         }
         let delay_secs = step_def
             .get("seconds")
@@ -1641,10 +1661,7 @@ pub async fn advance_business_workflow(
         )
         .await
         .map_err(|e| AgentActivityError::Storage(e.to_string()))?;
-        return Ok(AdvanceWorkflowResult {
-            action: "wait".to_string(),
-            sleep_ms: Some((delay_secs as u64) * 1_000),
-        });
+        return Ok(AdvanceWorkflowResult::wait_ms((delay_secs as u64) * 1_000));
     }
 
     let step_result: Result<Value, String> = match kind {
@@ -1782,15 +1799,9 @@ pub async fn advance_business_workflow(
                 )
                 .await
                 .map_err(|e| AgentActivityError::Storage(e.to_string()))?;
-                Ok(AdvanceWorkflowResult {
-                    action: "done".to_string(),
-                    sleep_ms: None,
-                })
+                Ok(AdvanceWorkflowResult::done())
             } else {
-                Ok(AdvanceWorkflowResult {
-                    action: "continue".to_string(),
-                    sleep_ms: None,
-                })
+                Ok(AdvanceWorkflowResult::cont())
             }
         }
         Err(err_msg) => {
@@ -1811,10 +1822,7 @@ pub async fn advance_business_workflow(
             )
             .await
             .map_err(|e| AgentActivityError::Storage(e.to_string()))?;
-            Ok(AdvanceWorkflowResult {
-                action: "done".to_string(),
-                sleep_ms: None,
-            })
+            Ok(AdvanceWorkflowResult::done())
         }
     }
 }
@@ -3250,5 +3258,21 @@ mod tests {
         assert!(validate_outbound_url("http://169.254.169.254/latest/meta-data").is_err());
         assert!(validate_outbound_url("http://localhost:3000").is_err());
         assert!(validate_outbound_url("https://api.github.com/repos/owner/repo").is_ok());
+    }
+
+    #[test]
+    fn advance_workflow_result_deserializes_legacy_ts_progress_shape() {
+        let ts_wait: AdvanceWorkflowResult =
+            serde_json::from_str(r#"{"kind":"wait","seconds":45}"#).unwrap();
+        assert_eq!(ts_wait.action, "wait");
+        assert_eq!(ts_wait.wait_duration_ms(), 45_000);
+
+        let ts_done: AdvanceWorkflowResult = serde_json::from_str(r#"{"kind":"done"}"#).unwrap();
+        assert_eq!(ts_done.action, "done");
+
+        let rs_wait: AdvanceWorkflowResult =
+            serde_json::from_str(r#"{"action":"wait","sleepMs":1500}"#).unwrap();
+        assert_eq!(rs_wait.action, "wait");
+        assert_eq!(rs_wait.wait_duration_ms(), 1_500);
     }
 }
