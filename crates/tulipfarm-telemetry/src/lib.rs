@@ -11,23 +11,46 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 
-struct FieldVisitor(String);
+struct FieldVisitor {
+    message: Option<String>,
+    fields: Vec<(String, String)>,
+}
+
+impl FieldVisitor {
+    fn new() -> Self {
+        Self {
+            message: None,
+            fields: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, name: &str, value: String) {
+        if name == "message" {
+            self.message = Some(value);
+        } else {
+            self.fields.push((name.to_string(), value));
+        }
+    }
+
+    fn body(&self) -> String {
+        if let Some(msg) = &self.message {
+            return msg.clone();
+        }
+        self.fields
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
 
 impl tracing::field::Visit for FieldVisitor {
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-        if !self.0.is_empty() {
-            self.0.push_str(", ");
-        }
-        use std::fmt::Write;
-        let _ = write!(&mut self.0, "{}={:?}", field.name(), value);
+        self.push(field.name(), format!("{value:?}"));
     }
 
     fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-        if !self.0.is_empty() {
-            self.0.push_str(", ");
-        }
-        use std::fmt::Write;
-        let _ = write!(&mut self.0, "{}={}", field.name(), value);
+        self.push(field.name(), value.to_string());
     }
 }
 
@@ -52,14 +75,14 @@ impl<S: tracing::Subscriber> Layer<S> for OtlpForwardLayer {
         let Some(telemetry) = CloudTelemetry::global() else {
             return;
         };
-        let mut visitor = FieldVisitor(String::new());
+        let mut visitor = FieldVisitor::new();
         event.record(&mut visitor);
         let (sev_num, sev_text) = if level == Level::ERROR {
             (17, "ERROR")
         } else {
             (13, "WARN")
         };
-        telemetry.record_tracing_log(sev_num, sev_text, target, &visitor.0);
+        telemetry.record_tracing_log(sev_num, sev_text, target, &visitor.body(), &visitor.fields);
     }
 }
 
@@ -151,6 +174,7 @@ struct TelemetryBuffer {
     http_requests: HashMap<HttpMetricKey, u64>,
     http_errors: HashMap<HttpErrorKey, u64>,
     http_durations: HashMap<HttpMetricKey, HistogramAcc>,
+    background_job_last_success: HashMap<String, u64>,
     metrics_dirty: bool,
     logs: Vec<Value>,
 }
@@ -383,7 +407,27 @@ impl CloudTelemetry {
         }
     }
 
-    pub fn record_tracing_log(&self, sev_num: i32, sev_text: &str, target: &str, body: &str) {
+    pub fn record_background_job_success(&self, job: &str) {
+        if self.cfg.is_none() {
+            return;
+        }
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let mut buf = self.buf.lock().unwrap_or_else(|e| e.into_inner());
+        buf.background_job_last_success
+            .insert(job.to_string(), now_secs);
+    }
+
+    pub fn record_tracing_log(
+        &self,
+        sev_num: i32,
+        sev_text: &str,
+        target: &str,
+        body: &str,
+        fields: &[(String, String)],
+    ) {
         let Some(cfg) = &self.cfg else {
             return;
         };
@@ -391,15 +435,18 @@ impl CloudTelemetry {
         if buf.logs.len() >= 500 {
             return;
         }
+        let mut attrs = Vec::with_capacity(fields.len() + 2);
+        attrs.push(kv_str("code.namespace", target));
+        attrs.push(kv_str("build.commit", &cfg.build_commit));
+        for (k, v) in fields {
+            attrs.push(kv_str(k, v));
+        }
         buf.logs.push(json!({
             "timeUnixNano": now_unix_nano().to_string(),
             "severityNumber": sev_num,
             "severityText": sev_text,
             "body": { "stringValue": body },
-            "attributes": [
-                kv_str("code.namespace", target),
-                kv_str("build.commit", &cfg.build_commit),
-            ],
+            "attributes": attrs,
         }));
     }
 
@@ -428,7 +475,7 @@ impl CloudTelemetry {
         let Some(cfg) = &self.cfg else {
             return;
         };
-        let (requests, errors, durations, logs) = {
+        let (requests, errors, durations, job_successes, logs) = {
             let mut buf = self.buf.lock().unwrap_or_else(|e| e.into_inner());
             let (reqs, errs, durs) = if buf.metrics_dirty {
                 buf.metrics_dirty = false;
@@ -440,7 +487,13 @@ impl CloudTelemetry {
             } else {
                 (HashMap::new(), HashMap::new(), HashMap::new())
             };
-            (reqs, errs, durs, std::mem::take(&mut buf.logs))
+            (
+                reqs,
+                errs,
+                durs,
+                buf.background_job_last_success.clone(),
+                std::mem::take(&mut buf.logs),
+            )
         };
 
         let resource = json!({
@@ -454,12 +507,42 @@ impl CloudTelemetry {
         });
 
         let now_ns = now_unix_nano().to_string();
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
         let start_ns = self.process_start_unix_nano.to_string();
 
         if let Some(url) = &cfg.metrics_url
-            && (!requests.is_empty() || !errors.is_empty() || !durations.is_empty())
+            && (!requests.is_empty()
+                || !errors.is_empty()
+                || !durations.is_empty()
+                || !job_successes.is_empty())
         {
             let mut metrics = Vec::new();
+            if !job_successes.is_empty() {
+                let data_points: Vec<Value> = job_successes
+                    .into_iter()
+                    .map(|(job, last_ok)| {
+                        json!({
+                            "attributes": [
+                                kv_str("background_job", &job),
+                                kv_str("deployment.environment", &cfg.environment),
+                                kv_str("service.name", &cfg.service_name),
+                            ],
+                            "timeUnixNano": now_ns,
+                            "asDouble": now_secs.saturating_sub(last_ok) as f64,
+                        })
+                    })
+                    .collect();
+                metrics.push(json!({
+                    "name": "cloud_background_job_success_age_seconds",
+                    "unit": "s",
+                    "gauge": {
+                        "dataPoints": data_points,
+                    }
+                }));
+            }
             if !requests.is_empty() {
                 let data_points: Vec<Value> = requests
                     .into_iter()

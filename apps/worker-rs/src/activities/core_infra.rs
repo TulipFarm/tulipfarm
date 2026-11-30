@@ -752,6 +752,16 @@ pub async fn deliver_email_by_id(
     let payload = match decrypt_email_delivery(id, &leased.payload_json, keyring) {
         Ok(p) => p,
         Err(err) => {
+            tracing::error!(
+                category = "dependency",
+                provider = "email",
+                operation = "send",
+                outcome = "error",
+                delivery_id = %id,
+                attempts = leased.attempts,
+                error = %err,
+                "call_failed"
+            );
             let _ = mark_email_delivery_failed(pool, id, leased.attempts).await;
             return Err(CoreInfraError::EmailSend(err.to_string()));
         }
@@ -764,9 +774,27 @@ pub async fn deliver_email_by_id(
             mark_email_delivery_sent(pool, id, leased.attempts)
                 .await
                 .map_err(|e| CoreInfraError::Storage(e.to_string()))?;
+            info!(
+                category = "dependency",
+                provider = "email",
+                operation = "send",
+                outcome = "ok",
+                delivery_id = %id,
+                "email delivered"
+            );
             Ok(())
         }
         Err(err) => {
+            tracing::error!(
+                category = "dependency",
+                provider = "email",
+                operation = "send",
+                outcome = "error",
+                delivery_id = %id,
+                attempts = leased.attempts,
+                error = %err,
+                "call_failed"
+            );
             let _ = mark_email_delivery_failed(pool, id, leased.attempts).await;
             Err(err)
         }

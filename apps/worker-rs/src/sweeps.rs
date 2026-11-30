@@ -1816,6 +1816,9 @@ pub fn spawn_core_sweeps(
                         }
                         _ = ticker.tick() => {
                             run_sweep_once(spec, &ctx).await;
+                            if let Some(telemetry) = tulipfarm_telemetry::CloudTelemetry::global() {
+                                telemetry.record_background_job_success(spec.name);
+                            }
                         }
                     }
                 }

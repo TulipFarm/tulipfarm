@@ -88,7 +88,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
     let sweep_handles = if config.enable_background_sweeps && config.role.runs_core() {
-        spawn_core_sweeps(
+        let handles = spawn_core_sweeps(
             SweepContext {
                 authoring_pool,
                 workspace_runtime: workspace_runtime.clone(),
@@ -102,8 +102,20 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 cursors: Arc::new(Mutex::new(HashMap::new())),
             },
             shutdown_rx,
-        )
+        );
+        info!(
+            service = config.role.telemetry_service(),
+            sweeps = handles.len(),
+            "background sweeps started"
+        );
+        handles
     } else {
+        if config.role.runs_core() {
+            warn!(
+                service = config.role.telemetry_service(),
+                "background sweeps disabled by WORKER_ENABLE_BACKGROUND_SWEEPS=false"
+            );
+        }
         Vec::new()
     };
 
