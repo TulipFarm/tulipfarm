@@ -19,15 +19,25 @@ until the CLA is signed.
 ## Making a change
 
 1. Fork the repository and create a branch from `main`.
-2. Set up the repository as described in [DEVELOPMENT.md](DEVELOPMENT.md).
+2. Set up the repository as described in [DEVELOPMENT.md](DEVELOPMENT.md) (see
+   [ARCHITECTURE.md](ARCHITECTURE.md) for system layout).
 3. Keep each pull request focused on one change. Commit dependency changes with
-   `pnpm-lock.yaml`.
+   `pnpm-lock.yaml` (or `Cargo.lock` for Rust dependencies).
 4. Run the checks:
 
    ```sh
    pnpm lint
    pnpm typecheck
    pnpm test
+   ```
+
+   If you touch Rust code (`apps/api-rs`, `apps/worker-rs`, `apps/storage-worker`,
+   `apps/gateway`, or `crates/`), also run:
+
+   ```sh
+   cargo fmt --all -- --check
+   cargo clippy --workspace --all-targets -- -D warnings
+   cargo test --workspace
    ```
 
 5. Open a pull request that explains what changed and why. Add screenshots for

@@ -7,6 +7,10 @@ const files = process.argv.slice(2);
 if (!files.length)
   files.push(
     'AGENTS.md',
+    'ARCHITECTURE.md',
+    'apps/web/AGENTS.md',
+    'crates/AGENTS.md',
+    'packages/workspace-storage/AGENTS.md',
     'README.md',
     'CONTRIBUTING.md',
     'DEVELOPMENT.md',
