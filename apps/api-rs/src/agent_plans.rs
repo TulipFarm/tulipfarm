@@ -725,20 +725,21 @@ async fn schedule_plan_document_render(
                         .query_one(
                             &format!(
                                 "SELECT COALESCE(max(generation), 0)::int + 1 AS next_gen \
-                                 FROM {t_docs} WHERE plan_id = $1 AND content_revision = $2"
+                                 FROM {t_docs} WHERE plan_id = $1 AND revision = $2"
                             ),
                             &[&plan_id, &revision],
                         )
                         .await?
                         .get("next_gen");
+                    let _ = &mode;
                     tx.tx
                         .client()
                         .execute(
                             &format!(
-                                "INSERT INTO {t_docs} (plan_id, content_revision, generation, status, mode) \
-                                 VALUES ($1, $2, $3, 'pending', $4)"
+                                "INSERT INTO {t_docs} (plan_id, revision, generation, status) \
+                                 VALUES ($1, $2, $3, 'pending')"
                             ),
-                            &[&plan_id, &revision, &next_gen, &mode],
+                            &[&plan_id, &revision, &next_gen],
                         )
                         .await?;
                     Ok::<_, PlanError>(())
