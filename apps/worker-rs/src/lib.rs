@@ -17,10 +17,9 @@ use tracing::{error, info, warn};
 use tulipfarm_db::create_pool;
 use tulipfarm_workspace_storage::WorkspaceRuntime;
 
-use crate::activities::email_delivery::{
-    list_pending_email_deliveries, verify_restricted_delivery_login,
-};
+use crate::activities::email_delivery::verify_restricted_delivery_login;
 use crate::config::WorkerConfig;
+use crate::sweeps::{SweepContext, spawn_core_sweeps};
 
 /// Boots the Rust worker using environment configuration and runs until SIGINT/SIGTERM.
 pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -30,69 +29,57 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let config =
         WorkerConfig::from_env().map_err(|e| format!("worker configuration error: {e}"))?;
 
-    let workspace_runtime = if let Some(storage) = &config.isolated_storage {
+    let (authoring_pool, workspace_runtime) = if let Some(storage) = &config.isolated_storage {
         let pool = create_pool(&storage.authoring_database_url, 8)
             .map_err(|e| format!("failed to configure workspace authoring pool: {e}"))?;
-        Some(Arc::new(WorkspaceRuntime::new(
-            pool,
+        let rt = Arc::new(WorkspaceRuntime::new(
+            pool.clone(),
             storage.runtime_keyring.clone(),
             storage.runtime_config.clone(),
-        )))
+        ));
+        (Some(pool), Some(rt))
     } else {
-        None
+        (None, None)
     };
 
-    let email_pool = if let Some(email_cfg) = &config.email_delivery {
+    let (email_pool, email_keyring) = if let Some(email_cfg) = &config.email_delivery {
         let pool = create_pool(&email_cfg.database_url, 4)
             .map_err(|e| format!("failed to configure email delivery pool: {e}"))?;
         verify_restricted_delivery_login(&pool)
             .await
             .map_err(|e| e.to_string())?;
-        Some(pool)
+        (Some(pool), Some(Arc::new(email_cfg.keyring.clone())))
     } else {
-        None
+        (None, None)
     };
 
-    let built = temporal::build_workers(&config, workspace_runtime.clone()).await?;
+    let built = temporal::build_workers(
+        &config,
+        authoring_pool.clone(),
+        workspace_runtime.clone(),
+        email_pool.clone(),
+        email_keyring,
+    )
+    .await?;
     let _runtime = built.runtime;
 
     if built.workers.is_empty() {
         return Err("no Temporal workers configured for this role".into());
     }
 
-    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
-    let sweep_handle = if config.enable_background_sweeps {
-        let sweep_interval = config.sweep_interval;
-        let sweep_email_pool = email_pool.clone();
-        Some(tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(sweep_interval);
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    _ = shutdown_rx.changed() => {
-                        if *shutdown_rx.borrow() {
-                            break;
-                        }
-                    }
-                    _ = ticker.tick() => {
-                        if let Some(pool) = &sweep_email_pool {
-                            match list_pending_email_deliveries(pool).await {
-                                Ok(ids) if !ids.is_empty() => {
-                                    info!(pending = ids.len(), "email delivery sweep found pending items");
-                                }
-                                Ok(_) => {}
-                                Err(err) => {
-                                    error!(error = %err, "email delivery sweep failed");
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }))
+    let sweep_handles = if config.enable_background_sweeps && config.role.runs_core() {
+        spawn_core_sweeps(
+            SweepContext {
+                authoring_pool,
+                workspace_runtime: workspace_runtime.clone(),
+                email_pool,
+            },
+            shutdown_rx,
+        )
     } else {
-        None
+        Vec::new()
     };
 
     let mut shutdown_handles = Vec::with_capacity(built.workers.len());
@@ -131,7 +118,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     .await;
 
     let _ = shutdown_tx.send(true);
-    if let Some(handle) = sweep_handle {
+    for handle in sweep_handles {
         let _ = handle.await;
     }
     if let Some(ws_rt) = workspace_runtime {

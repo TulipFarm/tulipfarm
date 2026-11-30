@@ -266,14 +266,22 @@ impl WorkerConfig {
     pub fn core_task_queue(&self) -> String {
         self.rust_task_queue_override
             .clone()
-            .unwrap_or_else(|| format!("{}-rust-v1", self.base_task_queue))
+            .unwrap_or_else(|| self.base_task_queue.clone())
     }
 
     pub fn knowledge_task_queue(&self) -> String {
         if let Some(override_q) = &self.rust_task_queue_override {
             format!("{override_q}-knowledge")
         } else {
-            format!("{}-knowledge-rust-v1", self.base_task_queue)
+            format!("{}-knowledge", self.base_task_queue)
+        }
+    }
+
+    pub fn recommendations_task_queue(&self) -> String {
+        if let Some(override_q) = &self.rust_task_queue_override {
+            format!("{override_q}-recommendations")
+        } else {
+            format!("{}-recommendations", self.base_task_queue)
         }
     }
 
@@ -523,17 +531,34 @@ mod tests {
     const TEST_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     #[test]
-    fn parses_minimal_defaults_and_isolated_rust_queues() {
+    fn parses_minimal_defaults_and_production_queues() {
         let env = HashMap::new();
         let cfg = WorkerConfig::from_map(&env).expect("minimal config parses");
         assert_eq!(cfg.role, WorkerRole::All);
         assert_eq!(cfg.temporal_address, "http://127.0.0.1:7233");
         assert_eq!(cfg.temporal_namespace, "default");
         assert_eq!(cfg.base_task_queue, "tulipfarm");
-        assert_eq!(cfg.core_task_queue(), "tulipfarm-rust-v1");
-        assert_eq!(cfg.knowledge_task_queue(), "tulipfarm-knowledge-rust-v1");
+        assert_eq!(cfg.core_task_queue(), "tulipfarm");
+        assert_eq!(cfg.knowledge_task_queue(), "tulipfarm-knowledge");
+        assert_eq!(
+            cfg.recommendations_task_queue(),
+            "tulipfarm-recommendations"
+        );
         assert!(!cfg.keep_live());
         assert_eq!(cfg.shutdown_grace, Duration::from_secs(5));
+
+        let mut override_env = HashMap::new();
+        override_env.insert(
+            "TEMPORAL_RUST_TASK_QUEUE".to_string(),
+            "tulipfarm-canary".to_string(),
+        );
+        let canary = WorkerConfig::from_map(&override_env).expect("override config parses");
+        assert_eq!(canary.core_task_queue(), "tulipfarm-canary");
+        assert_eq!(canary.knowledge_task_queue(), "tulipfarm-canary-knowledge");
+        assert_eq!(
+            canary.recommendations_task_queue(),
+            "tulipfarm-canary-recommendations"
+        );
     }
 
     #[test]

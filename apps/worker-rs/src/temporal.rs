@@ -1,15 +1,33 @@
 //! Temporal client & worker construction using `temporalio-sdk 1.3`.
 
+use deadpool_postgres::Pool;
 use std::str::FromStr;
 use std::sync::Arc;
 use temporalio_client::{Client, ClientOptions, Connection, ConnectionOptions, TlsOptions, Url};
 use temporalio_common::worker::{WorkerDeploymentOptions, WorkerDeploymentVersion};
 use temporalio_sdk::{Runtime, Worker, WorkerOptions};
+use tulipfarm_keep::KeepClient;
+use tulipfarm_keyring::Keyring;
 use tulipfarm_workspace_storage::WorkspaceRuntime;
 
-use crate::activities::{CoreActivities, KnowledgeActivities};
+use crate::activities::{CoreActivities, KnowledgeActivities, RecommendationActivities};
 use crate::config::WorkerConfig;
-use crate::workflows::{HealthCheckWorkflow, KnowledgeRetentionPurgeWorkflow};
+use crate::workflows::{
+    AgentEvalRunWorkflow, AgentPlanRecoveryWorkflow, AgentPlanStepWorkflow,
+    AgentTaskRecoveryWorkflow, AgentTaskStepWorkflow, AppBuildWorkflow, AppDraftHostWorkflow,
+    AppProjectEdgeWorkflow, AppPublishWorkflow, AppRollbackWorkflow, AppServerPublishWorkflow,
+    AppServerResizeWorkflow, AppServerRollbackWorkflow, AtlassianKnowledgeSyncWorkflow,
+    BoundedAgentToolWorkflow, BusinessWorkflowV1, CodeSessionWorkflow, CodingRunWorkflow,
+    ConversationMaintenanceWorkflow, ConversationReplyWorkflow, DeliverEmailWorkflow,
+    ExecuteTableProposalWorkflow, GithubKnowledgeSyncWorkflow, GmailHeartbeatWorkflow,
+    GoogleKnowledgeSyncWorkflow, HealthCheckWorkflow, KnowledgeDefaultsSyncWorkflow,
+    KnowledgeIngestWorkflow, KnowledgeKeepSyncWorkflow, KnowledgeRetentionPurgeWorkflow,
+    PlanDocumentWorkflow, PrepareAgentSaveWorkflow, RebuildRecommendationsWorkflow,
+    SendEmailWorkflow, SkillImportWorkflow, SlackChannelAgentWorkflow,
+    SlackDirectMessageFilesWorkflow, SlackDirectMessageWorkflow, SlackKnowledgeSyncWorkflow,
+    SlackLinkPromptWorkflow, TaskCodingRunWorkflow, WorkflowCodingStepV1Workflow,
+    WorkspaceMcpDiscoveryWorkflow,
+};
 
 pub struct BuiltWorkers {
     pub runtime: Runtime,
@@ -23,7 +41,10 @@ pub struct BuiltWorkers {
 /// `TEMPORAL_RUST_TASK_QUEUE`, ensuring zero interference with live TS workers.
 pub async fn build_workers(
     config: &WorkerConfig,
+    authoring_pool: Option<Pool>,
     workspace_runtime: Option<Arc<WorkspaceRuntime>>,
+    email_pool: Option<Pool>,
+    email_keyring: Option<Arc<Keyring>>,
 ) -> Result<BuiltWorkers, Box<dyn std::error::Error + Send + Sync>> {
     let url = Url::from_str(&config.temporal_address)?;
     let tls_options = if config.temporal_tls || config.temporal_address.starts_with("https://") {
@@ -57,29 +78,100 @@ pub async fn build_workers(
                 )
                 .build(),
             )
-            .register_activities(CoreActivities::new(workspace_runtime.clone()))
+            .register_activities(CoreActivities::new(
+                authoring_pool,
+                workspace_runtime.clone(),
+                email_pool,
+                email_keyring,
+            ))
             .register_workflow::<HealthCheckWorkflow>()?
+            .register_workflow::<SendEmailWorkflow>()?
+            .register_workflow::<DeliverEmailWorkflow>()?
+            .register_workflow::<ExecuteTableProposalWorkflow>()?
+            .register_workflow::<PrepareAgentSaveWorkflow>()?
+            .register_workflow::<SlackLinkPromptWorkflow>()?
+            .register_workflow::<SlackDirectMessageWorkflow>()?
+            .register_workflow::<SlackDirectMessageFilesWorkflow>()?
+            .register_workflow::<SlackChannelAgentWorkflow>()?
+            .register_workflow::<GmailHeartbeatWorkflow>()?
+            .register_workflow::<WorkspaceMcpDiscoveryWorkflow>()?
+            .register_workflow::<SkillImportWorkflow>()?
+            .register_workflow::<ConversationMaintenanceWorkflow>()?
+            .register_workflow::<KnowledgeIngestWorkflow>()?
+            .register_workflow::<ConversationReplyWorkflow>()?
+            .register_workflow::<BoundedAgentToolWorkflow>()?
+            .register_workflow::<BusinessWorkflowV1>()?
+            .register_workflow::<AgentTaskStepWorkflow>()?
+            .register_workflow::<AgentTaskRecoveryWorkflow>()?
+            .register_workflow::<AgentPlanStepWorkflow>()?
+            .register_workflow::<AgentPlanRecoveryWorkflow>()?
+            .register_workflow::<PlanDocumentWorkflow>()?
+            .register_workflow::<AgentEvalRunWorkflow>()?
+            .register_workflow::<CodingRunWorkflow>()?
+            .register_workflow::<TaskCodingRunWorkflow>()?
+            .register_workflow::<CodeSessionWorkflow>()?
+            .register_workflow::<WorkflowCodingStepV1Workflow>()?
+            .register_workflow::<AppBuildWorkflow>()?
+            .register_workflow::<AppPublishWorkflow>()?
+            .register_workflow::<AppRollbackWorkflow>()?
+            .register_workflow::<AppProjectEdgeWorkflow>()?
+            .register_workflow::<AppServerPublishWorkflow>()?
+            .register_workflow::<AppServerRollbackWorkflow>()?
+            .register_workflow::<AppServerResizeWorkflow>()?
+            .register_workflow::<AppDraftHostWorkflow>()?
             .build();
         let worker = Worker::new(&runtime, client.clone(), worker_options)?;
         workers.push(("core", queue, worker));
+
+        let rec_queue = config.recommendations_task_queue();
+        let rec_options = WorkerOptions::new(rec_queue.clone())
+            .deployment_options(
+                WorkerDeploymentOptions::new(
+                    WorkerDeploymentVersion::builder()
+                        .deployment_name("tulipfarm-recommendations-worker-rust")
+                        .build_id("0.4.0-wave4")
+                        .build(),
+                )
+                .build(),
+            )
+            .register_activities(RecommendationActivities::new(workspace_runtime.clone()))
+            .register_workflow::<RebuildRecommendationsWorkflow>()?
+            .build();
+        let rec_worker = Worker::new(&runtime, client.clone(), rec_options)?;
+        workers.push(("recommendations", rec_queue, rec_worker));
     }
 
     if config.role.runs_knowledge()
         && let Some(ws_rt) = workspace_runtime
     {
+        let keep_client = KeepClient::from_env()
+            .map_err(|e| format!("invalid keep configuration: {e}"))?
+            .map(Arc::new);
         let queue = config.knowledge_task_queue();
         let worker_options = WorkerOptions::new(queue.clone())
             .deployment_options(
                 WorkerDeploymentOptions::new(
                     WorkerDeploymentVersion::builder()
                         .deployment_name("tulipfarm-knowledge-worker-rust")
-                        .build_id("0.1.0-wave1")
+                        .build_id("0.2.0-wave2")
                         .build(),
                 )
                 .build(),
             )
-            .register_activities(KnowledgeActivities::new(ws_rt, config.keep_live(), true))
+            .register_activities(KnowledgeActivities::new(
+                ws_rt,
+                keep_client,
+                config.keep_live(),
+                true,
+            ))
             .register_workflow::<KnowledgeRetentionPurgeWorkflow>()?
+            .register_workflow::<KnowledgeKeepSyncWorkflow>()?
+            .register_workflow::<KnowledgeIngestWorkflow>()?
+            .register_workflow::<KnowledgeDefaultsSyncWorkflow>()?
+            .register_workflow::<GoogleKnowledgeSyncWorkflow>()?
+            .register_workflow::<SlackKnowledgeSyncWorkflow>()?
+            .register_workflow::<GithubKnowledgeSyncWorkflow>()?
+            .register_workflow::<AtlassianKnowledgeSyncWorkflow>()?
             .build();
         let worker = Worker::new(&runtime, client, worker_options)?;
         workers.push(("knowledge", queue, worker));

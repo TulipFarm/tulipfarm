@@ -1,16 +1,45 @@
-//! Wave 1 Temporal workflows for `tulipfarm-worker`.
+//! Temporal workflows for `tulipfarm-worker`.
+
+pub mod agents;
+pub mod coding_apps;
+pub mod core_infra;
+pub mod integrations;
+pub mod knowledge;
 
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use temporalio_common::RetryPolicy;
 use temporalio_macros::{workflow, workflow_methods};
-use temporalio_workflow::{ActivityOptions, ContinueAsNewOptions, WorkflowContext, WorkflowResult};
+use temporalio_workflow::{ActivityOptions, WorkflowContext, WorkflowResult};
 
-use crate::activities::{CoreActivities, KnowledgeActivities};
+use crate::activities::CoreActivities;
 
-const RETENTION_BATCHES_PER_RUN: usize = 200;
-const RETENTION_PAUSE: Duration = Duration::from_secs(1);
+pub use agents::{
+    AgentEvalRunWorkflow, AgentPlanRecoveryWorkflow, AgentPlanStepWorkflow,
+    AgentTaskRecoveryWorkflow, AgentTaskStepWorkflow, BoundedAgentToolWorkflow, BusinessWorkflowV1,
+    ConversationReplyWorkflow, PlanDocumentWorkflow,
+};
+pub use coding_apps::{
+    AppBuildWorkflow, AppDraftHostWorkflow, AppProjectEdgeWorkflow, AppPublishWorkflow,
+    AppRollbackWorkflow, AppServerPublishWorkflow, AppServerResizeWorkflow,
+    AppServerRollbackWorkflow, CodeSessionWorkflow, CodingRunWorkflow, TaskCodingRunWorkflow,
+    WorkflowCodingStepV1Workflow,
+};
+
+pub use core_infra::{
+    DeliverEmailWorkflow, ExecuteTableProposalWorkflow, PrepareAgentSaveWorkflow, SendEmailWorkflow,
+};
+pub use integrations::{
+    ConversationMaintenanceWorkflow, GmailHeartbeatWorkflow, RebuildRecommendationsWorkflow,
+    SkillImportWorkflow, SlackChannelAgentWorkflow, SlackDirectMessageFilesWorkflow,
+    SlackDirectMessageWorkflow, SlackLinkPromptWorkflow, WorkspaceMcpDiscoveryWorkflow,
+};
+pub use knowledge::{
+    AtlassianKnowledgeSyncWorkflow, GithubKnowledgeSyncWorkflow, GoogleKnowledgeSyncWorkflow,
+    KnowledgeDefaultsSyncWorkflow, KnowledgeIngestWorkflow, KnowledgeKeepSyncInput,
+    KnowledgeKeepSyncWorkflow, KnowledgeRetentionPurgeInput, KnowledgeRetentionPurgeWorkflow,
+    SlackKnowledgeSyncWorkflow,
+};
 
 /// Parity with `apps/worker/src/workflows.ts#healthCheck`.
 #[workflow]
@@ -25,55 +54,6 @@ impl HealthCheckWorkflow {
         opts.retry_policy = Some(RetryPolicy::builder().maximum_attempts(1).build());
         let res = ctx.execute_activity(CoreActivities::ping, (), opts).await?;
         Ok(res)
-    }
-}
-
-/// Input payload matching `knowledgeRetentionPurge(input: { workspaceId: string })`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct KnowledgeRetentionPurgeInput {
-    pub workspace_id: String,
-}
-
-/// Parity with `apps/worker/src/knowledge-retention-workflows.ts#knowledgeRetentionPurge`.
-#[workflow]
-#[derive(Default)]
-pub struct KnowledgeRetentionPurgeWorkflow;
-
-#[workflow_methods]
-impl KnowledgeRetentionPurgeWorkflow {
-    #[run(name = "knowledgeRetentionPurge")]
-    pub async fn run(
-        ctx: &mut WorkflowContext<Self>,
-        input: KnowledgeRetentionPurgeInput,
-    ) -> WorkflowResult<()> {
-        let mut opts = ActivityOptions::start_to_close_timeout(Duration::from_secs(120));
-        opts.retry_policy = Some(
-            RetryPolicy::builder()
-                .initial_interval(Duration::from_secs(10))
-                .backoff_coefficient(2.0)
-                .maximum_interval(Duration::from_secs(60))
-                .maximum_attempts(3)
-                .build(),
-        );
-
-        for _ in 0..RETENTION_BATCHES_PER_RUN {
-            let removed = ctx
-                .execute_activity(
-                    KnowledgeActivities::purge_expired_knowledge,
-                    input.workspace_id.clone(),
-                    opts.clone(),
-                )
-                .await?;
-            if removed == 0 {
-                return Ok(());
-            }
-            ctx.timer(RETENTION_PAUSE).await;
-        }
-
-        Err(ctx
-            .continue_as_new(input, ContinueAsNewOptions::default())
-            .unwrap_err())
     }
 }
 
