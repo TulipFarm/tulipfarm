@@ -5,11 +5,16 @@ use std::sync::Arc;
 use temporalio_client::{Client, ClientOptions, Connection, ConnectionOptions, TlsOptions, Url};
 use temporalio_common::worker::{WorkerDeploymentOptions, WorkerDeploymentVersion};
 use temporalio_sdk::{Runtime, Worker, WorkerOptions};
+use tulipfarm_keep::KeepClient;
 use tulipfarm_workspace_storage::WorkspaceRuntime;
 
 use crate::activities::{CoreActivities, KnowledgeActivities};
 use crate::config::WorkerConfig;
-use crate::workflows::{HealthCheckWorkflow, KnowledgeRetentionPurgeWorkflow};
+use crate::workflows::{
+    AtlassianKnowledgeSyncWorkflow, GithubKnowledgeSyncWorkflow, GoogleKnowledgeSyncWorkflow,
+    HealthCheckWorkflow, KnowledgeDefaultsSyncWorkflow, KnowledgeIngestWorkflow,
+    KnowledgeKeepSyncWorkflow, KnowledgeRetentionPurgeWorkflow, SlackKnowledgeSyncWorkflow,
+};
 
 pub struct BuiltWorkers {
     pub runtime: Runtime,
@@ -67,19 +72,34 @@ pub async fn build_workers(
     if config.role.runs_knowledge()
         && let Some(ws_rt) = workspace_runtime
     {
+        let keep_client = KeepClient::from_env()
+            .map_err(|e| format!("invalid keep configuration: {e}"))?
+            .map(Arc::new);
         let queue = config.knowledge_task_queue();
         let worker_options = WorkerOptions::new(queue.clone())
             .deployment_options(
                 WorkerDeploymentOptions::new(
                     WorkerDeploymentVersion::builder()
                         .deployment_name("tulipfarm-knowledge-worker-rust")
-                        .build_id("0.1.0-wave1")
+                        .build_id("0.2.0-wave2")
                         .build(),
                 )
                 .build(),
             )
-            .register_activities(KnowledgeActivities::new(ws_rt, config.keep_live(), true))
+            .register_activities(KnowledgeActivities::new(
+                ws_rt,
+                keep_client,
+                config.keep_live(),
+                true,
+            ))
             .register_workflow::<KnowledgeRetentionPurgeWorkflow>()?
+            .register_workflow::<KnowledgeKeepSyncWorkflow>()?
+            .register_workflow::<KnowledgeIngestWorkflow>()?
+            .register_workflow::<KnowledgeDefaultsSyncWorkflow>()?
+            .register_workflow::<GoogleKnowledgeSyncWorkflow>()?
+            .register_workflow::<SlackKnowledgeSyncWorkflow>()?
+            .register_workflow::<GithubKnowledgeSyncWorkflow>()?
+            .register_workflow::<AtlassianKnowledgeSyncWorkflow>()?
             .build();
         let worker = Worker::new(&runtime, client, worker_options)?;
         workers.push(("knowledge", queue, worker));

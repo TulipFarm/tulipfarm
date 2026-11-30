@@ -13,6 +13,7 @@ path = "src/main.rs"
 chrono = { workspace = true }
 deadpool-postgres = { workspace = true }
 futures = { workspace = true }
+reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 temporalio-client = { workspace = true }
@@ -27,6 +28,7 @@ tracing = { workspace = true }
 tulipfarm-access = { workspace = true }
 tulipfarm-config = { workspace = true }
 tulipfarm-db = { workspace = true }
+tulipfarm-keep = { workspace = true }
 tulipfarm-keyring = { workspace = true }
 tulipfarm-object-storage = { workspace = true }
 tulipfarm-telemetry = { workspace = true }
