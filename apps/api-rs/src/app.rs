@@ -73,6 +73,7 @@ pub struct AppState {
     pub workspace_runtime: Option<Arc<WorkspaceRuntime>>,
     pub email_delivery_keys: Option<Arc<Keyring>>,
     pub keep: Option<Arc<tulipfarm_keep::KeepClient>>,
+    pub browser_host: Option<Arc<tulipfarm_browser::BrowserHostClient>>,
     pub object_store: Option<Arc<tulipfarm_object_storage::ObjectStore>>,
     pub file_transfers: Arc<tokio::sync::Semaphore>,
     pub feature_flags: Arc<FeatureFlagEvaluator>,
@@ -398,6 +399,7 @@ mod tests {
             workspace_runtime: None,
             email_delivery_keys: None,
             keep: None,
+            browser_host: None,
             object_store: None,
             file_transfers: Arc::new(tokio::sync::Semaphore::new(4)),
             feature_flags: Arc::new(FeatureFlagEvaluator::from_env_map(

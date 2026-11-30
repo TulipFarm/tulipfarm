@@ -176,16 +176,18 @@ export function createBrowserHostServer(host: BrowserHost, token: string): Serve
     let started = false;
     // While a slow viewer catches up, only the newest state and frame wait, so nothing piles up in memory.
     const pending = new Map<string, string>();
+    const ensureStarted = () => {
+      if (started) return;
+      response.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+      started = true;
+    };
     const write = (event: string, data: unknown) => {
-      if (!started) {
-        response.writeHead(200, {
-          'content-type': 'text/event-stream',
-          'cache-control': 'no-cache, no-transform',
-          connection: 'keep-alive',
-          'x-accel-buffering': 'no',
-        });
-        started = true;
-      }
+      ensureStarted();
       const message = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
       if (response.writableNeedDrain) {
         if (!pending.size) response.once('drain', flush);
@@ -212,7 +214,14 @@ export function createBrowserHostServer(host: BrowserHost, token: string): Serve
       unsubscribe = await host.subscribe(sessionId, event =>
         event.type === 'frame' ? write('frame', event.frame) : write('state', event.state),
       );
-      if (request.destroyed) stop();
+      if (request.destroyed) {
+        stop();
+        return;
+      }
+      if (!started) {
+        ensureStarted();
+        response.write(': connected\n\n');
+      }
     } catch (error) {
       stop();
       throw error;

@@ -145,6 +145,7 @@ pub struct WorkerConfig {
     pub isolated_storage: Option<IsolatedStorageConfig>,
     pub email_delivery: Option<EmailDeliveryConfig>,
     pub keep: Option<KeepConfig>,
+    pub browser_host: Option<tulipfarm_browser::BrowserHostConfig>,
     pub files_storage: Option<ObjectStorageConfig>,
     pub soul_storage: Option<SoulStorageConfig>,
     pub web_origin: Option<String>,
@@ -210,6 +211,12 @@ impl WorkerConfig {
         };
 
         let keep = parse_keep_config(env)?;
+        let browser_host = tulipfarm_browser::BrowserHostConfig::from_env_map(env).map_err(|e| {
+            WorkerConfigError::InvalidValue {
+                name: "BROWSER_HOST_RUNTIME",
+                message: e.to_string(),
+            }
+        })?;
         let files_storage =
             ObjectStorageConfig::from_lookup(|k| env.get(k).cloned()).map_err(|e| {
                 WorkerConfigError::InvalidValue {
@@ -258,6 +265,7 @@ impl WorkerConfig {
             isolated_storage,
             email_delivery,
             keep,
+            browser_host,
             files_storage,
             soul_storage: SoulStorageConfig::from_map(env).ok(),
             web_origin,

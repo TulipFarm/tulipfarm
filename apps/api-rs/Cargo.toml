@@ -25,7 +25,7 @@ indexmap.workspace = true
 percent-encoding.workspace = true
 rand.workspace = true
 regex.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["stream"] }
 scrypt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -40,6 +40,7 @@ tower.workspace = true
 tracing.workspace = true
 tulipfarm-access.workspace = true
 tulipfarm-auth.workspace = true
+tulipfarm-browser.workspace = true
 tulipfarm-config.workspace = true
 tulipfarm-db.workspace = true
 tulipfarm-keep.workspace = true
