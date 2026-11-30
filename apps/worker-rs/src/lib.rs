@@ -90,6 +90,9 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 object_store,
                 temporal_client: Some(built.client.clone()),
                 core_task_queue: config.core_task_queue(),
+                knowledge_task_queue: config.knowledge_task_queue(),
+                storage_task_queue: std::env::var("TEMPORAL_STORAGE_TASK_QUEUE")
+                    .unwrap_or_else(|_| format!("{}-storage", config.core_task_queue())),
                 cursors: Arc::new(Mutex::new(HashMap::new())),
             },
             shutdown_rx,

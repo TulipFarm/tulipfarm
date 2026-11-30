@@ -81,6 +81,34 @@ pub const CORE_SWEEPS: &[SweepSpec] = &[
         name: "gmail-trigger-poll",
         interval: Duration::from_secs(60),
     },
+    SweepSpec {
+        name: "knowledge-ingest",
+        interval: Duration::from_secs(30),
+    },
+    SweepSpec {
+        name: "knowledge-default-sync",
+        interval: Duration::from_secs(60),
+    },
+    SweepSpec {
+        name: "knowledge-provider-sync",
+        interval: Duration::from_secs(60),
+    },
+    SweepSpec {
+        name: "knowledge-retention",
+        interval: Duration::from_secs(300),
+    },
+    SweepSpec {
+        name: "knowledge-keep-sync",
+        interval: Duration::from_secs(120),
+    },
+    SweepSpec {
+        name: "table-proposals",
+        interval: Duration::from_secs(15),
+    },
+    SweepSpec {
+        name: "agent-saves",
+        interval: Duration::from_secs(15),
+    },
 ];
 
 pub fn validate_import_object_key(workspace_id: Uuid, key: &str) -> bool {
@@ -773,6 +801,591 @@ pub fn email_delivery_workflow_id(delivery_id: Uuid) -> String {
     format!("email-delivery-{delivery_id}")
 }
 
+pub fn knowledge_ingest_workflow_id(
+    workspace_id: Uuid,
+    revision_id: Uuid,
+    generation: i64,
+) -> String {
+    format!("knowledge-ingest-{workspace_id}-{revision_id}-{generation}")
+}
+
+pub fn knowledge_default_sync_workflow_id(workspace_id: Uuid, source_id: Uuid) -> String {
+    format!("knowledge-default-sync-{workspace_id}-{source_id}")
+}
+
+pub fn knowledge_provider_sync_workflow_id(
+    provider: &str,
+    workspace_id: Uuid,
+    source_id: Uuid,
+) -> String {
+    format!("knowledge-{provider}-sync-{workspace_id}-{source_id}")
+}
+
+pub fn provider_sync_workflow_type(provider: &str) -> Option<&'static str> {
+    match provider {
+        "google" => Some("googleKnowledgeSync"),
+        "github" => Some("githubKnowledgeSync"),
+        "atlassian" => Some("atlassianKnowledgeSync"),
+        "slack" => Some("slackKnowledgeSync"),
+        _ => None,
+    }
+}
+
+pub fn knowledge_retention_workflow_id(workspace_id: Uuid) -> String {
+    format!("knowledge-retention-{workspace_id}")
+}
+
+pub fn knowledge_keep_sync_workflow_id(workspace_id: Uuid) -> String {
+    format!("knowledge-keep-sync-{workspace_id}")
+}
+
+pub fn table_proposal_workflow_id(workspace_id: Uuid, proposal_id: Uuid) -> String {
+    format!("table-proposal-{workspace_id}-{proposal_id}")
+}
+
+pub fn agent_save_workflow_id(workspace_id: Uuid, command_id: Uuid) -> String {
+    format!("agent-save-{workspace_id}-{command_id}")
+}
+
+pub fn gmail_heartbeat_workflow_id(workspace_id: Uuid) -> String {
+    format!("gmail-heartbeat-{workspace_id}")
+}
+
+async fn start_workflow_idempotent(
+    client: &Client,
+    task_queue: &str,
+    workflow_type: &str,
+    workflow_id: String,
+    args: Vec<serde_json::Value>,
+) -> Result<bool, String> {
+    let mut payloads = Vec::with_capacity(args.len());
+    for arg in args {
+        payloads.push(
+            arg.as_json_payload()
+                .map_err(|e| format!("payload encode failed: {e}"))?,
+        );
+    }
+    let opts = WorkflowStartOptions::new(task_queue.to_string(), workflow_id.clone())
+        .id_conflict_policy(WorkflowIdConflictPolicy::UseExisting)
+        .id_reuse_policy(WorkflowIdReusePolicy::AllowDuplicate)
+        .build();
+    match client
+        .start_workflow(
+            UntypedWorkflow::new(workflow_type),
+            RawValue::new(payloads),
+            opts,
+        )
+        .await
+    {
+        Ok(_) => Ok(true),
+        Err(err) => {
+            let msg = err.to_string();
+            if msg.contains("already started") || msg.contains("AlreadyExists") {
+                Ok(false)
+            } else {
+                Err(msg)
+            }
+        }
+    }
+}
+
+pub async fn dispatch_workspace_knowledge_ingest(
+    runtime: &WorkspaceRuntime,
+    temporal_client: Option<&Client>,
+    knowledge_task_queue: &str,
+    workspace_id: Uuid,
+) -> Result<usize, String> {
+    let ws_str = workspace_id.to_string();
+    let work_items: Vec<(Uuid, Uuid, i64)> = runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let tbl = qualified(&tx.schema, "tf_knowledge_work");
+                    let rows = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT document_id, revision_id, generation
+                                   FROM {tbl}
+                                  WHERE status = 'pending'
+                                    AND available_at <= clock_timestamp()
+                                  ORDER BY available_at ASC
+                                  LIMIT 20"
+                            ),
+                            &[],
+                        )
+                        .await?;
+                    Ok(rows
+                        .into_iter()
+                        .map(|r| {
+                            (
+                                r.get::<_, Uuid>("document_id"),
+                                r.get::<_, Uuid>("revision_id"),
+                                r.get::<_, i64>("generation"),
+                            )
+                        })
+                        .collect())
+                })
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let Some(client) = temporal_client else {
+        return Ok(work_items.len());
+    };
+    let mut dispatched = 0usize;
+    for (doc_id, rev_id, generation) in work_items {
+        let arg = json!({
+            "workspaceId": ws_str,
+            "documentId": doc_id.to_string(),
+            "revisionId": rev_id.to_string(),
+            "generation": generation,
+        });
+        match start_workflow_idempotent(
+            client,
+            knowledge_task_queue,
+            "knowledgeIngest",
+            knowledge_ingest_workflow_id(workspace_id, rev_id, generation),
+            vec![arg],
+        )
+        .await
+        {
+            Ok(true) => dispatched += 1,
+            Ok(false) => {}
+            Err(err) => {
+                warn!(workspace_id = %workspace_id, revision_id = %rev_id, error = %err, "failed to start knowledgeIngest")
+            }
+        }
+    }
+    Ok(dispatched)
+}
+
+pub async fn dispatch_workspace_knowledge_default_sync(
+    runtime: &WorkspaceRuntime,
+    temporal_client: Option<&Client>,
+    knowledge_task_queue: &str,
+    workspace_id: Uuid,
+) -> Result<usize, String> {
+    let ws_str = workspace_id.to_string();
+    let source_ids: Vec<Uuid> = runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let tbl = qualified(&tx.schema, "tf_knowledge_default_sources");
+                    let rows = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT source_id
+                                   FROM {tbl}
+                                  WHERE state IN ('pending', 'syncing')
+                                    AND (next_sync_at IS NULL OR next_sync_at <= clock_timestamp())
+                                  ORDER BY next_sync_at ASC NULLS FIRST
+                                  LIMIT 10"
+                            ),
+                            &[],
+                        )
+                        .await?;
+                    Ok(rows.into_iter().map(|r| r.get::<_, Uuid>(0)).collect())
+                })
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let Some(client) = temporal_client else {
+        return Ok(source_ids.len());
+    };
+    let mut dispatched = 0usize;
+    for source_id in source_ids {
+        let arg = json!({
+            "workspaceId": ws_str,
+            "sourceId": source_id.to_string(),
+        });
+        match start_workflow_idempotent(
+            client,
+            knowledge_task_queue,
+            "knowledgeDefaultsSync",
+            knowledge_default_sync_workflow_id(workspace_id, source_id),
+            vec![arg],
+        )
+        .await
+        {
+            Ok(true) => dispatched += 1,
+            Ok(false) => {}
+            Err(err) => {
+                warn!(workspace_id = %workspace_id, source_id = %source_id, error = %err, "failed to start knowledgeDefaultsSync")
+            }
+        }
+    }
+    Ok(dispatched)
+}
+
+pub async fn dispatch_workspace_knowledge_provider_sync(
+    runtime: &WorkspaceRuntime,
+    temporal_client: Option<&Client>,
+    knowledge_task_queue: &str,
+    workspace_id: Uuid,
+) -> Result<usize, String> {
+    let ws_str = workspace_id.to_string();
+    let due_sources: Vec<(&'static str, Uuid)> = runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let mut out = Vec::new();
+                    for (provider, table) in [
+                        ("google", "tf_knowledge_google_sources"),
+                        ("github", "tf_knowledge_github_sources"),
+                        ("atlassian", "tf_knowledge_atlassian_sources"),
+                        ("slack", "tf_knowledge_slack_sources"),
+                    ] {
+                        let tbl = qualified(&tx.schema, table);
+                        let rows = tx
+                            .tx
+                            .query(
+                                &format!(
+                                    "SELECT source_id
+                                       FROM {tbl}
+                                      WHERE state = 'active'
+                                        AND (next_sync_at IS NULL OR next_sync_at <= clock_timestamp())
+                                        AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+                                      ORDER BY next_sync_at ASC NULLS FIRST
+                                      LIMIT 10"
+                                ),
+                                &[],
+                            )
+                            .await
+                            .unwrap_or_default();
+                        for r in rows {
+                            out.push((provider, r.get::<_, Uuid>(0)));
+                        }
+                    }
+                    Ok(out)
+                })
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let Some(client) = temporal_client else {
+        return Ok(due_sources.len());
+    };
+    let mut dispatched = 0usize;
+    for (provider, source_id) in due_sources {
+        let Some(wf_type) = provider_sync_workflow_type(provider) else {
+            continue;
+        };
+        let arg = json!({
+            "workspaceId": ws_str,
+            "sourceId": source_id.to_string(),
+        });
+        match start_workflow_idempotent(
+            client,
+            knowledge_task_queue,
+            wf_type,
+            knowledge_provider_sync_workflow_id(provider, workspace_id, source_id),
+            vec![arg],
+        )
+        .await
+        {
+            Ok(true) => dispatched += 1,
+            Ok(false) => {}
+            Err(err) => {
+                warn!(provider, workspace_id = %workspace_id, source_id = %source_id, error = %err, "failed to start provider knowledge sync")
+            }
+        }
+    }
+    Ok(dispatched)
+}
+
+pub async fn dispatch_workspace_knowledge_retention(
+    runtime: &WorkspaceRuntime,
+    temporal_client: Option<&Client>,
+    knowledge_task_queue: &str,
+    workspace_id: Uuid,
+) -> Result<usize, String> {
+    let ws_str = workspace_id.to_string();
+    let has_expired: bool = runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let tbl = qualified(&tx.schema, "tf_knowledge_documents");
+                    let row = tx
+                        .tx
+                        .query_opt(
+                            &format!(
+                                "SELECT 1 FROM {tbl}
+                                  WHERE deleted_at IS NOT NULL
+                                    AND deleted_at < clock_timestamp() - interval '30 days'
+                                  LIMIT 1"
+                            ),
+                            &[],
+                        )
+                        .await?;
+                    Ok(row.is_some())
+                })
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if !has_expired {
+        return Ok(0);
+    }
+    let Some(client) = temporal_client else {
+        return Ok(1);
+    };
+    let started = start_workflow_idempotent(
+        client,
+        knowledge_task_queue,
+        "knowledgeRetentionPurge",
+        knowledge_retention_workflow_id(workspace_id),
+        vec![json!({ "workspaceId": ws_str })],
+    )
+    .await?;
+    Ok(usize::from(started))
+}
+
+pub async fn dispatch_workspace_knowledge_keep_sync(
+    runtime: &WorkspaceRuntime,
+    temporal_client: Option<&Client>,
+    knowledge_task_queue: &str,
+    workspace_id: Uuid,
+) -> Result<usize, String> {
+    let ws_str = workspace_id.to_string();
+    let has_due: bool = runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let tbl = qualified(&tx.schema, "tf_knowledge_documents");
+                    let row = tx
+                        .tx
+                        .query_opt(
+                            &format!(
+                                "SELECT 1 FROM {tbl}
+                                  WHERE keep_sync_state IN ('pending', 'failed')
+                                    AND (keep_retry_after IS NULL OR keep_retry_after <= clock_timestamp())
+                                  LIMIT 1"
+                            ),
+                            &[],
+                        )
+                        .await
+                        .ok()
+                        .flatten();
+                    Ok(row.is_some())
+                })
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if !has_due {
+        return Ok(0);
+    }
+    let Some(client) = temporal_client else {
+        return Ok(1);
+    };
+    let started = start_workflow_idempotent(
+        client,
+        knowledge_task_queue,
+        "knowledgeKeepSync",
+        knowledge_keep_sync_workflow_id(workspace_id),
+        vec![json!({ "workspaceId": ws_str })],
+    )
+    .await?;
+    Ok(usize::from(started))
+}
+
+pub async fn dispatch_workspace_table_proposals(
+    runtime: &WorkspaceRuntime,
+    temporal_client: Option<&Client>,
+    core_task_queue: &str,
+    storage_task_queue: &str,
+    workspace_id: Uuid,
+) -> Result<usize, String> {
+    let ws_str = workspace_id.to_string();
+    let proposal_ids: Vec<Uuid> = runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let tbl = qualified(&tx.schema, "tf_table_proposals");
+                    let rows = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT id FROM {tbl}
+                                  WHERE status IN ('queued', 'running')
+                                  ORDER BY updated_at ASC
+                                  LIMIT 10"
+                            ),
+                            &[],
+                        )
+                        .await?;
+                    Ok(rows.into_iter().map(|r| r.get::<_, Uuid>(0)).collect())
+                })
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let Some(client) = temporal_client else {
+        return Ok(proposal_ids.len());
+    };
+    let mut dispatched = 0usize;
+    for proposal_id in proposal_ids {
+        match start_workflow_idempotent(
+            client,
+            core_task_queue,
+            "executeTableProposal",
+            table_proposal_workflow_id(workspace_id, proposal_id),
+            vec![
+                json!(ws_str),
+                json!(proposal_id.to_string()),
+                json!(storage_task_queue),
+                serde_json::Value::Null,
+            ],
+        )
+        .await
+        {
+            Ok(true) => dispatched += 1,
+            Ok(false) => {}
+            Err(err) => {
+                warn!(workspace_id = %workspace_id, proposal_id = %proposal_id, error = %err, "failed to start executeTableProposal")
+            }
+        }
+    }
+    Ok(dispatched)
+}
+
+pub async fn dispatch_workspace_agent_saves(
+    runtime: &WorkspaceRuntime,
+    temporal_client: Option<&Client>,
+    core_task_queue: &str,
+    workspace_id: Uuid,
+) -> Result<usize, String> {
+    let ws_str = workspace_id.to_string();
+    let command_ids: Vec<Uuid> = runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let tbl = qualified(&tx.schema, "tf_agent_commands");
+                    let rows = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT id FROM {tbl}
+                                  WHERE status = 'preparing'
+                                  ORDER BY created_at ASC
+                                  LIMIT 10"
+                            ),
+                            &[],
+                        )
+                        .await?;
+                    Ok(rows.into_iter().map(|r| r.get::<_, Uuid>(0)).collect())
+                })
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let Some(client) = temporal_client else {
+        return Ok(command_ids.len());
+    };
+    let mut dispatched = 0usize;
+    for command_id in command_ids {
+        match start_workflow_idempotent(
+            client,
+            core_task_queue,
+            "prepareAgentSave",
+            agent_save_workflow_id(workspace_id, command_id),
+            vec![json!(ws_str), json!(command_id.to_string())],
+        )
+        .await
+        {
+            Ok(true) => dispatched += 1,
+            Ok(false) => {}
+            Err(err) => {
+                warn!(workspace_id = %workspace_id, command_id = %command_id, error = %err, "failed to start prepareAgentSave")
+            }
+        }
+    }
+    Ok(dispatched)
+}
+
+pub async fn dispatch_workspace_gmail_heartbeats(
+    runtime: &WorkspaceRuntime,
+    temporal_client: Option<&Client>,
+    core_task_queue: &str,
+    workspace_id: Uuid,
+) -> Result<usize, String> {
+    let ws_str = workspace_id.to_string();
+    let has_due: bool = runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let tbl = qualified(&tx.schema, "tf_google_heartbeats");
+                    let row = tx
+                        .tx
+                        .query_opt(
+                            &format!(
+                                "SELECT 1 FROM {tbl}
+                                  WHERE enabled = true
+                                    AND due_at <= clock_timestamp()
+                                    AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+                                  LIMIT 1"
+                            ),
+                            &[],
+                        )
+                        .await?;
+                    Ok(row.is_some())
+                })
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if !has_due {
+        return Ok(0);
+    }
+    let Some(client) = temporal_client else {
+        return Ok(1);
+    };
+    let started = start_workflow_idempotent(
+        client,
+        core_task_queue,
+        "gmailHeartbeat",
+        gmail_heartbeat_workflow_id(workspace_id),
+        vec![json!(ws_str)],
+    )
+    .await?;
+    Ok(usize::from(started))
+}
+
 pub async fn dispatch_pending_email_deliveries(
     email_pool: &PgPool,
     temporal_client: Option<&Client>,
@@ -832,6 +1445,8 @@ pub struct SweepContext {
     pub object_store: Option<Arc<ObjectStore>>,
     pub temporal_client: Option<Client>,
     pub core_task_queue: String,
+    pub knowledge_task_queue: String,
+    pub storage_task_queue: String,
     pub cursors: Arc<Mutex<HashMap<&'static str, Option<Uuid>>>>,
 }
 
@@ -953,6 +1568,215 @@ pub async fn run_sweep_once(spec: SweepSpec, ctx: &SweepContext) {
                 }
             }
         }
+        "knowledge-ingest" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            if let Err(err) = dispatch_workspace_knowledge_ingest(
+                                rt,
+                                ctx.temporal_client.as_ref(),
+                                &ctx.knowledge_task_queue,
+                                ws,
+                            )
+                            .await
+                            {
+                                debug!(sweep = spec.name, workspace_id = %ws, error = %err, "knowledge ingest dispatch skipped");
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
+        "knowledge-default-sync" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            if let Err(err) = dispatch_workspace_knowledge_default_sync(
+                                rt,
+                                ctx.temporal_client.as_ref(),
+                                &ctx.knowledge_task_queue,
+                                ws,
+                            )
+                            .await
+                            {
+                                debug!(sweep = spec.name, workspace_id = %ws, error = %err, "knowledge default sync dispatch skipped");
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
+        "knowledge-provider-sync" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            if let Err(err) = dispatch_workspace_knowledge_provider_sync(
+                                rt,
+                                ctx.temporal_client.as_ref(),
+                                &ctx.knowledge_task_queue,
+                                ws,
+                            )
+                            .await
+                            {
+                                debug!(sweep = spec.name, workspace_id = %ws, error = %err, "knowledge provider sync dispatch skipped");
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
+        "knowledge-retention" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            if let Err(err) = dispatch_workspace_knowledge_retention(
+                                rt,
+                                ctx.temporal_client.as_ref(),
+                                &ctx.knowledge_task_queue,
+                                ws,
+                            )
+                            .await
+                            {
+                                debug!(sweep = spec.name, workspace_id = %ws, error = %err, "knowledge retention dispatch skipped");
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
+        "knowledge-keep-sync" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            if let Err(err) = dispatch_workspace_knowledge_keep_sync(
+                                rt,
+                                ctx.temporal_client.as_ref(),
+                                &ctx.knowledge_task_queue,
+                                ws,
+                            )
+                            .await
+                            {
+                                debug!(sweep = spec.name, workspace_id = %ws, error = %err, "knowledge keep sync dispatch skipped");
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
+        "table-proposals" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            if let Err(err) = dispatch_workspace_table_proposals(
+                                rt,
+                                ctx.temporal_client.as_ref(),
+                                &ctx.core_task_queue,
+                                &ctx.storage_task_queue,
+                                ws,
+                            )
+                            .await
+                            {
+                                debug!(sweep = spec.name, workspace_id = %ws, error = %err, "table proposals dispatch skipped");
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
+        "agent-saves" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            if let Err(err) = dispatch_workspace_agent_saves(
+                                rt,
+                                ctx.temporal_client.as_ref(),
+                                &ctx.core_task_queue,
+                                ws,
+                            )
+                            .await
+                            {
+                                debug!(sweep = spec.name, workspace_id = %ws, error = %err, "agent saves dispatch skipped");
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
+        "gmail-trigger-poll" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            if let Err(err) = dispatch_workspace_gmail_heartbeats(
+                                rt,
+                                ctx.temporal_client.as_ref(),
+                                &ctx.core_task_queue,
+                                ws,
+                            )
+                            .await
+                            {
+                                debug!(sweep = spec.name, workspace_id = %ws, error = %err, "gmail heartbeat dispatch skipped");
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
         _ => {
             if let Some(pool) = &ctx.authoring_pool {
                 match list_ready_workspaces_page(pool, None, 100).await {
@@ -1005,7 +1829,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn core_sweeps_registry_covers_all_12_sweeps() {
+    fn core_sweeps_registry_covers_all_19_sweeps() {
         let names: Vec<&str> = CORE_SWEEPS.iter().map(|s| s.name).collect();
         for expected in [
             "object-cleanup",
@@ -1020,10 +1844,72 @@ mod tests {
             "resource-storage",
             "credit-alerts",
             "gmail-trigger-poll",
+            "knowledge-ingest",
+            "knowledge-default-sync",
+            "knowledge-provider-sync",
+            "knowledge-retention",
+            "knowledge-keep-sync",
+            "table-proposals",
+            "agent-saves",
         ] {
             assert!(names.contains(&expected), "missing sweep {expected}");
         }
-        assert_eq!(CORE_SWEEPS.len(), 12);
+        assert_eq!(CORE_SWEEPS.len(), 19);
+    }
+
+    #[test]
+    fn builds_deterministic_sweep_workflow_ids_and_provider_types() {
+        let ws = Uuid::parse_str("11111111-2222-4333-8444-555555555555").unwrap();
+        let id = Uuid::parse_str("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee").unwrap();
+        assert_eq!(
+            knowledge_ingest_workflow_id(ws, id, 3),
+            format!("knowledge-ingest-{ws}-{id}-3")
+        );
+        assert_eq!(
+            knowledge_default_sync_workflow_id(ws, id),
+            format!("knowledge-default-sync-{ws}-{id}")
+        );
+        assert_eq!(
+            knowledge_provider_sync_workflow_id("github", ws, id),
+            format!("knowledge-github-sync-{ws}-{id}")
+        );
+        assert_eq!(
+            provider_sync_workflow_type("google"),
+            Some("googleKnowledgeSync")
+        );
+        assert_eq!(
+            provider_sync_workflow_type("github"),
+            Some("githubKnowledgeSync")
+        );
+        assert_eq!(
+            provider_sync_workflow_type("atlassian"),
+            Some("atlassianKnowledgeSync")
+        );
+        assert_eq!(
+            provider_sync_workflow_type("slack"),
+            Some("slackKnowledgeSync")
+        );
+        assert_eq!(provider_sync_workflow_type("unknown"), None);
+        assert_eq!(
+            knowledge_retention_workflow_id(ws),
+            format!("knowledge-retention-{ws}")
+        );
+        assert_eq!(
+            knowledge_keep_sync_workflow_id(ws),
+            format!("knowledge-keep-sync-{ws}")
+        );
+        assert_eq!(
+            table_proposal_workflow_id(ws, id),
+            format!("table-proposal-{ws}-{id}")
+        );
+        assert_eq!(
+            agent_save_workflow_id(ws, id),
+            format!("agent-save-{ws}-{id}")
+        );
+        assert_eq!(
+            gmail_heartbeat_workflow_id(ws),
+            format!("gmail-heartbeat-{ws}")
+        );
     }
 
     #[test]
