@@ -22,7 +22,7 @@ use tulipfarm_access::{
     AccessError, HumanActor, LockMode, WorkspaceRole, current_member, lock_authorization,
     resolve_human,
 };
-use tulipfarm_keep::{KeepMemoryResult, keep_workspace_knowledge_scope};
+use tulipfarm_keep::{KnowledgeSearchRequest, keep_workspace_knowledge_scope};
 use tulipfarm_workspace_storage::{
     COMMON_COMPATIBILITY, StorageError, WorkspaceAccess, WorkspaceTx, qualified,
 };
@@ -825,24 +825,19 @@ async fn run_knowledge_search(
     let scope = keep_workspace_knowledge_scope(workspace_id);
     let mut raw_hits: Vec<(Uuid, Uuid, i32, f64)> = Vec::new();
     for chunk in doc_id_strings.chunks(KEEP_ALLOWLIST_LIMIT) {
-        match keep
-            .search_knowledge(
-                &scope,
-                trimmed,
-                Some(chunk),
-                None,
-                Some(u64::from(KEEP_SEARCH_LIMIT)),
-                Some(u64::from(KEEP_SEARCH_BUDGET_TOKENS)),
-            )
-            .await
-        {
-            KeepMemoryResult::Ok(resp) => {
+        let req = KnowledgeSearchRequest::new(trimmed)
+            .source_ids(chunk.to_vec())
+            .limit(KEEP_SEARCH_LIMIT as usize)
+            .budget_tokens(KEEP_SEARCH_BUDGET_TOKENS as usize);
+        match keep.scope(scope.clone()).knowledge().search(req).await {
+            Ok(resp) => {
                 for hit in resp.hits {
-                    let doc_str = hit
-                        .source_id
-                        .as_deref()
-                        .or_else(|| hit.citation.as_ref().map(|c| c.source_id.as_str()));
-                    let Some(doc_id) = doc_str.and_then(|s| Uuid::parse_str(s).ok()) else {
+                    let doc_str = if hit.source_id.is_empty() {
+                        hit.citation.source_id.as_str()
+                    } else {
+                        hit.source_id.as_str()
+                    };
+                    let Ok(doc_id) = Uuid::parse_str(doc_str) else {
                         continue;
                     };
                     let Some(&expected_pub) = allowed.get(&doc_id) else {
@@ -850,17 +845,17 @@ async fn run_knowledge_search(
                     };
                     let meta_pub = hit
                         .citation
-                        .as_ref()
-                        .and_then(|c| c.source_metadata.get("publicationId"))
+                        .source_metadata
+                        .get("publicationId")
                         .and_then(|s| Uuid::parse_str(s).ok());
                     if meta_pub != Some(expected_pub) {
                         continue;
                     }
                     let ordinal = hit
                         .citation
-                        .as_ref()
-                        .and_then(|c| c.episode_id.as_deref())
-                        .and_then(|ep| ep.rsplit('#').next())
+                        .episode_id
+                        .rsplit('#')
+                        .next()
                         .and_then(|n| n.parse::<i32>().ok());
                     let Some(ordinal) = ordinal else {
                         continue;
@@ -871,7 +866,7 @@ async fn run_knowledge_search(
                     raw_hits.push((doc_id, expected_pub, ordinal, hit.score));
                 }
             }
-            _ => return Err(KnowledgeError::SearchUnavailable),
+            Err(_) => return Err(KnowledgeError::SearchUnavailable),
         }
     }
 

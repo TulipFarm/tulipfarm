@@ -3,14 +3,14 @@
 //! Mirrors `packages/knowledge/src/internal/keep.ts` and
 //! `apps/worker/src/knowledge-keep-activities.ts`.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tracing::{info, warn};
 use tulipfarm_keep::{
-    KeepClient, KeepKnowledgeEpisode, KeepMemoryResult, KeepUnavailableReason,
+    Episode, ErrorCode, KeepClient, KeepError, KnowledgeIngestRequest, UnavailableReason,
     keep_workspace_knowledge_scope,
 };
 use tulipfarm_workspace_storage::{
@@ -118,15 +118,14 @@ impl KnowledgeKeepError {
     }
 }
 
-pub fn failure_scope_from_keep_reason(reason: KeepUnavailableReason) -> KnowledgeKeepFailureKind {
+pub fn failure_scope_from_keep_reason(reason: UnavailableReason) -> KnowledgeKeepFailureKind {
     match reason {
-        KeepUnavailableReason::Unreachable | KeepUnavailableReason::NotReady => {
+        UnavailableReason::Unreachable | UnavailableReason::NotReady => {
             KnowledgeKeepFailureKind::Keep
         }
-        KeepUnavailableReason::Timeout => KnowledgeKeepFailureKind::Busy,
-        KeepUnavailableReason::Rejected | KeepUnavailableReason::InvalidResponse => {
-            KnowledgeKeepFailureKind::Document
-        }
+        UnavailableReason::Timeout => KnowledgeKeepFailureKind::Busy,
+        UnavailableReason::InvalidResponse => KnowledgeKeepFailureKind::Document,
+        _ => KnowledgeKeepFailureKind::Keep,
     }
 }
 
@@ -141,13 +140,12 @@ pub fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> String {
     input[..end].to_string()
 }
 
-/// Splits chunks into bounded Keep ingest batches (<=128 KiB and <=32 episodes).
-pub fn batch_keep_episodes(episodes: Vec<KeepKnowledgeEpisode>) -> Vec<Vec<KeepKnowledgeEpisode>> {
+pub fn batch_keep_episodes(episodes: Vec<Episode>) -> Vec<Vec<Episode>> {
     let mut batches = Vec::new();
     let mut current = Vec::new();
     let mut current_bytes = 0usize;
     for ep in episodes {
-        let ep_bytes = ep.text.len() + ep.id.len() + 64;
+        let ep_bytes = ep.text.len() + ep.id.as_deref().map_or(0, str::len) + 64;
         if !current.is_empty()
             && (current.len() >= KEEP_BATCH_EPISODES || current_bytes + ep_bytes > KEEP_BATCH_BYTES)
         {
@@ -392,8 +390,13 @@ pub async fn sync_knowledge_keep(
             Ok(KnowledgeKeepOutcome::Skipped)
         } else {
             heartbeat();
-            match keep.forget_knowledge_source(&scope, document_id).await {
-                KeepMemoryResult::Ok(_) | KeepMemoryResult::NotFound => {
+            match keep
+                .scope(scope.clone())
+                .knowledge()
+                .forget_source(document_id)
+                .await
+            {
+                Ok(_) => {
                     let _ = runtime
                         .transaction(
                             &ws_str,
@@ -415,16 +418,68 @@ pub async fn sync_knowledge_keep(
                         .await;
                     Ok(KnowledgeKeepOutcome::Forgotten)
                 }
-                KeepMemoryResult::Unavailable(u) => Err(KnowledgeKeepError::Unavailable {
-                    scope: failure_scope_from_keep_reason(u.reason),
-                    message: format!("Keep forget unavailable: {:?}", u.reason),
-                }),
-                KeepMemoryResult::Rejected { code, reason } => Ok(KnowledgeKeepOutcome::Rejected {
-                    error: format!("rejected:{code:?}:{}", reason.unwrap_or_default()),
-                }),
-                KeepMemoryResult::Conflict { reason, .. } => Err(KnowledgeKeepError::Unavailable {
+                Err(err) if err.is_not_found() => {
+                    let _ = runtime
+                        .transaction(
+                            &ws_str,
+                            COMMON_COMPATIBILITY,
+                            WorkspaceAccess::Shared,
+                            move |tx| {
+                                Box::pin(async move {
+                                    let keep_tbl = qualified(&tx.schema, "tf_keep_knowledge");
+                                    let sql = format!(
+                                        "UPDATE {keep_tbl} SET held=false, publication_id=NULL, \
+                                         lease_token=NULL, lease_until=NULL, attempts=0, last_error=NULL, \
+                                         next_attempt_at=NULL WHERE document_id=$1 AND lease_token=$2"
+                                    );
+                                    tx.tx.execute(&sql, &[&doc, &lease_token]).await?;
+                                    Ok(())
+                                })
+                            },
+                        )
+                        .await;
+                    Ok(KnowledgeKeepOutcome::Forgotten)
+                }
+                Err(KeepError::Unavailable { reason, .. }) => {
+                    Err(KnowledgeKeepError::Unavailable {
+                        scope: failure_scope_from_keep_reason(reason),
+                        message: format!("Keep forget unavailable: {reason:?}"),
+                    })
+                }
+                Err(KeepError::Api {
+                    code: ErrorCode::Conflict,
+                    reason,
+                    message,
+                    ..
+                }) => Err(KnowledgeKeepError::Unavailable {
                     scope: KnowledgeKeepFailureKind::Document,
-                    message: format!("Keep forget conflict: {}", reason.unwrap_or_default()),
+                    message: format!(
+                        "Keep forget conflict: {}",
+                        reason.as_deref().unwrap_or(&message)
+                    ),
+                }),
+                Err(KeepError::Api {
+                    code: ErrorCode::Unavailable | ErrorCode::Internal | ErrorCode::Unknown,
+                    message,
+                    ..
+                }) => Err(KnowledgeKeepError::Unavailable {
+                    scope: KnowledgeKeepFailureKind::Keep,
+                    message: format!("Keep forget unavailable: {message}"),
+                }),
+                Err(KeepError::Api {
+                    code,
+                    reason,
+                    message,
+                    ..
+                }) => Ok(KnowledgeKeepOutcome::Rejected {
+                    error: format!(
+                        "rejected:{code:?}:{}",
+                        reason.as_deref().unwrap_or(&message)
+                    ),
+                }),
+                Err(other) => Err(KnowledgeKeepError::Unavailable {
+                    scope: KnowledgeKeepFailureKind::Keep,
+                    message: format!("Keep forget failed: {other}"),
                 }),
             }
         }
@@ -433,7 +488,7 @@ pub async fn sync_knowledge_keep(
     } else if let Some(pub_id) = state.publication_id {
         let pub_id_str = pub_id.to_string();
         let title = state.title.unwrap_or_else(|| document_id.to_string());
-        let mut metadata = HashMap::new();
+        let mut metadata = BTreeMap::new();
         metadata.insert("documentId".to_string(), document_id.to_string());
         metadata.insert("publicationId".to_string(), pub_id_str.clone());
         if let Some(url) = state.canonical_url {
@@ -443,7 +498,7 @@ pub async fn sync_knowledge_keep(
             );
         }
 
-        let episodes: Vec<KeepKnowledgeEpisode> = state
+        let episodes: Vec<Episode> = state
             .chunks
             .into_iter()
             .map(|(ordinal, heading, passage)| {
@@ -452,12 +507,7 @@ pub async fn sync_knowledge_keep(
                 } else {
                     format!("{heading}\n\n{passage}")
                 };
-                KeepKnowledgeEpisode {
-                    id: format!("{pub_id_str}#{ordinal}"),
-                    text,
-                    speaker: None,
-                    occurred_at: None,
-                }
+                Episode::new(text).id(format!("{pub_id_str}#{ordinal}"))
             })
             .collect();
 
@@ -466,47 +516,78 @@ pub async fn sync_knowledge_keep(
             publication_id: pub_id_str.clone(),
         });
 
-        for (idx, batch) in batches.iter().enumerate() {
+        for (idx, batch) in batches.into_iter().enumerate() {
             heartbeat();
-            let replace = idx == 0;
-            match keep
-                .ingest_knowledge(
-                    &scope,
-                    document_id,
-                    &title,
-                    "knowledge",
-                    "document",
-                    batch,
-                    Some(&metadata),
-                    replace,
-                )
-                .await
-            {
-                KeepMemoryResult::Ok(_) => {}
-                KeepMemoryResult::Unavailable(u) => {
+            let req = KnowledgeIngestRequest::episodes(batch)
+                .source_id(document_id)
+                .title(&title)
+                .collection("knowledge")
+                .kind("document")
+                .metadata(metadata.clone())
+                .replace(idx == 0);
+            match keep.scope(scope.clone()).knowledge().ingest(req).await {
+                Ok(_) => {}
+                Err(KeepError::Unavailable { reason, .. }) => {
                     delivered = Err(KnowledgeKeepError::Unavailable {
-                        scope: failure_scope_from_keep_reason(u.reason),
-                        message: format!("Keep ingest unavailable: {:?}", u.reason),
+                        scope: failure_scope_from_keep_reason(reason),
+                        message: format!("Keep ingest unavailable: {reason:?}"),
                     });
                     break;
                 }
-                KeepMemoryResult::Rejected { code, reason } => {
-                    delivered = Ok(KnowledgeKeepOutcome::Rejected {
-                        error: format!("rejected:{code:?}:{}", reason.unwrap_or_default()),
-                    });
-                    break;
-                }
-                KeepMemoryResult::Conflict { reason, .. } => {
-                    delivered = Err(KnowledgeKeepError::Unavailable {
-                        scope: KnowledgeKeepFailureKind::Document,
-                        message: format!("Keep ingest conflict: {}", reason.unwrap_or_default()),
-                    });
-                    break;
-                }
-                KeepMemoryResult::NotFound => {
+                Err(KeepError::Api {
+                    code: ErrorCode::NotFound,
+                    ..
+                }) => {
                     delivered = Err(KnowledgeKeepError::Unavailable {
                         scope: KnowledgeKeepFailureKind::Keep,
                         message: "Keep ingest endpoint not found".to_string(),
+                    });
+                    break;
+                }
+                Err(KeepError::Api {
+                    code: ErrorCode::Conflict,
+                    reason,
+                    message,
+                    ..
+                }) => {
+                    delivered = Err(KnowledgeKeepError::Unavailable {
+                        scope: KnowledgeKeepFailureKind::Document,
+                        message: format!(
+                            "Keep ingest conflict: {}",
+                            reason.as_deref().unwrap_or(&message)
+                        ),
+                    });
+                    break;
+                }
+                Err(KeepError::Api {
+                    code: ErrorCode::Unavailable | ErrorCode::Internal | ErrorCode::Unknown,
+                    message,
+                    ..
+                }) => {
+                    delivered = Err(KnowledgeKeepError::Unavailable {
+                        scope: KnowledgeKeepFailureKind::Keep,
+                        message: format!("Keep ingest unavailable: {message}"),
+                    });
+                    break;
+                }
+                Err(KeepError::Api {
+                    code,
+                    reason,
+                    message,
+                    ..
+                }) => {
+                    delivered = Ok(KnowledgeKeepOutcome::Rejected {
+                        error: format!(
+                            "rejected:{code:?}:{}",
+                            reason.as_deref().unwrap_or(&message)
+                        ),
+                    });
+                    break;
+                }
+                Err(other) => {
+                    delivered = Err(KnowledgeKeepError::Unavailable {
+                        scope: KnowledgeKeepFailureKind::Keep,
+                        message: format!("Keep ingest failed: {other}"),
                     });
                     break;
                 }
@@ -596,8 +677,13 @@ pub async fn forget_knowledge_keep_batch(
 
     heartbeat();
     let scope = keep_workspace_knowledge_scope(ws);
-    match keep.forget_knowledge_sources(&scope, documents).await {
-        KeepMemoryResult::Ok(_) => {
+    match keep
+        .scope(scope)
+        .knowledge()
+        .forget_sources(documents.to_vec())
+        .await
+    {
+        Ok(_) => {
             let _ = runtime
                 .transaction(
                     &ws_str,
@@ -621,21 +707,49 @@ pub async fn forget_knowledge_keep_batch(
                 document_ids: documents.to_vec(),
             })
         }
-        KeepMemoryResult::NotFound => Ok(KnowledgeKeepBatchOutcome::Unsupported),
-        KeepMemoryResult::Unavailable(u) => Err(KnowledgeKeepError::Unavailable {
-            scope: failure_scope_from_keep_reason(u.reason),
-            message: format!("Keep batch forget unavailable: {:?}", u.reason),
+        Err(KeepError::Api {
+            code: ErrorCode::NotFound,
+            ..
+        }) => Ok(KnowledgeKeepBatchOutcome::Unsupported),
+        Err(KeepError::Unavailable { reason, .. }) => Err(KnowledgeKeepError::Unavailable {
+            scope: failure_scope_from_keep_reason(reason),
+            message: format!("Keep batch forget unavailable: {reason:?}"),
         }),
-        KeepMemoryResult::Rejected { code, reason } => Err(KnowledgeKeepError::Unavailable {
+        Err(KeepError::Api {
+            code: ErrorCode::Conflict,
+            reason,
+            message,
+            ..
+        }) => Err(KnowledgeKeepError::Unavailable {
+            scope: KnowledgeKeepFailureKind::Document,
+            message: format!(
+                "Keep batch forget conflict: {}",
+                reason.as_deref().unwrap_or(&message)
+            ),
+        }),
+        Err(KeepError::Api {
+            code: ErrorCode::Unavailable | ErrorCode::Internal | ErrorCode::Unknown,
+            message,
+            ..
+        }) => Err(KnowledgeKeepError::Unavailable {
+            scope: KnowledgeKeepFailureKind::Keep,
+            message: format!("Keep batch forget unavailable: {message}"),
+        }),
+        Err(KeepError::Api {
+            code,
+            reason,
+            message,
+            ..
+        }) => Err(KnowledgeKeepError::Unavailable {
             scope: KnowledgeKeepFailureKind::Permanent,
             message: format!(
                 "Keep batch forget rejected ({code:?}): {}",
-                reason.unwrap_or_default()
+                reason.as_deref().unwrap_or(&message)
             ),
         }),
-        KeepMemoryResult::Conflict { reason, .. } => Err(KnowledgeKeepError::Unavailable {
-            scope: KnowledgeKeepFailureKind::Document,
-            message: format!("Keep batch forget conflict: {}", reason.unwrap_or_default()),
+        Err(other) => Err(KnowledgeKeepError::Unavailable {
+            scope: KnowledgeKeepFailureKind::Keep,
+            message: format!("Keep batch forget failed: {other}"),
         }),
     }
 }
@@ -705,13 +819,8 @@ mod tests {
 
     #[test]
     fn batch_keep_episodes_respects_count_and_byte_limits() {
-        let eps: Vec<KeepKnowledgeEpisode> = (0..70)
-            .map(|i| KeepKnowledgeEpisode {
-                id: format!("pub#{i}"),
-                text: "x".repeat(100),
-                speaker: None,
-                occurred_at: None,
-            })
+        let eps: Vec<Episode> = (0..70)
+            .map(|i| Episode::new("x".repeat(100)).id(format!("pub#{i}")))
             .collect();
         let batches = batch_keep_episodes(eps);
         assert_eq!(batches.len(), 3);
@@ -723,19 +832,19 @@ mod tests {
     #[test]
     fn failure_scope_maps_keep_reasons_accurately() {
         assert_eq!(
-            failure_scope_from_keep_reason(KeepUnavailableReason::Unreachable),
+            failure_scope_from_keep_reason(UnavailableReason::Unreachable),
             KnowledgeKeepFailureKind::Keep
         );
         assert_eq!(
-            failure_scope_from_keep_reason(KeepUnavailableReason::NotReady),
+            failure_scope_from_keep_reason(UnavailableReason::NotReady),
             KnowledgeKeepFailureKind::Keep
         );
         assert_eq!(
-            failure_scope_from_keep_reason(KeepUnavailableReason::Timeout),
+            failure_scope_from_keep_reason(UnavailableReason::Timeout),
             KnowledgeKeepFailureKind::Busy
         );
         assert_eq!(
-            failure_scope_from_keep_reason(KeepUnavailableReason::InvalidResponse),
+            failure_scope_from_keep_reason(UnavailableReason::InvalidResponse),
             KnowledgeKeepFailureKind::Document
         );
     }

@@ -20,8 +20,10 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 use tulipfarm_access::{AccessError, LockMode, current_member, lock_authorization, resolve_human};
 use tulipfarm_keep::{
-    KEEP_PROFILE_PATH, KeepClient, KeepListedFile, KeepMemoryResult, KeepRevision, KeepScope,
-    KeepTarget, KeepUnavailableReason, keep_member_scope,
+    ErrorCode, KEEP_PROFILE_PATH, KeepClient, KeepError, ListedFile, MemoryDeleteRequest,
+    MemoryForgetRequest, MemoryListRequest, MemoryReadRequest, MemoryRevision, MemoryTarget,
+    MemoryUndoRequest, MemoryUpdateMetadataRequest, MemoryWriteRequest, Scope, UnavailableReason,
+    WriteOutcome, keep_member_scope,
 };
 use tulipfarm_workspace_storage::{
     COMMON_COMPATIBILITY, StorageError, WorkspaceAccess, WorkspaceTx, qualified,
@@ -279,12 +281,12 @@ struct MemoryInstructionBody {
 enum KeepProfile {
     Empty,
     Active {
-        head: KeepRevision,
+        head: MemoryRevision,
         text: String,
         revisions: usize,
     },
     Trashed {
-        head: KeepRevision,
+        head: MemoryRevision,
     },
 }
 
@@ -316,23 +318,40 @@ fn keep_memory_state(profile: &KeepProfile) -> Result<PersonalMemoryResponse, Pe
     })
 }
 
-fn map_keep_err<T>(res: KeepMemoryResult<T>, op: &str) -> Result<T, PersonalMemoryError> {
+fn map_keep_err<T>(res: Result<T, KeepError>, op: &str) -> Result<T, PersonalMemoryError> {
     match res {
-        KeepMemoryResult::Ok(v) => Ok(v),
-        KeepMemoryResult::Conflict { .. } => {
+        Ok(v) => Ok(v),
+        Err(KeepError::Api {
+            code: ErrorCode::Conflict,
+            ..
+        }) => {
             tracing::warn!(operation = %format!("keep.memory.{op}"), outcome = "conflict", "keep call failed");
             Err(PersonalMemoryError::Conflict)
         }
-        KeepMemoryResult::NotFound => {
+        Err(KeepError::Api {
+            code: ErrorCode::NotFound,
+            ..
+        }) => {
             tracing::warn!(operation = %format!("keep.memory.{op}"), outcome = "not_found", "keep call failed");
             Err(PersonalMemoryError::Conflict)
         }
-        KeepMemoryResult::Rejected { code, .. } => {
+        Err(KeepError::Api {
+            code: code @ (ErrorCode::Unavailable | ErrorCode::Internal | ErrorCode::Unknown),
+            ..
+        }) => {
+            tracing::warn!(operation = %format!("keep.memory.{op}"), outcome = "unavailable", ?code, "keep call failed");
+            Err(PersonalMemoryError::Unavailable)
+        }
+        Err(KeepError::Api { code, .. }) => {
             tracing::warn!(operation = %format!("keep.memory.{op}"), outcome = "rejected", ?code, "keep call failed");
             Err(PersonalMemoryError::Rejected)
         }
-        KeepMemoryResult::Unavailable(u) => {
-            tracing::warn!(operation = %format!("keep.memory.{op}"), outcome = "unavailable", reason = ?u.reason, code = ?u.code, "keep call failed");
+        Err(KeepError::Unavailable { reason, .. }) => {
+            tracing::warn!(operation = %format!("keep.memory.{op}"), outcome = "unavailable", ?reason, "keep call failed");
+            Err(PersonalMemoryError::Unavailable)
+        }
+        Err(other) => {
+            tracing::warn!(operation = %format!("keep.memory.{op}"), outcome = "error", error = %other, "keep call failed");
             Err(PersonalMemoryError::Unavailable)
         }
     }
@@ -340,52 +359,43 @@ fn map_keep_err<T>(res: KeepMemoryResult<T>, op: &str) -> Result<T, PersonalMemo
 
 async fn write_once(
     keep: &KeepClient,
-    scope: &KeepScope,
+    scope: &Scope,
     path: &str,
     text: &str,
     expected_revision_id: Option<&str>,
     idempotency_key: &str,
-) -> KeepMemoryResult<tulipfarm_keep::KeepWriteOutcome> {
-    let res = keep
-        .write(
-            scope,
-            path,
-            text,
-            expected_revision_id,
-            None,
-            Some(idempotency_key),
-        )
-        .await;
-    if let KeepMemoryResult::Unavailable(ref u) = res
+) -> Result<WriteOutcome, KeepError> {
+    let build_req = || {
+        let mut req = MemoryWriteRequest::text(path, text).idempotency_key(idempotency_key);
+        if let Some(rev) = expected_revision_id {
+            req = req.expected_revision_id(rev);
+        }
+        req
+    };
+    let res = keep.scope(scope.clone()).memory().write(build_req()).await;
+    if let Err(KeepError::Unavailable { reason, .. }) = &res
         && matches!(
-            u.reason,
-            KeepUnavailableReason::Timeout | KeepUnavailableReason::Unreachable
+            reason,
+            UnavailableReason::Timeout | UnavailableReason::Unreachable
         )
     {
-        return keep
-            .write(
-                scope,
-                path,
-                text,
-                expected_revision_id,
-                None,
-                Some(idempotency_key),
-            )
-            .await;
+        return keep.scope(scope.clone()).memory().write(build_req()).await;
     }
     res
 }
 
 async fn read_keep_profile(
     keep: &KeepClient,
-    scope: &KeepScope,
+    scope: &Scope,
 ) -> Result<KeepProfile, PersonalMemoryError> {
     for _ in 0..3 {
         let history = match keep
-            .history(scope, KeepTarget::Path(KEEP_PROFILE_PATH))
+            .scope(scope.clone())
+            .memory()
+            .history(MemoryTarget::path(KEEP_PROFILE_PATH))
             .await
         {
-            KeepMemoryResult::NotFound => return Ok(KeepProfile::Empty),
+            Err(err) if err.is_not_found() => return Ok(KeepProfile::Empty),
             other => map_keep_err(other, "history")?,
         };
         let revisions = history.revisions.len();
@@ -393,13 +403,15 @@ async fn read_keep_profile(
             return Err(PersonalMemoryError::Unavailable);
         };
         match keep
-            .read(scope, KeepTarget::Path(KEEP_PROFILE_PATH), None)
+            .scope(scope.clone())
+            .memory()
+            .read(MemoryReadRequest::path(KEEP_PROFILE_PATH))
             .await
         {
-            KeepMemoryResult::NotFound => {
+            Err(err) if err.is_not_found() => {
                 return Ok(KeepProfile::Trashed { head });
             }
-            KeepMemoryResult::Ok(file) => {
+            Ok(file) => {
                 if file.head.revision_id == head.revision_id {
                     return Ok(KeepProfile::Active {
                         head,
@@ -418,22 +430,17 @@ async fn read_keep_profile(
 
 async fn list_keep_raw(
     keep: &KeepClient,
-    scope: &KeepScope,
+    scope: &Scope,
     include_trashed: bool,
-) -> Result<Vec<KeepListedFile>, PersonalMemoryError> {
+) -> Result<Vec<ListedFile>, PersonalMemoryError> {
     let mut files = Vec::new();
     let mut after: Option<String> = None;
     for _ in 0..LIST_MAX_PAGES {
-        let page = map_keep_err(
-            keep.list(
-                scope,
-                if include_trashed { Some(true) } else { None },
-                after.as_deref(),
-                None,
-            )
-            .await,
-            "list",
-        )?;
+        let mut req = MemoryListRequest::new().include_trashed(include_trashed);
+        if let Some(ref cursor) = after {
+            req = req.after(cursor);
+        }
+        let page = map_keep_err(keep.scope(scope.clone()).memory().list(req).await, "list")?;
         files.extend(page.files);
         match page.next_after {
             Some(next) => after = Some(next),
@@ -443,7 +450,7 @@ async fn list_keep_raw(
     Ok(files)
 }
 
-fn describe_file(file: &KeepListedFile) -> Option<MemoryFileResponse> {
+fn describe_file(file: &ListedFile) -> Option<MemoryFileResponse> {
     let group = memory_group(&file.path)?;
     if file.trashed {
         return None;
@@ -490,7 +497,7 @@ fn group_sort_key(file: &MemoryFileResponse) -> usize {
 
 async fn list_memory_files(
     keep: &KeepClient,
-    scope: &KeepScope,
+    scope: &Scope,
 ) -> Result<Vec<MemoryFileResponse>, PersonalMemoryError> {
     let raw = list_keep_raw(keep, scope, false).await?;
     let mut files: Vec<MemoryFileResponse> = raw.iter().filter_map(describe_file).collect();
@@ -519,11 +526,16 @@ async fn list_memory_files(
 
 async fn read_head(
     keep: &KeepClient,
-    scope: &KeepScope,
+    scope: &Scope,
     path: &str,
 ) -> Result<Option<(String, String)>, PersonalMemoryError> {
-    match keep.read(scope, KeepTarget::Path(path), None).await {
-        KeepMemoryResult::NotFound => Ok(None),
+    match keep
+        .scope(scope.clone())
+        .memory()
+        .read(MemoryReadRequest::path(path))
+        .await
+    {
+        Err(err) if err.is_not_found() => Ok(None),
         other => {
             let file = map_keep_err(other, "read")?;
             Ok(Some((file.text, file.head.revision_id)))
@@ -533,7 +545,7 @@ async fn read_head(
 
 async fn read_memory_file(
     keep: &KeepClient,
-    scope: &KeepScope,
+    scope: &Scope,
     path: &str,
 ) -> Result<MemoryFileContentResponse, PersonalMemoryError> {
     if memory_group(path).is_none() {
@@ -569,7 +581,7 @@ async fn read_memory_file(
 
 async fn list_memory_files_with_content(
     keep: &KeepClient,
-    scope: &KeepScope,
+    scope: &Scope,
 ) -> Result<Vec<MemoryFileContentResponse>, PersonalMemoryError> {
     let files = list_memory_files(keep, scope).await?;
     let sem = Arc::new(Semaphore::new(CONTENT_CONCURRENCY));
@@ -934,7 +946,7 @@ async fn delete_personal_memory(
 
 async fn replace_keep_memory(
     keep: &KeepClient,
-    scope: &KeepScope,
+    scope: &Scope,
     next_content: &str,
     expected_revision: i64,
 ) -> Result<bool, PersonalMemoryError> {
@@ -954,12 +966,13 @@ async fn replace_keep_memory(
     if normalized.is_empty() {
         if let KeepProfile::Active { head, .. } = &profile {
             map_keep_err(
-                keep.delete(
-                    scope,
-                    KeepTarget::Path(KEEP_PROFILE_PATH),
-                    &head.revision_id,
-                )
-                .await,
+                keep.scope(scope.clone())
+                    .memory()
+                    .delete(MemoryDeleteRequest::new(
+                        MemoryTarget::path(KEEP_PROFILE_PATH),
+                        &head.revision_id,
+                    ))
+                    .await,
                 "delete",
             )?;
             return Ok(!previous.is_empty());
@@ -974,7 +987,9 @@ async fn replace_keep_memory(
         KeepProfile::Active { head, .. } => (Some(head.revision_id.clone()), false),
         KeepProfile::Trashed { .. } => {
             let restored = map_keep_err(
-                keep.restore(scope, KeepTarget::Path(KEEP_PROFILE_PATH))
+                keep.scope(scope.clone())
+                    .memory()
+                    .restore(MemoryTarget::path(KEEP_PROFILE_PATH))
                     .await,
                 "restore",
             )?;
@@ -991,10 +1006,15 @@ async fn replace_keep_memory(
         &key,
     )
     .await;
-    if !matches!(written, KeepMemoryResult::Ok(_)) {
+    if written.is_err() {
         if was_trashed && let Some(ref rev) = expected_rev_id {
             let _ = keep
-                .delete(scope, KeepTarget::Path(KEEP_PROFILE_PATH), rev)
+                .scope(scope.clone())
+                .memory()
+                .delete(MemoryDeleteRequest::new(
+                    MemoryTarget::path(KEEP_PROFILE_PATH),
+                    rev,
+                ))
                 .await;
         }
         let _ = map_keep_err(written, "write")?;
@@ -1041,7 +1061,9 @@ async fn undo_personal_memory(
                         KeepProfile::Empty => return Err(PersonalMemoryError::Conflict),
                         KeepProfile::Trashed { .. } => {
                             map_keep_err(
-                                keep.restore(&scope, KeepTarget::Path(KEEP_PROFILE_PATH))
+                                keep.scope(scope.clone())
+                                    .memory()
+                                    .restore(MemoryTarget::path(KEEP_PROFILE_PATH))
                                     .await,
                                 "restore",
                             )?;
@@ -1049,13 +1071,13 @@ async fn undo_personal_memory(
                         }
                         KeepProfile::Active { head, text, .. } => {
                             map_keep_err(
-                                keep.undo(
-                                    &scope,
-                                    KeepTarget::Path(KEEP_PROFILE_PATH),
-                                    &head.revision_id,
-                                    None,
-                                )
-                                .await,
+                                keep.scope(scope.clone())
+                                    .memory()
+                                    .undo(MemoryUndoRequest::new(
+                                        MemoryTarget::path(KEEP_PROFILE_PATH),
+                                        &head.revision_id,
+                                    ))
+                                    .await,
                                 "undo",
                             )?;
                             text.clone()
@@ -1117,7 +1139,11 @@ async fn forget_personal_memory(
                         KeepProfile::Empty => String::new(),
                         KeepProfile::Active { text, .. } => {
                             map_keep_err(
-                                keep.forget(&scope, Some(KEEP_PROFILE_PATH), None, None)
+                                keep.scope(scope.clone())
+                                    .memory()
+                                    .forget(MemoryForgetRequest::file(MemoryTarget::path(
+                                        KEEP_PROFILE_PATH,
+                                    )))
                                     .await,
                                 "forget",
                             )?;
@@ -1125,7 +1151,11 @@ async fn forget_personal_memory(
                         }
                         KeepProfile::Trashed { .. } => {
                             map_keep_err(
-                                keep.forget(&scope, Some(KEEP_PROFILE_PATH), None, None)
+                                keep.scope(scope.clone())
+                                    .memory()
+                                    .forget(MemoryForgetRequest::file(MemoryTarget::path(
+                                        KEEP_PROFILE_PATH,
+                                    )))
                                     .await,
                                 "forget",
                             )?;
@@ -1312,7 +1342,7 @@ async fn save_memory_file_handler(
 
 async fn write_memory_file(
     keep: &KeepClient,
-    scope: &KeepScope,
+    scope: &Scope,
     path: &str,
     raw_content: &str,
     expected_revision_id: Option<&str>,
@@ -1354,7 +1384,12 @@ async fn write_memory_file(
         }
         let changed = if let Some(l) = live {
             map_keep_err(
-                keep.delete(scope, KeepTarget::Path(path), &l.revision_id)
+                keep.scope(scope.clone())
+                    .memory()
+                    .delete(MemoryDeleteRequest::new(
+                        MemoryTarget::path(path),
+                        &l.revision_id,
+                    ))
                     .await,
                 "delete",
             )?;
@@ -1368,15 +1403,25 @@ async fn write_memory_file(
     let mut base = live.map(|f| f.revision_id.clone());
     let restored = live.is_none() && entry.as_ref().is_some_and(|f| f.trashed);
     if restored {
-        let back = map_keep_err(keep.restore(scope, KeepTarget::Path(path)).await, "restore")?;
+        let back = map_keep_err(
+            keep.scope(scope.clone())
+                .memory()
+                .restore(MemoryTarget::path(path))
+                .await,
+            "restore",
+        )?;
         base = Some(back.head.revision_id);
     }
     if live.is_none() || previous != content {
         let key = Uuid::new_v4().to_string();
         let written = write_once(keep, scope, path, content, base.as_deref(), &key).await;
-        if !matches!(written, KeepMemoryResult::Ok(_)) {
+        if written.is_err() {
             if restored && let Some(ref b) = base {
-                let _ = keep.delete(scope, KeepTarget::Path(path), b).await;
+                let _ = keep
+                    .scope(scope.clone())
+                    .memory()
+                    .delete(MemoryDeleteRequest::new(MemoryTarget::path(path), b))
+                    .await;
             }
             let _ = map_keep_err(written, "write")?;
         }
@@ -1404,8 +1449,17 @@ async fn write_memory_file(
     if (next_display.is_some() || next_desc.is_some())
         && let Ok(Some((_, rev))) = read_head(keep, scope, path).await
     {
+        let mut req = MemoryUpdateMetadataRequest::new(MemoryTarget::path(path), &rev);
+        if let Some(d) = next_display {
+            req = req.display_name(d);
+        }
+        if let Some(desc) = next_desc {
+            req = req.description(desc);
+        }
         let _ = keep
-            .update_metadata(scope, KeepTarget::Path(path), &rev, next_display, next_desc)
+            .scope(scope.clone())
+            .memory()
+            .update_metadata(req)
             .await;
     }
 
@@ -1456,7 +1510,12 @@ async fn delete_memory_file_handler(
                         return Err(PersonalMemoryError::Conflict);
                     }
                     map_keep_err(
-                        keep.delete(&scope, KeepTarget::Path(&path), &expected_revision_id)
+                        keep.scope(scope.clone())
+                            .memory()
+                            .delete(MemoryDeleteRequest::new(
+                                MemoryTarget::path(&path),
+                                &expected_revision_id,
+                            ))
                             .await,
                         "delete",
                     )?;
