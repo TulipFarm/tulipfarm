@@ -5,6 +5,7 @@ import { createGitHubBatches } from '@tulipfarm/github/batches';
 import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
 import { createConversations } from '@tulipfarm/conversations';
 import { createConversationExecutor } from '@tulipfarm/conversations/runtime';
+import type { SourceDependency } from '@tulipfarm/access/protected-source';
 import { requireDraftSources } from '@tulipfarm/agents/draft-sources';
 
 export async function githubChatFixture(options?: Parameters<typeof githubFixture>[0]) {
@@ -45,6 +46,7 @@ export async function githubChatFixture(options?: Parameters<typeof githubFixtur
   });
 
   const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+    const sources: SourceDependency[] = [];
     for (const entry of scriptedCalls) {
       const call = typeof entry === 'function' ? entry({}) : entry;
       const tool = String(call.tool);
@@ -56,7 +58,14 @@ export async function githubChatFixture(options?: Parameters<typeof githubFixtur
       } else if (tool === 'github.personal.read') {
         await executeTool('github.personal.read', true, async context => {
           try {
-            return await reads.read(context.workspaceId, context.actor, context.origin, call.operation as never);
+            const output = await reads.read(
+              context.workspaceId,
+              context.actor,
+              context.origin,
+              call.operation as never,
+            );
+            if (output.source) sources.push(output.source);
+            return output;
           } catch (error) {
             return { error: error instanceof Error ? error.message : String(error) };
           }
@@ -89,7 +98,10 @@ export async function githubChatFixture(options?: Parameters<typeof githubFixtur
         });
       }
     }
-    return typeof scriptedAnswer === 'function' ? scriptedAnswer({}) : scriptedAnswer;
+    return {
+      text: typeof scriptedAnswer === 'function' ? scriptedAnswer({}) : scriptedAnswer,
+      sources,
+    };
   });
 
   async function chat() {
