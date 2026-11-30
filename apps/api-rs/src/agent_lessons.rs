@@ -19,7 +19,7 @@ use tulipfarm_access::{
     AccessError, AgentGrantOptions, AgentPermission, LockMode, current_member, lock_authorization,
     require_agent_grant, resolve_human,
 };
-use tulipfarm_keep::{KEEP_LESSONS_PATH, KeepMemoryResult, KeepTarget, keep_agent_scope};
+use tulipfarm_keep::{KEEP_LESSONS_PATH, MemoryReadRequest, MemoryWriteRequest, keep_agent_scope};
 use tulipfarm_workspace_storage::{COMMON_COMPATIBILITY, StorageError, WorkspaceAccess};
 use uuid::Uuid;
 
@@ -328,12 +328,14 @@ async fn read_book_from_keep(
     let keep = state.keep.as_deref().ok_or(LessonError::Unavailable)?;
     let scope = keep_agent_scope(workspace_id, agent_id);
     match keep
-        .read(&scope, KeepTarget::Path(KEEP_LESSONS_PATH), None)
+        .scope(scope)
+        .memory()
+        .read(MemoryReadRequest::path(KEEP_LESSONS_PATH))
         .await
     {
-        KeepMemoryResult::Ok(file) => Ok((parse_lesson_book(&file.text), Some(file.revision_id))),
-        KeepMemoryResult::NotFound => Ok((LessonBook::default(), None)),
-        _ => Err(LessonError::Unavailable),
+        Ok(file) => Ok((parse_lesson_book(&file.text), Some(file.revision_id))),
+        Err(err) if err.is_not_found() => Ok((LessonBook::default(), None)),
+        Err(_) => Err(LessonError::Unavailable),
     }
 }
 
@@ -352,20 +354,15 @@ where
         let (mut book, rev) = read_book_from_keep(state, workspace_id, agent_id).await?;
         update(&mut book)?;
         let rendered = render_lesson_book(&book);
-        match keep
-            .write(
-                &scope,
-                KEEP_LESSONS_PATH,
-                &rendered,
-                rev.as_deref(),
-                Some("Lessons learned from earlier runs"),
-                None,
-            )
-            .await
-        {
-            KeepMemoryResult::Ok(_) => return Ok(book),
-            KeepMemoryResult::Conflict { .. } => continue,
-            _ => return Err(LessonError::Unavailable),
+        let mut req = MemoryWriteRequest::text(KEEP_LESSONS_PATH, rendered)
+            .description("Lessons learned from earlier runs");
+        if let Some(ref rev) = rev {
+            req = req.expected_revision_id(rev);
+        }
+        match keep.scope(scope.clone()).memory().write(req).await {
+            Ok(_) => return Ok(book),
+            Err(err) if err.is_conflict() => continue,
+            Err(_) => return Err(LessonError::Unavailable),
         }
     }
     Err(LessonError::Unavailable)
