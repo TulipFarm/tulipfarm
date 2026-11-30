@@ -8,9 +8,9 @@ import { recordDefaultKnowledgeIntent } from '@tulipfarm/knowledge';
 import { createGitHubKnowledgeParts } from '../dist/knowledge-github-composition.js';
 import { createDefaultKnowledgeParts } from '../dist/knowledge-defaults-composition.js';
 import { createKnowledgeWorker } from '../dist/knowledge-worker.js';
-import { startDefaultKnowledgeWorkflow } from '../../api/dist/knowledge-defaults-dispatch.js';
-import { knowledgeFixture } from '../../api/test/knowledge-fixture.mjs';
-import { githubProviderFixture } from '../../api/test/knowledge-github-provider-fixture.mjs';
+import { startDefaultKnowledgeWorkflow } from '@tulipfarm/test-harness/temporal';
+import { knowledgeFixture } from './helpers/knowledge-fixture.mjs';
+import { githubProviderFixture } from './helpers/knowledge-github-provider-fixture.mjs';
 
 async function eventually(operation, message) {
   const until = Date.now() + 60000;

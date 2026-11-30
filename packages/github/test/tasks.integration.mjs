@@ -1400,11 +1400,10 @@ test(
     };
     try {
       await start();
-      dispatcher = fork(
-        fileURLToPath(new URL('../../../apps/api/test/github-dispatch-process.mjs', import.meta.url)),
-        [],
-        { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env },
-      );
+      dispatcher = fork(fileURLToPath(new URL('./github-dispatch-process.mjs', import.meta.url)), [], {
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        env,
+      });
       assert.equal(
         await Promise.race([
           once(dispatcher, 'message').then(([message]) => message),

@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import Fastify from '../../api/node_modules/fastify/fastify.js';
-import { registerSkills } from '../../api/src/skills.ts';
 import { createAuthoringDrafts } from '@tulipfarm/agents/drafts';
 import { createWorkspaceSkills, resolveProcedures } from '../../../packages/agents/src/workspace-skills.ts';
 import { requireDraftSources } from '../../../packages/agents/src/draft-sources.ts';
@@ -10,7 +8,6 @@ import { createChatTools } from '@tulipfarm/agents/tools';
 import { createSavedAgentService } from '../../../packages/agents/src/saved-service.ts';
 import { createAgentStore } from '../../../packages/agents/src/store.ts';
 import { savedTaskAgent } from '../../../packages/agents/test/task-fixture.mjs';
-import { authConfig } from '../../api/src/auth.ts';
 import { githubChatFixture } from './github-read-fixture.mjs';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
@@ -213,24 +210,7 @@ test(
     });
     assert.equal(saved.kind, 'skill');
     assert.equal((await skills.read(f.one.id, f.member.userId, d.skillId)).definition.instructions, privateText);
-    const app = Fastify();
-    t.after(() => app.close());
-    let reader = f.one.userId;
-    const auth = { api: { getSession: async () => ({ user: { id: reader }, session: { id: 'test' } }) } };
-    await app.register(async routes => registerSkills(routes, { runtime: f.runtime, auth }), { prefix: '/v1' });
-    const httpRead = () => app.inject({ url: `/v1/workspaces/${f.one.id}/skills/${d.skillId}` });
-    assert.equal((await httpRead()).statusCode, 404);
-    assert.equal(
-      (
-        await app.inject({
-          method: 'POST',
-          url: `/v1/workspaces/${f.one.id}/skills/${d.skillId}/review`,
-          headers: { origin: authConfig().webOrigin },
-          payload: { requestId: randomUUID(), expectedVersion: 1, revision: saved.receipt.savedRevision },
-        })
-      ).statusCode,
-      404,
-    );
+    await assert.rejects(skills.read(f.one.id, f.one.userId, d.skillId));
     assert.deepEqual((await skills.list(f.one.id, f.one.userId)).workspace, []);
     await assert.rejects(
       skills.review(f.one.id, f.one.userId, d.skillId, {

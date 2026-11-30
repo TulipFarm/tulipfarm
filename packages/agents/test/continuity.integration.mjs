@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -1436,48 +1435,83 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         assert.equal((await explicit.read(workspaceId, ownerUserId, agentId, id)).status, 'answered');
       });
       await t.test('HTTP retry enforces private authorization and returns the same generation on replay', async () => {
-        const require = createRequire(new URL('../../../apps/api/package.json', import.meta.url));
-        const Fastify = require('fastify');
-        const { registerAgents } = await import('../../../apps/api/src/agents.ts');
-        const { authConfig } = await import('../../../apps/api/src/auth.ts');
+        const { createTestSession, startRustApiServer } = await import('@tulipfarm/test-harness');
+        const { encryptCredential } = await import('@tulipfarm/workspaces/credentials');
         const settings = { ...config(async () => unavailable), defaultFamily: () => 'claude-opus' };
         const chat = createAgentChat(runtime, settings);
         const id = await submit(chat);
         await exhaust(chat, id);
-        const app = Fastify();
-        registerAgents(app, {
-          runtime,
-          pool: owner,
-          agentModel: settings,
-          auth: {
-            api: { getSession: async ({ headers }) => ({ user: { id: headers.get('x-test-user') ?? ownerUserId } }) },
+        const runtimeKey = { keyId: 'test', material: Buffer.from('11'.repeat(32), 'hex') };
+        await owner.query(
+          "UPDATE app.workspace_storage SET stage='ready', runtime_credential=$2 WHERE workspace_id=$1",
+          [
+            workspaceId,
+            JSON.stringify(
+              encryptCredential(
+                runtimeUrl.toString(),
+                { workspaceId, generation: 1, capability: 'runtime' },
+                runtimeKey,
+              ),
+            ),
+          ],
+        );
+        const ownerSession = await createTestSession(owner, {
+          userId: ownerUserId,
+          email: `${ownerUserId}@example.com`,
+          name: 'Owner',
+        });
+        const otherSession = await createTestSession(owner, {
+          userId: 'another-admin',
+          email: 'another-admin@example.com',
+          name: 'Another admin',
+        });
+        const webOrigin = 'http://localhost:5173';
+        const server = await startRustApiServer({
+          databaseUrl: url.toString(),
+          env: {
+            WEB_ORIGIN: webOrigin,
+            WORKSPACE_RUNTIME_KEY_ID: 'test',
+            WORKSPACE_RUNTIME_KEY: '11'.repeat(32),
           },
         });
         try {
-          const url = `/workspaces/${workspaceId}/agents/${agentId}/chat/${id}/retry`;
-          const payload = { requestId: randomUUID(), expectedGeneration: 0 };
-          const headers = { origin: authConfig().webOrigin };
-          const denied = await app.inject({
+          const retryUrl = `${server.baseUrl}/v1/workspaces/${workspaceId}/agents/${agentId}/chat/${id}/retry`;
+          const payload = JSON.stringify({ requestId: randomUUID(), expectedGeneration: 0 });
+          const denied = await fetch(retryUrl, {
             method: 'POST',
-            url,
-            payload,
-            headers: { ...headers, 'x-test-user': 'another-admin' },
+            headers: { origin: webOrigin, cookie: otherSession.cookie, 'content-type': 'application/json' },
+            body: payload,
           });
-          assert.equal(denied.statusCode, 404);
+          assert.equal(denied.status, 404);
           const [one, two] = await Promise.all([
-            app.inject({ method: 'POST', url, payload, headers }),
-            app.inject({ method: 'POST', url, payload, headers }),
+            fetch(retryUrl, {
+              method: 'POST',
+              headers: { origin: webOrigin, cookie: ownerSession.cookie, 'content-type': 'application/json' },
+              body: payload,
+            }),
+            fetch(retryUrl, {
+              method: 'POST',
+              headers: { origin: webOrigin, cookie: ownerSession.cookie, 'content-type': 'application/json' },
+              body: payload,
+            }),
           ]);
-          assert.equal(one.statusCode, 200, one.body);
-          assert.deepEqual(one.json(), two.json());
-          assert.equal(one.json().generation, 1);
-          assert.equal(
-            (await app.inject({ method: 'POST', url, payload, headers: { origin: 'https://untrusted.example' } }))
-              .statusCode,
-            403,
-          );
+          const oneBody = await one.text();
+          const twoBody = await two.text();
+          assert.equal(one.status, 200, oneBody);
+          assert.deepEqual(JSON.parse(oneBody), JSON.parse(twoBody));
+          assert.equal(JSON.parse(oneBody).generation, 1);
+          const forbidden = await fetch(retryUrl, {
+            method: 'POST',
+            headers: {
+              origin: 'https://untrusted.example',
+              cookie: ownerSession.cookie,
+              'content-type': 'application/json',
+            },
+            body: payload,
+          });
+          assert.equal(forbidden.status, 403);
         } finally {
-          await app.close();
+          await server.close();
         }
       });
       await t.test('request timeout respects remaining deadline and keeps late usage without a decision', async () => {

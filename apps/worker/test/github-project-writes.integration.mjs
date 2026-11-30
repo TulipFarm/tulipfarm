@@ -7,8 +7,6 @@ import {
   projectTarget,
   draftTarget,
 } from '../../../packages/github/test/project-provider-fixture.mjs';
-import Fastify from '../../api/node_modules/fastify/fastify.js';
-import { registerGitHubBatches } from '../../api/src/github-batches.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
 const unrelated = {
@@ -48,8 +46,7 @@ for (const mode of [
   'source-revoked',
 ])
   test(`approval list isolates ${mode} and restores exact details after recovery`, async () => {
-    const f = await githubProjectFixture(),
-      app = Fastify();
+    const f = await githubProjectFixture();
     try {
       const other = await f.propose([unrelated]);
       const operation =
@@ -75,12 +72,6 @@ for (const mode of [
         await f.approve(batch);
         await f.worker(batch);
       }
-      registerGitHubBatches(app, {
-        auth: { api: { getSession: async () => ({ user: { id: f.member.userId } }) } },
-        batches: f.batches,
-        decide: async () => assert.fail('No approval write'),
-      });
-      const url = `/workspaces/${f.one.id}/github/chats/${f.chatId}/batches`;
       const project = f.projects.get('P_1'),
         content = f.contents.get('I_7');
       if (mode === 'owner-null') f.state.deny = true;
@@ -89,9 +80,7 @@ for (const mode of [
       if (mode === 'personal-rights') f.user.isViewer = false;
       if (mode === 'organization-rights') f.organization.viewerCanAdminister = false;
       if (mode === 'source-revoked') f.state.outsideDeny = true;
-      const response = await app.inject({ method: 'GET', url });
-      assert.equal(response.statusCode, 200);
-      const views = response.json().batches;
+      const { batches: views } = await f.batches.list(f.one.id, f.member.userId, f.chatId);
       assert.equal(views.length, 2);
       assert.deepEqual(
         views.find(view => view.id === batch.snapshot.id),
@@ -108,15 +97,10 @@ for (const mode of [
       f.organization.viewerCanAdminister = true;
       if (mode === 'project-null') f.projects.set('P_1', project);
       if (mode === 'content-null') f.contents.set('I_7', content);
-      const recovered = await app.inject({ method: 'GET', url });
-      assert.equal(recovered.statusCode, 200);
-      assert.deepEqual(
-        recovered.json().batches.find(view => view.snapshot?.id === batch.snapshot.id).snapshot,
-        batch.snapshot,
-      );
+      const { batches: recovered } = await f.batches.list(f.one.id, f.member.userId, f.chatId);
+      assert.deepEqual(recovered.find(view => view.snapshot?.id === batch.snapshot.id).snapshot, batch.snapshot);
       assert.equal(f.effects.length, mode.endsWith('-rights') ? 1 : 0);
     } finally {
-      await app.close();
       await f.close();
     }
   });

@@ -6,9 +6,9 @@ import { NativeConnection } from '@temporalio/worker';
 import { Client, Connection } from '@temporalio/client';
 import { createGitHubKnowledgeParts } from '../dist/knowledge-github-composition.js';
 import { createKnowledgeWorker } from '../dist/knowledge-worker.js';
-import { startGitHubKnowledgeWorkflow } from '../../api/dist/knowledge-github-dispatch.js';
-import { knowledgeFixture } from '../../api/test/knowledge-fixture.mjs';
-import { githubProviderFixture } from '../../api/test/knowledge-github-provider-fixture.mjs';
+import { startGitHubKnowledgeWorkflow } from '@tulipfarm/test-harness/temporal';
+import { knowledgeFixture } from './helpers/knowledge-fixture.mjs';
+import { githubProviderFixture } from './helpers/knowledge-github-provider-fixture.mjs';
 
 async function eventually(operation, message) {
   const until = Date.now() + 60000;

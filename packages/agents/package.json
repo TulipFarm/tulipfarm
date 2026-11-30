@@ -463,6 +463,7 @@
     "@opentelemetry/sdk-trace-base": "2.9.0",
     "@temporalio/client": "1.24.0",
     "@temporalio/worker": "1.24.0",
+    "@tulipfarm/test-harness": "workspace:*",
     "@tulipfarm/typescript-config": "workspace:*",
     "@types/node": "26.6.3",
     "@types/pg": "8.23.1",

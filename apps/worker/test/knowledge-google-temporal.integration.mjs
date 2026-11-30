@@ -7,9 +7,9 @@ import { Client, Connection } from '@temporalio/client';
 import { createGoogleWorkspaceService } from '@tulipfarm/google-workspace';
 import { createGoogleKnowledgeParts } from '../dist/knowledge-google-composition.js';
 import { createKnowledgeWorker } from '../dist/knowledge-worker.js';
-import { startGoogleKnowledgeWorkflow } from '../../api/dist/knowledge-google-dispatch.js';
-import { knowledgeFixture } from '../../api/test/knowledge-fixture.mjs';
-import { googleProviderFixture, connectGoogle } from '../../api/test/knowledge-google-provider-fixture.mjs';
+import { startGoogleKnowledgeWorkflow } from '@tulipfarm/test-harness/temporal';
+import { knowledgeFixture } from './helpers/knowledge-fixture.mjs';
+import { googleProviderFixture, connectGoogle } from './helpers/knowledge-google-provider-fixture.mjs';
 
 async function eventually(operation, message) {
   const until = Date.now() + 40000;

@@ -21,7 +21,7 @@ const sourceRoots = [
   'apps/database/src',
   'apps/gateway/src',
   ...readdirSync(join(root, 'packages'))
-    .filter(name => name !== 'secrets')
+    .filter(name => name !== 'secrets' && name !== 'test-harness')
     .map(name => `packages/${name}/src`),
 ];
 // Passed through unchanged to child processes; operators never set them for TulipFarm.

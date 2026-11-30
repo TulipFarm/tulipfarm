@@ -13,11 +13,11 @@ import { createAtlassianKnowledgeParts } from '../dist/knowledge-atlassian-compo
 import { createGitHubKnowledgeParts } from '../dist/knowledge-github-composition.js';
 import { createDefaultKnowledgeParts } from '../dist/knowledge-defaults-composition.js';
 import { createKnowledgeWorker } from '../dist/knowledge-worker.js';
-import { knowledgeFixture } from '../../api/test/knowledge-fixture.mjs';
-import { googleProviderFixture, connectGoogle } from '../../api/test/knowledge-google-provider-fixture.mjs';
-import { slackProviderFixture } from '../../api/test/knowledge-slack-provider-fixture.mjs';
-import { atlassianProviderFixture } from '../../api/test/knowledge-atlassian-provider-fixture.mjs';
-import { githubProviderFixture } from '../../api/test/knowledge-github-provider-fixture.mjs';
+import { knowledgeFixture } from './helpers/knowledge-fixture.mjs';
+import { googleProviderFixture, connectGoogle } from './helpers/knowledge-google-provider-fixture.mjs';
+import { slackProviderFixture } from './helpers/knowledge-slack-provider-fixture.mjs';
+import { atlassianProviderFixture } from './helpers/knowledge-atlassian-provider-fixture.mjs';
+import { githubProviderFixture } from './helpers/knowledge-github-provider-fixture.mjs';
 
 async function eventually(operation, message) {
   const until = Date.now() + 90000;

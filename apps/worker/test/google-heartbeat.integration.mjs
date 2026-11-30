@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { heartbeatFixture } from '../../../packages/google-workspace/test/heartbeat-fixture.mjs';
 import { heartbeatProcessor, createGoogleHeartbeatActivities } from '../dist/google-heartbeat-activities.js';
 import { conversationModel } from '../dist/conversation-model.js';
-import { dispatchGmailHeartbeat } from '../../api/dist/google-heartbeat-dispatch.js';
+import { dispatchGmailHeartbeat } from '@tulipfarm/test-harness/temporal';
 import { creditSummary } from '@tulipfarm/workspace-storage/credits';
 import { createModelPolicyService } from '@tulipfarm/agents/model-policy';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';

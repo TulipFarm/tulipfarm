@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import Fastify from '../../api/node_modules/fastify/fastify.js';
-import { registerAgents } from '../../api/src/agents.ts';
-import { registerSkills } from '../../api/src/skills.ts';
 import { createAgentAuthoring } from '@tulipfarm/agents/authoring';
 import { createAuthoringDrafts } from '@tulipfarm/agents/drafts';
 import { createWorkspaceSkills } from '@tulipfarm/agents/workspace-skills';
@@ -98,28 +95,17 @@ test(
       assert.equal((await writer.prepare(f.one.id, command.commandId)).status, 'accepted');
     }
     let userId = f.member.userId;
-    const app = Fastify();
-    t.after(() => app.close());
-    await app.register(
-      async routes =>
-        registerAgents(routes, {
-          runtime: f.runtime,
-          pool: f.db.platform,
-          auth: { api: { getSession: async () => ({ user: { id: userId }, session: { id: 'listing' } }) } },
-        }),
-      { prefix: '/v1' },
-    );
-    const base = `/v1/workspaces/${f.one.id}/agents`;
-    const list = async query => {
-      const response = await app.inject({ url: `${base}?${new URLSearchParams(query)}` });
-      assert.equal(response.statusCode, 200, response.body);
-      return response.json();
-    };
+    const list = async (query = {}) =>
+      authoring.list(f.one.id, userId, {
+        ...(query.search ? { search: query.search } : {}),
+        ...(query.limit ? { limit: Number(query.limit) } : {}),
+        ...(query.after ? { after: query.after } : {}),
+      });
     const owner = await list({ search: 'Helios' });
     assert.equal(owner.agents[0].name, 'Secret acquisition Helios');
     assert.equal(owner.count, 1);
     userId = f.one.userId;
-    assert.equal((await app.inject({ url: `${base}/${secretId}` })).statusCode, 404);
+    await assert.rejects(authoring.read(f.one.id, userId, secretId));
     assert.deepEqual(await list({ search: 'Helios' }), { agents: [], count: 0, nextCursor: null });
     assert.deepEqual(await list({ search: 'Artemis' }), { agents: [], count: 0, nextCursor: null });
     const visible = await list({});
@@ -191,9 +177,10 @@ test(
       JSON.stringify(sources),
     ]);
     const before = f.providerCalls.length;
-    const unavailable = await app.inject({ url: `${base}?search=Helios` });
-    assert.equal(unavailable.statusCode, 503);
-    assert.deepEqual(unavailable.json(), { error: 'agent-operation-unavailable' });
+    await assert.rejects(
+      list({ search: 'Helios' }),
+      error => error?.code === 'agent-operation-unavailable' || /unavailable/i.test(String(error?.message)),
+    );
     assert.equal(f.providerCalls.length - before, 32);
     userId = f.one.userId;
     assert.deepEqual(await list({ search: 'Helios' }), { agents: [], count: 0, nextCursor: null });
@@ -272,21 +259,12 @@ test('HTTP skill pagination never returns a hidden source-derived cursor', { tim
         instructions: 'Public instructions.',
       },
     });
-  const app = Fastify();
-  t.after(() => app.close());
-  await app.register(
-    async routes =>
-      registerSkills(routes, {
-        runtime: f.runtime,
-        auth: { api: { getSession: async () => ({ user: { id: f.one.userId }, session: { id: 'listing' } }) } },
-      }),
-    { prefix: '/v1' },
-  );
-  const list = async query => {
-    const response = await app.inject({ url: `/v1/workspaces/${f.one.id}/skills?${new URLSearchParams(query)}` });
-    assert.equal(response.statusCode, 200, response.body);
-    return response.json();
-  };
+  const list = async (query = {}) =>
+    skills.list(f.one.id, f.one.userId, {
+      ...(query.search ? { search: query.search } : {}),
+      ...(query.limit ? { limit: Number(query.limit) } : {}),
+      ...(query.after ? { after: query.after } : {}),
+    });
   assert.deepEqual(await list({ search: 'Helios', limit: '1' }), { workspace: [], nextCursor: null });
   const first = await list({ limit: '1' });
   assert.deepEqual(
@@ -359,35 +337,23 @@ test(
       );
     }
     ids.sort();
-    const app = Fastify();
-    t.after(() => app.close());
-    await app.register(
-      async routes =>
-        registerSkills(routes, {
-          runtime: f.runtime,
-          auth: { api: { getSession: async () => ({ user: { id: f.member.userId }, session: { id: 'listing' } }) } },
-        }),
-      { prefix: '/v1' },
-    );
-    const base = `/v1/workspaces/${f.one.id}/skills?search=Helios`;
     let before = f.providerCalls.length;
-    const page = await app.inject({ url: `${base}&limit=1` });
-    assert.equal(page.statusCode, 200);
+    const page = await skills.list(f.one.id, f.member.userId, { search: 'Helios', limit: 1 });
     assert.deepEqual(
-      page.json().workspace.map(skill => skill.id),
+      page.workspace.map(skill => skill.id),
       [ids[0]],
     );
-    assert.equal(page.json().nextCursor, ids[0]);
+    assert.equal(page.nextCursor, ids[0]);
     assert.equal(f.providerCalls.length - before, 2);
     before = f.providerCalls.length;
-    const unavailable = await app.inject({ url: `${base}&limit=100` });
-    assert.equal(unavailable.statusCode, 503);
-    assert.deepEqual(unavailable.json(), { error: 'skill-operation-unavailable' });
+    await assert.rejects(
+      skills.list(f.one.id, f.member.userId, { search: 'Helios', limit: 100 }),
+      error => error?.code === 'skill-operation-unavailable' || /unavailable/i.test(String(error?.message)),
+    );
     assert.equal(f.providerCalls.length - before, 32);
-    const next = await app.inject({ url: `${base}&limit=1&after=${ids[0]}` });
-    assert.equal(next.statusCode, 200);
+    const next = await skills.list(f.one.id, f.member.userId, { search: 'Helios', limit: 1, after: ids[0] });
     assert.deepEqual(
-      next.json().workspace.map(skill => skill.id),
+      next.workspace.map(skill => skill.id),
       [ids[1]],
     );
   },

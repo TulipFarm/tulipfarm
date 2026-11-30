@@ -684,6 +684,9 @@ importers:
       '@opentelemetry/sdk-node':
         specifier: 0.220.0
         version: 0.220.0(@opentelemetry/api@1.9.0)
+      '@tulipfarm/test-harness':
+        specifier: workspace:*
+        version: link:../../packages/test-harness
       '@tulipfarm/typescript-config':
         specifier: workspace:*
         version: link:../../packages/typescript-config
@@ -872,6 +875,9 @@ importers:
       '@temporalio/worker':
         specifier: 1.24.0
         version: 1.24.0
+      '@tulipfarm/test-harness':
+        specifier: workspace:*
+        version: link:../test-harness
       '@tulipfarm/typescript-config':
         specifier: workspace:*
         version: link:../typescript-config
@@ -1273,6 +1279,9 @@ importers:
       '@octokit/graphql-schema':
         specifier: 15.26.1
         version: 15.26.1
+      '@tulipfarm/test-harness':
+        specifier: workspace:*
+        version: link:../test-harness
       '@tulipfarm/typescript-config':
         specifier: workspace:*
         version: link:../typescript-config
@@ -1856,6 +1865,31 @@ importers:
       ajv-formats:
         specifier: 3.0.1
         version: 3.0.1(ajv@8.20.0)
+
+  packages/test-harness:
+    dependencies:
+      '@temporalio/client':
+        specifier: 1.24.0
+        version: 1.24.0
+      '@tulipfarm/config':
+        specifier: workspace:*
+        version: link:../config
+      '@tulipfarm/observability':
+        specifier: workspace:*
+        version: link:../observability
+      pg:
+        specifier: 8.23.0
+        version: 8.23.0
+    devDependencies:
+      '@tulipfarm/typescript-config':
+        specifier: workspace:*
+        version: link:../typescript-config
+      '@types/node':
+        specifier: 26.6.3
+        version: 26.6.3
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
 
   packages/typescript-config: {}
 

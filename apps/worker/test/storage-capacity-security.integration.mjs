@@ -3,8 +3,8 @@ import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Pool, escapeLiteral } from 'pg';
-import { buildApp } from '../../api/src/app.ts';
-import { createAuth } from '../../api/src/auth.ts';
+import { startRustApiServer } from '@tulipfarm/test-harness/api-server';
+import { createTestSession } from '@tulipfarm/test-harness/auth';
 import { readMigrations } from '../../database/src/migrations.ts';
 import { startNativePostgres } from './capacity-native-postgres.mjs';
 import {
@@ -75,30 +75,19 @@ test(
       TEMPORAL_NAMESPACE: 'default',
     });
     for (const key of Object.keys(process.env)) if (/^(GOOGLE_|TURNSTILE_)/.test(key)) delete process.env[key];
-    let link;
-    const auth = createAuth(
-      identity,
-      async data => {
-        link = data.url;
-      },
-      async () => {},
-    );
-    await auth.api.signInMagicLink({
-      headers: new Headers({ origin: process.env.WEB_ORIGIN }),
-      body: { email: 'capacity@example.com', name: 'Capacity' },
+    const session = await createTestSession(identity, {
+      email: 'capacity@example.com',
+      name: 'Capacity',
+      secret: process.env.BETTER_AUTH_SECRET,
+      origin: process.env.WEB_ORIGIN,
     });
-    const verified = await auth.handler(new Request(link));
-    const cookie = verified.headers
-      .getSetCookie()
-      .map(value => value.split(';')[0])
-      .join('; ');
+    const cookie = session.cookie;
     assert.ok(cookie);
-    const session = await auth.api.getSession({ headers: new Headers({ cookie }) });
     const apis = [];
     for (let index = 0; index < 2; index++) {
-      const app = buildApp();
+      const app = await startRustApiServer({ env: { ...process.env } });
       apps.push(app);
-      apis.push(await app.listen({ host: '127.0.0.1', port: 0 }));
+      apis.push(app.origin);
     }
     const request = (replica, path = '/v1/auth/get-session') =>
       transport.request({

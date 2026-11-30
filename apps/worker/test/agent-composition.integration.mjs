@@ -13,9 +13,10 @@ import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations
 import { workspaceNames } from '../../../packages/workspace-storage/dist/runtime.js';
 import { AccessDenied } from '../../../packages/access/dist/index.js';
 import { createAgentComposition } from '../dist/agent-composition.js';
-import { createAuth } from '../../api/dist/auth.js';
-import { buildApp } from '../../api/dist/app.js';
-import { createTemporalClient } from '../../api/dist/temporal.js';
+import { startRustApiServer } from '@tulipfarm/test-harness/api-server';
+import { createTestSession } from '@tulipfarm/test-harness/auth';
+import { createTemporalClient } from '@tulipfarm/test-harness/temporal';
+import { startTurnstileStub } from '@tulipfarm/test-harness/turnstile';
 import {
   createTableWithRows,
   createWorkspaceMember,
@@ -65,12 +66,12 @@ test(
     const integrationPrivateValues = [];
     delete process.env.TURNSTILE_SITE_KEY;
     delete process.env.TURNSTILE_SECRET_KEY;
-    const originalFetch = globalThis.fetch;
-    t.mock.method(globalThis, 'fetch', async (url, options) => {
-      if (url !== 'https://challenges.cloudflare.com/turnstile/v0/siteverify') return originalFetch(url, options);
-      assert.equal(options.body.get('response'), 'XXXX.DUMMY.TOKEN.XXXX');
-      return Response.json({ success: true, metadata: { result_with_testing_key: true } });
+    const turnstile = await startTurnstileStub(request => {
+      assert.equal(request.response, 'XXXX.DUMMY.TOKEN.XXXX');
+      return { success: true, metadata: { result_with_testing_key: true } };
     });
+    process.env.TURNSTILE_SITEVERIFY_URL = turnstile.url;
+    t.after(() => turnstile.close());
     async function eventually(read, accepts, description) {
       for (let attempt = 0; attempt < 400; attempt++) {
         const value = await read();
@@ -172,27 +173,12 @@ test(
       ])
         delete ordinaryEnv[key];
       delete process.env.WORKSPACE_MIGRATION_KEY;
-      let link;
-      const auth = createAuth(
-        identityPool,
-        async data => {
-          link = data.url;
-        },
-        async () => {},
-      );
-      await auth.api.signInMagicLink({
-        headers: new Headers({ origin: 'http://localhost:5173' }),
-        body: { email: `${randomUUID()}@example.com`, name: 'Agent operator' },
-      });
-      const login = await auth.handler(new Request(link));
-      const headers = {
-        cookie: login.headers
-          .getSetCookie()
-          .map(value => value.split(';')[0])
-          .join('; '),
+      const session = await createTestSession(identityPool, {
+        email: `${randomUUID()}@example.com`,
+        name: 'Agent operator',
         origin: 'http://localhost:5173',
-      };
-      const session = await auth.api.getSession({ headers: new Headers(headers) });
+      });
+      const headers = session.headers;
       assert.ok(session?.user.id);
       if (process.env.AGENT_TEST_USE_LOCAL_WRITER_FOR_READS === '1') {
         process.env.R2_SOUL_READ_ACCESS_KEY_ID = process.env.R2_ACCESS_KEY_ID;
@@ -201,9 +187,8 @@ test(
       const reader = soulStorageConfig('read');
       assert.equal(reader.bucket, 'tulipfarm-cloud-soul-local');
       reader.client.destroy();
-      app = buildApp();
-      app.log.level = 'silent';
-      const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      app = await startRustApiServer({ env: { ...process.env } });
+      const address = app.origin;
       async function httpRequest(method, url, payload, requestHeaders = headers) {
         const response = await fetch(new URL(url, address), {
           method,
@@ -253,19 +238,12 @@ test(
       const schema = workspaceNames(workspace.id).schema;
       runtime = workspaceRuntime(identityPool);
       const agent = createAgentComposition(runtime);
-      await auth.api.signInMagicLink({
-        headers: new Headers({ origin: 'http://localhost:5173' }),
-        body: { email: `${randomUUID()}@example.com`, name: 'Agent member' },
+      const memberSession = await createTestSession(identityPool, {
+        email: `${randomUUID()}@example.com`,
+        name: 'Agent member',
+        origin: 'http://localhost:5173',
       });
-      const memberLogin = await auth.handler(new Request(link));
-      const memberHeaders = {
-        ...headers,
-        cookie: memberLogin.headers
-          .getSetCookie()
-          .map(value => value.split(';')[0])
-          .join('; '),
-      };
-      const memberSession = await auth.api.getSession({ headers: new Headers(memberHeaders) });
+      const memberHeaders = memberSession.headers;
       assert.ok(memberSession?.user.id);
       const governance = `/v1/workspaces/${workspace.id}/governance`;
       const businessMember = await createWorkspaceMember({
