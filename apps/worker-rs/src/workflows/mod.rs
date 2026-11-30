@@ -1,6 +1,7 @@
 //! Temporal workflows for `tulipfarm-worker`.
 
 pub mod core_infra;
+pub mod integrations;
 pub mod knowledge;
 
 use std::time::Duration;
@@ -14,6 +15,11 @@ use crate::activities::CoreActivities;
 pub use core_infra::{
     DeliverEmailWorkflow, ExecuteTableProposalWorkflow, PrepareAgentSaveWorkflow,
     SendEmailWorkflow,
+};
+pub use integrations::{
+    ConversationMaintenanceWorkflow, GmailHeartbeatWorkflow, RebuildRecommendationsWorkflow,
+    SkillImportWorkflow, SlackChannelAgentWorkflow, SlackDirectMessageFilesWorkflow,
+    SlackDirectMessageWorkflow, SlackLinkPromptWorkflow, WorkspaceMcpDiscoveryWorkflow,
 };
 pub use knowledge::{
     AtlassianKnowledgeSyncWorkflow, GithubKnowledgeSyncWorkflow, GoogleKnowledgeSyncWorkflow,

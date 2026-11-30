@@ -10,14 +10,17 @@ use tulipfarm_keep::KeepClient;
 use tulipfarm_keyring::Keyring;
 use tulipfarm_workspace_storage::WorkspaceRuntime;
 
-use crate::activities::{CoreActivities, KnowledgeActivities};
+use crate::activities::{CoreActivities, KnowledgeActivities, RecommendationActivities};
 use crate::config::WorkerConfig;
 use crate::workflows::{
-    AtlassianKnowledgeSyncWorkflow, DeliverEmailWorkflow, ExecuteTableProposalWorkflow,
-    GithubKnowledgeSyncWorkflow, GoogleKnowledgeSyncWorkflow, HealthCheckWorkflow,
-    KnowledgeDefaultsSyncWorkflow, KnowledgeIngestWorkflow, KnowledgeKeepSyncWorkflow,
-    KnowledgeRetentionPurgeWorkflow, PrepareAgentSaveWorkflow, SendEmailWorkflow,
-    SlackKnowledgeSyncWorkflow,
+    AtlassianKnowledgeSyncWorkflow, ConversationMaintenanceWorkflow, DeliverEmailWorkflow,
+    ExecuteTableProposalWorkflow, GithubKnowledgeSyncWorkflow, GmailHeartbeatWorkflow,
+    GoogleKnowledgeSyncWorkflow, HealthCheckWorkflow, KnowledgeDefaultsSyncWorkflow,
+    KnowledgeIngestWorkflow, KnowledgeKeepSyncWorkflow, KnowledgeRetentionPurgeWorkflow,
+    PrepareAgentSaveWorkflow, RebuildRecommendationsWorkflow, SendEmailWorkflow,
+    SkillImportWorkflow, SlackChannelAgentWorkflow, SlackDirectMessageFilesWorkflow,
+    SlackDirectMessageWorkflow, SlackKnowledgeSyncWorkflow, SlackLinkPromptWorkflow,
+    WorkspaceMcpDiscoveryWorkflow,
 };
 
 pub struct BuiltWorkers {
@@ -78,9 +81,35 @@ pub async fn build_workers(
             .register_workflow::<DeliverEmailWorkflow>()?
             .register_workflow::<ExecuteTableProposalWorkflow>()?
             .register_workflow::<PrepareAgentSaveWorkflow>()?
+            .register_workflow::<SlackLinkPromptWorkflow>()?
+            .register_workflow::<SlackDirectMessageWorkflow>()?
+            .register_workflow::<SlackDirectMessageFilesWorkflow>()?
+            .register_workflow::<SlackChannelAgentWorkflow>()?
+            .register_workflow::<GmailHeartbeatWorkflow>()?
+            .register_workflow::<WorkspaceMcpDiscoveryWorkflow>()?
+            .register_workflow::<SkillImportWorkflow>()?
+            .register_workflow::<ConversationMaintenanceWorkflow>()?
+            .register_workflow::<KnowledgeIngestWorkflow>()?
             .build();
         let worker = Worker::new(&runtime, client.clone(), worker_options)?;
         workers.push(("core", queue, worker));
+
+        let rec_queue = config.recommendations_task_queue();
+        let rec_options = WorkerOptions::new(rec_queue.clone())
+            .deployment_options(
+                WorkerDeploymentOptions::new(
+                    WorkerDeploymentVersion::builder()
+                        .deployment_name("tulipfarm-recommendations-worker-rust")
+                        .build_id("0.4.0-wave4")
+                        .build(),
+                )
+                .build(),
+            )
+            .register_activities(RecommendationActivities::new(workspace_runtime.clone()))
+            .register_workflow::<RebuildRecommendationsWorkflow>()?
+            .build();
+        let rec_worker = Worker::new(&runtime, client.clone(), rec_options)?;
+        workers.push(("recommendations", rec_queue, rec_worker));
     }
 
     if config.role.runs_knowledge()

@@ -2,12 +2,14 @@
 
 pub mod core_infra;
 pub mod email_delivery;
+pub mod integrations;
 pub mod knowledge_keep;
 pub mod knowledge_retention;
 pub mod knowledge_sync;
 
 use std::sync::Arc;
 use deadpool_postgres::Pool;
+use serde_json::Value;
 use temporalio_macros::activities;
 use temporalio_sdk::activities::{ActivityContext, ActivityError};
 use tulipfarm_keep::KeepClient;
@@ -18,6 +20,14 @@ use self::core_infra::{
     EmailMessage, EmailSenderConfig, deliver_email_by_id, prepare_agent_definition,
     publish_table_proposal, send_email,
 };
+use self::integrations::{
+    ConversationMaintenanceInput, SkillImportInput, SlackDmFilesInput, SlackFileAdmissionResult,
+    WorkspaceMcpDiscoveryInput, admit_slack_direct_message_files,
+    admit_slack_direct_message_unread_files, deliver_slack_channel_agent,
+    deliver_slack_direct_message, deliver_slack_link_prompt, discover_workspace_mcp,
+    prepare_skill_import, process_conversation_maintenance, process_gmail_heartbeat,
+};
+pub use self::integrations::RecommendationActivities;
 
 use self::knowledge_keep::{
     KnowledgeKeepBatchOutcome, KnowledgeKeepFailureKind, KnowledgeKeepOutcome, KnowledgeKeepWork,
@@ -134,6 +144,105 @@ impl CoreActivities {
             )));
         };
         prepare_agent_definition(rt, &workspace_id, &command_id)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "deliverSlackLinkPrompt")]
+    pub async fn deliver_slack_link_prompt(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        payload: Value,
+    ) -> Result<(), ActivityError> {
+        deliver_slack_link_prompt(self.workspace_runtime.as_deref(), &payload)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "deliverSlackDirectMessage")]
+    pub async fn deliver_slack_direct_message(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        payload: Value,
+    ) -> Result<(), ActivityError> {
+        deliver_slack_direct_message(self.workspace_runtime.as_deref(), &payload)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "admitSlackDirectMessageFiles")]
+    pub async fn admit_slack_direct_message_files(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: SlackDmFilesInput,
+    ) -> Result<SlackFileAdmissionResult, ActivityError> {
+        admit_slack_direct_message_files(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "admitSlackDirectMessageUnreadFiles")]
+    pub async fn admit_slack_direct_message_unread_files(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: SlackDmFilesInput,
+    ) -> Result<u32, ActivityError> {
+        admit_slack_direct_message_unread_files(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "deliverSlackChannelAgent")]
+    pub async fn deliver_slack_channel_agent(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        payload: Value,
+    ) -> Result<(), ActivityError> {
+        deliver_slack_channel_agent(self.workspace_runtime.as_deref(), &payload)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "processGmailHeartbeat")]
+    pub async fn process_gmail_heartbeat(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        workspace_id: String,
+    ) -> Result<(), ActivityError> {
+        process_gmail_heartbeat(self.workspace_runtime.as_deref(), &workspace_id)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "discoverWorkspaceMcp")]
+    pub async fn discover_workspace_mcp(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: WorkspaceMcpDiscoveryInput,
+    ) -> Result<(), ActivityError> {
+        discover_workspace_mcp(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "prepareSkillImport")]
+    pub async fn prepare_skill_import(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: SkillImportInput,
+    ) -> Result<(), ActivityError> {
+        prepare_skill_import(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "processConversationMaintenance")]
+    pub async fn process_conversation_maintenance(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: ConversationMaintenanceInput,
+    ) -> Result<(), ActivityError> {
+        process_conversation_maintenance(self.workspace_runtime.as_deref(), &input)
             .await
             .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }

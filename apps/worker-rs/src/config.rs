@@ -277,6 +277,14 @@ impl WorkerConfig {
         }
     }
 
+    pub fn recommendations_task_queue(&self) -> String {
+        if let Some(override_q) = &self.rust_task_queue_override {
+            format!("{override_q}-recommendations")
+        } else {
+            format!("{}-recommendations-rust-v1", self.base_task_queue)
+        }
+    }
+
     pub fn keep_live(&self) -> bool {
         self.keep.is_some()
     }
