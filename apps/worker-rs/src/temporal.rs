@@ -13,10 +13,13 @@ use tulipfarm_workspace_storage::WorkspaceRuntime;
 use crate::activities::{CoreActivities, KnowledgeActivities, RecommendationActivities};
 use crate::config::WorkerConfig;
 use crate::workflows::{
-    AtlassianKnowledgeSyncWorkflow, ConversationMaintenanceWorkflow, DeliverEmailWorkflow,
-    ExecuteTableProposalWorkflow, GithubKnowledgeSyncWorkflow, GmailHeartbeatWorkflow,
-    GoogleKnowledgeSyncWorkflow, HealthCheckWorkflow, KnowledgeDefaultsSyncWorkflow,
-    KnowledgeIngestWorkflow, KnowledgeKeepSyncWorkflow, KnowledgeRetentionPurgeWorkflow,
+    AgentEvalRunWorkflow, AgentPlanRecoveryWorkflow, AgentPlanStepWorkflow,
+    AgentTaskRecoveryWorkflow, AgentTaskStepWorkflow, AtlassianKnowledgeSyncWorkflow,
+    BoundedAgentToolWorkflow, BusinessWorkflowV1, ConversationMaintenanceWorkflow,
+    ConversationReplyWorkflow, DeliverEmailWorkflow, ExecuteTableProposalWorkflow,
+    GithubKnowledgeSyncWorkflow, GmailHeartbeatWorkflow, GoogleKnowledgeSyncWorkflow,
+    HealthCheckWorkflow, KnowledgeDefaultsSyncWorkflow, KnowledgeIngestWorkflow,
+    KnowledgeKeepSyncWorkflow, KnowledgeRetentionPurgeWorkflow, PlanDocumentWorkflow,
     PrepareAgentSaveWorkflow, RebuildRecommendationsWorkflow, SendEmailWorkflow,
     SkillImportWorkflow, SlackChannelAgentWorkflow, SlackDirectMessageFilesWorkflow,
     SlackDirectMessageWorkflow, SlackKnowledgeSyncWorkflow, SlackLinkPromptWorkflow,
@@ -35,6 +38,7 @@ pub struct BuiltWorkers {
 /// `TEMPORAL_RUST_TASK_QUEUE`, ensuring zero interference with live TS workers.
 pub async fn build_workers(
     config: &WorkerConfig,
+    authoring_pool: Option<Pool>,
     workspace_runtime: Option<Arc<WorkspaceRuntime>>,
     email_pool: Option<Pool>,
     email_keyring: Option<Arc<Keyring>>,
@@ -72,6 +76,7 @@ pub async fn build_workers(
                 .build(),
             )
             .register_activities(CoreActivities::new(
+                authoring_pool,
                 workspace_runtime.clone(),
                 email_pool,
                 email_keyring,
@@ -90,6 +95,15 @@ pub async fn build_workers(
             .register_workflow::<SkillImportWorkflow>()?
             .register_workflow::<ConversationMaintenanceWorkflow>()?
             .register_workflow::<KnowledgeIngestWorkflow>()?
+            .register_workflow::<ConversationReplyWorkflow>()?
+            .register_workflow::<BoundedAgentToolWorkflow>()?
+            .register_workflow::<BusinessWorkflowV1>()?
+            .register_workflow::<AgentTaskStepWorkflow>()?
+            .register_workflow::<AgentTaskRecoveryWorkflow>()?
+            .register_workflow::<AgentPlanStepWorkflow>()?
+            .register_workflow::<AgentPlanRecoveryWorkflow>()?
+            .register_workflow::<PlanDocumentWorkflow>()?
+            .register_workflow::<AgentEvalRunWorkflow>()?
             .build();
         let worker = Worker::new(&runtime, client.clone(), worker_options)?;
         workers.push(("core", queue, worker));

@@ -1,5 +1,6 @@
 //! Temporal workflows for `tulipfarm-worker`.
 
+pub mod agents;
 pub mod core_infra;
 pub mod integrations;
 pub mod knowledge;
@@ -11,6 +12,12 @@ use temporalio_macros::{workflow, workflow_methods};
 use temporalio_workflow::{ActivityOptions, WorkflowContext, WorkflowResult};
 
 use crate::activities::CoreActivities;
+
+pub use agents::{
+    AgentEvalRunWorkflow, AgentPlanRecoveryWorkflow, AgentPlanStepWorkflow,
+    AgentTaskRecoveryWorkflow, AgentTaskStepWorkflow, BoundedAgentToolWorkflow,
+    BusinessWorkflowV1, ConversationReplyWorkflow, PlanDocumentWorkflow,
+};
 
 pub use core_infra::{
     DeliverEmailWorkflow, ExecuteTableProposalWorkflow, PrepareAgentSaveWorkflow,

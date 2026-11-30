@@ -1,5 +1,6 @@
 //! Temporal activity implementations for `tulipfarm-worker`.
 
+pub mod agents;
 pub mod core_infra;
 pub mod email_delivery;
 pub mod integrations;
@@ -15,6 +16,16 @@ use temporalio_sdk::activities::{ActivityContext, ActivityError};
 use tulipfarm_keep::KeepClient;
 use tulipfarm_keyring::Keyring;
 use tulipfarm_workspace_storage::WorkspaceRuntime;
+
+use self::agents::{
+    AdvanceAgentPlanResult, AdvanceWorkflowResult, AgentEvalRunInput, AgentPlanStepInput,
+    AgentTaskStepInput, AgentTaskStepResult, BoundedAgentToolInput, BoundedToolStepResult,
+    BusinessWorkflowInput, ConversationReplyInput, PlanDocumentInput, PlanSpecialistRequest,
+    advance_agent_plan, advance_business_workflow, discover_ready_workspaces, execute_agent_tool,
+    fail_plan_document, generate_conversation_title, prepare_plan_document, process_agent_task_step,
+    process_conversation_reply, publish_plan_document, recover_workspace_page, run_agent_eval,
+    run_plan_specialist,
+};
 
 use self::core_infra::{
     EmailMessage, EmailSenderConfig, deliver_email_by_id, prepare_agent_definition,
@@ -41,6 +52,7 @@ use self::knowledge_sync::{
 
 #[derive(Clone)]
 pub struct CoreActivities {
+    pub authoring_pool: Option<Pool>,
     pub workspace_runtime: Option<Arc<WorkspaceRuntime>>,
     pub email_pool: Option<Pool>,
     pub email_keyring: Option<Arc<Keyring>>,
@@ -50,11 +62,13 @@ pub struct CoreActivities {
 
 impl CoreActivities {
     pub fn new(
+        authoring_pool: Option<Pool>,
         workspace_runtime: Option<Arc<WorkspaceRuntime>>,
         email_pool: Option<Pool>,
         email_keyring: Option<Arc<Keyring>>,
     ) -> Self {
         Self {
+            authoring_pool,
             workspace_runtime,
             email_pool,
             email_keyring,
@@ -243,6 +257,213 @@ impl CoreActivities {
         input: ConversationMaintenanceInput,
     ) -> Result<(), ActivityError> {
         process_conversation_maintenance(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "processConversationReply")]
+    pub async fn process_conversation_reply(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: ConversationReplyInput,
+    ) -> Result<(), ActivityError> {
+        process_conversation_reply(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "deliverConversationReply")]
+    pub async fn deliver_conversation_reply(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: ConversationReplyInput,
+    ) -> Result<(), ActivityError> {
+        process_conversation_reply(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "generateConversationTitle")]
+    pub async fn generate_conversation_title(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        workspace_id: String,
+        conversation_id: String,
+    ) -> Result<bool, ActivityError> {
+        generate_conversation_title(
+            self.workspace_runtime.as_deref(),
+            &workspace_id,
+            &conversation_id,
+        )
+        .await
+        .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "executeAgentTool")]
+    pub async fn execute_agent_tool(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: BoundedAgentToolInput,
+    ) -> Result<BoundedToolStepResult, ActivityError> {
+        execute_agent_tool(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "advanceWorkflow")]
+    pub async fn advance_workflow(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: BusinessWorkflowInput,
+    ) -> Result<AdvanceWorkflowResult, ActivityError> {
+        advance_business_workflow(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "processAgentTask")]
+    pub async fn process_agent_task(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: AgentTaskStepInput,
+    ) -> Result<AgentTaskStepResult, ActivityError> {
+        process_agent_task_step(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "processAgentTaskStep")]
+    pub async fn process_agent_task_step(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: AgentTaskStepInput,
+    ) -> Result<AgentTaskStepResult, ActivityError> {
+        process_agent_task_step(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "discoverAgentTaskWorkspaces")]
+    pub async fn discover_agent_task_workspaces(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        after: Option<String>,
+        limit: i64,
+    ) -> Result<Vec<String>, ActivityError> {
+        discover_ready_workspaces(self.authoring_pool.as_ref(), after, limit)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "recoverAgentTaskPage")]
+    pub async fn recover_agent_task_page(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        workspace_id: String,
+    ) -> Result<u32, ActivityError> {
+        recover_workspace_page(self.workspace_runtime.as_deref(), &workspace_id, "agent-task")
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "advanceAgentPlan")]
+    pub async fn advance_agent_plan(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: AgentPlanStepInput,
+    ) -> Result<AdvanceAgentPlanResult, ActivityError> {
+        advance_agent_plan(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "runPlanSpecialist")]
+    pub async fn run_plan_specialist(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        req: PlanSpecialistRequest,
+    ) -> Result<(), ActivityError> {
+        run_plan_specialist(self.workspace_runtime.as_deref(), &req)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "discoverAgentPlanWorkspaces")]
+    pub async fn discover_agent_plan_workspaces(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        after: Option<String>,
+        limit: i64,
+    ) -> Result<Vec<String>, ActivityError> {
+        discover_ready_workspaces(self.authoring_pool.as_ref(), after, limit)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "recoverAgentPlanPage")]
+    pub async fn recover_agent_plan_page(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        workspace_id: String,
+    ) -> Result<u32, ActivityError> {
+        recover_workspace_page(self.workspace_runtime.as_deref(), &workspace_id, "agent-plan")
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "preparePlanDocument")]
+    pub async fn prepare_plan_document(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: PlanDocumentInput,
+    ) -> Result<Value, ActivityError> {
+        prepare_plan_document(self.workspace_runtime.as_deref(), &input)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "renderPlanDocument")]
+    pub async fn render_plan_document(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        _prepared: Value,
+    ) -> Result<Value, ActivityError> {
+        Err(ActivityError::from(std::io::Error::other(
+            "renderPlanDocument must be dispatched to the render task queue",
+        )))
+    }
+
+    #[activity(name = "publishPlanDocument")]
+    pub async fn publish_plan_document(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: PlanDocumentInput,
+        rendered: Value,
+    ) -> Result<(), ActivityError> {
+        publish_plan_document(self.workspace_runtime.as_deref(), &input, &rendered)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "failPlanDocument")]
+    pub async fn fail_plan_document(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: PlanDocumentInput,
+        reason: String,
+    ) -> Result<(), ActivityError> {
+        fail_plan_document(self.workspace_runtime.as_deref(), &input, &reason)
+            .await
+            .map_err(|e| ActivityError::from(std::io::Error::other(e)))
+    }
+
+    #[activity(name = "runAgentEval")]
+    pub async fn run_agent_eval(
+        self: Arc<Self>,
+        _ctx: ActivityContext,
+        input: AgentEvalRunInput,
+    ) -> Result<(), ActivityError> {
+        run_agent_eval(self.workspace_runtime.as_deref(), &input)
             .await
             .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }

@@ -55,6 +55,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let built = temporal::build_workers(
         &config,
+        authoring_pool.clone(),
         workspace_runtime.clone(),
         email_pool.clone(),
         email_keyring,
