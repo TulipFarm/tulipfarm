@@ -1968,7 +1968,7 @@ async fn list_agents_handler(
                                         a.owning_team_id, a.archived_at, a.policy_version,
                                         sr.definition_revision, sr.projection
                                  FROM {t_agents} a
-                                 LEFT JOIN {t_saved} sr
+                                 INNER JOIN {t_saved} sr
                                    ON sr.agent_id = a.id AND sr.soul_revision = a.saved_revision
                                  WHERE a.deleted_at IS NULL AND {arch_clause}
                                    AND ({is_admin} OR {grant_sql})
@@ -2056,6 +2056,18 @@ async fn authoring_context_handler(
                     let actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
                             .await?;
+                    let t_soul_head = qualified(&tx.schema, "tf_soul_head");
+                    let head_row = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!("SELECT revision FROM {t_soul_head} WHERE id = 1"),
+                            &[],
+                        )
+                        .await?;
+                    let current_soul_revision = head_row
+                        .map(|r| r.get::<_, String>("revision"))
+                        .unwrap_or_else(|| "0".repeat(40));
                     let t_teams = qualified(&tx.schema, "tf_teams");
                     let team_rows = if actor.is_admin {
                         tx.tx
@@ -2079,13 +2091,16 @@ async fn authoring_context_handler(
                             json!({
                                 "id": r.get::<_, Uuid>("id"),
                                 "name": r.get::<_, String>("name"),
+                                "canAssign": true,
                             })
                         })
                         .collect();
                     Ok::<_, AgentApiError>(json!({
+                        "currentSoulRevision": current_soul_revision,
                         "canCreate": true,
                         "isAdmin": actor.is_admin,
                         "teams": teams,
+                        "builtinSkills": [],
                     }))
                 })
             },
@@ -2215,13 +2230,18 @@ async fn get_agent_handler(
                         .iter()
                         .map(|r| {
                             json!({
-                                "activationId": r.get::<_, Uuid>("id"),
-                                "definitionRevision": r.get::<_, String>("definition_revision"),
+                                "id": r.get::<_, Uuid>("id"),
+                                "revision": r.get::<_, String>("definition_revision"),
                                 "scope": r.get::<_, Value>("scope"),
                             })
                         })
                         .collect();
                     let archived_at: Option<DateTime<Utc>> = row.get("archived_at");
+                    let capabilities = if actor.is_admin {
+                        vec!["read", "edit", "delete", "invoke", "manage"]
+                    } else {
+                        vec!["read", "edit", "invoke"]
+                    };
                     Ok::<_, AgentApiError>(json!({
                         "id": row.get::<_, Uuid>("id"),
                         "name": row.get::<_, Option<String>>("display_name").unwrap_or_else(|| "Agent".to_string()),
@@ -2235,6 +2255,7 @@ async fn get_agent_handler(
                         "archivedAt": archived_at.map(|t| t.to_rfc3339()),
                         "projection": row.get::<_, Option<Value>>("projection"),
                         "definition": row.get::<_, Option<Value>>("definition"),
+                        "capabilities": capabilities,
                         "activations": activations,
                     }))
                 })
