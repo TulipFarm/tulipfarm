@@ -6,8 +6,7 @@ import { fixture } from '../../workspace-storage/test/integration/fixture.mjs';
 import { createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { createFiles } from '@tulipfarm/files';
 import { workspaceTableMigrations } from '../../workspaces/dist/table-migrations.js';
-import { createKnowledgeKeepFeed, createKnowledgeRetention, createLocalKnowledge } from '../dist/index.js';
-import { fakeKnowledgeKeep } from './fake-keep.mjs';
+import { createKnowledgeRetention, createLocalKnowledge } from '../dist/index.js';
 
 test('Knowledge retention purge', async t => {
   const db = await fixture();
@@ -40,9 +39,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         read: async key => bytes.get(key),
       });
       const local = createLocalKnowledge({ runtime, files });
-      const keep = fakeKnowledgeKeep();
       const live = { on: true };
-      const feed = createKnowledgeKeepFeed({ runtime, client: () => keep.client });
       const retention = createKnowledgeRetention({ runtime, keepLive: () => live.on });
       const query = async (sql, values = []) => (await db.platform.query(sql, values)).rows;
       async function note(text) {
@@ -64,7 +61,16 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         });
       }
       async function drainKeep() {
-        for (const work of await feed.due(ws.id, null, 100)) await feed.sync(ws.id, work.document_id);
+        await query(
+          `INSERT INTO ${table('tf_keep_knowledge')} (document_id, publication_id, held)
+           SELECT id, current_publication_id, true FROM ${table('documents')}
+            WHERE tombstoned_at IS NULL AND current_publication_id IS NOT NULL
+           ON CONFLICT (document_id) DO UPDATE SET publication_id=EXCLUDED.publication_id, held=true`,
+        );
+        await query(
+          `UPDATE ${table('tf_keep_knowledge')} k SET held=false
+           FROM ${table('documents')} d WHERE d.id=k.document_id AND d.tombstoned_at IS NOT NULL`,
+        );
       }
       // Moves a tombstone back in time, as if its 30 days of retention had passed.
       const expire = documentId =>

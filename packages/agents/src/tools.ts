@@ -5,7 +5,6 @@ import { fileNameSchema } from '@tulipfarm/files/contracts';
 import { invokeBoundedKnowledge, withKnowledgeRetrieveGrant } from './knowledge-retrieval.ts';
 import { presentChoiceSchema } from '@tulipfarm/conversations/request-contracts';
 import { budPreferenceAskSchema, budPreferenceProposeSchema } from '@tulipfarm/conversations/bud-contracts';
-import { createBudAssistant } from '@tulipfarm/conversations/bud-assistant';
 import { renameLegacyToolCall } from '@tulipfarm/conversations/tool-activity';
 import type { ConversationPlanning } from '@tulipfarm/conversations/runtime';
 import type { ReviewCardReference, ReviewCardState } from '@tulipfarm/conversations/results';
@@ -61,7 +60,6 @@ import { deferNewTablePlans, repairImportPlans, tableNameKey } from './import-pl
 import { repairProposalShape } from './proposal-repair.ts';
 import { agentDefinitionSchema } from './contracts.ts';
 import { AgentError, soulRevisionSchema } from './saved-contracts.ts';
-import { memoryError } from './memory-drafts.ts';
 import { createAuthoringDrafts } from './drafts.ts';
 import { agentModelContext } from './model-availability.ts';
 import {
@@ -2633,9 +2631,8 @@ export function createChatTools(
       case 'memory.forget': {
         if (!context.origin) throw new AccessDenied();
         try {
-          return await invokeMemory(runtime, workspaceId, actor, callId, context.origin, call);
-        } catch (thrown) {
-          const error = memoryError(thrown);
+          return await invokeMemory();
+        } catch (error) {
           if (!(error instanceof AgentError)) throw error;
           if (error.code === 'memory-service-unavailable')
             return {
@@ -4192,16 +4189,7 @@ export function createChatTools(
     }
     if (call.tool === 'bud.preference.ask' || call.tool === 'bud.preference.propose') {
       if (!context.origin || telemetryRuntime !== 'chat') throw new AccessDenied();
-      return {
-        result: await createBudAssistant(runtime).propose(
-          context.workspaceId,
-          context.actor,
-          context.callId,
-          context.origin,
-          call,
-        ),
-        sources: [{ kind: 'private-conversation' as const, conversationId: context.origin.conversationId }],
-      };
+      throw new AgentError('memory-service-unavailable', 503);
     }
     if (
       call.tool === 'plans.create' ||
@@ -4835,49 +4823,8 @@ const noKnowledgeChange = (error: string, instruction: string) => ({
   instruction: `Nothing changed. ${instruction}`,
 });
 
-async function invokeMemory(
-  runtime: AgentStorage,
-  workspaceId: string,
-  actor: HumanActor,
-  callId: string,
-  origin: Parameters<ReturnType<typeof createAuthoringDrafts>['change']>[3],
-  call: Extract<FrameworkCall, { tool: 'memory.read' | 'memory.edit' | 'memory.forget' }>,
-) {
-  const drafts = createAuthoringDrafts(runtime);
-  if (call.tool === 'memory.read') return drafts.readMemory(workspaceId, actor, origin.conversationId, call.path);
-  if (call.tool === 'memory.forget') {
-    const names = await drafts.forgetMemory(workspaceId, actor, origin, call.text, call.path);
-    return names.length > 0
-      ? {
-          status: 'applied',
-          // The chat shows this as "Updated memory <title>".
-          change: { store: 'memory', operation: 'forget', title: names.join(', ').slice(0, 512) },
-          instruction:
-            'The text is forgotten for good. Confirm it briefly in one sentence without repeating the forgotten text.',
-        }
-      : {
-          error: 'not-found',
-          instruction:
-            'Nothing was removed: memory does not contain that exact text. Call memory.read and copy it exactly.',
-        };
-  }
-  const saved = await drafts.writeMemory(workspaceId, actor, callId, origin, {
-    path: call.path,
-    content: call.content,
-    expectedRevisionId: call.revisionId,
-    ...(call.name === undefined ? {} : { name: call.name }),
-    ...(call.description === undefined ? {} : { description: call.description }),
-  });
-  if (saved.operation === 'unchanged')
-    return { error: 'no-change', instruction: 'Nothing changed. The file already says exactly this.' };
-  return {
-    status: 'applied',
-    change: { store: 'memory', operation: 'edit', title: saved.file.name },
-    path: saved.file.path,
-    revisionId: saved.file.revisionId,
-    instruction:
-      'Memory is updated. If the human asked for this, confirm it briefly in one sentence; otherwise carry on without mentioning it.',
-  };
+async function invokeMemory(): Promise<never> {
+  throw new AgentError('memory-service-unavailable', 503);
 }
 async function knowledgeProposal(
   knowledge: KnowledgeDrafts,

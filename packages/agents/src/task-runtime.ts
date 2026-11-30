@@ -88,8 +88,6 @@ import {
   withTaskTelemetry,
 } from './task-telemetry.ts';
 import { errorAttributes, log } from '@tulipfarm/observability';
-import { readPersonalMemoryContext } from '@tulipfarm/conversations/personal-memory';
-import { readAgentLessonsContext } from './agent-lessons.ts';
 import { messageLinks } from '@tulipfarm/conversations/links';
 import { defaultImageInputLimits, type ResolvedModel } from '@tulipfarm/config';
 import {
@@ -956,16 +954,12 @@ export function createTaskRuntime(
           `UPDATE ${relation(tx, 'tf_agent_task_steps')} SET mcp_sources=$3 WHERE run_id=$1 AND step=$2`,
           [runId, step.step, JSON.stringify(await taskMcpSources(tx, owner, taskId, runId))],
         );
-      const personalMemory = await readPersonalMemoryContext(tx, owner);
-      const lessons = await readAgentLessonsContext(workspaceId, task.agentId);
       const input = agentModelInputSchema.parse({
         prompt,
         definition: c.definition,
         scope: task.scope,
         procedures: c.procedures,
         task: true,
-        personalMemory,
-        ...(lessons ? { lessons } : {}),
         ...(catalog ? { mcp: catalog.model } : {}),
         ...(materializing?.content ? { files: materializing.content } : {}),
         ...(imageGenerationOffered(c.definition.tools) ? { images: true as const } : {}),
@@ -1277,8 +1271,7 @@ export function createTaskRuntime(
           );
           if (canonicalJson(current.model) !== canonicalJson(claim.input.mcp)) throw new AccessDenied();
         }
-        const personalMemory = await readPersonalMemoryContext(tx, c.owner);
-        const input = { ...claim.input, personalMemory };
+        const input = { ...claim.input };
         // A concurrent edit may enlarge the request beyond its admitted credit/context reservation.
         if (Buffer.byteLength(JSON.stringify(input)) > Buffer.byteLength(JSON.stringify(claim.input)))
           return { request: Promise.resolve({ ...failed('unavailable'), dispatch: 'not-started' as const }) };

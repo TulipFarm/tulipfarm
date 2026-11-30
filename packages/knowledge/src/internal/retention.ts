@@ -1,5 +1,4 @@
 import { lockAuthorization } from '@tulipfarm/access';
-import { keepConfiguration } from '@tulipfarm/config/keep';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { z } from 'zod';
 import { knowledgeTenantRuntime, type KnowledgeRuntime, type KnowledgeTransaction } from '../storage-ports.ts';
@@ -22,10 +21,7 @@ export type KnowledgeRetentionDependencies = {
  * documents left. It takes the workspace's shared authorization lock, like a sync, and skips a document that Keep
  * still holds, that a sync of its source holds the lease for, or that another transaction has locked.
  */
-export function createKnowledgeRetention({
-  runtime,
-  keepLive = () => keepConfiguration().status === 'configured',
-}: KnowledgeRetentionDependencies) {
+export function createKnowledgeRetention({ runtime, keepLive = () => false }: KnowledgeRetentionDependencies) {
   const tenant = knowledgeTenantRuntime(runtime);
   const installed = (tx: KnowledgeTransaction) => tx.commonVersion >= knowledgePurgeVersion;
   const table = (tx: KnowledgeTransaction, name: string) => qualified(tx.schema, name);

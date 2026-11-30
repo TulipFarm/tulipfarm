@@ -88,10 +88,6 @@
       "types": "./dist/public-web.d.ts",
       "default": "./dist/public-web.js"
     },
-    "./keep": {
-      "types": "./dist/keep.d.ts",
-      "default": "./dist/keep.js"
-    },
     "./browser-host": {
       "types": "./dist/browser-host.d.ts",
       "default": "./dist/browser-host.js"

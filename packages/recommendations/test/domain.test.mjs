@@ -11,8 +11,6 @@ import {
   recommendationPolicy,
   validateGeneratedRecommendations,
 } from '../dist/index.js';
-import { configureKeepPersonalMemory } from '@tulipfarm/conversations/personal-memory';
-import { fakeKeep } from '../../conversations/test/fake-keep.mjs';
 
 const fresh = {
   slack: false,
@@ -263,21 +261,7 @@ test('saved row decoding rejects corrupt items, ordering, sources and unsafe Pos
   assert.equal((await readSavedRecommendations(readTx([saved({ refresh_generation: 7n })]), memberId)).version, 7);
 });
 
-test('bounded context keeps own memory, denies an unreadable table, and never reads provider feeds', async t => {
-  const keep = fakeKeep();
-  const text = 'Use short checklists.';
-  let scope;
-  const client = {
-    ...keep.client,
-    async history(input) {
-      if (!scope) {
-        scope = input.scope;
-        await keep.client.write({ scope, text });
-      }
-      return keep.client.history(input);
-    },
-  };
-  t.after(configureKeepPersonalMemory({ client }));
+test('bounded context denies an unreadable table and never reads provider feeds', async () => {
   const queries = [];
   const tx = {
     schema: 'ws_test',
@@ -312,16 +296,10 @@ test('bounded context keeps own memory, denies an unreadable table, and never re
   };
   const actor = { kind: 'human', membershipId: memberId, userId };
   const first = await collectRecommendationContext(tx, actor);
-  await keep.client.write({ scope, text, expectedRevisionId: (await keep.client.read({ scope })).value.revisionId });
   const second = await collectRecommendationContext(tx, actor);
   assert.equal(first.fingerprint, second.fingerprint);
-  assert.notEqual(
-    first.sources.find(source => source.kind === 'memory').revision,
-    second.sources.find(source => source.kind === 'memory').revision,
-  );
   assert.equal(first.signals.table, null);
   assert.equal(JSON.stringify(first).includes('Hidden payroll'), false);
-  assert.equal(first.context.entries.find(source => source.kind === 'memory').content, text);
   assert.equal(
     queries.some(sql => /FROM .*"hidden_payroll"/.test(sql)),
     false,

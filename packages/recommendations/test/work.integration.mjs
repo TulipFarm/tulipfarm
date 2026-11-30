@@ -9,7 +9,6 @@ import {
 } from '@tulipfarm/workspace-storage/recommendations';
 import { fixture } from '../../workspace-storage/test/integration/fixture.mjs';
 import { createRecommendationWork } from '../src/work.ts';
-import { createPersonalMemoryService } from '../../conversations/src/personal-memory.ts';
 
 test(
   'durable member claims fence late output, retain pending events and stop terminal retries',
@@ -88,30 +87,21 @@ test(
         'budget-paused',
       );
 
-      const memory = createPersonalMemoryService(runtime);
-      await memory.save(w.id, w.userId, { content: 'Private fixture', expectedRevision: 0 });
-      const count = async () =>
-        (await db.platform.query(`SELECT count(*)::int AS count FROM ${table('tf_recommendation_events')}`)).rows[0]
-          .count;
-      const before = await count();
-      await memory.read(w.id, w.userId);
-      await memory.save(w.id, w.userId, { content: 'Private fixture', expectedRevision: 1 });
-      assert.equal(await count(), before, 'reads and identical saved memory do not enqueue');
+      await event();
       await due();
       const privateClaim = await work.claim(w.id, w.membershipId);
       assert.equal(await work.saveOutput(w.id, privateClaim, snapshot), true);
       assert.deepEqual(await work.output(w.id, privateClaim), snapshot);
-      await memory.delete(w.id, w.userId, { expectedRevision: 2 });
-      assert.equal(await count(), before + 1);
+      await event();
       assert.equal(
         (await db.platform.query(`SELECT * FROM ${table('tf_recommendation_snapshots')}`)).rowCount,
         0,
-        'deleting private input removes output in the same transaction',
+        'invalidating private input removes output in the same transaction',
       );
       assert.equal(
         await work.output(w.id, privateClaim),
         undefined,
-        'deleted memory cannot recover an old private output receipt',
+        'invalidated input cannot recover an old private output receipt',
       );
       assert.equal((await db.platform.query(`SELECT * FROM ${table('tf_recommendation_results')}`)).rowCount, 0);
       assert.equal(await work.publish(w.id, privateClaim, snapshot), 'superseded');

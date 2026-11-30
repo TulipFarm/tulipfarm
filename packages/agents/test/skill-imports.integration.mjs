@@ -13,15 +13,9 @@ import { createChatTools } from '../src/tools.ts';
 import { AccessDenied } from '@tulipfarm/access';
 import { createConversations } from '../../conversations/src/index.ts';
 import { createConversationExecutor } from '../../conversations/src/runtime.ts';
-import { configureKeepPersonalMemory, createPersonalMemoryService } from '../../conversations/src/personal-memory.ts';
-import { fakeKeep } from '../../conversations/test/fake-keep.mjs';
 import { memorySkillBytes, reviewSkillDraft, skillDraftImports } from './skill-draft-fixture.mjs';
 
-const keep = fakeKeep();
-configureKeepPersonalMemory({ client: keep.client });
-(await import('@tulipfarm/conversations/personal-memory')).configureKeepPersonalMemory({ client: keep.client });
-
-test('a chat can review and install its own memory-derived procedure without sharing its draft', async () => {
+test('a chat can review and install its own procedure without sharing its draft', async () => {
   const db = await fixture();
   let runtime;
   try {
@@ -39,11 +33,6 @@ test('a chat can review and install its own memory-derived procedure without sha
       other.membershipId,
       other.userId,
     ]);
-    const memory = createPersonalMemoryService(runtime);
-    const savedMemory = await memory.save(w.id, w.userId, {
-      content: 'Use a short weekly summary.',
-      expectedRevision: 0,
-    });
     const bytes = memorySkillBytes();
     const tools = createChatTools(runtime, { objects: { snapshots: bytes } });
     const imports = skillDraftImports(runtime, bytes);
@@ -71,7 +60,6 @@ test('a chat can review and install its own memory-derived procedure without sha
     };
     let draft;
     const executor = createConversationExecutor(runtime, async input => {
-      assert.match((await input.readPersonalMemory()).content, /Use a short weekly summary\./);
       draft = await input.executeTool('skills.draft', false, context =>
         createChatTools(context.runtime, { objects: { snapshots: bytes } }).invokeWithSources(context, call),
       );
@@ -91,12 +79,6 @@ test('a chat can review and install its own memory-derived procedure without sha
     );
     const prepared = await objects.readPrepared(w.id, actor, id);
     assert.match(Buffer.from(prepared.files[0].bytes).toString(), /name: "weekly-summary"/);
-    for (const name of ['tf_skill_imports', 'tf_skill_packages']) {
-      const { sources } = (await db.platform.query(`SELECT sources FROM ${table(name)} WHERE id=$1`, [id])).rows[0];
-      assert.ok(
-        sources.some(source => source.kind === 'personal-memory' && source.membershipId === actor.membershipId),
-      );
-    }
     await assert.rejects(imports.read(w.id, other, id), AccessDenied);
     await assert.rejects(objects.readPrepared(w.id, other, id), AccessDenied);
     await assert.rejects(
@@ -122,7 +104,6 @@ test('a chat can review and install its own memory-derived procedure without sha
     assert.equal(receipt.activeRevision, receipt.savedRevision);
     assert.equal((await imports.read(w.id, actor, id)).status, 'installed');
     assert.deepEqual(await imports.approve(w.id, w.userId, id, decision), [receipt]);
-    await memory.delete(w.id, w.userId, { expectedRevision: savedMemory.revision });
     await db.platform.query(`UPDATE ${table('tf_memberships')} SET role='member' WHERE id=$1`, [other.membershipId]);
     await db.platform.query(
       `INSERT INTO ${table('tf_skill_person_grants')} (skill_id,membership_id,permission) SELECT $1,$2,unnest(ARRAY['read','use'])`,

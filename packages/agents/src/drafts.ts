@@ -46,16 +46,6 @@ import { createProjectDrafts } from './project-drafts.ts';
 import { createFileDrafts } from './file-drafts.ts';
 import { createFileShareDrafts } from './file-share-drafts.ts';
 import { createKnowledgeDrafts } from './knowledge-drafts.ts';
-import { applyMemory, memoryError, memoryStale, requireMemoryChat } from './memory-drafts.ts';
-import {
-  forgetOwnMemoryText,
-  keepForgetScrubVersion,
-  listOwnMemoryFiles,
-  readOwnMemoryFile,
-  readOwnMemoryForModel,
-  writeOwnMemoryFile,
-  type SaveMemoryFile,
-} from '@tulipfarm/conversations/personal-memory';
 import type { FileBytes } from '@tulipfarm/files';
 import type { GitHubSubscriptions } from '@tulipfarm/workflows/github-triggers';
 import type { Work } from '@tulipfarm/workflows/contracts';
@@ -329,7 +319,7 @@ export function createAuthoringDrafts(
     if (proposal.kind === 'files') return createFileDrafts(bound, workspaceId).stale(tx, proposal);
     if (proposal.kind === 'file-share') return createFileShareDrafts(bound, workspaceId).stale(tx, actor, proposal);
     if (proposal.kind === 'knowledge') return createKnowledgeDrafts(bound, workspaceId).stale(actor, proposal);
-    if (proposal.kind === 'memory') return memoryStale(tx, actor, proposal);
+    if (proposal.kind === 'memory') return true;
     if (proposal.kind === 'task-comment') return !(await rowExists(tx, proposal.input.tableId, proposal.input.rowId));
     if (proposal.kind === 'row') {
       const { tableId, expectedAppliedRevision } = proposal.input;
@@ -613,7 +603,7 @@ export function createAuthoringDrafts(
     ]);
     return transaction(workspaceId, actor, parsed.kind.startsWith('workflow'), async (tx, _actor, bound) => {
       await owned(tx, actor, origin.conversationId);
-      if (parsed.kind === 'memory') await requireMemoryChat(tx, actor, origin.conversationId);
+      if (parsed.kind === 'memory') throw new AgentError('memory-service-unavailable', 503);
       const proposal = parsed.kind === 'workflow' ? await chatWorkflow(tx, origin.conversationId, parsed) : parsed;
       await requireNoMcpDerived(tx, [
         { kind: 'private-conversation', conversationId: origin.conversationId },
@@ -1105,9 +1095,7 @@ export function createAuthoringDrafts(
           await postComment(tx, actor, tableId, rowId, { body, mentions, attachmentIds }, id);
           outcome = { kind: 'task-comment', itemId: id };
         } else if (proposal.kind === 'memory') {
-          // The chat may have moved into a project since the card was drafted.
-          await requireMemoryChat(tx, actor, chatId);
-          outcome = await applyMemory(tx, actor, proposal);
+          throw new AgentError('memory-service-unavailable', 503);
         } else
           outcome =
             proposal.kind === 'row'
@@ -1134,81 +1122,33 @@ export function createAuthoringDrafts(
         `INSERT INTO ${relation(tx, 'tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$3,$4,$5)`,
         [id, actor.membershipId, input.commandId, input, outcome],
       );
-      // Confirmed or not, the card stops holding the text the member asked to forget.
-      if (
-        row.proposal.kind === 'memory' &&
-        row.proposal.input.operation === 'forget' &&
-        ((tx as { commonVersion?: number }).commonVersion ?? 0) >= keepForgetScrubVersion
-      )
-        await tx.client.query(`SELECT ${relation(tx, 'tf_clear_memory_forget')}($1)`, [id]);
       return outcome;
     });
     if (!decided) throw new AccessDenied();
     if (wake) await Promise.all(woken.map(wake));
     return decided;
   }
-  /** The requester's own memory files, or one file, read only in a chat it joins. */
-  async function readMemory(workspaceId: string, actor: HumanActor, chatId: string, path?: string) {
-    return transaction(workspaceId, actor, false, async tx => {
-      await owned(tx, actor, chatId);
-      await requireMemoryChat(tx, actor, chatId);
-      try {
-        return path === undefined ? await readOwnMemoryForModel(tx, actor) : await readOwnMemoryFile(tx, actor, path);
-      } catch (error) {
-        throw memoryError(error);
-      }
-    });
+  async function readMemory(_workspaceId: string, _actor: HumanActor, _chatId: string, _path?: string): Promise<never> {
+    throw new AgentError('memory-service-unavailable', 503);
   }
-  /** The checks every change to memory from chat passes: the requester's own private chat, with no outside content. */
-  async function memoryChat(tx: AgentTransaction, workspaceId: string, actor: HumanActor, origin: Origin) {
-    const sources = sourcesSchema.parse(origin.sources);
-    await owned(tx, actor, origin.conversationId);
-    await requireMemoryChat(tx, actor, origin.conversationId);
-    await requireNoMcpDerived(tx, [
-      { kind: 'private-conversation', conversationId: origin.conversationId },
-      ...sources,
-    ]);
-    await requireSources(tx, workspaceId, actor, { kind: 'memory' }, sources);
-  }
-  /** Creates or replaces one of the requester's memory files at once. `id` makes a replay write once. */
   async function writeMemory(
-    workspaceId: string,
-    actor: HumanActor,
-    id: string,
-    origin: Origin,
-    input: SaveMemoryFile,
-  ) {
-    id = uuidSchema.parse(id);
-    return transaction(workspaceId, actor, true, async tx => {
-      await memoryChat(tx, workspaceId, actor, origin);
-      try {
-        return await writeOwnMemoryFile(tx, actor, input, id);
-      } catch (error) {
-        throw memoryError(error);
-      }
-    });
+    _workspaceId: string,
+    _actor: HumanActor,
+    _id: string,
+    _origin: Origin,
+    _input: unknown,
+  ): Promise<never> {
+    throw new AgentError('memory-service-unavailable', 503);
   }
-  /**
-   * Permanently forgets exact text from one memory file, or every file, at once. Answers with the names of the files
-   * that held it; none when memory does not contain it.
-   */
-  async function forgetMemory(workspaceId: string, actor: HumanActor, origin: Origin, text: string, path?: string) {
-    return transaction(workspaceId, actor, true, async tx => {
-      await memoryChat(tx, workspaceId, actor, origin);
-      try {
-        const affected = await forgetOwnMemoryText(tx, actor, text, path);
-        if (affected.length === 0) return [];
-        const files = await listOwnMemoryFiles(tx, actor);
-        return affected.map(at => files.find(file => file.path === at)?.name ?? at);
-      } catch (error) {
-        throw memoryError(error);
-      }
-    });
+  async function forgetMemory(
+    _workspaceId: string,
+    _actor: HumanActor,
+    _origin: Origin,
+    _text: string,
+    _path?: string,
+  ): Promise<string[]> {
+    throw new AgentError('memory-service-unavailable', 503);
   }
-  /**
-   * Makes a memory or Knowledge change from chat at once, after the checks a saved card passes. No draft is kept, so
-   * text the member asked to forget is never stored.
-   */
   async function applyChange(
     tx: AgentTransaction,
     actor: HumanActor,
@@ -1218,9 +1158,9 @@ export function createAuthoringDrafts(
     origin: Origin,
     proposal: MemoryProposal | KnowledgeProposal,
   ): Promise<DraftOutcome> {
+    if (proposal.kind === 'memory') throw new AgentError('memory-service-unavailable', 503);
     const sources = sourcesSchema.parse(origin.sources);
     await owned(tx, actor, origin.conversationId);
-    if (proposal.kind === 'memory') await requireMemoryChat(tx, actor, origin.conversationId);
     await requireNoMcpDerived(tx, [
       { kind: 'private-conversation', conversationId: origin.conversationId },
       ...sources,
@@ -1228,9 +1168,7 @@ export function createAuthoringDrafts(
     await requireSources(tx, workspaceId, actor, proposal, sources);
     await writable(tx, actor, proposal, bound, workspaceId);
     if (await stale(tx, proposal, actor, bound, workspaceId, id)) throw new AgentError('draft-stale');
-    return proposal.kind === 'memory'
-      ? applyMemory(tx, actor, proposal)
-      : createKnowledgeDrafts(bound, workspaceId, fileBytes).apply(actor, id, proposal);
+    return createKnowledgeDrafts(bound, workspaceId, fileBytes).apply(actor, id, proposal);
   }
   /** Edits the requester's memory or Knowledge at once. `id` is the change's command, so a replay changes it once. */
   async function change(workspaceId: string, actor: HumanActor, id: string, origin: Origin, value: unknown) {

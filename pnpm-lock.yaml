@@ -509,9 +509,6 @@ importers:
       '@tulipfarm/media':
         specifier: workspace:*
         version: link:../media
-      '@tulipfarm/memory-keep':
-        specifier: workspace:*
-        version: link:../memory-keep
       '@tulipfarm/observability':
         specifier: workspace:*
         version: link:../observability
@@ -795,9 +792,6 @@ importers:
       '@tulipfarm/memory-core':
         specifier: workspace:*
         version: link:../memory-core
-      '@tulipfarm/memory-keep':
-        specifier: workspace:*
-        version: link:../memory-keep
       '@tulipfarm/memory-postgres':
         specifier: workspace:*
         version: link:../memory-postgres
@@ -1094,9 +1088,6 @@ importers:
       '@tulipfarm/memory-core':
         specifier: workspace:*
         version: link:../memory-core
-      '@tulipfarm/memory-keep':
-        specifier: workspace:*
-        version: link:../memory-keep
       '@tulipfarm/memory-postgres':
         specifier: workspace:*
         version: link:../memory-postgres
@@ -1191,19 +1182,6 @@ importers:
       jszip:
         specifier: 3.10.1
         version: 3.10.1
-
-  packages/memory-keep:
-    dependencies:
-      zod:
-        specifier: 4.6.6
-        version: 4.6.6
-    devDependencies:
-      '@tulipfarm/typescript-config':
-        specifier: workspace:*
-        version: link:../typescript-config
-      '@types/node':
-        specifier: 26.6.3
-        version: 26.6.3
 
   packages/memory-postgres:
     dependencies:

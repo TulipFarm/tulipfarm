@@ -16,7 +16,6 @@ import {
   type HumanActor,
   type SourceDependency,
 } from '@tulipfarm/access';
-import { PersonalMemoryUnavailable, readPersonalMemory } from '@tulipfarm/conversations/personal-memory';
 import { projectReaders } from '@tulipfarm/conversations/project-membership';
 import { projectSourceFile, recheckProjectContext } from '@tulipfarm/conversations/projects';
 import { requireReadableFile } from '@tulipfarm/files';
@@ -310,20 +309,6 @@ export async function collectRecommendationContext(transaction: Transaction, act
     digest: hash(teammates),
     content: teammates ? 'A teammate or pending invitation exists.' : 'There are no teammates or pending invitations.',
   });
-
-  // Memory that is not configured or cannot be reached is left out rather than read as empty.
-  const memory = await readPersonalMemory(tx, actor).catch((error: unknown) => {
-    if (error instanceof PersonalMemoryUnavailable) return undefined;
-    throw error;
-  });
-  if (memory?.content.trim())
-    add('memory', {
-      id: actor.membershipId,
-      label: 'My personal memory',
-      revision: String(memory.revision),
-      content: memory.content,
-      digest: hash(memory.content),
-    });
 
   const tableGrant =
     member.role === 'admin'
@@ -795,8 +780,6 @@ export async function collectRecommendationContext(transaction: Transaction, act
     connected: entries.some(entry => entry.kind === 'integration'),
     gmail: capability('gmail.read'),
     googleCalendar: capability('calendar.read'),
-    // Unknown, not false, while memory is unavailable: Bud shouldn't ask the member to set it up again.
-    ...(memory ? { personalized: Boolean(memory.content.trim()) } : {}),
     indexedProviders,
     indexableProviders: [
       ...(github.some(row => row.scopes.includes('repo') || row.scopes.includes('public_repo')) ? ['github'] : []),
