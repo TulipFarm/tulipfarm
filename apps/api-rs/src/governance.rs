@@ -265,13 +265,15 @@ pub async fn audit_log<C: GenericClient>(
         return Ok(());
     }
     let id = Uuid::new_v4();
+    let actor_id_str = actor_membership_id.to_string();
+    let subject_uuid = Uuid::parse_str(target_id).unwrap_or(actor_membership_id);
     client
         .execute(
             &format!(
-                "INSERT INTO {tbl} (id, actor_membership_id, action, target_id) \
+                "INSERT INTO {tbl} (id, actor_id, operation, subject_id) \
                  VALUES ($1, $2, $3, $4)"
             ),
-            &[&id, &actor_membership_id, &action, &target_id],
+            &[&id, &actor_id_str, &action, &subject_uuid],
         )
         .await?;
     Ok(())

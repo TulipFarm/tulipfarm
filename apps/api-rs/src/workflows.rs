@@ -1303,7 +1303,9 @@ async fn get_grants_handler(
                         .client()
                         .query(
                             &format!(
-                                "SELECT subject_kind, subject_id, permission
+                                "SELECT CASE WHEN membership_id IS NOT NULL THEN 'member' ELSE 'team' END AS subject_kind,
+                                        COALESCE(membership_id, team_id) AS subject_id,
+                                        permission
                                  FROM {t_grants}
                                  WHERE workflow_id = $1"
                             ),
@@ -1393,14 +1395,20 @@ async fn put_grants_handler(
                         )
                         .await?;
                     for (kind, sid, perm) in &grants {
+                        let (member_id, team_id): (Option<Uuid>, Option<Uuid>) =
+                            if kind == "team" {
+                                (None, Some(*sid))
+                            } else {
+                                (Some(*sid), None)
+                            };
                         tx.tx
                             .client()
                             .execute(
                                 &format!(
-                                    "INSERT INTO {t_grants} (workflow_id, subject_kind, subject_id, permission)
+                                    "INSERT INTO {t_grants} (workflow_id, membership_id, team_id, permission)
                                      VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING"
                                 ),
-                                &[&workflow_id, kind, sid, perm],
+                                &[&workflow_id, &member_id, &team_id, perm],
                             )
                             .await?;
                     }
@@ -1481,14 +1489,14 @@ async fn sponsorship_handler(
                             &[&workflow_id],
                         )
                         .await?;
-                    for tid in &audience {
+                    for mid in &audience {
                         tx.tx
                             .client()
                             .execute(
                                 &format!(
-                                    "INSERT INTO {t_aud} (workflow_id, team_id) VALUES ($1, $2) ON CONFLICT DO NOTHING"
+                                    "INSERT INTO {t_aud} (workflow_id, membership_id) VALUES ($1, $2) ON CONFLICT DO NOTHING"
                                 ),
-                                &[&workflow_id, tid],
+                                &[&workflow_id, mid],
                             )
                             .await?;
                     }
@@ -1546,9 +1554,11 @@ async fn get_provider_grants_handler(
                         .client()
                         .query(
                             &format!(
-                                "SELECT subject_kind, subject_id, permission
+                                "SELECT CASE WHEN membership_id IS NOT NULL THEN 'member' ELSE 'team' END AS subject_kind,
+                                        COALESCE(membership_id, team_id) AS subject_id,
+                                        permission
                                  FROM {t_pg}
-                                 WHERE connection_id = $1"
+                                 WHERE integration_id = $1"
                             ),
                             &[&integration_id],
                         )
@@ -1603,19 +1613,25 @@ async fn put_provider_grants_handler(
                     tx.tx
                         .client()
                         .execute(
-                            &format!("DELETE FROM {t_pg} WHERE connection_id = $1"),
+                            &format!("DELETE FROM {t_pg} WHERE integration_id = $1"),
                             &[&integration_id],
                         )
                         .await?;
                     for (kind, sid, perm) in &grants {
+                        let (member_id, team_id): (Option<Uuid>, Option<Uuid>) =
+                            if kind == "team" {
+                                (None, Some(*sid))
+                            } else {
+                                (Some(*sid), None)
+                            };
                         tx.tx
                             .client()
                             .execute(
                                 &format!(
-                                    "INSERT INTO {t_pg} (connection_id, subject_kind, subject_id, permission)
+                                    "INSERT INTO {t_pg} (integration_id, membership_id, team_id, permission)
                                      VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING"
                                 ),
-                                &[&integration_id, kind, sid, perm],
+                                &[&integration_id, &member_id, &team_id, perm],
                             )
                             .await?;
                     }
@@ -1884,7 +1900,7 @@ async fn provider_status_handler(
                         .client()
                         .query_opt(
                             &format!(
-                                "SELECT connection_id, next_poll, last_success, error
+                                "SELECT integration_id, next_poll, last_success, error
                                  FROM {t_polls}
                                  WHERE workflow_id = $1"
                             ),
@@ -1898,7 +1914,7 @@ async fn provider_status_handler(
                             let error: Option<String> = r.get("error");
                             json!({
                                 "configured": true,
-                                "connectionId": r.get::<_, Uuid>("connection_id"),
+                                "connectionId": r.get::<_, Uuid>("integration_id"),
                                 "nextPoll": next_poll.to_rfc3339(),
                                 "lastSuccess": last_success.map(|t| t.to_rfc3339()),
                                 "error": error,
@@ -2190,8 +2206,8 @@ async fn save_workflow_handler(
                             .client()
                             .execute(
                                 &format!(
-                                    "INSERT INTO {t_grants} (workflow_id, subject_kind, subject_id, permission)
-                                     VALUES ($1, 'member', $2, 'manage') ON CONFLICT DO NOTHING"
+                                    "INSERT INTO {t_grants} (workflow_id, membership_id, permission)
+                                     VALUES ($1, $2, 'manage') ON CONFLICT DO NOTHING"
                                 ),
                                 &[&workflow_id, &actor.membership_id],
                             )

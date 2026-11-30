@@ -3010,10 +3010,11 @@ async fn settle_chat_secret_request(
         "cancelled"
     };
 
-    tx.tx.client()
+    tx.tx
+        .client()
         .execute(
             &format!(
-                "UPDATE {req_table} SET status = $2, revision = revision + 1, settled_at = clock_timestamp() \
+                "UPDATE {req_table} SET status = $2, revision = revision + 1 \
                  WHERE id = $1"
             ),
             &[&conv_request_id, &target_status],

@@ -1090,13 +1090,13 @@ async fn list_deleted_rows(
                 let identities = qualified_table(&tx.schema, "tf_table_identities");
                 let history = qualified_table(&tx.schema, "tf_table_row_history");
                 let after_clause = if after.is_some() {
-                    " AND i.id > $2"
+                    " AND i.row_id > $2"
                 } else {
                     ""
                 };
                 let limit_param = if after.is_some() { "$3" } else { "$2" };
                 let sql = format!(
-                    "SELECT i.id, \
+                    "SELECT i.row_id AS id, \
                      h.created_at AS deleted_at, \
                      h.recoverable_until, \
                      CASE WHEN h.recoverable_until > clock_timestamp() THEN h.before_values ELSE NULL END AS last_values \
@@ -1104,11 +1104,11 @@ async fn list_deleted_rows(
                      LEFT JOIN LATERAL ( \
                        SELECT created_at, recoverable_until, before_values \
                        FROM {history} \
-                       WHERE table_id = i.table_id AND row_id = i.id AND action = 'delete' \
+                       WHERE table_id = i.table_id AND row_id = i.row_id AND operation = 'delete' \
                        ORDER BY id DESC LIMIT 1 \
                      ) h ON true \
                      WHERE i.table_id = $1 AND NOT i.live{after_clause} \
-                     ORDER BY i.id ASC \
+                     ORDER BY i.row_id ASC \
                      LIMIT {limit_param}"
                 );
                 let fetch_limit = limit + 1;
@@ -1237,7 +1237,10 @@ async fn list_row_history(
                 let after_clause = if after.is_some() { " AND id < $3" } else { "" };
                 let limit_param = if after.is_some() { "$4" } else { "$3" };
                 let sql = format!(
-                    "SELECT id, action, actor_kind, actor_id, revision, created_at, recoverable_until, \
+                    "SELECT id, operation AS action, \
+                     COALESCE(actor->>'kind', 'member') AS actor_kind, \
+                     COALESCE(actor->>'id', actor->>'membershipId', '') AS actor_id, \
+                     generation_id::text AS revision, created_at, recoverable_until, \
                      CASE WHEN recoverable_until > clock_timestamp() THEN before_values ELSE NULL END AS before_values, \
                      CASE WHEN recoverable_until > clock_timestamp() THEN values ELSE NULL END AS values \
                      FROM {history} \
@@ -1305,7 +1308,7 @@ async fn list_row_history(
                         "'agent.read'",
                     );
                     let agent_sql = format!(
-                        "SELECT a.id, a.name FROM {agents_rel} a \
+                        "SELECT a.id, COALESCE(a.display_name, '') AS name FROM {agents_rel} a \
                          WHERE a.id = ANY($1::uuid[]) AND ({pred})"
                     );
                     let agent_rows = tx
@@ -1420,15 +1423,15 @@ async fn list_reverse_fields(
 
             let rev_rel = qualified_table(&tx.schema, "tf_table_reverse_fields");
             let sql = format!(
-                "SELECT reverse_field_id, label, source_table_id, source_field_id \
+                "SELECT field_id, label, source_table, source_field \
                      FROM {rev_rel} \
-                     WHERE target_table_id = $1 \
-                     ORDER BY reverse_field_id ASC"
+                     WHERE target_table = $1 \
+                     ORDER BY field_id ASC"
             );
             let rows = tx.tx.client().query(&sql, &[&table_id]).await?;
             let mut fields = Vec::new();
             for row in rows {
-                let source_table_id: Uuid = row.get("source_table_id");
+                let source_table_id: Uuid = row.get("source_table");
                 if !can_access_table(
                     tx.tx.client(),
                     &tx.schema,
@@ -1441,10 +1444,10 @@ async fn list_reverse_fields(
                     continue;
                 }
                 fields.push(ReverseFieldItem {
-                    field_id: row.get("reverse_field_id"),
+                    field_id: row.get("field_id"),
                     label: row.get("label"),
                     source_table_id,
-                    source_field_id: row.get("source_field_id"),
+                    source_field_id: row.get("source_field"),
                 });
             }
             Ok(fields)
@@ -1505,9 +1508,9 @@ async fn list_reverse_links(
 
                 let rev_rel = qualified_table(&tx.schema, "tf_table_reverse_fields");
                 let lookup_sql = format!(
-                    "SELECT source_table_id, source_field_id \
+                    "SELECT source_table, source_field \
                      FROM {rev_rel} \
-                     WHERE target_table_id = $1 AND reverse_field_id = $2"
+                     WHERE target_table = $1 AND field_id = $2"
                 );
                 let Some(rev_row) = tx
                     .tx
@@ -1517,8 +1520,8 @@ async fn list_reverse_links(
                 else {
                     return Err(TableApiError::table_unavailable());
                 };
-                let source_table_id: Uuid = rev_row.get("source_table_id");
-                let source_field_id: Uuid = rev_row.get("source_field_id");
+                let source_table_id: Uuid = rev_row.get("source_table");
+                let source_field_id: Uuid = rev_row.get("source_field");
 
                 lock_catalogs(
                     tx.tx.client(),

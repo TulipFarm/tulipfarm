@@ -550,17 +550,21 @@ async fn mutate_row(
                     if let Some(existing) = client
                         .query_opt(
                             &format!(
-                                "SELECT digest, result FROM {req_rel} WHERE table_id = $1 AND request_id = $2"
+                                "SELECT input_digest, result FROM {req_rel} WHERE membership_id = $1 AND table_id = $2 AND request_id = $3"
                             ),
-                            &[&table_id, &body.request_id],
+                            &[&actor.membership_id, &table_id, &body.request_id],
                         )
                         .await?
                     {
-                        let stored_digest: String = existing.get("digest");
+                        let stored_digest: String = existing.get("input_digest");
                         if stored_digest != digest {
                             return Err(TableApiError::generation("idempotency-conflict"));
                         }
-                        let result: Value = existing.get("result");
+                        let raw_result: Value = existing.get("result");
+                        let result = raw_result
+                            .get("payload")
+                            .cloned()
+                            .unwrap_or(raw_result);
                         return Ok((StatusCode::OK, result));
                     }
 
@@ -686,11 +690,11 @@ async fn mutate_row(
                                 .ok_or(TableApiError::InvalidRequest)?;
                             lock_identities(client, &tx.schema, &[(table_id, id)]).await?;
                             let hist_rel =
-                                qualified_table(&tx.schema, "tf_table_row_history_data");
+                                qualified_table(&tx.schema, "tf_table_row_history");
                             let hist_row = client
                                 .query_opt(
                                     &format!(
-                                        "SELECT values FROM {hist_rel} WHERE table_id = $1 AND row_id = $2 AND operation = 'delete' ORDER BY recorded_at DESC LIMIT 1"
+                                        "SELECT values FROM {hist_rel} WHERE table_id = $1 AND row_id = $2 AND operation = 'delete' ORDER BY created_at DESC LIMIT 1"
                                     ),
                                     &[&table_id, &id],
                                 )
@@ -759,7 +763,7 @@ async fn mutate_row(
                         replace_links(client, &tx.schema, &generation, row_id, vals).await?;
                     }
 
-                    let hist_rel = qualified_table(&tx.schema, "tf_table_row_history_data");
+                    let hist_rel = qualified_table(&tx.schema, "tf_table_row_history");
                     let hist_id = Uuid::new_v4();
                     let stored_values = serde_json::to_value(
                         next_vals.as_ref().or(before_vals.as_ref()),
@@ -768,6 +772,10 @@ async fn mutate_row(
                     let before_json = before_vals
                         .as_ref()
                         .map(|b| serde_json::to_value(b).unwrap_or(Value::Null));
+                    let written_field_uuids: Vec<Uuid> = written_fields
+                        .iter()
+                        .filter_map(|s| Uuid::parse_str(s).ok())
+                        .collect();
                     client
                         .execute(
                             &format!(
@@ -782,7 +790,7 @@ async fn mutate_row(
                                 &new_token,
                                 &actor_json,
                                 &kind,
-                                &written_fields,
+                                &written_field_uuids,
                                 &stored_values,
                                 &before_json,
                             ],
@@ -803,12 +811,29 @@ async fn mutate_row(
                         })
                     };
 
+                    let perm_str = match kind.as_str() {
+                        "create" => "table.row.create",
+                        "delete" => "table.row.delete",
+                        _ => "table.row.update",
+                    };
+                    let stored_receipt = json!({
+                        "kind": "available",
+                        "payload": response_payload,
+                    });
                     client
                         .execute(
                             &format!(
-                                "INSERT INTO {req_rel}(table_id,request_id,digest,result) VALUES($1,$2,$3,$4)"
+                                "INSERT INTO {req_rel}(membership_id,table_id,request_id,input_digest,input,permission,result) VALUES($1,$2,$3,$4,$5,$6,$7)"
                             ),
-                            &[&table_id, &body.request_id, &digest, &response_payload],
+                            &[
+                                &actor.membership_id,
+                                &table_id,
+                                &body.request_id,
+                                &digest,
+                                &body.mutation,
+                                &perm_str,
+                                &stored_receipt,
+                            ],
                         )
                         .await?;
 
@@ -850,20 +875,24 @@ async fn get_row_request_status(
                     let Some(row) = client
                         .query_opt(
                             &format!(
-                                "SELECT result, recorded_at FROM {req_rel} WHERE table_id = $1 AND request_id = $2"
+                                "SELECT result, created_at FROM {req_rel} WHERE membership_id = $1 AND table_id = $2 AND request_id = $3"
                             ),
-                            &[&table_id, &request_id],
+                            &[&actor.membership_id, &table_id, &request_id],
                         )
                         .await?
                     else {
                         return Ok::<_, TableApiError>(json!({ "status": "unknown" }));
                     };
-                    let recorded_at: DateTime<Utc> = row.get("recorded_at");
+                    let recorded_at: DateTime<Utc> = row.get("created_at");
                     let age = Utc::now().signed_duration_since(recorded_at);
                     if age.num_days() > RECEIPT_TTL_DAYS {
                         return Ok(json!({ "status": "unknown" }));
                     }
-                    let result: Value = row.get("result");
+                    let raw_result: Value = row.get("result");
+                    let result = raw_result
+                        .get("payload")
+                        .cloned()
+                        .unwrap_or(raw_result);
                     Ok(json!({
                         "status": "applied",
                         "result": result,

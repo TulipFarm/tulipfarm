@@ -453,7 +453,7 @@ async fn write_member_system_update<C: GenericClient>(
         )
         .await?;
 
-    let history = qualified_table(schema, "tf_table_row_history_data");
+    let history = qualified_table(schema, "tf_table_row_history");
     let hid = history_id();
     let actor_str = actor_json.to_string();
     let after_str = Value::Object(after.clone()).to_string();
