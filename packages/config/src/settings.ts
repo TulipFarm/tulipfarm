@@ -43,7 +43,6 @@ export const settingGroups = [
   'GitHub',
   'Google Workspace',
   'Atlassian',
-  'Social publishing',
   'Slack',
   'Workspace MCP',
   'Secrets',
@@ -144,20 +143,6 @@ function keyring(prefix: string, protects: string, services: readonly SettingSer
       requirement: 'optional',
       secret: true,
       description: `JSON map of retired key IDs to keys for ${protects}. Used only to decrypt.`,
-    },
-  ];
-}
-
-function socialPlatformApp(prefix: string, product: string, tiers: readonly string[]): Setting[] {
-  return [
-    ...oauthClient(prefix, product, 'Social publishing', apiWorker, false),
-    {
-      name: `${prefix}_ACCESS_TIER`,
-      group: 'Social publishing',
-      services: apiWorker,
-      requirement: 'conditional',
-      secret: false,
-      description: `${product} access tier the app is approved for: ${tiers.map(tier => `\`${tier}\``).join(' or ')}. Limits the offered actions.`,
     },
   ];
 }
@@ -1511,16 +1496,6 @@ export const settings: readonly Setting[] = [
       'Numeric ID of the GitHub App that sends webhooks to `/v1/github/knowledge/events`. Unset disables GitHub webhooks; GitHub Knowledge then relies on polling.',
   },
   {
-    name: 'GITHUB_KNOWLEDGE_RECHECK_MINUTES',
-    group: 'GitHub',
-    services: ['worker'],
-    requirement: 'optional',
-    secret: false,
-    default: '10',
-    description:
-      'Minutes a GitHub Knowledge source waits after a clean sync before it checks GitHub again, 1 to 1440. Webhooks start a sync sooner. It is also how old the last full pass may get before the next pass is full again, which catches missed events and deletions; at the default every pass is full.',
-  },
-  {
     name: 'GITHUB_WEBHOOK_DELIVERY_RETENTION_HOURS',
     group: 'GitHub',
     services: ['api'],
@@ -1558,15 +1533,6 @@ export const settings: readonly Setting[] = [
     secret: false,
     description: 'JSON list of trusted Atlassian MCP operations and contract digests.',
   },
-  ...socialPlatformApp('SOCIAL_LINKEDIN', 'LinkedIn', ['share', 'community-management']),
-  ...socialPlatformApp('SOCIAL_YOUTUBE', 'YouTube', ['unverified', 'verified']),
-  ...socialPlatformApp('SOCIAL_FACEBOOK', 'Facebook', ['standard', 'advanced']),
-  ...socialPlatformApp('SOCIAL_INSTAGRAM', 'Instagram', ['standard', 'advanced']),
-  ...socialPlatformApp('SOCIAL_THREADS', 'Threads', ['standard', 'advanced']),
-  ...socialPlatformApp('SOCIAL_PINTEREST', 'Pinterest', ['trial', 'standard']),
-  ...socialPlatformApp('SOCIAL_TIKTOK', 'TikTok', ['unaudited', 'audited']),
-  ...socialPlatformApp('SOCIAL_X', 'X', ['paid']),
-  ...socialPlatformApp('SOCIAL_REDDIT', 'Reddit', ['paid']),
 
   {
     name: 'SLACK_CONFIGURATION',

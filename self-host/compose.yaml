@@ -261,8 +261,8 @@ services:
 
   worker:
     <<: *runtime
-    build: { context: .., dockerfile: apps/worker/Dockerfile, target: worker, args: *release }
-    command: [node, --env-file=/run/tulipfarm/worker.env, dist/worker.js]
+    build: { context: .., dockerfile: apps/worker-rs/Dockerfile, target: worker, args: *release }
+    command: ['/app/tulipfarm-worker', '--env-file=/run/tulipfarm/worker.env']
     volumes: [generated:/run/tulipfarm:ro]
     environment:
       <<: [*temporal-client, *models, *flags, *telemetry, *public-web]
@@ -283,8 +283,8 @@ services:
 
   storage-worker:
     <<: *runtime
-    build: { context: .., dockerfile: apps/worker/Dockerfile, target: storage-maintenance, args: *release }
-    command: [node, --env-file=/run/tulipfarm/storage-worker.env, dist/storage-worker.js]
+    build: { context: .., dockerfile: apps/storage-worker/Dockerfile.rust, args: *release }
+    command: ['/usr/local/bin/tulipfarm-storage-worker', '--env-file=/run/tulipfarm/storage-worker.env']
     volumes: [generated:/run/tulipfarm:ro]
     environment:
       <<: [*temporal-client, *telemetry]

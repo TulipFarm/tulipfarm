@@ -9,13 +9,24 @@ import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations
 import { createGeneration, activateGeneration } from '@tulipfarm/tables/store';
 import { createTableService } from '@tulipfarm/tables/service';
 import { createTableExecution, createTablePublication, executionCompatibility } from '@tulipfarm/tables/execution';
-import { tableExecutionAccess } from '../../../apps/worker/src/table-access.ts';
+import {
+  bindTableSourceAuthorization,
+  requireTableFiles,
+  requireTableImportReference,
+  requireTableSources,
+} from '../src/table-sources.ts';
 import { createTableProposalDecisions } from '@tulipfarm/tables/proposals';
+
+const tableExecutionAccess = {
+  requireSources: requireTableSources,
+  requireFiles: requireTableFiles,
+  requireImportReference: requireTableImportReference,
+  bindSourceAuthorization: bindTableSourceAuthorization,
+};
 import { importWorkbook, importObjectFixture } from '../../tables/test/import-object-fixture.mjs';
 import { createChatTools } from '../src/tools.ts';
 import { AccessDenied } from '@tulipfarm/access';
 import { createChatTableProposals, tableProposalOptions } from '../src/table-proposals.ts';
-import { requireTableSources, requireTableImportReference } from '../src/table-sources.ts';
 import { tableDefinitionMessages } from '@tulipfarm/tables/definition';
 import { tableProposalRules } from '@tulipfarm/tables/proposal-contracts';
 import { tableProposalJsonSchema } from '@tulipfarm/tables/proposal-json-schema';

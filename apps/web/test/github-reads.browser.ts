@@ -4,7 +4,7 @@ import { setTimeout } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { githubChatFixture } from '../../worker/test/github-read-fixture.mjs';
+import { githubChatFixture } from './github-read.fixture.ts';
 import { chatCatalog } from './chat-catalog.fixture.ts';
 import { clearEditor, openChatList } from './browser-controls.ts';
 import { createGitHubTestApp } from './github-api.fixture.ts';

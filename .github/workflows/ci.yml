@@ -230,9 +230,9 @@ jobs:
           path: target/debug
       - name: Mark tulipfarm-api executable
         run: chmod +x target/debug/tulipfarm-api
-      - name: Build the web app and the worker code the tests run
+      - name: Build the web app
         run: |
-          pnpm exec turbo run build --filter='@tulipfarm/web^...' --filter=@tulipfarm/worker --concurrency=4
+          pnpm exec turbo run build --filter='@tulipfarm/web^...' --concurrency=4
           (VITE_API_URL= pnpm --filter @tulipfarm/web build) &
           p1=$!
           (TULIPFARM_BROWSER_TEST_BUILD=1 VITE_API_URL= pnpm --filter @tulipfarm/web build) &
@@ -304,7 +304,7 @@ jobs:
       - name: Create the local database roles
         run: psql "$TEST_ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/init.sql
       - name: Build dependencies
-        run: pnpm exec turbo run build --filter='@tulipfarm/worker^...' --concurrency=4
+        run: pnpm exec turbo run build --filter='!@tulipfarm/web' --concurrency=4
       - name: Run workspace integration checks in parallel
         if: matrix.group == 'workspace'
         env:
@@ -313,10 +313,6 @@ jobs:
         run: |
           set -uo pipefail
           pids=()
-          (
-            set -euo pipefail
-            pnpm run test:behind-workspace
-          ) & pids+=($!)
           (
             set -euo pipefail
             pnpm --filter @tulipfarm/access exec node --test --test-concurrency=1 test/authorization-lock.integration.mjs
@@ -355,22 +351,18 @@ jobs:
             set -euo pipefail
             pnpm --filter @tulipfarm/tables exec node --test --test-concurrency=1 test/integration/data-views.test.mjs
             pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/apps.test.mjs test/integration/app-credits.test.mjs
-            pnpm --filter @tulipfarm/database exec node --test test/integration/app-hostnames.test.mjs
+            pnpm --filter @tulipfarm/database exec node --test test/integration/app-hostnames.test.ts
             pnpm --filter @tulipfarm/apps run test:integration
-            pnpm --filter @tulipfarm/worker run test:apps
           ) & pids+=($!)
           (
             set -euo pipefail
             pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/model-usage.test.mjs test/integration/credit-alerts.test.mjs
-            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/plan-chat.integration.mjs
             pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/resource-credits.test.mjs
-            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/browser-usage.integration.mjs
           ) & pids+=($!)
           (
             set -euo pipefail
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/app-tools.integration.mjs
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/app-page-tools.integration.mjs
-            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/app-editing.integration.mjs
           ) & pids+=($!)
           status=0
           for pid in "${pids[@]}"; do

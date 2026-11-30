@@ -107,7 +107,7 @@ async function main() {
       .map(name => [name, process.env[name]!]),
   );
   await write('apps/api-rs/.env.local', { ...env.api, ...keep, ...browserHost, ...connections });
-  await write('apps/worker/.env.local', {
+  await write('apps/worker-rs/.env.local', {
     ...env.worker,
     ...keep,
     ...browserHost,
@@ -125,7 +125,7 @@ async function main() {
     ...env.renderWorker,
     ...Object.fromEntries(Object.entries(connections).filter(([name]) => name.startsWith('TEMPORAL_'))),
   });
-  await write('apps/worker/.env.storage.local', {
+  await write('apps/storage-worker/.env.local', {
     ...env.storageWorker,
     ...Object.fromEntries(Object.entries(connections).filter(([name]) => name.startsWith('TEMPORAL_'))),
   });

@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc"],
-  "jsPlugins": ["@shadcn/lint", "./tooling/design-system-lint.mjs"],
+  "jsPlugins": ["@shadcn/lint", "./tooling/design-system-lint.ts"],
   "categories": {
     "correctness": "error"
   },
