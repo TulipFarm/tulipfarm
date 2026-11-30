@@ -10,7 +10,7 @@ use thiserror::Error;
 use tulipfarm_config::{load_env_with_secret_files, optional_env, require_env};
 use tulipfarm_keyring::{Keyring, parse_keyring};
 use tulipfarm_object_storage::ObjectStorageConfig;
-use tulipfarm_workspace_storage::WorkspaceRuntimeConfig;
+use tulipfarm_workspace_storage::{SoulStorageConfig, WorkspaceRuntimeConfig};
 use url::Url;
 
 /// Storage maintenance credentials that must never be exposed to ordinary workers.
@@ -95,6 +95,11 @@ pub enum EmailTransportConfig {
         password: Option<String>,
         sender_address: String,
     },
+    Resend {
+        api_key: String,
+        sender_address: String,
+        api_base_url: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -141,6 +146,7 @@ pub struct WorkerConfig {
     pub email_delivery: Option<EmailDeliveryConfig>,
     pub keep: Option<KeepConfig>,
     pub files_storage: Option<ObjectStorageConfig>,
+    pub soul_storage: Option<SoulStorageConfig>,
     pub web_origin: Option<String>,
     pub support_email: Option<String>,
     pub slack_flags: SlackFlags,
@@ -253,6 +259,7 @@ impl WorkerConfig {
             email_delivery,
             keep,
             files_storage,
+            soul_storage: SoulStorageConfig::from_map(env).ok(),
             web_origin,
             support_email,
             slack_flags,
@@ -381,8 +388,13 @@ fn parse_email_delivery(
     let provider_hint = optional_env(env, "EMAIL_PROVIDER");
     let acs_conn = optional_env(env, "ACS_CONNECTION_STRING");
     let smtp_host = optional_env(env, "SMTP_HOST");
+    let resend_api_key = optional_env(env, "RESEND_API_KEY");
 
-    if provider_hint.is_none() && acs_conn.is_none() && smtp_host.is_none() {
+    if provider_hint.is_none()
+        && acs_conn.is_none()
+        && smtp_host.is_none()
+        && resend_api_key.is_none()
+    {
         return Ok(None);
     }
 
@@ -390,6 +402,8 @@ fn parse_email_delivery(
         .as_deref()
         .or(if acs_conn.is_some() {
             Some("acs")
+        } else if resend_api_key.is_some() {
+            Some("resend")
         } else {
             Some("smtp")
         })
@@ -460,10 +474,29 @@ fn parse_email_delivery(
                 sender_address,
             }
         }
+        "resend" => {
+            let api_key = resend_api_key.ok_or_else(|| WorkerConfigError::InvalidValue {
+                name: "RESEND_API_KEY",
+                message: "RESEND_API_KEY and RESEND_FROM_ADDRESS must be set".to_string(),
+            })?;
+            let sender_address = optional_env(env, "RESEND_FROM_ADDRESS")
+                .or_else(|| optional_env(env, "SMTP_FROM_ADDRESS"))
+                .ok_or_else(|| WorkerConfigError::InvalidValue {
+                    name: "RESEND_FROM_ADDRESS",
+                    message: "RESEND_API_KEY and RESEND_FROM_ADDRESS must be set".to_string(),
+                })?;
+            let api_base_url = optional_env(env, "RESEND_API_BASE_URL")
+                .unwrap_or_else(|| "https://api.resend.com".to_string());
+            EmailTransportConfig::Resend {
+                api_key,
+                sender_address,
+                api_base_url,
+            }
+        }
         other => {
             return Err(WorkerConfigError::InvalidValue {
                 name: "EMAIL_PROVIDER",
-                message: format!("must be acs or smtp, got '{other}'"),
+                message: format!("must be acs, smtp or resend, got '{other}'"),
             });
         }
     };

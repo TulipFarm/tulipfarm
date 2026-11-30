@@ -1,26 +1,18 @@
-//! Background sweep primitives and scheduled runners for `tulipfarm-worker`.
-//!
-//! Covers all 12 core background sweeps matching `apps/worker/src/worker.ts`:
-//! - `object-cleanup` (60s)
-//! - `table-search` (60s)
-//! - `table-names` (60s)
-//! - `secrets-expiry` (60s)
-//! - `email-dispatch` (5s)
-//! - `mcp-hosted-sweep` (300s)
-//! - `app-reconcile` (300s)
-//! - `app-usage` (3600s)
-//! - `resource-compute` (3600s)
-//! - `resource-storage` (3600s)
-//! - `credit-alerts` (300s)
-//! - `gmail-trigger-poll` (60s)
-
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde_json::json;
+use temporalio_client::{
+    Client, UntypedWorkflow, WorkflowIdConflictPolicy, WorkflowIdReusePolicy, WorkflowStartOptions,
+};
+use temporalio_common::data_converters::RawValue;
+use temporalio_common::protos::coresdk::AsJsonPayloadExt;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 use tulipfarm_db::PgPool;
+use tulipfarm_object_storage::ObjectStore;
 use tulipfarm_workspace_storage::{
     COMMON_COMPATIBILITY, WorkspaceAccess, WorkspaceRuntime, qualified,
 };
@@ -28,14 +20,18 @@ use uuid::Uuid;
 
 use crate::activities::email_delivery::list_pending_email_deliveries;
 
-/// Declarative definition of one periodic core sweep.
+const SWEEP_WORKSPACE_BATCH: i64 = 10;
+const OBJECT_CLEANUP_BATCH: i64 = 10;
+const SECRETS_REQUEST_BATCH: i64 = 100;
+const SECRETS_EXPIRE_BATCH: i64 = 500;
+const RESOURCE_IMPORTS_PREFIX: &str = "resource-imports";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SweepSpec {
     pub name: &'static str,
     pub interval: Duration,
 }
 
-/// All 12 core background sweeps with their default production cadences.
 pub const CORE_SWEEPS: &[SweepSpec] = &[
     SweepSpec {
         name: "object-cleanup",
@@ -87,8 +83,51 @@ pub const CORE_SWEEPS: &[SweepSpec] = &[
     },
 ];
 
-/// Lists a cursor-paginated batch of workspaces whose isolated storage stage is `ready`.
-/// Parity with `readyTaskWorkspaces` in `packages/workspaces/src/table-authoring.ts`.
+pub fn validate_import_object_key(workspace_id: Uuid, key: &str) -> bool {
+    let prefix = format!("{workspace_id}/{RESOURCE_IMPORTS_PREFIX}/");
+    key.starts_with(&prefix) && !key.contains("..") && key.len() > prefix.len()
+}
+
+pub fn file_object_storage_path(
+    workspace_id: Uuid,
+    object_key: &str,
+    object_owner: &str,
+) -> String {
+    if object_owner == "attachment" {
+        format!("{workspace_id}/{object_key}")
+    } else {
+        format!("{workspace_id}/files/{object_key}")
+    }
+}
+
+pub fn normalize_table_file_name(name: &str, table_id: Uuid) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() {
+        format!("table-{}.json", &table_id.to_string()[..8])
+    } else {
+        format!("{slug}.json")
+    }
+}
+
+pub fn next_workspace_cursor(page: &[Uuid], limit: i64) -> Option<Uuid> {
+    if (page.len() as i64) < limit {
+        None
+    } else {
+        page.last().copied()
+    }
+}
+
 pub async fn list_ready_workspaces_page(
     authoring_pool: &PgPool,
     after: Option<Uuid>,
@@ -127,8 +166,385 @@ pub async fn list_ready_workspaces_page(
         .collect())
 }
 
-/// Runs one secrets-expiry pass across a single ready workspace.
-pub async fn sweep_workspace_expired_secrets(
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ObjectCleanupStats {
+    pub import_objects_removed: u64,
+    pub files_deleted: u64,
+    pub file_objects_removed: u64,
+}
+
+pub async fn sweep_workspace_object_cleanup(
+    runtime: &WorkspaceRuntime,
+    store: &ObjectStore,
+    workspace_id: Uuid,
+) -> Result<ObjectCleanupStats, String> {
+    let ws_str = workspace_id.to_string();
+    let mut stats = ObjectCleanupStats::default();
+
+    let import_keys: Vec<String> = runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let tbl = qualified(&tx.schema, "tf_table_import_objects");
+                    let rows = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT object_key FROM {tbl}
+                                  WHERE cleanup_pending_at IS NOT NULL AND removed_at IS NULL
+                                  ORDER BY cleanup_pending_at, object_key
+                                  LIMIT $1"
+                            ),
+                            &[&OBJECT_CLEANUP_BATCH],
+                        )
+                        .await?;
+                    Ok(rows.into_iter().map(|r| r.get::<_, String>(0)).collect())
+                })
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    for key in import_keys {
+        if !validate_import_object_key(workspace_id, &key) {
+            warn!(workspace_id = %workspace_id, object_key = %key, "skipping unexpected import object key");
+            continue;
+        }
+        store.remove(&key).await.map_err(|e| e.to_string())?;
+        let length_key = format!("{key}.length");
+        store.remove(&length_key).await.map_err(|e| e.to_string())?;
+        let key_clone = key.clone();
+        runtime
+            .transaction(
+                &ws_str,
+                COMMON_COMPATIBILITY,
+                WorkspaceAccess::Shared,
+                move |tx| {
+                    Box::pin(async move {
+                        let tbl = qualified(&tx.schema, "tf_table_import_objects");
+                        tx.tx
+                            .execute(
+                                &format!(
+                                    "UPDATE {tbl} SET removed_at = clock_timestamp()
+                                      WHERE object_key = $1 AND removed_at IS NULL"
+                                ),
+                                &[&key_clone],
+                            )
+                            .await?;
+                        Ok(())
+                    })
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        stats.import_objects_removed += 1;
+    }
+
+    let root_ids: Vec<Uuid> = runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let files_tbl = qualified(&tx.schema, "tf_files");
+                    let rows = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT f.id FROM {files_tbl} f
+                                  WHERE f.deleting_at IS NOT NULL
+                                    AND NOT EXISTS (
+                                        SELECT 1 FROM {files_tbl} p
+                                         WHERE p.id = f.parent_id AND p.deleting_at IS NOT NULL
+                                    )
+                                  ORDER BY f.deletion_failed_at NULLS FIRST, f.deleting_at, f.id
+                                  LIMIT $1"
+                            ),
+                            &[&OBJECT_CLEANUP_BATCH],
+                        )
+                        .await?;
+                    Ok(rows.into_iter().map(|r| r.get::<_, Uuid>(0)).collect())
+                })
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    for root_id in root_ids {
+        let objects: Vec<(String, String)> = runtime
+            .transaction(
+                &ws_str,
+                COMMON_COMPATIBILITY,
+                WorkspaceAccess::Shared,
+                move |tx| {
+                    Box::pin(async move {
+                        let files_tbl = qualified(&tx.schema, "tf_files");
+                        let versions_tbl = qualified(&tx.schema, "tf_file_versions");
+                        let attachments_tbl = qualified(&tx.schema, "tf_conversation_attachments");
+
+                        let file_rows = tx
+                            .tx
+                            .query(
+                                &format!(
+                                    "WITH RECURSIVE subtree AS (
+                                        SELECT id, object_key, object_owner FROM {files_tbl} WHERE id = $1
+                                        UNION
+                                        SELECT f.id, f.object_key, f.object_owner
+                                          FROM {files_tbl} f JOIN subtree s ON f.parent_id = s.id
+                                    )
+                                    SELECT DISTINCT s.object_key, COALESCE(s.object_owner, 'file') AS object_owner
+                                      FROM subtree s
+                                     WHERE s.object_key IS NOT NULL
+                                       AND NOT (
+                                           COALESCE(s.object_owner, 'file') = 'attachment'
+                                           AND EXISTS (
+                                               SELECT 1 FROM {attachments_tbl} a
+                                                WHERE a.object_key = s.object_key AND a.state <> 'abandoned'
+                                           )
+                                       )"
+                                ),
+                                &[&root_id],
+                            )
+                            .await?;
+
+                        let mut out: Vec<(String, String)> = file_rows
+                            .into_iter()
+                            .map(|r| (r.get::<_, String>(0), r.get::<_, String>(1)))
+                            .collect();
+
+                        if tx.common_version >= 33 {
+                            let ver_rows = tx
+                                .tx
+                                .query(
+                                    &format!(
+                                        "WITH RECURSIVE subtree AS (
+                                            SELECT id FROM {files_tbl} WHERE id = $1
+                                            UNION
+                                            SELECT f.id FROM {files_tbl} f JOIN subtree s ON f.parent_id = s.id
+                                        )
+                                        SELECT DISTINCT v.object_key
+                                          FROM {versions_tbl} v
+                                          JOIN subtree s ON v.file_id = s.id
+                                         WHERE v.object_key IS NOT NULL"
+                                    ),
+                                    &[&root_id],
+                                )
+                                .await?;
+                            for vr in ver_rows {
+                                out.push((vr.get::<_, String>(0), "file".to_string()));
+                            }
+                        }
+
+                        Ok(out)
+                    })
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let mut unique_paths = HashSet::new();
+        let mut remove_err: Option<String> = None;
+        for (obj_key, owner) in objects {
+            let full_path = file_object_storage_path(workspace_id, &obj_key, &owner);
+            if !unique_paths.insert(full_path.clone()) {
+                continue;
+            }
+            if let Err(err) = store.remove(&full_path).await {
+                remove_err = Some(err.to_string());
+                break;
+            }
+            stats.file_objects_removed += 1;
+        }
+
+        if let Some(err_msg) = remove_err {
+            let _ = runtime
+                .transaction(
+                    &ws_str,
+                    COMMON_COMPATIBILITY,
+                    WorkspaceAccess::Shared,
+                    move |tx| {
+                        Box::pin(async move {
+                            let files_tbl = qualified(&tx.schema, "tf_files");
+                            tx.tx
+                                .execute(
+                                    &format!(
+                                        "UPDATE {files_tbl} SET deletion_failed_at = clock_timestamp() WHERE id = $1"
+                                    ),
+                                    &[&root_id],
+                                )
+                                .await?;
+                            Ok(())
+                        })
+                    },
+                )
+                .await;
+            warn!(workspace_id = %workspace_id, file_id = %root_id, error = %err_msg, "file object removal failed");
+            continue;
+        }
+
+        runtime
+            .transaction(
+                &ws_str,
+                COMMON_COMPATIBILITY,
+                WorkspaceAccess::Shared,
+                move |tx| {
+                    Box::pin(async move {
+                        let files_tbl = qualified(&tx.schema, "tf_files");
+                        let grants_tbl = qualified(&tx.schema, "tf_file_grants");
+                        let copy_tbl = qualified(&tx.schema, "tf_file_copy_sources");
+                        let versions_tbl = qualified(&tx.schema, "tf_file_versions");
+                        let sys_tbl = qualified(&tx.schema, "tf_member_system_folders");
+
+                        let id_rows = tx
+                            .tx
+                            .query(
+                                &format!(
+                                    "WITH RECURSIVE subtree AS (
+                                        SELECT id FROM {files_tbl} WHERE id = $1
+                                        UNION
+                                        SELECT f.id FROM {files_tbl} f JOIN subtree s ON f.parent_id = s.id
+                                    )
+                                    SELECT id FROM subtree"
+                                ),
+                                &[&root_id],
+                            )
+                            .await?;
+                        let ids: Vec<Uuid> = id_rows.into_iter().map(|r| r.get(0)).collect();
+                        if ids.is_empty() {
+                            return Ok(());
+                        }
+                        let _ = tx
+                            .tx
+                            .execute(
+                                &format!("DELETE FROM {grants_tbl} WHERE file_id = ANY($1)"),
+                                &[&ids],
+                            )
+                            .await;
+                        let _ = tx
+                            .tx
+                            .execute(
+                                &format!("DELETE FROM {copy_tbl} WHERE file_id = ANY($1)"),
+                                &[&ids],
+                            )
+                            .await;
+                        if tx.common_version >= 33 {
+                            let _ = tx
+                                .tx
+                                .execute(
+                                    &format!("DELETE FROM {versions_tbl} WHERE file_id = ANY($1)"),
+                                    &[&ids],
+                                )
+                                .await;
+                            let _ = tx
+                                .tx
+                                .execute(
+                                    &format!("DELETE FROM {sys_tbl} WHERE folder_id = ANY($1)"),
+                                    &[&ids],
+                                )
+                                .await;
+                        }
+                        tx.tx
+                            .execute(
+                                &format!("DELETE FROM {files_tbl} WHERE id = ANY($1)"),
+                                &[&ids],
+                            )
+                            .await?;
+                        Ok(())
+                    })
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        stats.files_deleted += 1;
+    }
+
+    Ok(stats)
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TableSearchSweepStats {
+    pub results_cleared: u64,
+    pub stale_marked_uncertain: u64,
+    pub holds_released: u64,
+}
+
+pub async fn sweep_workspace_table_search(
+    runtime: &WorkspaceRuntime,
+    workspace_id: Uuid,
+) -> Result<TableSearchSweepStats, String> {
+    let ws_str = workspace_id.to_string();
+    runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let tbl = qualified(&tx.schema, "tf_table_query_translations");
+
+                    let results_cleared = tx
+                        .tx
+                        .execute(
+                            &format!(
+                                "UPDATE {tbl}
+                                    SET result = NULL
+                                  WHERE result IS NOT NULL
+                                    AND created_at < clock_timestamp() - interval '24 hours'"
+                            ),
+                            &[],
+                        )
+                        .await?;
+
+                    let stale_marked_uncertain = tx
+                        .tx
+                        .execute(
+                            &format!(
+                                "UPDATE {tbl}
+                                    SET status = 'uncertain', updated_at = clock_timestamp()
+                                  WHERE status = 'dispatching'
+                                    AND updated_at < clock_timestamp() - interval '90 seconds'"
+                            ),
+                            &[],
+                        )
+                        .await?;
+
+                    let holds_released = tx
+                        .tx
+                        .execute(
+                            &format!(
+                                "WITH stale AS (
+                                    SELECT id FROM {tbl}
+                                     WHERE billing = 'held'
+                                       AND updated_at < clock_timestamp() - interval '5 minutes'
+                                     LIMIT 100
+                                     FOR UPDATE SKIP LOCKED
+                                )
+                                UPDATE {tbl} t
+                                   SET billing = 'released', updated_at = clock_timestamp()
+                                  FROM stale
+                                 WHERE t.id = stale.id"
+                            ),
+                            &[],
+                        )
+                        .await?;
+
+                    Ok(TableSearchSweepStats {
+                        results_cleared,
+                        stale_marked_uncertain,
+                        holds_released,
+                    })
+                })
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn sweep_workspace_table_names(
     runtime: &WorkspaceRuntime,
     workspace_id: Uuid,
 ) -> Result<u64, String> {
@@ -140,13 +556,59 @@ pub async fn sweep_workspace_expired_secrets(
             WorkspaceAccess::Shared,
             |tx| {
                 Box::pin(async move {
-                    let tbl = qualified(&tx.schema, "tf_secrets");
-                    let sql = format!(
-                        "UPDATE {tbl} SET status = 'expired', updated_at = clock_timestamp() \
-                         WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at <= clock_timestamp()"
-                    );
-                    let updated = tx.tx.execute(&sql, &[]).await?;
-                    Ok(updated)
+                    let catalog_tbl = qualified(&tx.schema, "tf_table_catalog");
+                    let soul_files_tbl = qualified(&tx.schema, "tf_table_soul_files");
+                    let executions_tbl = qualified(&tx.schema, "tf_table_executions");
+
+                    let active_exec = tx
+                        .tx
+                        .query_opt(
+                            &format!(
+                                "SELECT 1 FROM {executions_tbl} WHERE revision IS NULL LIMIT 1"
+                            ),
+                            &[],
+                        )
+                        .await?;
+                    if active_exec.is_some() {
+                        return Ok(0);
+                    }
+
+                    let rows = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT c.id, c.name
+                                   FROM {catalog_tbl} c
+                                  WHERE c.deleted_at IS NULL
+                                    AND NOT EXISTS (
+                                        SELECT 1 FROM {soul_files_tbl} f WHERE f.table_id = c.id
+                                    )
+                                  ORDER BY c.id
+                                  LIMIT 10"
+                            ),
+                            &[],
+                        )
+                        .await?;
+
+                    let mut converted = 0u64;
+                    for row in rows {
+                        let table_id: Uuid = row.get("id");
+                        let name: String = row.get("name");
+                        let file_name = normalize_table_file_name(&name, table_id);
+                        let inserted = tx
+                            .tx
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {soul_files_tbl} (table_id, file_name, updated_at)
+                                     VALUES ($1, $2, clock_timestamp())
+                                     ON CONFLICT (table_id) DO NOTHING"
+                                ),
+                                &[&table_id, &file_name],
+                            )
+                            .await?;
+                        converted += inserted;
+                    }
+                    Ok(converted)
                 })
             },
         )
@@ -154,25 +616,256 @@ pub async fn sweep_workspace_expired_secrets(
         .map_err(|e| e.to_string())
 }
 
-/// Shared runtime handles available to background sweeps.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SecretsExpiryStats {
+    pub requests_expired: u64,
+    pub requests_cancelled: u64,
+    pub secrets_deleted: u64,
+}
+
+pub async fn sweep_workspace_expired_secrets(
+    runtime: &WorkspaceRuntime,
+    workspace_id: Uuid,
+) -> Result<SecretsExpiryStats, String> {
+    let ws_str = workspace_id.to_string();
+    runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let secrets_tbl = qualified(&tx.schema, "tf_secrets");
+                    let requests_tbl = qualified(&tx.schema, "tf_secret_requests");
+                    let grants_tbl = qualified(&tx.schema, "tf_secret_grants");
+                    let reveals_tbl = qualified(&tx.schema, "tf_secret_reveals");
+                    let events_tbl = qualified(&tx.schema, "tf_secret_events");
+                    let convs_tbl = qualified(&tx.schema, "tf_conversations");
+
+                    let requests_expired = tx
+                        .tx
+                        .execute(
+                            &format!(
+                                "WITH due AS (
+                                    SELECT id FROM {requests_tbl}
+                                     WHERE status = 'waiting'
+                                       AND expires_at <= clock_timestamp()
+                                     LIMIT $1
+                                     FOR UPDATE SKIP LOCKED
+                                )
+                                UPDATE {requests_tbl} r
+                                   SET status = 'expired',
+                                       revision = r.revision + 1,
+                                       settled_at = clock_timestamp()
+                                  FROM due
+                                 WHERE r.id = due.id"
+                            ),
+                            &[&SECRETS_REQUEST_BATCH],
+                        )
+                        .await?;
+
+                    let requests_cancelled = tx
+                        .tx
+                        .execute(
+                            &format!(
+                                "WITH orphaned AS (
+                                    SELECT r.id FROM {requests_tbl} r
+                                     JOIN {convs_tbl} c
+                                       ON r.origin->>'kind' = 'chat'
+                                      AND c.id = (r.origin->>'conversationId')::uuid
+                                     WHERE r.status = 'waiting'
+                                       AND c.deleted_at IS NOT NULL
+                                     LIMIT $1
+                                     FOR UPDATE OF r SKIP LOCKED
+                                )
+                                UPDATE {requests_tbl} r
+                                   SET status = 'cancelled',
+                                       revision = r.revision + 1,
+                                       settled_at = clock_timestamp()
+                                  FROM orphaned
+                                 WHERE r.id = orphaned.id"
+                            ),
+                            &[&SECRETS_REQUEST_BATCH],
+                        )
+                        .await?;
+
+                    let deleted_rows = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "WITH due AS (
+                                    SELECT s.id FROM {secrets_tbl} s
+                                     LEFT JOIN {convs_tbl} c
+                                       ON s.lifetime = 'conversation'
+                                      AND s.origin->>'kind' = 'chat'
+                                      AND c.id = (s.origin->>'conversationId')::uuid
+                                     WHERE s.status = 'active'
+                                       AND (
+                                           (s.expires_at IS NOT NULL AND s.expires_at <= clock_timestamp())
+                                           OR (s.lifetime = 'conversation' AND c.deleted_at IS NOT NULL)
+                                       )
+                                     LIMIT $1
+                                     FOR UPDATE OF s SKIP LOCKED
+                                )
+                                UPDATE {secrets_tbl} s
+                                   SET status = 'deleted',
+                                       credential = NULL,
+                                       version = s.version + 1,
+                                       deleted_at = clock_timestamp()
+                                  FROM due
+                                 WHERE s.id = due.id
+                             RETURNING s.id"
+                            ),
+                            &[&SECRETS_EXPIRE_BATCH],
+                        )
+                        .await?;
+
+                    let deleted_ids: Vec<Uuid> =
+                        deleted_rows.into_iter().map(|r| r.get(0)).collect();
+                    let secrets_deleted = deleted_ids.len() as u64;
+
+                    if !deleted_ids.is_empty() {
+                        let _ = tx
+                            .tx
+                            .execute(
+                                &format!("DELETE FROM {grants_tbl} WHERE secret_id = ANY($1)"),
+                                &[&deleted_ids],
+                            )
+                            .await;
+                        if tx.common_version >= 69 {
+                            let _ = tx
+                                .tx
+                                .execute(
+                                    &format!(
+                                        "DELETE FROM {reveals_tbl} WHERE secret_id = ANY($1)"
+                                    ),
+                                    &[&deleted_ids],
+                                )
+                                .await;
+                        }
+                        for sid in &deleted_ids {
+                            let _ = tx
+                                .tx
+                                .execute(
+                                    &format!(
+                                        "INSERT INTO {events_tbl} (id, secret_id, event_type, created_at)
+                                         VALUES ($1, $2, 'expired', clock_timestamp())"
+                                    ),
+                                    &[&Uuid::new_v4(), sid],
+                                )
+                                .await;
+                        }
+                    }
+
+                    Ok(SecretsExpiryStats {
+                        requests_expired,
+                        requests_cancelled,
+                        secrets_deleted,
+                    })
+                })
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub fn email_delivery_workflow_id(delivery_id: Uuid) -> String {
+    format!("email-delivery-{delivery_id}")
+}
+
+pub async fn dispatch_pending_email_deliveries(
+    email_pool: &PgPool,
+    temporal_client: Option<&Client>,
+    core_task_queue: &str,
+) -> Result<usize, String> {
+    let ids = list_pending_email_deliveries(email_pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+
+    let Some(client) = temporal_client else {
+        debug!(
+            pending = ids.len(),
+            "temporal client unavailable for email dispatch"
+        );
+        return Ok(ids.len());
+    };
+
+    let mut dispatched = 0usize;
+    for id in ids {
+        let payload = json!(id.to_string())
+            .as_json_payload()
+            .map_err(|e| format!("payload encode failed: {e}"))?;
+        let opts =
+            WorkflowStartOptions::new(core_task_queue.to_string(), email_delivery_workflow_id(id))
+                .id_conflict_policy(WorkflowIdConflictPolicy::UseExisting)
+                .id_reuse_policy(WorkflowIdReusePolicy::AllowDuplicate)
+                .build();
+        match client
+            .start_workflow(
+                UntypedWorkflow::new("deliverEmailWorkflow"),
+                RawValue::new(vec![payload]),
+                opts,
+            )
+            .await
+        {
+            Ok(_) => dispatched += 1,
+            Err(err) => {
+                let msg = err.to_string();
+                if msg.contains("already started") || msg.contains("AlreadyExists") {
+                    continue;
+                }
+                warn!(delivery_id = %id, error = %msg, "failed to start deliverEmailWorkflow");
+            }
+        }
+    }
+    Ok(dispatched)
+}
+
 #[derive(Clone)]
 pub struct SweepContext {
     pub authoring_pool: Option<PgPool>,
     pub workspace_runtime: Option<Arc<WorkspaceRuntime>>,
     pub email_pool: Option<PgPool>,
+    pub object_store: Option<Arc<ObjectStore>>,
+    pub temporal_client: Option<Client>,
+    pub core_task_queue: String,
+    pub cursors: Arc<Mutex<HashMap<&'static str, Option<Uuid>>>>,
 }
 
-/// Runs a single tick of a named sweep.
+impl SweepContext {
+    fn take_cursor(&self, sweep: &'static str) -> Option<Uuid> {
+        self.cursors
+            .lock()
+            .ok()
+            .and_then(|map| map.get(sweep).copied().flatten())
+    }
+
+    fn set_cursor(&self, sweep: &'static str, next: Option<Uuid>) {
+        if let Ok(mut map) = self.cursors.lock() {
+            map.insert(sweep, next);
+        }
+    }
+}
+
 pub async fn run_sweep_once(spec: SweepSpec, ctx: &SweepContext) {
     match spec.name {
         "email-dispatch" => {
             if let Some(pool) = &ctx.email_pool {
-                match list_pending_email_deliveries(pool).await {
-                    Ok(ids) if !ids.is_empty() => {
+                match dispatch_pending_email_deliveries(
+                    pool,
+                    ctx.temporal_client.as_ref(),
+                    &ctx.core_task_queue,
+                )
+                .await
+                {
+                    Ok(count) if count > 0 => {
                         info!(
                             sweep = spec.name,
-                            pending = ids.len(),
-                            "email deliveries pending"
+                            dispatched = count,
+                            "dispatched pending emails"
                         );
                     }
                     Ok(_) => {}
@@ -180,10 +873,74 @@ pub async fn run_sweep_once(spec: SweepSpec, ctx: &SweepContext) {
                 }
             }
         }
+        "object-cleanup" => {
+            if let (Some(pool), Some(rt), Some(store)) = (
+                &ctx.authoring_pool,
+                &ctx.workspace_runtime,
+                &ctx.object_store,
+            ) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            if let Err(err) = sweep_workspace_object_cleanup(rt, store, ws).await {
+                                debug!(sweep = spec.name, workspace_id = %ws, error = %err, "object cleanup skipped");
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
+        "table-search" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            if let Err(err) = sweep_workspace_table_search(rt, ws).await {
+                                debug!(sweep = spec.name, workspace_id = %ws, error = %err, "table search sweep skipped");
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
+        "table-names" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            if let Err(err) = sweep_workspace_table_names(rt, ws).await {
+                                debug!(sweep = spec.name, workspace_id = %ws, error = %err, "table names sweep skipped");
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
         "secrets-expiry" => {
             if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
-                match list_ready_workspaces_page(pool, None, 100).await {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
                     Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
                         for ws in workspaces {
                             if let Err(err) = sweep_workspace_expired_secrets(rt, ws).await {
                                 debug!(sweep = spec.name, workspace_id = %ws, error = %err, "workspace secrets sweep skipped");
@@ -213,7 +970,6 @@ pub async fn run_sweep_once(spec: SweepSpec, ctx: &SweepContext) {
     }
 }
 
-/// Spawns all registered core background sweeps, stopping cleanly when `shutdown_rx` turns true.
 pub fn spawn_core_sweeps(
     ctx: SweepContext,
     shutdown_rx: watch::Receiver<bool>,
@@ -268,5 +1024,49 @@ mod tests {
             assert!(names.contains(&expected), "missing sweep {expected}");
         }
         assert_eq!(CORE_SWEEPS.len(), 12);
+    }
+
+    #[test]
+    fn validates_import_object_keys_and_file_paths() {
+        let ws = Uuid::parse_str("11111111-2222-4333-8444-555555555555").unwrap();
+        assert!(validate_import_object_key(
+            ws,
+            "11111111-2222-4333-8444-555555555555/resource-imports/abc.csv"
+        ));
+        assert!(!validate_import_object_key(
+            ws,
+            "11111111-2222-4333-8444-555555555555/resource-imports/../secret"
+        ));
+        assert!(!validate_import_object_key(
+            ws,
+            "other/resource-imports/abc.csv"
+        ));
+
+        assert_eq!(
+            file_object_storage_path(ws, "k1", "file"),
+            "11111111-2222-4333-8444-555555555555/files/k1"
+        );
+        assert_eq!(
+            file_object_storage_path(ws, "att/k2", "attachment"),
+            "11111111-2222-4333-8444-555555555555/att/k2"
+        );
+    }
+
+    #[test]
+    fn normalizes_table_file_names_and_paginates_cursors() {
+        let id = Uuid::parse_str("abcdef12-2222-4333-8444-555555555555").unwrap();
+        assert_eq!(
+            normalize_table_file_name("Customer Orders!", id),
+            "customer-orders.json"
+        );
+        assert_eq!(normalize_table_file_name("   ", id), "table-abcdef12.json");
+
+        let page = vec![id, Uuid::nil()];
+        assert_eq!(next_workspace_cursor(&page, 2), Some(Uuid::nil()));
+        assert_eq!(next_workspace_cursor(&page, 10), None);
+        assert_eq!(
+            email_delivery_workflow_id(id),
+            "email-delivery-abcdef12-2222-4333-8444-555555555555"
+        );
     }
 }

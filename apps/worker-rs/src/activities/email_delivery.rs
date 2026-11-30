@@ -125,6 +125,95 @@ pub async fn list_pending_email_deliveries(pool: &PgPool) -> Result<Vec<Uuid>, E
     Ok(rows.into_iter().map(|r| r.get::<_, Uuid>("id")).collect())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeasedEmailDelivery {
+    pub payload_json: String,
+    pub attempts: i32,
+}
+
+pub fn retry_backoff_seconds(attempts: i32) -> i64 {
+    let shift = attempts.saturating_sub(1).clamp(0, 7) as u32;
+    30_i64.saturating_mul(1_i64 << shift).min(3_600)
+}
+
+pub async fn lease_email_delivery(
+    pool: &PgPool,
+    id: Uuid,
+) -> Result<Option<LeasedEmailDelivery>, EmailDeliveryError> {
+    let client = pool
+        .get()
+        .await
+        .map_err(|e| EmailDeliveryError::Database(e.to_string()))?;
+    let row = client
+        .query_opt(
+            "UPDATE app.email_deliveries
+                SET status = 'sending',
+                    attempts = attempts + 1,
+                    lease_until = clock_timestamp() + interval '2 minutes'
+              WHERE id = $1
+                AND payload IS NOT NULL
+                AND expires_at > clock_timestamp()
+                AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+          RETURNING payload::text AS payload_text, attempts",
+            &[&id],
+        )
+        .await
+        .map_err(|e| EmailDeliveryError::Database(e.to_string()))?;
+
+    Ok(row.map(|r| LeasedEmailDelivery {
+        payload_json: r.get("payload_text"),
+        attempts: r.get("attempts"),
+    }))
+}
+
+pub async fn mark_email_delivery_sent(
+    pool: &PgPool,
+    id: Uuid,
+    attempts: i32,
+) -> Result<u64, EmailDeliveryError> {
+    let client = pool
+        .get()
+        .await
+        .map_err(|e| EmailDeliveryError::Database(e.to_string()))?;
+    client
+        .execute(
+            "UPDATE app.email_deliveries
+                SET status = 'sent',
+                    payload = NULL,
+                    lease_until = NULL,
+                    sent_at = clock_timestamp()
+              WHERE id = $1
+                AND status = 'sending'
+                AND attempts = $2",
+            &[&id, &attempts],
+        )
+        .await
+        .map_err(|e| EmailDeliveryError::Database(e.to_string()))
+}
+
+pub async fn mark_email_delivery_failed(
+    pool: &PgPool,
+    id: Uuid,
+    attempts: i32,
+) -> Result<u64, EmailDeliveryError> {
+    let client = pool
+        .get()
+        .await
+        .map_err(|e| EmailDeliveryError::Database(e.to_string()))?;
+    client
+        .execute(
+            "UPDATE app.email_deliveries
+                SET status = 'failed',
+                    lease_until = clock_timestamp() + least(3600, 30 * power(2, least(attempts - 1, 7))) * interval '1 second'
+              WHERE id = $1
+                AND status = 'sending'
+                AND attempts = $2",
+            &[&id, &attempts],
+        )
+        .await
+        .map_err(|e| EmailDeliveryError::Database(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,20 +225,41 @@ mod tests {
     fn roundtrips_email_delivery_payload_with_exact_aad() {
         let keyring = parse_keyring("e1", TEST_KEY, None).expect("keyring");
         let id = Uuid::parse_str("11111111-2222-4333-8444-555555555555").unwrap();
-        let payload = EmailDeliveryPayload::Invitation {
-            email: "alice@example.com".to_string(),
-            url: "https://app.tulipfarm.ai/invite/abc".to_string(),
-            workspace_name: Some("Acme".to_string()),
-            expires_at: Some("2026-12-01T00:00:00Z".to_string()),
-        };
+        let payloads = [
+            EmailDeliveryPayload::Invitation {
+                email: "alice@example.com".to_string(),
+                url: "https://app.tulipfarm.ai/invite/abc".to_string(),
+                workspace_name: Some("Acme".to_string()),
+                expires_at: Some("2026-12-01T00:00:00Z".to_string()),
+            },
+            EmailDeliveryPayload::MagicLink {
+                email: "bob@example.com".to_string(),
+                url: "https://app.tulipfarm.ai/login/xyz".to_string(),
+            },
+            EmailDeliveryPayload::PasswordReset {
+                email: "carol@example.com".to_string(),
+                url: "https://app.tulipfarm.ai/reset/123".to_string(),
+            },
+        ];
 
-        let envelope = encrypt_email_delivery(id, &payload, &keyring).expect("encrypt");
-        let envelope_json = serde_json::to_string(&envelope).expect("json");
-        let decoded = decrypt_email_delivery(id, &envelope_json, &keyring).expect("decrypt");
-        assert_eq!(decoded, payload);
+        for payload in payloads {
+            let envelope = encrypt_email_delivery(id, &payload, &keyring).expect("encrypt");
+            let envelope_json = serde_json::to_string(&envelope).expect("json");
+            let decoded = decrypt_email_delivery(id, &envelope_json, &keyring).expect("decrypt");
+            assert_eq!(decoded, payload);
 
-        // Wrong delivery ID must fail AAD verification.
-        let other_id = Uuid::parse_str("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee").unwrap();
-        assert!(decrypt_email_delivery(other_id, &envelope_json, &keyring).is_err());
+            let other_id = Uuid::parse_str("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee").unwrap();
+            assert!(decrypt_email_delivery(other_id, &envelope_json, &keyring).is_err());
+        }
+    }
+
+    #[test]
+    fn retry_backoff_matches_sql_formula() {
+        assert_eq!(retry_backoff_seconds(1), 30);
+        assert_eq!(retry_backoff_seconds(2), 60);
+        assert_eq!(retry_backoff_seconds(3), 120);
+        assert_eq!(retry_backoff_seconds(7), 1_920);
+        assert_eq!(retry_backoff_seconds(8), 3_600);
+        assert_eq!(retry_backoff_seconds(20), 3_600);
     }
 }
