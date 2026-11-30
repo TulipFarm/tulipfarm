@@ -30,6 +30,12 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let started = Instant::now();
     let config =
         WorkerConfig::from_env().map_err(|e| format!("worker configuration error: {e}"))?;
+    let build = tulipfarm_config::read_build_identity(std::path::Path::new("version.json"));
+    let _telemetry = tulipfarm_telemetry::CloudTelemetry::init_global(
+        "tulipfarm-worker",
+        &build.version,
+        &build.commit,
+    );
 
     let (authoring_pool, workspace_runtime) = if let Some(storage) = &config.isolated_storage {
         let pool = create_pool(&storage.authoring_database_url, 8)

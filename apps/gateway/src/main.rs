@@ -32,6 +32,12 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    let build = tulipfarm_config::read_build_identity(&version_path);
+    let _telemetry = tulipfarm_telemetry::CloudTelemetry::init_global(
+        "tulipfarm-gateway",
+        &build.version,
+        &build.commit,
+    );
 
     // Lazy pool matches Node pg.Pool semantics: does not fail startup if Postgres is unreachable.
     let live_requests: Option<Arc<dyn LiveRequestStore>> =

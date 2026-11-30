@@ -6,10 +6,66 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tracing_subscriber::EnvFilter;
+use tracing::Level;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{EnvFilter, Layer};
+
+struct FieldVisitor(String);
+
+impl tracing::field::Visit for FieldVisitor {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if !self.0.is_empty() {
+            self.0.push_str(", ");
+        }
+        use std::fmt::Write;
+        let _ = write!(&mut self.0, "{}={:?}", field.name(), value);
+    }
+
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if !self.0.is_empty() {
+            self.0.push_str(", ");
+        }
+        use std::fmt::Write;
+        let _ = write!(&mut self.0, "{}={}", field.name(), value);
+    }
+}
+
+struct OtlpForwardLayer;
+
+impl<S: tracing::Subscriber> Layer<S> for OtlpForwardLayer {
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        let meta = event.metadata();
+        let level = *meta.level();
+        if level > Level::WARN {
+            return;
+        }
+        // Avoid recursive loops on our own OTLP export warnings or HTTP request logs already emitted directly.
+        let target = meta.target();
+        if target.starts_with("tulipfarm_telemetry") {
+            return;
+        }
+        let Some(telemetry) = CloudTelemetry::global() else {
+            return;
+        };
+        let mut visitor = FieldVisitor(String::new());
+        event.record(&mut visitor);
+        let (sev_num, sev_text) = if level == Level::ERROR {
+            (17, "ERROR")
+        } else {
+            (13, "WARN")
+        };
+        telemetry.record_tracing_log(sev_num, sev_text, target, &visitor.0);
+    }
+}
 
 /// Initializes `tracing-subscriber` using `RUST_LOG` (defaulting to `info`).
 /// Emits JSON logs when `NODE_ENV=production` or `LOG_FORMAT=json`; compact logs otherwise.
+/// Also forwards all `WARN` and `ERROR` events to `CloudTelemetry` when OTLP export is active.
 pub fn init_tracing() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let json_logs = std::env::var("LOG_FORMAT")
@@ -20,16 +76,24 @@ pub fn init_tracing() {
             .unwrap_or(false);
 
     if json_logs {
-        let _ = tracing_subscriber::fmt()
-            .with_env_filter(filter)
-            .json()
-            .with_current_span(false)
+        let _ = tracing_subscriber::registry()
+            .with(filter)
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .json()
+                    .with_current_span(false),
+            )
+            .with(OtlpForwardLayer)
             .try_init();
     } else {
-        let _ = tracing_subscriber::fmt()
-            .with_env_filter(filter)
-            .with_target(false)
-            .compact()
+        let _ = tracing_subscriber::registry()
+            .with(filter)
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_target(false)
+                    .compact(),
+            )
+            .with(OtlpForwardLayer)
             .try_init();
     }
 }
@@ -314,6 +378,26 @@ impl CloudTelemetry {
                 "attributes": attrs,
             }));
         }
+    }
+
+    pub fn record_tracing_log(&self, sev_num: i32, sev_text: &str, target: &str, body: &str) {
+        let Some(cfg) = &self.cfg else {
+            return;
+        };
+        let mut buf = self.buf.lock().unwrap_or_else(|e| e.into_inner());
+        if buf.logs.len() >= 500 {
+            return;
+        }
+        buf.logs.push(json!({
+            "timeUnixNano": now_unix_nano().to_string(),
+            "severityNumber": sev_num,
+            "severityText": sev_text,
+            "body": { "stringValue": body },
+            "attributes": [
+                kv_str("code.namespace", target),
+                kv_str("build.commit", &cfg.build_commit),
+            ],
+        }));
     }
 
     pub fn record_error_log(&self, target: &str, message: &str, detail: &str) {
