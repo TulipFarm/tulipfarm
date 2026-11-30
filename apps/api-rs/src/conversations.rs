@@ -51,6 +51,7 @@ use tokio_postgres::GenericClient;
 use tulipfarm_access::{
     AccessError, HumanActor, LockMode, current_member, lock_authorization, resolve_human,
 };
+use tulipfarm_db::get_i64;
 use tulipfarm_workspace_storage::{COMMON_COMPATIBILITY, StorageError, WorkspaceAccess, qualified};
 use uuid::Uuid;
 
@@ -273,12 +274,12 @@ async fn require_chat_access<C: GenericClient>(
         "kind": row.get::<_, String>(1),
         "ownerMembershipId": row.get::<_, Uuid>(2),
         "title": row.get::<_, Option<String>>(3),
-        "titleRevision": row.get::<_, i64>(4),
+        "titleRevision": get_i64(&row, 4),
         "titleManual": row.get::<_, bool>(5),
         "archivedAt": row.get::<_, Option<DateTime<Utc>>>(6).map(|t| t.to_rfc3339()),
         "activityAt": row.get::<_, DateTime<Utc>>(7).to_rfc3339(),
         "createdAt": row.get::<_, DateTime<Utc>>(8).to_rfc3339(),
-        "nextMessageSequence": row.get::<_, i64>(9),
+        "nextMessageSequence": get_i64(&row, 9),
     }))
 }
 
@@ -367,12 +368,12 @@ async fn list_conversations_handler(
                                 "kind": r.get::<_, String>(1),
                                 "ownerMembershipId": r.get::<_, Uuid>(2),
                                 "title": r.get::<_, Option<String>>(3),
-                                "titleRevision": r.get::<_, i64>(4),
+                                "titleRevision": get_i64(r, 4),
                                 "titleManual": r.get::<_, bool>(5),
                                 "archivedAt": r.get::<_, Option<DateTime<Utc>>>(6).map(|t| t.to_rfc3339()),
                                 "activityAt": r.get::<_, DateTime<Utc>>(7).to_rfc3339(),
                                 "createdAt": r.get::<_, DateTime<Utc>>(8).to_rfc3339(),
-                                "nextMessageSequence": r.get::<_, i64>(9),
+                                "nextMessageSequence": get_i64(r, 9),
                                 "projectId": r.get::<_, Option<Uuid>>(10),
                                 "pinned": r.get::<_, bool>(11),
                             })
@@ -462,7 +463,7 @@ async fn list_conversations_pages_handler(
                                 "id": r.get::<_, Uuid>(0),
                                 "kind": r.get::<_, String>(1),
                                 "title": r.get::<_, Option<String>>(2),
-                                "titleRevision": r.get::<_, i64>(3),
+                                "titleRevision": get_i64(&r, 3),
                                 "titleManual": r.get::<_, bool>(4),
                                 "archivedAt": r.get::<_, Option<DateTime<Utc>>>(5).map(|t| t.to_rfc3339()),
                                 "activityAt": r.get::<_, DateTime<Utc>>(6).to_rfc3339(),
@@ -520,7 +521,7 @@ async fn list_destinations_handler(
                                 json!({
                                     "id": r.get::<_, Uuid>(0),
                                     "name": r.get::<_, String>(1),
-                                    "revision": r.get::<_, i64>(2),
+                                    "revision": get_i64(&r, 2),
                                 })
                             })
                             .collect::<Vec<_>>(),
@@ -1005,6 +1006,7 @@ async fn fetch_messages(
                         require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
                     let t_msg = qualified(&tx.schema, "tf_conversation_messages");
                     let t_parts = qualified(&tx.schema, "tf_conversation_parts");
+                    let after_seq_i32 = i32::try_from(after_seq).unwrap_or(i32::MAX);
                     let rows = tx
                         .tx
                         .client()
@@ -1017,7 +1019,7 @@ async fn fetch_messages(
                                  WHERE m.conversation_id = $1 AND m.sequence > $2 \
                                  ORDER BY m.sequence ASC LIMIT $3"
                             ),
-                            &[&chat_id, &after_seq, &limit],
+                            &[&chat_id, &after_seq_i32, &limit],
                         )
                         .await?;
                     Ok::<_, ConvError>(
@@ -1025,7 +1027,7 @@ async fn fetch_messages(
                             .map(|r| {
                                 json!({
                                     "id": r.get::<_, Uuid>(0),
-                                    "sequence": r.get::<_, i64>(1),
+                                    "sequence": get_i64(&r, 1),
                                     "authorKind": r.get::<_, String>(2),
                                     "membershipId": r.get::<_, Option<Uuid>>(3),
                                     "createdAt": r.get::<_, DateTime<Utc>>(4).to_rfc3339(),
@@ -1097,7 +1099,7 @@ async fn put_message_handler(
                     {
                         return Ok::<_, ConvError>(json!({
                             "id": existing.get::<_, Uuid>(0),
-                            "sequence": existing.get::<_, i64>(1),
+                            "sequence": get_i64(&existing, 1),
                             "createdAt": existing.get::<_, DateTime<Utc>>(2).to_rfc3339(),
                             "replayed": true,
                         }));
@@ -1114,7 +1116,7 @@ async fn put_message_handler(
                             &[&chat_id],
                         )
                         .await?;
-                    let seq: i64 = seq_row.get(0);
+                    let seq: i32 = seq_row.get(0);
 
                     tx.tx
                         .client()
@@ -1233,7 +1235,7 @@ async fn get_maintenance_handler(
                     Ok::<_, ConvError>(match row {
                         Some(r) => json!({
                             "id": r.get::<_, Uuid>(0),
-                            "generation": r.get::<_, i64>(1),
+                            "generation": get_i64(&r, 1),
                             "state": r.get::<_, String>(2),
                             "errorCode": r.get::<_, Option<String>>(3),
                             "updatedAt": r.get::<_, DateTime<Utc>>(4).to_rfc3339(),
@@ -1318,7 +1320,7 @@ async fn get_approval_handler(
                         "id": row.get::<_, Uuid>(0),
                         "turnId": row.get::<_, Uuid>(1),
                         "revision": row.get::<_, i32>(2),
-                        "prompt": row.get::<_, Value>(3),
+                        "prompt": row.get::<_, String>(3),
                         "expiresAt": row.get::<_, DateTime<Utc>>(4).to_rfc3339(),
                     }))
                 })
@@ -1495,7 +1497,7 @@ async fn get_request_handler(
                         "id": row.get::<_, Uuid>(0),
                         "turnId": row.get::<_, Uuid>(1),
                         "revision": row.get::<_, i32>(2),
-                        "prompt": row.get::<_, Value>(3),
+                        "prompt": row.get::<_, String>(3),
                         "answerSchema": row.get::<_, Value>(4),
                         "status": row.get::<_, String>(5),
                         "expiresAt": row.get::<_, DateTime<Utc>>(6).to_rfc3339(),
@@ -1646,8 +1648,8 @@ async fn put_upload_handler(
     if body.size < 0 || body.size as usize > MAX_ATTACHMENT_BYTES {
         return Err(ConvError::PayloadTooLarge);
     }
-    let object_key =
-        format!("workspaces/{workspace_id}/conversations/{chat_id}/attachments/{upload_id}");
+    let size_i32 = i32::try_from(body.size).map_err(|_| ConvError::PayloadTooLarge)?;
+    let object_key = Uuid::new_v4();
 
     let res = runtime
         .transaction_try(
@@ -1671,7 +1673,7 @@ async fn put_upload_handler(
                                  VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', clock_timestamp() + interval '1 hour') \
                                  ON CONFLICT (id) DO NOTHING"
                             ),
-                            &[&upload_id, &chat_id, &actor.membership_id, &object_key, &body.filename, &body.media_type, &body.size],
+                            &[&upload_id, &chat_id, &actor.membership_id, &object_key, &body.filename, &body.media_type, &size_i32],
                         )
                         .await?;
                     Ok::<_, ConvError>(json!({
@@ -1726,7 +1728,7 @@ async fn get_upload_handler(
                         "id": row.get::<_, Uuid>(0),
                         "filename": row.get::<_, String>(1),
                         "mediaType": row.get::<_, String>(2),
-                        "size": row.get::<_, i64>(3),
+                        "size": get_i64(&row, 3),
                         "sha256": row.get::<_, Option<String>>(4),
                         "state": row.get::<_, String>(5),
                     }))
@@ -1778,7 +1780,7 @@ async fn put_upload_content_handler(
                         )
                         .await?
                         .ok_or(ConvError::NotFound("attachment-not-found"))?;
-                    Ok::<_, ConvError>(row.get::<_, String>(0))
+                    Ok::<_, ConvError>(row.get::<_, Uuid>(0).to_string())
                 })
             },
         )
@@ -1863,7 +1865,11 @@ async fn get_attachment_content_handler(
                         )
                         .await?
                         .ok_or(ConvError::NotFound("attachment-not-found"))?;
-                    Ok::<_, ConvError>((row.get(0), row.get(1), row.get(2)))
+                    Ok::<_, ConvError>((
+                        row.get::<_, Uuid>(0).to_string(),
+                        row.get(1),
+                        row.get(2),
+                    ))
                 })
             },
         )

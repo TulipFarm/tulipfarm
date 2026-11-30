@@ -51,11 +51,15 @@ use crate::workspace_settings;
 use crate::workspaces;
 use axum::Json;
 use axum::Router;
+use axum::extract::Request as AxumRequest;
 use axum::http::StatusCode;
-use axum::middleware;
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use deadpool_postgres::Pool;
+use futures_util::FutureExt;
 use serde_json::json;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 use tulipfarm_config::FeatureFlagEvaluator;
@@ -259,11 +263,43 @@ pub fn build_app(state: AppState) -> Router {
         .merge(social_integration::router())
         .merge(knowledge_integrations::router())
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
+        .layer(middleware::from_fn(catch_panic_middleware))
         .layer(middleware::from_fn_with_state(
             (sec_cfg, limiter),
             security_middleware,
         ))
         .with_state(state)
+}
+
+pub(crate) async fn catch_panic_middleware(req: AxumRequest, next: Next) -> Response {
+    let method = req.method().clone();
+    let path = req.uri().path().to_owned();
+    match AssertUnwindSafe(next.run(req)).catch_unwind().await {
+        Ok(resp) => resp,
+        Err(payload) => {
+            let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                *s
+            } else if let Some(s) = payload.downcast_ref::<String>() {
+                s.as_str()
+            } else {
+                "unknown panic payload"
+            };
+            tracing::error!(
+                method = %method,
+                path = %path,
+                panic = %msg,
+                "handler panicked"
+            );
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "error": "internal-error",
+                    "message": "Internal server error"
+                })),
+            )
+                .into_response()
+        }
+    }
 }
 
 /// The `jobs` role router: health and root endpoints only, without request routes.
@@ -275,6 +311,7 @@ pub fn build_jobs_app(state: AppState) -> Router {
         .route("/v1/health/live", get(health::liveness))
         .route("/v1/health", get(health::health))
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(json!({ "error": "not-found" }))) })
+        .layer(middleware::from_fn(catch_panic_middleware))
         .with_state(state)
 }
 
@@ -4422,5 +4459,35 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn catch_panic_middleware_returns_json_500() {
+        let app = Router::new()
+            .route(
+                "/boom-str",
+                get(|| async {
+                    panic!("simulated column type mismatch");
+                }),
+            )
+            .route(
+                "/boom-string",
+                get(|| async {
+                    panic!("{}", format!("simulated panic {}", 42));
+                }),
+            )
+            .layer(middleware::from_fn(catch_panic_middleware));
+
+        for uri in ["/boom-str", "/boom-string"] {
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["error"], "internal-error");
+        }
     }
 }
