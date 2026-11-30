@@ -44,32 +44,26 @@ export async function githubChatFixture(options?: Parameters<typeof githubFixtur
     requireSources: requireDraftSources,
   });
 
-  const executor = createConversationExecutor(f.runtime, async ({ fence, executeTool }) => {
-    const workspaceId = fence.workspaceId;
-    const actor = f.member.userId;
-    const conversationId = fence.conversationId;
-    const turnId = fence.turnId;
-    const readOrigin = { conversationId, turnId };
-    const proposeOrigin = { conversationId, turnId, sources: [] as const };
+  const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
     for (const entry of scriptedCalls) {
       const call = typeof entry === 'function' ? entry({}) : entry;
       const tool = String(call.tool);
       if (tool === 'github.personal.account') {
-        await executeTool('github.personal.account', true, async () => {
-          const current = await reads.current(workspaceId, actor, conversationId);
+        await executeTool('github.personal.account', true, async context => {
+          const current = await reads.current(context.workspaceId, context.actor, context.origin.conversationId);
           return { provider: 'github-personal', selected: current?.login ?? null };
         });
       } else if (tool === 'github.personal.read') {
-        await executeTool('github.personal.read', true, async () => {
+        await executeTool('github.personal.read', true, async context => {
           try {
-            return await reads.read(workspaceId, actor, readOrigin, call.operation as never);
+            return await reads.read(context.workspaceId, context.actor, context.origin, call.operation as never);
           } catch (error) {
             return { error: error instanceof Error ? error.message : String(error) };
           }
         });
       } else if (tool === 'github.personal.propose') {
-        await executeTool('github.personal.propose', true, async () => {
-          const view = await batches.propose(workspaceId, actor, randomUUID(), proposeOrigin, {
+        await executeTool('github.personal.propose', true, async context => {
+          const view = await batches.propose(context.workspaceId, context.actor, context.callId, context.origin, {
             actions: call.actions as never,
           });
           return {
@@ -79,8 +73,14 @@ export async function githubChatFixture(options?: Parameters<typeof githubFixtur
           };
         });
       } else if (tool === 'github.personal.execute') {
-        await executeTool('github.personal.execute', true, async () => {
-          const view = await batches.execute(workspaceId, actor, conversationId, String(call.batchId), turnId);
+        await executeTool('github.personal.execute', true, async context => {
+          const view = await batches.execute(
+            context.workspaceId,
+            context.actor,
+            context.origin.conversationId,
+            String(call.batchId),
+            context.origin.turnId,
+          );
           return {
             batchId: view.snapshot.id,
             decision: view.decision,
