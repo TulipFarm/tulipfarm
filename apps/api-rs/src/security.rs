@@ -29,7 +29,8 @@ const CSP_VALUE: &str =
     "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const PERMISSIONS_POLICY_VALUE: &str = "camera=(), microphone=(), geolocation=()";
 const ALLOWED_METHODS: &str = "GET,POST,PUT,PATCH,DELETE,OPTIONS";
-const ALLOWED_HEADERS: &str = "content-type,authorization,x-tulipfarm-expected-session";
+const ALLOWED_HEADERS: &str =
+    "authorization,content-type,x-captcha-response,x-tulipfarm-expected-session";
 
 #[derive(Debug, Clone)]
 pub struct SecurityConfig {
@@ -313,5 +314,25 @@ mod tests {
             &Method::POST,
             "https://app.tulipfarm.ai"
         ));
+    }
+
+    #[test]
+    fn cors_headers_allow_turnstile_captcha_header() {
+        let mut headers = HeaderMap::new();
+        apply_cors_headers(
+            &mut headers,
+            Some("https://app.tulipfarm.ai"),
+            "https://app.tulipfarm.ai",
+        );
+        let allowed = headers
+            .get(ACCESS_CONTROL_ALLOW_HEADERS)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(
+            allowed
+                .split(',')
+                .any(|h| h.trim().eq_ignore_ascii_case("x-captcha-response")),
+            "expected x-captcha-response in Access-Control-Allow-Headers, got: {allowed}"
+        );
     }
 }

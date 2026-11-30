@@ -38,6 +38,7 @@ use tulipfarm_access::{
     AccessError, HumanActor, LockMode, WorkspaceRole, current_member, lock_authorization,
     resolve_human,
 };
+use tulipfarm_db::row::{get_i64, get_opt_i64};
 use tulipfarm_workspace_storage::{COMMON_COMPATIBILITY, StorageError, WorkspaceAccess, qualified};
 use uuid::Uuid;
 
@@ -189,34 +190,56 @@ async fn read_bud_state<C: GenericClient>(
     let row = client
         .query_opt(
             &format!(
-                "SELECT conversation_id, onboarding, bubbles_enabled, snoozed_until, active_nudge, created_at \
-                 FROM {t_bud} WHERE membership_id = $1"
+                "SELECT b.conversation_id, b.onboarding, b.bubbles_enabled, \
+                        COALESCE(to_jsonb(b)->>'output_style', 'plain') AS output_style, \
+                        to_jsonb(b)->>'output_style_custom' AS output_style_custom, \
+                        b.snoozed_until \
+                 FROM {t_bud} b WHERE b.membership_id = $1"
+            ),
+            &[&membership_id],
+        )
+        .await?
+        .ok_or(ActivityError::NotFound("bud-not-initialized"))?;
+
+    let t_prefs = qualified(schema, "tf_bud_preferences");
+    let pref_rows = client
+        .query(
+            &format!(
+                "SELECT id, conversation_id, topic, question, value, status, \
+                        expected_revision, saved_revision \
+                 FROM {t_prefs} \
+                 WHERE membership_id = $1 AND status IN ('asking', 'proposed', 'saved') \
+                 ORDER BY created_at DESC, id LIMIT 20"
             ),
             &[&membership_id],
         )
         .await?;
-    Ok(match row {
-        Some(r) => json!({
-            "conversationId": r.get::<_, Option<Uuid>>(0),
-            "onboarding": r.get::<_, String>(1),
-            "bubblesEnabled": r.get::<_, bool>(2),
-            "snoozedUntil": r.get::<_, Option<DateTime<Utc>>>(3).map(|t| t.to_rfc3339()),
-            "nudge": r.get::<_, Option<String>>(4),
-            "outputStyle": null,
-            "outputStyleCustom": null,
-            "preferences": {},
-        }),
-        None => json!({
-            "conversationId": null,
-            "onboarding": "not-started",
-            "bubblesEnabled": true,
-            "snoozedUntil": null,
-            "nudge": null,
-            "outputStyle": null,
-            "outputStyleCustom": null,
-            "preferences": {},
-        }),
-    })
+    let preferences: Vec<Value> = pref_rows
+        .iter()
+        .map(|p| {
+            json!({
+                "id": p.get::<_, Uuid>(0),
+                "conversationId": p.get::<_, Uuid>(1),
+                "topic": p.get::<_, String>(2),
+                "question": p.get::<_, String>(3),
+                "value": p.get::<_, Option<String>>(4),
+                "status": p.get::<_, String>(5),
+                "expectedRevision": get_i64(p, 6),
+                "savedRevision": get_opt_i64(p, 7),
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "conversationId": row.get::<_, Option<Uuid>>(0),
+        "onboarding": row.get::<_, String>(1),
+        "bubblesEnabled": row.get::<_, bool>(2),
+        "outputStyle": row.get::<_, String>(3),
+        "outputStyleCustom": row.get::<_, Option<String>>(4),
+        "snoozedUntil": row.get::<_, Option<DateTime<Utc>>>(5).map(|t| t.to_rfc3339()),
+        "nudge": null,
+        "preferences": preferences,
+    }))
 }
 
 async fn get_bud_handler(
@@ -265,21 +288,138 @@ async fn command_bud_handler(
             COMMON_COMPATIBILITY,
             WorkspaceAccess::Shared,
             |tx| {
+                let body = body.clone();
+                let user_id_for_chat = user_id.clone();
                 Box::pin(async move {
                     let (actor, _) =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
                             .await?;
                     let t_bud = qualified(&tx.schema, "tf_bud_state");
-                    if let Some(bubbles) = body.get("bubblesEnabled").and_then(Value::as_bool) {
-                        tx.tx
-                            .client()
-                            .execute(
-                                &format!(
-                                    "UPDATE {t_bud} SET bubbles_enabled = $2 WHERE membership_id = $1"
-                                ),
-                                &[&actor.membership_id, &bubbles],
-                            )
-                            .await?;
+                    let kind = body.get("kind").and_then(Value::as_str).unwrap_or("");
+                    match kind {
+                        "bootstrap" => {
+                            tx.tx
+                                .client()
+                                .execute(
+                                    &format!(
+                                        "INSERT INTO {t_bud} (membership_id, onboarding, bubbles_enabled) \
+                                         VALUES ($1, 'completed', true) \
+                                         ON CONFLICT (membership_id) DO NOTHING"
+                                    ),
+                                    &[&actor.membership_id],
+                                )
+                                .await?;
+                        }
+                        "skip" => {
+                            tx.tx
+                                .client()
+                                .execute(
+                                    &format!(
+                                        "UPDATE {t_bud} SET onboarding = 'skipped' \
+                                         WHERE membership_id = $1 AND onboarding = 'active'"
+                                    ),
+                                    &[&actor.membership_id],
+                                )
+                                .await?;
+                        }
+                        "open" => {
+                            let existing = tx
+                                .tx
+                                .client()
+                                .query_opt(
+                                    &format!(
+                                        "SELECT conversation_id FROM {t_bud} WHERE membership_id = $1"
+                                    ),
+                                    &[&actor.membership_id],
+                                )
+                                .await?;
+                            let needs_chat = existing
+                                .as_ref()
+                                .and_then(|r| r.get::<_, Option<Uuid>>(0))
+                                .is_none();
+                            if needs_chat {
+                                let conv_id = Uuid::new_v4();
+                                let t_conv = qualified(&tx.schema, "tf_conversations");
+                                tx.tx
+                                    .client()
+                                    .execute(
+                                        &format!(
+                                            "INSERT INTO {t_conv} (id, owner_user_id, owner_membership_id, title, title_manual) \
+                                             VALUES ($1, $2, $3, 'Bud', true)"
+                                        ),
+                                        &[&conv_id, &user_id_for_chat, &actor.membership_id],
+                                    )
+                                    .await?;
+                                tx.tx
+                                    .client()
+                                    .execute(
+                                        &format!(
+                                            "INSERT INTO {t_bud} (membership_id, conversation_id, onboarding, bubbles_enabled) \
+                                             VALUES ($1, $2, 'completed', true) \
+                                             ON CONFLICT (membership_id) DO UPDATE SET conversation_id = EXCLUDED.conversation_id"
+                                        ),
+                                        &[&actor.membership_id, &conv_id],
+                                    )
+                                    .await?;
+                            }
+                        }
+                        "settings" => {
+                            if let Some(enabled) = body.get("enabled").and_then(Value::as_bool) {
+                                tx.tx
+                                    .client()
+                                    .execute(
+                                        &format!(
+                                            "UPDATE {t_bud} SET bubbles_enabled = $2 WHERE membership_id = $1"
+                                        ),
+                                        &[&actor.membership_id, &enabled],
+                                    )
+                                    .await?;
+                            }
+                            if let Some(snooze_val) = body.get("snoozedUntil") {
+                                let parsed: Option<DateTime<Utc>> = snooze_val
+                                    .as_str()
+                                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                                    .map(|dt| dt.with_timezone(&Utc));
+                                tx.tx
+                                    .client()
+                                    .execute(
+                                        &format!(
+                                            "UPDATE {t_bud} SET snoozed_until = $2 WHERE membership_id = $1"
+                                        ),
+                                        &[&actor.membership_id, &parsed],
+                                    )
+                                    .await?;
+                            }
+                            if let Some(style) = body.get("outputStyle").and_then(Value::as_str) {
+                                let custom = body
+                                    .get("outputStyleCustom")
+                                    .and_then(Value::as_str);
+                                tx.tx
+                                    .client()
+                                    .execute(
+                                        &format!(
+                                            "UPDATE {t_bud} SET output_style = $2, \
+                                             output_style_custom = COALESCE($3, output_style_custom) \
+                                             WHERE membership_id = $1"
+                                        ),
+                                        &[&actor.membership_id, &style, &custom],
+                                    )
+                                    .await?;
+                            }
+                        }
+                        _ => {
+                            if let Some(bubbles) = body.get("bubblesEnabled").and_then(Value::as_bool) {
+                                tx.tx
+                                    .client()
+                                    .execute(
+                                        &format!(
+                                            "UPDATE {t_bud} SET bubbles_enabled = $2 WHERE membership_id = $1"
+                                        ),
+                                        &[&actor.membership_id, &bubbles],
+                                    )
+                                    .await?;
+                            }
+                        }
                     }
                     read_bud_state(tx.tx.client(), &tx.schema, actor.membership_id).await
                 })

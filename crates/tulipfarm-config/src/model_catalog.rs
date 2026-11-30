@@ -144,7 +144,7 @@ fn provider_api_key_env(provider_key: &str, catalog: &RawModelCatalog) -> Option
         "openai" => "OPENAI_API_KEY",
         "google" => "GEMINI_API_KEY",
         "xai" => "XAI_API_KEY",
-        "azure" => "AZURE_API_KEY",
+        "azure" => "AZURE_FOUNDRY_API_KEY",
         "openrouter" => "OPENROUTER_API_KEY",
         "bedrock" => "AWS_REGION",
         _ => return None,
@@ -163,7 +163,13 @@ fn provider_type_of<'a>(provider_key: &'a str, catalog: &'a RawModelCatalog) -> 
 fn is_plan_provider(ptype: &str) -> bool {
     matches!(
         ptype,
-        "codex" | "claude-code" | "byok-openai-compatible" | "openai-codex"
+        "chatgpt"
+            | "claude"
+            | "copilot"
+            | "codex"
+            | "claude-code"
+            | "byok-openai-compatible"
+            | "openai-codex"
     )
 }
 
@@ -184,6 +190,14 @@ fn route_has_key(route: &RawModelRoute, catalog: &RawModelCatalog) -> bool {
     // Google also accepts GOOGLE_GENERATIVE_AI_API_KEY in local setups.
     if ptype == "google"
         && std::env::var("GOOGLE_GENERATIVE_AI_API_KEY")
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty())
+    {
+        return true;
+    }
+    // Azure also accepts AZURE_API_KEY in legacy local setups.
+    if ptype == "azure"
+        && std::env::var("AZURE_API_KEY")
             .ok()
             .is_some_and(|v| !v.trim().is_empty())
     {
