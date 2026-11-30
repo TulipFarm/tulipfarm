@@ -124,9 +124,13 @@ fn default_ca_bundle_path() -> Option<PathBuf> {
 
 fn rustls_connector() -> Result<MakeRustlsConnect, DbError> {
     let root_store = build_root_cert_store(default_ca_bundle_path().as_deref())?;
-    let tls_config = ClientConfig::builder()
-        .with_root_certificates(root_store)
-        .with_no_client_auth();
+    let tls_config = ClientConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|e| DbError::TlsConfig(format!("failed to configure TLS protocol versions: {e}")))?
+    .with_root_certificates(root_store)
+    .with_no_client_auth();
     Ok(MakeRustlsConnect::new(tls_config))
 }
 
