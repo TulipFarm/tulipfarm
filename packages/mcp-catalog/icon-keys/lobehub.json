@@ -195,6 +195,7 @@
   "LlmApi",
   "LlmGateway",
   "LmStudio",
+  "LobeBase",
   "LobeHub",
   "Lobot",
   "LongCat",

@@ -16,7 +16,7 @@
     "url": "https://mcp.tinybird.co?token={key}",
     "transport": "streamable-http",
     "auth": "api-key",
-    "checked": "2026-11-23"
+    "checked": "2026-11-30"
   },
   "icons": {
     "color": "#27F795"
