@@ -12,6 +12,7 @@ import { withMaintenanceTransaction } from '@tulipfarm/workspace-storage/provisi
 import { canManageIntegration } from '@tulipfarm/integrations/authorization';
 import {
   McpError,
+  mcpLimits,
   integrationRowSchema,
   actionRowSchema,
   mcpCredentialSchema,
@@ -45,7 +46,7 @@ export const bindingsSchema = z
       slotId: z.string().nullable().optional(),
     }),
   )
-  .max(20);
+  .max(mcpLimits.integrations);
 export const selectionSchema = z.object({ version: z.number().int(), bindings: bindingsSchema });
 export function sourceUnion(...groups: McpSourceDependency[][]) {
   return [...new Map(groups.flat().map(source => [canonicalJson(source), source])).entries()]
@@ -369,7 +370,7 @@ export function createStore(options: WorkspaceMcpOptions) {
       );
     const bindings = [];
     for (const row of rows) {
-      if (bindings.length === 20) break;
+      if (bindings.length === mcpLimits.integrations) break;
       if ((await capabilities(tx, actor, row)).use)
         bindings.push({ integrationId: row.id, authorizationEpoch: row.authorization_epoch });
     }

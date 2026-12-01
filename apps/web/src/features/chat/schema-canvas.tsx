@@ -5,7 +5,7 @@ import { SchemaDiagram, SchemaLegend } from '@tulipfarm/sprout/schema-diagram';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { tableApi } from '@/features/tables/api';
 import { TableRead } from '@/features/tables/feedback';
-import { useTableList, useTableProposal } from '@/features/tables/hooks';
+import { useAllTables, useTableProposal } from '@/features/tables/hooks';
 import { proposalApi } from '@/features/tables/proposal-api';
 import { proposalSchema } from '@/features/tables/proposal-schema';
 import type { TableDefinition } from '@/features/tables/review-contracts';
@@ -92,11 +92,11 @@ export function SchemaCanvas({
 }) {
   const api = useMemo(() => proposalApi(workspaceId, chatId, proposalId), [workspaceId, chatId, proposalId]);
   const read = useTableProposal(api, { chatId, proposalId });
-  const list = useTableList(useMemo(() => tableApi(workspaceId), [workspaceId]));
+  const list = useAllTables(useMemo(() => tableApi(workspaceId), [workspaceId]));
   const known = useMemo(
     () =>
       new Map<string, TableDefinition>(
-        list.state.kind === 'ready' ? list.state.data.tables.map(table => [table.id, table.definition]) : [],
+        list.state.kind === 'ready' ? list.state.data.map(table => [table.id, table.definition]) : [],
       ),
     [list.state],
   );
