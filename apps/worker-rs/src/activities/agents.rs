@@ -1095,6 +1095,22 @@ pub async fn process_conversation_reply(
                 );
                 let _ = tx.tx.execute(&ins_res, &[&conv_id, &turn_id, &msg_id]).await;
 
+                let notify_payload = json!({
+                    "kind": "changed",
+                    "workspaceId": ws.to_string(),
+                    "conversationId": conv_id.to_string(),
+                    "turnId": turn_id.to_string(),
+                    "settled": true,
+                })
+                .to_string();
+                let _ = tx
+                    .tx
+                    .execute(
+                        "SELECT pg_notify('tf_conversation_events', $1)",
+                        &[&notify_payload],
+                    )
+                    .await;
+
                 Ok(())
             })
         },
