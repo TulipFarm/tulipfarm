@@ -64,7 +64,7 @@ reqwest = { version = "0.12", default-features = false, features = [
   "brotli",
   "deflate",
 ] }
-spawnbox = "0.1.1"
+spawnbox = "0.1.2"
 async-trait = "0.1"
 
 # Postgres (tokio-postgres + deadpool-postgres + rustls)
