@@ -580,7 +580,7 @@ async fn slack_open_dm(
         .ok_or_else(|| "slack-open-missing-channel".to_string())
 }
 
-fn decrypt_slack_bot_token(
+pub(crate) fn decrypt_slack_bot_token(
     integration_keyring: Option<&Keyring>,
     slack_keyring: Option<&Keyring>,
     ws_str: &str,

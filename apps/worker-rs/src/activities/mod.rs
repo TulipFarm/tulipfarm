@@ -9,6 +9,7 @@ pub mod knowledge_providers;
 pub mod knowledge_retention;
 pub mod knowledge_sync;
 pub mod llm;
+pub mod workflows;
 
 use deadpool_postgres::Pool;
 use serde_json::Value;
