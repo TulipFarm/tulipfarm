@@ -1507,9 +1507,9 @@ dependencies = [
 
 [[package]]
 name = "keep-rs"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7c436cc353fb29b6922f2d20427e684713e763095007ad9f3e090b6470c48bf"
+checksum = "8aaf8724e70efd17d3d78064937e47f47fb68ce513188dd1ab013c4785fd4d51"
 dependencies = [
  "reqwest 0.13.5",
  "serde",
