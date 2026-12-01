@@ -897,14 +897,11 @@ pub async fn process_conversation_reply(
                     tx.tx.execute(&upd_turn, &[&turn_id]).await?;
 
                     let sel_conv = format!(
-                        "SELECT owner_membership_id, title, model FROM {convs} WHERE id = $1"
+                        "SELECT owner_membership_id, title FROM {convs} WHERE id = $1"
                     );
                     let conv_row = tx.tx.query_one(&sel_conv, &[&conv_id]).await?;
                     let owner_membership_id: Uuid = conv_row.get(0);
-                    let conv_model: Option<String> = conv_row.get(2);
-                    let requested_model = turn_responder
-                        .filter(|s| !s.trim().is_empty())
-                        .or_else(|| conv_model.filter(|s| !s.trim().is_empty()));
+                    let requested_model = turn_responder.filter(|s| !s.trim().is_empty());
 
                     let sel_msgs = format!(
                         "SELECT m.author_kind, string_agg(p.text, '' ORDER BY p.ordinal) \

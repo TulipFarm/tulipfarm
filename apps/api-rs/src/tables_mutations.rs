@@ -626,7 +626,8 @@ async fn mutate_row(
                                 .ok_or(TableApiError::InvalidRequest)?;
                             let expected_token = body
                                 .mutation
-                                .get("token")
+                                .get("expectedToken")
+                                .or_else(|| body.mutation.get("token"))
                                 .and_then(Value::as_str)
                                 .and_then(|s| Uuid::parse_str(s).ok())
                                 .ok_or(TableApiError::InvalidRequest)?;
@@ -667,7 +668,8 @@ async fn mutate_row(
                                 .ok_or(TableApiError::InvalidRequest)?;
                             let expected_token = body
                                 .mutation
-                                .get("token")
+                                .get("expectedToken")
+                                .or_else(|| body.mutation.get("token"))
                                 .and_then(Value::as_str)
                                 .and_then(|s| Uuid::parse_str(s).ok())
                                 .ok_or(TableApiError::InvalidRequest)?;
