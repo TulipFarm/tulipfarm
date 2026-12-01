@@ -2820,7 +2820,36 @@ async fn start_run_handler(
             },
         )
         .await?;
+    dispatch_business_workflow(&state, workspace_id, run_id).await;
     Ok(Json(json!({ "runId": run_id })))
+}
+
+async fn dispatch_business_workflow(state: &AppState, workspace_id: Uuid, run_id: Uuid) {
+    let wf_id = format!("workflow:{workspace_id}:{run_id}");
+    let task_queue = state.config.temporal_task_queue.clone();
+    let payload = json!({
+        "workspaceId": workspace_id.to_string(),
+        "runId": run_id.to_string(),
+    });
+    if let Err(err) = state
+        .temporal
+        .signal_with_start_workflow(
+            "businessWorkflowV1".to_string(),
+            wf_id,
+            task_queue,
+            vec![payload],
+            "wakeBusinessWorkflow".to_string(),
+            Vec::new(),
+        )
+        .await
+    {
+        tracing::warn!(
+            %workspace_id,
+            %run_id,
+            error = %err,
+            "businessWorkflowV1 temporal dispatch deferred to sweep"
+        );
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -3251,6 +3280,7 @@ async fn respond_run_input_handler(
             },
         )
         .await?;
+    dispatch_business_workflow(&state, workspace_id, run_id).await;
     Ok(Json(json!({ "saved": true })))
 }
 
@@ -4046,6 +4076,7 @@ async fn receive_webhook_impl(
         )
         .await?;
     let run_id = outcome?;
+    dispatch_business_workflow(state, workspace_id, run_id).await;
     Ok(Json(json!({ "runId": run_id })))
 }
 
@@ -4224,6 +4255,7 @@ async fn test_webhook_impl(
             },
         )
         .await?;
+    dispatch_business_workflow(state, workspace_id, run_id).await;
     Ok(Json(json!({ "runId": run_id, "reused": reused })))
 }
 
@@ -4324,5 +4356,6 @@ async fn emit_workflow_event_handler(
             },
         )
         .await?;
+    dispatch_business_workflow(&state, workspace_id, run_id).await;
     Ok(Json(json!({ "runId": run_id })))
 }

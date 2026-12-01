@@ -1212,14 +1212,10 @@ async fn get_model_availability_handler(
                             let family_id: String = r.get("family_id");
                             let enabled: bool = r.get("enabled");
                             let revision: i32 = r.get("revision");
-                            let last_disabled: i32 = r.get("last_disabled_revision");
-                            let updated_at: DateTime<Utc> = r.get("updated_at");
                             json!({
                                 "familyId": family_id,
                                 "enabled": enabled,
                                 "revision": revision,
-                                "lastDisabledRevision": last_disabled,
-                                "updatedAt": updated_at.to_rfc3339(),
                             })
                         })
                         .collect();
@@ -1340,7 +1336,6 @@ async fn save_model_availability_handler(
                         "familyId": family_id,
                         "enabled": body.enabled,
                         "revision": next_rev,
-                        "lastDisabledRevision": next_last_disabled,
                     });
                     tx.tx
                         .client()
@@ -1375,6 +1370,99 @@ async fn get_model_availability_command_handler(
     .await
 }
 
+fn build_image_settings_catalog_choices(
+    disabled: &std::collections::HashSet<String>,
+) -> (Vec<Value>, Vec<Value>, Option<String>, Option<String>) {
+    let catalog = tulipfarm_config::load_model_catalog();
+    let today = Utc::now().format("%Y-%m-%d").to_string();
+    let projected = tulipfarm_config::project_model_catalog(&catalog, &today, disabled, 100.0);
+
+    let recognition_families: Vec<Value> = projected
+        .families
+        .iter()
+        .filter(|f| {
+            f.get("imageInput")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                && f.get("unavailableReason").and_then(Value::as_str)
+                    != Some("model-family-unavailable")
+        })
+        .filter_map(|f| {
+            let id = f.get("id").and_then(Value::as_str)?;
+            let name = f.get("displayName").and_then(Value::as_str).unwrap_or(id);
+            let enabled = f.get("available").and_then(Value::as_bool).unwrap_or(false);
+            Some(json!({ "id": id, "name": name, "enabled": enabled }))
+        })
+        .collect();
+    let default_rec = recognition_families
+        .iter()
+        .find(|f| f.get("enabled").and_then(Value::as_bool).unwrap_or(false))
+        .and_then(|f| f.get("id").and_then(Value::as_str))
+        .map(str::to_string);
+
+    let image_models: Vec<Value> = projected
+        .image_models
+        .iter()
+        .filter(|m| {
+            m.get("unavailableReason").and_then(Value::as_str) != Some("image-model-unavailable")
+        })
+        .filter_map(|m| {
+            let id = m.get("id").and_then(Value::as_str)?;
+            let name = m.get("displayName").and_then(Value::as_str).unwrap_or(id);
+            let enabled = m.get("available").and_then(Value::as_bool).unwrap_or(false);
+            Some(json!({ "id": id, "name": name, "enabled": enabled }))
+        })
+        .collect();
+    let default_img = image_models
+        .iter()
+        .find(|m| m.get("enabled").and_then(Value::as_bool).unwrap_or(false))
+        .and_then(|m| m.get("id").and_then(Value::as_str))
+        .map(str::to_string);
+
+    (recognition_families, image_models, default_rec, default_img)
+}
+
+fn build_compaction_budget_families(
+    disabled: &std::collections::HashSet<String>,
+) -> (Vec<Value>, String) {
+    let catalog = tulipfarm_config::load_model_catalog();
+    let today = Utc::now().format("%Y-%m-%d").to_string();
+    let projected = tulipfarm_config::project_model_catalog(&catalog, &today, disabled, 100.0);
+
+    let budget_families: Vec<Value> = projected
+        .families
+        .iter()
+        .filter(|f| {
+            f.get("unavailableReason").and_then(Value::as_str) != Some("model-family-unavailable")
+        })
+        .filter_map(|f| {
+            let id = f.get("id").and_then(Value::as_str)?;
+            let name = f.get("displayName").and_then(Value::as_str).unwrap_or(id);
+            let enabled = f.get("available").and_then(Value::as_bool).unwrap_or(false);
+            Some(json!({ "id": id, "name": name, "enabled": enabled }))
+        })
+        .collect();
+    let default_id = projected.default_chat_family_id;
+    (budget_families, default_id)
+}
+
+async fn load_disabled_model_families(
+    client: &tokio_postgres::Client,
+    schema: &str,
+) -> std::collections::HashSet<String> {
+    let t_avail = qualified(schema, "tf_model_availability");
+    client
+        .query(
+            &format!("SELECT family_id FROM {t_avail} WHERE enabled = false"),
+            &[],
+        )
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| r.get::<_, String>("family_id"))
+        .collect()
+}
+
 async fn get_image_settings_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1397,13 +1485,16 @@ async fn get_image_settings_handler(
                     let _actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
                             .await?;
+                    let disabled = load_disabled_model_families(tx.tx.client(), &tx.schema).await;
+                    let (recognition_families, image_models, default_rec, default_img) =
+                        build_image_settings_catalog_choices(&disabled);
                     let t_img = qualified(&tx.schema, "tf_image_settings");
                     let row = tx
                         .tx
                         .client()
                         .query_opt(
                             &format!(
-                                "SELECT recognition_family_id, default_image_model_id, generation_enabled, revision, updated_at
+                                "SELECT recognition_family_id, default_image_model_id, generation_enabled, revision, editor_membership_id, updated_at
                                  FROM {t_img}
                                  WHERE singleton = true"
                             ),
@@ -1416,21 +1507,21 @@ async fn get_image_settings_handler(
                             let def_model: Option<String> = r.get("default_image_model_id");
                             let gen_enabled: bool = r.get("generation_enabled");
                             let revision: i32 = r.get("revision");
+                            let editor: Option<Uuid> = r.get("editor_membership_id");
                             let updated_at: DateTime<Utc> = r.get("updated_at");
                             json!({
                                 "recognitionFamilyId": rec,
                                 "defaultImageModelId": def_model,
                                 "generationEnabled": gen_enabled,
                                 "revision": revision,
+                                "editorMembershipId": editor,
                                 "updatedAt": updated_at.to_rfc3339(),
-                                "editorMembershipId": null,
                                 "effective": {
-                                    "recognitionFamilyId": rec,
-                                    "defaultImageModelId": def_model,
-                                    "generationEnabled": gen_enabled,
+                                    "recognitionFamilyId": rec.clone().or(default_rec),
+                                    "defaultImageModelId": def_model.clone().or(default_img),
                                 },
-                                "imageModels": [],
-                                "recognitionFamilies": [],
+                                "imageModels": image_models,
+                                "recognitionFamilies": recognition_families,
                             })
                         }
                         None => json!({
@@ -1438,15 +1529,14 @@ async fn get_image_settings_handler(
                             "defaultImageModelId": null,
                             "generationEnabled": true,
                             "revision": 0,
-                            "updatedAt": null,
                             "editorMembershipId": null,
+                            "updatedAt": null,
                             "effective": {
-                                "recognitionFamilyId": null,
-                                "defaultImageModelId": null,
-                                "generationEnabled": true,
+                                "recognitionFamilyId": default_rec,
+                                "defaultImageModelId": default_img,
                             },
-                            "imageModels": [],
-                            "recognitionFamilies": [],
+                            "imageModels": image_models,
+                            "recognitionFamilies": recognition_families,
                         }),
                     };
                     Ok::<_, AgentApiError>(resp)
@@ -1562,6 +1652,9 @@ async fn save_image_settings_handler(
                             ],
                         )
                         .await?;
+                    let disabled = load_disabled_model_families(tx.tx.client(), &tx.schema).await;
+                    let (recognition_families, image_models, default_rec, default_img) =
+                        build_image_settings_catalog_choices(&disabled);
                     let input_val = json!({
                         "recognitionFamilyId": rec,
                         "defaultImageModelId": def_model,
@@ -1573,6 +1666,14 @@ async fn save_image_settings_handler(
                         "defaultImageModelId": def_model,
                         "generationEnabled": body.generation_enabled,
                         "revision": next_rev,
+                        "editorMembershipId": actor.membership_id,
+                        "updatedAt": Utc::now().to_rfc3339(),
+                        "effective": {
+                            "recognitionFamilyId": rec.clone().or(default_rec),
+                            "defaultImageModelId": def_model.clone().or(default_img),
+                        },
+                        "recognitionFamilies": recognition_families,
+                        "imageModels": image_models,
                     });
                     tx.tx
                         .client()
@@ -1690,6 +1791,9 @@ async fn get_compaction_policy_handler(
                     let _actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
                             .await?;
+                    let disabled = load_disabled_model_families(tx.tx.client(), &tx.schema).await;
+                    let (budget_families, default_model_family_id) =
+                        build_compaction_budget_families(&disabled);
                     let t_cp = qualified(&tx.schema, "tf_compaction_policy");
                     let row = tx
                         .tx
@@ -1697,7 +1801,7 @@ async fn get_compaction_policy_handler(
                         .query_opt(
                             &format!(
                                 "SELECT automatic, trigger_percent, target_percent, model_family_id,
-                                        fallback_family_id, output_prompt, revision, updated_at
+                                        fallback_family_id, output_prompt, revision, editor_membership_id, updated_at
                                  FROM {t_cp}
                                  WHERE singleton = true"
                             ),
@@ -1713,6 +1817,7 @@ async fn get_compaction_policy_handler(
                             let fallback_family_id: Option<String> = r.get("fallback_family_id");
                             let output_prompt: Option<String> = r.get("output_prompt");
                             let revision: i32 = r.get("revision");
+                            let editor: Option<Uuid> = r.get("editor_membership_id");
                             let updated_at: DateTime<Utc> = r.get("updated_at");
                             json!({
                                 "automatic": automatic,
@@ -1722,17 +1827,22 @@ async fn get_compaction_policy_handler(
                                 "fallbackFamilyId": fallback_family_id,
                                 "outputPrompt": output_prompt,
                                 "revision": revision,
+                                "editorMembershipId": editor,
                                 "updatedAt": updated_at.to_rfc3339(),
+                                "budgetFamilies": budget_families,
                             })
                         }
                         None => json!({
                             "automatic": true,
                             "triggerPercent": 80,
                             "targetPercent": 50,
-                            "modelFamilyId": null,
+                            "modelFamilyId": default_model_family_id,
                             "fallbackFamilyId": null,
                             "outputPrompt": null,
                             "revision": 0,
+                            "editorMembershipId": null,
+                            "updatedAt": null,
+                            "budgetFamilies": budget_families,
                         }),
                     };
                     Ok::<_, AgentApiError>(resp)
@@ -1866,6 +1976,8 @@ async fn save_compaction_policy_handler(
                             ],
                         )
                         .await?;
+                    let disabled = load_disabled_model_families(tx.tx.client(), &tx.schema).await;
+                    let (budget_families, _) = build_compaction_budget_families(&disabled);
                     let input_val = json!({
                         "automatic": body.automatic,
                         "triggerPercent": body.trigger_percent,
@@ -1883,6 +1995,9 @@ async fn save_compaction_policy_handler(
                         "fallbackFamilyId": fallback_family_id,
                         "outputPrompt": output_prompt,
                         "revision": next_rev,
+                        "editorMembershipId": actor.membership_id,
+                        "updatedAt": Utc::now().to_rfc3339(),
+                        "budgetFamilies": budget_families,
                     });
                     tx.tx
                         .client()
