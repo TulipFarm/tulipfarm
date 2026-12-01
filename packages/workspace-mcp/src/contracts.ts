@@ -5,7 +5,7 @@ import type { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtim
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
 export const mcpLimits = {
-  integrations: 20,
+  integrations: 50,
   discoveredTools: 200,
   discoveryPages: 20,
   argumentBytes: 128 * 1024,

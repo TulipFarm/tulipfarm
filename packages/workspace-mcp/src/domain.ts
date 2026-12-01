@@ -1007,7 +1007,7 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
         .strictObject({
           origin: mcpOriginSchema,
           expectedVersion: z.number().int().nonnegative(),
-          integrationIds: z.array(z.uuid()).max(20),
+          integrationIds: z.array(z.uuid()).max(mcpLimits.integrations),
         })
         .parse(input);
       return store.authorized(

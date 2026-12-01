@@ -91,11 +91,52 @@ function loadFile(workspaceId: string, tableId: string, rowId: string, file: Row
   return pending;
 }
 
-const stagedPreviews = new WeakMap<File, string>();
-function stagedPreview(file: File) {
-  if (!file.type.startsWith('image/')) return undefined;
-  if (!stagedPreviews.has(file)) stagedPreviews.set(file, URL.createObjectURL(file));
-  return stagedPreviews.get(file);
+function useStagedPreview(file: File) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!file.type.startsWith('image/')) {
+      setUrl(undefined);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    setUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [file]);
+  return url;
+}
+
+function StagedFile({
+  item,
+  look,
+  onRemove,
+  onRetry,
+}: {
+  item: Staged;
+  look: 'grid' | 'chip';
+  onRemove: () => void;
+  onRetry: () => void;
+}) {
+  const url = useStagedPreview(item.file);
+  return (
+    <FileAttachment
+      variant={look}
+      viewable
+      preview
+      file={{
+        id: item.key,
+        name: item.file.name,
+        mediaType: item.file.type,
+        size: formatFileSize(item.file.size),
+        state: item.state,
+        url,
+        source: { kind: 'local', file: item.file },
+      }}
+      onRemove={onRemove}
+      onRetry={onRetry}
+    />
+  );
 }
 
 function useThumbnail(workspaceId: string, tableId: string, rowId: string, file: RowAttachment) {
@@ -282,20 +323,10 @@ export function RowFiles({
               />
             ))}
           {staged.map(item => (
-            <FileAttachment
+            <StagedFile
               key={item.key}
-              variant={look}
-              viewable
-              preview
-              file={{
-                id: item.key,
-                name: item.file.name,
-                mediaType: item.file.type,
-                size: formatFileSize(item.file.size),
-                state: item.state,
-                url: stagedPreview(item.file),
-                source: { kind: 'local', file: item.file },
-              }}
+              item={item}
+              look={look}
               onRemove={() => uploads?.remove(item.key)}
               onRetry={() => uploads?.retry(item)}
             />

@@ -527,7 +527,7 @@ export function createSlackDefault(
         ).rows,
       ),
     );
-    for (const event of pending) {
+    const admitEvent = async (event: { id: string }) => {
       let share: SlackFileShare | null = null;
       const adopted = new Set<string>();
       try {
@@ -572,7 +572,17 @@ export function createSlackDefault(
       } finally {
         if (shared && share) await discardSlackFiles(shared, workspaceId, share, adopted);
       }
-    }
+    };
+    const concurrency = Math.min(4, pending.length);
+    let cursor = 0;
+    await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        while (cursor < pending.length) {
+          const next = pending[cursor++];
+          if (next) await admitEvent(next);
+        }
+      }),
+    );
     return poll(workspaceId, async tx => {
       await tx.client.query(
         `UPDATE ${table(tx, 'tf_slack_default_turns')} SET state='unknown' WHERE state='sending' AND next_attempt_at<=clock_timestamp()`,

@@ -1515,7 +1515,6 @@ pub async fn dispatch_workspace_due_workflows(
                     let t_steps = qualified(&tx.schema, "tf_workflow_steps");
                     let now = chrono::Utc::now();
 
-                    // 1. Fire any due schedule triggers (once / interval / cron) on enabled workflows.
                     let due_triggers = tx
                         .tx
                         .query(
@@ -1607,7 +1606,6 @@ pub async fn dispatch_workspace_due_workflows(
                         }
                     }
 
-                    // 2. Pick up any queued/running/waiting runs that need Temporal dispatch.
                     let pending = tx
                         .tx
                         .query(

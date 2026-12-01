@@ -37,8 +37,11 @@ export function choosableTables<T extends { id: string; systemKind?: string | un
   const kept = typeof keep === 'string' ? [keep] : keep;
   return tables.filter(table => table.systemKind !== 'tasks' || kept.includes(table.id));
 }
+export function useAllTables(api: TableApi, enabled = true) {
+  return useTableQuery({ ...tableQueries.picker(api), enabled });
+}
 export function useTableNames(api: TableApi, enabled = true) {
-  const read = useTableQuery({ ...tableQueries.picker(api), enabled });
+  const read = useAllTables(api, enabled);
   return useMemo(
     () => new Map(read.state.kind === 'ready' ? read.state.data.map(table => [table.id, table.definition.label]) : []),
     [read.state],
