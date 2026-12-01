@@ -461,6 +461,11 @@ mod tests {
         assert!(
             email
                 .html
+                .contains("https://app.tulipfarm.ai/apple-touch-icon.png")
+        );
+        assert!(
+            email
+                .html
                 .contains("https://app.tulipfarm.ai/magic?token=abc&amp;next=/")
         );
         assert!(email.html.contains("app.tulipfarm.ai"));
@@ -536,6 +541,11 @@ mod tests {
         assert_eq!(with_url.subject, "TulipFarm test email");
         assert_no_leftover_tokens(&with_url);
         assert!(with_url.html.contains("Open TulipFarm"));
+        assert!(
+            with_url
+                .html
+                .contains("https://app.tulipfarm.ai/apple-touch-icon.png")
+        );
         assert!(with_url.html.contains("app.tulipfarm.ai"));
 
         let without_url = render_test(&TestEmailProps {
@@ -544,6 +554,8 @@ mod tests {
         });
         assert_no_leftover_tokens(&without_url);
         assert!(!without_url.html.contains("Open TulipFarm"));
+        assert!(!without_url.html.contains("apple-touch-icon.png"));
+        assert!(without_url.text.contains("tulipfarm."));
     }
 
     #[test]

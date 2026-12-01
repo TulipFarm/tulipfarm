@@ -1,4 +1,12 @@
+[[#if has_app_url]]
+
 tulipfarm.
+
+[[/if has_app_url]][[#unless has_app_url]]
+
+tulipfarm.
+
+[[/unless has_app_url]]
 
 [[eyebrow]]
 
