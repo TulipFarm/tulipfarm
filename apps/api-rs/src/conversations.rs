@@ -2206,14 +2206,19 @@ async fn turn_control(
                         .await?
                         .ok_or(ConvError::NotFound("turn-not-found"))?;
                     let generation: i32 = exists.get(1);
+                    let next_generation = if op == "retry" {
+                        generation + 1
+                    } else {
+                        generation
+                    };
                     if op == "retry" {
                         tx.tx
                             .client()
                             .execute(
                                 &format!(
-                                    "UPDATE {t_turns} SET status = 'queued', error_code = NULL, generation = generation + 1 WHERE id = $1"
+                                    "UPDATE {t_turns} SET status = 'queued', error_code = NULL, generation = $2 WHERE id = $1"
                                 ),
-                                &[&turn_id],
+                                &[&turn_id, &next_generation],
                             )
                             .await?;
                         tx.tx
@@ -2223,7 +2228,7 @@ async fn turn_control(
                                     "INSERT INTO {t_outbox} (turn_id, conversation_id, generation, next_attempt_at) \
                                      VALUES ($1, $2, $3, clock_timestamp()) ON CONFLICT DO NOTHING"
                                 ),
-                                &[&turn_id, &chat_id, &(generation + 1)],
+                                &[&turn_id, &chat_id, &next_generation],
                             )
                             .await?;
                     } else if op == "cancel" {
@@ -2235,14 +2240,61 @@ async fn turn_control(
                             )
                             .await?;
                     }
-                    Ok::<_, ConvError>(json!({
-                        "turnId": turn_id,
-                        "operation": op,
-                        "status": if op == "retry" { "queued" } else { "cancelled" },
-                    }))
+                    let notify_payload = json!({
+                        "kind": "changed",
+                        "workspaceId": workspace_id.to_string(),
+                        "conversationId": chat_id.to_string(),
+                        "turnId": turn_id.to_string(),
+                    })
+                    .to_string();
+                    let _ = tx
+                        .tx
+                        .client()
+                        .execute(
+                            "SELECT pg_notify($1, $2)",
+                            &[&CONVERSATION_EVENT_CHANNEL, &notify_payload],
+                        )
+                        .await;
+                    Ok::<_, ConvError>((
+                        json!({
+                            "turnId": turn_id,
+                            "status": if op == "retry" { "queued" } else { "cancelled" },
+                            "generation": next_generation,
+                        }),
+                        next_generation,
+                    ))
                 })
             },
         )
         .await?;
-    Ok(Json(res))
+    let (payload, next_generation) = res;
+    if op == "retry" {
+        let task_queue = state.config.temporal_task_queue.clone();
+        let workflow_id =
+            format!("conversation-reply-{workspace_id}-{chat_id}-{turn_id}-g{next_generation}");
+        if let Err(err) = state
+            .temporal
+            .start_workflow(
+                workflow_id,
+                task_queue,
+                "conversationReply".to_string(),
+                vec![json!({
+                    "workspaceId": workspace_id.to_string(),
+                    "conversationId": chat_id.to_string(),
+                    "turnId": turn_id.to_string(),
+                    "needsTitle": false,
+                })],
+            )
+            .await
+        {
+            tracing::warn!(
+                error = %err,
+                workspace_id = %workspace_id,
+                chat_id = %chat_id,
+                turn_id = %turn_id,
+                "conversationReply retry temporal dispatch failed"
+            );
+        }
+    }
+    Ok(Json(payload))
 }
