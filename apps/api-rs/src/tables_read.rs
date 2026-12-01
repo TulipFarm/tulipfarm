@@ -631,24 +631,29 @@ struct CursorPageQuery {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct SchemaHistoryApproval {
+    name: String,
+    former_member: bool,
+    approved_at: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct SchemaHistoryEntry {
     id: Uuid,
-    execution_id: Uuid,
-    proposal_id: Uuid,
-    conversation_id: Option<Uuid>,
-    status: String,
-    origin_kind: String,
     revision: Option<String>,
-    previous_revision: Option<String>,
-    summary: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    withheld_reason: Option<&'static str>,
-    reverted_from_execution_id: Option<Uuid>,
-    reverted_by_execution_id: Option<Uuid>,
-    approver_user_id: Option<String>,
-    approver_name: Option<String>,
+    phase: String,
     created_at: String,
-    completed_at: Option<String>,
+    saved_at: Option<String>,
+    applied_at: Option<String>,
+    definition: Option<Value>,
+    definition_withheld: Option<&'static str>,
+    changes: Option<Vec<String>>,
+    approval: Option<SchemaHistoryApproval>,
+    receipt: Option<Value>,
+    revert: Option<&'static str>,
+    reverts: Option<Uuid>,
+    reverted_changes: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -677,19 +682,17 @@ async fn list_schema_history(
 
     struct RawHistoryRow {
         id: Uuid,
-        proposal_id: Uuid,
-        conversation_id: Option<Uuid>,
-        status: String,
-        origin_kind: String,
         revision: Option<String>,
-        previous_revision: Option<String>,
+        phase: String,
+        created_at: DateTime<Utc>,
+        saved_at: Option<DateTime<Utc>>,
+        applied_at: Option<DateTime<Utc>>,
         definition: Option<Value>,
         previous_definition: Option<Value>,
-        recomputed_field_ids: Vec<String>,
-        saved_at: Option<DateTime<Utc>>,
+        receipt: Option<Value>,
+        approved_at: Option<DateTime<Utc>>,
         approver_user_id: Option<String>,
-        created_at: DateTime<Utc>,
-        completed_at: Option<DateTime<Utc>>,
+        approver_removed_at: Option<DateTime<Utc>>,
     }
 
     let (raw_rows, revert_links, has_more) = run_table_tx(&state, workspace_id, move |tx| {
@@ -718,30 +721,37 @@ async fn list_schema_history(
                 let execs = qualified_table(&tx.schema, "tf_table_executions");
                 let props = qualified_table(&tx.schema, "tf_table_proposals");
                 let gens = qualified_table(&tx.schema, "tf_table_generations");
+                let soul = qualified_table(&tx.schema, "tf_soul_revisions");
+                let receipts = qualified_table(&tx.schema, "tf_table_proposal_receipts");
                 let decisions = qualified_table(&tx.schema, "tf_table_proposal_decisions");
                 let memberships = qualified_table(&tx.schema, "tf_memberships");
 
                 let after_clause = if after.is_some() {
-                    " AND e.id < $2"
+                    format!(
+                        " AND (e.created_at, e.id) < (SELECT created_at, id FROM {execs} WHERE id = $2)"
+                    )
                 } else {
-                    ""
+                    String::new()
                 };
                 let limit_param = if after.is_some() { "$3" } else { "$2" };
                 let sql = format!(
-                    "SELECT e.id, e.proposal_id, p.conversation_id, e.status, \
-                     COALESCE(p.origin_kind, 'proposal') AS origin_kind, \
-                     e.target_revision AS revision, e.base_revision AS previous_revision, \
+                    "SELECT e.id, e.revision, e.phase, e.created_at, \
+                     r.accepted_at AS saved_at, g_after.activated_at AS applied_at, \
                      g_after.definition AS after_def, g_before.definition AS before_def, \
-                     COALESCE(e.recomputed_field_ids, ARRAY[]::text[]) AS recomputed_field_ids, \
-                     e.saved_at, m.user_id AS approver_user_id, e.created_at, e.completed_at \
+                     (SELECT pr.receipt FROM {receipts} pr \
+                      WHERE pr.proposal_id = e.proposal_id AND pr.table_id = e.table_id \
+                      ORDER BY pr.attempt DESC LIMIT 1) AS receipt, \
+                     d.created_at AS approved_at, m.user_id AS approver_user_id, \
+                     m.removed_at AS approver_removed_at \
                      FROM {execs} e \
                      JOIN {props} p ON p.id = e.proposal_id \
-                     LEFT JOIN {gens} g_after ON g_after.table_id = e.table_id AND g_after.revision = e.target_revision \
-                     LEFT JOIN {gens} g_before ON g_before.table_id = e.table_id AND g_before.revision = e.base_revision \
+                     LEFT JOIN {soul} r ON r.table_execution_id = e.publication_id \
+                     LEFT JOIN {gens} g_after ON g_after.table_id = e.table_id AND g_after.revision = e.revision \
+                     LEFT JOIN {gens} g_before ON g_before.table_id = e.table_id AND g_before.revision = e.parent_revision \
                      LEFT JOIN {decisions} d ON d.proposal_id = e.proposal_id AND d.decision = 'approve' \
                      LEFT JOIN {memberships} m ON m.id = d.membership_id \
                      WHERE e.table_id = $1{after_clause} \
-                     ORDER BY e.id DESC \
+                     ORDER BY e.created_at DESC, e.id DESC \
                      LIMIT {limit_param}"
                 );
                 let fetch_limit = limit + 1;
@@ -763,19 +773,17 @@ async fn list_schema_history(
                     exec_ids.push(id);
                     raw.push(RawHistoryRow {
                         id,
-                        proposal_id: row.get("proposal_id"),
-                        conversation_id: row.get("conversation_id"),
-                        status: row.get("status"),
-                        origin_kind: row.get("origin_kind"),
                         revision: row.get("revision"),
-                        previous_revision: row.get("previous_revision"),
+                        phase: row.get("phase"),
+                        created_at: row.get("created_at"),
+                        saved_at: row.get("saved_at"),
+                        applied_at: row.get("applied_at"),
                         definition: row.get("after_def"),
                         previous_definition: row.get("before_def"),
-                        recomputed_field_ids: row.get("recomputed_field_ids"),
-                        saved_at: row.get("saved_at"),
+                        receipt: row.get("receipt"),
+                        approved_at: row.get("approved_at"),
                         approver_user_id: row.get("approver_user_id"),
-                        created_at: row.get("created_at"),
-                        completed_at: row.get("completed_at"),
+                        approver_removed_at: row.get("approver_removed_at"),
                     });
                 }
 
@@ -814,47 +822,53 @@ async fn list_schema_history(
     let entries: Vec<SchemaHistoryEntry> = raw_rows
         .into_iter()
         .map(|row| {
-            let (reverted_from, reverted_by) =
+            let (reverted_from, _reverted_by) =
                 revert_links.get(&row.id).copied().unwrap_or((None, None));
-            let (summary, withheld_reason) = if row.saved_at.is_none() && row.definition.is_none() {
-                (Vec::new(), Some("source-access"))
+            let definition_withheld = if row.definition.is_some() {
+                None
+            } else if row.saved_at.is_none() && row.phase == "blocked" {
+                Some("blocked-before-save")
             } else {
+                Some("source-access")
+            };
+            let changes = row.definition.as_ref().and_then(|after_val| {
+                let after_def: TableDefinition = serde_json::from_value(after_val.clone()).ok()?;
                 let before_def: Option<TableDefinition> = row
                     .previous_definition
-                    .and_then(|v| serde_json::from_value(v).ok());
-                let after_def: Option<TableDefinition> =
-                    row.definition.and_then(|v| serde_json::from_value(v).ok());
-                let lines = match after_def {
-                    Some(after) => summarize_schema_change(
-                        before_def.as_ref(),
-                        &after,
-                        &row.recomputed_field_ids,
-                    ),
-                    None => Vec::new(),
-                };
-                (lines, None)
+                    .as_ref()
+                    .and_then(|v| serde_json::from_value(v.clone()).ok());
+                Some(summarize_schema_change(
+                    before_def.as_ref(),
+                    &after_def,
+                    &[],
+                ))
+            });
+            let approval = match (row.approved_at, row.approver_user_id.as_deref()) {
+                (Some(approved_at), Some(uid)) => Some(SchemaHistoryApproval {
+                    name: user_names
+                        .get(uid)
+                        .cloned()
+                        .unwrap_or_else(|| "Workspace member".to_string()),
+                    former_member: row.approver_removed_at.is_some(),
+                    approved_at: format_iso_ms(approved_at),
+                }),
+                _ => None,
             };
-            let approver_name = row
-                .approver_user_id
-                .as_deref()
-                .and_then(|id| user_names.get(id).cloned());
             SchemaHistoryEntry {
                 id: row.id,
-                execution_id: row.id,
-                proposal_id: row.proposal_id,
-                conversation_id: row.conversation_id,
-                status: row.status,
-                origin_kind: row.origin_kind,
                 revision: row.revision,
-                previous_revision: row.previous_revision,
-                summary,
-                withheld_reason,
-                reverted_from_execution_id: reverted_from,
-                reverted_by_execution_id: reverted_by,
-                approver_user_id: row.approver_user_id,
-                approver_name,
+                phase: row.phase,
                 created_at: format_iso_ms(row.created_at),
-                completed_at: row.completed_at.map(format_iso_ms),
+                saved_at: row.saved_at.map(format_iso_ms),
+                applied_at: row.applied_at.map(format_iso_ms),
+                definition: row.definition,
+                definition_withheld,
+                changes,
+                approval,
+                receipt: row.receipt,
+                revert: None,
+                reverts: reverted_from,
+                reverted_changes: None,
             }
         })
         .collect();
