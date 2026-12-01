@@ -1685,7 +1685,7 @@ async fn list_inbox(
                         .client()
                         .query(
                             &format!(
-                                "SELECT i.id, i.kind, i.table_id, COALESCE(c.name, '') AS table_name, \
+                                "SELECT i.id, i.kind, i.table_id, COALESCE(c.display_name, '') AS table_name, \
                                         i.row_id, i.source_id, i.summary, i.created_at \
                                  FROM {t_inbox} i \
                                  LEFT JOIN {t_cat} c ON c.id = i.table_id \

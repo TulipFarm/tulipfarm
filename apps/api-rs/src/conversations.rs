@@ -674,7 +674,9 @@ async fn create_conversation_handler(
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
                             .await?;
                     let t_conv = qualified(&tx.schema, "tf_conversations");
-                    let title_val = title.as_deref().unwrap_or("");
+                    let trimmed = title.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                    let title_val = trimmed.unwrap_or("New chat");
+                    let title_manual = trimmed.is_some();
                     tx.tx
                         .client()
                         .execute(
@@ -684,7 +686,7 @@ async fn create_conversation_handler(
                                  VALUES ($1, $2, $3, $4, $5, 1, $6, clock_timestamp(), clock_timestamp(), 1) \
                                  ON CONFLICT (id) DO NOTHING"
                             ),
-                            &[&chat_id, &kind, &user_id, &actor.membership_id, &title_val, &title.is_some()],
+                            &[&chat_id, &kind, &user_id, &actor.membership_id, &title_val, &title_manual],
                         )
                         .await?;
                     require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await

@@ -6,7 +6,6 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use tokio_postgres::GenericClient;
@@ -49,11 +48,30 @@ pub fn router(state: AppState) -> Router<AppState> {
         ))
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RowMutationBody {
+struct ParsedRowMutationBody {
     request_id: Uuid,
     mutation: Value,
+}
+
+fn parse_row_mutation_body(raw: Value) -> Result<ParsedRowMutationBody, TableApiError> {
+    let mut map = match raw {
+        Value::Object(m) => m,
+        _ => return Err(TableApiError::InvalidRequest),
+    };
+    let request_id = map
+        .remove("requestId")
+        .and_then(|v| v.as_str().map(str::to_string))
+        .and_then(|s| Uuid::parse_str(&s).ok())
+        .ok_or(TableApiError::InvalidRequest)?;
+    let mutation = match map.remove("mutation") {
+        Some(v) if v.is_object() => v,
+        Some(_) => return Err(TableApiError::InvalidRequest),
+        None => Value::Object(map),
+    };
+    Ok(ParsedRowMutationBody {
+        request_id,
+        mutation,
+    })
 }
 
 fn canonical_digest(value: &Value) -> String {
@@ -492,8 +510,9 @@ async fn mutate_row(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((workspace_id, table_id)): Path<(Uuid, Uuid)>,
-    Json(body): Json<RowMutationBody>,
+    Json(raw_body): Json<Value>,
 ) -> Result<impl IntoResponse, TableApiError> {
+    let body = parse_row_mutation_body(raw_body)?;
     let user = extract_user(&state, &headers).await?;
     let kind = body
         .mutation

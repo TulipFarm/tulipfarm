@@ -763,7 +763,7 @@ async fn list_rows_page(
                     };
                     Ok(json!({
                         "records": records,
-                        "total": total,
+                        "total": total.to_string(),
                         "nextCursor": next_cursor,
                     }))
                 })
