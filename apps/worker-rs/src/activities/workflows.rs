@@ -1749,7 +1749,7 @@ async fn run_table_step(
                 let versions_json = Value::Object(versions_map);
                 let ident_rel = qualified_table(&tx.schema, "tf_table_identities");
                 let vers_rel = qualified_table(&tx.schema, "tf_table_generation_versions");
-                let hist_rel = qualified_table(&tx.schema, "tf_table_row_history");
+                let hist_rel = qualified_table(&tx.schema, "tf_table_row_history_data");
                 let actor_json = json!({
                     "kind": "workflow",
                     "runId": run_id.to_string(),
@@ -2012,11 +2012,10 @@ async fn mark_run_failed(
     rt: &WorkspaceRuntime,
     ws_str: &str,
     run_id: Uuid,
-    step_id: &str,
-    ordinal: i32,
+    _step_id: &str,
+    _ordinal: i32,
     error: &str,
 ) -> Result<(), AgentActivityError> {
-    let sid = step_id.to_string();
     let err_owned = error.to_string();
     rt.transaction(
         ws_str,
@@ -2025,17 +2024,6 @@ async fn mark_run_failed(
         move |tx| {
             Box::pin(async move {
                 let runs = qualified(&tx.schema, "tf_workflow_runs");
-                let steps_tbl = qualified(&tx.schema, "tf_workflow_steps");
-                let out = json!({ "error": err_owned });
-                tx.tx
-                    .execute(
-                        &format!(
-                            "INSERT INTO {steps_tbl} (run_id, step_id, ordinal, status, output) VALUES ($1, $2, $3, 'failed', $4) \
-                             ON CONFLICT (run_id, step_id) DO UPDATE SET status = 'failed', output = EXCLUDED.output"
-                        ),
-                        &[&run_id, &sid, &ordinal, &out],
-                    )
-                    .await?;
                 tx.tx
                     .execute(
                         &format!("UPDATE {runs} SET status = 'failed', error = $2 WHERE id = $1"),
@@ -2102,10 +2090,13 @@ pub async fn advance_business_workflow(
                     let runs = qualified(&tx.schema, "tf_workflow_runs");
                     let revs = qualified(&tx.schema, "tf_workflow_revisions");
                     let steps_tbl = qualified(&tx.schema, "tf_workflow_steps");
+                    let members = qualified(&tx.schema, "tf_memberships");
 
                     let sel = format!(
-                        "SELECT r.status, r.user_id, r.input, v.definition, r.started_by \
-                         FROM {runs} r JOIN {revs} v ON v.workflow_id = r.workflow_id AND v.id = r.revision \
+                        "SELECT r.status, COALESCE(m.user_id::text, ''), r.input, v.definition, r.trigger_id, r.request_key \
+                         FROM {runs} r \
+                         JOIN {revs} v ON v.workflow_id = r.workflow_id AND v.id = r.revision \
+                         LEFT JOIN {members} m ON m.id = r.membership_id \
                          WHERE r.id = $1 FOR UPDATE OF r"
                     );
                     let Some(row) = tx.tx.query_opt(&sel, &[&run_id]).await? else {
@@ -2115,7 +2106,17 @@ pub async fn advance_business_workflow(
                     let user_id: String = row.get(1);
                     let run_input: Value = row.get(2);
                     let definition: Value = row.get(3);
-                    let started_by: Value = row.get(4);
+                    let trigger_id: Option<String> = row.get(4);
+                    let request_key: String = row.get(5);
+                    let trigger_kind = request_key
+                        .split(':')
+                        .next()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("manual");
+                    let started_by = json!({
+                        "triggerId": trigger_id,
+                        "kind": trigger_kind,
+                    });
 
                     if matches!(status.as_str(), "completed" | "failed" | "cancelled" | "blocked") {
                         return Ok(Some((

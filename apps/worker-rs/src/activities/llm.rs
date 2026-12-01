@@ -37,6 +37,7 @@ impl LlmError {
 pub enum LlmWireFormat {
     Anthropic,
     OpenAiChat,
+    AzureOpenAi,
     Gemini,
 }
 
@@ -181,7 +182,7 @@ fn provider_env_var(provider: &str, catalog: &RawModelCatalog) -> Option<String>
         "xai" => "XAI_API_KEY",
         "google" | "gemini" => "GEMINI_API_KEY",
         "openrouter" => "OPENROUTER_API_KEY",
-        "azure" => "AZURE_API_KEY",
+        "azure" => "AZURE_FOUNDRY_API_KEY",
         _ => return None,
     };
     Some(var.to_string())
@@ -196,12 +197,21 @@ fn provider_wire_format_and_endpoint<F>(
 where
     F: Fn(&str) -> Option<String>,
 {
-    let ptype = catalog
-        .providers
-        .get(provider)
-        .map(|p| p.provider_type.as_str())
-        .unwrap_or(provider);
+    let entry = catalog.providers.get(provider);
+    let ptype = entry.map(|p| p.provider_type.as_str()).unwrap_or(provider);
     match ptype {
+        "azure" => {
+            let endpoint_var = entry
+                .and_then(|p| p.endpoint_env.as_deref())
+                .unwrap_or("AZURE_FOUNDRY_ENDPOINT");
+            let base = env_lookup(endpoint_var)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())?;
+            Some((
+                LlmWireFormat::AzureOpenAi,
+                format!("{}/openai/v1/chat/completions", base.trim_end_matches('/')),
+            ))
+        }
         "anthropic" => {
             let base = env_lookup("ANTHROPIC_BASE_URL")
                 .unwrap_or_else(|| "https://api.anthropic.com".to_string());
@@ -425,7 +435,7 @@ pub fn build_openai_request_body(req: &LlmRequest) -> Value {
     let mut body = json!({
         "model": req.route.model,
         "messages": messages,
-        "max_tokens": req.max_output_tokens,
+        "max_completion_tokens": req.max_output_tokens,
     });
     if let Some(temp) = req.temperature {
         body["temperature"] = json!(temp);
@@ -1065,6 +1075,14 @@ async fn invoke_llm_once(
                 .header("content-type", "application/json");
             (req.route.endpoint.clone(), body, b)
         }
+        LlmWireFormat::AzureOpenAi => {
+            let body = build_openai_request_body(req);
+            let b = http
+                .post(&req.route.endpoint)
+                .header("api-key", &req.route.api_key)
+                .header("content-type", "application/json");
+            (req.route.endpoint.clone(), body, b)
+        }
         LlmWireFormat::Gemini => {
             let body = build_gemini_request_body(req);
             let b = http
@@ -1119,7 +1137,7 @@ async fn invoke_llm_once(
                 parse_anthropic_response(&parsed)
             }
         }
-        LlmWireFormat::OpenAiChat => {
+        LlmWireFormat::OpenAiChat | LlmWireFormat::AzureOpenAi => {
             if is_sse {
                 let events = parse_sse_frames(&raw_text);
                 parse_openai_sse(&events)
