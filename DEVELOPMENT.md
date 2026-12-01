@@ -143,11 +143,24 @@ pnpm seed manifest [--json]                          # show seeded workspaces an
 pnpm seed:reset --workspace <slug> | --all [--users] # remove seeded workspaces
 ```
 
+## Email templates
+
+Transactional emails are authored in [`packages/email`](packages/email/README.md) with React Email
+and Tailwind, then compiled to static HTML and plain-text templates embedded in
+`crates/tulipfarm-email/templates/` so Rust services render them with no Node runtime dependency.
+
+```sh
+pnpm dev:email                                # live React Email viewer on http://localhost:3005
+pnpm --filter @tulipfarm/email generate       # compile templates into crates/tulipfarm-email/templates/
+pnpm --filter @tulipfarm/email check:templates # verify checked-in Rust templates match React Email sources
+```
+
 ## Commands
 
 | Command                                                 | What it does                                                                                                  |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `pnpm dev`                                              | Start Compose dependencies, run `dev:setup`, and start Node dev apps (`web`, `browser-host`, `render-worker`) |
+| `pnpm dev:email`                                        | Start the React Email template dev server on `http://localhost:3005`                                          |
 | `pnpm dev:setup`                                        | Run migrations, create object-storage buckets, and write `apps/*/.env.local`                                  |
 | `pnpm dev:session`                                      | Mint a local Better Auth session and one-click sign-in URL                                                    |
 | `pnpm seed`                                             | Seed local workspaces (`--list`, `basic`, `rich`, `empty`, `agent-builder`, `add`, `manifest`)                |

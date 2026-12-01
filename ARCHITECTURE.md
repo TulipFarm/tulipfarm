@@ -44,8 +44,8 @@ The repository contains one **pnpm workspace** (`pnpm-workspace.yaml`) and one *
 - **`apps/gateway` (`tulipfarm-gateway`)**: Thin Axum reverse proxy for public apps, preview
   routes, and live request relay.
 - **`crates/tulipfarm-*`**: Shared backend libraries (`config`, `keyring`, `db`, `telemetry`,
-  `workspace-storage`, `tables`, `auth`, `access`, `keep`, `object-storage`). Business logic and
-  protocol clients live here rather than inside `apps/*`.
+  `workspace-storage`, `tables`, `auth`, `access`, `keep`, `object-storage`, `email`). Business
+  logic and protocol clients live here rather than inside `apps/*`.
 
 ### TypeScript / Node Applications & Packages
 

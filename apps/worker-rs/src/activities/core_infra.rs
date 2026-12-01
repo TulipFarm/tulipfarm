@@ -284,15 +284,6 @@ pub fn sign_acs_request(
     Ok((content_hash, auth))
 }
 
-fn escape_html(input: &str) -> String {
-    input
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
 pub fn render_email_delivery(payload: &EmailDeliveryPayload) -> (String, EmailMessage) {
     match payload {
         EmailDeliveryPayload::Invitation {
@@ -301,58 +292,55 @@ pub fn render_email_delivery(payload: &EmailDeliveryPayload) -> (String, EmailMe
             workspace_name,
             expires_at,
         } => {
-            let ws = workspace_name.as_deref().unwrap_or("a workspace");
-            let exp_text = expires_at
-                .as_deref()
-                .map(|e| format!(" This invitation expires at {e}."))
-                .unwrap_or_default();
-            let safe_ws = escape_html(ws);
-            let safe_url = escape_html(url);
-            let safe_exp = escape_html(&exp_text);
+            let rendered =
+                tulipfarm_email::render_invitation(&tulipfarm_email::InvitationEmailProps {
+                    url,
+                    email: Some(email.as_str()),
+                    workspace_name: workspace_name.as_deref(),
+                    expires_at: expires_at.as_deref(),
+                });
             (
                 email.clone(),
                 EmailMessage {
-                    subject: format!("You're invited to join {ws} on TulipFarm"),
-                    text: Some(format!(
-                        "You have been invited to join {ws} on TulipFarm.\n\nAccept your invitation: {url}{exp_text}"
-                    )),
-                    html: Some(format!(
-                        "<p>You have been invited to join <strong>{safe_ws}</strong> on TulipFarm.</p><p><a href=\"{safe_url}\">Accept your invitation</a></p><p>{safe_exp}</p>"
-                    )),
+                    subject: rendered.subject,
+                    text: Some(rendered.text),
+                    html: Some(rendered.html),
                     from: None,
                     reply_to: None,
                 },
             )
         }
         EmailDeliveryPayload::MagicLink { email, url } => {
-            let safe_url = escape_html(url);
+            let rendered =
+                tulipfarm_email::render_magic_link(&tulipfarm_email::MagicLinkEmailProps {
+                    email,
+                    url,
+                    expires_in_minutes: 15,
+                });
             (
                 email.clone(),
                 EmailMessage {
-                    subject: "Sign in to TulipFarm".to_string(),
-                    text: Some(format!(
-                        "Use this link to sign in to TulipFarm (valid for 15 minutes): {url}"
-                    )),
-                    html: Some(format!(
-                        "<p>Click below to sign in to TulipFarm. This link expires in 15 minutes.</p><p><a href=\"{safe_url}\">Sign in to TulipFarm</a></p>"
-                    )),
+                    subject: rendered.subject,
+                    text: Some(rendered.text),
+                    html: Some(rendered.html),
                     from: None,
                     reply_to: None,
                 },
             )
         }
         EmailDeliveryPayload::PasswordReset { email, url } => {
-            let safe_url = escape_html(url);
+            let rendered =
+                tulipfarm_email::render_password_reset(&tulipfarm_email::PasswordResetEmailProps {
+                    email,
+                    url,
+                    expires_in_minutes: 60,
+                });
             (
                 email.clone(),
                 EmailMessage {
-                    subject: "Reset your TulipFarm password".to_string(),
-                    text: Some(format!(
-                        "Use this link to reset your TulipFarm password (valid for 60 minutes): {url}"
-                    )),
-                    html: Some(format!(
-                        "<p>Click below to reset your TulipFarm password. This link expires in 60 minutes.</p><p><a href=\"{safe_url}\">Reset password</a></p>"
-                    )),
+                    subject: rendered.subject,
+                    text: Some(rendered.text),
+                    html: Some(rendered.html),
                     from: None,
                     reply_to: None,
                 },

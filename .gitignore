@@ -1,6 +1,7 @@
 node_modules/
 .pnpm-store/
 .turbo/
+.react-email/
 dist/
 coverage/
 *.tsbuildinfo

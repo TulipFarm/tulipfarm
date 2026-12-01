@@ -46,7 +46,7 @@ jobs:
                 # Skills ship as runtime content; test Markdown files are fixtures.
                 */skills/* | test/* | */test/*) code=true ;;
                 *.md | *.mdx | docs/* | LICENSE) ;;
-                .github/workflows/ci.yml)
+                .github/workflows/ci.yml | crates/tulipfarm-email/templates/*)
                   code=true
                   rust=true
                   ;;
