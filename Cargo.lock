@@ -2846,9 +2846,9 @@ dependencies = [
 
 [[package]]
 name = "spawnbox"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8daf99514c620ee7de47eab9050d0144a0b909eb3eacb712ae058fde4aed71e4"
+checksum = "2de9680ef1ffcdfda35e4d59dcdbd70021da3c32d153a147d5427138e4abd090"
 dependencies = [
  "bytes",
  "rand 0.10.4",
