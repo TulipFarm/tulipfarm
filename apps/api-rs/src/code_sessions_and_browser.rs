@@ -826,30 +826,46 @@ async fn list_browser_logins(
                 Box::pin(async move {
                     lock_authorization(tx.tx.client(), &tx.schema, LockMode::Read, true, None).await?;
                     let actor = resolve_human(tx.tx.client(), &tx.schema, &uid).await?;
-                    let _member = current_member(tx.tx.client(), &tx.schema, &actor).await?;
+                    let member = current_member(tx.tx.client(), &tx.schema, &actor).await?;
                     let tbl = qualified(&tx.schema, "tf_browser_logins");
                     let rows = tx
                         .tx
                         .query(
                             &format!(
-                                "SELECT id, name, site, version, needs_sign_in, \
-                                 to_char(saved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS saved_at \
+                                "SELECT id, owner_membership_id, name, site, needs_sign_in, \
+                                 to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+                                 to_char(saved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS saved_at, \
+                                 to_char(last_used_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS last_used_at \
                                  FROM {tbl} WHERE status = 'active' ORDER BY saved_at DESC"
                             ),
                             &[],
                         )
                         .await
                         .map_err(ApiError::from)?;
+                    let is_admin = member.role == tulipfarm_access::WorkspaceRole::Admin;
                     Ok::<Vec<Value>, ApiError>(
                         rows.iter()
                             .map(|r| {
+                                let owner: Uuid = r.get("owner_membership_id");
+                                let needs_sign_in: bool = r.get("needs_sign_in");
+                                let status = if needs_sign_in {
+                                    "needs-sign-in"
+                                } else {
+                                    "active"
+                                };
+                                let can_manage = is_admin || owner == actor.membership_id;
                                 json!({
                                     "id": r.get::<_, Uuid>("id").to_string(),
                                     "name": r.get::<_, String>("name"),
                                     "site": r.get::<_, String>("site"),
-                                    "version": r.get::<_, i32>("version"),
-                                    "needsSignIn": r.get::<_, bool>("needs_sign_in"),
+                                    "ownerMembershipId": owner.to_string(),
+                                    "status": status,
+                                    "grants": [],
+                                    "canManage": can_manage,
+                                    "canUse": true,
+                                    "createdAt": r.get::<_, String>("created_at"),
                                     "savedAt": r.get::<_, String>("saved_at"),
+                                    "lastUsedAt": r.get::<_, Option<String>>("last_used_at"),
                                 })
                             })
                             .collect(),
@@ -858,7 +874,7 @@ async fn list_browser_logins(
             },
         )
         .await?;
-    Ok(Json(json!({ "logins": logins })))
+    Ok(Json(json!({ "enabled": true, "logins": logins })))
 }
 
 async fn save_browser_login(

@@ -125,7 +125,7 @@ async fn read_authoring_draft_handler(
                         .client()
                         .query_opt(
                             &format!(
-                                "SELECT id, digest, proposal, created_at::text AS created_at \
+                                "SELECT id, digest, proposal, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
                                  FROM {t_drafts} \
                                  WHERE id = $1 AND conversation_id = $2 \
                                    AND membership_id = $3 AND user_id = $4"

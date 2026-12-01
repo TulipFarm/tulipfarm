@@ -645,14 +645,7 @@ async fn get_google_availability(
     let configured = std::env::var("GOOGLE_CLIENT_ID")
         .map(|v| !v.trim().is_empty())
         .unwrap_or(false);
-    Ok((
-        StatusCode::OK,
-        Json(json!({
-            "available": configured,
-            "configured": configured,
-        })),
-    )
-        .into_response())
+    Ok((StatusCode::OK, Json(json!({ "configured": configured }))).into_response())
 }
 
 async fn google_oauth_callback(
@@ -701,20 +694,24 @@ async fn get_google_workspace(
                         )
                         .await?;
                     match row {
-                        Some(r) => Ok::<_, ApiError>(json!({
-                            "connected": r.get::<_, String>("status") == "connected",
-                            "status": r.get::<_, String>("status"),
-                            "connectionId": r.get::<_, Uuid>("id"),
-                            "accountId": r.get::<_, Option<String>>("account_id"),
-                            "email": r.get::<_, Option<String>>("email"),
-                            "scopes": r.get::<_, Vec<String>>("scopes"),
-                            "generation": r.get::<_, i32>("generation"),
-                        })),
-                        None => Ok(json!({
-                            "connected": false,
-                            "status": "disconnected",
-                            "scopes": [],
-                        })),
+                        Some(r) => {
+                            let status: String = r.get("status");
+                            let account_id: Option<String> = r.get("account_id");
+                            let email: Option<String> = r.get("email");
+                            if status == "connected" || status == "reconnect-required" {
+                                Ok::<_, ApiError>(json!({
+                                    "status": status,
+                                    "integrationId": r.get::<_, Uuid>("id"),
+                                    "generation": r.get::<_, i32>("generation").max(1),
+                                    "accountId": account_id.unwrap_or_default(),
+                                    "email": email.unwrap_or_default(),
+                                    "scopes": r.get::<_, Vec<String>>("scopes"),
+                                }))
+                            } else {
+                                Ok(json!({ "status": "disconnected" }))
+                            }
+                        }
+                        None => Ok(json!({ "status": "disconnected" })),
                     }
                 })
             },
@@ -744,12 +741,13 @@ async fn list_google_accounts(
                     let client = tx.tx.client();
                     lock_authorization(client, &tx.schema, LockMode::Read, true, None).await?;
                     let auth = resolve_human(client, &tx.schema, &user_id).await?;
-                    let _member = current_member(client, &tx.schema, &auth).await?;
+                    let member = current_member(client, &tx.schema, &auth).await?;
+                    let is_admin = member.role == tulipfarm_access::WorkspaceRole::Admin;
                     let conns_t = qualified(&tx.schema, "tf_google_integrations");
                     let rows = client
                         .query(
                             &format!(
-                                "SELECT id, membership_id, status, account_id, email, scopes, generation FROM {conns_t} ORDER BY id ASC"
+                                "SELECT id, membership_id, ownership, status, account_id, email, label, scopes, generation, grants_version FROM {conns_t} ORDER BY id ASC"
                             ),
                             &[],
                         )
@@ -757,15 +755,31 @@ async fn list_google_accounts(
                     let accounts: Vec<Value> = rows
                         .into_iter()
                         .map(|r| {
-                            json!({
-                                "id": r.get::<_, Uuid>("id"),
-                                "membershipId": r.get::<_, Uuid>("membership_id"),
+                            let owner_id: Uuid = r.get("membership_id");
+                            let ownership: String = r.get("ownership");
+                            let can_manage = owner_id == member.id || (ownership == "shared" && is_admin);
+                            let mut obj = json!({
+                                "integrationId": r.get::<_, Uuid>("id"),
+                                "ownership": ownership,
                                 "status": r.get::<_, String>("status"),
-                                "accountId": r.get::<_, Option<String>>("account_id"),
-                                "email": r.get::<_, Option<String>>("email"),
+                                "generation": r.get::<_, i32>("generation").max(1),
+                                "grantsVersion": r.get::<_, i32>("grants_version").max(1),
                                 "scopes": r.get::<_, Vec<String>>("scopes"),
-                                "generation": r.get::<_, i32>("generation"),
-                            })
+                                "canUse": owner_id == member.id || is_admin,
+                                "canManage": can_manage,
+                            });
+                            if let Some(map) = obj.as_object_mut() {
+                                if let Some(aid) = r.get::<_, Option<String>>("account_id") {
+                                    map.insert("accountId".into(), json!(aid));
+                                }
+                                if let Some(email) = r.get::<_, Option<String>>("email") {
+                                    map.insert("email".into(), json!(email));
+                                }
+                                if let Some(label) = r.get::<_, Option<String>>("label") {
+                                    map.insert("label".into(), json!(label));
+                                }
+                            }
+                            obj
                         })
                         .collect();
                     Ok::<_, ApiError>(json!({ "accounts": accounts }))

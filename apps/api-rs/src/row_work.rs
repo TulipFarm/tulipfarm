@@ -1029,48 +1029,146 @@ async fn get_task_activity(
     let runtime = runtime_or_503(&state)?;
     let uid = user.id.clone();
 
-    let items = runtime
+    let payload = runtime
         .transaction_try(
             &workspace_id.to_string(),
             COMMON_COMPATIBILITY,
             WorkspaceAccess::Shared,
             move |tx| {
                 Box::pin(async move {
-                    lock_authorization(tx.tx.client(), &tx.schema, LockMode::Read, true, None).await?;
-                    resolve_human(tx.tx.client(), &tx.schema, &uid).await?;
+                    lock_authorization(tx.tx.client(), &tx.schema, LockMode::Read, true, None)
+                        .await?;
+                    let actor = resolve_human(tx.tx.client(), &tx.schema, &uid).await?;
+                    let t_sys = qualified(&tx.schema, "tf_system_tables");
+                    let table_id: Option<Uuid> = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!("SELECT table_id FROM {t_sys} WHERE kind = 'tasks' LIMIT 1"),
+                            &[],
+                        )
+                        .await?
+                        .map(|r| r.get::<_, Uuid>(0));
+
+                    let Some(tid) = table_id else {
+                        return Ok::<_, RowWorkError>(json!({
+                            "tableId": null,
+                            "tasks": [],
+                            "comments": [],
+                            "me": actor.membership_id.to_string(),
+                        }));
+                    };
+
                     let t_assign = qualified(&tx.schema, "tf_row_assignments");
+                    let t_runs = qualified(&tx.schema, "tf_row_assignment_runs");
+                    let t_items = qualified(&tx.schema, "tf_row_thread_items");
+
                     let rows = tx
                         .tx
                         .client()
                         .query(
                             &format!(
-                                "SELECT table_id, row_id, agent_id, run_state, reason, wake_at, updated_at \
-                                 FROM {t_assign} ORDER BY updated_at DESC LIMIT 100"
+                                "SELECT row_id, agent_id, sponsor_membership_id, run_state, reason, wake_at, updated_at \
+                                 FROM {t_assign} \
+                                 WHERE table_id = $1 AND run_state <> 'stopped' \
+                                 ORDER BY updated_at DESC LIMIT 200"
                             ),
-                            &[],
+                            &[&tid],
                         )
                         .await?;
-                    Ok::<_, RowWorkError>(
-                        rows.iter()
-                            .map(|r| {
+
+                    let mut tasks = Vec::with_capacity(rows.len());
+                    for r in &rows {
+                        let row_id: Uuid = r.get(0);
+                        let latest_run = tx
+                            .tx
+                            .client()
+                            .query_opt(
+                                &format!(
+                                    "SELECT agent_task_id, started_at, ended_at, outcome, steps \
+                                     FROM {t_runs} \
+                                     WHERE table_id = $1 AND row_id = $2 \
+                                     ORDER BY started_at DESC LIMIT 1"
+                                ),
+                                &[&tid, &row_id],
+                            )
+                            .await?
+                            .map(|rr| {
                                 json!({
-                                    "tableId": r.get::<_, Uuid>(0).to_string(),
-                                    "rowId": r.get::<_, Uuid>(1).to_string(),
-                                    "agentId": r.get::<_, Uuid>(2).to_string(),
-                                    "runState": r.get::<_, String>(3),
-                                    "reason": r.get::<_, Option<String>>(4),
-                                    "wakeAt": r.get::<_, Option<DateTime<Utc>>>(5).map(|d| d.to_rfc3339()),
-                                    "updatedAt": r.get::<_, DateTime<Utc>>(6).to_rfc3339(),
+                                    "taskId": rr.get::<_, Uuid>(0).to_string(),
+                                    "startedAt": rr.get::<_, DateTime<Utc>>(1).to_rfc3339(),
+                                    "endedAt": rr.get::<_, Option<DateTime<Utc>>>(2).map(|d| d.to_rfc3339()),
+                                    "outcome": rr.get::<_, Option<String>>(3),
+                                    "steps": rr.get::<_, i32>(4),
                                 })
+                            });
+                        let latest_note = tx
+                            .tx
+                            .client()
+                            .query_opt(
+                                &format!(
+                                    "SELECT body, created_at \
+                                     FROM {t_items} \
+                                     WHERE table_id = $1 AND row_id = $2 AND deleted_at IS NULL AND body IS NOT NULL \
+                                     ORDER BY created_at DESC LIMIT 1"
+                                ),
+                                &[&tid, &row_id],
+                            )
+                            .await?
+                            .map(|nr| {
+                                json!({
+                                    "body": nr.get::<_, String>(0),
+                                    "createdAt": nr.get::<_, DateTime<Utc>>(1).to_rfc3339(),
+                                })
+                            });
+                        tasks.push(json!({
+                            "rowId": row_id.to_string(),
+                            "agentId": r.get::<_, Uuid>(1).to_string(),
+                            "sponsorMembershipId": r.get::<_, Uuid>(2).to_string(),
+                            "runState": r.get::<_, String>(3),
+                            "reason": r.get::<_, Option<String>>(4),
+                            "wakeAt": r.get::<_, Option<DateTime<Utc>>>(5).map(|d| d.to_rfc3339()),
+                            "updatedAt": r.get::<_, DateTime<Utc>>(6).to_rfc3339(),
+                            "run": latest_run,
+                            "note": latest_note,
+                        }));
+                    }
+
+                    let comment_rows = tx
+                        .tx
+                        .client()
+                        .query(
+                            &format!(
+                                "SELECT row_id, COUNT(*)::bigint AS cnt \
+                                 FROM {t_items} \
+                                 WHERE table_id = $1 AND deleted_at IS NULL AND kind = 'comment' \
+                                 GROUP BY row_id"
+                            ),
+                            &[&tid],
+                        )
+                        .await?;
+                    let comments: Vec<Value> = comment_rows
+                        .iter()
+                        .map(|r| {
+                            json!({
+                                "rowId": r.get::<_, Uuid>(0).to_string(),
+                                "count": r.get::<_, i64>(1),
                             })
-                            .collect::<Vec<_>>(),
-                    )
+                        })
+                        .collect();
+
+                    Ok::<_, RowWorkError>(json!({
+                        "tableId": tid.to_string(),
+                        "tasks": tasks,
+                        "comments": comments,
+                        "me": actor.membership_id.to_string(),
+                    }))
                 })
             },
         )
         .await?;
 
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(payload))
 }
 
 async fn list_reminders_inner(
@@ -1453,7 +1551,7 @@ async fn list_task_keys(
     let runtime = runtime_or_503(&state)?;
     let uid = user.id.clone();
 
-    let keys = runtime
+    let (table_id, keys) = runtime
         .transaction_try(
             &workspace_id.to_string(),
             COMMON_COMPATIBILITY,
@@ -1463,36 +1561,43 @@ async fn list_task_keys(
                     lock_authorization(tx.tx.client(), &tx.schema, LockMode::Read, true, None)
                         .await?;
                     resolve_human(tx.tx.client(), &tx.schema, &uid).await?;
+                    let t_sys = qualified(&tx.schema, "tf_system_tables");
+                    let table_id: Option<String> = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!("SELECT table_id FROM {t_sys} WHERE kind = 'tasks' LIMIT 1"),
+                            &[],
+                        )
+                        .await?
+                        .map(|r| r.get::<_, Uuid>(0).to_string());
                     let t_keys = qualified(&tx.schema, "tf_task_keys");
                     let rows = tx
                         .tx
                         .client()
                         .query(
-                            &format!(
-                                "SELECT table_id, row_id, number FROM {t_keys} ORDER BY number ASC"
-                            ),
+                            &format!("SELECT row_id, number FROM {t_keys} ORDER BY number ASC"),
                             &[],
                         )
                         .await?;
-                    Ok::<_, RowWorkError>(
-                        rows.iter()
-                            .map(|r| {
-                                let num: i32 = r.get(2);
-                                json!({
-                                    "tableId": r.get::<_, Uuid>(0).to_string(),
-                                    "rowId": r.get::<_, Uuid>(1).to_string(),
-                                    "number": num,
-                                    "key": format!("TUL-{num:03}"),
-                                })
+                    let keys = rows
+                        .iter()
+                        .map(|r| {
+                            let num: i32 = r.get(1);
+                            json!({
+                                "rowId": r.get::<_, Uuid>(0).to_string(),
+                                "number": num,
+                                "key": format!("TUL-{num:03}"),
                             })
-                            .collect::<Vec<_>>(),
-                    )
+                        })
+                        .collect::<Vec<_>>();
+                    Ok::<_, RowWorkError>((table_id, keys))
                 })
             },
         )
         .await?;
 
-    Ok(Json(json!({ "keys": keys })))
+    Ok(Json(json!({ "tableId": table_id, "keys": keys })))
 }
 
 async fn get_task_by_key(
@@ -1574,15 +1679,18 @@ async fn list_inbox(
                     lock_authorization(tx.tx.client(), &tx.schema, LockMode::Read, true, None).await?;
                     let actor = resolve_human(tx.tx.client(), &tx.schema, &uid).await?;
                     let t_inbox = qualified(&tx.schema, "tf_inbox_items");
+                    let t_cat = qualified(&tx.schema, "tf_table_catalog");
                     let rows = tx
                         .tx
                         .client()
                         .query(
                             &format!(
-                                "SELECT id, kind, table_id, row_id, source_id, summary, created_at \
-                                 FROM {t_inbox} \
-                                 WHERE membership_id = $1 AND done_at IS NULL AND resolved_at IS NULL \
-                                 ORDER BY created_at DESC LIMIT 200"
+                                "SELECT i.id, i.kind, i.table_id, COALESCE(c.name, '') AS table_name, \
+                                        i.row_id, i.source_id, i.summary, i.created_at \
+                                 FROM {t_inbox} i \
+                                 LEFT JOIN {t_cat} c ON c.id = i.table_id \
+                                 WHERE i.membership_id = $1 AND i.done_at IS NULL AND i.resolved_at IS NULL \
+                                 ORDER BY i.created_at DESC LIMIT 200"
                             ),
                             &[&actor.membership_id],
                         )
@@ -1590,15 +1698,23 @@ async fn list_inbox(
                     Ok::<_, RowWorkError>(
                         rows.iter()
                             .map(|r| {
-                                json!({
+                                let kind: String = r.get(1);
+                                let source_id = r.get::<_, Uuid>(5).to_string();
+                                let mut obj = json!({
                                     "id": r.get::<_, Uuid>(0).to_string(),
-                                    "kind": r.get::<_, String>(1),
+                                    "kind": kind,
                                     "tableId": r.get::<_, Uuid>(2).to_string(),
-                                    "rowId": r.get::<_, Uuid>(3).to_string(),
-                                    "sourceId": r.get::<_, Uuid>(4).to_string(),
-                                    "summary": r.get::<_, Option<String>>(5),
-                                    "createdAt": r.get::<_, DateTime<Utc>>(6).to_rfc3339(),
-                                })
+                                    "tableName": r.get::<_, String>(3),
+                                    "rowId": r.get::<_, Uuid>(4).to_string(),
+                                    "summary": r.get::<_, Option<String>>(6),
+                                    "createdAt": r.get::<_, DateTime<Utc>>(7).to_rfc3339(),
+                                });
+                                if kind == "reminder"
+                                    && let Some(map) = obj.as_object_mut()
+                                {
+                                    map.insert("reminderId".into(), json!(source_id));
+                                }
+                                obj
                             })
                             .collect::<Vec<_>>(),
                     )
@@ -1607,7 +1723,8 @@ async fn list_inbox(
         )
         .await?;
 
-    Ok(Json(json!({ "items": items })))
+    let open = items.len();
+    Ok(Json(json!({ "items": items, "open": open })))
 }
 
 async fn mark_inbox_done(

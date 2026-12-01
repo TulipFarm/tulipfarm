@@ -442,6 +442,9 @@ async fn list_github_accounts(
     let wid = workspace_uuid(&workspace_id)?;
     let runtime = require_runtime(&state)?;
 
+    let configured = std::env::var("GITHUB_OAUTH_CLIENT_ID")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
     let payload = runtime
         .transaction_try(
             &wid.to_string(),
@@ -453,14 +456,14 @@ async fn list_github_accounts(
                     let client = tx.tx.client();
                     lock_authorization(client, &tx.schema, LockMode::Read, true, None).await?;
                     let auth = resolve_human(client, &tx.schema, &user_id).await?;
-                    let _member = current_member(client, &tx.schema, &auth).await?;
+                    let member = current_member(client, &tx.schema, &auth).await?;
                     let accts_t = qualified(&tx.schema, "tf_github_accounts");
                     let rows = client
                         .query(
                             &format!(
-                                "SELECT id, owner_membership_id, generation, state, identity, scopes FROM {accts_t} ORDER BY id DESC"
+                                "SELECT id, generation, state, identity, scopes FROM {accts_t} WHERE owner_membership_id = $1 ORDER BY id DESC"
                             ),
-                            &[],
+                            &[&member.id],
                         )
                         .await?;
                     let accounts: Vec<Value> = rows
@@ -468,15 +471,22 @@ async fn list_github_accounts(
                         .map(|r| {
                             json!({
                                 "id": r.get::<_, Uuid>("id"),
-                                "ownerMembershipId": r.get::<_, Uuid>("owner_membership_id"),
-                                "generation": r.get::<_, i32>("generation"),
                                 "state": r.get::<_, String>("state"),
+                                "configured": configured,
                                 "identity": r.get::<_, Option<Value>>("identity"),
+                                "generation": r.get::<_, i32>("generation").max(1),
                                 "scopes": r.get::<_, Vec<String>>("scopes"),
+                                "useForChat": true,
+                                "useForCoding": true,
+                                "primaryForKnowledge": false,
                             })
                         })
                         .collect();
-                    Ok::<_, ApiError>(json!({ "accounts": accounts }))
+                    Ok::<_, ApiError>(json!({
+                        "configured": configured,
+                        "installUrl": null,
+                        "accounts": accounts,
+                    }))
                 })
             },
         )

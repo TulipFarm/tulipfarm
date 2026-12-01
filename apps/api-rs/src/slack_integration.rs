@@ -899,22 +899,24 @@ async fn get_slack_status(
                     lock_authorization(client, &tx.schema, LockMode::Read, true, None).await?;
                     let auth = resolve_human(client, &tx.schema, &user_id).await?;
                     let member = current_member(client, &tx.schema, &auth).await?;
+                    let can_manage = member.role == tulipfarm_access::WorkspaceRole::Admin;
 
-                    let Some((inst_id, generation, app_id, team_id, bot_user_id, inst_state, scopes)) =
+                    let Some((inst_id, generation, _app_id, team_id, _bot_user_id, inst_state, scopes)) =
                         active_installation(client, &tx.schema).await?
                     else {
                         return Ok::<_, ApiError>(json!({
-                            "connected": false,
-                            "installation": null,
-                            "identity": null,
+                            "state": "disconnected",
+                            "teamId": null,
+                            "canManage": can_manage,
+                            "linked": false,
+                            "scopes": [],
                         }));
                     };
                     let id_tbl = qualified(&tx.schema, "tf_slack_identities");
                     let id_row = client
                         .query_opt(
                             &format!(
-                                "SELECT id, slack_user_id, state, scopes, authorized_at \
-                                 FROM {id_tbl} \
+                                "SELECT id, state FROM {id_tbl} \
                                  WHERE installation_id = $1 AND generation = $2 AND membership_id = $3 \
                                  ORDER BY authorized_at DESC NULLS LAST LIMIT 1"
                             ),
@@ -922,28 +924,15 @@ async fn get_slack_status(
                         )
                         .await
                         .map_err(ApiError::from)?;
-                    let identity = id_row.map(|r| {
-                        let authorized_at: Option<DateTime<Utc>> = r.get("authorized_at");
-                        json!({
-                            "id": r.get::<_, Uuid>("id").to_string(),
-                            "slackUserId": r.get::<_, String>("slack_user_id"),
-                            "state": r.get::<_, String>("state"),
-                            "scopes": r.get::<_, Vec<String>>("scopes"),
-                            "authorizedAt": authorized_at.map(|t| t.to_rfc3339()),
-                        })
-                    });
+                    let linked = id_row
+                        .map(|r| r.get::<_, String>("state") == "active")
+                        .unwrap_or(false);
                     Ok::<_, ApiError>(json!({
-                        "connected": inst_state == "active",
-                        "installation": {
-                            "id": inst_id.to_string(),
-                            "appId": app_id,
-                            "teamId": team_id,
-                            "botUserId": bot_user_id,
-                            "generation": generation,
-                            "state": inst_state,
-                            "scopes": scopes,
-                        },
-                        "identity": identity,
+                        "state": inst_state,
+                        "teamId": team_id,
+                        "canManage": can_manage,
+                        "linked": linked,
+                        "scopes": scopes,
                     }))
                 })
             },

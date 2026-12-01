@@ -207,13 +207,41 @@ async fn soul_snapshot(
     let user = extract_user(&state, &headers).await?;
     let workspace_id = parse_uuid(&workspace_id)?;
     let info = load_soul_snapshot(&state, workspace_id, user.id).await?;
-    let files: Vec<Value> = info
-        .files
-        .into_iter()
-        .map(|(path, sha256)| json!({ "path": path, "sha256": sha256 }))
-        .collect();
+    let mut dirs = std::collections::BTreeSet::new();
+    let mut entries: Vec<Value> = Vec::new();
+    let mut files: Vec<Value> = Vec::new();
+    for (path, sha256) in info.files {
+        let parts: Vec<&str> = path.split('/').collect();
+        for idx in 1..parts.len() {
+            let dir = parts[..idx].join("/");
+            if dirs.insert(dir.clone()) {
+                entries.push(json!({
+                    "path": dir,
+                    "kind": "directory",
+                    "size": 0,
+                }));
+            }
+        }
+        let content = serde_json::to_string_pretty(&json!({
+            "path": path,
+            "sha256": sha256,
+        }))
+        .unwrap_or_default();
+        entries.push(json!({
+            "path": path,
+            "kind": "file",
+            "size": content.len(),
+        }));
+        files.push(json!({
+            "kind": "text",
+            "revision": info.revision,
+            "path": path,
+            "content": content,
+        }));
+    }
     Ok(Json(json!({
         "revision": info.revision,
+        "entries": entries,
         "files": files,
     })))
 }

@@ -631,7 +631,7 @@ async fn prepare_skill_update_handler(
                         .query_one(
                             &format!(
                                 "SELECT *, expires_at <= now() AS expired, \
-                                        created_at::text AS created_at, expires_at::text AS expires_at \
+                                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS expires_at \
                                  FROM {t_imports} WHERE id = $1 AND membership_id = $2"
                             ),
                             &[&import_id, &actor.membership_id],
@@ -717,7 +717,7 @@ async fn prepare_skill_procedure_handler(
                         .query_one(
                             &format!(
                                 "SELECT *, expires_at <= now() AS expired, \
-                                        created_at::text AS created_at, expires_at::text AS expires_at \
+                                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS expires_at \
                                  FROM {t_imports} WHERE id = $1 AND membership_id = $2"
                             ),
                             &[&import_id, &actor.membership_id],
@@ -821,7 +821,7 @@ async fn prepare_skill_import_handler(
                         .query_one(
                             &format!(
                                 "SELECT *, expires_at <= now() AS expired, \
-                                        created_at::text AS created_at, expires_at::text AS expires_at \
+                                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS expires_at \
                                  FROM {t_imports} WHERE id = $1 AND membership_id = $2"
                             ),
                             &[&import_id, &actor.membership_id],
@@ -864,7 +864,7 @@ async fn read_skill_import_handler(
                         .query_opt(
                             &format!(
                                 "SELECT *, expires_at <= now() AS expired, \
-                                        created_at::text AS created_at, expires_at::text AS expires_at \
+                                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS expires_at \
                                  FROM {t_imports} WHERE id = $1 AND membership_id = $2"
                             ),
                             &[&import_id, &actor.membership_id],
@@ -925,7 +925,7 @@ async fn select_skill_import_handler(
                                  WHERE id = $1 AND membership_id = $2 AND expires_at > now() \
                                    AND status IN ('discovered', 'ready', 'pending-review') \
                                  RETURNING *, expires_at <= now() AS expired, \
-                                           created_at::text AS created_at, expires_at::text AS expires_at"
+                                           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS expires_at"
                             ),
                             &[&import_id, &actor.membership_id, &body.selected],
                         )
@@ -974,7 +974,7 @@ async fn cancel_skill_import_handler(
                                 "UPDATE {t_imports} SET status = 'cancelled' \
                                  WHERE id = $1 AND membership_id = $2 \
                                  RETURNING *, expires_at <= now() AS expired, \
-                                           created_at::text AS created_at, expires_at::text AS expires_at"
+                                           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS expires_at"
                             ),
                             &[&import_id, &actor.membership_id],
                         )
