@@ -40,7 +40,7 @@ tulipfarm-object-storage = { path = "crates/tulipfarm-object-storage" }
 tulipfarm-browser = { path = "crates/tulipfarm-browser" }
 
 # Async & networking
-keep-rs = "0.2.0"
+keep-rs = "0.3.0"
 tokio = { version = "1.45", default-features = false }
 axum = { version = "0.8", default-features = false, features = [
   "http1",
