@@ -812,7 +812,9 @@ async fn list_system_package_installations(
             })
         })
         .await?;
-    Ok(Json(json!({ "installations": installations })))
+    Ok(Json(
+        json!({ "installations": installations, "nextCursor": Value::Null }),
+    ))
 }
 
 async fn create_system_package_installation(

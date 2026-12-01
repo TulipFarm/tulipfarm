@@ -775,7 +775,7 @@ async fn mutate_row(
                         replace_links(client, &tx.schema, &generation, row_id, vals).await?;
                     }
 
-                    let hist_rel = qualified_table(&tx.schema, "tf_table_row_history");
+                    let hist_rel = qualified_table(&tx.schema, "tf_table_row_history_data");
                     let hist_id = Uuid::new_v4();
                     let stored_values = serde_json::to_value(
                         next_vals.as_ref().or(before_vals.as_ref()),

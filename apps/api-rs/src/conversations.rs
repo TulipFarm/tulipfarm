@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::{AuthRejection, extract_user};
-use crate::events::StreamEvent;
+use crate::events::{CONVERSATION_EVENT_CHANNEL, StreamEvent};
 
 const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 
@@ -1160,7 +1160,25 @@ struct PutMessageBody {
     #[serde(default)]
     parts: Option<Vec<Value>>,
     #[serde(default)]
-    responder: Option<Value>,
+    model: Option<String>,
+    #[serde(default)]
+    responder: Option<String>,
+    #[serde(default)]
+    plan_connection_id: Option<Uuid>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    time_zone: Option<String>,
+}
+
+fn is_valid_responder_id(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 100
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes.iter().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+        })
 }
 
 async fn put_message_handler(
@@ -1174,11 +1192,12 @@ async fn put_message_handler(
     let user_id = user.id.clone();
 
     let text = body.text.unwrap_or_default();
-    let responder = body
-        .responder
-        .unwrap_or_else(|| json!({ "kind": "workspace" }));
+    let requested_model = body.model.or(body.responder);
+    let plan_connection_id = body.plan_connection_id;
+    let planning_mode = body.mode.as_deref() == Some("plan");
+    let time_zone = body.time_zone;
 
-    let result = runtime
+    let outcome = runtime
         .transaction_try(
             &workspace_id.to_string(),
             COMMON_COMPATIBILITY,
@@ -1188,7 +1207,7 @@ async fn put_message_handler(
                     let actor =
                         lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Write)
                             .await?;
-                    let _ =
+                    let chat =
                         require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
                     let t_conv = qualified(&tx.schema, "tf_conversations");
                     let t_msg = qualified(&tx.schema, "tf_conversation_messages");
@@ -1201,18 +1220,26 @@ async fn put_message_handler(
                         .client()
                         .query_opt(
                             &format!(
-                                "SELECT id, sequence, created_at FROM {t_msg} WHERE id = $1 AND conversation_id = $2"
+                                "SELECT m.id, m.sequence, t.id \
+                                 FROM {t_msg} m \
+                                 LEFT JOIN {t_turns} t ON t.source_message_id = m.id \
+                                 WHERE m.id = $1 AND m.conversation_id = $2"
                             ),
                             &[&message_id, &chat_id],
                         )
                         .await?
                     {
-                        return Ok::<_, ConvError>(json!({
-                            "id": existing.get::<_, Uuid>(0),
-                            "sequence": get_i64(&existing, 1),
-                            "createdAt": existing.get::<_, DateTime<Utc>>(2).to_rfc3339(),
-                            "replayed": true,
-                        }));
+                        let turn_id = existing
+                            .get::<_, Option<Uuid>>(2)
+                            .unwrap_or_else(Uuid::new_v4);
+                        return Ok::<_, ConvError>((
+                            json!({
+                                "messageId": existing.get::<_, Uuid>(0),
+                                "turnId": turn_id,
+                                "sequence": get_i64(&existing, 1),
+                            }),
+                            None::<(Uuid, bool)>,
+                        ));
                     }
 
                     let seq_row = tx
@@ -1239,6 +1266,7 @@ async fn put_message_handler(
                         )
                         .await?;
 
+                    let mut first_text: Option<String> = None;
                     if let Some(parts) = body.parts {
                         for (idx, part) in parts.iter().enumerate() {
                             let kind = part
@@ -1249,6 +1277,10 @@ async fn put_message_handler(
                                 .get("text")
                                 .and_then(Value::as_str)
                                 .unwrap_or("");
+                            if kind == "text" && first_text.is_none() && !part_text.trim().is_empty()
+                            {
+                                first_text = Some(part_text.trim().to_string());
+                            }
                             tx.tx
                                 .client()
                                 .execute(
@@ -1261,6 +1293,7 @@ async fn put_message_handler(
                                 .await?;
                         }
                     } else if !text.is_empty() {
+                        first_text = Some(text.trim().to_string());
                         tx.tx
                             .client()
                             .execute(
@@ -1273,16 +1306,32 @@ async fn put_message_handler(
                             .await?;
                     }
 
+                    let chat_model = chat.get("model").and_then(Value::as_str);
+                    let responder = requested_model
+                        .as_deref()
+                        .filter(|m| is_valid_responder_id(m))
+                        .or_else(|| chat_model.filter(|m| is_valid_responder_id(m)))
+                        .unwrap_or("grok-4.7")
+                        .to_string();
+
                     let turn_id = Uuid::new_v4();
                     tx.tx
                         .client()
                         .execute(
                             &format!(
                                 "INSERT INTO {t_turns} \
-                                 (id, conversation_id, source_message_id, accepted_sequence, responder, status, attempt_epoch, attempts, generation) \
-                                 VALUES ($1, $2, $3, $4, $5, 'queued', 0, 0, 1)"
+                                 (id, conversation_id, source_message_id, accepted_sequence, responder, status, attempt_epoch, attempts, generation, planning_mode, plan_connection_id) \
+                                 VALUES ($1, $2, $3, $4, $5, 'queued', 0, 0, 0, $6, $7)"
                             ),
-                            &[&turn_id, &chat_id, &message_id, &seq, &responder],
+                            &[
+                                &turn_id,
+                                &chat_id,
+                                &message_id,
+                                &seq,
+                                &responder,
+                                &planning_mode,
+                                &plan_connection_id,
+                            ],
                         )
                         .await?;
                     tx.tx
@@ -1290,22 +1339,103 @@ async fn put_message_handler(
                         .execute(
                             &format!(
                                 "INSERT INTO {t_outbox} (turn_id, conversation_id, generation, next_attempt_at) \
-                                 VALUES ($1, $2, 1, clock_timestamp()) ON CONFLICT DO NOTHING"
+                                 VALUES ($1, $2, 0, clock_timestamp()) ON CONFLICT DO NOTHING"
                             ),
                             &[&turn_id, &chat_id],
                         )
                         .await?;
 
-                    Ok(json!({
-                        "id": message_id,
-                        "sequence": seq,
+                    let title_manual = chat
+                        .get("titleManual")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let needs_title = seq == 1 && !title_manual;
+                    if needs_title
+                        && let Some(raw_title) = first_text.as_deref()
+                    {
+                        let initial_title: String = raw_title
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                            .chars()
+                            .take(120)
+                            .collect();
+                        if !initial_title.is_empty() {
+                            let _ = tx
+                                .tx
+                                .client()
+                                .execute(
+                                    &format!(
+                                        "UPDATE {t_conv} SET title = $2, title_revision = title_revision + 1 WHERE id = $1"
+                                    ),
+                                    &[&chat_id, &initial_title],
+                                )
+                                .await;
+                        }
+                    }
+
+                    let notify_payload = json!({
+                        "kind": "changed",
+                        "workspaceId": workspace_id.to_string(),
+                        "conversationId": chat_id.to_string(),
+                        "turnId": turn_id.to_string(),
+                    })
+                    .to_string();
+                    let _ = tx
+                        .tx
+                        .client()
+                        .execute(
+                            "SELECT pg_notify($1, $2)",
+                            &[&CONVERSATION_EVENT_CHANNEL, &notify_payload],
+                        )
+                        .await;
+
+                    let mut payload = json!({
+                        "messageId": message_id,
                         "turnId": turn_id,
-                        "status": "queued",
-                    }))
+                        "sequence": seq,
+                    });
+                    if let Some(tz) = time_zone
+                        && let Some(obj) = payload.as_object_mut()
+                    {
+                        obj.insert("timeZone".to_string(), Value::String(tz));
+                    }
+
+                    Ok((payload, Some((turn_id, needs_title))))
                 })
             },
         )
         .await?;
+
+    let (result, dispatch) = outcome;
+    if let Some((turn_id, needs_title)) = dispatch {
+        let task_queue = state.config.temporal_task_queue.clone();
+        let workflow_id = format!("conversation-reply-{workspace_id}-{chat_id}-{turn_id}");
+        if let Err(err) = state
+            .temporal
+            .start_workflow(
+                "conversationReply".to_string(),
+                workflow_id,
+                task_queue,
+                vec![json!({
+                    "workspaceId": workspace_id.to_string(),
+                    "conversationId": chat_id.to_string(),
+                    "turnId": turn_id.to_string(),
+                    "needsTitle": needs_title,
+                })],
+            )
+            .await
+        {
+            tracing::warn!(
+                %workspace_id,
+                %chat_id,
+                %turn_id,
+                error = %err,
+                "conversationReply temporal dispatch failed"
+            );
+        }
+    }
+
     Ok(Json(result))
 }
 
