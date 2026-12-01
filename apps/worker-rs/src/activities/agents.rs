@@ -1610,7 +1610,7 @@ pub async fn advance_business_workflow(
         .and_then(Value::as_str)
         .unwrap_or("transform");
 
-    if kind == "wait" || kind == "delay" {
+    if kind == "wait" || kind == "delay" || kind == "wait-until" {
         let now = Utc::now();
         if let Some(due_opt) = waiting_map.get(&step_id) {
             if let Some(due) = due_opt
@@ -1630,13 +1630,36 @@ pub async fn advance_business_workflow(
             .await?;
             return Ok(AdvanceWorkflowResult::cont());
         }
-        let delay_secs = step_def
-            .get("seconds")
-            .or_else(|| step_def.get("delaySeconds"))
-            .and_then(Value::as_i64)
-            .unwrap_or(60)
-            .clamp(1, 86_400);
-        let due_at = now + chrono::Duration::seconds(delay_secs);
+        let due_at = if kind == "wait-until" {
+            let at_val =
+                resolve_workflow_value(step_def.get("at").unwrap_or(&Value::Null), &context);
+            at_val
+                .as_str()
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or(now)
+        } else {
+            let delay_secs = step_def
+                .get("seconds")
+                .or_else(|| step_def.get("delaySeconds"))
+                .and_then(Value::as_i64)
+                .unwrap_or(60)
+                .clamp(1, 86_400);
+            now + chrono::Duration::seconds(delay_secs)
+        };
+        if due_at <= now {
+            record_workflow_step_completed(
+                rt,
+                &ws_str,
+                run_id,
+                &step_id,
+                ordinal as i32,
+                json!({ "waited": true }),
+            )
+            .await?;
+            return Ok(AdvanceWorkflowResult::cont());
+        }
+        let remaining_ms = (due_at - now).num_milliseconds().max(1_000) as u64;
         let sid_clone = step_id.clone();
         rt.transaction(
             &ws_str,
@@ -1648,7 +1671,7 @@ pub async fn advance_business_workflow(
                     let steps_tbl = qualified(&tx.schema, "tf_workflow_steps");
                     let ins = format!(
                         "INSERT INTO {steps_tbl} (run_id, step_id, ordinal, status, due_at) VALUES ($1, $2, $3, 'waiting', $4) \
-                         ON CONFLICT (run_id, step_id) DO UPDATE SET status = 'waiting', due_at = EXCLUDED.due_at"
+                         ON CONFLICT (run_id, step_id) DO UPDATE SET status = 'waiting'"
                     );
                     tx.tx
                         .execute(&ins, &[&run_id, &sid_clone, &(ordinal as i32), &due_at])
@@ -1661,7 +1684,44 @@ pub async fn advance_business_workflow(
         )
         .await
         .map_err(|e| AgentActivityError::Storage(e.to_string()))?;
-        return Ok(AdvanceWorkflowResult::wait_ms((delay_secs as u64) * 1_000));
+        return Ok(AdvanceWorkflowResult::wait_ms(remaining_ms));
+    }
+
+    if kind == "human" {
+        if !waiting_map.contains_key(&step_id) {
+            let prompt_val =
+                resolve_workflow_value(step_def.get("prompt").unwrap_or(&Value::Null), &context);
+            let prompt_text = match prompt_val {
+                Value::String(s) => Some(s),
+                Value::Null => None,
+                other => Some(other.to_string()),
+            };
+            let sid_clone = step_id.clone();
+            rt.transaction(
+                &ws_str,
+                COMMON_COMPATIBILITY,
+                WorkspaceAccess::Shared,
+                move |tx| {
+                    Box::pin(async move {
+                        let runs = qualified(&tx.schema, "tf_workflow_runs");
+                        let steps_tbl = qualified(&tx.schema, "tf_workflow_steps");
+                        let ins = format!(
+                            "INSERT INTO {steps_tbl} (run_id, step_id, ordinal, status, prompt) VALUES ($1, $2, $3, 'waiting', $4) \
+                             ON CONFLICT (run_id, step_id) DO UPDATE SET status = 'waiting'"
+                        );
+                        tx.tx
+                            .execute(&ins, &[&run_id, &sid_clone, &(ordinal as i32), &prompt_text])
+                            .await?;
+                        let upd = format!("UPDATE {runs} SET status = 'waiting' WHERE id = $1");
+                        tx.tx.execute(&upd, &[&run_id]).await?;
+                        Ok(())
+                    })
+                },
+            )
+            .await
+            .map_err(|e| AgentActivityError::Storage(e.to_string()))?;
+        }
+        return Ok(AdvanceWorkflowResult::wait_ms(300_000));
     }
 
     let step_result: Result<Value, String> = match kind {
@@ -1678,7 +1738,7 @@ pub async fn advance_business_workflow(
             let passed = evaluate_workflow_condition(op, &left, &right);
             Ok(json!({ "passed": passed, "left": left, "right": right }))
         }
-        "prompt" | "llm" | "agent" => {
+        "prompt" | "llm" | "agent" | "decide" => {
             let prompt_val =
                 resolve_workflow_value(step_def.get("prompt").unwrap_or(&Value::Null), &context);
             let prompt_text = match prompt_val {
@@ -1846,7 +1906,7 @@ async fn record_workflow_step_completed(
                 let steps_tbl = qualified(&tx.schema, "tf_workflow_steps");
                 let sql = format!(
                     "INSERT INTO {steps_tbl} (run_id, step_id, ordinal, status, output, due_at) VALUES ($1, $2, $3, 'completed', $4, NULL) \
-                     ON CONFLICT (run_id, step_id) DO UPDATE SET status = 'completed', output = EXCLUDED.output, due_at = NULL"
+                     ON CONFLICT (run_id, step_id) DO UPDATE SET status = 'completed', output = EXCLUDED.output"
                 );
                 tx.tx
                     .execute(&sql, &[&run_id, &step_id, &ordinal, &output])

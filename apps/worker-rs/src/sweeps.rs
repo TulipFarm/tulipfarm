@@ -109,6 +109,10 @@ pub const CORE_SWEEPS: &[SweepSpec] = &[
         name: "agent-saves",
         interval: Duration::from_secs(15),
     },
+    SweepSpec {
+        name: "workflows-due",
+        interval: Duration::from_secs(5),
+    },
 ];
 
 pub fn validate_import_object_key(workspace_id: Uuid, key: &str) -> bool {
@@ -1334,6 +1338,344 @@ pub async fn dispatch_workspace_agent_saves(
     Ok(dispatched)
 }
 
+pub fn business_workflow_id(workspace_id: Uuid, run_id: Uuid) -> String {
+    format!("workflow:{workspace_id}:{run_id}")
+}
+
+fn cron_field_matches(field: &str, value: u32, min: u32, max: u32) -> bool {
+    for part in field.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let (range_part, step) = match part.split_once('/') {
+            Some((r, s)) => match s.parse::<u32>() {
+                Ok(n) if n > 0 => (r, n),
+                _ => continue,
+            },
+            None => (part, 1),
+        };
+        let (start, end) = if range_part == "*" {
+            (min, max)
+        } else if let Some((a, b)) = range_part.split_once('-') {
+            match (a.parse::<u32>(), b.parse::<u32>()) {
+                (Ok(sa), Ok(sb)) if sa <= sb => (sa, sb),
+                _ => continue,
+            }
+        } else {
+            match range_part.parse::<u32>() {
+                Ok(v) if step == 1 => {
+                    if value == v || (max == 6 && v == 7 && value == 0) {
+                        return true;
+                    }
+                    continue;
+                }
+                Ok(v) => (v, max),
+                Err(_) => continue,
+            }
+        };
+        let eff = if max == 6 && value == 0 && end == 7 {
+            7
+        } else {
+            value
+        };
+        if eff >= start && eff <= end && (eff - start).is_multiple_of(step) {
+            return true;
+        }
+    }
+    false
+}
+
+fn next_cron_after(
+    expr: &str,
+    after: chrono::DateTime<chrono::Utc>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    use chrono::{Datelike, Timelike};
+    let parts: Vec<&str> = expr.split_whitespace().collect();
+    if parts.len() != 5 {
+        return None;
+    }
+    let mut candidate = after.with_second(0)?.with_nanosecond(0)? + chrono::Duration::minutes(1);
+    let limit = after + chrono::Duration::days(366);
+    while candidate <= limit {
+        let month_ok = cron_field_matches(parts[3], candidate.month(), 1, 12);
+        if !month_ok {
+            candidate += chrono::Duration::days(1);
+            candidate = candidate
+                .with_hour(0)
+                .and_then(|d| d.with_minute(0))
+                .unwrap_or(candidate);
+            continue;
+        }
+        let dom_ok = cron_field_matches(parts[2], candidate.day(), 1, 31);
+        let dow = candidate.weekday().num_days_from_sunday();
+        let dow_ok = cron_field_matches(parts[4], dow, 0, 6);
+        let day_ok = if parts[2] == "*" && parts[4] == "*" {
+            true
+        } else if parts[2] == "*" {
+            dow_ok
+        } else if parts[4] == "*" {
+            dom_ok
+        } else {
+            dom_ok || dow_ok
+        };
+        if !day_ok {
+            candidate += chrono::Duration::days(1);
+            candidate = candidate
+                .with_hour(0)
+                .and_then(|d| d.with_minute(0))
+                .unwrap_or(candidate);
+            continue;
+        }
+        if !cron_field_matches(parts[1], candidate.hour(), 0, 23) {
+            candidate += chrono::Duration::hours(1);
+            candidate = candidate.with_minute(0).unwrap_or(candidate);
+            continue;
+        }
+        if cron_field_matches(parts[0], candidate.minute(), 0, 59) {
+            return Some(candidate);
+        }
+        candidate += chrono::Duration::minutes(1);
+    }
+    None
+}
+
+fn next_trigger_run_at(
+    kind: &str,
+    trigger_def: Option<&serde_json::Value>,
+    due_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    match kind {
+        "once" => None,
+        "interval" => {
+            let secs = trigger_def
+                .and_then(|d| {
+                    d.get("everySeconds")
+                        .or_else(|| d.get("seconds"))
+                        .and_then(|v| v.as_i64())
+                        .or_else(|| d.get("minutes").and_then(|v| v.as_i64()).map(|m| m * 60))
+                        .or_else(|| d.get("hours").and_then(|v| v.as_i64()).map(|h| h * 3600))
+                        .or_else(|| d.get("days").and_then(|v| v.as_i64()).map(|dy| dy * 86_400))
+                        .or_else(|| {
+                            let every = d.get("every").and_then(|v| v.as_i64())?;
+                            let unit = d.get("unit").and_then(|v| v.as_str()).unwrap_or("minutes");
+                            let mult = match unit {
+                                "seconds" | "second" => 1,
+                                "minutes" | "minute" => 60,
+                                "hours" | "hour" => 3600,
+                                "days" | "day" => 86_400,
+                                _ => 60,
+                            };
+                            Some(every * mult)
+                        })
+                })
+                .unwrap_or(3600)
+                .max(60);
+            let step = chrono::Duration::seconds(secs);
+            let mut next = due_at + step;
+            if next <= now {
+                let behind = (now - due_at).num_seconds();
+                let skips = (behind / secs) + 1;
+                next = due_at + chrono::Duration::seconds(skips * secs);
+            }
+            Some(next)
+        }
+        "cron" => {
+            let expr = trigger_def.and_then(|d| {
+                d.get("expression")
+                    .or_else(|| d.get("cron"))
+                    .and_then(|v| v.as_str())
+            });
+            expr.and_then(|e| next_cron_after(e, now))
+                .or_else(|| Some(now + chrono::Duration::hours(1)))
+        }
+        _ => None,
+    }
+}
+
+pub async fn dispatch_workspace_due_workflows(
+    runtime: &WorkspaceRuntime,
+    temporal_client: Option<&Client>,
+    core_task_queue: &str,
+    workspace_id: Uuid,
+) -> Result<usize, String> {
+    let ws_str = workspace_id.to_string();
+    let run_ids: Vec<Uuid> = runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let t_wf = qualified(&tx.schema, "tf_workflows");
+                    let t_rev = qualified(&tx.schema, "tf_workflow_revisions");
+                    let t_trig = qualified(&tx.schema, "tf_workflow_triggers");
+                    let t_runs = qualified(&tx.schema, "tf_workflow_runs");
+                    let t_steps = qualified(&tx.schema, "tf_workflow_steps");
+                    let now = chrono::Utc::now();
+
+                    // 1. Fire any due schedule triggers (once / interval / cron) on enabled workflows.
+                    let due_triggers = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT t.workflow_id, t.trigger_id, t.kind, t.next_run_at,
+                                        w.active_revision, w.sponsor_membership_id, r.definition
+                                 FROM {t_trig} t
+                                 JOIN {t_wf} w ON w.id = t.workflow_id
+                                 JOIN {t_rev} r ON r.workflow_id = w.id AND r.id = w.active_revision
+                                 WHERE w.enabled = true
+                                   AND t.enabled = true
+                                   AND t.kind IN ('once', 'interval', 'cron')
+                                   AND t.next_run_at IS NOT NULL
+                                   AND t.next_run_at <= clock_timestamp()
+                                 ORDER BY t.next_run_at ASC
+                                 LIMIT 20
+                                 FOR UPDATE OF t SKIP LOCKED"
+                            ),
+                            &[],
+                        )
+                        .await?;
+
+                    for row in due_triggers {
+                        let wf_id: Uuid = row.get("workflow_id");
+                        let trigger_id: String = row.get("trigger_id");
+                        let kind: String = row.get("kind");
+                        let due_at: chrono::DateTime<chrono::Utc> = row.get("next_run_at");
+                        let revision: Uuid = row.get("active_revision");
+                        let sponsor: Option<Uuid> = row.get("sponsor_membership_id");
+                        let definition: serde_json::Value = row.get("definition");
+
+                        let trigger_def = definition
+                            .get("triggers")
+                            .and_then(|v| v.as_array())
+                            .and_then(|arr| {
+                                arr.iter().find(|t| {
+                                    t.get("id").and_then(|v| v.as_str()) == Some(trigger_id.as_str())
+                                })
+                            });
+                        let next_at = next_trigger_run_at(&kind, trigger_def, due_at, now);
+
+                        let req_key = format!("schedule:{trigger_id}:{}", due_at.to_rfc3339());
+                        let run_id = Uuid::new_v4();
+                        let fired = vec![trigger_id.clone()];
+                        let input = json!({ "scheduledFor": due_at.to_rfc3339() });
+                        tx.tx
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {t_runs}
+                                        (id, workflow_id, revision, request_key, membership_id, trigger_id, fired_trigger_ids, input, status)
+                                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'queued')
+                                     ON CONFLICT (workflow_id, request_key) DO NOTHING"
+                                ),
+                                &[
+                                    &run_id,
+                                    &wf_id,
+                                    &revision,
+                                    &req_key,
+                                    &sponsor,
+                                    &trigger_id,
+                                    &fired,
+                                    &input,
+                                ],
+                            )
+                            .await?;
+
+                        if kind == "once" {
+                            tx.tx
+                                .execute(
+                                    &format!(
+                                        "UPDATE {t_trig}
+                                         SET next_run_at = NULL, once_fired_at = clock_timestamp()
+                                         WHERE workflow_id = $1 AND trigger_id = $2"
+                                    ),
+                                    &[&wf_id, &trigger_id],
+                                )
+                                .await?;
+                        } else {
+                            tx.tx
+                                .execute(
+                                    &format!(
+                                        "UPDATE {t_trig}
+                                         SET next_run_at = $3
+                                         WHERE workflow_id = $1 AND trigger_id = $2"
+                                    ),
+                                    &[&wf_id, &trigger_id, &next_at],
+                                )
+                                .await?;
+                        }
+                    }
+
+                    // 2. Pick up any queued/running/waiting runs that need Temporal dispatch.
+                    let pending = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT r.id
+                                 FROM {t_runs} r
+                                 WHERE r.status IN ('queued', 'running', 'waiting')
+                                   AND (r.dispatched_at IS NULL OR r.dispatched_at < clock_timestamp() - interval '30 seconds')
+                                   AND NOT EXISTS (
+                                     SELECT 1 FROM {t_steps} s
+                                     WHERE s.run_id = r.id
+                                       AND s.status = 'waiting'
+                                       AND s.due_at IS NOT NULL
+                                       AND s.due_at > clock_timestamp()
+                                   )
+                                 ORDER BY r.dispatched_at NULLS FIRST, r.created_at ASC, r.id ASC
+                                 LIMIT 20"
+                            ),
+                            &[],
+                        )
+                        .await?;
+
+                    let mut ids = Vec::with_capacity(pending.len());
+                    for row in pending {
+                        let id: Uuid = row.get("id");
+                        tx.tx
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_runs} SET dispatched_at = clock_timestamp() WHERE id = $1"
+                                ),
+                                &[&id],
+                            )
+                            .await?;
+                        ids.push(id);
+                    }
+                    Ok(ids)
+                })
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if run_ids.is_empty() {
+        return Ok(0);
+    }
+    let Some(client) = temporal_client else {
+        return Ok(run_ids.len());
+    };
+    let mut started_count = 0usize;
+    for run_id in run_ids {
+        let started = start_workflow_idempotent(
+            client,
+            core_task_queue,
+            "businessWorkflowV1",
+            business_workflow_id(workspace_id, run_id),
+            vec![json!({
+                "workspaceId": ws_str,
+                "runId": run_id.to_string(),
+            })],
+        )
+        .await?;
+        if started {
+            started_count += 1;
+        }
+    }
+    Ok(started_count)
+}
+
 pub async fn dispatch_workspace_gmail_heartbeats(
     runtime: &WorkspaceRuntime,
     temporal_client: Option<&Client>,
@@ -1751,6 +2093,48 @@ pub async fn run_sweep_once(spec: SweepSpec, ctx: &SweepContext) {
                 }
             }
         }
+        "workflows-due" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            match dispatch_workspace_due_workflows(
+                                rt,
+                                ctx.temporal_client.as_ref(),
+                                &ctx.core_task_queue,
+                                ws,
+                            )
+                            .await
+                            {
+                                Ok(dispatched) if dispatched > 0 => {
+                                    info!(
+                                        sweep = spec.name,
+                                        workspace_id = %ws,
+                                        dispatched,
+                                        "dispatched due business workflows"
+                                    );
+                                }
+                                Ok(_) => {}
+                                Err(err) => {
+                                    warn!(
+                                        sweep = spec.name,
+                                        workspace_id = %ws,
+                                        error = %err,
+                                        "workflow due dispatch failed"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
         "gmail-trigger-poll" => {
             if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
                 let cursor = ctx.take_cursor(spec.name);
@@ -1854,10 +2238,30 @@ mod tests {
             "knowledge-keep-sync",
             "table-proposals",
             "agent-saves",
+            "workflows-due",
         ] {
             assert!(names.contains(&expected), "missing sweep {expected}");
         }
-        assert_eq!(CORE_SWEEPS.len(), 19);
+        assert_eq!(CORE_SWEEPS.len(), 20);
+    }
+
+    #[test]
+    fn computes_next_cron_and_interval_trigger_times() {
+        let base = chrono::DateTime::parse_from_rfc3339("2026-12-01T10:15:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let next_every_5 = next_cron_after("*/5 * * * *", base).unwrap();
+        assert_eq!(next_every_5.to_rfc3339(), "2026-12-01T10:20:00+00:00");
+
+        let next_daily = next_cron_after("0 9 * * *", base).unwrap();
+        assert_eq!(next_daily.to_rfc3339(), "2026-12-02T09:00:00+00:00");
+
+        let interval_def = json!({ "id": "t1", "kind": "interval", "minutes": 15 });
+        let next_int = next_trigger_run_at("interval", Some(&interval_def), base, base).unwrap();
+        assert_eq!(next_int.to_rfc3339(), "2026-12-01T10:30:00+00:00");
+
+        let once_def = json!({ "id": "t2", "kind": "once" });
+        assert!(next_trigger_run_at("once", Some(&once_def), base, base).is_none());
     }
 
     #[test]

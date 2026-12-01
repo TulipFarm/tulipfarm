@@ -57,6 +57,7 @@ pub struct ApiConfig {
     pub temporal_namespace: String,
     pub temporal_api_key: Option<String>,
     pub temporal_tls: bool,
+    pub temporal_task_queue: String,
     pub temporal_storage_task_queue: String,
     pub proxy_mode: ProxyMode,
     pub rate_limit_per_minute: u32,
@@ -132,6 +133,8 @@ impl ApiConfig {
         let temporal_api_key = optional_env(&env, "TEMPORAL_API_KEY");
         let temporal_tls = optional_env(&env, "TEMPORAL_TLS")
             .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+        let temporal_task_queue =
+            optional_env(&env, "TEMPORAL_TASK_QUEUE").unwrap_or_else(|| "tulipfarm".to_string());
         let temporal_storage_task_queue = optional_env(&env, "TEMPORAL_STORAGE_TASK_QUEUE")
             .unwrap_or_else(|| "tulipfarm-storage-v1".to_string());
 
@@ -169,6 +172,7 @@ impl ApiConfig {
             temporal_namespace,
             temporal_api_key,
             temporal_tls,
+            temporal_task_queue,
             temporal_storage_task_queue,
             proxy_mode,
             rate_limit_per_minute,
