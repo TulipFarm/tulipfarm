@@ -1038,13 +1038,30 @@ pub fn parse_gemini_response(body: &Value) -> Result<LlmResponse, LlmError> {
 }
 
 pub async fn invoke_llm(http: &reqwest::Client, req: &LlmRequest) -> Result<LlmResponse, LlmError> {
+    invoke_llm_streaming(http, req, |_| {}).await
+}
+
+pub async fn invoke_llm_streaming<F>(
+    http: &reqwest::Client,
+    req: &LlmRequest,
+    mut on_delta: F,
+) -> Result<LlmResponse, LlmError>
+where
+    F: FnMut(&str),
+{
     let mut attempt = 0u32;
     let max_attempts = 3u32;
     loop {
         attempt += 1;
-        match invoke_llm_once(http, req).await {
+        let mut emitted_any = false;
+        let res = invoke_llm_once(http, req, |chunk| {
+            emitted_any = true;
+            on_delta(chunk);
+        })
+        .await;
+        match res {
             Ok(resp) => return Ok(resp),
-            Err(err) if err.is_transient() && attempt < max_attempts => {
+            Err(err) if err.is_transient() && !emitted_any && attempt < max_attempts => {
                 tokio::time::sleep(Duration::from_millis(500 * u64::from(attempt))).await;
             }
             Err(err) => return Err(err),
@@ -1052,10 +1069,318 @@ pub async fn invoke_llm(http: &reqwest::Client, req: &LlmRequest) -> Result<LlmR
     }
 }
 
-async fn invoke_llm_once(
+fn take_next_sse_frame(buffer: &mut String) -> Option<SseEvent> {
+    let split = buffer
+        .find("\r\n\r\n")
+        .map(|i| (i, 4))
+        .into_iter()
+        .chain(buffer.find("\n\n").map(|i| (i, 2)))
+        .min_by_key(|&(i, _)| i)?;
+    let block = buffer[..split.0].to_string();
+    buffer.drain(..split.0 + split.1);
+    let mut event_name = String::new();
+    let mut data_lines: Vec<String> = Vec::new();
+    for raw_line in block.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if let Some(rest) = line.strip_prefix("event:") {
+            event_name = rest.trim().to_string();
+        } else if let Some(rest) = line.strip_prefix("data:") {
+            data_lines.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+        }
+    }
+    if data_lines.is_empty() && event_name.is_empty() {
+        return None;
+    }
+    Some(SseEvent {
+        event: event_name,
+        data: data_lines.join("\n"),
+    })
+}
+
+async fn read_openai_sse_stream<F>(
+    mut response: reqwest::Response,
+    mut on_delta: F,
+) -> Result<LlmResponse, LlmError>
+where
+    F: FnMut(&str),
+{
+    let mut text = String::new();
+    let mut stop_reason = "stop".to_string();
+    let mut usage = LlmUsage::default();
+    let mut model = String::new();
+    let mut pending_tools: HashMap<usize, (String, String, String)> = HashMap::new();
+    let mut buffer = String::new();
+
+    let mut process_event = |ev: SseEvent| -> Result<(), LlmError> {
+        let trimmed = ev.data.trim();
+        if trimmed.is_empty() || trimmed == "[DONE]" {
+            return Ok(());
+        }
+        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+            return Ok(());
+        };
+        if let Some(err) = val.get("error") {
+            return Err(LlmError::ProviderStatus {
+                status: 500,
+                body: err.to_string(),
+            });
+        }
+        if model.is_empty()
+            && let Some(m) = val.get("model").and_then(Value::as_str)
+        {
+            model = m.to_string();
+        }
+        if val.get("usage").is_some_and(Value::is_object) {
+            usage = parse_openai_usage(val.get("usage"));
+        }
+        if let Some(choice) = val
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+        {
+            if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
+                stop_reason = reason.to_string();
+            }
+            if let Some(delta) = choice.get("delta") {
+                if let Some(chunk) = delta.get("content").and_then(Value::as_str)
+                    && !chunk.is_empty()
+                {
+                    text.push_str(chunk);
+                    on_delta(chunk);
+                }
+                if let Some(tc_arr) = delta.get("tool_calls").and_then(Value::as_array) {
+                    for tc in tc_arr {
+                        let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        let entry = pending_tools.entry(idx).or_insert_with(|| {
+                            (format!("call_{idx}"), String::new(), String::new())
+                        });
+                        if let Some(id) = tc.get("id").and_then(Value::as_str)
+                            && !id.is_empty()
+                        {
+                            entry.0 = id.to_string();
+                        }
+                        if let Some(name) = tc.pointer("/function/name").and_then(Value::as_str) {
+                            entry.1.push_str(name);
+                        }
+                        if let Some(args) =
+                            tc.pointer("/function/arguments").and_then(Value::as_str)
+                        {
+                            entry.2.push_str(args);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| LlmError::Transport(e.to_string()))?
+    {
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(ev) = take_next_sse_frame(&mut buffer) {
+            process_event(ev)?;
+        }
+    }
+    if !buffer.trim().is_empty() {
+        for ev in parse_sse_frames(&buffer) {
+            process_event(ev)?;
+        }
+    }
+
+    let mut indices: Vec<usize> = pending_tools.keys().copied().collect();
+    indices.sort_unstable();
+    let mut tool_calls = Vec::new();
+    for idx in indices {
+        if let Some((id, name, args_raw)) = pending_tools.remove(&idx)
+            && !name.is_empty()
+        {
+            let arguments = if args_raw.trim().is_empty() {
+                json!({})
+            } else {
+                serde_json::from_str(&args_raw).unwrap_or_else(|_| json!({}))
+            };
+            tool_calls.push(LlmToolCall {
+                id,
+                name,
+                arguments,
+            });
+        }
+    }
+
+    Ok(LlmResponse {
+        text,
+        tool_calls,
+        stop_reason,
+        usage,
+        model,
+    })
+}
+
+async fn read_anthropic_sse_stream<F>(
+    mut response: reqwest::Response,
+    mut on_delta: F,
+) -> Result<LlmResponse, LlmError>
+where
+    F: FnMut(&str),
+{
+    let mut text = String::new();
+    let mut stop_reason = "end_turn".to_string();
+    let mut usage = LlmUsage::default();
+    let mut model = String::new();
+    let mut pending_tools: HashMap<usize, (String, String, String)> = HashMap::new();
+    let mut buffer = String::new();
+
+    let mut process_event = |ev: SseEvent| -> Result<(), LlmError> {
+        let trimmed = ev.data.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+            return Ok(());
+        };
+        let ev_type = val
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or(ev.event.as_str());
+        match ev_type {
+            "error" => {
+                return Err(LlmError::ProviderStatus {
+                    status: 500,
+                    body: val.to_string(),
+                });
+            }
+            "message_start" => {
+                if let Some(msg) = val.get("message") {
+                    if let Some(m) = msg.get("model").and_then(Value::as_str) {
+                        model = m.to_string();
+                    }
+                    let u = parse_anthropic_usage(msg.get("usage"));
+                    usage.input_tokens = u.input_tokens;
+                    usage.cache_read_tokens = u.cache_read_tokens;
+                    usage.cache_write_tokens = u.cache_write_tokens;
+                }
+            }
+            "content_block_start" => {
+                let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                if let Some(block) = val.get("content_block") {
+                    match block.get("type").and_then(Value::as_str) {
+                        Some("text") => {
+                            if let Some(t) = block.get("text").and_then(Value::as_str)
+                                && !t.is_empty()
+                            {
+                                text.push_str(t);
+                                on_delta(t);
+                            }
+                        }
+                        Some("tool_use") => {
+                            let id = block
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or("tool_0")
+                                .to_string();
+                            let name = block
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string();
+                            pending_tools.insert(idx, (id, name, String::new()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "content_block_delta" => {
+                let idx = val.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                if let Some(delta) = val.get("delta") {
+                    match delta.get("type").and_then(Value::as_str) {
+                        Some("text_delta") => {
+                            if let Some(t) = delta.get("text").and_then(Value::as_str)
+                                && !t.is_empty()
+                            {
+                                text.push_str(t);
+                                on_delta(t);
+                            }
+                        }
+                        Some("input_json_delta") => {
+                            if let Some(part) = delta.get("partial_json").and_then(Value::as_str)
+                                && let Some(entry) = pending_tools.get_mut(&idx)
+                            {
+                                entry.2.push_str(part);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "message_delta" => {
+                if let Some(reason) = val.pointer("/delta/stop_reason").and_then(Value::as_str) {
+                    stop_reason = reason.to_string();
+                }
+                if let Some(out) = val.pointer("/usage/output_tokens").and_then(Value::as_u64) {
+                    usage.output_tokens = out;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    };
+
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| LlmError::Transport(e.to_string()))?
+    {
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(ev) = take_next_sse_frame(&mut buffer) {
+            process_event(ev)?;
+        }
+    }
+    if !buffer.trim().is_empty() {
+        for ev in parse_sse_frames(&buffer) {
+            process_event(ev)?;
+        }
+    }
+
+    let mut indices: Vec<usize> = pending_tools.keys().copied().collect();
+    indices.sort_unstable();
+    let mut tool_calls = Vec::new();
+    for idx in indices {
+        if let Some((id, name, json_raw)) = pending_tools.remove(&idx)
+            && !name.is_empty()
+        {
+            let arguments = if json_raw.trim().is_empty() {
+                json!({})
+            } else {
+                serde_json::from_str(&json_raw).unwrap_or_else(|_| json!({}))
+            };
+            tool_calls.push(LlmToolCall {
+                id,
+                name,
+                arguments,
+            });
+        }
+    }
+
+    Ok(LlmResponse {
+        text,
+        tool_calls,
+        stop_reason,
+        usage,
+        model,
+    })
+}
+
+async fn invoke_llm_once<F>(
     http: &reqwest::Client,
     req: &LlmRequest,
-) -> Result<LlmResponse, LlmError> {
+    mut on_delta: F,
+) -> Result<LlmResponse, LlmError>
+where
+    F: FnMut(&str),
+{
     let timeout = Duration::from_millis(req.timeout_ms.max(1_000));
     let (url, body, builder) = match req.route.wire_format {
         LlmWireFormat::Anthropic => {
@@ -1107,18 +1432,16 @@ async fn invoke_llm_once(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let raw_text = response
-        .text()
-        .await
-        .map_err(|e| LlmError::Transport(e.to_string()))?;
 
     if status == 429 {
+        let raw_text = response.text().await.unwrap_or_default();
         return Err(LlmError::RateLimited {
             status,
             body: truncate_str(&raw_text, 512),
         });
     }
     if !(200..300).contains(&status) {
+        let raw_text = response.text().await.unwrap_or_default();
         return Err(LlmError::ProviderStatus {
             status,
             body: truncate_str(&raw_text, 512),
@@ -1129,28 +1452,50 @@ async fn invoke_llm_once(
     match req.route.wire_format {
         LlmWireFormat::Anthropic => {
             if is_sse {
-                let events = parse_sse_frames(&raw_text);
-                parse_anthropic_sse(&events)
+                read_anthropic_sse_stream(response, on_delta).await
             } else {
+                let raw_text = response
+                    .text()
+                    .await
+                    .map_err(|e| LlmError::Transport(e.to_string()))?;
                 let parsed: Value = serde_json::from_str(&raw_text)
                     .map_err(|e| LlmError::InvalidResponse(e.to_string()))?;
-                parse_anthropic_response(&parsed)
+                let resp = parse_anthropic_response(&parsed)?;
+                if !resp.text.is_empty() {
+                    on_delta(&resp.text);
+                }
+                Ok(resp)
             }
         }
         LlmWireFormat::OpenAiChat | LlmWireFormat::AzureOpenAi => {
             if is_sse {
-                let events = parse_sse_frames(&raw_text);
-                parse_openai_sse(&events)
+                read_openai_sse_stream(response, on_delta).await
             } else {
+                let raw_text = response
+                    .text()
+                    .await
+                    .map_err(|e| LlmError::Transport(e.to_string()))?;
                 let parsed: Value = serde_json::from_str(&raw_text)
                     .map_err(|e| LlmError::InvalidResponse(e.to_string()))?;
-                parse_openai_response(&parsed)
+                let resp = parse_openai_response(&parsed)?;
+                if !resp.text.is_empty() {
+                    on_delta(&resp.text);
+                }
+                Ok(resp)
             }
         }
         LlmWireFormat::Gemini => {
+            let raw_text = response
+                .text()
+                .await
+                .map_err(|e| LlmError::Transport(e.to_string()))?;
             let parsed: Value = serde_json::from_str(&raw_text)
                 .map_err(|e| LlmError::InvalidResponse(e.to_string()))?;
-            parse_gemini_response(&parsed)
+            let resp = parse_gemini_response(&parsed)?;
+            if !resp.text.is_empty() {
+                on_delta(&resp.text);
+            }
+            Ok(resp)
         }
     }
 }
