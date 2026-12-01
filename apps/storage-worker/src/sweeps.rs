@@ -1,6 +1,3 @@
-//! Background maintenance sweeps matching `invitation-expiry.ts` and `table-cleanup.ts`.
-//! Uses `tulipfarm-db` (`tokio-postgres` + `deadpool-postgres`).
-
 use std::time::Duration;
 use tracing::{info, warn};
 use tulipfarm_db::{
@@ -105,7 +102,6 @@ async fn list_ready_workspaces_page(
         .collect())
 }
 
-/// Exact port of `sweepExpiredInvitationCopyMaterial` in `packages/workspaces/src/invitation-expiry.ts`.
 pub async fn run_invitation_expiry_sweep(
     registry: &PgPool,
     resolver: &MigrationCredentialResolver,
@@ -212,8 +208,6 @@ async fn clear_expired_invitations_in_workspace(
     Ok(total_cleared)
 }
 
-/// Exact port of `createTableCleanupMaintenance` in `apps/worker/src/table-cleanup.ts`
-/// and `packages/tables/src/cleanup.ts`.
 pub async fn run_table_cleanup_sweep(
     registry: &PgPool,
     resolver: &MigrationCredentialResolver,

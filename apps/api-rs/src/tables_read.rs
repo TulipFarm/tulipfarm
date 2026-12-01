@@ -1,8 +1,3 @@
-//! Wave 2c-1: Table catalog, definition state, schema history, row reads, deleted rows,
-//! row history, and reverse-link HTTP endpoints.
-//!
-//! Mirrors `apps/api/src/table-changes.ts` (GET routes) and `apps/api/src/table-schema-history.ts`.
-
 use std::collections::{HashMap, HashSet};
 
 use axum::extract::{Path, Query, State};
@@ -130,10 +125,6 @@ async fn resolve_user_names(
         .map(|r| (r.get::<_, String>("id"), r.get::<_, String>("display_name")))
         .collect())
 }
-
-// ---------------------------------------------------------------------------
-// 1. GET /v1/workspaces/{workspaceId}/tables
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -383,7 +374,6 @@ async fn list_tables(
                 });
             }
 
-            // Unsorted keyset pagination by table UUID.
             let mut collected = Vec::new();
             let mut current_after = cursor_uuid;
             let batch_limit = (limit + 1).max(20);
@@ -482,10 +472,6 @@ async fn list_tables(
 
     Ok(Json(response))
 }
-
-// ---------------------------------------------------------------------------
-// 2. GET /v1/workspaces/{workspaceId}/tables/{tableId}
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -636,10 +622,6 @@ async fn get_table_state(
 
     Ok(Json(response))
 }
-
-// ---------------------------------------------------------------------------
-// 3. GET /v1/workspaces/{workspaceId}/tables/{tableId}/schema-history
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 struct CursorPageQuery {
@@ -797,7 +779,6 @@ async fn list_schema_history(
                     });
                 }
 
-                // Load revert links if `tf_table_schema_reverts` is installed.
                 let mut revert_links: HashMap<Uuid, (Option<Uuid>, Option<Uuid>)> = HashMap::new();
                 let reverts_rel = qualified_table(&tx.schema, "tf_table_schema_reverts");
                 if !exec_ids.is_empty()
@@ -889,10 +870,6 @@ async fn list_schema_history(
         next_cursor,
     }))
 }
-
-// ---------------------------------------------------------------------------
-// 4. GET /v1/workspaces/{workspaceId}/tables/{tableId}/rows
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 struct ListRowsQuery {
@@ -1030,10 +1007,6 @@ async fn list_rows(
     Ok(Json(response))
 }
 
-// ---------------------------------------------------------------------------
-// 5. GET /v1/workspaces/{workspaceId}/tables/{tableId}/deleted-rows
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DeletedRecordItem {
@@ -1169,10 +1142,6 @@ async fn list_deleted_rows(
     Ok(Json(response))
 }
 
-// ---------------------------------------------------------------------------
-// 6. GET /v1/workspaces/{workspaceId}/tables/{tableId}/rows/{rowId}/history
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RowHistoryEntry {
@@ -1297,7 +1266,6 @@ async fn list_row_history(
                     });
                 }
 
-                // Resolve readable agent names using definition_grant_predicate.
                 if !agent_ids.is_empty() {
                     let agents_rel = qualified_table(&tx.schema, "tf_agents");
                     let pred = definition_grant_predicate(
@@ -1372,10 +1340,6 @@ async fn list_row_history(
         next_cursor,
     }))
 }
-
-// ---------------------------------------------------------------------------
-// 7. GET /v1/workspaces/{workspaceId}/tables/{tableId}/rows/{rowId}/reverse-fields
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1461,10 +1425,6 @@ async fn list_reverse_fields(
         next_cursor: None,
     }))
 }
-
-// ---------------------------------------------------------------------------
-// 8. GET /v1/workspaces/{workspaceId}/tables/{tableId}/rows/{rowId}/reverse/{fieldId}
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

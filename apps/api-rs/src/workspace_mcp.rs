@@ -1,7 +1,3 @@
-//! Wave 2g-2 / Parity Wave 2: Workspace MCP integrations, selections, agent permissions, actions, and OAuth.
-//!
-//! Full Postgres-backed parity over the 19 `tf_mcp_*` workspace tables for all 22 routes.
-
 use crate::app::AppState;
 use crate::route_support::{
     ApiError, parse_uuid, require_csrf, require_runtime, require_session_user, workspace_uuid,

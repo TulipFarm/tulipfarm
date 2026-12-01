@@ -1,11 +1,3 @@
-//! Workspace-member linking, profile projection, access refresh, and recommendation
-//! change/expiry helpers used by Governance & Invitations.
-//!
-//! Mirrors:
-//! - `packages/workspaces/src/member-links.ts`
-//! - `packages/tables/src/store.ts` (`refreshWorkspaceMemberAccess`, `projectWorkspaceMemberProfile`)
-//! - `packages/workspace-storage/src/recommendations.ts`
-
 use crate::governance_email::{canonical_email, canonical_email_sql};
 use chrono::{DateTime, Utc};
 use rand::RngCore;
@@ -17,7 +9,6 @@ use tokio_postgres::GenericClient;
 use tulipfarm_access::{LockMode, lock_authorization, qualified_table, quote_ident};
 use uuid::Uuid;
 
-// Built-in Workspace Members field & option IDs (packages/tables/src/workspace-members.ts)
 pub const FIELD_NAME: &str = "4de907c4-8590-49f1-9c45-694e9fc36101";
 pub const FIELD_PHOTO: &str = "4de907c4-8590-49f1-9c45-694e9fc36102";
 pub const FIELD_CONTACT_EMAIL: &str = "4de907c4-8590-49f1-9c45-694e9fc36103";
@@ -68,7 +59,6 @@ impl From<MemberLinkError> for LinkOpError {
 
 static LAST_HISTORY_ORDER: AtomicU64 = AtomicU64::new(0);
 
-/// Monotonic UUIDv7 matching `historyId()` in `packages/tables/src/store.ts`.
 pub fn history_id() -> Uuid {
     let now_ms = Utc::now().timestamp_millis().max(0) as u64;
     let now_order = now_ms << 12;
@@ -101,7 +91,6 @@ pub fn history_id() -> Uuid {
     Uuid::from_bytes(bytes)
 }
 
-/// Returns the built-in `workspace-members` table ID if registered in `tf_system_tables`.
 pub async fn workspace_members_table_id<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -253,7 +242,6 @@ async fn read_member_record<C: GenericClient>(
     Ok(Some(out))
 }
 
-/// Checks that `member_id` exists and is live in the Workspace Members table.
 pub async fn require_workspace_member<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -274,7 +262,6 @@ pub async fn require_workspace_member<C: GenericClient>(
     Ok(table_id)
 }
 
-/// Mirrors `requireWorkspaceMemberInvitation` in `packages/workspaces/src/member-links.ts`.
 pub async fn require_workspace_member_invitation<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -314,7 +301,6 @@ pub async fn require_workspace_member_invitation<C: GenericClient>(
     Ok(())
 }
 
-/// Mirrors `bindWorkspaceMemberAccount` in `packages/workspaces/src/member-links.ts`.
 pub async fn bind_workspace_member_account<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -395,7 +381,6 @@ async fn write_member_system_update<C: GenericClient>(
         )
         .await?;
 
-    // Update only the written built-in scalar columns in the physical table.
     let phys = qualified_table(schema, &generation.physical_table);
     let mut sets = vec!["token = $2".to_string()];
     let mut text_params: Vec<Option<String>> = Vec::new();
@@ -480,7 +465,6 @@ async fn write_member_system_update<C: GenericClient>(
     Ok(())
 }
 
-/// Mirrors `refreshWorkspaceMemberAccess` in `packages/tables/src/store.ts`.
 pub async fn refresh_workspace_member_access<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -578,7 +562,6 @@ pub struct MemberProfileInput<'a> {
     pub image: Option<&'a str>,
 }
 
-/// Mirrors `projectWorkspaceMemberProfile` in `packages/tables/src/store.ts`.
 pub async fn project_workspace_member_profile<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -737,7 +720,6 @@ pub async fn project_workspace_member_profile<C: GenericClient>(
     })
 }
 
-/// Mirrors `recordRecommendationChange` in `packages/workspace-storage/src/recommendations.ts`.
 pub async fn record_recommendation_change<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -767,7 +749,6 @@ pub async fn record_recommendation_change<C: GenericClient>(
     Ok(())
 }
 
-/// Mirrors `activeRecommendationMembers` in `packages/workspace-storage/src/recommendations.ts`.
 pub async fn active_recommendation_members<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -782,7 +763,6 @@ pub async fn active_recommendation_members<C: GenericClient>(
     Ok(rows.iter().map(|r| r.get("id")).collect())
 }
 
-/// Mirrors `scheduleRecommendationExpiry` in `packages/workspace-storage/src/recommendations.ts`.
 pub async fn schedule_recommendation_expiry<C: GenericClient>(
     client: &C,
     schema: &str,

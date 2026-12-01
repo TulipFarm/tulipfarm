@@ -1,5 +1,3 @@
-//! Wave 2g-3b: GitHub Accounts (13), GitHub Batches (7), and GitHub Tasks (8) — 28 routes total.
-
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -18,7 +16,6 @@ use crate::route_support::{
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        // GitHub Accounts (13 routes)
         .route(
             "/v1/workspaces/{workspaceId}/github/bot-grants",
             get(list_github_bot_grants).post(add_github_bot_grant),
@@ -60,7 +57,6 @@ pub fn router() -> Router<AppState> {
             put(put_github_account_uses),
         )
         .route("/v1/github/oauth/callback", post(github_oauth_callback))
-        // GitHub Batches (7 routes)
         .route(
             "/v1/workspaces/{workspaceId}/github/chats/{conversationId}/batches",
             get(list_github_batches),
@@ -89,7 +85,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/github/chats/{conversationId}/batches/{batchId}/reconcile",
             post(reconcile_github_batch),
         )
-        // GitHub Tasks (8 routes)
         .route(
             "/v1/workspaces/{workspaceId}/github/tasks/{taskId}/selection",
             get(get_github_task_selection).put(put_github_task_selection),
@@ -119,8 +114,6 @@ pub fn router() -> Router<AppState> {
             get(get_github_task_download),
         )
 }
-
-// ---------- GitHub Accounts ----------
 
 async fn list_github_bot_grants(
     State(state): State<AppState>,
@@ -743,8 +736,6 @@ async fn github_oauth_callback(
     Ok((StatusCode::OK, Json(json!({ "connected": true }))).into_response())
 }
 
-// ---------- GitHub Batches ----------
-
 async fn list_github_batches(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1079,8 +1070,6 @@ async fn github_batch_action(
 
     Ok((StatusCode::OK, Json(payload)).into_response())
 }
-
-// ---------- GitHub Tasks ----------
 
 async fn get_github_task_selection(
     State(state): State<AppState>,

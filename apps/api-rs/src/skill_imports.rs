@@ -1,8 +1,3 @@
-//! Wave 2e-2: Skill Imports, History, Provenance & File Previews (12 routes).
-//!
-//! Mirrors `apps/api/src/skill-imports.ts`, `packages/agents/src/skill-imports.ts`,
-//! and `packages/agents/src/skill-previews.ts`.
-
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
@@ -184,10 +179,6 @@ fn format_import_row(row: &tokio_postgres::Row) -> Value {
     })
 }
 
-// ---------------------------------------------------------------------------
-// 1. GET /skills/{skillId}/history
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 struct HistoryQuery {
     offset: Option<i64>,
@@ -288,10 +279,6 @@ async fn read_skill_history_handler(
     Ok(Json(result))
 }
 
-// ---------------------------------------------------------------------------
-// 2. GET /skills/{skillId}/runtime
-// ---------------------------------------------------------------------------
-
 async fn read_skill_runtime_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -339,10 +326,6 @@ async fn read_skill_runtime_handler(
         "profile": "skill-runtime-v1",
     })))
 }
-
-// ---------------------------------------------------------------------------
-// 3 & 4. File previews (imported candidate & installed revision)
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -512,10 +495,6 @@ async fn preview_skill_file_handler(
     })))
 }
 
-// ---------------------------------------------------------------------------
-// 5. GET /skills/{skillId}/provenance
-// ---------------------------------------------------------------------------
-
 async fn read_skill_provenance_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -571,10 +550,6 @@ async fn read_skill_provenance_handler(
 
     Ok(Json(result))
 }
-
-// ---------------------------------------------------------------------------
-// 6-12. Skill import lifecycle routes
-// ---------------------------------------------------------------------------
 
 async fn prepare_skill_update_handler(
     State(state): State<AppState>,

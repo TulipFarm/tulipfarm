@@ -1,6 +1,3 @@
-//! Wave 2g-3a: Integrations (13), Google Workspace (9), Google Operations (10),
-//! Google Heartbeat (4), and Files Google Copy (1) — 37 routes total.
-
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -20,7 +17,6 @@ use crate::route_support::{
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Integrations (13 routes)
         .route(
             "/v1/workspaces/{workspaceId}/integrations/collaborators",
             get(list_integration_collaborators),
@@ -63,7 +59,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/integrations/{integrationId}/owner",
             put(put_integration_owner),
         )
-        // Google Workspace (9 routes)
         .route(
             "/v1/google-workspace/availability",
             get(get_google_availability),
@@ -92,7 +87,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/google-workspace/accounts/{integrationId}/grants",
             get(get_google_account_grants).put(put_google_account_grants),
         )
-        // Google Operations (10 routes)
         .route(
             "/v1/workspaces/{workspaceId}/google-workspace/operations/files/list",
             post(google_files_list),
@@ -129,7 +123,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/google-workspace/operations/proposals/{proposalId}/execute",
             post(execute_google_proposal),
         )
-        // Google Heartbeat (4 routes)
         .route(
             "/v1/workspaces/{workspaceId}/google-workspace/heartbeat",
             get(get_google_heartbeat).post(save_google_heartbeat),
@@ -142,7 +135,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/google-workspace/heartbeat/retry",
             post(retry_google_heartbeat),
         )
-        // Files Google Copy (1 route)
         .route(
             "/v1/workspaces/{workspaceId}/files/{fileId}/google-copy",
             put(put_file_google_copy),
@@ -157,8 +149,6 @@ struct CallbackQuery {
     #[serde(default)]
     error: Option<String>,
 }
-
-// ---------- Integrations ----------
 
 async fn list_integration_collaborators(
     State(state): State<AppState>,
@@ -647,8 +637,6 @@ async fn read_integration_issue(
     unreachable!()
 }
 
-// ---------- Google Workspace ----------
-
 async fn get_google_availability(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1010,8 +998,6 @@ async fn put_google_account_grants(
 
     Ok((StatusCode::OK, Json(payload)).into_response())
 }
-
-// ---------- Google Operations ----------
 
 async fn google_files_list(
     State(state): State<AppState>,
@@ -1444,8 +1430,6 @@ async fn execute_google_proposal(
     Ok((StatusCode::OK, Json(payload)).into_response())
 }
 
-// ---------- Google Heartbeat ----------
-
 async fn get_google_heartbeat(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1612,8 +1596,6 @@ async fn retry_google_heartbeat(
 
     Ok((StatusCode::OK, Json(payload)).into_response())
 }
-
-// ---------- Files Google Copy ----------
 
 async fn put_file_google_copy(
     State(state): State<AppState>,

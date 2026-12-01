@@ -1,8 +1,3 @@
-//! Wave 2e-3: Agent Authoring Assistance HTTP routes (2 routes).
-//!
-//! - `POST /v1/workspaces/{workspaceId}/agents/authoring/improve-instructions`
-//! - `POST /v1/workspaces/{workspaceId}/agents/authoring/test-chat`
-
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -180,7 +175,6 @@ async fn improve_instructions_handler(
         )
         .await?;
 
-    // Dispatch to configured LLM provider (Anthropic Messages API or OpenAI-compatible Chat Completions).
     let system_prompt = "You are an expert prompt engineer for TulipFarm workspace agents. \
         Rewrite and improve the provided agent instructions to be clear, structured, actionable, \
         and faithful to the user's goal. Return only the improved instructions in Markdown.";

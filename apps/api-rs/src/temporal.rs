@@ -1,5 +1,3 @@
-//! Temporal workflow dispatch for workspace provisioning (`initializeIsolatedWorkspace`).
-
 use std::future::Future;
 use std::pin::Pin;
 use std::str::FromStr;
@@ -18,7 +16,6 @@ use tokio::sync::OnceCell;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Abstraction over Temporal workflow dispatch so HTTP tests can stub it without a live Temporal server.
 pub trait TemporalDispatcher: Send + Sync {
     fn dispatch_workspace_init(&self, workspace_id: String) -> BoxFuture<'_, Result<(), String>>;
 
@@ -60,7 +57,6 @@ pub trait TemporalDispatcher: Send + Sync {
     }
 }
 
-/// No-op dispatcher used when `TEMPORAL_ADDRESS` is not configured.
 #[derive(Debug, Default)]
 pub struct DisabledTemporalDispatcher;
 
@@ -70,9 +66,6 @@ impl TemporalDispatcher for DisabledTemporalDispatcher {
     }
 }
 
-/// Live Temporal dispatcher matching `apps/api/src/workspaces.ts`:
-/// starts `initializeIsolatedWorkspace` with workflowId `workspace-storage-v1-{id}`,
-/// `USE_EXISTING` conflict policy, `ALLOW_DUPLICATE` reuse policy, and 10s deadline.
 pub struct LiveTemporalDispatcher {
     address: String,
     namespace: String,

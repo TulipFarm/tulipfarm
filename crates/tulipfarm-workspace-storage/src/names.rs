@@ -5,7 +5,6 @@ use uuid::Uuid;
 
 use crate::error::{Result, StorageError};
 
-/// Supported common migration version range for this binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommonCompatibility {
     pub minimum: i32,
@@ -21,7 +20,6 @@ pub fn common_compatibility() -> CommonCompatibility {
     COMMON_COMPATIBILITY
 }
 
-/// Deterministic Postgres schema and role names for a workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceNames {
     pub workspace_id: String,
@@ -32,7 +30,6 @@ pub struct WorkspaceNames {
     pub custom_owner: String,
 }
 
-/// All common `tf_*` tables installed in every workspace schema.
 pub const COMMON_TABLES: &[&str] = &[
     "tf_action_review",
     "tf_action_review_receipts",
@@ -82,7 +79,6 @@ pub fn common_tables() -> &'static [&'static str] {
     COMMON_TABLES
 }
 
-/// Derives the deterministic Postgres schema and role names for a workspace UUID.
 pub fn workspace_names(workspace_id: &str) -> Result<WorkspaceNames> {
     let parsed = Uuid::parse_str(workspace_id).map_err(|e| {
         StorageError::InvalidInput(format!("invalid workspace UUID '{workspace_id}': {e}"))
@@ -100,7 +96,6 @@ pub fn workspace_names(workspace_id: &str) -> Result<WorkspaceNames> {
     })
 }
 
-/// Parses a `ws_<32hex>` schema name back into a canonical hyphenated workspace UUID.
 pub fn workspace_id_from_schema(schema: &str) -> Result<String> {
     let Some(hex) = schema.strip_prefix("ws_") else {
         return Err(StorageError::InvalidSchema(format!(
@@ -117,14 +112,10 @@ pub fn workspace_id_from_schema(schema: &str) -> Result<String> {
     Ok(parsed.hyphenated().to_string().to_ascii_lowercase())
 }
 
-/// Quotes a PostgreSQL identifier, doubling embedded double quotes.
 pub fn escape_identifier(ident: &str) -> String {
     format!("\"{}\"", ident.replace('"', "\"\""))
 }
 
-/// Quotes a PostgreSQL string literal, matching `pg.escapeLiteral` semantics.
-///
-/// If the string contains a backslash, uses PostgreSQL `E'...'` syntax and doubles backslashes.
 pub fn escape_literal(value: &str) -> String {
     let mut has_backslash = false;
     let mut escaped = String::with_capacity(value.len() + 2);
@@ -147,7 +138,6 @@ pub fn escape_literal(value: &str) -> String {
     }
 }
 
-/// Qualifies a relation name inside a schema: `"schema"."relation"`.
 pub fn qualified(schema: &str, relation: &str) -> String {
     format!(
         "{}.{}",
@@ -161,7 +151,6 @@ fn table_name_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^[a-z][a-z0-9_]{0,47}$").expect("valid table name regex"))
 }
 
-/// Validates a physical table name (`^[a-z][a-z0-9_]{0,47}$`, excluding `tf_` and `pg_` prefixes).
 pub fn table_table_name(name: &str) -> Result<String> {
     if !table_name_regex().is_match(name) || name.starts_with("tf_") || name.starts_with("pg_") {
         return Err(StorageError::InvalidTableName(name.to_owned()));

@@ -1,7 +1,3 @@
-//! Configuration for the Rust API server (`tulipfarm-api`).
-//!
-//! Uses only environment variables already registered in the TulipFarm settings registry.
-
 use std::net::SocketAddr;
 use std::path::Path;
 use thiserror::Error;

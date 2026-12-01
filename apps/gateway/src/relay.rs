@@ -1,7 +1,3 @@
-//! HTTP streaming reverse-proxy relay, single-flight endpoint cache, wake gate,
-//! retry loop, bot detection, upgrade rate limiter, and HTML/JSON error answers
-//! (port of `src/relay.ts`).
-
 #![forbid(unsafe_code)]
 
 use crate::forward::{
@@ -28,7 +24,6 @@ const UPGRADE_LIMIT: usize = 120;
 
 const RETRY_DELAYS_MS: &[u64] = &[200, 400, 800, 1_500, 2_000];
 
-/// Detects automated crawlers / link-previewers / uptime monitors that should not wake cold apps.
 pub fn is_bot(user_agent: Option<&str>) -> bool {
     let Some(ua) = user_agent else {
         return false;
@@ -56,7 +51,6 @@ pub fn prefers_html(headers: &HeaderMap) -> bool {
     lower.contains("text/html") && !lower.starts_with("application/json")
 }
 
-/// Options for rendering an HTML or JSON gateway error response.
 pub struct AnswerOptions<'a> {
     pub status: StatusCode,
     pub code: &'a str,
@@ -67,7 +61,6 @@ pub struct AnswerOptions<'a> {
     pub frame_ancestors: Option<&'a str>,
 }
 
-/// Renders either an HTML error page (for browsers) or a JSON error object (for APIs).
 pub fn answer(headers: &HeaderMap, opts: AnswerOptions<'_>) -> Response {
     let AnswerOptions {
         status,
@@ -125,7 +118,6 @@ pub fn answer(headers: &HeaderMap, opts: AnswerOptions<'_>) -> Response {
     resp
 }
 
-/// Bounded in-memory TTL cache with oldest-entry eviction.
 pub struct TtlCache<V: Clone> {
     ttl: Duration,
     max_entries: usize,
@@ -181,7 +173,6 @@ impl<V: Clone> TtlCache<V> {
     }
 }
 
-/// Sliding-window per-key rate limiter with O(1) bounded eviction.
 pub struct RateLimiter {
     window: Duration,
     limit: usize,
@@ -229,8 +220,6 @@ impl RateLimiter {
     }
 }
 
-/// Shared relay state: connection-pooled `reqwest::Client`, endpoint cache, warm tracker,
-/// single-flight wake gates, and upgrade rate limiter.
 pub struct Relay {
     http_client: reqwest::Client,
     endpoints: TtlCache<Endpoint>,
@@ -294,8 +283,6 @@ impl Relay {
         notify.notify_waiters();
     }
 
-    /// Forwards an HTTP request to the upstream endpoint resolved by `connect`,
-    /// handling endpoint caching, single-flight waking, refusal retries, and streaming response.
     #[allow(clippy::too_many_arguments)]
     pub async fn forward_http<F, Fut>(
         &self,
@@ -319,7 +306,6 @@ impl Relay {
         let wake = method != Method::HEAD && !is_bot(ua);
         let replayable = method == Method::GET || method == Method::HEAD;
 
-        // If cold and request is allowed to wake, coordinate via single-flight wake gate.
         let wake_guard = if wake && !self.is_warm(cache_key).await {
             self.acquire_wake_gate(cache_key).await
         } else {

@@ -1,12 +1,3 @@
-//! Parity Wave 5: Hosted extension hooks & runtime adapters.
-//!
-//! Bridges the extension slots registered by hosted deployments into `apps/api-rs`:
-//! - PostHog feature flag evaluation (`POSTHOG_PROJECT_TOKEN`, `POSTHOG_HOST`)
-//! - Hosted credit pricing (`150` units/pico-USD when hosted vs `100` in OSS)
-//! - Workspace prepaid credit account reader (`<schema>.tf_credit_account`)
-//! - Hosted MCP host availability (`SPAWNBOX_URL` + `SPAWNBOX_MCP_API_KEY`/`SPAWNBOX_API_KEY`)
-//! - Hosted app preview domain (`TULIPFARM_APP_PREVIEW_DOMAIN`)
-
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -18,7 +9,6 @@ use tulipfarm_workspace_storage::qualified;
 const DEFAULT_POSTHOG_HOST: &str = "https://us.i.posthog.com";
 const POSTHOG_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Parsed hosted extension configuration derived from environment variables.
 #[derive(Debug, Clone)]
 pub struct HostedExtensionConfig {
     pub is_hosted: bool,
@@ -116,7 +106,6 @@ impl HostedExtensionConfig {
     }
 }
 
-/// PostHog `/decide?v=3` feature flag provider with short timeout and graceful fallback.
 pub struct PostHogFlagProvider {
     http_client: reqwest::Client,
     token: String,
@@ -251,7 +240,6 @@ impl FeatureFlagProvider for PostHogFlagProvider {
     }
 }
 
-/// Snapshot of a workspace's prepaid credit account (`<schema>.tf_credit_account`), if installed.
 #[derive(Debug, Clone)]
 pub struct WorkspaceCreditAccount {
     pub available: String,
@@ -259,8 +247,6 @@ pub struct WorkspaceCreditAccount {
     pub grace: String,
 }
 
-/// Reads `<schema>.tf_credit_account` if the table has been installed in the workspace schema.
-/// Returns `Ok(None)` cleanly on OSS workspaces that do not have a hosted credit account table.
 pub async fn read_workspace_credit_account<C: GenericClient>(
     client: &C,
     schema: &str,

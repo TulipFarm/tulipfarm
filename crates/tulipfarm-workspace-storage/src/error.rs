@@ -1,6 +1,5 @@
 use thiserror::Error;
 
-/// Reason codes matching `StorageUnavailableError` in `packages/workspace-storage/src/runtime.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageUnavailableCode {
     Closed,
@@ -30,7 +29,6 @@ impl StorageUnavailableCode {
     }
 }
 
-/// Errors returned by workspace storage operations.
 #[derive(Debug, Error)]
 pub enum StorageError {
     #[error("workspace storage unavailable ({0:?})")]

@@ -1,15 +1,3 @@
-//! All 8 Temporal workflows for the Knowledge worker queue (`{queue}-knowledge`).
-//!
-//! Exact parity with `apps/worker/src/knowledge-all-workflows.ts`:
-//! 1. `knowledgeRetentionPurge`
-//! 2. `knowledgeKeepSync` (with `patched("keep-forget-batch")` & `continue_as_new`)
-//! 3. `knowledgeIngest`
-//! 4. `knowledgeDefaultsSync`
-//! 5. `googleKnowledgeSync`
-//! 6. `slackKnowledgeSync`
-//! 7. `githubKnowledgeSync`
-//! 8. `atlassianKnowledgeSync`
-
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -24,7 +12,6 @@ use crate::activities::knowledge_keep::{
 };
 use crate::activities::knowledge_sync::{KnowledgeWork, ProviderKnowledgeWork};
 
-/// Input payload matching `knowledgeRetentionPurge(input: { workspaceId: string })`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KnowledgeRetentionPurgeInput {
@@ -72,7 +59,6 @@ impl KnowledgeRetentionPurgeWorkflow {
     }
 }
 
-/// Input payload matching `knowledgeKeepSync(input)`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KnowledgeKeepSyncInput {

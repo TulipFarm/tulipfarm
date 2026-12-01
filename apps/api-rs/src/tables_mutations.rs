@@ -1,9 +1,3 @@
-//! Idempotent table row mutation & request-status endpoints (Wave 2c-2):
-//! - `POST /v1/workspaces/{workspaceId}/tables/{tableId}/rows`
-//! - `GET  /v1/workspaces/{workspaceId}/tables/{tableId}/requests/{requestId}`
-//!
-//! Mirrors `apps/api/src/table-record-requests.ts` and `packages/tables/src/store.ts`.
-
 use std::collections::{BTreeMap, HashSet};
 
 use axum::extract::{Path, State};
@@ -537,7 +531,6 @@ async fn mutate_row(
                     let actor = resolve_human(client, &tx.schema, &user.id).await?;
                     require_table_permission(client, &tx.schema, &actor, table_id, permission).await?;
 
-                    // Advisory lock per (tableId, requestId) matching `table-record-requests.ts`.
                     let lock_key = format!("{table_id}:{}", body.request_id);
                     client
                         .execute(

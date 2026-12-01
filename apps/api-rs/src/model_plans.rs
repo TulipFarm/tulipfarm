@@ -1,11 +1,3 @@
-//! Wave 2g-2 + Parity Wave 4: Model plan connections (Claude, GitHub Copilot, ChatGPT, and BYOK).
-//!
-//! Full Postgres-backed implementation across `tf_subscription_connections` and
-//! `tf_subscription_connection_attempts` for all 25 routes:
-//! - `token-plans.ts` (claude & copilot: status, token, begin, complete, github-account, device, attempt, disconnect)
-//! - `chatgpt-plan.ts` (status, attempts, begin, complete, welcome, disconnect)
-//! - `byok-plans.ts` (connect, refresh, disconnect)
-
 use crate::app::AppState;
 use crate::route_support::{
     ApiError, parse_uuid, require_csrf, require_runtime, require_session_user, workspace_uuid,
@@ -23,7 +15,6 @@ use uuid::Uuid;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Claude token plan (8)
         .route(
             "/v1/workspaces/{workspaceId}/claude/connection",
             get(get_claude_connection),
@@ -56,7 +47,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/claude/connection/{connectionId}/disconnect",
             post(disconnect_claude),
         )
-        // GitHub Copilot token plan (8)
         .route(
             "/v1/workspaces/{workspaceId}/copilot/connection",
             get(get_copilot_connection),
@@ -89,7 +79,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/copilot/connection/{connectionId}/disconnect",
             post(disconnect_copilot),
         )
-        // ChatGPT plan (6)
         .route(
             "/v1/workspaces/{workspaceId}/chatgpt/connection",
             get(get_chatgpt_connection),
@@ -114,7 +103,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/chatgpt/connection/{connectionId}/disconnect",
             post(disconnect_chatgpt),
         )
-        // BYOK plans (3)
         .route(
             "/v1/workspaces/{workspaceId}/byok-plans/{provider}/connect",
             post(connect_byok_plan),
@@ -845,7 +833,6 @@ async fn disconnect_plan_connection(
     ))
 }
 
-// Claude handlers
 async fn get_claude_connection(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -914,7 +901,6 @@ async fn disconnect_claude(
     disconnect_plan_connection(&state, &headers, &workspace_id, "claude", &connection_id).await
 }
 
-// Copilot handlers
 async fn get_copilot_connection(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1092,7 +1078,6 @@ async fn disconnect_copilot(
     disconnect_plan_connection(&state, &headers, &workspace_id, "copilot", &connection_id).await
 }
 
-// ChatGPT handlers
 async fn get_chatgpt_connection(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1173,7 +1158,6 @@ async fn disconnect_chatgpt(
     disconnect_plan_connection(&state, &headers, &workspace_id, "chatgpt", &connection_id).await
 }
 
-// BYOK plan handlers
 async fn connect_byok_plan(
     State(state): State<AppState>,
     headers: HeaderMap,

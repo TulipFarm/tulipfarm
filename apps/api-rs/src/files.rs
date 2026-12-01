@@ -1,8 +1,3 @@
-//! Wave 2d-2b: Workspace Files routes (24 routes).
-//!
-//! Mirrors `apps/api/src/files.ts`, `packages/files/src/index.ts`,
-//! `packages/files/src/sharing.ts`, and `packages/files/src/contracts.ts`.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -216,10 +211,6 @@ impl From<deadpool_postgres::PoolError> for FilesError {
         Self::Internal(err.to_string())
     }
 }
-
-// ---------------------------------------------------------------------------
-// Domain models & validation
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -557,10 +548,6 @@ async fn resolve_people(
         })
         .collect())
 }
-
-// ---------------------------------------------------------------------------
-// Database helpers (quota, access, lineage, recommendations)
-// ---------------------------------------------------------------------------
 
 async fn relation_installed(tx: &WorkspaceTx<'_>, name: &str) -> Result<bool, FilesError> {
     let qualified = qualified(&tx.schema, name);
@@ -1002,10 +989,6 @@ async fn record_recommendation_change(
         .await?;
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Sharing graph (mirrors packages/files/src/sharing.ts)
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize)]
 struct GrantRow {
@@ -1513,10 +1496,6 @@ impl SharingGraph {
         Ok((body, fingerprint))
     }
 }
-
-// ---------------------------------------------------------------------------
-// Route handlers
-// ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 struct RecentQuery {
@@ -2729,7 +2708,6 @@ async fn upload_file_handler(
     let hash = sha256_hex(&body);
     let size = body.len() as i64;
 
-    // Pre-check replay or quota before writing to S3
     let user_id_check = user.id.clone();
     let name_check = name.clone();
     let media_check = media_type.clone();
@@ -3027,7 +3005,6 @@ async fn download_file_handler(
         return Err(FilesError::Integrity);
     }
 
-    // Re-authorize after read to ensure access was not revoked mid-transfer
     let user_id_2 = user.id.clone();
     let current = runtime
         .transaction_try(
@@ -4459,5 +4436,3 @@ async fn delete_forever_handler(
     }
     Ok(Json(json!({ "id": file_id, "state": "failed" })))
 }
-
-// Keep AuthError referenced so unused-import lints never trip if auth helpers evolve

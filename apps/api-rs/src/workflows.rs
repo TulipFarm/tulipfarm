@@ -1,58 +1,3 @@
-//! Wave 2e-3: Workspace Workflows HTTP routes (41 routes).
-//!
-//! Calendar & discovery (5):
-//! - `GET  /v1/workspaces/{workspaceId}/workflows/calendar`
-//! - `PUT  /v1/workspaces/{workspaceId}/workflows/{workflowId}/calendar-follow`
-//! - `GET  /v1/workspaces/{workspaceId}/workflows/recent`
-//! - `GET  /v1/workspaces/{workspaceId}/workflows/github-repositories`
-//! - `GET  /v1/workspaces/{workspaceId}/workflows/using-table/{tableId}`
-//!
-//! Sharing, grants, sponsorship (4):
-//! - `GET  /v1/workspaces/{workspaceId}/workflows/sharing-candidates`
-//! - `GET  /v1/workspaces/{workspaceId}/workflows/{workflowId}/grants`
-//! - `PUT  /v1/workspaces/{workspaceId}/workflows/{workflowId}/grants`
-//! - `PUT  /v1/workspaces/{workspaceId}/workflows/{workflowId}/sponsorship`
-//!
-//! Provider integrations & status (8):
-//! - `GET   /v1/workspaces/{workspaceId}/workflows/provider-integrations/{integrationId}/grants`
-//! - `PUT   /v1/workspaces/{workspaceId}/workflows/provider-integrations/{integrationId}/grants`
-//! - `GET   /v1/workspaces/{workspaceId}/workflows/provider-integrations`
-//! - `POST  /v1/workspaces/{workspaceId}/workflows/provider-integrations/test`
-//! - `POST  /v1/workspaces/{workspaceId}/workflows/provider-integrations/resources`
-//! - `POST  /v1/workspaces/{workspaceId}/workflows/provider-integrations`
-//! - `PATCH /v1/workspaces/{workspaceId}/workflows/provider-integrations/{integrationId}`
-//! - `GET   /v1/workspaces/{workspaceId}/workflows/{workflowId}/provider-status`
-//!
-//! Workflow definitions & lifecycle (8):
-//! - `GET  /v1/workspaces/{workspaceId}/workflows`
-//! - `GET  /v1/workspaces/{workspaceId}/workflows/{workflowId}`
-//! - `PUT  /v1/workspaces/{workspaceId}/workflows/{workflowId}`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/activation`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/archive`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/restore`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/row-events/cancel`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/triggers/{triggerId}/switch`
-//!
-//! Runs & steps (5):
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/runs`
-//! - `GET  /v1/workspaces/{workspaceId}/workflows/{workflowId}/runs`
-//! - `GET  /v1/workspaces/{workspaceId}/workflows/{workflowId}/runs/{runId}`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/runs/{runId}/input`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/runs/{runId}/cancel`
-//!
-//! Webhooks & events (11):
-//! - `PUT  /v1/workspaces/{workspaceId}/workflows/{workflowId}/webhook-key`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/webhook-key/revoke-previous`
-//! - `GET  /v1/workspaces/{workspaceId}/workflows/{workflowId}/webhook-deliveries`
-//! - `PUT  /v1/workspaces/{workspaceId}/workflows/{workflowId}/triggers/{triggerId}/webhook-key`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/triggers/{triggerId}/webhook-key/revoke-previous`
-//! - `GET  /v1/workspaces/{workspaceId}/workflows/{workflowId}/triggers/{triggerId}/webhook-deliveries`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/webhook`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/webhook-test`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/triggers/{triggerId}/webhook`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/triggers/{triggerId}/webhook-test`
-//! - `POST /v1/workspaces/{workspaceId}/workflows/{workflowId}/events`
-
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -113,7 +58,6 @@ async fn lock_and_resolve<C: GenericClient>(
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Calendar & discovery (5)
         .route(
             "/v1/workspaces/{workspaceId}/workflows/calendar",
             get(calendar_handler),
@@ -134,7 +78,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/workflows/using-table/{tableId}",
             get(using_table_handler),
         )
-        // Sharing, grants, sponsorship (4)
         .route(
             "/v1/workspaces/{workspaceId}/workflows/sharing-candidates",
             get(sharing_candidates_handler),
@@ -147,7 +90,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/workflows/{workflowId}/sponsorship",
             put(sponsorship_handler),
         )
-        // Provider integrations & status (8)
         .route(
             "/v1/workspaces/{workspaceId}/workflows/provider-integrations/{integrationId}/grants",
             get(get_provider_grants_handler).put(put_provider_grants_handler),
@@ -172,7 +114,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/workflows/{workflowId}/provider-status",
             get(provider_status_handler),
         )
-        // Workflow definitions & lifecycle (8)
         .route(
             "/v1/workspaces/{workspaceId}/workflows",
             get(list_workflows_handler),
@@ -201,7 +142,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/workflows/{workflowId}/triggers/{triggerId}/switch",
             post(switch_trigger_handler),
         )
-        // Runs & steps (5)
         .route(
             "/v1/workspaces/{workspaceId}/workflows/{workflowId}/runs",
             post(start_run_handler).get(list_runs_handler),
@@ -218,7 +158,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/workflows/{workflowId}/runs/{runId}/cancel",
             post(cancel_run_handler),
         )
-        // Webhooks & events (11)
         .route(
             "/v1/workspaces/{workspaceId}/workflows/{workflowId}/webhook-key",
             put(rotate_webhook_key_handler),
@@ -809,10 +748,6 @@ async fn load_workflow_summary<C: GenericClient>(
     ))
 }
 
-// ---------------------------------------------------------------------------
-// Calendar & discovery (5 routes)
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 struct CalendarQuery {
     #[serde(default)]
@@ -1169,10 +1104,6 @@ impl AgentApiUnavailableWrapper {
         Self
     }
 }
-
-// ---------------------------------------------------------------------------
-// Sharing, grants, sponsorship (4 routes)
-// ---------------------------------------------------------------------------
 
 async fn sharing_candidates_handler(
     State(state): State<AppState>,
@@ -1536,10 +1467,6 @@ async fn sponsorship_handler(
         .await?;
     Ok(Json(result))
 }
-
-// ---------------------------------------------------------------------------
-// Provider integrations & status (8 routes)
-// ---------------------------------------------------------------------------
 
 async fn get_provider_grants_handler(
     State(state): State<AppState>,
@@ -1944,10 +1871,6 @@ async fn provider_status_handler(
         .await?;
     Ok(Json(result))
 }
-
-// ---------------------------------------------------------------------------
-// Workflow definitions & lifecycle (8 routes)
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 struct ListWorkflowsQuery {
@@ -2721,10 +2644,6 @@ async fn switch_trigger_handler(
     Ok(Json(result))
 }
 
-// ---------------------------------------------------------------------------
-// Runs & steps (5 routes)
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StartRunBody {
@@ -3331,10 +3250,6 @@ async fn cancel_run_handler(
         .await?;
     Ok(Json(json!({ "saved": true })))
 }
-
-// ---------------------------------------------------------------------------
-// Webhooks & events (11 routes)
-// ---------------------------------------------------------------------------
 
 async fn rotate_webhook_key_handler(
     State(state): State<AppState>,

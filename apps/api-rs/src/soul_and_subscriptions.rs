@@ -113,10 +113,6 @@ fn runtime_or_503(
         .ok_or(DomainError::Unavailable("unavailable"))
 }
 
-// ---------------------------------------------------------------------------
-// Soul Explorer (3 routes)
-// ---------------------------------------------------------------------------
-
 struct SoulSnapshotInfo {
     revision: String,
     files: Vec<(String, String)>,
@@ -279,10 +275,6 @@ async fn soul_file(
         "content": "",
     })))
 }
-
-// ---------------------------------------------------------------------------
-// Subscriptions (4 routes)
-// ---------------------------------------------------------------------------
 
 async fn list_subscriptions(
     State(state): State<AppState>,

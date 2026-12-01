@@ -1,7 +1,3 @@
-//! Versioned AES-256-GCM envelope encryption keyring with key rotation and AAD binding.
-//!
-//! Byte-for-byte compatible with `@tulipfarm/keyring` and `packages/workspaces/src/credentials.ts`.
-
 #![forbid(unsafe_code)]
 
 use aes_gcm::{
@@ -67,8 +63,6 @@ pub struct EncryptedEnvelope {
     pub tag: String,
 }
 
-/// Compact AES-256-GCM envelope stored by integration credentials and workspace secrets.
-/// Property order matches `@tulipfarm/keyring`'s `compactEnvelopeSchema`: `keyId, nonce, tag, ciphertext`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompactEnvelope {
@@ -78,7 +72,6 @@ pub struct CompactEnvelope {
     pub ciphertext: String,
 }
 
-/// Loads `<PREFIX>_KEY_ID`, `<PREFIX>_KEY`, and optional `<PREFIX>_PREVIOUS_KEYS` from environment.
 pub fn parse_keyring_from_env(prefix: &str) -> Result<Keyring, KeyringError> {
     let key_id = std::env::var(format!("{prefix}_KEY_ID")).unwrap_or_default();
     let key = std::env::var(format!("{prefix}_KEY")).unwrap_or_default();
@@ -86,7 +79,6 @@ pub fn parse_keyring_from_env(prefix: &str) -> Result<Keyring, KeyringError> {
     parse_keyring(&key_id, &key, previous.as_deref())
 }
 
-/// Encrypts `plaintext` into a `CompactEnvelope` using `aad`.
 pub fn encrypt_compact(
     keyring: &Keyring,
     plaintext: &str,
@@ -101,7 +93,6 @@ pub fn encrypt_compact(
     })
 }
 
-/// Decrypts a `CompactEnvelope` using `aad`.
 pub fn decrypt_compact(
     keyring: &Keyring,
     envelope: &CompactEnvelope,
@@ -164,7 +155,6 @@ pub fn parse_keyring(
     })
 }
 
-/// Exact AAD format: `JSON.stringify([1, workspaceId, capability, generation, keyId])`.
 pub fn credential_aad(
     workspace_id: &str,
     capability: &str,
@@ -236,7 +226,6 @@ pub fn decrypt_credential(
     String::from_utf8(plaintext).map_err(|_| KeyringError::InvalidUtf8)
 }
 
-/// Encrypts `plaintext` with the keyring's current key, binding `aad_for_key(key_id)`.
 pub fn encrypt_with_aad(
     keyring: &Keyring,
     plaintext: &str,
@@ -276,7 +265,6 @@ pub fn encrypt_with_aad(
     })
 }
 
-/// Decrypts an `EncryptedEnvelope` using `keyring`, binding `aad_for_key(envelope.key_id)`.
 pub fn decrypt_with_aad(
     keyring: &Keyring,
     envelope: &EncryptedEnvelope,

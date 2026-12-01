@@ -20,7 +20,6 @@ use crate::proposals::{
 };
 use crate::transforms::{TransformPlan, evaluate_transforms};
 
-/// Outcome returned by `advance_table_proposal` to the Temporal execution workflow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AdvanceOutcome {
@@ -43,7 +42,6 @@ impl AdvanceOutcome {
     }
 }
 
-/// Timeouts matching `packages/tables/src/execution.ts` (`lockTimeout: 250ms`, `statementTimeout: 1500ms`, `transactionTimeout: 2000ms`).
 pub const EXECUTION_TIMEOUTS: TransactionTimeouts = TransactionTimeouts {
     lock_timeout_ms: Some(250),
     statement_timeout_ms: Some(1500),
@@ -52,8 +50,6 @@ pub const EXECUTION_TIMEOUTS: TransactionTimeouts = TransactionTimeouts {
 
 const COPY_BATCH_LIMIT: i64 = 200;
 
-/// Policy receipt SQL fragment matching `tablePolicyReceipt` in
-/// `packages/conversations/src/tool-activity-history.ts`.
 pub fn table_policy_receipt_sql(schema: &str, common_version: i32, current: bool) -> String {
     if common_version < 113 {
         return "false".to_owned();
@@ -79,15 +75,12 @@ pub fn table_policy_receipt_sql(schema: &str, common_version: i32, current: bool
     )
 }
 
-/// Policy state SQL expression (`'current' | 'stopped' | 'none'`).
 pub fn table_policy_state_sql(schema: &str, common_version: i32) -> String {
     let current = table_policy_receipt_sql(schema, common_version, true);
     let any = table_policy_receipt_sql(schema, common_version, false);
     format!("CASE WHEN {current} THEN 'current' WHEN {any} THEN 'stopped' ELSE 'none' END")
 }
 
-/// Pure decision helper determining whether a proposal is authorized to execute,
-/// must wait for approval, or is blocked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProposalGate {
     Proceed,
@@ -95,7 +88,6 @@ pub enum ProposalGate {
     Blocked(&'static str),
 }
 
-/// Evaluates proposal authorization, expiry, control, and action-review policy state.
 pub fn evaluate_proposal_gate(
     decision: Option<&str>,
     control: Option<&str>,
@@ -125,8 +117,6 @@ pub fn evaluate_proposal_gate(
     ProposalGate::Wait
 }
 
-/// Advances a single table proposal inside a bounded maintenance transaction using the workspace's
-/// decrypted `migration` connection string.
 pub async fn advance_table_proposal(
     migration_connection_string: &str,
     workspace_id: &str,
@@ -201,7 +191,6 @@ fn is_transient_timeout(err: &tulipfarm_workspace_storage::StorageError) -> bool
     if let tulipfarm_workspace_storage::StorageError::Db(db_err) = err
         && let Some(code) = db_err.code()
     {
-        // 55P03 = lock_not_available, 57014 = query_canceled (statement/tx timeout), 40P01 = deadlock
         return matches!(code.code(), "55P03" | "57014" | "40P01");
     }
     false
@@ -247,7 +236,6 @@ async fn record_failure_best_effort(
     .await;
 }
 
-/// Core transactional state machine for `advance_table_proposal`.
 pub async fn advance_table_proposal_in_tx(
     mtx: &mut MaintenanceTransaction<'_>,
     proposal_id: Uuid,
@@ -255,7 +243,6 @@ pub async fn advance_table_proposal_in_tx(
     let schema = mtx.schema.clone();
     let common_version = mtx.common_version;
 
-    // Serialize concurrent workers on the same proposal.
     mtx.tx
         .execute(
             "SELECT pg_advisory_xact_lock(hashtextextended($1, 734131))",
@@ -309,7 +296,6 @@ pub async fn advance_table_proposal_in_tx(
     let control: Option<String> = row.get("control");
     let policy_state: String = row.get("policy_state");
 
-    // Verify cryptographic digest of the stored manifest.
     let computed_digest = table_proposal_digest(&raw_manifest)?;
     if computed_digest != stored_digest {
         record_receipt(
@@ -353,10 +339,8 @@ pub async fn advance_table_proposal_in_tx(
         ProposalGate::Proceed => {}
     }
 
-    // Verify all effective proposal sources are authorized.
     verify_proposal_sources(&mtx.tx, &schema, proposal_id, &manifest).await?;
 
-    // Execute each plan in order.
     let mut touched_tables: HashSet<String> = HashSet::new();
     for plan in &manifest.plans {
         touched_tables.insert(plan.input.table_id().to_owned());
@@ -403,7 +387,6 @@ pub async fn advance_table_proposal_in_tx(
         }
     }
 
-    // Record recommendation refresh for every touched table.
     let active_members =
         tulipfarm_workspace_storage::active_recommendation_members(&mtx.tx, &schema).await?;
     for table_id in &touched_tables {
@@ -706,7 +689,6 @@ async fn execute_schema_plan<C: GenericClient>(
     let physical_table = format!("t_{}", new_gen_id.simple());
     let phys_qualified = qualified(schema, &physical_table);
 
-    // Ensure catalog row exists for new tables.
     if prior_gen.is_none() {
         let owning_team_uuid = definition
             .owning_team_id
@@ -733,7 +715,6 @@ async fn execute_schema_plan<C: GenericClient>(
             .await?;
     }
 
-    // Create physical table for the new generation.
     client
         .execute(
             &format!(
@@ -758,7 +739,6 @@ async fn execute_schema_plan<C: GenericClient>(
         )
         .await?;
 
-    // Copy & transform rows from prior generation if upgrading an existing table.
     if let Some(ref prior) = prior_gen {
         let prior_phys: String = prior.get("physical_table");
         let prior_qualified = qualified(schema, &prior_phys);
@@ -821,7 +801,6 @@ async fn execute_schema_plan<C: GenericClient>(
         }
     }
 
-    // Activate new generation and retire prior active generation.
     if let Some(ref prior) = prior_gen {
         let prior_id: Uuid = prior.get("id");
         client
@@ -838,7 +817,6 @@ async fn execute_schema_plan<C: GenericClient>(
         )
         .await?;
 
-    // Record creation access entry for brand-new tables if installed.
     if prior_gen.is_none() {
         let creation_access = qualified(schema, "tf_table_creation_access");
         let installed: bool = client
@@ -871,7 +849,6 @@ mod tests {
 
     #[test]
     fn evaluate_proposal_gate_covers_all_transitions() {
-        // Explicit cancel or reject blocks immediately
         assert_eq!(
             evaluate_proposal_gate(Some("approve"), Some("cancel"), "none", false, true, false),
             ProposalGate::Blocked("cancelled")
@@ -880,27 +857,22 @@ mod tests {
             evaluate_proposal_gate(Some("reject"), None, "current", false, true, false),
             ProposalGate::Blocked("rejected")
         );
-        // Human approval proceeds even if expired or policy asks
         assert_eq!(
             evaluate_proposal_gate(Some("approve"), None, "none", true, false, true),
             ProposalGate::Proceed
         );
-        // Auto-approved single new table via current policy receipt
         assert_eq!(
             evaluate_proposal_gate(None, None, "current", false, true, false),
             ProposalGate::Proceed
         );
-        // Stopped policy receipt blocks
         assert_eq!(
             evaluate_proposal_gate(None, None, "stopped", false, true, true),
             ProposalGate::Blocked("policy-changed")
         );
-        // Unapproved & expired blocks
         assert_eq!(
             evaluate_proposal_gate(None, None, "none", true, true, true),
             ProposalGate::Blocked("expired")
         );
-        // Unapproved & not expired waits
         assert_eq!(
             evaluate_proposal_gate(None, None, "none", false, true, true),
             ProposalGate::Wait

@@ -1,5 +1,3 @@
-//! Native Rust Temporal worker for `tulipfarm-storage-v1` using `temporalio-sdk 1.3`.
-
 use crate::config::Config;
 use crate::sweeps::cleanup_table_history_for_workspace;
 use deadpool_postgres::Pool;

@@ -1,6 +1,5 @@
 use thiserror::Error;
 
-/// Errors returned by table schema validation, transforms, proposals, and execution.
 #[derive(Debug, Error)]
 pub enum TableError {
     #[error("invalid canonical json value: {0}")]

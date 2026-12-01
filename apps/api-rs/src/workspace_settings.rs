@@ -1,8 +1,3 @@
-//! Workspace settings, action-review policy, and command recovery routes.
-//!
-//! Parity with `apps/api/src/workspace-settings.ts`, `packages/workspaces/src/settings.ts`,
-//! and `packages/workspaces/src/action-review.ts`.
-
 use crate::app::AppState;
 use crate::auth::authenticate_session;
 use crate::workspaces::is_valid_avatar_image;
@@ -82,8 +77,6 @@ impl IntoResponse for SettingsRouteError {
         }
     }
 }
-
-// --- Closed grammar action-review compiler (exact parity with packages/workspaces/src/action-review.ts) ---
 
 struct PhraseSpec {
     action: ReviewAction,
@@ -290,8 +283,6 @@ fn compute_preview_confirmation(
     rule: &str,
     compiled: &CompiledRule,
 ) -> Result<String, SettingsRouteError> {
-    // Matches `JSON.stringify([tx.workspaceId, membershipId, revision, rule, compiled])`
-    // where `compiled = { actions, interpretation }` (exact key order).
     let payload = serde_json::to_string(&json!([
         workspace_id,
         membership_id,
@@ -309,8 +300,6 @@ fn compute_preview_confirmation(
     mac.update(payload.as_bytes());
     Ok(hex::encode(mac.finalize().into_bytes()))
 }
-
-// --- Request bodies ---
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -355,8 +344,6 @@ pub enum SaveReviewBody {
         confirmation: String,
     },
 }
-
-// --- Core settings executor ---
 
 fn map_storage_err(err: StorageError) -> SettingsRouteError {
     match err {
@@ -519,8 +506,6 @@ async fn execute_settings_command(
         Err(e) => Err(map_storage_err(e)),
     }
 }
-
-// --- Route handlers ---
 
 pub async fn get_workspace_settings_handler(
     State(state): State<AppState>,
@@ -807,8 +792,6 @@ pub async fn get_model_availability_command_handler(
         Err(_) => SettingsRouteError::Internal.into_response(),
     }
 }
-
-// --- Action review routes ---
 
 fn action_review_compat() -> CommonCompatibility {
     CommonCompatibility {
@@ -1193,7 +1176,6 @@ mod tests {
             "Bud will ask before creating a table, creating an agent, or creating a skill. This rule will not ask before adding a row. Other review requirements still apply."
         );
 
-        // Passive voice & table creation shorthand
         let c3 =
             compile_action_review_rule("Ask whenever a row is deleted or table creation").unwrap();
         assert_eq!(
@@ -1201,7 +1183,6 @@ mod tests {
             vec![ReviewAction::DeleteRow, ReviewAction::CreateTable]
         );
 
-        // Ambiguous / overlapping exclusions must request clarification
         assert!(compile_action_review_rule("ask before doing risky things").is_err());
         assert!(
             compile_action_review_rule("ask before deleting rows but not before deleting rows")

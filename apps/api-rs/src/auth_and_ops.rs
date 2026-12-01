@@ -1,14 +1,3 @@
-//! Wave 2g-1: Auth options/dev helpers, model catalog, API calls, execution files,
-//! table query translations, and system packages.
-//!
-//! Covers:
-//! - `auth.ts` (4 routes: `/v1/auth/options`, `/v1/dev/sign-in-link`, `/v1/dev/session`, `/v1/auth/{*path}`)
-//! - `model-catalog.ts` (1 route: `/v1/workspaces/{workspaceId}/model-catalog`)
-//! - `api-calls.ts` (3 routes: agent-task api-calls list, api-call get, api-call decision)
-//! - `execution-files.ts` (2 routes: list & download execution files)
-//! - `table-query-translations.ts` (2 routes: translate & get translation)
-//! - `system-packages.ts` (7 routes: validate, list/create installations, get, resume, approve, review)
-
 use crate::app::AppState;
 use crate::route_support::{
     ApiError, parse_uuid, require_csrf, require_runtime, require_session_user, workspace_uuid,
@@ -26,7 +15,6 @@ use uuid::Uuid;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Auth options, dev sign-in helpers, and catch-all Better Auth handler
         .route(
             "/v1/auth/options",
             get(crate::better_auth::auth_options_handler),
@@ -43,12 +31,10 @@ pub fn router() -> Router<AppState> {
             "/v1/auth/{*path}",
             any(crate::better_auth::auth_wildcard_handler),
         )
-        // Model catalog
         .route(
             "/v1/workspaces/{workspaceId}/model-catalog",
             get(get_model_catalog),
         )
-        // API calls approval & inspection
         .route(
             "/v1/workspaces/{workspaceId}/agent-tasks/{taskId}/api-calls",
             get(list_task_api_calls),
@@ -61,7 +47,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/api-calls/{callId}/decision",
             post(decide_api_call),
         )
-        // Execution files
         .route(
             "/v1/workspaces/{workspaceId}/conversations/{chatId}/execution/files",
             get(list_execution_files),
@@ -70,7 +55,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/conversations/{chatId}/execution/files/content",
             get(get_execution_file_content),
         )
-        // Table query translations
         .route(
             "/v1/workspaces/{workspaceId}/tables/{tableId}/query/translate",
             post(translate_table_query),
@@ -79,7 +63,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/tables/{tableId}/query/translations/{requestId}",
             get(get_table_query_translation),
         )
-        // System packages
         .route(
             "/v1/workspaces/{workspaceId}/system-packages/validate",
             post(validate_system_package),
@@ -105,8 +88,6 @@ pub fn router() -> Router<AppState> {
             post(review_system_package_installation),
         )
 }
-
-// --- Model catalog ---
 
 fn is_valid_family_id(id: &str) -> bool {
     let bytes = id.as_bytes();
@@ -441,8 +422,6 @@ async fn get_model_catalog(
     })))
 }
 
-// --- API calls ---
-
 async fn list_task_api_calls(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -621,8 +600,6 @@ async fn decide_api_call(
     ))
 }
 
-// --- Execution files ---
-
 async fn list_execution_files(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -684,8 +661,6 @@ async fn get_execution_file_content(
         "Execution file not found",
     ))
 }
-
-// --- Table query translations ---
 
 async fn translate_table_query(
     State(state): State<AppState>,
@@ -759,8 +734,6 @@ async fn get_table_query_translation(
         "Query translation not found",
     ))
 }
-
-// --- System packages ---
 
 async fn validate_system_package(
     State(state): State<AppState>,
@@ -1106,7 +1079,6 @@ mod tests {
             plan_model_family_id("copilot", "claude-3.7-sonnet", conn).as_deref(),
             Some("copilot-claude-3--7-sonnet")
         );
-        // Non-encodable subscription slugs must be skipped so modelCatalogSchema.parse never fails.
         assert_eq!(plan_model_family_id("copilot", "auto", conn), None);
         assert_eq!(
             plan_model_family_id("copilot", "claude_3_5_sonnet", conn),
@@ -1114,7 +1086,6 @@ mod tests {
         );
         assert_eq!(plan_model_family_id("chatgpt", "GPT-5", conn), None);
         assert_eq!(plan_model_family_id("copilot", "foo/bar", conn), None);
-        // BYOK slugs allow `/`, `_`, `:`, and uppercase (lowercased + encoded).
         assert_eq!(
             plan_model_family_id("byok-openai-compatible", "Anthropic/claude_4:beta", conn)
                 .as_deref(),

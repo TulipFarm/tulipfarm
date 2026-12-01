@@ -1,11 +1,6 @@
-//! RFC 6455 WebSocket frame boundary tracker and unsolicited pong keepalive
-//! (port of `src/websocket.ts`).
-
 #![forbid(unsafe_code)]
 
-/// Unsolicited pong frame (FIN=1, opcode=0xA, len=0).
 pub const PONG_FRAME: [u8; 2] = [0x8a, 0x00];
-/// WebSocket close frame with status 1008 (Policy Violation).
 pub const POLICY_CLOSE_FRAME: [u8; 4] = [0x88, 0x02, 0x03, 0xf0];
 
 const CLOSE_OPCODE: u8 = 0x8;
@@ -36,8 +31,6 @@ fn payload_length(header: &[u8]) -> u64 {
     }
 }
 
-/// Follows a WebSocket byte stream frame by frame so a keepalive pong or close frame
-/// is only ever inserted cleanly between frames.
 #[derive(Debug, Default)]
 pub struct FrameCursor {
     header: Vec<u8>,
@@ -96,7 +89,6 @@ mod tests {
     #[test]
     fn frame_with_16bit_length_is_between_only_after_last_payload_byte() {
         let mut cursor = FrameCursor::new();
-        // FIN + text, len=126, 2-byte length = 130
         let mut frame = vec![0x81, 126, 0x00, 130];
         frame.extend(std::iter::repeat_n(b'a', 130));
         cursor.read(&frame[..3]);
@@ -114,8 +106,8 @@ mod tests {
     fn masked_64bit_frame_followed_by_next_frame_in_one_chunk() {
         let mut cursor = FrameCursor::new();
         let mut chunk = vec![0x82, 0x80 | 127, 0, 0, 0, 0, 0, 0, 0, 4, 1, 2, 3, 4];
-        chunk.extend_from_slice(&[9, 8, 7, 6]); // 4-byte payload
-        chunk.extend_from_slice(&[0x81, 0x02, b'o', b'k']); // next frame
+        chunk.extend_from_slice(&[9, 8, 7, 6]);
+        chunk.extend_from_slice(&[0x81, 0x02, b'o', b'k']);
         cursor.read(&chunk);
         assert!(cursor.between());
         assert!(!cursor.closed());

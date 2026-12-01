@@ -1,5 +1,3 @@
-//! Standalone Rust implementation of `@tulipfarm/gateway`.
-
 #![forbid(unsafe_code)]
 
 pub mod app_host;

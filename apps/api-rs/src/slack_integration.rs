@@ -1,5 +1,3 @@
-//! Parity Wave 3: Full Postgres-backed Slack (19) and Slack Actions (9) — 28 routes total.
-
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -24,7 +22,6 @@ type HmacSha256 = Hmac<Sha256>;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Slack (19 routes)
         .route(
             "/v1/workspaces/{workspaceId}/slack/grants",
             get(get_slack_grants).put(put_slack_grants),
@@ -80,7 +77,6 @@ pub fn router() -> Router<AppState> {
             post(disconnect_slack),
         )
         .route("/v1/slack/oauth/callback", get(slack_oauth_callback))
-        // Slack Actions (9 routes)
         .route(
             "/v1/workspaces/{workspaceId}/slack/tasks/{taskId}/actions",
             get(list_slack_task_actions),
@@ -1064,10 +1060,6 @@ async fn slack_oauth_callback(
     };
     Redirect::temporary(&target).into_response()
 }
-
-// ---------------------------------------------------------------------------
-// Slack Actions (9 routes)
-// ---------------------------------------------------------------------------
 
 async fn list_slack_task_actions(
     State(state): State<AppState>,

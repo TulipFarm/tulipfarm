@@ -1,5 +1,3 @@
-//! Configuration and build identity loader (port of `src/server.ts` env parsing).
-
 #![forbid(unsafe_code)]
 
 use crate::http::{ProxyMode, ServerOptions};
@@ -20,7 +18,6 @@ pub struct GatewayConfig {
     pub server_options: ServerOptions,
     pub preview_server_options: ServerOptions,
     pub identity: BuildIdentity,
-    /// Optional direct upstream URL for local testing and benchmarking (`TULIPFARM_BENCH_UPSTREAM`).
     pub bench_upstream: Option<String>,
 }
 

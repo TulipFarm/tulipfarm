@@ -1,9 +1,3 @@
-//! Configuration loader for `tulipfarm-worker`.
-//!
-//! Mirrors every environment variable read by `apps/worker/src/worker.ts` and
-//! enforces the same security boundary (ordinary workers must never receive
-//! storage-maintenance credentials).
-
 use std::collections::HashMap;
 use std::time::Duration;
 use thiserror::Error;
@@ -13,7 +7,6 @@ use tulipfarm_object_storage::ObjectStorageConfig;
 use tulipfarm_workspace_storage::{SoulStorageConfig, WorkspaceRuntimeConfig};
 use url::Url;
 
-/// Storage maintenance credentials that must never be exposed to ordinary workers.
 pub const FORBIDDEN_STORAGE_MAINTENANCE_VARS: &[&str] = &[
     "WORKSPACE_PROVISIONING_DATABASE_URL",
     "WORKSPACE_MIGRATION_REGISTRY_DATABASE_URL",
@@ -36,7 +29,6 @@ pub enum WorkerConfigError {
     MissingEnv(String),
 }
 
-/// Process role matching `apps/worker/src/worker-role.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkerRole {
     All,
@@ -138,9 +130,6 @@ pub struct WorkerConfig {
     pub temporal_api_key: Option<String>,
     pub temporal_namespace: String,
     pub base_task_queue: String,
-    /// Optional isolated queue override for staged Rust rollout (e.g. `tulipfarm-rust-v1`).
-    /// When set, Wave 1 workflows/activities register on this queue instead of `base_task_queue`,
-    /// preventing Rust from polling TS-only workflows during staged migration.
     pub rust_task_queue_override: Option<String>,
     pub isolated_storage: Option<IsolatedStorageConfig>,
     pub email_delivery: Option<EmailDeliveryConfig>,

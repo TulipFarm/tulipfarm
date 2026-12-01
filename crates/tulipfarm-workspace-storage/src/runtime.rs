@@ -1,7 +1,3 @@
-//! Isolated per-workspace Postgres connection runtime.
-//!
-//! Parity with `packages/workspace-storage/src/runtime.ts` and `packages/workspaces/src/storage.ts`.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -22,7 +18,6 @@ use crate::names::{CommonCompatibility, qualified, workspace_names};
 
 const MAX_CREDENTIAL_CACHE: usize = 1000;
 
-/// Access mode for a workspace transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkspaceAccess {
     #[default]
@@ -30,7 +25,6 @@ pub enum WorkspaceAccess {
     Exclusive,
 }
 
-/// Configuration for `WorkspaceRuntime`, mirroring `createWorkspaceRuntime`.
 #[derive(Debug, Clone)]
 pub struct WorkspaceRuntimeConfig {
     pub max_pools: usize,
@@ -55,7 +49,6 @@ impl Default for WorkspaceRuntimeConfig {
 }
 
 impl WorkspaceRuntimeConfig {
-    /// Loads runtime limits from standard `WORKSPACE_STORAGE_*` environment variables.
     pub fn from_env_map(env: &HashMap<String, String>) -> Self {
         let mut cfg = Self::default();
         if let Some(v) = parse_usize(env, "WORKSPACE_STORAGE_MAX_POOLS") {
@@ -82,7 +75,6 @@ fn parse_u64(env: &HashMap<String, String>, key: &str) -> Option<u64> {
     env.get(key)?.trim().parse::<u64>().ok()
 }
 
-/// Active isolated workspace transaction passed to callers.
 pub struct WorkspaceTx<'a> {
     pub tx: deadpool_postgres::Transaction<'a>,
     pub schema: String,
@@ -105,7 +97,6 @@ struct PoolEntry {
     retiring: bool,
 }
 
-/// Manages per-workspace role pools, decrypted runtime credentials, admission control, and fencing.
 pub struct WorkspaceRuntime {
     platform_pool: Pool,
     runtime_keyring: Keyring,
@@ -228,7 +219,6 @@ impl WorkspaceRuntime {
         let mut pools = self.pools.lock().await;
         let now = Instant::now();
 
-        // Evict retiring or idle pools.
         pools.retain(|_, entry| {
             !entry.retiring && now.duration_since(entry.last_used) < self.config.idle_timeout
         });
@@ -266,7 +256,6 @@ impl WorkspaceRuntime {
         Ok(pool)
     }
 
-    /// Lightweight unlocked membership check (no admission slot consumed), matching `hasCurrentMember`.
     pub async fn has_current_member(&self, workspace_id: &str, user_id: &str) -> Result<bool> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(StorageError::Unavailable(StorageUnavailableCode::Closed));
@@ -288,8 +277,6 @@ impl WorkspaceRuntime {
         Ok(row.is_some())
     }
 
-    /// Executes `op` inside a fenced, schema-verified, isolated workspace transaction.
-    /// Execute an operation inside a fenced, compatibility-checked workspace transaction.
     pub async fn transaction<T, F>(
         &self,
         workspace_id: &str,
@@ -313,8 +300,6 @@ impl WorkspaceRuntime {
         }
     }
 
-    /// Execute an operation returning a custom domain error inside a fenced workspace transaction.
-    /// Any `Err(E)` rolls back the transaction before returning.
     pub async fn transaction_try<T, E, F>(
         &self,
         workspace_id: &str,
@@ -355,7 +340,6 @@ impl WorkspaceRuntime {
         .await
         .map_err(StorageError::from)?;
 
-        // Verify runtime login identity and check fence function existence.
         let identity_row = tx
             .query_one(
                 "SELECT session_user::text AS session_user, current_user::text AS current_user, \
@@ -461,7 +445,6 @@ fn validate_runtime_url(workspace_id: &str, connection_string: &str) -> Result<(
     Ok(())
 }
 
-/// Undefined table (`42P01`), column (`42703`), object (`42704`), or function (`42883`).
 fn is_missing_schema_object(err: &tokio_postgres::Error) -> bool {
     err.code()
         .is_some_and(|c| matches!(c.code(), "42P01" | "42703" | "42704" | "42883"))

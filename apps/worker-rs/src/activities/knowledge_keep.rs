@@ -1,8 +1,3 @@
-//! Knowledge Keep sync feed (`due`, `sync`, `forget`, `recordFailure`).
-//!
-//! Mirrors `packages/knowledge/src/internal/keep.ts` and
-//! `apps/worker/src/knowledge-keep-activities.ts`.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -18,21 +13,13 @@ use tulipfarm_workspace_storage::{
 };
 use uuid::Uuid;
 
-/// Common migration adding `tf_keep_knowledge`.
 pub const KEEP_KNOWLEDGE_VERSION: i32 = 93;
-/// Common migration adding batch-resume columns on `tf_keep_knowledge`.
 pub const KEEP_KNOWLEDGE_RESUME_VERSION: i32 = 116;
-/// Transient failures before a publication is pinned failed until it changes.
 pub const KEEP_KNOWLEDGE_MAX_ATTEMPTS: i32 = 8;
-/// Consecutive Keep timeouts before a document backs off as a document failure.
 pub const KEEP_KNOWLEDGE_MAX_TIMEOUTS: i32 = 3;
-/// Document lease duration in seconds.
 pub const KEEP_LEASE_SECONDS: i32 = 180;
-/// Maximum payload bytes per Keep ingest batch (128 KiB).
 pub const KEEP_BATCH_BYTES: usize = 128 * 1024;
-/// Maximum episodes per Keep ingest batch.
 pub const KEEP_BATCH_EPISODES: usize = 32;
-/// Maximum metadata value length in bytes.
 pub const KEEP_METADATA_VALUE_BYTES: usize = 1024;
 
 pub const FAILURE_KEEP: &str = "KnowledgeKeepUnavailable";
@@ -161,7 +148,6 @@ pub fn batch_keep_episodes(episodes: Vec<Episode>) -> Vec<Vec<Episode>> {
     batches
 }
 
-/// Lists the next due documents to deliver or forget for a workspace.
 pub async fn due_knowledge_keep(
     runtime: &Arc<WorkspaceRuntime>,
     keep: Option<&KeepClient>,
@@ -251,7 +237,6 @@ pub async fn due_knowledge_keep(
         .map_err(|e| KnowledgeKeepError::Storage(e.to_string()))
 }
 
-/// Syncs one document to Keep (deliver or forget) while holding a document lease.
 pub async fn sync_knowledge_keep(
     runtime: &Arc<WorkspaceRuntime>,
     keep: Option<&KeepClient>,
@@ -269,7 +254,6 @@ pub async fn sync_knowledge_keep(
     let lease_token = Uuid::new_v4();
 
     let ws_str = ws.to_string();
-    // Acquire lease
     let acquired = runtime
         .transaction(
             &ws_str,
@@ -303,7 +287,6 @@ pub async fn sync_knowledge_keep(
         return Ok(KnowledgeKeepOutcome::Busy);
     }
 
-    // Load document state & chunks
     #[derive(Debug)]
     struct DocState {
         deliverable: bool,
@@ -622,7 +605,6 @@ pub async fn sync_knowledge_keep(
         Ok(KnowledgeKeepOutcome::Skipped)
     };
 
-    // Always release lease on non-success paths
     if !matches!(
         outcome,
         Ok(KnowledgeKeepOutcome::Delivered { .. } | KnowledgeKeepOutcome::Forgotten)
@@ -650,7 +632,6 @@ pub async fn sync_knowledge_keep(
     outcome
 }
 
-/// Forgets a batch of removed documents in a single Keep call.
 pub async fn forget_knowledge_keep_batch(
     runtime: &Arc<WorkspaceRuntime>,
     keep: Option<&KeepClient>,
@@ -754,7 +735,6 @@ pub async fn forget_knowledge_keep_batch(
     }
 }
 
-/// Records a Keep sync failure and returns the effective recorded failure kind.
 pub async fn record_knowledge_keep_failure(
     runtime: &Arc<WorkspaceRuntime>,
     workspace_id: &str,

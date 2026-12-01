@@ -1,27 +1,3 @@
-//! Governance endpoints (routes 1–18) and router mounting all 26 Governance & Invitation routes.
-//!
-//! Full parity with `apps/api/src/governance.ts` and `packages/workspaces/src/governance.ts`:
-//!  1. `GET    /v1/workspaces/{workspaceId}/governance`
-//!  2. `GET    /v1/workspaces/{workspaceId}/governance/me`
-//!  3. `GET    /v1/workspaces/{workspaceId}/governance/directory`
-//!  4. `PUT    /v1/workspaces/{workspaceId}/governance/members/{membershipId}/role`
-//!  5. `DELETE /v1/workspaces/{workspaceId}/governance/members/{membershipId}`
-//!  6. `POST   /v1/workspaces/{workspaceId}/governance/leave`
-//!  7. `PUT    /v1/workspaces/{workspaceId}/governance/teams/{teamId}`
-//!  8. `PUT    /v1/workspaces/{workspaceId}/governance/teams/{teamId}/name`
-//!  9. `DELETE /v1/workspaces/{workspaceId}/governance/teams/{teamId}`
-//! 10. `POST   /v1/workspaces/{workspaceId}/governance/teams/{teamId}/leave`
-//! 11. `PUT    /v1/workspaces/{workspaceId}/governance/teams/{teamId}/members/{membershipId}/role`
-//! 12. `PUT    /v1/workspaces/{workspaceId}/governance/teams/{teamId}/members/{membershipId}`
-//! 13. `PUT    /v1/workspaces/{workspaceId}/governance/grants`
-//! 14. `PUT    /v1/workspaces/{workspaceId}/governance/policies`
-//! 15. `GET    /v1/workspaces/{workspaceId}/governance/members/{membershipId}/access`
-//! 16. `GET    /v1/workspaces/{workspaceId}/governance/person-grants`
-//! 17. `PUT    /v1/workspaces/{workspaceId}/governance/person-grants`
-//! 18. `PUT    /v1/workspaces/{workspaceId}/governance/tables/{tableId}/owner`
-//!
-//! Invitation routes (19–26) live in `crate::governance_invitations`.
-
 use crate::app::AppState;
 use crate::auth::{AuthRejection, extract_user};
 use crate::governance_invitations::{
@@ -721,7 +697,6 @@ fn target_from_row(asset_id: Uuid, permission: String, owned: bool) -> GrantTarg
     }
 }
 
-/// 1. `GET /v1/workspaces/{workspaceId}/governance`
 async fn get_governance(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -847,7 +822,6 @@ async fn get_governance(
                         Vec::new()
                     };
 
-                // Compute per-team canLeave for the actor.
                 let mut teams_out = Vec::with_capacity(team_rows.len());
                 let mut team_names = Vec::new();
                 for r in &team_rows {
@@ -1044,7 +1018,6 @@ async fn get_governance(
     })))
 }
 
-/// 2. `GET /v1/workspaces/{workspaceId}/governance/me`
 async fn get_own_membership(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1145,7 +1118,6 @@ async fn get_own_membership(
     Ok(Json(payload))
 }
 
-/// 3. `GET /v1/workspaces/{workspaceId}/governance/directory`
 async fn get_directory(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1215,7 +1187,6 @@ async fn get_directory(
     Ok(Json(json!({ "members": members })))
 }
 
-/// 4. `PUT /v1/workspaces/{workspaceId}/governance/members/{membershipId}/role`
 async fn set_member_role(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1411,7 +1382,6 @@ async fn remove_membership_tx<C: GenericClient>(
     Ok(target_user_id)
 }
 
-/// 5. `DELETE /v1/workspaces/{workspaceId}/governance/members/{membershipId}`
 async fn remove_member(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1459,7 +1429,6 @@ async fn remove_member(
     Ok(Json(GovernanceSuccess { ok: true }))
 }
 
-/// 6. `POST /v1/workspaces/{workspaceId}/governance/leave`
 async fn leave_workspace(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1506,7 +1475,6 @@ async fn leave_workspace(
     Ok(Json(GovernanceSuccess { ok: true }))
 }
 
-/// 7. `PUT /v1/workspaces/{workspaceId}/governance/teams/{teamId}`
 async fn create_team(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1607,7 +1575,6 @@ async fn create_team(
     Ok(Json(GovernanceSuccess { ok: true }))
 }
 
-/// 8. `PUT /v1/workspaces/{workspaceId}/governance/teams/{teamId}/name`
 async fn rename_team(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1674,7 +1641,6 @@ async fn rename_team(
     Ok(Json(GovernanceSuccess { ok: true }))
 }
 
-/// 9. `DELETE /v1/workspaces/{workspaceId}/governance/teams/{teamId}`
 async fn delete_team(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1862,7 +1828,6 @@ async fn delete_team(
     Ok(Json(GovernanceSuccess { ok: true }))
 }
 
-/// 10. `POST /v1/workspaces/{workspaceId}/governance/teams/{teamId}/leave`
 async fn leave_team(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1931,7 +1896,6 @@ async fn leave_team(
     Ok(Json(GovernanceSuccess { ok: true }))
 }
 
-/// 11. `PUT /v1/workspaces/{workspaceId}/governance/teams/{teamId}/members/{membershipId}/role`
 async fn set_team_role(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2015,7 +1979,6 @@ async fn set_team_role(
     Ok(Json(GovernanceSuccess { ok: true }))
 }
 
-/// 12. `PUT /v1/workspaces/{workspaceId}/governance/teams/{teamId}/members/{membershipId}`
 async fn set_team_enrollment(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2104,7 +2067,6 @@ async fn set_team_enrollment(
     Ok(Json(GovernanceSuccess { ok: true }))
 }
 
-/// 13. `PUT /v1/workspaces/{workspaceId}/governance/grants`
 async fn set_grant(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2186,7 +2148,6 @@ async fn set_grant(
     Ok(Json(GovernanceSuccess { ok: true }))
 }
 
-/// 14. `PUT /v1/workspaces/{workspaceId}/governance/policies`
 async fn set_policy(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2320,7 +2281,6 @@ async fn set_policy(
     Ok(Json(json!({ "added": added, "removed": removed })))
 }
 
-/// 15. `GET /v1/workspaces/{workspaceId}/governance/members/{membershipId}/access`
 async fn get_member_access(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2638,7 +2598,6 @@ async fn get_member_access(
     })))
 }
 
-/// 16. `GET /v1/workspaces/{workspaceId}/governance/person-grants`
 async fn list_person_grants(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2699,7 +2658,6 @@ async fn list_person_grants(
     Ok(Json(json!({ "grants": grants })))
 }
 
-/// 17. `PUT /v1/workspaces/{workspaceId}/governance/person-grants`
 async fn set_person_grant(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2791,7 +2749,6 @@ async fn set_person_grant(
     Ok(Json(GovernanceSuccess { ok: true }))
 }
 
-/// 18. `PUT /v1/workspaces/{workspaceId}/governance/tables/{tableId}/owner`
 async fn transfer_table(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2877,7 +2834,6 @@ pub(crate) async fn governance_origin_guard(
     next.run(req).await
 }
 
-/// Mounts all 26 Governance & Invitation routes under `/v1`.
 pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
         .route(

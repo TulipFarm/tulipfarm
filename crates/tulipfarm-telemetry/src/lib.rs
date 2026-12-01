@@ -1,5 +1,3 @@
-//! Shared structured logging, HTTP metrics, and Grafana Cloud OTLP/HTTP export for TulipFarm Rust services.
-
 #![forbid(unsafe_code)]
 
 use serde_json::{Value, json};
@@ -67,7 +65,6 @@ impl<S: tracing::Subscriber> Layer<S> for OtlpForwardLayer {
         if level > Level::WARN {
             return;
         }
-        // Avoid recursive loops on our own OTLP export warnings or HTTP request logs already emitted directly.
         let target = meta.target();
         if target.starts_with("tulipfarm_telemetry") {
             return;
@@ -86,9 +83,6 @@ impl<S: tracing::Subscriber> Layer<S> for OtlpForwardLayer {
     }
 }
 
-/// Initializes `tracing-subscriber` using `RUST_LOG` (defaulting to `info`).
-/// Emits JSON logs when `NODE_ENV=production` or `LOG_FORMAT=json`; compact logs otherwise.
-/// Also forwards all `WARN` and `ERROR` events to `CloudTelemetry` when OTLP export is active.
 pub fn init_tracing() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let json_logs = std::env::var("LOG_FORMAT")
@@ -217,8 +211,6 @@ fn env_flag_default_true(key: &str) -> bool {
 }
 
 impl CloudTelemetry {
-    /// Initializes global `CloudTelemetry` from the same `CLOUD_TELEMETRY_*` env vars used by
-    /// `@tulipfarm/observability`, and spawns a background flush loop when enabled in production.
     pub fn init_global(service_name: &str, version: &str, commit: &str) -> Arc<Self> {
         if let Some(existing) = GLOBAL.get() {
             return existing.clone();

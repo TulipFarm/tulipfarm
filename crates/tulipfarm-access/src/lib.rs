@@ -1,7 +1,3 @@
-//! Workspace authorization, actor types, advisory/row locking, and RBAC grants.
-//!
-//! Mirrors `packages/access/src/` in TypeScript.
-
 pub mod contracts;
 pub mod error;
 pub mod grants;

@@ -23,7 +23,6 @@ use crate::recommendations::{
 };
 use crate::soul::{SoulSeed, SoulStorageConfig, initialize_soul};
 
-/// Outcome of `WorkspaceMaintenance::initialize_workspace_storage`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InitializeWorkspaceStorageResult {
     pub workspace_id: String,
@@ -33,7 +32,6 @@ pub struct InitializeWorkspaceStorageResult {
     pub soul_key: String,
 }
 
-/// Configuration for `WorkspaceMaintenance`.
 pub struct WorkspaceMaintenanceConfig {
     pub app_pool: Pool,
     pub provisioning_database_url: String,
@@ -45,7 +43,6 @@ pub struct WorkspaceMaintenanceConfig {
     pub hooks: Arc<dyn ProvisionHooks>,
 }
 
-/// Orchestrates workspace storage initialization and lifecycle transitions.
 pub struct WorkspaceMaintenance {
     config: WorkspaceMaintenanceConfig,
     http: reqwest::Client,
@@ -79,10 +76,6 @@ impl WorkspaceMaintenance {
         })
     }
 
-    /// Initializes a workspace's Postgres schema/roles, common migrations, Soul starter bundle,
-    /// and marks the workspace ready.
-    ///
-    /// Exact parity with `initializeWorkspaceStorage` in `packages/workspaces/src/lifecycle.ts`.
     pub async fn initialize_workspace_storage(
         &self,
         workspace_id: &str,
@@ -111,7 +104,6 @@ impl WorkspaceMaintenance {
             .run_initialize_locked(&app_client, ws_uuid, &names.workspace_id)
             .await;
 
-        // Always release the session advisory lock before returning.
         let _ = app_client
             .execute(
                 "SELECT pg_advisory_unlock(hashtextextended($1, 739))",
@@ -293,7 +285,6 @@ impl WorkspaceMaintenance {
             confirmation: extract_url_password(&confirmation_url)?,
         };
 
-        // 1. Provision schema, roles, and common migrations using the provisioning DB connection.
         let mut prov_client = connect_client(&self.config.provisioning_database_url).await?;
 
         let prov_result = provision_workspace(
@@ -308,7 +299,6 @@ impl WorkspaceMaintenance {
         )
         .await?;
 
-        // Transition reserved -> database
         app_client
             .execute(
                 "UPDATE app.workspace_storage
@@ -318,7 +308,6 @@ impl WorkspaceMaintenance {
             )
             .await?;
 
-        // 2. Initialize starter Soul bundle in object storage
         let seed = SoulSeed {
             workspace_id: workspace_id.to_owned(),
             created_by: created_by.clone(),
@@ -326,7 +315,6 @@ impl WorkspaceMaintenance {
         };
         let soul = initialize_soul(&self.http, &self.config.soul_storage, &seed).await?;
 
-        // 3. Seed tf_soul_head, recommendation change, and verify admin membership with runtime role
         let soul_commit = soul.commit.clone();
         let created_by_check = created_by.clone();
         with_maintenance_transaction(
@@ -363,7 +351,6 @@ impl WorkspaceMaintenance {
                 )
                 .await?;
 
-                // Recheck admin membership under shared authorization lock
                 let auth_lock = qualified(&mtx.schema, "tf_authorization_lock");
                 let has_auth_lock: bool = mtx
                     .tx
@@ -389,7 +376,6 @@ impl WorkspaceMaintenance {
                         )
                         .await?;
                     if admin.is_none() {
-                        // Ensure creator membership exists when bootstrapping a fresh workspace
                         let new_id = Uuid::new_v4();
                         mtx.tx
                             .execute(
@@ -409,12 +395,10 @@ impl WorkspaceMaintenance {
         )
         .await?;
 
-        // 4. Verify published rollout target on provisioning connection
         let check_tx = prov_client.transaction().await?;
         assert_published_target(&check_tx, workspace_id).await?;
         check_tx.commit().await?;
 
-        // 5. Mark workspace ready
         app_client
             .execute(
                 "UPDATE app.workspaces

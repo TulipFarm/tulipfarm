@@ -1,5 +1,3 @@
-//! Library entrypoint for `tulipfarm-worker`.
-
 #![forbid(unsafe_code)]
 
 pub mod activities;
@@ -23,7 +21,6 @@ use crate::activities::email_delivery::verify_restricted_delivery_login;
 use crate::config::WorkerConfig;
 use crate::sweeps::{SweepContext, spawn_core_sweeps};
 
-/// Boots the Rust worker using environment configuration and runs until SIGINT/SIGTERM.
 pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tulipfarm_telemetry::init_tracing();
 

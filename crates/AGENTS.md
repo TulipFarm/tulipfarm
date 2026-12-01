@@ -43,6 +43,8 @@ Check `cargo tree` before adding a dependency; prefer a small function over a he
   for a real polymorphism or test boundary.
 - **Feature flags:** gate product features through `tulipfarm-config` feature flags, never raw env
   vars.
+- **No comments:** `tooling/check-rust-comments.ts` bans all Rust comments (`//`, `///`, `//!`,
+  `/* */`). Record non-obvious architectural or parity decisions in `docs/adr/`.
 - **Build speed matters:** keep `default-features = false`, avoid heavy proc-macros, and protect
   Docker `cargo-chef` caching.
 

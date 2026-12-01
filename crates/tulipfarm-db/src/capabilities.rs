@@ -1,5 +1,3 @@
-//! Port of `createMigrationCredentialResolver` from `packages/workspaces/src/capabilities.ts`.
-
 use crate::names::workspace_names;
 use deadpool_postgres::Pool;
 use thiserror::Error;

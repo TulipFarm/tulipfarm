@@ -1,8 +1,3 @@
-//! Wave 2e-2: Agent Tasks & Task Proposals (16 routes).
-//!
-//! Mirrors `apps/api/src/agent-tasks.ts`, `packages/agents/src/tasks.ts`,
-//! and `packages/agents/src/task-approvals.ts`.
-
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
@@ -218,10 +213,6 @@ async fn load_owned_task(
         .ok_or(TaskError::NotFound)
 }
 
-// ---------------------------------------------------------------------------
-// 1. GET /agent-tasks/recent
-// ---------------------------------------------------------------------------
-
 async fn recent_agent_tasks_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -276,10 +267,6 @@ async fn recent_agent_tasks_handler(
 
     Ok(Json(Value::Array(items)))
 }
-
-// ---------------------------------------------------------------------------
-// 2. GET /agent-tasks
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -349,10 +336,6 @@ async fn list_agent_tasks_handler(
     Ok(Json(result))
 }
 
-// ---------------------------------------------------------------------------
-// 3. GET /agent-tasks/{taskId}
-// ---------------------------------------------------------------------------
-
 async fn read_agent_task_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -387,10 +370,6 @@ async fn read_agent_task_handler(
 
     Ok(Json(task))
 }
-
-// ---------------------------------------------------------------------------
-// 4. POST /agent-tasks (start)
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -504,10 +483,6 @@ async fn start_agent_task_handler(
 
     Ok(Json(receipt))
 }
-
-// ---------------------------------------------------------------------------
-// 5, 6, 7. Pause, Continue, Reopen
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -752,10 +727,6 @@ async fn reopen_agent_task_handler(
     Ok(Json(receipt))
 }
 
-// ---------------------------------------------------------------------------
-// 8. GET /agent-tasks/{taskId}/history
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HistoryQuery {
@@ -836,10 +807,6 @@ async fn read_agent_task_history_handler(
     Ok(Json(result))
 }
 
-// ---------------------------------------------------------------------------
-// 9. GET /agent-tasks/{taskId}/attachments/{attachmentId}/content
-// ---------------------------------------------------------------------------
-
 async fn download_task_attachment_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -905,10 +872,6 @@ async fn download_task_attachment_handler(
     );
     Ok(resp)
 }
-
-// ---------------------------------------------------------------------------
-// 10-16. Task Proposals (list, propose, read, status, decision, recover, execute)
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

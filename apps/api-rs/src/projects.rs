@@ -1,19 +1,3 @@
-//! Wave 2f-1: Workspace Projects HTTP routes (11 routes).
-//!
-//! Mirrors `apps/api/src/projects.ts`.
-//!
-//! - `PUT   /v1/workspaces/{workspaceId}/projects/{projectId}`
-//! - `GET   /v1/workspaces/{workspaceId}/projects/{projectId}`
-//! - `PATCH /v1/workspaces/{workspaceId}/projects/{projectId}`
-//! - `PUT   /v1/workspaces/{workspaceId}/projects/{projectId}/members`
-//! - `PUT   /v1/workspaces/{workspaceId}/projects/{projectId}/knowledge/{knowledgeId}`
-//! - `PUT   /v1/workspaces/{workspaceId}/projects/{projectId}/knowledge/{knowledgeId}/file`
-//! - `PATCH /v1/workspaces/{workspaceId}/projects/{projectId}/knowledge/{knowledgeId}`
-//! - `GET   /v1/workspaces/{workspaceId}/projects/{projectId}/sources/{revisionId}`
-//! - `POST  /v1/workspaces/{workspaceId}/projects/{projectId}/file-audience`
-//! - `POST  /v1/workspaces/{workspaceId}/projects/{projectId}/files`
-//! - `POST  /v1/workspaces/{workspaceId}/projects/{projectId}/promotions`
-
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};

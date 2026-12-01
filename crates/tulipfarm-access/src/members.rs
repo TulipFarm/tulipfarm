@@ -1,5 +1,3 @@
-//! Workspace membership and team permission checks.
-
 use crate::contracts::{HumanActor, Membership, TeamRole, WorkspaceRole};
 use crate::error::{AccessError, Result};
 use crate::lock::qualified_table;
@@ -122,8 +120,6 @@ pub async fn require_team_manager<C: GenericClient>(
     Ok(())
 }
 
-/// Sharing an asset with a team requires its manager, except `_everyone` (any member)
-/// and `_admin` (any workspace admin).
 pub async fn can_assign_team<C: GenericClient>(
     client: &C,
     schema: &str,

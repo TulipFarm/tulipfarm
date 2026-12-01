@@ -1,8 +1,3 @@
-//! Lightweight S3-compatible object storage client (AWS S3, Cloudflare R2, MinIO).
-//!
-//! Mirrors `@tulipfarm/workspaces/object-storage` and `@tulipfarm/workspaces/chat-objects`
-//! using AWS Signature Version 4 over `reqwest` without pulling in the full AWS SDK.
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -77,8 +72,6 @@ pub struct ObjectStorageConfig {
 }
 
 impl ObjectStorageConfig {
-    /// Load chat/files object storage config from environment variables.
-    /// Returns `Ok(None)` when neither `TULIPFARM_OBJECT_STORAGE_FILES_BUCKET` nor `CHAT_R2_*` is set.
     pub fn from_env() -> Result<Option<Self>, ObjectStorageError> {
         Self::from_lookup(|k| std::env::var(k).ok())
     }
@@ -471,8 +464,6 @@ impl ObjectStore {
         Ok(headers)
     }
 
-    /// Put bytes only if the key does not already exist (`If-None-Match: *`).
-    /// HTTP 412 Precondition Failed is treated as idempotent success, matching `@tulipfarm/workspaces/chat-objects`.
     pub async fn put_if_absent(&self, key: &str, body: Bytes) -> Result<(), ObjectStorageError> {
         let url = self.build_object_url(key)?;
         let payload_hash = sha256_hex(&body);
@@ -510,7 +501,6 @@ impl ObjectStore {
         }
     }
 
-    /// Read exact `expected_bytes` from `key`, aborting if Content-Length or streamed length mismatches.
     pub async fn read(
         &self,
         key: &str,
@@ -556,7 +546,6 @@ impl ObjectStore {
         Ok(Bytes::from(buf))
     }
 
-    /// Read an object up to `max_bytes` without requiring an exact pre-known size.
     pub async fn read_bounded(
         &self,
         key: &str,
@@ -604,7 +593,6 @@ impl ObjectStore {
         Ok(Bytes::from(buf))
     }
 
-    /// Delete an object. Missing keys (404) are treated as success.
     pub async fn remove(&self, key: &str) -> Result<(), ObjectStorageError> {
         let url = self.build_object_url(key)?;
         let payload_hash = sha256_hex(&[]);

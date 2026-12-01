@@ -1,5 +1,3 @@
-//! Shared Postgres pooling (`tokio-postgres` + `deadpool-postgres`) and workspace storage helpers.
-
 #![forbid(unsafe_code)]
 
 pub mod capabilities;

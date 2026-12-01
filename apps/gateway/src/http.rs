@@ -1,6 +1,3 @@
-//! Proxy mode configuration, trusted-hop client extraction, and JSON response helpers
-//! (port of `src/http.ts` and `clientOf` from `src/relay.ts`).
-
 #![forbid(unsafe_code)]
 
 use crate::forward::Client;
@@ -62,7 +59,6 @@ impl ServerOptions {
     }
 }
 
-/// Extracts originating client address, protocol, and routed host using trusted proxy hops.
 pub fn client_of(headers: &HeaderMap, peer: SocketAddr, trusted_hops: usize) -> Client {
     let mut hops = vec![peer.ip().to_string()];
     if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
@@ -102,8 +98,6 @@ pub fn client_of(headers: &HeaderMap, peer: SocketAddr, trusted_hops: usize) -> 
     }
 }
 
-/// Builds a JSON response matching Fastify's exact headers (`application/json; charset=utf-8`,
-/// `cache-control: no-store`, `x-content-type-options: nosniff`).
 pub fn json_response(status: StatusCode, body: String) -> Response {
     let mut resp = (status, body).into_response();
     let h = resp.headers_mut();

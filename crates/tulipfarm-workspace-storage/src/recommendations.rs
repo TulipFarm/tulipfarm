@@ -6,7 +6,6 @@ use uuid::Uuid;
 use crate::error::{Result, StorageError};
 use crate::names::{escape_identifier, qualified};
 
-/// Kinds of recommendation refresh changes matching `packages/workspace-storage/src/recommendations.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecommendationChangeKind {
     Definition,
@@ -40,7 +39,6 @@ impl RecommendationChangeKind {
     }
 }
 
-/// Parameters for `record_recommendation_change`.
 #[derive(Debug, Clone)]
 pub struct RecommendationChangeInput<'a> {
     pub id: Uuid,
@@ -50,7 +48,6 @@ pub struct RecommendationChangeInput<'a> {
     pub invalidate: bool,
 }
 
-/// Returns all active (non-removed) membership UUIDs in a workspace schema.
 pub async fn active_recommendation_members<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -65,10 +62,6 @@ pub async fn active_recommendation_members<C: GenericClient>(
     Ok(rows.into_iter().map(|r| r.get::<_, String>("id")).collect())
 }
 
-/// Records a workspace recommendation change if `tf_recommendation_refresh` is installed.
-///
-/// Matches `record_recommendation_change(uuid, text, text, uuid[], boolean)` in `0001_baseline.sql`
-/// and `packages/workspace-storage/src/recommendations.ts`.
 pub async fn record_recommendation_change<C: GenericClient>(
     client: &C,
     schema: &str,

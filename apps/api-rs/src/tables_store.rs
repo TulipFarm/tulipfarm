@@ -1,7 +1,3 @@
-//! Shared table storage helpers reused across table read, mutation, query, and proposal routes.
-//!
-//! Mirrors `packages/tables/src/store.ts` and `packages/agents/src/table-sources.ts`.
-
 use std::collections::{BTreeMap, HashSet};
 
 use axum::Json;
@@ -24,7 +20,6 @@ pub const SORTED_LIST_LIMIT: i64 = 500;
 pub const PAGE_ARCHIVE_VERSION: i32 = 45;
 pub const PAGE_RESTORE_VERSION: i32 = 46;
 
-/// Error type for table HTTP endpoints with exact TS status/code parity.
 #[derive(Debug)]
 pub enum TableApiError {
     Auth(crate::auth::AuthRejection),
@@ -143,7 +138,6 @@ impl IntoResponse for TableApiError {
     }
 }
 
-/// Active applied generation loaded from `tf_table_generations` + `tf_table_catalog`.
 #[derive(Debug, Clone)]
 pub struct TableGeneration {
     pub id: Uuid,
@@ -156,7 +150,6 @@ pub struct TableGeneration {
     pub archived_at: Option<DateTime<Utc>>,
 }
 
-/// A single logical record returned by table row read endpoints.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogicalRecord {
@@ -167,7 +160,6 @@ pub struct LogicalRecord {
     pub unavailable_file_ids: Option<Vec<String>>,
 }
 
-/// System table IDs registered in `tf_system_tables`.
 #[derive(Debug, Default, Clone)]
 pub struct SystemTableIds {
     pub workspace_members: Option<Uuid>,
@@ -186,7 +178,6 @@ impl SystemTableIds {
     }
 }
 
-/// Load registered system table IDs (`workspace-members`, `tasks`) if `tf_system_tables` is installed.
 pub async fn load_system_table_ids<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -212,18 +203,15 @@ pub async fn load_system_table_ids<C: GenericClient>(
     Ok(ids)
 }
 
-/// Validate a 40-character lowercase hexadecimal SHA-1 table revision.
 pub fn is_valid_revision(rev: &str) -> bool {
     rev.len() == 40 && rev.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Physical column name for a table field (`f_<uuid_without_hyphens>`).
 pub fn field_column_ident(field_id: &str) -> Result<String, TableApiError> {
     let parsed = Uuid::parse_str(field_id).map_err(|_| TableApiError::InvalidRequest)?;
     Ok(quote_ident(&format!("f_{}", parsed.simple())))
 }
 
-/// Escape `%`, `_`, and `\` for Postgres `LIKE ... ESCAPE '\'`.
 pub fn like_pattern(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('%');
@@ -237,13 +225,10 @@ pub fn like_pattern(text: &str) -> String {
     out
 }
 
-/// Format a timestamp as ISO-8601 UTC with millisecond precision (`YYYY-MM-DDTHH:MM:SS.sssZ`),
-/// matching JS `Date.prototype.toISOString()`.
 pub fn format_iso_ms(dt: DateTime<Utc>) -> String {
     dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
-/// Load the current readable (applied) generation for a table.
 pub async fn readable_generation<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -270,7 +255,6 @@ pub async fn readable_generation<C: GenericClient>(
     generation_from_row(&row).map(Some)
 }
 
-/// Lock one or more catalog rows in deterministic UUID order (`FOR KEY SHARE` / `FOR NO KEY UPDATE`).
 pub async fn lock_catalogs<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -305,8 +289,6 @@ fn generation_from_row(row: &Row) -> Result<TableGeneration, TableApiError> {
     })
 }
 
-/// Build a SQL projection returning `(id, token, fields_json)` where `fields_json` is a JSONB object
-/// keyed by field ID with properly formatted values for every field kind.
 pub fn build_record_projection(definition: &TableDefinition) -> Result<String, TableApiError> {
     if definition.fields.is_empty() {
         return Ok("id, token, '{}'::jsonb AS fields_json".to_string());
@@ -321,7 +303,6 @@ pub fn build_record_projection(definition: &TableDefinition) -> Result<String, T
             }
             _ => col,
         };
-        // Field IDs are validated UUIDs in `field_column_ident`, safe inside single quotes.
         pairs.push(format!("'{}'", field.id));
         pairs.push(format!("to_jsonb({expr})"));
     }
@@ -350,7 +331,6 @@ fn file_is_one(multiple: bool, cardinality: Option<RelationshipCardinality>) -> 
     }
 }
 
-/// Decode a projected `(id, token, fields_json)` row into a `LogicalRecord` matching TS `logicalRecord`.
 pub fn decode_logical_record(
     definition: &TableDefinition,
     row: &Row,
@@ -421,7 +401,6 @@ pub fn decode_logical_record(
     })
 }
 
-/// Collect all file IDs referenced inside a map of logical table values.
 pub fn referenced_file_ids_in_values(values: &BTreeMap<String, Value>) -> Vec<String> {
     let mut ids = Vec::new();
     for val in values.values() {
@@ -438,7 +417,6 @@ pub fn referenced_file_ids_in_values(values: &BTreeMap<String, Value>) -> Vec<St
     ids
 }
 
-/// Collect all file IDs referenced inside a JSON object of logical table values (from history JSONB).
 pub fn referenced_file_ids_in_json(values: &Value) -> Vec<String> {
     let Some(map) = values.as_object() else {
         return Vec::new();
@@ -458,7 +436,6 @@ pub fn referenced_file_ids_in_json(values: &Value) -> Vec<String> {
     ids
 }
 
-/// Query `tf_table_file_allowed` in one round-trip to determine which file IDs the human actor can open.
 pub async fn readable_table_files<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -489,7 +466,6 @@ pub async fn readable_table_files<C: GenericClient>(
         .collect())
 }
 
-/// Compute the sorted deduplicated list of unavailable file IDs from a set of referenced IDs.
 pub fn unavailable_from(ids: &[String], readable: &HashSet<String>) -> Option<Vec<String>> {
     let mut missing = Vec::new();
     let mut seen = HashSet::new();
@@ -505,7 +481,6 @@ pub fn unavailable_from(ids: &[String], readable: &HashSet<String>) -> Option<Ve
     }
 }
 
-/// Count rows in a physical table capped at `LIST_PAGE_COUNT_LIMIT` (returning `"10000+"` if exceeded).
 pub async fn count_up_to<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -523,7 +498,6 @@ pub async fn count_up_to<C: GenericClient>(
     }
 }
 
-/// Parse a `recordCount` string (`"42"` or `"10000+"`) into a sortable integer.
 pub fn record_count_sort_key(count: &str) -> i64 {
     if count.ends_with('+') {
         LIST_PAGE_COUNT_LIMIT + 1

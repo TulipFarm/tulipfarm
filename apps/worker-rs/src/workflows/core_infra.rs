@@ -1,9 +1,3 @@
-//! Wave 3 Core infrastructure workflows:
-//! - `sendEmailWorkflow`
-//! - `deliverEmailWorkflow`
-//! - `executeTableProposal` (cross-queue activity dispatch to `storageQueue`)
-//! - `prepareAgentSave`
-
 use std::time::Duration;
 
 use temporalio_common::RetryPolicy;
@@ -13,7 +7,6 @@ use temporalio_workflow::{ActivityOptions, ContinueAsNewOptions, WorkflowContext
 use crate::activities::CoreActivities;
 use crate::activities::core_infra::EmailMessage;
 
-/// Delay after `waits` consecutive no-progress attempts: 250 ms doubling up to 60 s.
 pub fn table_proposal_wait_ms(waits: u32) -> u64 {
     let shift = waits.saturating_sub(1).min(10);
     250u64.saturating_mul(1u64 << shift).min(60_000)

@@ -1,8 +1,3 @@
-//! Security headers, CORS, origin verification, per-IP rate limiting, and
-//! request-boundary error mapping.
-//!
-//! Mirrors `apps/api/src/security.ts` and `apps/api/src/authenticated-routes.ts`.
-
 use crate::config::ProxyMode;
 use axum::Json;
 use axum::body::Body;
@@ -45,7 +40,6 @@ struct WindowCounter {
     window_start: Instant,
 }
 
-/// Fixed-window per-IP rate limiter matching Fastify `@fastify/rate-limit` semantics.
 #[derive(Debug, Clone)]
 pub struct RateLimiter {
     inner: Arc<Mutex<HashMap<(String, &'static str), WindowCounter>>>,
@@ -60,7 +54,6 @@ impl RateLimiter {
         }
     }
 
-    /// Returns `Ok(())` if allowed, or `Err(retry_after_secs)` if exceeded.
     pub fn check(&self, ip: &str, bucket: &'static str, limit: u32) -> Result<(), u64> {
         let now = Instant::now();
         let mut map = self.inner.lock().expect("rate limiter mutex poisoned");
@@ -88,7 +81,6 @@ impl RateLimiter {
     }
 }
 
-/// Extract client IP respecting `API_PROXY_MODE`.
 pub fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>, mode: ProxyMode) -> String {
     match mode {
         ProxyMode::Direct => peer
@@ -107,7 +99,6 @@ pub fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>, mode: ProxyMode)
     }
 }
 
-/// Returns true if the request is a state-changing HTTP method.
 pub fn is_mutating_method(method: &Method) -> bool {
     matches!(
         *method,
@@ -115,9 +106,6 @@ pub fn is_mutating_method(method: &Method) -> bool {
     )
 }
 
-/// Validate `Origin` on mutating browser requests.
-/// Allows requests without an `Origin` header (non-browser clients / same-origin CLI)
-/// or with `Origin` matching `web_origin`.
 pub fn check_origin(headers: &HeaderMap, method: &Method, web_origin: &str) -> bool {
     if !is_mutating_method(method) {
         return true;
@@ -132,7 +120,6 @@ fn is_app_data_path(path: &str) -> bool {
     path == "/v1/app-data" || path.starts_with("/v1/app-data/")
 }
 
-/// Middleware applying header stripping, rate limiting, CORS, and security headers.
 pub async fn security_middleware(
     State((cfg, limiter)): State<(Arc<SecurityConfig>, RateLimiter)>,
     mut req: Request<Body>,
@@ -141,13 +128,11 @@ pub async fn security_middleware(
     let path = req.uri().path().to_string();
     let app_data = is_app_data_path(&path);
 
-    // Strip internal app-server headers on all non-app-data routes.
     if !app_data {
         req.headers_mut().remove("tulipfarm-app-key");
         req.headers_mut().remove("tulipfarm-request");
     }
 
-    // Rate limiting (unlimited on /v1/health/live and /v1/app-data/*).
     if path != "/v1/health/live" && !app_data {
         let peer = req
             .extensions()
@@ -183,7 +168,6 @@ pub async fn security_middleware(
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
 
-    // Preflight OPTIONS handling for non-app-data routes.
     if !app_data && req.method() == Method::OPTIONS {
         let mut resp = Response::builder()
             .status(StatusCode::NO_CONTENT)
@@ -240,7 +224,6 @@ pub fn apply_security_headers(headers: &mut HeaderMap) {
     );
 }
 
-/// Returns true for Postgres transient error codes mapped to `503 temporarily-unavailable`.
 pub fn is_transient_pg_error(err: &tokio_postgres::Error) -> bool {
     matches!(
         err.code(),
@@ -255,7 +238,6 @@ pub fn is_transient_pg_error(err: &tokio_postgres::Error) -> bool {
     )
 }
 
-/// Standard 503 response for transient Postgres failures.
 pub fn temporarily_unavailable_response() -> Response<Body> {
     let mut resp = (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -267,7 +249,6 @@ pub fn temporarily_unavailable_response() -> Response<Body> {
     resp
 }
 
-/// Standard 503 response while workspace storage is updating.
 pub fn workspace_updating_response() -> Response<Body> {
     let mut resp = (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -289,7 +270,6 @@ mod tests {
         assert!(limiter.check("1.2.3.4", "general", 2).is_ok());
         assert!(limiter.check("1.2.3.4", "general", 2).is_ok());
         assert!(limiter.check("1.2.3.4", "general", 2).is_err());
-        // Separate bucket is unaffected
         assert!(limiter.check("1.2.3.4", "health", 2).is_ok());
     }
 

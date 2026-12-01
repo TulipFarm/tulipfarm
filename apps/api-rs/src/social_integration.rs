@@ -1,6 +1,3 @@
-//! Parity Wave 3: Full Postgres-backed Social Accounts, Channels, Platform Apps, Posts, and OAuth
-//! — 21 routes total.
-
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};

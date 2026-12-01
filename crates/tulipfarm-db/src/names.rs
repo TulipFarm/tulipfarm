@@ -1,5 +1,3 @@
-//! Exact port of `packages/workspace-storage/src/names.ts`.
-
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

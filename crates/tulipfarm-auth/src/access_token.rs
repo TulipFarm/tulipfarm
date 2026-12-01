@@ -1,7 +1,3 @@
-//! Personal access tokens (`tfp_<32 hex>_<43 base64url>`).
-//!
-//! Matches `apps/api/src/access-token-secret.ts` and `apps/api/src/access-tokens.ts`.
-
 use crate::error::{AuthError, Result};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -89,14 +85,12 @@ fn bearer_regex() -> &'static regex::Regex {
     RE.get_or_init(|| regex::Regex::new(r"(?i)^Bearer\s+(\S+)\s*$").unwrap())
 }
 
-/// SHA-256 digest of the entire presented token string.
 pub fn access_token_digest(token: &str) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(token.as_bytes());
     hasher.finalize().into()
 }
 
-/// Mint a new personal access token. The plain token is returned once and never stored.
 pub fn mint_access_token() -> MintedAccessToken {
     let id = Uuid::new_v4();
     let mut secret = [0u8; 32];
@@ -106,7 +100,6 @@ pub fn mint_access_token() -> MintedAccessToken {
     MintedAccessToken { id, token, digest }
 }
 
-/// Parse a presented bearer value into its token UUID and SHA-256 digest.
 pub fn parse_access_token(value: &str) -> Option<ParsedAccessToken> {
     let caps = token_regex().captures(value)?;
     let hex = caps.get(1)?.as_str();
@@ -117,7 +110,6 @@ pub fn parse_access_token(value: &str) -> Option<ParsedAccessToken> {
     })
 }
 
-/// Extract the bearer token value from an `Authorization` header.
 pub fn bearer_value(header: Option<&str>) -> Option<&str> {
     let value = header?;
     bearer_regex().captures(value)?.get(1).map(|m| m.as_str())
@@ -138,9 +130,6 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// Verify a presented `tfp_...` access token against `app.access_tokens` and
-/// `app.workspace_external_access`. Callers must still check workspace membership
-/// and the `external-access` feature flag.
 pub async fn verify_access_token<C: GenericClient>(
     client: &C,
     presented: &str,

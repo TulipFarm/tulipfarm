@@ -1,5 +1,3 @@
-//! Shared environment, secret-file (`*_FILE`), and build-identity helpers.
-
 #![forbid(unsafe_code)]
 
 pub mod feature_flags;
@@ -44,7 +42,6 @@ struct VersionFile {
     commit: Option<String>,
 }
 
-/// Reads `version.json` written by `packages/build-info/generate.mjs`, falling back to `development`.
 pub fn read_build_identity(version_json_path: &Path) -> BuildIdentity {
     if let Ok(raw) = std::fs::read_to_string(version_json_path)
         && let Ok(parsed) = serde_json::from_str::<VersionFile>(&raw)
@@ -60,8 +57,6 @@ pub fn read_build_identity(version_json_path: &Path) -> BuildIdentity {
     }
 }
 
-/// Collects process environment variables and hydrates `FOO` from `FOO_FILE` when `FOO` is unset or empty.
-/// Matches `@tulipfarm/config/load-secret-files` without mutating global process state.
 pub fn load_env_with_secret_files() -> Result<HashMap<String, String>, ConfigError> {
     let raw: HashMap<String, String> = std::env::vars().collect();
     resolve_secret_files(raw)

@@ -1,18 +1,3 @@
-//! Table proposals, decisions, controls, archive/restore, and schema-revert endpoints (Wave 2c-3):
-//! - `GET  /v1/workspaces/{workspaceId}/chats/{chatId}/table-proposals`
-//! - `PUT  /v1/workspaces/{workspaceId}/chats/{chatId}/table-proposals/{proposalId}`
-//! - `GET  /v1/workspaces/{workspaceId}/chats/{chatId}/table-proposals/{proposalId}`
-//! - `GET  /v1/workspaces/{workspaceId}/chats/{chatId}/table-proposals/{proposalId}/status`
-//! - `GET  /v1/workspaces/{workspaceId}/chats/{chatId}/table-proposals/{proposalId}/outcome`
-//! - `GET  /v1/workspaces/{workspaceId}/chats/{chatId}/table-proposals/{proposalId}/tables/{tableId}/effects`
-//! - `PUT  /v1/workspaces/{workspaceId}/chats/{chatId}/table-proposals/{proposalId}/decision`
-//! - `PUT  /v1/workspaces/{workspaceId}/chats/{chatId}/table-proposals/{proposalId}/control`
-//! - `PUT  /v1/workspaces/{workspaceId}/tables/{tableId}/archive/{requestId}`
-//! - `GET  /v1/workspaces/{workspaceId}/tables/{tableId}/archive/{requestId}`
-//! - `PUT  /v1/workspaces/{workspaceId}/tables/{tableId}/restore/{requestId}`
-//! - `GET  /v1/workspaces/{workspaceId}/tables/{tableId}/restore/{requestId}`
-//! - `POST /v1/workspaces/{workspaceId}/tables/{tableId}/schema-history/{executionId}/revert`
-
 use std::collections::HashMap;
 
 use axum::extract::{Path, Query, State};
@@ -692,7 +677,6 @@ async fn proposal_effects(
                     let client = tx.tx.client();
                     lock_authorization(client, &tx.schema, LockMode::Read, false, None).await?;
                     let actor = resolve_human(client, &tx.schema, &user.id).await?;
-                    // Ensure caller owns the proposal.
                     let status = load_proposal_status(
                         client,
                         &tx.schema,

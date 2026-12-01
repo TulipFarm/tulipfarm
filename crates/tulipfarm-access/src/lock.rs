@@ -1,6 +1,3 @@
-//! Workspace authorization lock: advisory queue + `tf_authorization_lock` row lock
-//! with savepoint retry on `55P03` (lock_not_available) and `40P01` (deadlock_detected).
-
 use crate::error::{AccessError, Result};
 use rand::Rng as _;
 use std::time::{Duration, Instant};
@@ -30,7 +27,6 @@ fn is_retryable_lock_error(err: &tokio_postgres::Error) -> bool {
     )
 }
 
-/// Acquire the workspace authorization lock inside an active Postgres transaction.
 pub async fn lock_authorization<C: GenericClient>(
     client: &C,
     schema: &str,

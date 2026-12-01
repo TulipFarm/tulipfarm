@@ -1,17 +1,3 @@
-//! Wave 6 Temporal workflows (Coding / Spawnbox / App hosting):
-//! - `codingRun`
-//! - `taskCodingRun`
-//! - `codeSession` (with `codeSessionSignal`)
-//! - `workflowCodingStepV1`
-//! - `appBuild`
-//! - `appPublish`
-//! - `appRollback`
-//! - `appProjectEdge`
-//! - `appServerPublish`
-//! - `appServerRollback`
-//! - `appServerResize`
-//! - `appDraftHost`
-
 use std::time::Duration;
 
 use temporalio_common::RetryPolicy;

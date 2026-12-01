@@ -1,9 +1,3 @@
-//! Reusable library entrypoint for `tulipfarm-storage-worker`.
-//!
-//! Runs the isolated workspace storage maintenance sweeps (invitation expiry and
-//! table history cleanup) and the `tulipfarm-storage-v1` Temporal task queue,
-//! allowing callers to supply custom [`ProvisionHooks`].
-
 #![forbid(unsafe_code)]
 
 pub mod config;
@@ -19,7 +13,6 @@ use tracing::{error, info};
 use tulipfarm_db::MigrationCredentialResolver;
 use tulipfarm_workspace_storage::ProvisionHooks;
 
-/// Runs the storage worker using process environment configuration and the supplied `hooks`.
 pub async fn run_with_hooks(
     hooks: Arc<dyn ProvisionHooks>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {

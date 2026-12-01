@@ -1,11 +1,3 @@
-//! Wave 2d-2a: Personal Memory HTTP routes (10 routes).
-//!
-//! Mirrors `apps/api/src/personal-memory.ts`,
-//! `packages/conversations/src/personal-memory.ts`,
-//! `packages/conversations/src/keep-personal-memory.ts`,
-//! `packages/conversations/src/memory-files.ts`, and
-//! `packages/conversations/src/memory-learning.ts`.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -644,10 +636,6 @@ async fn list_memory_files_with_content(
     Ok(out)
 }
 
-// ---------------------------------------------------------------------------
-// Workspace SQL side effects (lock, recommendations, bud preferences, learning)
-// ---------------------------------------------------------------------------
-
 async fn lock_memory_learning(
     tx: &WorkspaceTx<'_>,
     membership_id: Uuid,
@@ -752,10 +740,6 @@ async fn record_direct_side_effects(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Auth + runtime helper
-// ---------------------------------------------------------------------------
-
 #[allow(clippy::result_large_err)]
 async fn require_context(
     state: &AppState,
@@ -810,11 +794,6 @@ async fn resolve_member_in_tx(
     Ok(actor.membership_id)
 }
 
-// ---------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------
-
-/// `GET /v1/workspaces/{workspaceId}/personal-memory`
 async fn get_personal_memory(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -848,7 +827,6 @@ async fn get_personal_memory(
     }
 }
 
-/// `PUT /v1/workspaces/{workspaceId}/personal-memory`
 async fn save_personal_memory(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -899,7 +877,6 @@ async fn save_personal_memory(
     }
 }
 
-/// `DELETE /v1/workspaces/{workspaceId}/personal-memory`
 async fn delete_personal_memory(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1022,7 +999,6 @@ async fn replace_keep_memory(
     Ok(previous != normalized)
 }
 
-/// `POST /v1/workspaces/{workspaceId}/personal-memory/undo`
 async fn undo_personal_memory(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1100,7 +1076,6 @@ async fn undo_personal_memory(
     }
 }
 
-/// `POST /v1/workspaces/{workspaceId}/personal-memory/forget`
 async fn forget_personal_memory(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1179,7 +1154,6 @@ async fn forget_personal_memory(
     }
 }
 
-/// `GET /v1/workspaces/{workspaceId}/personal-memory/files`
 async fn list_memory_files_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1212,7 +1186,6 @@ async fn list_memory_files_handler(
     }
 }
 
-/// `GET /v1/workspaces/{workspaceId}/personal-memory/files/read?path=...`
 async fn read_memory_file_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1253,7 +1226,6 @@ async fn read_memory_file_handler(
     }
 }
 
-/// `PUT /v1/workspaces/{workspaceId}/personal-memory/files`
 async fn save_memory_file_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1468,7 +1440,6 @@ async fn write_memory_file(
     Ok((changed, file))
 }
 
-/// `DELETE /v1/workspaces/{workspaceId}/personal-memory/files`
 async fn delete_memory_file_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1531,7 +1502,6 @@ async fn delete_memory_file_handler(
     }
 }
 
-/// `POST /v1/workspaces/{workspaceId}/personal-memory/instruct`
 async fn instruct_personal_memory_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1550,7 +1520,6 @@ async fn instruct_personal_memory_handler(
     if trimmed.is_empty() || trimmed.chars().count() > 2000 {
         return PersonalMemoryError::InvalidRequest.into_response();
     }
-    // Validate membership and Keep availability; LLM provider wiring lands with Wave 2e/2f authoring client.
     let res: Result<(Vec<MemoryFileResponse>, u32), PersonalMemoryError> = runtime
         .transaction_try(
             &workspace_id.to_string(),
@@ -1575,7 +1544,6 @@ async fn instruct_personal_memory_handler(
     }
 }
 
-/// A deterministic u32 fingerprint across memory files (matches `memoryFingerprint` in TS).
 pub fn memory_fingerprint(files: &[MemoryFileResponse]) -> u32 {
     let mut hasher = Sha256::new();
     let joined = files
@@ -1589,7 +1557,6 @@ pub fn memory_fingerprint(files: &[MemoryFileResponse]) -> u32 {
     raw % 2_147_483_646
 }
 
-/// Apply a single add/change/remove edit to memory markdown text (mirrors `applyMemoryEdit`).
 pub fn apply_memory_edit(
     text: &str,
     kind: &str,

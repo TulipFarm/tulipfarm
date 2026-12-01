@@ -1,55 +1,3 @@
-//! Wave 2e-3: Workspace Agents, Model Policy, Image Settings, and Compaction Policy routes (38 routes).
-//!
-//! Setup & lifecycle (6):
-//! - `GET  /v1/workspaces/{workspaceId}/agents/setup-commands/{commandId}`
-//! - `POST /v1/workspaces/{workspaceId}/agents/setup-commands/{commandId}/retry`
-//! - `GET  /v1/workspaces/{workspaceId}/agents/{agentId}/linked-workflow`
-//! - `GET  /v1/workspaces/{workspaceId}/agents/{agentId}/setup-draft`
-//! - `PUT  /v1/workspaces/{workspaceId}/agents/{agentId}/setup-draft`
-//! - `POST /v1/workspaces/{workspaceId}/agents/{agentId}/setup`
-//!
-//! Discovery & sharing (2):
-//! - `GET  /v1/workspaces/{workspaceId}/agents/recent`
-//! - `GET  /v1/workspaces/{workspaceId}/agents/sharing-candidates`
-//!
-//! Model policy, availability, image settings, compaction policy (11):
-//! - `GET  /v1/workspaces/{workspaceId}/model-policy/rules/{sourceFamilyId}`
-//! - `PUT  /v1/workspaces/{workspaceId}/model-policy`
-//! - `GET  /v1/workspaces/{workspaceId}/model-policy/availability`
-//! - `PUT  /v1/workspaces/{workspaceId}/model-policy/availability`
-//! - `GET  /v1/workspaces/{workspaceId}/model-policy/availability/commands/{requestId}`
-//! - `GET  /v1/workspaces/{workspaceId}/model-policy/images`
-//! - `PUT  /v1/workspaces/{workspaceId}/model-policy/images`
-//! - `GET  /v1/workspaces/{workspaceId}/model-policy/images/commands/{requestId}`
-//! - `GET  /v1/workspaces/{workspaceId}/model-policy/commands/{requestId}`
-//! - `GET  /v1/workspaces/{workspaceId}/compaction-policy`
-//! - `PUT  /v1/workspaces/{workspaceId}/compaction-policy`
-//!
-//! Agents CRUD, authoring context, commands, archive/restore (8):
-//! - `GET    /v1/workspaces/{workspaceId}/agents`
-//! - `GET    /v1/workspaces/{workspaceId}/agents/authoring-context`
-//! - `GET    /v1/workspaces/{workspaceId}/agents/commands/{commandId}`
-//! - `GET    /v1/workspaces/{workspaceId}/agents/{agentId}`
-//! - `PUT    /v1/workspaces/{workspaceId}/agents/{agentId}`
-//! - `DELETE /v1/workspaces/{workspaceId}/agents/{agentId}`
-//! - `POST   /v1/workspaces/{workspaceId}/agents/{agentId}/archive`
-//! - `POST   /v1/workspaces/{workspaceId}/agents/{agentId}/restore`
-//!
-//! Policy, enrollment, data scope, activations (7):
-//! - `GET    /v1/workspaces/{workspaceId}/agents/{agentId}/policy`
-//! - `PUT    /v1/workspaces/{workspaceId}/agents/{agentId}/policy`
-//! - `PUT    /v1/workspaces/{workspaceId}/agents/{agentId}/enrollment`
-//! - `PUT    /v1/workspaces/{workspaceId}/agents/{agentId}/data-scope`
-//! - `DELETE /v1/workspaces/{workspaceId}/agents/{agentId}/activations/{activationId}`
-//! - `POST   /v1/workspaces/{workspaceId}/agents/{agentId}/activations/replace`
-//! - `POST   /v1/workspaces/{workspaceId}/agents/{agentId}/activations`
-//!
-//! Agent chat (4):
-//! - `GET  /v1/workspaces/{workspaceId}/agents/{agentId}/chat`
-//! - `PUT  /v1/workspaces/{workspaceId}/agents/{agentId}/chat`
-//! - `GET  /v1/workspaces/{workspaceId}/agents/{agentId}/chat/{turnId}`
-//! - `POST /v1/workspaces/{workspaceId}/agents/{agentId}/chat/{turnId}/retry`
-
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -107,7 +55,6 @@ async fn lock_and_resolve<C: GenericClient>(
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Setup & lifecycle (6)
         .route(
             "/v1/workspaces/{workspaceId}/agents/setup-commands/{commandId}",
             get(get_setup_command_handler),
@@ -128,7 +75,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/agents/{agentId}/setup",
             post(publish_setup_handler),
         )
-        // Discovery & sharing (2)
         .route(
             "/v1/workspaces/{workspaceId}/agents/recent",
             get(recent_agents_handler),
@@ -137,7 +83,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/agents/sharing-candidates",
             get(sharing_candidates_handler),
         )
-        // Model policy, availability, image settings, compaction policy (11)
         .route(
             "/v1/workspaces/{workspaceId}/model-policy/rules/{sourceFamilyId}",
             get(get_model_fallback_rule_handler),
@@ -170,7 +115,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/compaction-policy",
             get(get_compaction_policy_handler).put(save_compaction_policy_handler),
         )
-        // Agents CRUD, authoring context, commands, archive/restore (8)
         .route(
             "/v1/workspaces/{workspaceId}/agents",
             get(list_agents_handler),
@@ -197,7 +141,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/agents/{agentId}/restore",
             post(restore_agent_handler),
         )
-        // Policy, enrollment, data scope, activations (7)
         .route(
             "/v1/workspaces/{workspaceId}/agents/{agentId}/policy",
             get(get_agent_policy_handler).put(set_agent_policy_handler),
@@ -222,7 +165,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/agents/{agentId}/activations",
             post(activate_agent_handler),
         )
-        // Agent chat (4)
         .route(
             "/v1/workspaces/{workspaceId}/agents/{agentId}/chat",
             get(agent_chat_availability_handler).put(submit_agent_chat_handler),
@@ -341,10 +283,6 @@ fn setup_command_row_to_json(row: &tokio_postgres::Row) -> Value {
         "updatedAt": updated_at.to_rfc3339(),
     })
 }
-
-// ---------------------------------------------------------------------------
-// Setup commands & drafts (6 routes)
-// ---------------------------------------------------------------------------
 
 async fn get_setup_command_handler(
     State(state): State<AppState>,
@@ -797,10 +735,6 @@ async fn publish_setup_handler(
     Ok(Json(result))
 }
 
-// ---------------------------------------------------------------------------
-// Recent & sharing candidates (2 routes)
-// ---------------------------------------------------------------------------
-
 async fn recent_agents_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -980,10 +914,6 @@ async fn sharing_candidates_handler(
         "teams": teams,
     })))
 }
-
-// ---------------------------------------------------------------------------
-// Model policy, availability, image settings, compaction policy (11 routes)
-// ---------------------------------------------------------------------------
 
 async fn get_model_fallback_rule_handler(
     State(state): State<AppState>,
@@ -2017,10 +1947,6 @@ async fn save_compaction_policy_handler(
     Ok(Json(result))
 }
 
-// ---------------------------------------------------------------------------
-// Agents CRUD, authoring context, commands, archive/restore (8 routes)
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 struct ListAgentsQuery {
     #[serde(default)]
@@ -2645,10 +2571,6 @@ async fn restore_agent_handler(
     Ok(Json(json!({ "restored": true })))
 }
 
-// ---------------------------------------------------------------------------
-// Policy, enrollment, data scope, activations (7 routes)
-// ---------------------------------------------------------------------------
-
 async fn get_agent_policy_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -3196,10 +3118,6 @@ async fn activate_impl(
         .await?;
     Ok(Json(json!({ "activationId": activation_id })))
 }
-
-// ---------------------------------------------------------------------------
-// Agent chat (4 routes)
-// ---------------------------------------------------------------------------
 
 async fn agent_chat_availability_handler(
     State(state): State<AppState>,

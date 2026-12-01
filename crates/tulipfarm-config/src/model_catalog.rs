@@ -1,5 +1,3 @@
-//! Shipped and overrideable model catalog loader & projection for `GET /v1/workspaces/:id/model-catalog`.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -113,7 +111,6 @@ pub struct ProjectedCatalog {
     pub default_chat_family_id: String,
 }
 
-/// Loads the model catalog from `MODEL_CATALOG_FILE` when set, otherwise the shipped catalog.
 pub fn load_model_catalog() -> RawModelCatalog {
     if let Ok(path) = std::env::var("MODEL_CATALOG_FILE") {
         let trimmed = path.trim();
@@ -127,7 +124,6 @@ pub fn load_model_catalog() -> RawModelCatalog {
     serde_json::from_str(SHIPPED_CATALOG_JSON).expect("shipped models.json must parse")
 }
 
-/// Default provider API key environment variable names matching `@tulipfarm/config`.
 fn provider_api_key_env(provider_key: &str, catalog: &RawModelCatalog) -> Option<String> {
     if let Some(p) = catalog.providers.get(provider_key)
         && let Some(ref env_name) = p.api_key_env
@@ -187,7 +183,6 @@ fn route_has_key(route: &RawModelRoute, catalog: &RawModelCatalog) -> bool {
     {
         return true;
     }
-    // Google also accepts GOOGLE_GENERATIVE_AI_API_KEY in local setups.
     if ptype == "google"
         && std::env::var("GOOGLE_GENERATIVE_AI_API_KEY")
             .ok()
@@ -195,7 +190,6 @@ fn route_has_key(route: &RawModelRoute, catalog: &RawModelCatalog) -> bool {
     {
         return true;
     }
-    // Azure also accepts AZURE_API_KEY in legacy local setups.
     if ptype == "azure"
         && std::env::var("AZURE_API_KEY")
             .ok()
@@ -206,7 +200,6 @@ fn route_has_key(route: &RawModelRoute, catalog: &RawModelCatalog) -> bool {
     false
 }
 
-/// Projects the catalog for a workspace matching `apps/api/src/model-catalog.ts` (`modelCatalogSchema`).
 pub fn project_model_catalog(
     catalog: &RawModelCatalog,
     today_iso_date: &str,
@@ -225,7 +218,6 @@ pub fn project_model_catalog(
         })
         .collect();
 
-    // First check which families have an active configured provider route.
     let active_routes: HashMap<&str, &RawModelRoute> = selectable
         .iter()
         .filter_map(|m| {
@@ -378,7 +370,6 @@ pub fn project_model_catalog(
     }
 }
 
-/// Returns true if `family_id` exists in the catalog, is selectable, and is not paused.
 pub fn is_valid_selectable_model_family(family_id: &str) -> bool {
     let catalog = load_model_catalog();
     catalog

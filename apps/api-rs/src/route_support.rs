@@ -1,5 +1,3 @@
-//! Shared route helpers and error mapping for `apps/api-rs` handlers.
-
 use crate::app::AppState;
 use crate::auth::{AuthRejection, extract_user};
 use axum::Json;

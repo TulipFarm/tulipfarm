@@ -1,19 +1,12 @@
-//! Knowledge retention purge matching `packages/knowledge/src/internal/retention.ts`
-//! and `apps/worker/src/knowledge-retention-activities.ts`.
-
 use tulipfarm_access::{LockMode, lock_authorization};
 use tulipfarm_workspace_storage::{
     COMMON_COMPATIBILITY, WorkspaceAccess, WorkspaceRuntime, qualified,
 };
 use uuid::Uuid;
 
-/// Common migration version that installs `tf_knowledge_purge_expired`.
 pub const KNOWLEDGE_PURGE_MIN_VERSION: i32 = 125;
-/// Default documents deleted per transaction.
 pub const KNOWLEDGE_PURGE_BATCH: i32 = 250;
 
-/// Deletes one batch of expired Knowledge in `workspace_id`.
-/// Returns `0` if the workspace has not reached migration 125 or nothing is ready to purge.
 pub async fn purge_expired_knowledge_batch(
     runtime: &WorkspaceRuntime,
     workspace_id: &str,
@@ -56,7 +49,6 @@ pub async fn purge_expired_knowledge_batch(
         .map_err(|e| e.to_string())
 }
 
-/// Returns whether the workspace has expired documents or removed sources ready to purge.
 pub async fn has_pending_expired_knowledge(
     runtime: &WorkspaceRuntime,
     workspace_id: &str,

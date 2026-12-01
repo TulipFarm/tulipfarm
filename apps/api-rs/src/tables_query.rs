@@ -1,10 +1,3 @@
-//! Table query & reference-lookup endpoints (Wave 2c-2):
-//! - `GET  /v1/workspaces/{workspaceId}/tables/{tableId}/rows/page`
-//! - `GET  /v1/workspaces/{workspaceId}/tables/{tableId}/query-capabilities`
-//! - `POST /v1/workspaces/{workspaceId}/tables/{tableId}/query/validate`
-//! - `POST /v1/workspaces/{workspaceId}/tables/{tableId}/query`
-//! - `GET  /v1/workspaces/{workspaceId}/tables/{tableId}/query/references`
-
 use std::collections::{BTreeMap, HashMap};
 
 use axum::extract::{Path, Query, State};
@@ -673,14 +666,12 @@ async fn list_rows_page(
                     };
                     let phys = qualified_table(&tx.schema, &generation.physical_table);
 
-                    // Bounded count (up to LIST_PAGE_COUNT_LIMIT).
                     let count_sql = format!(
                         "SELECT count(*)::bigint AS c FROM (SELECT 1 FROM {phys}{where_sql} LIMIT {LIST_PAGE_COUNT_LIMIT}) s"
                     );
                     let p_refs = params.as_slice();
                     let total: i64 = client.query_one(&count_sql, &p_refs).await?.get("c");
 
-                    // Apply sort + cursor pagination.
                     let sort_field = if let Some(ref sort_id) = query.sort {
                         let f = generation
                             .definition

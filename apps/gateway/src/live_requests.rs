@@ -1,6 +1,3 @@
-//! Per-request handle lifecycle for public apps with approved data views
-//! (port of `src/live-requests.ts`).
-
 #![forbid(unsafe_code)]
 
 use async_trait::async_trait;
