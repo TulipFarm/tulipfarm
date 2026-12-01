@@ -881,12 +881,13 @@ pub async fn process_conversation_reply(
                     let tables = qualified(&tx.schema, "tf_table_catalog");
 
                     let sel_turn = format!(
-                        "SELECT status, generation FROM {turns} WHERE id = $1 AND conversation_id = $2 FOR UPDATE"
+                        "SELECT status, generation, responder FROM {turns} WHERE id = $1 AND conversation_id = $2 FOR UPDATE"
                     );
                     let Some(turn_row) = tx.tx.query_opt(&sel_turn, &[&turn_id, &conv_id]).await? else {
                         return Ok(None);
                     };
                     let status: String = turn_row.get(0);
+                    let turn_responder: Option<String> = turn_row.get(2);
                     if matches!(status.as_str(), "completed" | "cancelled" | "failed") {
                         return Ok(None);
                     }
@@ -896,10 +897,14 @@ pub async fn process_conversation_reply(
                     tx.tx.execute(&upd_turn, &[&turn_id]).await?;
 
                     let sel_conv = format!(
-                        "SELECT owner_membership_id, title FROM {convs} WHERE id = $1"
+                        "SELECT owner_membership_id, title, model FROM {convs} WHERE id = $1"
                     );
                     let conv_row = tx.tx.query_one(&sel_conv, &[&conv_id]).await?;
                     let owner_membership_id: Uuid = conv_row.get(0);
+                    let conv_model: Option<String> = conv_row.get(2);
+                    let requested_model = turn_responder
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| conv_model.filter(|s| !s.trim().is_empty()));
 
                     let sel_msgs = format!(
                         "SELECT m.author_kind, string_agg(p.text, '' ORDER BY p.ordinal) \
@@ -939,14 +944,22 @@ pub async fn process_conversation_reply(
                             .await
                             .unwrap_or_else(|_| ReviewPolicy::legacy_default());
 
-                    Ok(Some((owner_membership_id, history, table_names, review_policy)))
+                    Ok(Some((
+                        owner_membership_id,
+                        requested_model,
+                        history,
+                        table_names,
+                        review_policy,
+                    )))
                 })
             },
         )
         .await
         .map_err(|e| AgentActivityError::Storage(e.to_string()))?;
 
-    let Some((owner_membership_id, mut messages, table_names, review_policy)) = claimed else {
+    let Some((owner_membership_id, requested_model, mut messages, table_names, review_policy)) =
+        claimed
+    else {
         return Ok(());
     };
 
@@ -954,9 +967,10 @@ pub async fn process_conversation_reply(
         messages.push(LlmMessage::user("Hello"));
     }
 
-    let route = match resolve_model_route(None, false) {
+    let route = match resolve_model_route(requested_model.as_deref(), false) {
         Ok(r) => r,
         Err(err) => {
+            warn!(error = %err, requested_model = ?requested_model, "conversation reply model unavailable");
             mark_turn_failed(rt, &ws_str, turn_id, "model-unavailable").await;
             return Err(AgentActivityError::Llm(err.to_string()));
         }
@@ -990,6 +1004,13 @@ pub async fn process_conversation_reply(
         let resp = match invoke_llm(http, &req).await {
             Ok(r) => r,
             Err(err) => {
+                warn!(
+                    error = %err,
+                    provider = %route.provider,
+                    model = %route.model,
+                    endpoint = %route.endpoint,
+                    "conversation reply LLM error"
+                );
                 mark_turn_failed(rt, &ws_str, turn_id, "model-request-failed").await;
                 return Err(AgentActivityError::Llm(err.to_string()));
             }

@@ -573,11 +573,7 @@ async fn mutate_row(
                             return Err(TableApiError::generation("idempotency-conflict"));
                         }
                         let raw_result: Value = existing.get("result");
-                        let result = raw_result
-                            .get("payload")
-                            .cloned()
-                            .unwrap_or(raw_result);
-                        return Ok((StatusCode::OK, result));
+                        return Ok((StatusCode::OK, normalize_mutation_result(raw_result)));
                     }
 
                     lock_catalogs(client, &tx.schema, &[table_id], "FOR KEY SHARE").await?;
@@ -811,15 +807,17 @@ async fn mutate_row(
 
                     let response_payload = if let Some(vals) = next_vals {
                         json!({
+                            "kind": "available",
                             "id": row_id,
                             "token": new_token,
                             "values": vals,
                         })
                     } else {
                         json!({
+                            "kind": "available",
                             "id": row_id,
                             "token": new_token,
-                            "deleted": true,
+                            "values": Value::Null,
                         })
                     };
 
@@ -863,6 +861,18 @@ async fn mutate_row(
     Ok((status, Json(payload)))
 }
 
+fn normalize_mutation_result(raw: Value) -> Value {
+    let mut payload = raw.get("payload").cloned().unwrap_or(raw);
+    if let Some(obj) = payload.as_object_mut() {
+        obj.entry("kind".to_string())
+            .or_insert_with(|| Value::String("available".to_string()));
+        if obj.remove("deleted").is_some() {
+            obj.entry("values".to_string()).or_insert(Value::Null);
+        }
+    }
+    payload
+}
+
 async fn get_row_request_status(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -901,10 +911,7 @@ async fn get_row_request_status(
                         return Ok(json!({ "status": "unknown" }));
                     }
                     let raw_result: Value = row.get("result");
-                    let result = raw_result
-                        .get("payload")
-                        .cloned()
-                        .unwrap_or(raw_result);
+                    let result = normalize_mutation_result(raw_result);
                     Ok(json!({
                         "status": "applied",
                         "result": result,

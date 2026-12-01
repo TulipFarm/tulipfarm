@@ -22,6 +22,8 @@ pub struct RawProvider {
     #[serde(rename = "type")]
     pub provider_type: String,
     pub api_key_env: Option<String>,
+    #[serde(default)]
+    pub endpoint_env: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
