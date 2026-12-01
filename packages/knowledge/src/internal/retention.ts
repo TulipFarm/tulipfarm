@@ -3,30 +3,19 @@ import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { z } from 'zod';
 import { knowledgeTenantRuntime, type KnowledgeRuntime, type KnowledgeTransaction } from '../storage-ports.ts';
 
-/** The common migration that adds `tf_knowledge_purge_expired`. */
 export const knowledgePurgeVersion = 125;
-/** Documents deleted per transaction, so one batch never holds locks or writes for long. */
 export const knowledgePurgeBatch = 250;
 
 export type KnowledgeRetentionDependencies = {
   readonly runtime: KnowledgeRuntime;
-  /** Whether Keep is live in this deployment. When it is, a document Keep holds stays until Keep forgets it. */
   readonly keepLive?: () => boolean;
 };
 
-/**
- * Deletes removed Knowledge for good once its retention has passed. Removing a source, narrowing a selection or
- * deleting a note tombstones documents for 30 days, during which a sync that sees an item again revives it. After
- * that, `purge` deletes the expired documents with everything stored for them, and removed sources once they have no
- * documents left. It takes the workspace's shared authorization lock, like a sync, and skips a document that Keep
- * still holds, that a sync of its source holds the lease for, or that another transaction has locked.
- */
 export function createKnowledgeRetention({ runtime, keepLive = () => false }: KnowledgeRetentionDependencies) {
   const tenant = knowledgeTenantRuntime(runtime);
   const installed = (tx: KnowledgeTransaction) => tx.commonVersion >= knowledgePurgeVersion;
   const table = (tx: KnowledgeTransaction, name: string) => qualified(tx.schema, name);
 
-  /** Whether the workspace has an expired document or removed source that `purge` may delete. */
   async function pending(workspaceId: string) {
     return tenant.transaction(workspaceId, {}, async tx => {
       if (!installed(tx)) return false;
@@ -47,7 +36,6 @@ export function createKnowledgeRetention({ runtime, keepLive = () => false }: Kn
     });
   }
 
-  /** Deletes one batch and returns how many documents and sources it removed. 0 means nothing more is ready now. */
   async function purge(workspaceId: string, limit = knowledgePurgeBatch) {
     const batch = z.number().int().min(1).max(1000).parse(limit);
     return tenant.transaction(workspaceId, {}, async tx => {

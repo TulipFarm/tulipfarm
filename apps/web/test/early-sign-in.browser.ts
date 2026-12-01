@@ -3,8 +3,6 @@ import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { startBuiltApp } from './built-app.fixture.ts';
 
-// Runs against the production build (`VITE_API_URL= pnpm --filter @tulipfarm/web build`), whose
-// index.html paints the login page before the app's scripts and styles arrive.
 const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60_000).toISOString();
 
 async function open(browser, origin, path, { session = null, methods } = {}) {

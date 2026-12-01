@@ -170,7 +170,6 @@ export async function resumeMaintenance(
   ]);
 }
 
-/** Called under the authorization lock before each external call and each saved result. */
 export async function requireMaintenanceFence(tx: AuthorizationTransaction, fence: MaintenanceFence) {
   const chat = (
     await tx.client.query(
@@ -209,7 +208,6 @@ export async function requireMaintenanceFence(tx: AuthorizationTransaction, fenc
   };
 }
 
-/** A ready job still learning from the chat: personal memory, then business facts once that pass is installed. */
 const learningPending = (tx: AuthorizationTransaction, alias: string) =>
   knowledgeLearningInstalled(tx)
     ? `(${alias}memory_complete AND ${alias}knowledge_complete)`
@@ -649,7 +647,6 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
         'error.code': code,
         ...(storageCode ? { 'error.storageCode': storageCode } : {}),
       });
-      // A pinned policy whose models left the catalog can never succeed, so the retry pins the current policy instead.
       const repin = code === 'compaction-model-unavailable' || code === 'compaction-families-unavailable';
       await transaction(work.workspaceId, async tx => {
         await tx.client.query(

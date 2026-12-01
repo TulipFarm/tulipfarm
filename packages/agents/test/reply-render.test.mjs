@@ -29,7 +29,6 @@ const reply = (components, placement = 'canvas') => ({
     { version: '1.0', updateComponents: { surfaceId: 'report', components } },
   ],
 });
-// A report with Callout, Metric, Chart, Card, Badge and List: no design problems.
 const designed = [
   { id: 'root', component: 'Column', children: ['callout', 'metrics', 'chart', 'card'] },
   { id: 'callout', component: 'Callout', tone: 'success', title: 'Use Valkey', text: 'It is fast and open.' },
@@ -223,7 +222,6 @@ test('a route that accepts only an automatic tool choice is asked for the layout
   assert.match(lastText('azure', requests[1]), /calling slack_render/);
   t.mock.restoreAll();
 
-  // Claude Sonnet, Opus and Fable are catalogued with an automatic tool choice.
   const claude = await layoutTurn(t, 'anthropic', [{ text: 'Hello!' }, slackRender], { layout: slack });
   assert.deepEqual(claude.requests[1].tool_choice, { type: 'auto' });
 });

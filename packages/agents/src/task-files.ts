@@ -32,18 +32,12 @@ import { relation, type AgentTransaction } from './store.ts';
 
 type TaskSource = z.infer<typeof taskSourcesSchema>[number];
 type FileSource = Extract<TaskSource, { kind: 'attachment' | 'row-attachment' | 'file' | 'google-drive-file' }>;
-/** The task and owner a read is made for; recognition is charged to the owner's membership. */
 type Scope = { workspaceId: string; userId: string; membershipId: string; taskId: string };
 
-/**
- * How a task reads its file sources and instruction links: the chat reader, with the same budget and recognition, so
- * images reach image-reading families as images and others as recognised text.
- */
 export type TaskFileReading = {
   attachments?: AttachmentReader | undefined;
   files?: FileContent | undefined;
   google?: GoogleFileReader | undefined;
-  /** Reads a file on a task or its comments, or null when the owner cannot read that row. */
   rowFiles?:
     | {
         read(
@@ -53,13 +47,7 @@ export type TaskFileReading = {
         ): Promise<{ filename: string; mediaType: string; size: number; bytes: Uint8Array } | null>;
       }
     | undefined;
-  /** The owner's recognizer on the workspace recognition model, and the image size that model accepts. */
   recognition(scope: Scope): Promise<{ recognition: FileRecognition | undefined; maxImageBytes: number }>;
-  /**
-   * Fetches public links and keeps what each returned in the chat object store, so every later step of the task reads
-   * the same bytes; absent, instruction links are left to `web.fetch`. A file is kept only while the workspace's
-   * attachment storage `hasRoom` for it, as a chat link copy is.
-   */
   links?:
     | {
         fetch: FetchPublicFile;
@@ -69,19 +57,13 @@ export type TaskFileReading = {
     | undefined;
 };
 
-/** An owner message of the task, whose links are read. */
 export type TaskInstruction = { sequence: number; text: string };
 
-/**
- * Why a step stops on a file before the model. A file that cannot be read, or that gets no room, is named with why;
- * `unsupported` is storage that is not configured and `access`, `source` and `provider` an unavailable Drive file.
- */
 export type TaskFileStop =
   | { kind: 'unreadable'; name: string; reason: ReadFailure }
   | { kind: 'omitted'; name: string }
   | { kind: 'unsupported' | 'access' | 'source' | 'provider' };
 
-/** The step's reading family: what its model reads, its input window and what an image costs it. */
 export type TaskReadingFamily = {
   imageInput: boolean;
   maxInputTokens: number;
@@ -184,7 +166,6 @@ async function readSource(
     if (!failure) throw error;
     if (failure.kind === 'unreadable')
       return { kind: 'unreadable', name: `Google Drive file ${fileId}`, reason: failure.reason };
-    // A busy or slow Google is not the file's fault: the step retries.
     if (failure.cause === 'busy') throw new Error('task-google-file-busy');
     return { kind: failure.cause };
   }
@@ -214,11 +195,8 @@ async function readSource(
   };
 }
 
-/** One link fetch and the read of what it returned stop after 25 seconds, as a chat link does. */
 const linkDeadlineMs = 25_000;
-/** A kept link record is padded to this size, since the object store reads an object of a known size. */
 const keptRecordBytes = 8192;
-/** What a link of an owner message returned when it was first read, kept for every later step of the task. */
 const keptLinkSchema = z.discriminatedUnion('outcome', [
   z.strictObject({
     url: z.string(),
@@ -246,10 +224,6 @@ async function keptLink(objects: AttachmentBytes, key: string): Promise<KeptLink
   return keptLinkSchema.parse(JSON.parse(Buffer.from(body).toString('utf8')));
 }
 
-/**
- * Keeps what a link returned under `key`: a file's bytes first, then the record naming them. When another step kept
- * the link first, its record is the one returned.
- */
 async function keepLink(objects: AttachmentBytes, key: string, result: PublicFile) {
   let record: KeptLink;
   if (result.kind === 'file') {
@@ -275,12 +249,6 @@ async function keepLink(objects: AttachmentBytes, key: string, result: PublicFil
   return (await keptLink(objects, key)) ?? record;
 }
 
-/**
- * Reads the first five links of each owner message, three at a time. A link is fetched once, by the first step that
- * reads its message, and what it returned is kept; later steps read the kept copy. Web access being off is not kept,
- * so the link is read once it is on. A failed link is named, never fatal, and no link is fetched once the step's
- * file-reading time is spent.
- */
 async function readLinks(
   links: NonNullable<TaskFileReading['links']>,
   scope: Scope,
@@ -359,20 +327,13 @@ async function readLinks(
   };
 }
 
-/**
- * Reads a step's file sources in order, then the links in the owner's messages, into the step's file content within
- * half of the family's input window. A source that cannot be read, or that gets no room, stops the step and is named.
- * `receipts` are the sources read, with what was read.
- */
 export async function readTaskFiles(input: {
   reading: TaskFileReading;
   scope: Scope;
   family: TaskReadingFamily;
   sources: readonly FileSource[];
   instructions: readonly TaskInstruction[];
-  /** Ids of the Files the owner attached to a run that can upload them with the browser: if one cannot be read, it is named instead of stopping the step. */
   uploadable?: readonly string[] | undefined;
-  /** False once the step's file-reading time is spent; the remaining sources are not read. */
   withinAllowance: () => boolean;
 }): Promise<{ stop: TaskFileStop } | { content: TaskFileContent | null; receipts: TaskSource[] }> {
   const { reading, scope, family } = input;
@@ -388,7 +349,6 @@ export async function readTaskFiles(input: {
   for (const source of input.sources) {
     if (!input.withinAllowance()) break;
     const result = await readSource(reading, scope, source, options);
-    // A task's own files are context, not input the owner chose: one the step cannot read is skipped, not a stop.
     const optional = source.kind === 'row-attachment';
     if ('kind' in result) {
       if (optional) continue;
@@ -398,7 +358,6 @@ export async function readTaskFiles(input: {
       if (optional) continue;
       if (!(source.kind === 'file' && input.uploadable?.includes(source.fileId) && result.read.origin === 'tulipfarm'))
         return { stop: { kind: 'unreadable', name: result.read.name, reason: result.read.reading.reason } };
-      // Its contents were not read, so it carries no read receipt.
       uploadOnly = true;
       reads.push(result.read);
       continue;
@@ -421,20 +380,17 @@ export async function readTaskFiles(input: {
   return { content: [...content], receipts };
 }
 
-/** Why a run that can upload Files keeps an attached file it could not read, in the legacy text files. */
 export const uploadOnlyFile =
   'Its contents could not be read, so do not describe or guess them. It is attached to this run: upload it into a website with browser.upload and its fileId.';
 const uploadOnlyNotice =
   'An unreadable file with a file-id is still attached to this run: you cannot read its contents, but you can upload it into a website with browser.upload and that file id.';
 
-/** What the owner reads when a step stops on a file it names. */
 export function taskFileStopMessage(stop: Extract<TaskFileStop, { name: string }>): string {
   return stop.kind === 'unreadable'
     ? `The file ${JSON.stringify(stop.name)} could not be read. ${readFailureText(stop.reason)} Remove it or attach a readable copy, then continue the task.`
     : `The file ${JSON.stringify(stop.name)} was not read: the task's other files fill the model's reading budget. Its contents were not read. Remove some files, then continue the task.`;
 }
 
-/** What an `api.request` response kept for its task names: the bytes' key, and the URL it came from unless private. */
 const apiFileSchema = z.strictObject({
   name: z.string(),
   mediaType: z.string(),
@@ -445,16 +401,11 @@ const apiFileSchema = z.strictObject({
   private: z.boolean(),
 });
 
-/** How much of a response file one task `files.read` returns, since a step's prompt carries every result. */
 export const taskFileResultChars = 16_000;
 
 type ApiFileScope = { workspaceId: string; taskId: string };
 const apiFileKey = (scope: ApiFileScope, callId: string) => `${scope.workspaceId}/task-api/${scope.taskId}/${callId}`;
 
-/**
- * Keeps an `api.request` response body for every later step of the task to read with `files.read`, by the call's id.
- * False when the workspace's attachment storage has no room for it; a call kept before keeps its first record.
- */
 export async function keepTaskApiFile(
   links: NonNullable<TaskFileReading['links']>,
   scope: ApiFileScope & { callId: string },
@@ -483,11 +434,6 @@ export async function keepTaskApiFile(
   return true;
 }
 
-/**
- * `files.read` in a task: reads one response file this task kept, by its source, as text within `maxChars`. It runs
- * inside the step's transaction, so images are not recognised. Another task's file, or a source it did not keep, is not
- * found.
- */
 export async function readTaskApiFile(
   objects: AttachmentBytes | undefined,
   scope: ApiFileScope,
@@ -525,10 +471,6 @@ export async function readTaskApiFile(
   return { ...shell, file: taskFileBlock(read, { imageInputTokens: 0 }, maxChars - JSON.stringify(shell).length) };
 }
 
-/**
- * `files.read` in a task for a file on a task's description or comment, read under the owner's row read access. Like
- * `readTaskApiFile` it runs inside the step's transaction, so it reads text; images reach the agent with its brief.
- */
 export async function readTaskRowFile(
   tx: AgentTransaction,
   owner: HumanActor,

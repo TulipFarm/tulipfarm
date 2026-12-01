@@ -62,7 +62,6 @@ export function createGitHubReads(options: {
     });
   }
   async function selection(tx: AuthorizationTransaction, context: GitHubContext) {
-    // A chat stops reading through an account its member turned off for chats, as if none were selected.
     const chatOff =
       typeof context === 'string' && chatUseFilter(tx)
         ? `AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_github_accounts')} a WHERE a.id=s.account_id AND NOT a.use_for_chat)`
@@ -151,14 +150,6 @@ export function createGitHubReads(options: {
     };
   }
   return {
-    /**
-     * The access token and login of the account a coding run in this chat turn clones with: the member's account named
-     * by `login` when it is on for coding, else their oldest active account on for coding. Null when the named login is
-     * not one of their accounts or is off for coding, or when none of their accounts is on for coding. The caller hands
-     * the token only to an execution backend that keeps it out of the machine. Without `runId` the turn must be
-     * processing; with it, the turn waits on that run, so the run must be the member's approved run of this turn and
-     * be running.
-     */
     async cloneToken(
       workspaceId: string,
       actor: HumanActor,
@@ -193,10 +184,6 @@ export function createGitHubReads(options: {
       );
       return { token, login: chosen.login };
     },
-    /**
-     * The access token and login of the member's GitHub account on for coding for an active code session.
-     * Verifies the session exists in `tf_code_sessions`, belongs to the actor, and is not in a terminal stage.
-     */
     async codeSessionToken(
       workspaceId: string,
       actor: HumanActor,
@@ -357,7 +344,6 @@ export function createGitHubReads(options: {
     async select(workspaceId: string, userId: string, conversationId: GitHubContext, input: unknown) {
       const value = selectAccountSchema.parse(input);
       const account = value.accountId ? await options.accounts.status(workspaceId, userId, value.accountId) : null;
-      // Chats only pick accounts their member turned on for chats.
       if (account && (account.state !== 'active' || !account.useForChat))
         throw new GitHubReadError('selection-conflict');
       return authorized(workspaceId, userId, conversationId, async (tx, actor) => {

@@ -18,7 +18,6 @@ export type GoogleView =
 
 type BinaryView = Extract<GoogleView, { kind: 'binary' }>;
 
-/** True when a fresh read returned the same file, so its viewer can stay open where the reader left it. */
 export function sameBinary(a: BinaryView, b: BinaryView) {
   if (a.filename !== b.filename || a.mediaType !== b.mediaType || a.bytes.byteLength !== b.bytes.byteLength)
     return false;

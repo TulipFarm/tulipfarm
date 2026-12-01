@@ -30,7 +30,6 @@ const savedRowSchema = z.object({
   sources: z.unknown(),
 });
 
-/** Authorization is the caller's job. This read never collects context or creates refresh work. */
 export async function readSavedRecommendations(
   tx: AuthorizationTransaction & { commonVersion?: number },
   membershipId: string,

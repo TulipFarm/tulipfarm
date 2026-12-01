@@ -74,7 +74,6 @@ export async function recoverableTaskModels(tx: AgentTransaction, taskId: string
     );
 }
 
-// Recovery retains accounting only. It cannot turn a lost publication into a decision.
 export async function recoverTaskModelUsage(
   tx: AgentTransaction,
   model: ModelContinuity,

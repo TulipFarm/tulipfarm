@@ -15,12 +15,10 @@ export type Confirmation = {
   description: ReactNode;
   action: string;
   destructive?: boolean;
-  /** Resolves to null when done, or to the reason it failed; the dialog stays open on failure. */
   run: () => Promise<string | null>;
   body?: ReactNode;
 };
 
-/** One controlled confirmation for menu actions, so a menu item can open it after the menu closes. */
 export function useConfirmation() {
   const [current, setCurrent] = useState<Confirmation | null>(null);
   const [pending, setPending] = useState(false);

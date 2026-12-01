@@ -21,9 +21,6 @@ type Outcome =
   | { kind: 'no-workspace' }
   | { kind: 'error'; message: string; workspaceId: string | null; retry: 'connect' | 'check' };
 
-// GitHub's callback code and state work once. The attempt lives outside the component so that a
-// remount (a session refresh, or React re-running the effect) reuses it instead of posting the
-// stripped URL again and reporting a used callback after a successful connection.
 let attempt: {
   key: string;
   params: GitHubReturnParams;
@@ -118,7 +115,6 @@ function GitHubCallbackResult({ userId }: { userId: string }) {
       completion
         ?.then(async result => {
           await changed(result.workspaceId, 'github-personal').catch(() => {});
-          // Coming back from GitHub is not proof of a connection; only an active account is.
           settle(
             result.account.state === 'active' && result.account.identity
               ? { kind: 'connected', login: result.account.identity.login, workspaceId: result.workspaceId }

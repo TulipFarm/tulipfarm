@@ -73,27 +73,22 @@ export async function captureEvidence(page, path) {
   );
 }
 
-/** A model picker row: its accessible name starts with the model's name, then any unavailable note and its cost meter. */
 const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** The composer's model menu button, optionally for one chosen model; its name also says where the model runs. */
 export function modelPicker(page, name) {
   return page.getByRole('button', { name: new RegExp(`^Model: ${name ? `${escapeRegExp(name)}(, on .+)?$` : ''}`) });
 }
 
-/** Wait until a chosen model's default has finished saving: the picker is disabled while it saves. */
 export async function modelPickerSaved(page, name) {
   const handle = await modelPicker(page, name).elementHandle();
   await page.waitForFunction(button => !button.disabled, handle);
 }
 
-/** A model in the composer's model menu: a choice, or a submenu when several sources offer it. */
 export function modelOption(page, name) {
   const label = new RegExp(`^${escapeRegExp(name)}(?=,| Unavailable|$)`);
   return page.getByRole('menuitemradio', { name: label }).or(page.getByRole('menuitem', { name: label }));
 }
 
-/** Open the chat list through the sidebar's Chats link, expanding the collapsed mobile sidebar first. */
 export async function openChatList(page) {
   const link = page.getByRole('link', { name: 'Chats', exact: true }).first();
   if (!(await link.isVisible()))
@@ -104,10 +99,6 @@ export async function openChatList(page) {
   await link.click();
 }
 
-/**
- * Empty a rich-text editor the way a person does. `fill('')` selects the text in the DOM and presses Delete at once;
- * under load the key can arrive before ProseMirror reads that selection, so the draft survives the clear.
- */
 export async function clearEditor(editor) {
   await editor.press('ControlOrMeta+a');
   await editor.press('Delete');

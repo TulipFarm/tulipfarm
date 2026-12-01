@@ -16,7 +16,6 @@ import { keepBackedSearch } from './fake-keep.mjs';
 const allKinds = ['code', 'discussions', 'docs', 'issues', 'pulls'];
 const itemKinds = { doc: 'docs', issue: 'issues' };
 
-// Search has a bounded deadline. Retry only the storage deadline so host load cannot hide an authorization result.
 async function bounded(operation) {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -27,7 +26,6 @@ async function bounded(operation) {
   }
 }
 
-// A GitHub connection whose repositories, per-kind permissions, scope and credential the test changes between passes.
 function fakeGitHub() {
   const account = { generation: 1, revoked: false };
   const repos = new Map();

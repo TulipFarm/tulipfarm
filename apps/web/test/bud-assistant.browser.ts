@@ -272,7 +272,6 @@ test(
           'popup opens inward from its corner',
         );
       };
-      // The new-chat home docks Bud in the header, so the floating launcher is checked on the chats list.
       await page.goto(`${origin}/acme/chat`);
       await page.getByRole('button', { name: /Open quick chat$/ }).waitFor();
       while (!commands.some(command => command.kind === 'bootstrap')) await delay(50);
@@ -594,7 +593,6 @@ test(
       assert.equal(await composer.innerText(), 'Give me one quick next step', 'failed sends retain the draft');
       failSend = false;
       await popup.getByRole('button', { name: 'Refresh before editing', exact: true }).click();
-      // A rejected send recovers in place: the alert clears and the draft stays in the composer.
       await popup.getByRole('alert').filter({ hasText: 'server rejected this input' }).waitFor({ state: 'hidden' });
       assert.equal(await composer.innerText(), 'Give me one quick next step');
       assert.equal(await popup.getByRole('button', { name: 'Review retained input', exact: true }).count(), 0);
@@ -732,7 +730,6 @@ test(
       await page.keyboard.press('Escape');
       await popup.waitFor({ state: 'hidden' });
       const savedCorner = await dock.getAttribute('data-corner');
-      // The sidebar no longer links to Calendar; change route in the app, as back and forward do, to keep its state.
       await page.evaluate(() => {
         history.pushState(history.state, '', '/acme/calendar');
         dispatchEvent(new PopStateEvent('popstate', { state: history.state }));

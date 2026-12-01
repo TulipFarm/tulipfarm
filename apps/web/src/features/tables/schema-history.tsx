@@ -171,7 +171,6 @@ function RevertChange({
   workspaceSlug: string;
 }) {
   const navigate = useNavigate();
-  // One chat per attempt, so a retry after a lost response opens the same chat instead of another.
   const chatId = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -216,7 +215,6 @@ function RevertChange({
   );
 }
 
-/** Names a revert by the change it reversed, linking to that change's entry. */
 function RevertedHeading({ id, changes }: { id: string; changes: string[] | null }) {
   const shown = changes?.slice(0, 3) ?? [];
   const more = (changes?.length ?? 0) - shown.length;

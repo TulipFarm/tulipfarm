@@ -56,7 +56,6 @@ const { modelNativeTools } = await import('../src/model.ts');
 const { runImageChoice } = await import('../src/image-generation.ts');
 const { creditUnitsForProviderCost } = await import('@tulipfarm/workspace-storage/credits');
 
-/** A PNG with an ancillary `caBX` chunk after IHDR, standing in for a C2PA manifest the provider signed. */
 async function signedPng() {
   const image = Buffer.from(await png(8, 6));
   const type = Buffer.from('caBX'),
@@ -70,10 +69,6 @@ async function signedPng() {
   return Buffer.concat([image.subarray(0, afterHeader), length, type, data, crc, image.subarray(afterHeader)]);
 }
 
-/**
- * A workspace with a member who owns a task agent that lists images.generate, a Posters folder, and a task engine whose
- * model answers with `decisions` in order. Image requests go to `state.draw(signal, n)`, which answers one signed PNG.
- */
 async function setup(t, { choose = runImageChoice } = {}) {
   const db = await fixture();
   let runtime;
@@ -254,12 +249,10 @@ test(
     ).rows;
     assert.equal(calls.length, 2);
 
-    // 1. No folder: refused before anything is generated or charged.
     assert.equal(calls[0].status, 'completed');
     assert.equal(calls[0].result.error, 'destination-required');
     assert.match(calls[0].result.instruction, /folder/);
 
-    // 2. A folder the owner can add to: one image, saved byte for byte.
     assert.equal(calls[1].status, 'completed');
     assert.equal(calls[1].result.error, undefined);
     assert.equal(providerCalls.length, 1, 'only the call with a destination reaches the provider');
@@ -324,10 +317,6 @@ test(
   },
 );
 
-/**
- * A provider request that waits for its signal. One left running past `lateMs` answers with an image anyway, as a
- * provider does when nothing cancels the request.
- */
 const hang = (signal, answer, aborted, lateMs = 8000) =>
   new Promise((resolve, reject) => {
     const late = setTimeout(() => resolve(answer()), lateMs);
@@ -349,7 +338,6 @@ test(
     const f = await setup(t);
     const aborted = [];
     f.state.draw = async (signal, n) => {
-      // The task's active time runs out while the provider is drawing both images.
       if (n === 2)
         await f.db.platform.query(
           `UPDATE ${f.table('tf_agent_task_activity')} SET expires_at=clock_timestamp() WHERE status='running'`,
@@ -367,7 +355,6 @@ test(
       (await f.db.platform.query(`SELECT state FROM ${f.table('tf_image_generations')} ORDER BY ordinal`)).rows.map(
         row => row.state,
       );
-    // Long enough for a request nothing cancelled to answer late.
     for (let n = 0; n < 240 && (await generations()).includes('pending'); n++)
       await new Promise(resolve => setTimeout(resolve, 50));
 
@@ -390,7 +377,6 @@ test(
 test('concurrent images of one call never spend past the task allowance', { timeout: 120000 }, async t => {
   const hold = creditUnitsForProviderCost(40000000000n);
   const f = await setup(t, {
-    // Earlier spend in the task's flow leaves room for one and a half images when the call runs.
     choose: async (tx, runId) => {
       const flow = (
         await f.db.platform.query(
@@ -406,14 +392,12 @@ test('concurrent images of one call never spend past the task allowance', { time
           )
         ).rows[0].spent,
       );
-      // Units per pico-USD are linear, so the filler's charge matches its provider cost under the flow's rounding.
       const perPico = hold / 40000000000n;
       const filler = (100n * 1_000_000_000_000n - spent - (hold * 3n) / 2n) / perPico;
       await f.db.platform.query(
         `INSERT INTO ${f.table('tf_credit_usage')} (id,flow_id,model_id,activity,reserved,charged,provider_pico_usd,pricing_revision) VALUES ($1,$2,'acme-chat','agent',$3,$3,$4,'test')`,
         [`test:${randomUUID()}`, flow, (filler * perPico).toString(), filler.toString()],
       );
-      // Hold the credit lock briefly so the images' allowance checks overlap, as they do across busy connections.
       const key = [`${f.w.names.schema}:credits`];
       await f.db.platform.query('SELECT pg_advisory_lock(hashtextextended($1, 761040))', key);
       setTimeout(() => void f.db.platform.query('SELECT pg_advisory_unlock(hashtextextended($1, 761040))', key), 500);
@@ -443,7 +427,6 @@ test('concurrent images of one call never spend past the task allowance', { time
 test('knowledge spend in the task flow counts against the image allowance', { timeout: 120000 }, async t => {
   const hold = creditUnitsForProviderCost(40000000000n);
   const f = await setup(t, {
-    // Earlier knowledge retrieval in the task's flow leaves room for one and a half images when the call runs.
     choose: async (tx, runId) => {
       const flow = (
         await f.db.platform.query(

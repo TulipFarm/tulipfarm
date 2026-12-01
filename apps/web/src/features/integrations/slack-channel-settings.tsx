@@ -176,7 +176,6 @@ export function SlackChannelSettingsTab({ workspaceId }: { workspaceId: string }
       key: 'channel',
       header: 'Channel',
       cell: row => (
-        // Sprout's row button doesn't constrain its width, so cap it here to truncate long names.
         <span className="flex max-w-64 min-w-0 items-center gap-2 sm:max-w-88">
           <span className="inline-flex shrink-0 text-muted-foreground">
             {row.setting.private ? (
@@ -304,7 +303,6 @@ export function SlackChannelSettingsTab({ workspaceId }: { workspaceId: string }
                 Reactions <Count value={counts.reactions} />
               </ToggleGroupItem>
             </ToggleGroup>
-            {/* Kept mounted so the announcement is reliable; sits in the toolbar so saving doesn't shift the table. */}
             {data.canManage && !notice && (
               <p className="text-sm text-muted-foreground sm:ml-auto">
                 Select a channel to edit its agent, replies or reactions.
@@ -327,8 +325,6 @@ export function SlackChannelSettingsTab({ workspaceId }: { workspaceId: string }
               narrow="stack"
               onRowClick={edit}
               actions={row => (
-                // The row's channel button is the keyboard path; this is the pointer target.
-                // Stacked cards are tappable as a whole, so the chevron is hidden there.
                 <span className="@max-[36rem]/sprout-table:hidden">
                   <Button
                     variant="ghost"
@@ -407,7 +403,6 @@ function ChannelEditor({
   const [confirmClose, setConfirmClose] = useState(false);
   const agentInputId = useId();
   const reactionInputId = useId();
-  // Sprout's combobox input keeps Escape even with its list closed, so pass it on to close the sheet.
   const escapeClosedList = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Escape' && event.currentTarget.getAttribute('aria-expanded') !== 'true') requestClose();
   };

@@ -148,7 +148,6 @@ export function AgentToolPicker({
       .toLowerCase()
       .includes(search.trim().toLowerCase());
   const shown = toolApps.filter(app => [...app.read, ...app.change].some(tool => matches(tool, app.label)));
-  // An error is fixed by changing selections in the catalog, so it stays open while one shows.
   const catalogOpen = adding || !!error;
   return (
     <div className="grid gap-4">
@@ -258,7 +257,6 @@ export function AgentToolPicker({
                 const tools = [...app.read, ...app.change];
                 const selected = tools.filter(tool => value.includes(tool));
                 const changing = selected.filter(tool => changingTools.has(tool)).length;
-                // Too many actions is fixed by unchecking some, so only groups holding selections show the error.
                 const flagged = error && selected.length ? error : undefined;
                 const expanded = open.has(app.key) || !!flagged || !!search.trim();
                 const reads = app.read.filter(tool => matches(tool, app.label));

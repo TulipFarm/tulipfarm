@@ -105,7 +105,6 @@ export type ResponseBody =
   | { kind: 'text'; text: string }
   | { kind: 'none' }
   | { kind: 'omitted'; reason: 'too-large' | 'binary'; bytes: number | null; contentType: string | null }
-  /** A body saved as a file of the chat or task, read with `files.read` by `source`. */
   | { kind: 'file'; source: string; name: string; contentType: string | null; bytes: number };
 
 export type ApiCallSent = {
@@ -115,7 +114,6 @@ export type ApiCallSent = {
   response: { status: number; durationMs: number; headers: Record<string, string>; body: ResponseBody };
   authentication?: AuthHint;
   secrets: { name: string; placement: Placement }[];
-  /** The host is on the operator's private host list, so only the member who made the call may see the response. */
   privateHost?: true;
   untrusted: true;
   note?: string;
@@ -129,7 +127,6 @@ export type ApiCallFailed = {
 };
 export type ApiCallResult = ApiCallSent | ApiCallFailed;
 
-/** What a tool returns while a change waits for its member's decision. */
 export type ApiCallWaiting = { provider: 'api-call'; kind: 'waiting'; callId: string };
 export const apiCallWaitingSchema = z.strictObject({
   provider: z.literal('api-call'),
@@ -216,7 +213,6 @@ export const apiCallViewSchema = z.strictObject({
     z.strictObject({ kind: z.literal('task'), taskId: z.uuid() }),
   ]),
 });
-/** `sending` also covers an approved change that has not been claimed yet; `rejected` and `expired` cover undecided ones. */
 export type ApiCallView = z.infer<typeof apiCallViewSchema>;
 
 export const apiCallDecisionSchema = z.strictObject({

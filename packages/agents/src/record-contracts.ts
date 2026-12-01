@@ -15,7 +15,6 @@ import {
 } from '@tulipfarm/tables/query';
 
 export const agentRecordValueSchema = valueSchema;
-// unavailableFileIds lists stored file ids the reader cannot open, as on the human table API.
 export const agentRecordSchema = z.strictObject({
   id: recordIdSchema,
   token: z.uuid().optional(),
@@ -42,7 +41,6 @@ export const agentRecordListSchema = z.strictObject({
   nextCursor: z.uuid().nullable(),
 });
 
-/** Query capabilities without the labels and options already present in appliedDefinition. */
 export const agentQueryCapabilitiesSchema = z.strictObject({
   fields: z.array(
     z.strictObject({

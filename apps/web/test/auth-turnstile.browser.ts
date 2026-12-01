@@ -53,7 +53,6 @@ test(
       assert.equal(await page.getByRole('link', { name: 'log in' }).getAttribute('href'), '/login?redirect=%2F');
       const demo = page.locator('aside[aria-hidden="true"]');
       await demo.locator(':scope > *').waitFor();
-      // The demo keeps ticking, so read both layout heights (untransformed by its entry animation) in one frame.
       const { before, after } = await demo.evaluate(aside => {
         document.documentElement.dataset.analyticsConsent = 'open';
         const content = aside.firstElementChild;

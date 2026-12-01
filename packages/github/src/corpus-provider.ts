@@ -35,15 +35,12 @@ import {
 } from './accounts.ts';
 
 type Accounts = Pick<ReturnType<typeof createGitHubAccounts>, 'withReadCredential'>;
-// Transient failures (network, timeout, 5xx) are retried in place before the engine isolates the item or repository.
 const requestAttempts = 4;
 const retryBaseMs = 500;
 const retryCapMs = 8000;
-// Below this share of the hourly budget, requests are spread evenly until the reset; the reserve is left for interactive reads.
 const paceBelowRatio = 0.2;
 const rateReserveRatio = 0.05;
 const maxPaceMs = 10_000;
-// GraphQL and REST have separate GitHub budgets.
 const budgetKey = (token: string, endpoint: DependencyEndpoint) =>
   `${createHash('sha256').update(token).digest('hex').slice(0, 32)}:${endpoint === 'github-graphql' ? 'graphql' : 'core'}`;
 const repositorySchema = z.object({
@@ -108,7 +105,6 @@ const commitFileSchema = z.object({
 });
 export type GitHubCommitFile = z.infer<typeof commitFileSchema>;
 const commitDetailSchema = commitSchema.extend({ files: z.array(commitFileSchema).max(limits.commitFiles).optional() });
-// The Git database view of a commit has no GitHub logins or files; it stands in when GitHub cannot return the diff.
 const gitCommitSchema = z.object({
   sha: z.string().regex(shaPattern),
   tree: z.object({ sha: z.string().regex(shaPattern) }).optional(),
@@ -129,13 +125,11 @@ const treeEntrySchema = z.object({
   size: z.number().int().nonnegative().optional(),
 });
 type TreeEntry = z.infer<typeof treeEntrySchema>;
-// Git's empty tree, in SHA-1 and SHA-256 repositories: the root of a commit with no files.
 const emptyTrees = new Set([
   '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
   '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321',
 ]);
 const treeSchema = z.object({ truncated: z.boolean().optional(), tree: z.array(treeEntrySchema).max(200000) });
-// A comparison lists changed files only on its first page, and never more than 300 for the whole comparison.
 const compareFileLimit = 300;
 const compareFilesSchema = z.object({
   status: z.enum(['ahead', 'behind', 'diverged', 'identical']),
@@ -144,7 +138,6 @@ const compareFilesSchema = z.object({
     .max(compareFileLimit)
     .optional(),
 });
-// Incremental listings re-read anything updated this long before the previous listing started, absorbing clock skew.
 const markOverlapMs = 5 * 60 * 1000;
 const contentSchema = z.object({
   type: z.enum(['file', 'symlink']),
@@ -208,7 +201,6 @@ type GitHubDiscussion = Omit<z.infer<typeof discussionPageSchema>, 'comments'> &
 };
 const documentExtensions = /\.(?:md|markdown|mdx|mdown|txt|text|rst|adoc|asciidoc|org)$/i;
 const documentNames = /(?:^|\/)(?:README|CHANGELOG|CHANGES|CONTRIBUTING|LICENSE|NOTICE|AUTHORS|CODEOWNERS|SECURITY)$/i;
-/** Labels a file as documentation (`doc`); every other file is `code`. The label never decides whether a file is indexed. */
 export const isGitHubDocumentPath = (path: string) => documentExtensions.test(path) || documentNames.test(path);
 export const githubFileKind = (path: string): 'doc' | 'code' => (isGitHubDocumentPath(path) ? 'doc' : 'code');
 const binaryExtensions: Record<string, string> = {
@@ -290,15 +282,9 @@ const binaryExtensions: Record<string, string> = {
   numbers: 'application/vnd.apple.numbers',
 };
 const extension = (path: string) => /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? '';
-/** Known binary formats get one metadata placeholder instead of text parts; other files are sniffed when read. */
 export const isGitHubBinaryPath = (path: string) => Object.hasOwn(binaryExtensions, extension(path));
 const mediaTypeOf = (path: string) => binaryExtensions[extension(path)] ?? 'application/octet-stream';
-/**
- * Whether a default-branch file is indexed. Every file is, with no built-in exclusions; a source's own opt-out
- * patterns compose with this check.
- */
 export const githubPathIndexable = (path: string) => path.length > 0;
-// Content extraction for binary files (for example OCR). Without an extractor a binary file is a metadata placeholder.
 export type GitHubBinaryFile = {
   path: string;
   mediaType: string;
@@ -336,7 +322,6 @@ function repository(body: RepositoryBody): GitHubRepository {
   };
 }
 type Phase = 'docs' | 'code' | 'issues' | 'discussions' | 'commits';
-// Commits come last: a long history never delays the other kinds of a repository.
 function phases(selection: GitHubCorpusSelection): Phase[] {
   return [
     ...(selection.kinds.includes('docs') ? ['docs' as const] : []),
@@ -352,12 +337,10 @@ function nextPhase(selection: GitHubCorpusSelection, current: Phase) {
   return next ? `${next}:` : null;
 }
 const filePhase = (phase: string): phase is 'docs' | 'code' => phase === 'docs' || phase === 'code';
-// The phase after every file phase, used when one comparison stands in for the docs and code listings.
 function afterFiles(selection: GitHubCorpusSelection) {
   const next = phases(selection).find(phase => !filePhase(phase));
   return next ? `${next}:` : null;
 }
-// The later of the selection's cutoff and the previous listing's start less a small overlap; undefined lists everything.
 const issueTime = (second: number) => new Date(second * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 function issueCursor(state: string) {
   if (!state || /^\d{1,9}$/.test(state)) return null;
@@ -377,9 +360,7 @@ function since(selection: GitHubCorpusSelection, mark: string | undefined) {
   return Number.isFinite(time) ? new Date(time).toISOString().replace(/\.\d{3}Z$/, 'Z') : undefined;
 }
 const hashPath = (path: string) => createHash('sha256').update(path).digest('hex');
-// Native IDs keep the full path up to 1,024 bytes; a longer path is identified by its hash and kept in `path`.
 const pathRef = (path: string) => (Buffer.byteLength(path) > 1024 ? `/h/${hashPath(path)}` : path);
-// Part 1 keeps the plain ID, so an item that later grows into parts keeps its first document.
 const partRest = (part: number, ref: string) => (part > 1 ? `/p/${part}/${ref}` : ref);
 type Native = {
   kind: 'doc' | 'code' | 'issue' | 'pull' | 'discussion' | 'commit';
@@ -393,7 +374,6 @@ function native(nativeId: string, repositoryId: string): Native {
   if (!match || match[2] !== repositoryId) throw new GitHubCorpusError('invalid-selection');
   const kind = match[1] as Native['kind'];
   let rest = match[3] ?? '';
-  // A commit is identified by its SHA alone and is never split into parts.
   if (kind === 'commit') {
     if (rest === '/denied') return { kind, part: 1, ref: rest, hash: null, marker: true };
     if (!shaPattern.test(rest)) throw new GitHubCorpusError('invalid-selection');
@@ -405,7 +385,6 @@ function native(nativeId: string, repositoryId: string): Native {
     part = Number(parted[1]);
     rest = parted[2] ?? '';
   }
-  // Marks a kind the connection cannot read in a repository it can still see.
   if (!parted && rest === '/denied') return { kind, part, ref: rest, hash: null, marker: true };
   if (kind !== 'doc' && kind !== 'code') {
     if (!/^[1-9][0-9]{0,9}$/.test(rest)) throw new GitHubCorpusError('invalid-selection');
@@ -417,7 +396,6 @@ function native(nativeId: string, repositoryId: string): Native {
   }
   const hashed = /^\/h\/([a-f0-9]{64})$/.exec(rest);
   if (hashed) return { kind, part, ref: rest, hash: hashed[1] ?? '', marker: false };
-  // Markers for an omitted tree; earlier versions listed `/truncated-tree`.
   if (!parted && (rest === '/truncated-tree' || /^\/truncated\/[a-f0-9]{40,64}$/.test(rest)))
     return { kind, part, ref: rest, hash: null, marker: true };
   throw new GitHubCorpusError('invalid-selection');
@@ -427,7 +405,6 @@ const partTitle = (title: string, part: number, parts: number) => {
   return `${title.slice(0, 512 - suffix.length)}${suffix}`;
 };
 const commentParts = (comments: number) => Math.max(1, Math.ceil(comments / limits.commentsPerPart));
-// Part `part` of an issue holds the description (part 1 only) and that part's page of comments.
 export function serializeGitHubIssue(
   full: string,
   issue: Issue,
@@ -458,7 +435,6 @@ export function serializeGitHubIssue(
     );
   return `${lines.join('\n')}\n`;
 }
-// Part `part` of a discussion holds the description (part 1 only) and that part's comments with all their replies.
 export function serializeGitHubDiscussion(full: string, discussion: GitHubDiscussion, part = 1) {
   const parts = commentParts(discussion.comments.totalCount);
   const lines = [
@@ -491,7 +467,6 @@ export function serializeGitHubDiscussion(full: string, discussion: GitHubDiscus
   return `${lines.join('\n')}\n`;
 }
 
-// The parser accepts only line breaks and tabs among control characters.
 const printableText = (value: string) => value.replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\n\t]/gu, '\uFFFD');
 const inlineCode = (value: string) => {
   const ticks = '`'.repeat(Math.max(1, ...[...value.matchAll(/`+/g)].map(match => match[0].length + 1)));
@@ -506,9 +481,7 @@ function commitPerson(git: z.infer<typeof gitPersonSchema>, user: z.infer<typeof
   const login = user ? `@${user.login}` : '';
   return name && login ? `${name} (${login})` : name || login || 'an unknown author';
 }
-/** Why a commit's file list is incomplete: GitHub's 3,000-file cap, or a page GitHub could not return. */
 export type GitHubCommitFilesTruncation = 'file-limit' | 'unavailable';
-// One commit: its full message, author and committer, parents and every changed file GitHub lists. Diffs are not included.
 export function serializeGitHubCommit(
   full: string,
   commit: Commit,
@@ -556,7 +529,6 @@ export function serializeGitHubCommit(
 
 type Encoding = 'utf-8' | 'utf-16le' | 'utf-16be' | 'binary';
 const sniffBytes = 8000;
-// Byte-order marks pick UTF-8 or UTF-16; otherwise a NUL byte marks a binary file.
 function sniff(head: Uint8Array): { encoding: Encoding; bom: number } {
   if (head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf) return { encoding: 'utf-8', bom: 3 };
   if (head[0] === 0xff && head[1] === 0xfe) return { encoding: 'utf-16le', bom: 2 };
@@ -564,7 +536,6 @@ function sniff(head: Uint8Array): { encoding: Encoding; bom: number } {
   return { encoding: head.subarray(0, sniffBytes).includes(0) ? 'binary' : 'utf-8', bom: 0 };
 }
 const boundarySearchBytes = 16 * 1024;
-// The first part boundary at or after `position`: just past a line break within reach, else the next character start.
 function boundary(window: Uint8Array, offset: number, position: number, size: number, encoding: Encoding) {
   if (position >= size) return size;
   const at = (index: number) => window[index - offset] ?? 0;
@@ -589,14 +560,11 @@ function decode(bytes: Uint8Array, encoding: Encoding) {
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     } catch {
-      // Not UTF-8: read as Windows-1252 (a superset of Latin-1) so legacy text stays readable.
       text = new TextDecoder('windows-1252').decode(bytes);
     }
-  // The parser accepts only line breaks and tabs among control characters.
   return text.replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\n\t]/gu, '\uFFFD');
 }
 
-// Runs one operation with the caller's own personal GitHub account. Every corpus request is made with this identity only.
 export function createGitHubCorpusProvider(options: {
   accounts: Accounts;
   fetcher?: typeof fetch;
@@ -650,7 +618,6 @@ export function createGitHubCorpusProvider(options: {
       throw new GitHubCorpusError('transient');
     }
   }
-  // Retries transient failures (network, timeout, 5xx) in place; denials, credential and rate-limit failures are final.
   async function retrying<T>(operation: () => Promise<T>) {
     for (let attempt = 1; ; attempt++) {
       try {
@@ -658,14 +625,12 @@ export function createGitHubCorpusProvider(options: {
       } catch (error) {
         if (!(error instanceof GitHubCorpusError) || error.code !== 'transient' || attempt >= requestAttempts)
           throw error;
-        // Jittered exponential backoff; a server-provided retry-after is honoured when it is short.
         if (error.retryAfterMs !== null && error.retryAfterMs > retryCapMs) throw error;
         const backoff = Math.min(retryCapMs, retryBaseMs * 2 ** (attempt - 1)) * (0.5 + random() / 2);
         await sleep(Math.max(backoff, error.retryAfterMs ?? 0));
       }
     }
   }
-  // Spends the remaining budget evenly until the reset, and pauses before the reserve kept for interactive reads.
   async function pace(key: string) {
     const budget = budgets.get(key);
     if (!budget) return;
@@ -694,7 +659,6 @@ export function createGitHubCorpusProvider(options: {
     });
     if (budgets.size > 1000) budgets.delete(budgets.keys().next().value as string);
   }
-  // Maps transport, credential, rate-limit and server failures before any body is read.
   async function open(
     token: string,
     endpoint: DependencyEndpoint,
@@ -760,7 +724,6 @@ export function createGitHubCorpusProvider(options: {
     }
     return response;
   }
-  // JSON and other metadata responses are read whole up to `responseBytes`; file content uses `blob` instead.
   function call(
     token: string,
     endpoint: DependencyEndpoint,
@@ -812,8 +775,6 @@ export function createGitHubCorpusProvider(options: {
     const next = /<[^>]*>;\s*rel="next"/.test(response.headers.get('link') ?? '');
     return { status: response.status, text, json, next };
   }
-  // Streams a raw Git blob. The network time allowed grows with the blob's size, up to `blobTimeoutMs`; time the caller
-  // spends between reads does not count, so a caller may process each part before reading the next.
   async function* blob(token: string, repositoryId: string, sha: string, bytes: number) {
     const budget = Math.min(limits.blobTimeoutMs, limits.requestTimeoutMs + Math.ceil(bytes / limits.partBytes) * 1000);
     let waited = 0;
@@ -897,7 +858,6 @@ export function createGitHubCorpusProvider(options: {
       { accept: 'application/vnd.github.sha' },
     );
     if (response.status === 409 || response.status === 422) return null;
-    // The repository itself is readable, so a missing or forbidden branch means the contents permission is missing.
     if (response.status === 403 || response.status === 404) throw new GitHubCorpusError('forbidden');
     if (response.status !== 200) throw new GitHubCorpusError('invalid-response');
     return parse(z.string().regex(/^[a-f0-9]{40,64}$/), response.text().trim());
@@ -952,7 +912,6 @@ export function createGitHubCorpusProvider(options: {
       path,
     );
   }
-  // GitHub can truncate one directory listing. The omission is a visible skip, so partial coverage never reads as complete.
   function omitted(body: RepositoryBody, kind: 'doc' | 'code', commit: string, tree: string, accessedAt: string) {
     return observation(
       String(body.id),
@@ -965,8 +924,6 @@ export function createGitHubCorpusProvider(options: {
       'excluded',
     );
   }
-  // A kind the connection cannot read in a repository it can see. The marker is reported, never read, and the
-  // repository's other kinds keep syncing.
   function denied(body: RepositoryBody, phase: Phase, accessedAt: string, selection: GitHubCorpusSelection) {
     const kinds: GitHubItemObservation['kind'][] =
       phase === 'docs'
@@ -994,7 +951,6 @@ export function createGitHubCorpusProvider(options: {
       ),
     );
   }
-  // Without a cutoff the whole history is in scope.
   const inWindow = (selection: GitHubCorpusSelection, time: string) =>
     !selection.after || Date.parse(time) >= Date.parse(`${selection.after}T00:00:00Z`);
   async function tree(token: string, body: RepositoryBody, sha: string, recursive = false) {
@@ -1008,10 +964,6 @@ export function createGitHubCorpusProvider(options: {
     if (response.status !== 200) throw new GitHubCorpusError('invalid-response');
     return parse(treeSchema, response.json());
   }
-  /**
-   * A commit's root tree. GitHub answers 404 for the tree of a commit with no files (git's empty tree), so a missing
-   * root is checked against the commit itself: an empty root lists no files, anything else stays an invalid cursor.
-   */
   async function rootTree(token: string, body: RepositoryBody, commit: string, recursive = false) {
     try {
       return await tree(token, body, commit, recursive);
@@ -1024,7 +976,6 @@ export function createGitHubCorpusProvider(options: {
       throw error;
     }
   }
-  // The whole tree in one response when GitHub returns it complete and small enough; otherwise null, and the tree is walked.
   async function recursiveTree(token: string, body: RepositoryBody, commit: string) {
     try {
       const value = await rootTree(token, body, commit, true);
@@ -1035,8 +986,6 @@ export function createGitHubCorpusProvider(options: {
       throw error;
     }
   }
-  // Lists every default-branch file of one kind, in parts. The cursor is `<commit>:<offset>` over the sorted recursive
-  // tree, or `<commit>:w<index path>` while walking directories one request at a time.
   async function listFiles(
     token: string,
     body: RepositoryBody,
@@ -1067,8 +1016,6 @@ export function createGitHubCorpusProvider(options: {
       part = Number(match[4] ?? 1);
     }
     const observations: GitHubItemObservation[] = [];
-    // Adds a file's parts from `from`. A file's parts always share one page, however many there are, so the sync reads
-    // them all from one download; a page fills only between files. `+<part>` cursors come from earlier listings.
     const add = (path: string, entry: TreeEntry, from: number) => {
       const parts = fileParts(path, entry.size ?? 0);
       for (let next = from; next <= parts; next++)
@@ -1107,7 +1054,6 @@ export function createGitHubCorpusProvider(options: {
       if (!entry || entry.type !== 'tree') throw new GitHubCorpusError('invalid-cursor');
       await enter(entry.sha, `${parent.prefix}${entry.path}/`, walk[depth] ?? 0, false);
     }
-    // Resuming costs one request per directory level; the page budget counts only the requests that make progress.
     const resumed = requests;
     while (stack.length) {
       const top = stack[stack.length - 1] as Frame;
@@ -1144,10 +1090,6 @@ export function createGitHubCorpusProvider(options: {
     selection: GitHubCorpusSelection,
     mark: GitHubRepositoryMark | undefined,
   ): Promise<GitHubCorpusPage> {
-    // The cursor is `<time>` or `<time>/<page>`: list issues updated at or after `<time>`, a whole second, from that
-    // page of GitHub's ascending listing. Moving the time forward keeps page numbers small, so any number of issues
-    // can be listed; the page number only steps through a full page of issues that share one update second. A bare
-    // page number is a cursor from before this format and restarts the listing.
     const parsed = issueCursor(state);
     const from = parsed ? issueTime(parsed.time - 1) : since(selection, mark?.issues);
     const page = parsed?.page ?? 1;
@@ -1156,7 +1098,6 @@ export function createGitHubCorpusProvider(options: {
       'github-issues',
       `/repositories/${body.id}/issues?${new URLSearchParams({ state: 'all', sort: 'updated', direction: 'asc', ...(from ? { since: from } : {}), per_page: String(limits.issuePageSize), page: String(page) })}`,
     );
-    // 410 means issues are turned off; 403 and 404 mean the connection cannot read them.
     if (response.status === 410) return { observations: [], nextCursor: nextPhase(selection, 'issues') };
     if (response.status !== 200)
       throw new GitHubCorpusError([403, 404].includes(response.status) ? 'forbidden' : 'invalid-response');
@@ -1166,7 +1107,6 @@ export function createGitHubCorpusProvider(options: {
       if (!Number.isFinite(time)) throw new GitHubCorpusError('invalid-response');
       return Math.floor(time / 1000);
     };
-    // GitHub's `since` is asked one second early, so issues from that earlier second are dropped here.
     let kept = parsed ? issues.filter(issue => second(issue) >= parsed.time) : issues;
     let nextCursor = nextPhase(selection, 'issues');
     const last = issues.at(-1);
@@ -1174,7 +1114,6 @@ export function createGitHubCorpusProvider(options: {
       const time = second(last);
       const start = parsed?.time ?? -Infinity;
       if (time > start) {
-        // The issues of the page's last second may continue on the next page, so they are all listed from there.
         kept = kept.filter(issue => second(issue) < time);
         nextCursor = `issues:${issueTime(time)}`;
       } else nextCursor = `issues:${issueTime(time)}/${page + 1}`;
@@ -1200,7 +1139,6 @@ export function createGitHubCorpusProvider(options: {
       });
     return {
       observations,
-      // The listing's start is the next incremental listing's mark; later pages keep the first page's mark.
       ...(parsed ? {} : { mark: { issues: accessedAt } }),
       nextCursor,
     };
@@ -1225,7 +1163,6 @@ export function createGitHubCorpusProvider(options: {
     );
     const connection = data.node?.discussions;
     if (!connection) return { observations: [], nextCursor: nextPhase(selection, 'discussions') };
-    // Discussions arrive most recently updated first, so the listing stops at the first one older than its start.
     const from = since(selection, mark?.discussions);
     const fresh = connection.nodes.filter(node => !from || Date.parse(node.updatedAt) >= Date.parse(from));
     const observations = fresh.flatMap(node => {
@@ -1260,7 +1197,6 @@ export function createGitHubCorpusProvider(options: {
       `commit:${commit.sha}`,
       accessedAt,
     );
-  // Every commit reachable from `head`, newest first, pinned to that head so the listing is stable across pages.
   async function commitHistory(
     token: string,
     body: RepositoryBody,
@@ -1274,7 +1210,6 @@ export function createGitHubCorpusProvider(options: {
       'github-commits',
       `/repositories/${body.id}/commits?${new URLSearchParams({ sha: head, per_page: String(limits.commitPageSize), page: String(page) })}`,
     );
-    // An empty repository has no history; a head that no longer exists means the branch moved, so the pass restarts.
     if (response.status === 409) return { observations: [], nextCursor: nextPhase(selection, 'commits') };
     if (response.status === 404 || response.status === 422) throw new GitHubCorpusError('invalid-cursor');
     if (response.status !== 200)
@@ -1285,8 +1220,6 @@ export function createGitHubCorpusProvider(options: {
       ? { observations, nextCursor: `commits:${head}:${page + 1}` }
       : { observations, nextCursor: nextPhase(selection, 'commits'), commits: { head, retained: false } };
   }
-  // Only the commits `head` added since `base`, oldest first. Returns null when `head` does not simply extend `base`
-  // (a force push, or a comparison GitHub cannot make), so the caller lists the whole history instead.
   async function commitsSince(
     token: string,
     body: RepositoryBody,
@@ -1353,11 +1286,6 @@ export function createGitHubCorpusProvider(options: {
     if (!full) throw new GitHubCorpusError('invalid-cursor');
     return commitHistory(token, body, full[1] ?? '', Number(full[2]), accessedAt, selection);
   }
-  /**
-   * Only the files that changed on the default branch between `base` and `head`, in one page. Returns null when a
-   * comparison cannot stand in for a full listing: the base is gone after a force push, history diverged, GitHub cannot
-   * list every changed file, or the change does not fit one page.
-   */
   async function listChanges(
     token: string,
     body: RepositoryBody,
@@ -1385,7 +1313,6 @@ export function createGitHubCorpusProvider(options: {
     const ref = (path: string) => `${githubFileKind(path)}:${body.id}:${pathRef(path)}`;
     const wanted = (path: string) =>
       kinds.has(githubFileKind(path)) && githubPathIndexable(path) && !githubPathOptedOut(selection, path);
-    // Every touched path is listed as removed; the parts observed below are what remains of a changed file.
     const removed = new Set<string>();
     const changed = new Set<string>();
     for (const file of files) {
@@ -1401,7 +1328,6 @@ export function createGitHubCorpusProvider(options: {
     }
     const observations: GitHubItemObservation[] = [];
     if (!changed.size) return { observations, removed: [...removed] };
-    // One recursive tree read when GitHub returns it whole; otherwise each changed file's directories, one request each.
     const whole = await recursiveTree(token, body, head);
     const directories = new Map<string, Map<string, TreeEntry>>();
     if (whole)
@@ -1441,7 +1367,6 @@ export function createGitHubCorpusProvider(options: {
     }
     return { observations, removed: [...removed] };
   }
-  // One commit with every changed file GitHub lists, following GitHub's pages of files up to its 3,000-file cap.
   async function readCommit(token: string, body: RepositoryBody, sha: string, accessedAt: string) {
     const files: GitHubCommitFile[] = [];
     let commit: Commit | null = null;
@@ -1455,7 +1380,6 @@ export function createGitHubCorpusProvider(options: {
           `/repositories/${body.id}/commits/${sha}?${new URLSearchParams({ per_page: String(limits.commitPageSize), page: String(page) })}`,
         );
       } catch (error) {
-        // The response carries every file's patch; a commit too large to return is described without its files.
         if (error instanceof GitHubCorpusError && error.code === 'response-too-large') {
           truncation = 'unavailable';
           break;
@@ -1494,7 +1418,6 @@ export function createGitHubCorpusProvider(options: {
       parents: found.parents,
     };
   }
-  // One part's page of issue comments; parts follow GitHub's own comment pages, so no comment count is too many.
   async function comments(token: string, repositoryId: string, issue: Issue, part: number) {
     if (!issue.comments) return [];
     const response = await call(
@@ -1508,7 +1431,6 @@ export function createGitHubCorpusProvider(options: {
       );
     return parse(z.array(commentSchema).max(limits.commentsPerPart), response.json());
   }
-  // One part of a discussion: skips earlier comment pages by cursor, then pages through every reply of its comments.
   async function discussion(token: string, body: RepositoryBody, number: number, part: number) {
     let cursor: string | null = null;
     for (let skipped = 1; skipped < part; skipped++) {
@@ -1540,7 +1462,6 @@ export function createGitHubCorpusProvider(options: {
             await graphql(token, DISCUSSION_REPLIES, { id: comment.id, after: info.endCursor }),
           );
         } catch (error) {
-          // A comment deleted while it is read is a changed source, not a lost repository.
           if (error instanceof GitHubCorpusError && error.code === 'forbidden')
             throw new GitHubCorpusError('source-changed');
           throw error;
@@ -1564,12 +1485,10 @@ export function createGitHubCorpusProvider(options: {
     if ([404, 410].includes(response.status)) throw new GitHubCorpusError('not-found');
     if (response.status !== 200) throw new GitHubCorpusError('invalid-response');
     const file = parse(contentSchema, response.json(), 'not-found');
-    // GitHub inlines content only for files up to 1 MB; larger files are streamed from the blob.
     const content =
       file.encoding === 'base64' && file.content !== undefined ? Buffer.from(file.content, 'base64') : null;
     return { sha: file.sha, size: file.size, ...(content?.byteLength === file.size ? { content } : {}) };
   }
-  // A path too long for its native ID is resolved one directory at a time.
   async function treeFile(token: string, body: RepositoryBody, commit: string, path: string): Promise<FileRef> {
     const names = path.split('/');
     let sha = commit;
@@ -1590,7 +1509,6 @@ export function createGitHubCorpusProvider(options: {
     }
     throw new GitHubCorpusError('not-found');
   }
-  // A binary file is indexed by its path and details; an extractor (such as OCR) may supply its text instead.
   async function binaryText(token: string, body: RepositoryBody, path: string, file: FileRef) {
     const mediaType = mediaTypeOf(path);
     const inline = file.content;
@@ -1610,9 +1528,6 @@ export function createGitHubCorpusProvider(options: {
     if (extracted?.trim()) return decode(Buffer.from(extracted), 'utf-8').trim();
     return `Binary file, ${file.size} bytes, media type ${mediaType}. Content extraction pending OCR; only its path and file details are indexed.`;
   }
-  // Reads a file's parts from `first` to its last in one pass over its content: inline when GitHub returned it, else
-  // one blob download. Part k covers bytes [(k - 1) × partBytes, k × partBytes), each end moved forward to a line
-  // break, so only the bytes from the current part's start to its end's search window are held.
   async function* fileReads(
     token: string,
     body: RepositoryBody,
@@ -1636,7 +1551,6 @@ export function createGitHubCorpusProvider(options: {
         return { nativeId: base.nativeId, error: new GitHubCorpusError('too-large') };
       return { nativeId: base.nativeId, read: { ...base, markdown } };
     };
-    // A binary file has one placeholder part; a file found binary only by its content has no readable later parts.
     const binary = async function* (): AsyncGenerator<GitHubFilePart> {
       if (first === 1) yield result(1, await binaryText(token, body, path, file));
       for (let part = Math.max(2, first); part <= parts; part++)
@@ -1654,7 +1568,6 @@ export function createGitHubCorpusProvider(options: {
       : blob(token, String(body.id), file.sha, file.size);
     const head = new Uint8Array(Math.min(sniffBytes, file.size));
     let encoding: Encoding | null = null;
-    // `window` holds the bytes from `offset` to `received`; `from` is where the next part starts.
     let window: Uint8Array = new Uint8Array(0);
     let offset = 0;
     let received = 0;
@@ -1723,7 +1636,6 @@ export function createGitHubCorpusProvider(options: {
     }
     throw new GitHubCorpusError('source-changed');
   }
-  // Checks that a native ID names an item the selection covers, and resolves a file's full path.
   function target(repositoryId: string, nativeId: string, input: GitHubCorpusSelection, path?: string | null) {
     const selection = parse(githubCorpusSelectionSchema, input, 'invalid-selection');
     const id = native(nativeId, repositoryId);
@@ -1792,7 +1704,6 @@ export function createGitHubCorpusProvider(options: {
             'github-repository-selection',
             `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
           );
-          // A redirect means the repository was renamed or transferred; the caller must select its current name.
           if ([301, 302, 307].includes(response.status)) throw new GitHubCorpusError('invalid-selection');
           if ([403, 404, 410, 451].includes(response.status)) throw new GitHubCorpusError('forbidden');
           if (response.status !== 200) throw new GitHubCorpusError('invalid-response');
@@ -1850,8 +1761,6 @@ export function createGitHubCorpusProvider(options: {
         const mark = history?.mark;
         let page: GitHubCorpusPage;
         try {
-          // The first file listing records the head it reads. A later listing with that mark skips the files when the
-          // head is unchanged and otherwise lists only the files a comparison reports, falling back to every file.
           if (filePhase(phase) && !state) {
             const head = known ?? (await headCommit(token, body));
             if (!head) page = { observations: [], nextCursor: afterFiles(selection) };
@@ -1868,7 +1777,6 @@ export function createGitHubCorpusProvider(options: {
                 : {
                     ...(await listFiles(token, body, phase, `${head}:0`, accessedAt, selection)),
                     mark: { head },
-                    // Files removed since the mark are found only by a full pass.
                     ...(mark?.head ? { reconcile: true } : {}),
                   };
             }
@@ -1928,7 +1836,6 @@ export function createGitHubCorpusProvider(options: {
           };
         }
         const response = await call(token, 'github-issue', `/repositories/${body.id}/issues/${id.ref}`);
-        // Deleted (410), missing (404) and transferred (301) issues no longer belong to this repository.
         if ([301, 302, 307, 404, 410].includes(response.status)) throw new GitHubCorpusError('not-found');
         if (response.status !== 200) throw new GitHubCorpusError('invalid-response');
         const issue = parse(issueSchema, response.json());
@@ -1982,7 +1889,6 @@ export const unconfiguredGitHubCorpusProvider: GitHubCorpusProvider = {
   read: unconfigured,
 };
 
-// Reuses the personal GitHub OAuth configuration and integration credential keys. Missing configuration reports not-configured instead of blocking startup.
 export function githubCorpusFromEnvironment(options: {
   runtime: AccountRuntime;
   env?: NodeJS.ProcessEnv;

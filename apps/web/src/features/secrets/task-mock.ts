@@ -5,7 +5,6 @@ const providedId = '57575757-5757-4575-8575-575757575757';
 const expiredId = '58585858-5858-4585-8585-585858585858';
 const hour = 3_600_000;
 
-/** Secret forms a task sent its owner, for the task page mock. `settled` runs once the owner answers. */
 export function taskSecretMock(settled: () => void) {
   const at = (offset: number) => new Date(Date.now() + offset).toISOString();
   const view: SecretRequestView = {
@@ -80,7 +79,6 @@ export function taskSecretMock(settled: () => void) {
     settled();
     return Response.json({ status });
   };
-  /** Answers the task's secret routes, or returns null for any other path. */
   function respond(path: string, method: string) {
     if (path.endsWith('/secrets/capabilities')) return Response.json({ enabled: true });
     if (path.endsWith('/secret-requests') && method === 'GET') return Response.json({ requests });

@@ -8,7 +8,6 @@ import type { TableValues } from './review-contracts';
 export const exportRowCap = 5000;
 export type ExportResult = { rows: number; capped: boolean };
 
-/** Exports every row matching the applied search and filters, in shown columns and sort order. Linked rows are written by name. */
 export async function exportCsv(
   api: TableApi,
   table: TableDefinition,
@@ -38,7 +37,6 @@ export async function exportCsv(
   return { rows: kept.length, capped };
 }
 
-/** Selection is page-scoped (at most 100). Reread before export so deleted or unreadable rows are never exported from a cached page. */
 export async function exportSelectedCsv(
   api: TableApi,
   table: TableDefinition,

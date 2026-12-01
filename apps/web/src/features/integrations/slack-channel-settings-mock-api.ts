@@ -1,7 +1,5 @@
 import type { SlackChannelSetting, SlackChannelSettings } from './slack-channel-settings-api';
 
-// Dev-only preview of Slack channel settings. No provider or server calls; reloading resets state.
-// `?scenario=loading|error|empty|many|save-error|conflict|read-only|not-shared` picks a state.
 if (
   import.meta.env.DEV &&
   ['localhost', '127.0.0.1'].includes(window.location.hostname) &&

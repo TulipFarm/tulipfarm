@@ -226,7 +226,6 @@ export function createChannelProvider(options: {
       Buffer.byteLength(JSON.stringify(messages)) > 24000
     )
       throw new AccessDenied();
-    // Who reacted with what, kept apart from the stored snapshot; a reaction request must still be on its message.
     const reactions = thread.messages.flatMap(value => {
       const parsed = reactionsSchema.safeParse(value);
       return parsed.success ? (parsed.data.reactions ?? []).map(reaction => ({ ts: parsed.data.ts, ...reaction })) : [];
@@ -280,7 +279,6 @@ export function createChannelProvider(options: {
     } catch {
       throw new SlackApiError('authorization-denied');
     }
-    // The requester's linked identity still authorizes every send; 'app' only changes the posting token.
     const send = (
       method: string,
       params: Record<string, string | boolean>,
@@ -478,7 +476,6 @@ export function createChannelProvider(options: {
   return { observe, identity, dispatch, search, authors };
 }
 
-// Markdown renders as formatted blocks; `text` carries resolved mentions as the notification fallback.
 function formatted(text: string, mentionUserIds?: ReadonlySet<string>): Record<string, string> {
   try {
     return { blocks: JSON.stringify(renderSlackAnswer(text, { mentionUserIds }).blocks) };

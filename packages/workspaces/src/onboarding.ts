@@ -75,7 +75,6 @@ const savedProfileSchema = z.object({
 });
 export type SavedOnboardingProfile = { workspaceName: string } & z.infer<typeof savedProfileSchema>;
 
-/** Keeps what the creator told the onboarding chat with their new workspace. Retrying keeps the first copy. */
 export async function keepOnboardingProfile(
   pool: Pool,
   workspaceId: string,
@@ -91,10 +90,6 @@ export async function keepOnboardingProfile(
   );
 }
 
-/**
- * Hands the creator's onboarding profile to Bud once. Returns null for anyone else, or once it has been taken. `commit`
- * runs inside the claim, so a failure there leaves the profile to take again.
- */
 export async function takeOnboardingProfile<T>(
   pool: Pool,
   workspaceId: string,

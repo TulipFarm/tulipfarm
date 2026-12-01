@@ -24,10 +24,8 @@ import {
 
 export * from './login-contracts.ts';
 
-/** The largest saved state, serialized. Larger sites keep too much in storage to be worth saving. */
 export const MAX_BROWSER_LOGIN_BYTES = 2 * 1024 * 1024;
 
-/** The `INTEGRATION_CREDENTIAL` keyring in the shape the apps load: hex keys by ID. */
 export const browserLoginKeyringSchema = z.strictObject({
   activeKeyId: z.string().min(1),
   keys: z.record(z.string(), z.string().regex(/^[a-fA-F0-9]{64}$/)),
@@ -41,10 +39,8 @@ export type BrowserLoginsOptions = {
   keyring: BrowserLoginKeyring | (() => BrowserLoginKeyring);
 };
 
-/** A login's state, decrypted for loading into a session. */
 export type BrowserLoginState = { id: string; site: string; version: number; state: BrowserSiteState };
 
-/** What a session holds for a login at the end of a turn. */
 export const browserLoginSaveBackSchema = z.strictObject({
   id: z.uuid(),
   signedOut: z.boolean(),
@@ -76,7 +72,6 @@ type Access = { owner: boolean; use: boolean; manage: boolean; status: BrowserLo
 const selectRow = (tx: Tx) => `SELECT l.*, m.removed_at IS NOT NULL AS owner_removed
   FROM ${table(tx, 's')} l JOIN ${qualified(tx.schema, 'tf_memberships')} m ON m.id = l.owner_membership_id`;
 
-// A grant matches a member directly, through any team they belong to, or through the workspace.
 const grantMatch = (tx: Tx, login: string, member: string, roles: string) =>
   `EXISTS (SELECT 1 FROM ${table(tx, '_grants')} g WHERE g.login_id = ${login} AND g.role IN (${roles})
     AND (g.grantee = 'workspace' OR g.membership_id = ${member}
@@ -88,7 +83,6 @@ function statusOf(row: Row): Access['status'] {
   return row.needs_sign_in ? 'needs-sign-in' : 'active';
 }
 
-// Binding the login and version means a stored state cannot be moved to another login or rolled back unnoticed.
 const associatedData = (workspaceId: string, loginId: string, version: number) =>
   Buffer.from(JSON.stringify(['browser-login-v1', workspaceId, loginId, version]));
 
@@ -158,7 +152,6 @@ export function createBrowserLogins(options: BrowserLoginsOptions) {
     operation: (tx: AuthorizationTransaction, actor: HumanActor) => Promise<T>,
   ) {
     return options.runtime.transaction(z.uuid().parse(workspaceId), commonCompatibility, async tx => {
-      // Writes hold the lock exclusively, so access can't change while a login's owner or grants change.
       await lockAuthorization(tx, mode);
       const actor = typeof principal === 'string' ? await resolveHuman(tx, principal) : principal;
       await currentMember(tx, actor);
@@ -249,7 +242,6 @@ export function createBrowserLogins(options: BrowserLoginsOptions) {
         site: row.site,
         ownerMembershipId: row.owner_membership_id,
         status: rights.status,
-        // Only those who may manage a login see whom it is shared with.
         grants: rights.manage ? grantMap.get(row.id)! : [],
         canManage: rights.manage,
         canUse: rights.use,
@@ -285,7 +277,6 @@ export function createBrowserLogins(options: BrowserLoginsOptions) {
     const unique = new Map<string, { role: 'use' | 'manage'; membershipId: string | null; teamId: string | null }>();
     for (const raw of input) {
       const { grantee, role } = grantSchema.parse(raw);
-      // Managing is named per member; teams and the workspace may only use.
       if (role === 'manage' && grantee.kind !== 'member') throw new BrowserLoginError('invalid-input');
       if (grantee.kind === 'member') {
         if (grantee.membershipId === owner) continue;
@@ -326,7 +317,6 @@ export function createBrowserLogins(options: BrowserLoginsOptions) {
   return {
     capabilities,
 
-    /** Logins the member can use or manage, optionally only those for a site. */
     async list(workspaceId: string, principal: BrowserLoginsPrincipal, filter: { site?: string } = {}) {
       const site = filter.site === undefined ? undefined : parse(browserSiteSchema, filter.site);
       return authorized(workspaceId, principal, 'read', async (tx, actor) => {
@@ -348,7 +338,6 @@ export function createBrowserLogins(options: BrowserLoginsOptions) {
       });
     },
 
-    /** Saves a session's state for a site as a new login the member owns. */
     async save(
       workspaceId: string,
       principal: BrowserLoginsPrincipal,
@@ -380,7 +369,6 @@ export function createBrowserLogins(options: BrowserLoginsOptions) {
       });
     },
 
-    /** Replaces whom a login is shared with. */
     async share(workspaceId: string, principal: BrowserLoginsPrincipal, id: string, input: unknown) {
       const { grants: requested } = parse(shareBrowserLoginSchema, input);
       return authorized(workspaceId, principal, 'write', async (tx, actor) => {
@@ -394,7 +382,6 @@ export function createBrowserLogins(options: BrowserLoginsOptions) {
               grant.role === 'manage' && grant.grantee.kind === 'member' ? [grant.grantee.membershipId] : [],
             );
           const after = entries.flatMap(([, entry]) => (entry.role === 'manage' ? [entry.membershipId] : []));
-          // Only the owner names managers; another manager may share for use or remove only themselves.
           if (
             managers(before) !== managers(after) &&
             managers(before.filter(member => member !== actor.membershipId)) !== managers(after)
@@ -413,7 +400,6 @@ export function createBrowserLogins(options: BrowserLoginsOptions) {
       });
     },
 
-    /** Deletes a login and its saved state for good. */
     async remove(workspaceId: string, principal: BrowserLoginsPrincipal, id: string) {
       return authorized(workspaceId, principal, 'write', async (tx, actor) => {
         const row = await managed(tx, actor, id);
@@ -426,7 +412,6 @@ export function createBrowserLogins(options: BrowserLoginsOptions) {
       });
     },
 
-    /** Decrypts a login the member can use, for loading into their session. */
     async use(workspaceId: string, principal: BrowserLoginsPrincipal, id: string): Promise<BrowserLoginState> {
       requireEnabled();
       return authorized(workspaceId, principal, 'read', async (tx, actor) => {
@@ -443,10 +428,6 @@ export function createBrowserLogins(options: BrowserLoginsOptions) {
       });
     },
 
-    /**
-     * Saves what a session holds for a login back at the end of a turn. A session that was asked to sign in again
-     * marks the login as needing sign-in and keeps its state. Skips a login the member can no longer use.
-     */
     async saveBack(
       workspaceId: string,
       principal: BrowserLoginsPrincipal,
@@ -472,7 +453,6 @@ export function createBrowserLogins(options: BrowserLoginsOptions) {
           return 'needs-sign-in';
         }
         if (!state) return 'skipped';
-        // Signing a login in again is a manage right, so a member who may only use it can't replace it with their own sign-in.
         if (row.needs_sign_in && !rights.manage) return 'skipped';
         const version = row.version + 1;
         let envelope;

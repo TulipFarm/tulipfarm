@@ -44,10 +44,6 @@ function first(node: XmlElement, predicate: (value: XmlElement) => boolean): Xml
   return undefined;
 }
 
-/**
- * Turns pictures, charts, diagrams, embedded objects and other drawings under one node into tokens. The node's
- * relationships resolve the parts each one refers to.
- */
 class DrawingReader {
   constructor(
     private readonly pkg: OfficePackage,
@@ -59,7 +55,6 @@ class DrawingReader {
     return id ? this.pkg.relationships.get(owner)?.get(id) : undefined;
   }
 
-  /** Token for an `a:blip` or VML image reference. */
   picture(owner: string, id: string | undefined, link: string | undefined, alt: string | undefined): string {
     const rel = this.#rel(owner, id);
     if (rel && !rel.external) {
@@ -84,10 +79,6 @@ class DrawingReader {
     return markdown ? this.collector.block(markdown) : this.collector.gapToken('other', gapLabels.drawing);
   }
 
-  /**
-   * Tokens for a drawing subtree, in document order. `text` controls whether loose DrawingML text is kept, which
-   * callers disable when AnyDoc already renders it.
-   */
   read(owner: string, node: XmlElement, alt: string | undefined, text = true): string[] {
     const tokens: string[] = [];
     const visit = (value: XmlElement, inheritedAlt: string | undefined): void => {
@@ -220,17 +211,14 @@ const pageField = /^\s*(?:PAGE|NUMPAGES|SECTIONPAGES)\b/i;
 
 type FieldFrame = { instruction: string; result: boolean; checkbox?: string };
 
-/** Tracks complex fields so only their cached results are read, never their instructions. */
 class FieldState {
   readonly #frames: FieldFrame[] = [];
   constructor(private readonly dropPageNumbers: boolean) {}
 
-  /** True while inside an instruction, or a page number result that headers and footers leave out. */
   get dropped(): boolean {
     return this.#frames.some(frame => !frame.result || (this.dropPageNumbers && pageField.test(frame.instruction)));
   }
 
-  /** Updates the state for a field character. Returns the text a legacy checkbox field shows, if any. */
   character(node: XmlElement): string | undefined {
     const type = attribute(node, word, 'fldCharType');
     if (type === 'begin') {
@@ -266,7 +254,6 @@ function isHidden(run: XmlElement): boolean {
   return vanish !== undefined && !/^(?:0|false|off)$/.test(attribute(vanish, word, 'val') ?? '1');
 }
 
-/** The plain-text mark for a superscript or subscript run, so `10²` cannot read as `102`. */
 function shiftMark(run: XmlElement): string {
   const align = run.children
     .find(child => is(child, word, 'rPr'))
@@ -275,7 +262,6 @@ function shiftMark(run: XmlElement): string {
   return value === 'superscript' ? '^' : value === 'subscript' ? '_' : '';
 }
 
-/** Symbol-font letters that differ from ASCII: Greek letters and mathematical signs. */
 const symbolFont = new Map<number, string>([
   ...[...'ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ'].map((value, index) => [0x41 + index, value] as const),
   ...[...'αβχδεφγηιϕκλμνοπθρστυϖωξψζ'].map((value, index) => [0x61 + index, value] as const),
@@ -359,10 +345,8 @@ const symbolFont = new Map<number, string>([
     0xf1: '〉',
     0xf2: '∫',
   }).map(([code, value]) => [Number(code), value] as const),
-  // Digits and punctuation that the Symbol font draws as themselves.
   ...[...' !#%&()+,./0123456789:;<=>?[]_{|}'].map(value => [value.charCodeAt(0), value] as const),
 ]);
-/** Common Wingdings bullets and check marks. */
 const wingdingsFont = new Map<number, string>([
   [0x6c, '●'],
   [0x6e, '■'],
@@ -377,10 +361,6 @@ const wingdingsFont = new Map<number, string>([
   [0xfe, '☑'],
 ]);
 
-/**
- * The text a symbol, non-breaking hyphen or optional hyphen shows: `''` for an optional hyphen, `undefined` for any
- * other element. A symbol font character outside the known tables rejects rather than becoming a wrong letter.
- */
 function specialCharacter(node: XmlElement): string | undefined {
   if (is(node, word, 'noBreakHyphen')) return '-';
   if (is(node, word, 'softHyphen')) return '';
@@ -404,17 +384,11 @@ const isDeletedRow = (row: XmlElement) =>
 type WordContext = {
   reader: DrawingReader;
   collector: MediaCollector;
-  /** Comment ids and the tokens of their quoted blocks; `anchored` collects the ones placed in the text. */
   comments: Map<string, string>;
   anchored: Set<string>;
   hidden: { found: boolean };
 };
 
-/**
- * Rewrites one Word part for AnyDoc: media become token runs, comment references become comment tokens, hidden runs
- * and field instructions go, a legacy checkbox shows its state, and deleted table rows are removed. Deleted and
- * moved-out text is left for AnyDoc, which already drops it.
- */
 function rewriteWordPart(
   path: string,
   bytes: Buffer,
@@ -505,7 +479,6 @@ function rewriteWordPart(
         runEdits.push({ start: child.start, end: child.end, value: tokens.length ? tokenRun(run, text, tokens) : '' });
         continue;
       }
-      // Text boxes inside the run are paragraphs of their own.
       for (const value of child.children) visit(value);
     }
     if (!kept.length && removed.length) {
@@ -545,7 +518,6 @@ function rewriteWordPart(
 
 const inlineSkipped = ['del', 'moveFrom', 'sdtPr', 'instrText', 'delText', 'delInstrText', 'rPr', 'pPr'];
 
-/** Plain text of a rewritten paragraph or cell. */
 function inlineText(node: XmlElement): string {
   let result = '';
   const visit = (value: XmlElement): void => {
@@ -569,7 +541,6 @@ function* unwrapContent(node: XmlElement): Generator<XmlElement> {
   }
 }
 
-/** Markdown paragraphs of a header, footer or comment; table rows become one line each. */
 function blocksMarkdown(node: XmlElement): string[] {
   const blocks: string[] = [];
   for (const child of unwrapContent(node)) {
@@ -587,12 +558,6 @@ function blocksMarkdown(node: XmlElement): string[] {
   return blocks;
 }
 
-/**
- * Prepares a Word package for AnyDoc and returns Markdown to append after its body: comments that are not anchored
- * in the text, then the distinct headers and footers. Each comment is quoted after the paragraph that holds its
- * reference. Headers and footers come last, under their own headings, so they never interrupt the document's
- * outline; page number fields in them are left out, and one that is then empty is skipped.
- */
 export function rewriteWord(pkg: OfficePackage, parts: Map<string, Buffer>, collector: MediaCollector): string {
   const main = pkg.main?.path;
   if (!main) return '';
@@ -614,7 +579,6 @@ export function rewriteWord(pkg: OfficePackage, parts: Map<string, Buffer>, coll
   const comments = rels.find(rel => rel.type === `${office}/comments`);
   const commentsTree = comments && rewritten(comments.target);
   for (const comment of commentsTree?.children.filter(node => is(node, word, 'comment')) ?? []) {
-    // Pictures in a comment are listed at the end of the document rather than inside the quote.
     const value = blocksMarkdown(comment).join(' ').replace(tokens, '').replace(/\s+/g, ' ').trim();
     if (!value) continue;
     const author = escapeMarkdown(cleanAlt(attribute(comment, word, 'author')));
@@ -657,17 +621,12 @@ export function rewriteWord(pkg: OfficePackage, parts: Map<string, Buffer>, coll
   return appendix.join('\n\n');
 }
 
-/** Inserts `mark` at the start of a text element's content. */
 function markText(source: string, node: XmlElement, mark: string): Edit | undefined {
   if (!mark || !node.text.trim()) return undefined;
   const open = source.indexOf('>', node.start) + 1;
   return { start: open, end: open, value: mark };
 }
 
-/**
- * Marks for DrawingML runs raised or lowered by `baseline`, set on the run or the paragraph's default run properties,
- * so `H₂O` cannot read as `H2O`.
- */
 function baselineMarks(source: string, root: XmlElement): Edit[] {
   const edits: Edit[] = [];
   const baselineOf = (node: XmlElement | undefined, name: string) => {
@@ -695,10 +654,6 @@ function textShape(tokens: string[]): string {
   return `<p:sp xmlns:p="${presentation}" xmlns:a="${drawing}"><p:nvSpPr><p:cNvPr id="0" name="t"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>${escapeXml(tokens.join(' '))}</a:t></a:r></a:p></p:txBody></p:sp>`;
 }
 
-/**
- * Rewrites every slide so that a boundary token starts it and its media become text shapes holding tokens.
- * Returns the slide paths in presentation order with their boundary tokens.
- */
 export function rewritePresentation(
   pkg: OfficePackage,
   parts: Map<string, Buffer>,
@@ -771,17 +726,12 @@ export function rewritePresentation(
   return slides;
 }
 
-/** Slide-number and date placeholders hold generated fields, not author text; AnyDoc would print their stale value. */
 function isAutomaticField(node: XmlElement): boolean {
   if (!is(node, presentation, 'sp')) return false;
   const placeholder = first(node, value => is(value, presentation, 'ph'));
   return !!placeholder && ['sldNum', 'dt'].includes(attribute(placeholder, '', 'type') ?? '');
 }
 
-/**
- * Media, charts and text in a worksheet's drawing, as blocks appended after the sheet's cells. AnyDoc 0.2.4 drops
- * spreadsheet drawings entirely.
- */
 export function readSheetDrawing(
   pkg: OfficePackage,
   parts: Map<string, Buffer>,
@@ -802,10 +752,8 @@ export function readSheetDrawing(
 }
 
 const sheetMl = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
-/** Custom formats AnyDoc renders faithfully besides dates and times. */
 const renderedFormats = new Set(['0%', 'yyyy-mm-dd', '#,##0;(#,##0)']);
 
-/** True for a format that shows a date or time, which AnyDoc writes as an ISO date and time. */
 function isDateFormat(code: string): boolean {
   const tokens = code
     .replace(/"[^"]*"/g, '')
@@ -814,11 +762,6 @@ function isDateFormat(code: string): boolean {
   return /[dmyhs]/i.test(tokens);
 }
 
-/**
- * Prepares a workbook for AnyDoc. Custom number formats other than dates, times and the few AnyDoc renders faithfully
- * become General, so a cell shows its saved value rather than a partial rendering of its format. Raised and lowered
- * rich-text runs keep a `^` or `_` mark.
- */
 export function rewriteWorkbook(pkg: OfficePackage, parts: Map<string, Buffer>): void {
   const main = pkg.main?.path;
   if (!main) return;

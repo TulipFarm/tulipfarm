@@ -21,7 +21,6 @@ import { connect, fixture } from './fixture.mjs';
 const gib = 1n << 30n;
 
 test('storage and compute price by the month and the hour', () => {
-  // One GiB for a full average month (30.4375 days) costs the monthly price.
   const day = storageDayUnits(gib, 23_000_000_000n, 150n);
   const month = 23_000_000_000n * 150n;
   assert.ok(month - (day * 304375n) / 10000n < 31n, 'daily charges add up to the monthly price, less rounding');
@@ -154,17 +153,13 @@ test(
       const unused = '22222222-2222-4222-8222-222222222222';
       const watched = '33333333-3333-4333-8333-333333333333';
       try {
-        // A person watching a session the agent never recorded starts no charge.
         await run(() => recordBrowserUsage(tx, { sessionId: watched, openedAt: at(0), closesAt: at(600), at: at(5) }));
-        // Closed after 61 seconds: two minutes in the run's flow.
         const run1 = { sessionId: closed, openedAt: at(0), flowId: 'flow-run' };
         await run(() => recordBrowserUsage(tx, { ...run1, closesAt: at(600), at: at(0) }));
         await run(() => recordBrowserUsage(tx, { ...run1, closesAt: at(630), at: at(30) }));
         await run(() => endBrowserUsage(tx, closed, at(61)));
-        // Never closed explicitly: charged to the time the host closes it idle, once that time has passed.
         const chat = { sessionId: unused, openedAt: at(0), flowId: 'flow-chat' };
         await run(() => recordBrowserUsage(tx, { ...chat, closesAt: at(600), at: at(0) }));
-        // A person's use extends the session without a flow of its own.
         await run(() => recordBrowserUsage(tx, { sessionId: unused, openedAt: at(0), closesAt: at(610), at: at(10) }));
 
         const minute = ms => ms / 60_000n;
@@ -181,15 +176,12 @@ test(
         );
         assert.equal(await run(() => chargeBrowserUsage(tx, at(900), minute)), 0n);
 
-        // Use after the charge, such as a person finishing a sign-in, starts a new stretch in the same flow.
         await run(() =>
           recordBrowserUsage(tx, { sessionId: unused, openedAt: at(0), closesAt: at(1300), at: at(700) }),
         );
         await run(() => endBrowserUsage(tx, unused, at(620)));
         assert.equal(await run(() => chargeBrowserUsage(tx, at(900), minute)), 1n, 'a short stretch is a whole minute');
 
-        // A run holding its browser for a person a whole day ends after a minute. A report read before the close that
-        // arrives after it, even stamped later, never bills the closed browser up to the old deadline.
         const held = '44444444-4444-4444-8444-444444444444';
         const hold = { sessionId: held, openedAt: at(1000), closesAt: at(1000 + 86_400) };
         await run(() => recordBrowserUsage(tx, { ...hold, at: at(1000), flowId: 'flow-held' }));
@@ -203,7 +195,6 @@ test(
           0n,
           'a closed browser stays closed',
         );
-        // Only a new opening of the same session is charged again.
         await run(() =>
           recordBrowserUsage(tx, {
             sessionId: held,
@@ -216,7 +207,6 @@ test(
         await run(() => endBrowserUsage(tx, held, at(3030)));
         assert.equal(await run(() => chargeBrowserUsage(tx, at(4000), minute)), 1n);
 
-        // Use the host saw before the idle close, reported after the charge, is charged from where the charge ended.
         const late = '55555555-5555-4555-8555-555555555555';
         const lateOpening = { sessionId: late, openedAt: at(5000), flowId: 'flow-held' };
         await run(() => recordBrowserUsage(tx, { ...lateOpening, closesAt: at(5600), at: at(5000) }));
@@ -230,7 +220,6 @@ test(
         await run(() => recordBrowserUsage(tx, { ...lateOpening, closesAt: at(5900), at: at(5300) }));
         assert.equal(await run(() => chargeBrowserUsage(tx, at(9000), minute)), 0n, 'an older report changes nothing');
 
-        // A run closes its browser while a report of new use is being recorded: the close waits for it, then ends it.
         const raced = '66666666-6666-4666-8666-666666666666';
         const racedOpening = { sessionId: raced, openedAt: at(10_000), flowId: 'flow-held' };
         await run(() => recordBrowserUsage(tx, { ...racedOpening, closesAt: at(10_600), at: at(10_000) }));
@@ -269,7 +258,6 @@ test(
         assert.equal(debits.length, 9);
         assert.ok(debits.every(([id]) => id.startsWith('browser:')));
 
-        // A model call in a flow with browser time is charged the same as in a flow without it.
         const settled = async (id, flowId) => {
           await run(() =>
             reserveCredits(tx, {

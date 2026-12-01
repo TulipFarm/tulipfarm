@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 const sha = value => createHash('sha1').update(value).digest('hex');
 const bytesOf = content => (typeof content === 'string' ? Buffer.from(content) : Buffer.from(content));
 const blobSha = content => sha(Buffer.concat([Buffer.from('blob:'), bytesOf(content)]));
-// Builds nested Git trees from flat file paths, keyed by a tree SHA derived from each directory's entries.
 function buildTrees(files) {
   const root = new Map();
   for (const [path, content] of files) {
@@ -30,18 +29,14 @@ function buildTrees(files) {
   };
   return { root: visit(root, ''), trees };
 }
-// Git's empty tree. GitHub answers 404 for its tree listing, though the commit that points at it reads fine.
 export const emptyTree = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const iso = offsetDays => new Date(Date.now() + offsetDays * 86400000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
-// A local GitHub REST and GraphQL fake with per-token repository access. No live GitHub account or network is involved.
 export function fakeGitHub() {
   const calls = [];
   const tokens = new Map();
   const repos = new Map();
   const renamed = new Map();
-  // `truncate` truncates the recursive tree; `truncateDirs` truncates the listing of those directory prefixes.
-  // Every file-only head served, so compare can diff two of them. `compare` overrides the comparison response.
   const snapshots = new Map();
   const state = {
     failure: null,
@@ -50,7 +45,6 @@ export function fakeGitHub() {
     truncate: false,
     truncateDirs: new Set(),
     chunk: 64 * 1024,
-    // Like GitHub, files over 1 MB come back from the contents API without inline content.
     inline: 1024 * 1024,
     snapshots,
     compare: null,
@@ -97,7 +91,6 @@ export function fakeGitHub() {
           { comments: [], createdAt: iso(-10), updatedAt: iso(-1), author: 'octo', ...item },
         ]),
       ),
-      // The default branch's commits, oldest first, and every commit object GitHub still serves by SHA.
       history: [],
       objects: new Map(),
     };
@@ -105,7 +98,6 @@ export function fakeGitHub() {
     for (const item of commits) push(repo, item);
     return repo;
   }
-  // Appends a commit to the default branch, or to `parents` when given (a force push rewrites `repo.history`).
   function push(repo, { message = 'Change', author = 'octo', name = 'Octo Cat', files = [], date = iso(0) } = {}) {
     const parent = repo.history.at(-1);
     const value = {
@@ -140,7 +132,6 @@ export function fakeGitHub() {
     snapshots.set(root, new Map(repo.files));
     return root;
   };
-  // Like GitHub, a file whose content moved unchanged to a new path is reported as a rename.
   function diff(base, head) {
     const files = [];
     const added = [...head.keys()].filter(file => !base.has(file));

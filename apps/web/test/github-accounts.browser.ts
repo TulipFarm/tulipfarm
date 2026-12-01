@@ -136,7 +136,6 @@ try {
   const connect = page.getByRole('button', { name: 'Connect GitHub', exact: true });
   listDelay = 800;
   await open();
-  // Until a login is connected, the header's Connect is the one action and there is no Accounts tab.
   await page.getByRole('tab', { name: 'Overview' }).waitFor();
   assert.equal(await connect.count(), 0);
   await connect.waitFor();
@@ -150,7 +149,6 @@ try {
   configured = true;
   failList = true;
   await page.reload();
-  // With no logins read yet, the summary reports the failure and offers Check again.
   const summaryError = page.getByRole('main').getByText('Check again', { exact: true });
   await summaryError.waitFor();
   assert.equal(await accountsTab.count(), 0);
@@ -170,7 +168,6 @@ try {
   await page.getByRole('link', { name: 'Return to GitHub accounts' }).click();
   await page.getByText('@octocat', { exact: true }).waitFor();
   assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, accountsPath);
-  // A single login is the Knowledge login without a choice to make.
   await logins.getByText('@octocat is used for Knowledge imports').waitFor();
   assert.equal(await page.getByRole('radiogroup', { name: 'Login for Knowledge imports' }).count(), 0);
   f.setProfile({ id: 456, login: 'second-person' });
@@ -186,7 +183,6 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await setTimeout(300);
   assert.equal(await page.getByRole('heading', { name: 'Could not load GitHub accounts' }).count(), 0);
-  // The choice saves; when the list read after it fails, the Accounts tab stays open with Check again.
   await knowledge.getByRole('radio', { name: 'Use @second-person for Knowledge imports' }).click();
   await page.getByRole('heading', { name: 'Could not load GitHub accounts' }).waitFor();
   assert.equal(await accountsTab.getAttribute('aria-selected'), 'true');
@@ -198,7 +194,6 @@ try {
   failList = false;
   await logins.getByRole('button', { name: 'Check again', exact: true }).click();
   await knowledge.getByRole('radio', { name: 'Use @second-person for Knowledge imports', checked: true }).waitFor();
-  // Turning a use off saves only that use.
   const octocatChat = logins.getByRole('switch', { name: 'Use @octocat for chat', exact: true });
   assert.equal(await octocatChat.isChecked(), true);
   await octocatChat.click();

@@ -292,7 +292,6 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
           `SELECT name FROM ${relation(transaction, 'tf_teams')} WHERE id=$1`,
           [teamId],
         );
-        // Everyone has no managers and every member is in it, so any member may enrol an agent there.
         if (rows[0]?.name === '_everyone') continue;
         if (!existingTeams.includes(teamId) || rows[0]?.name === '_admin')
           await requireTeamAssignment(transaction, actor, teamId);
@@ -422,7 +421,6 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
       await verifyTeamGitHubDefaults(transaction, actor, value.agentId, value.revision);
       await verifyGoogleDefaults(transaction, actor, value.agentId, value.revision);
       const before = await definitionRecommendationAudience(transaction, 'agent', value.agentId);
-      // Replacing instructions must not change the default scope or resolve genuinely tied activation times.
       const attributed = supportsActivationActor(transaction);
       for (const original of active.length ? [...active].reverse() : [{ id: null, scope }]) {
         const id = original.id === active[0]?.id || original.id === null ? value.requestId : randomUUID();
@@ -455,11 +453,6 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
     });
   }
 
-  /**
-   * Replaces the data an existing agent may use. Runs need an asset in the agent's limits and in the scope of
-   * the activation they run under, so this updates the limits and re-activates the newest live revision with
-   * the same scope. Anything not already in effect needs the editor's own access, as in setup.
-   */
   async function changeDataScope(workspaceId: string, actor: HumanActor, input: unknown) {
     const value = z
       .strictObject({ agentId: uuidSchema, version: z.number().int().nonnegative(), scope: scopeSchema })
@@ -521,7 +514,6 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
         `INSERT INTO ${relation(transaction, 'tf_audit_events')} (id, actor_id, operation, subject_id) VALUES ($1,$2,'agent.configure',$3)`,
         [randomUUID(), actor.membershipId, value.agentId],
       );
-      // Older activations stay live for workflows that pin them; the limits above still narrow them.
       const reactivated = !!active && canonicalJson(active.scope) !== canonicalJson(value.scope);
       if (active && reactivated) {
         await resolveDefinitionProcedures(transaction, value.agentId, active.definition_revision);

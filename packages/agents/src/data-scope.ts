@@ -14,9 +14,7 @@ import { AgentError } from './saved-contracts.ts';
 
 type Scope = z.infer<typeof scopeSchema>;
 
-/** Only the caller's own teams are candidates; team-wide table policies expand to their current tables. */
 export async function tableAccessTeams(tx: AgentTransaction, actor: HumanActor) {
-  // The table list is needed only for an admin, but reading it alongside the teams saves a round trip.
   const [teamRows, grantRows, tableRows] = await pipelinedAll(tx.client, [
     () =>
       tx.client.query(

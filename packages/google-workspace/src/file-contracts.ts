@@ -54,7 +54,6 @@ export type GoogleFilePage = z.infer<typeof googleFilePageSchema>;
 const doc = 'application/vnd.google-apps.document',
   sheet = 'application/vnd.google-apps.spreadsheet',
   slides = 'application/vnd.google-apps.presentation';
-/** Drive export targets by native type. CSV exports only a spreadsheet's first sheet. */
 export const googleExportFormats = {
   pdf: { mimeType: 'application/pdf', extension: 'pdf', sources: [doc, sheet, slides] },
   docx: {
@@ -101,19 +100,13 @@ export const googleSheetRangeSchema = z.object({
 export type GoogleFileContent =
   | { kind: 'binary'; bytes: Uint8Array; mimeType: string; byteLength: number; version?: string | undefined }
   | { kind: 'sheet-range'; data: z.infer<typeof googleSheetRangeSchema> };
-/** Current content of one Drive file as bytes a text reader can use, with the revision Google reported for it. */
 export type GoogleFileText = {
   metadata: Pick<GoogleFileMetadata, 'id' | 'name' | 'mimeType' | 'version' | 'modifiedTime'>;
   bytes: Uint8Array;
   contentType: string;
-  /** `export` is a Google-produced text form (Docs and Slides as plain text, Sheets as CSV of the first sheet); `download` is the stored file. */
   representation: 'export' | 'download';
 };
 export const googleFileByteLimit = 10 * 1024 * 1024;
-/**
- * `detail` names Google's specific refusal when it changes what a reader should be told:
- * the owner turned off downloading, or the native type has no export. HTTP responses send only `code`.
- */
 export class GoogleFileError extends Error {
   readonly code:
     | 'source-not-found'

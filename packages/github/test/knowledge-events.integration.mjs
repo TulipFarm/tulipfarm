@@ -50,7 +50,6 @@ test(
         await db.platform.query(migration.sql);
       await grantApplicationAccess(db.databaseAdmin, 'isolated-v1');
       await db.admin.query(`GRANT tulipfarm TO ${escapeIdentifier(db.owner)}`);
-      // The API runs as the application role, so these checks also prove its grants are enough.
       pool = new Pool({ connectionString: db.connectionString, options: '-c role=tulipfarm', max: 6 });
       const make = options => createGitHubKnowledgeEvents({ pool, appId: '100', signingSecret: secret, ...options });
       const send = (events, value) => events.accept(value.raw, value.headers);
@@ -160,7 +159,6 @@ test(
         const id = value => value.headers['x-github-delivery'];
         for (const old of [routed, ignored, waiting, referenced]) await age(id(old), 7);
         await age(id(middle), 3);
-        // Pending deliveries are only closed by expiry, never deleted while pending.
         await db.platform.query(
           `UPDATE app.github_event_deliveries SET expires_at=clock_timestamp()+interval '1 hour' WHERE delivery_id=$1`,
           [id(waiting)],

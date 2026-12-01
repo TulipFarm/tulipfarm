@@ -3,7 +3,6 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { appTokens, preset, sproutDefines } from './sprout-theme.ts';
 
-// Third-party brand marks keep their owners' colors.
 const ownColors = new Set([
   '--brand-google-blue',
   '--brand-google-green',

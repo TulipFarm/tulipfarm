@@ -46,7 +46,6 @@ export type WorkflowDrafts = {
   lifecycleStale(actor: HumanActor, proposal: WorkflowLifecycleProposal): Promise<boolean>;
   applyLifecycle(actor: HumanActor, commandId: string, proposal: WorkflowLifecycleProposal): Promise<DraftOutcome>;
 };
-// Each workflow needs its own command ID, derived from the one decision so a replay changes nothing twice.
 function lifecycleCommandId(kind: WorkflowLifecycleProposal['kind'], commandId: string, workflowId: string) {
   const hex = createHash('sha256').update(`${kind}:${commandId}:${workflowId}`).digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${((Number.parseInt(hex[16]!, 16) & 3) | 8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
@@ -114,7 +113,6 @@ const tableStepProblems: Record<string, DraftProblem> = {
   },
 };
 
-/** Mirrors the workflow scheduler so the review card can show the next run before anything is saved. */
 export function nextWorkflowRun(trigger: Trigger, now = new Date()): string | null {
   switch (trigger.kind) {
     case 'once':
@@ -143,12 +141,10 @@ export function nextWorkflowRun(trigger: Trigger, now = new Date()): string | nu
   }
 }
 
-/** The next run the card can promise: a one-time run whose moment has passed will not happen. */
 export function previewWorkflowRun(trigger: Trigger, now = new Date()) {
   const next = nextWorkflowRun(trigger, now);
   return trigger.kind === 'once' && next !== null && Date.parse(next) <= now.getTime() ? null : next;
 }
-/** The earliest next run among a Workflow's triggers. */
 export function previewWorkflowRuns(triggers: readonly Trigger[], now = new Date()) {
   return (
     triggers
@@ -208,14 +204,12 @@ export function summarizeWorkflow(workflow: Workflow) {
   };
 }
 
-/** Reaches workflows only through the package service, which takes the authorization write lock. */
 export function createWorkflowDrafts(
   storage: AgentStorage,
   workspaceId: string,
   options: { wake?: (work: Work) => Promise<void>; githubSubscriptions?: GitHubSubscriptions } = {},
 ): WorkflowDrafts {
   const codeSteps = workflowCodeStepsEnabled();
-  // Coding steps run on the same execution backend as code steps; the worker owns the runner.
   const service = createWorkflows(storage, { codeSteps, codingSteps: codeSteps, agentSteps: true, ...options });
   const list = (actor: HumanActor) => service.list(workspaceId, actor.userId);
   const read = (actor: HumanActor, id: string) => service.definition(workspaceId, actor.userId, id);
@@ -323,7 +317,6 @@ export function createWorkflowDrafts(
     enabled: boolean,
     commandId: string,
   ): Promise<DraftOutcome> {
-    // Activating unattended triggers runs them with the activator's access, so they need invoke access themselves.
     if (enabled && workflow.definition.triggers.some(unattended) && !workflow.capabilities.invoke)
       return outcome(workflow, 'sponsor-required');
     let current: Workflow;
@@ -335,7 +328,6 @@ export function createWorkflowDrafts(
         enabled,
       });
     } catch (error) {
-      // The drafter's own table access was checked with the draft, so a denial here names someone in the kept history audience.
       if (
         error instanceof WorkflowConflict &&
         (error.message === 'record-source-denied' || error.message === 'table-step-access-denied')
@@ -377,7 +369,6 @@ export function createWorkflowDrafts(
     return proposal.input.activate ? activation(actor, saved, true, commandId) : outcome(saved, 'not-requested');
   }
   const listArchived = (actor: HumanActor) => service.list(workspaceId, actor.userId, { archived: true });
-  // Both lists are read so a replayed approval still finds workflows that it already moved.
   const lifecycleCandidates = async (actor: HumanActor) => [...(await list(actor)), ...(await listArchived(actor))];
   async function lifecycleWritable(actor: HumanActor, proposal: WorkflowLifecycleProposal) {
     const current = await lifecycleCandidates(actor);

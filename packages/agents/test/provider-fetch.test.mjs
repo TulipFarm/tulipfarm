@@ -56,7 +56,6 @@ test('concurrent provider requests reach an HTTP/2-capable server together', asy
     providerFetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"model":"m"}' }).then(
       response => response.json(),
     );
-  // Production reuses a warm connection, which is where HTTP/2 queued the requests.
   await call();
   peak = 0;
   assert.deepEqual(await Promise.all(Array.from({ length: count }, call)), Array(count).fill({}));

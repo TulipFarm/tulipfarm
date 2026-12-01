@@ -5,13 +5,8 @@ import { completionReply, isCompletionRequest, nativeReply, nativeRoutes, use } 
 
 const route = nativeRoutes.anthropic;
 const fetchCall = use('web.fetch', { url: 'https://example.com/a' });
-// The fixture's Anthropic usage: 10 input and 3 cache-read tokens.
 const reportedPrompt = 13;
 
-/**
- * Runs a reply whose model calls web.fetch `fetches` times, then answers. Returns each reply round's request with what
- * the meter was told about it, and the reply rounds' bodies.
- */
 async function reply(t, { fetches, output = () => '{"status":200}', tools = {} }) {
   const rounds = [];
   const bodies = [];
@@ -59,7 +54,6 @@ test('a reply round that only appends to the previous round is bounded by its re
 });
 
 test('a finalizing round that drops the tools while appending dense results keeps the byte bound', async t => {
-  // Repeated identical reads stall the loop, so the last round is sent without tools after a large, dense result.
   const dense = '0123456789abcdef'.repeat(5000);
   const { answer, rounds, bodies } = await reply(t, {
     fetches: 4,
@@ -83,7 +77,6 @@ test('a rebuilt runtime reminder keeps the byte bound', async t => {
     fetches: 1,
     tools: {
       readWorkspaceInventory: async () => ({
-        // A table created mid-reply changes the counts the reminder carries.
         tables: ++reads > 1 ? [{ id: '11111111-1111-4111-8111-111111111111', name: 'Leads' }] : [],
         agents: [],
         workflows: [],

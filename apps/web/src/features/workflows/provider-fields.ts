@@ -57,7 +57,6 @@ const fieldErrors: Record<ProviderField, string> = {
 
 const placeholderId = '00000000-0000-4000-8000-000000000000';
 
-/** One readable message per invalid field, checked with the same schema the API applies. */
 export function providerIssues(draft: ProviderIntegrationDraft): Partial<Record<ProviderField, string>> {
   const result = providerIntegrationInputSchema.safeParse({ id: placeholderId, ...draft });
   if (result.success) return {};

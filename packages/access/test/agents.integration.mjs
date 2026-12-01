@@ -98,7 +98,6 @@ test('persisted agent authorization intersects live grants, limits, activation a
     assert.equal(await allowed(actor), false, 'agent grants cannot bypass caller grants');
     await setup.platform.query(`INSERT INTO ${s}.tf_member_teams VALUES ($1,$2)`, [workspace.membershipId, team]);
     assert.equal(await allowed(actor), true);
-    // A scheduled run kept as history from before agent schedules were removed never acts again.
     await setup.platform.query(
       `INSERT INTO ${s}.tf_agent_runs(id,agent_id,activation_id,definition_revision,kind,status,scope,sponsor_membership_id)
       VALUES($1,$2,$3,$4,'scheduled','completed',$5,$6)`,

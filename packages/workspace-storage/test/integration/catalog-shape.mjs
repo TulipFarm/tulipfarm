@@ -1,5 +1,3 @@
-// A workspace schema's catalog with its generated names written as placeholders, so two workspaces compare structurally.
-// Business table storage (g_<id>) is per-workspace data, not schema history, so it is left out.
 export async function catalogShape(client, names) {
   const schema = names.schema;
   const local = value =>

@@ -149,7 +149,6 @@ const expressionNodeSchema: ExpressionSchema = z.discriminatedUnion('op', [
 ]);
 
 export const expressionSchema = boundedInputSchema.pipe(expressionNodeSchema);
-/** The transform structure without the raw-input bounds, so JSON Schema shows models its expressions. */
 export const transformOutputsSchema = z
   .strictObject({
     outputs: z
@@ -350,7 +349,6 @@ function evaluateNode(expression: TransformExpression, row: Row): TableValue {
   }
 }
 
-/** The value one expression produces for a row, or the evaluation error code. */
 export function evaluateExpression(
   expression: TransformExpression,
   values: TableValues,
@@ -364,13 +362,11 @@ export function evaluateExpression(
   }
 }
 
-/** Values with the same key match the same map case. */
 export function mappedValueKey(value: TableValue) {
   return valueKey(value);
 }
 
 const parsed = new WeakMap<object, ReturnType<typeof transformsSchema.safeParse>>();
-/** Parses each transforms object once, since one schema change evaluates the same transforms for every row. */
 function parsedTransforms(input: unknown) {
   if (typeof input !== 'object' || input === null) return transformsSchema.safeParse(input);
   const result = parsed.get(input) ?? transformsSchema.safeParse(input);
@@ -378,13 +374,10 @@ function parsedTransforms(input: unknown) {
   return result;
 }
 
-// Every output reads the same source snapshot. Output order never creates dependencies.
-// Unassigned fields carry through only when present in the target definition.
 export function evaluateTransforms(input: {
   transforms: unknown;
   values: unknown;
   target: unknown;
-  /** The row being transformed, for expressions that give particular rows their own value. */
   recordId?: string;
 }): TransformResult {
   const transforms = parsedTransforms(input.transforms);

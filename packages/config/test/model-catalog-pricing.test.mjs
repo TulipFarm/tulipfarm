@@ -23,8 +23,6 @@ const tokens = {
 };
 const usage = { kind: 'known', tokens };
 
-// Bundles the served catalog of `env` and meters `tokens` for `familyId` through it.
-// Plan models are unmetered and change the price revision, so metering cases leave them out unless `plans` is set.
 const withoutPlans = JSON.stringify({
   ...shipped,
   models: shipped.models.filter(
@@ -67,12 +65,10 @@ function meter(env, familyId, metered = usage, plans = false) {
 
 test('the shipped catalog keeps its prices, revisions and costs', () => {
   const output = meter({ ANTHROPIC_API_KEY: 'test-key' }, 'claude-haiku');
-  // 1000 input at $1, 1000 output at $5, 100 cache reads at $0.10 and 10 five-minute cache writes at $1.25 per million.
   assert.equal(output.cost, '6022500000');
   assert.equal(output.usage, output.cost);
   assert.equal(output.pricingRevision, initialModelMapping.pricingRevision);
   assert.equal(output.pricingRevision, 'prices-2026-10-19.1');
-  // Without static plan entries in models.json, the default catalog preserves the same revision and costs.
   const withPlans = meter({ ANTHROPIC_API_KEY: 'test-key' }, 'claude-haiku', usage, true);
   assert.equal(withPlans.cost, output.cost);
   assert.equal(withPlans.pricingRevision, initialModelMapping.pricingRevision);
@@ -85,7 +81,6 @@ test('an operator catalog with its own prices changes metered cost and the prici
   };
   const listed = meter(env, 'acme-chat');
   const repriced = meter({ ...env, MODEL_CATALOG_FILE: fixture('model-catalog-repriced.json') }, 'acme-chat');
-  // 1000 input at $0.50, 1000 output at $1.50, 100 cache reads at $0.05 and 10 cache writes at $0.625 per million.
   assert.equal(listed.cost, '2011250000');
   assert.equal(repriced.cost, '8045000000', 'the repriced catalog charges four times as much');
   assert.match(repriced.pricingRevision, /^prices-[0-9a-f]{32}$/);
@@ -115,7 +110,6 @@ test('an unmetered model records usage at zero cost', () => {
 test('a stored server bundle keeps the prices it started with after the catalog changes', () => {
   const started = meter({ ...azure, MODEL_CATALOG_FILE: fixture('model-catalog-acme.json') }, 'acme-chat');
   const stored = JSON.parse(JSON.stringify(started.bundle));
-  // The deployment now serves the repriced catalog; runs on the stored bundle settle at its own prices.
   meter({ ...azure, MODEL_CATALOG_FILE: fixture('model-catalog-repriced.json') }, 'acme-chat');
   const bundle = verifyServerModelBundle(stored.id, stored);
   const resolution = resolveModelBundle({

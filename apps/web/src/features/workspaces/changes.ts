@@ -8,7 +8,6 @@ export function useWorkspaceChanges() {
   const changed = useCallback(() => runtime.change(account, { keys: [workspaceKeys.all] }), [runtime, scope.userId]);
   const removed = useCallback(
     (workspaceId: string) => {
-      // Recovery runs in account scope and can confirm deletion without admission.
       const memberships = new Set<string>();
       for (const query of runtime.client
         .getQueryCache()

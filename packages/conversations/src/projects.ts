@@ -34,7 +34,6 @@ import type { createAttachments } from './attachments.ts';
 type ProjectTransaction = AuthorizationTransaction & { commonVersion: number };
 const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
 export const projectCompatibility = commonCompatibility;
-/** The first common storage version that records unread parts of project knowledge revisions (migration 0011). */
 const projectGapsVersion = 11;
 const gapsColumn = (tx: ProjectTransaction) => (tx.commonVersion >= projectGapsVersion ? 'r.gaps' : 'NULL::jsonb');
 const knowledgeQuotaBytes = 20 * 1024 * 1024;
@@ -70,7 +69,6 @@ export const promoteAttachmentSchema = z.strictObject({
   id: uuidSchema,
   revisionId: uuidSchema,
 });
-/** Where a Files-sourced entry came from. `fileId` is null once the source is unavailable to the project audience. */
 export const projectFileSourceSchema = z.object({
   kind: z.literal('file'),
   fileId: uuidSchema.nullable(),
@@ -86,7 +84,6 @@ export const knowledgeSchema = z.object({
   bytes: z.number().int(),
   updatedAt: z.string(),
   source: projectFileSourceSchema.nullable(),
-  /** Parts of the file that could not be read, such as images; chats read the rest. Null when all of it was read. */
   gaps: knowledgeGapsSchema.nullable(),
 });
 export const projectSourceViewSchema = z.object({ title: z.string(), filename: z.string(), content: z.string() });
@@ -104,13 +101,11 @@ type Revision = {
   fromFile?: boolean;
 };
 
-/** A Files-sourced project revision whose source is no longer readable by everyone in the project. */
 export class ProjectSourceUnavailable extends Error {
   constructor() {
     super('project-source-unavailable');
   }
 }
-/** Someone who can read the project can't read the file, or the requester can't. */
 export class ProjectFileAudience extends Error {
   constructor() {
     super('project-file-audience');
@@ -221,7 +216,6 @@ export function createProjects(
         ).rows[0]?.bytes,
       );
       if (used + revision.bytes > knowledgeQuotaBytes) throw new ProjectConflict();
-      // Before gaps can be recorded and shown, a partial read stays unreadable rather than silently incomplete.
       const recordsGaps = tx.commonVersion >= projectGapsVersion;
       if (revision.gaps && !recordsGaps) throw new KnowledgeExtractionError('unreadable-file');
       if (!prior)
@@ -361,7 +355,6 @@ export function createProjects(
       file.bytes,
     );
   }
-  /** Before Add to project: can everyone who reads the project open each file? Adding checks again. */
   async function fileAudience(workspaceId: string, userId: string, projectId: string, value: unknown) {
     projectId = uuidSchema.parse(projectId);
     const { fileIds } = fileAudienceSchema.parse(value);
@@ -373,10 +366,6 @@ export function createProjects(
       };
     });
   }
-  /**
-   * Add to project: copies the text of a file the whole project can read into a new revision of that file's project entry.
-   * The revision stays bound to its source, so later revocation or deletion of the file removes it from project context.
-   */
   async function addFile(workspaceId: string, userId: string, projectId: string, value: unknown) {
     denyMcpEgress();
     projectId = uuidSchema.parse(projectId);
@@ -483,7 +472,6 @@ export async function captureProjectContext(
   );
 }
 
-/** A turn's saved project context, without any source-bound file the project audience can no longer read or whose source content changed since capture. */
 export async function recheckProjectContext(
   tx: AuthorizationTransaction,
   context: ProjectContext,

@@ -3,7 +3,6 @@ import type { CompactionDetail, CompactionPart } from './conversation-api';
 export const compactCommandName = 'compact';
 export const compactPromptLimit = 2000;
 
-/** Reads a whole-message `/compact [handoff instructions]` command. Any other text, including a later `/compact`, is a message. */
 export function compactCommand(text: string): { prompt?: string } | null {
   const match = /^\s*\/compact(?:\s+([\s\S]*))?$/u.exec(text);
   if (!match) return null;
@@ -18,7 +17,6 @@ export function compactCommandError(text: string) {
     : null;
 }
 
-/** Whether a picker query should offer the compact command, such as `/com` or `/compact keep totals`. */
 export function offersCompact(query: string) {
   const value = query.trimStart().toLowerCase();
   return (
@@ -30,7 +28,6 @@ const compactNumber = new Intl.NumberFormat('en', { notation: 'compact', maximum
 export const tokenCount = (tokens: number) => compactNumber.format(tokens);
 const share = (tokens: number, window: number) => `${Math.min(100, Math.round((tokens / window) * 100))}%`;
 
-/** One line describing how much context the compaction freed. */
 export function compactionUsage(part: Pick<CompactionPart, 'beforeTokens' | 'afterTokens' | 'windowTokens'>) {
   const { beforeTokens: before, afterTokens: after, windowTokens: window } = part;
   if (before === null) return null;

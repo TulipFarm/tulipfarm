@@ -17,7 +17,6 @@ before(async () => {
   server = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)),
     server: { host: '127.0.0.1', port: 0 },
-    // Lazy route dependencies must share the initial bundle, not reload a page with axe already injected.
     optimizeDeps: {
       include: [
         '@tulipfarm/sprout/accordion',

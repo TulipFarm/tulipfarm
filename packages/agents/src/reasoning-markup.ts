@@ -4,12 +4,6 @@ const openingTag = /<think(?:ing)?>/i;
 const anyTag = /<\/?think(?:ing)?>/gi;
 const partialTag = /<\/?(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?)?)?)?)?$/i;
 
-/**
- * Chat text without the `<think>` reasoning markup some Chat Completions models, such as Kimi, leak into their answer
- * content. A complete reasoning block is removed. Text before a stray closing tag is reasoning, and text after a stray
- * opening tag is unfinished reasoning; each is dropped when other text remains and kept, without the tag, when it is all
- * the model wrote. `streaming` also hides a tag still arriving at the end and reasoning not yet closed.
- */
 export function withoutReasoningMarkup(text: string, streaming = false): string {
   if (!text.includes('<')) return text;
   let rest = text.replace(reasoningBlock, '');

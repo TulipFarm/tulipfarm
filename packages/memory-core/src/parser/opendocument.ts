@@ -17,7 +17,6 @@ const svg = 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0';
 const xlink = 'http://www.w3.org/1999/xlink';
 const odt = 'application/vnd.oasis.opendocument.text';
 const frame = xmlName(draw, 'frame');
-/** Package parts that embedded frames may refer to. They are read only as media, never parsed as ODF. */
 const mediaPart = /^(?:Pictures|ObjectReplacements)\/[^/]+$|^Object \d+\/(?:[^/]+\/)?[^/]+$/;
 type Rule = { children: string[]; attributes: Map<string, RegExp>; text?: boolean };
 const name = /^[A-Za-z_][\w.-]*$/;
@@ -98,7 +97,6 @@ export function checkOpenDocument(parts: Map<string, Buffer>): void {
   const styles = new Set<string>();
   const references: string[] = [];
   function inspect(node: XmlElement): void {
-    // Frames hold pictures, objects and drawings, which become media or coverage gaps rather than text.
     if (node.name === frame) return;
     const rule = grammar.get(node.name);
     if (!rule || (!rule.text && node.text.trim())) unsupported();
@@ -151,10 +149,6 @@ function textOf(node: XmlElement): string {
     .trim();
 }
 
-/**
- * Replaces each frame in a qualified ODF text document with tokens for its picture, embedded object, media or
- * text box. Text documents have no slide or sheet boundaries, so no boundaries are returned.
- */
 export function rewriteOpenDocument(
   parts: Map<string, Buffer>,
   collector: MediaCollector,

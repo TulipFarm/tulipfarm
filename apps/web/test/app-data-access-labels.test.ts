@@ -129,7 +129,6 @@ test('the first blocker decides the status and its next step', () => {
     tone: 'secondary',
     sentence: 'This view isn’t shared with the app.',
   });
-  // Only the first blocker shows, so the reader fixes things in order.
   assert.equal(
     viewStatus(
       view({ blockers: ['app-not-serving', 'not-approved'] }),
@@ -142,7 +141,6 @@ test('the first blocker decides the status and its next step', () => {
 
 test('a broken view says so whatever else blocks it, since no other step fixes it', () => {
   const broken = (sentence: string) => ({ badge: 'Not in use', tone: 'warning', sentence });
-  // The API lists blockers as app-not-serving, not-approved, view-unresolvable.
   for (const blockers of [
     ['view-unresolvable'],
     ['not-approved', 'view-unresolvable'],

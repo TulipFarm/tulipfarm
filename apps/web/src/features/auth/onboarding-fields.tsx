@@ -18,7 +18,6 @@ import { AuthVerification } from '@/features/auth/verification';
 import { useAuthOptions } from '@/features/auth/public-query';
 import { suggestWorkspaceSlug, workspaceSlugError } from '@/lib/workspace-slug';
 
-// New workspaces are always business workspaces; the signup flow does not ask.
 const accountType = 'business';
 const workspaceDraftKey = 'tulipfarm:signup-workspace';
 const workspaceDraftSchema = z.object({
@@ -38,7 +37,6 @@ function readWorkspaceDraft() {
   return null;
 }
 
-/** An http(s) URL from what the visitor typed, adding https:// when the scheme is missing. */
 function normalizeWebsite(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -59,23 +57,19 @@ function clearWorkspaceDraft() {
 }
 
 export function useOnboardingFields(disabled: boolean) {
-  // The chat-onboarding flag also brings its step 1: business name first, your name, and a website found on the web.
   const chatOn = useAuthOptions().data?.chatOnboarding === true;
   const [draft] = useState(readWorkspaceDraft);
   const [name, setName] = useState(draft?.name ?? '');
   const [customSlug, setCustomSlug] = useState<string | null>(draft?.customSlug ?? null);
-  // Answers from the onboarding chat; undefined when the chat is off or not started.
   const [chatProfile, setProfile] = useState<OnboardingProfile | undefined>(draft?.profile);
   const [website, setWebsite] = useState(draft?.website ?? '');
   const [personName, setPersonName] = useState(draft?.personName ?? '');
-  // Where the website came from: typed by the visitor, or found on the web from the workspace name.
   const [websiteSource, setWebsiteSource] = useState<'typed' | 'found' | null>(draft?.website ? 'typed' : null);
   const [lookingUp, setLookingUp] = useState(false);
   const [challenge, setChallenge] = useState<string | null>(null);
   const [editingSlug, setEditingSlug] = useState(draft?.customSlug != null);
   const websiteURL = normalizeWebsite(website);
   const websiteInvalid = website.trim() !== '' && websiteURL === null;
-  // The chat's answers plus the step 1 website, which the chat uses as context.
   const profile =
     chatProfile || websiteURL ? { ...(chatProfile ?? emptyOnboardingProfile), website: websiteURL } : undefined;
   const [submitted, setSubmitted] = useState(false);
@@ -103,13 +97,11 @@ export function useOnboardingFields(disabled: boolean) {
         );
     } catch {}
   }, [name, customSlug, chatProfile, website, personName]);
-  // As soon as there's a workspace name, look up its website, unless the visitor typed one.
   const trimmedName = name.trim();
   const typedWebsite = websiteSource === 'typed';
   const lookedUp = useRef(new Map<string, string | null>());
   useEffect(() => {
     if (!chatOn || typedWebsite || trimmedName.length < 2) return;
-    // Each name is searched once; going back to an earlier name reuses its answer.
     if (lookedUp.current.has(trimmedName)) {
       const found = lookedUp.current.get(trimmedName) ?? null;
       setWebsite(found ?? '');
@@ -225,7 +217,6 @@ export function useOnboardingFields(disabled: boolean) {
           required
           disabled={disabled}
           helper="You can’t change this later."
-          // A URL derived from an empty name is not the visitor's mistake; the name error covers it.
           error={slugError}
         >
           <InputGroup size="lg">

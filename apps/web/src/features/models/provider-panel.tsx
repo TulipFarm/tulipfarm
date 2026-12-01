@@ -24,7 +24,6 @@ export const providerDetails: Record<SubscriptionPanelProvider, { name: string; 
   },
 };
 
-/** A titled section, styled like the sections of an app's page. */
 export function PanelSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="grid gap-3">
@@ -37,10 +36,6 @@ export function PanelSection({ title, action, children }: { title: string; actio
   );
 }
 
-/**
- * Everything about one plan provider in one place, the same on its Integrations page and on the Models page: one
- * button connects it, and Accounts lists the member's accounts with a switch for each use.
- */
 export function ProviderPanel({
   workspaceId,
   provider,
@@ -53,9 +48,7 @@ export function ProviderPanel({
   provider: SubscriptionPanelProvider;
   outcome?: string | undefined;
   clearOutcome?: (() => void) | undefined;
-  /** Shows the provider's name and logo; the Integrations page already has them. */
   header?: boolean;
-  /** Inside another app's page: list only connected plans, under this title, and offer no separate connect. */
   nested?: string;
 }) {
   const shown = { header, nested };
@@ -127,7 +120,6 @@ function ConnectorPanel({
       {variant === 'outline' ? 'Add another account' : connector.startLabel}
     </Button>
   );
-  // Once accounts exist, sign-in and account messages sit in the Accounts section, by the button that caused them.
   const inline = ready && count > 0;
   const notice = message && (
     <Alert variant={message.tone === 'error' ? 'destructive' : 'default'}>

@@ -59,16 +59,9 @@ const values = (actor: HumanActor, filters: KnowledgeSearchFilters): [string, st
 ];
 const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-/** A ranked passage from the external Knowledge index, already mapped to TulipFarm ids. */
 export type KnowledgeIndexHit = { documentId: string; publicationId: string; ordinal: number; score: number };
-/**
- * The external Knowledge index, the only search engine. It answers for the documents whose current publication it
- * holds; a readable document it does not hold yet makes the result partial.
- * `search` receives only document ids the actor may read now and throws `KnowledgeSearchUnavailable` when it cannot answer.
- */
 export type KnowledgeIndexSearch<Context = unknown> = {
   configured(): boolean;
-  /** Which of these documents the index holds at exactly the given publication, read in the search transaction. */
   held(
     context: Context,
     publications: readonly { documentId: string; publicationId: string }[],
@@ -147,7 +140,6 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
     held: z.infer<typeof eligibleSchema>[],
   ) {
     const byDocument = new Map(held.map(row => [row.document_id, row]));
-    // The index only sees documents this actor may read now; page() re-checks each hit before returning it.
     const hits = byDocument.size ? await externalIndex.search(workspaceId, query, [...byDocument.keys()]) : [];
     const documents = new Set<string>();
     const candidates: Candidate[] = [];
@@ -155,7 +147,6 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
       (a, b) => b.score - a.score || a.documentId.localeCompare(b.documentId) || a.ordinal - b.ordinal,
     )) {
       const owner = byDocument.get(hit.documentId);
-      // A hit from an older publication points at passages that no longer exist; its replacement is still in flight.
       if (!owner || owner.publication_id !== hit.publicationId || documents.has(hit.documentId)) continue;
       documents.add(hit.documentId);
       candidates.push({
@@ -183,8 +174,6 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
     deadlineAt: number,
     persist: boolean,
   ): Promise<KnowledgeSearchResult> {
-    // Saving a session admits in read mode. A chat tool's guarded transaction already holds the shared authorization
-    // lock and then its conversation row, so upgrading here deadlocks against a reply transaction waiting on that row.
     return transaction(workspaceId, userId, deadlineAt, async (tx, actor) => {
       if (session.expires_at.getTime() <= clock.now()) throw new KnowledgeError('superseded');
       if (persist) {
@@ -242,7 +231,6 @@ export function createSearchEngine<Context, Source extends { kind: string }>({
         );
       const authorizer = createKnowledgeAuthorizer(tx, actor);
       requireAccess(await authorizer.decide('member', undefined));
-      // Eligibility SQL cannot follow a generated file's recursive sources, so the Files check runs for each file-backed hit.
       const readable = new Map<string, boolean>();
       for (const fileId of new Set(rows.flatMap(row => (row.file_id ? [row.file_id] : [])))) {
         try {

@@ -20,7 +20,6 @@ import { knowledgeGapSummary } from './knowledge-labels';
 import { PromotionSummary } from './promotion-summary';
 import type { FinalFocus } from './sharing';
 
-/** Each file's place in Add to Knowledge. A failed add keeps its ids so retrying cannot create a second entry. */
 type Row =
   | { kind: 'new' }
   | { kind: 'sending' }
@@ -120,9 +119,7 @@ export function AddToKnowledgeDialog({
             try {
               const entry = await api.get(row.entry.documentId, signal);
               if (!signal.aborted) update(fileId, { ...row, entry });
-            } catch {
-              /* The next check, or Check status, tries again. */
-            }
+            } catch {}
           }),
       ).finally(() => {
         busy = false;
@@ -176,9 +173,7 @@ export function AddToKnowledgeDialog({
       if (row.kind === 'tracking' && working(row)) {
         try {
           update(fileId, { ...row, entry: await api.get(row.entry.documentId, controller.current.signal) });
-        } catch {
-          /* Shown as still extracting. */
-        }
+        } catch {}
       }
   }
 

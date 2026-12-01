@@ -34,7 +34,6 @@ export interface KnowledgeRepository {
     ],
   ): Promise<RepositoryResult>;
   insertWork(values: [revisionId: string]): Promise<RepositoryResult>;
-  /** Deletes a synced document's older revisions, keeping the observed one and the newest superseded one. */
   pruneRevisions(values: [documentId: string]): Promise<RepositoryResult>;
   observeDocument(values: [documentId: string, revisionId: string]): Promise<RepositoryResult>;
   readParsing(values: [revisionId: string]): Promise<RepositoryResult>;
@@ -52,7 +51,6 @@ export interface KnowledgeRepository {
       fingerprint: string,
     ],
   ): Promise<RepositoryResult>;
-  /** Inserts every chunk of a publication in one statement. */
   insertChunks(values: [publicationId: string, chunks: readonly KnowledgeChunkRow[]]): Promise<RepositoryResult>;
   publishDocument(values: [documentId: string, publicationId: string]): Promise<RepositoryResult>;
   completeParsing(values: [revisionId: string]): Promise<RepositoryResult>;

@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 
-/** Provider wire formats used by chat. `responses` is the Azure Responses API that gpt-6-astra uses. */
 export const formats = ['anthropic', 'azure', 'responses', 'google'];
 export const nativeRoutes = {
   anthropic: {
@@ -60,12 +59,10 @@ export function azureStreamReply(reply) {
 }
 export const mcpName = handle => `mcp_${createHash('sha256').update(handle).digest('hex').slice(0, 24)}`;
 
-/** One native tool call. `args` excludes `tool`; `activity` is the user-visible progress phrase. */
 export function use(tool, args = {}, activity = 'Working on your request', extra = {}) {
   return { name: nativeName(tool), input: { activity, ...args }, ...extra };
 }
 
-/** Converts a framework call `{ tool, ...args }` to a native call. */
 export function useCall({ tool, ...args }, activity, extra) {
   return use(tool, args, activity, extra);
 }
@@ -92,10 +89,6 @@ export const knownUsage = {
   cacheWrite1h: 0,
 };
 
-/**
- * A provider-native chat response. Calls without an `id` get `toolu_<n>` or `call_<n>`; Google calls carry an `id` only when one is given.
- * A Google call may carry a `thoughtSignature`, which the provider attaches to its part.
- */
 export function nativeReply(target, { text = '', calls = [] } = {}) {
   const format = formatOf(target);
   const id = (call, index) => call.id ?? `${format === 'anthropic' ? 'toolu' : 'call'}_${index}`;
@@ -184,7 +177,6 @@ export function nativeReply(target, { text = '', calls = [] } = {}) {
   }
 }
 
-/** A forced `select_action` response for independent structured checks. */
 export function selectReply(target, decision) {
   const envelope = { decision };
   switch (formatOf(target)) {
@@ -253,7 +245,6 @@ export function isCompletionRequest(body) {
   return schema?.properties?.decision?.properties?.status?.enum?.includes('continue') === true;
 }
 
-/** The conversation items of a request body, excluding the system prompt. */
 export function conversation(target, body) {
   switch (formatOf(target)) {
     case 'anthropic':
@@ -269,7 +260,6 @@ export function conversation(target, body) {
   }
 }
 
-/** The tool results at the end of a request body, in order. */
 export function toolResults(target, body) {
   const format = formatOf(target);
   const items = conversation(format, body);
@@ -314,13 +304,11 @@ export function toolResults(target, body) {
   }
 }
 
-/** Text of the last plain conversation message, such as a correction turn. */
 export function lastText(target, body) {
   const last = conversation(target, body).at(-1);
   return formatOf(target) === 'google' ? last.parts[0].text : last.content;
 }
 
-/** Native tool definitions as `{ name, description, parameters }`, whichever provider shape the request used. */
 export function offeredTools(target, body) {
   switch (formatOf(target)) {
     case 'anthropic':

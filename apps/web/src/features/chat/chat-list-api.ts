@@ -4,10 +4,6 @@ import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
 import { createPageReuse, readPageWindow, type PageReuse } from './page-reuse';
 
-/**
- * The chat list and pinned reads, kept apart from the full conversation API so the workspace sidebar
- * can list recent chats without loading every message and activity contract.
- */
 export const chatSchema = z.object({
   id: z.uuid(),
   title: z.string(),
@@ -48,8 +44,6 @@ export function conversationRequest(workspaceId: string, denied: (status: number
     if (response.status === 401 || (!interaction && response.status === 403)) denied(response.status);
     if (!response.ok) {
       const code = responseError(await readJson(response, true), 'conversation-request-failed');
-      // Only the API's own not-found answer means the chat or its access is gone. Any other 404, such as a route a
-      // deploy has not reached yet or a proxy answer, must not clear the chat.
       const missing = response.status === 404 && code === 'conversation-not-found';
       if (!interaction && missing) denied(response.status);
       const error = requestError(response.status, code, path, interaction);
@@ -235,7 +229,6 @@ export function chatListReads(request: ConversationRequest) {
       }
       return { chats: [...chats.values()], nextCursor };
     },
-    /** The requester's pinned chats, personal and project, most recently pinned first. */
     async pinned(signal: AbortSignal) {
       return z.object({ chats: z.array(chatSchema) }).parse(await request('/pinned', 'GET', signal, undefined, true))
         .chats;

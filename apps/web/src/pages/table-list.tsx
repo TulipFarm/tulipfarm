@@ -2,7 +2,6 @@ import { tablesRoute, workspaceRoute } from '@/router';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { TableList } from '@/features/tables/table-list';
 
-// The list page loads apart from table detail, so it skips the grid, chart and record editor code.
 export function TablesPage() {
   const { workspace } = workspaceRoute.useRouteContext();
   const search = tablesRoute.useSearch();

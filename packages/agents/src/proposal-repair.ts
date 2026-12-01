@@ -1,12 +1,5 @@
 import { randomUUID } from 'node:crypto';
 
-/**
- * Models often wrap a tables.propose payload in a near miss of the strict contract: one plan without the plans
- * list, plans as an object or a JSON string, a long label, a null revises, a plan kind written as a verb, no
- * transforms on a schema plan, or made-up identifiers such as "status" for a new field. Each has one meaning, so
- * the payload is rewritten into the contract before it is validated. Valid payloads pass through unchanged.
- */
-
 type Loose = Record<string, unknown>;
 const object = (value: unknown): Loose | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Loose) : undefined;
@@ -50,11 +43,6 @@ const words = (kind: string) =>
     .split(/[^a-z]+/)
     .filter(Boolean);
 
-/**
- * The plan kind a model meant. An exact kind or alias wins; otherwise a kind naming an import, archive or restore,
- * then the plan's shape (a target with fields, record changes, a file reference), then any word naming rows or a
- * table's structure. A plan with none of these keeps its kind and is rejected.
- */
 function planKind(plan: Loose) {
   const given = typeof plan.kind === 'string' ? words(plan.kind) : [];
   const kind = given.join('-');
@@ -106,7 +94,6 @@ function plan(item: unknown): unknown {
   return next;
 }
 
-/** Keys whose string values are identities: `id`, `tableId`, `fieldIds`, `dependsOn` and similar. */
 const identityKey = (key: string) => key === 'id' || key === 'dependsOn' || /Ids?$/.test(key);
 
 export type ExistingTable = {
@@ -126,11 +113,6 @@ export type FindTable = (hint: { id?: string; name?: string }) => Promise<Existi
 const sameLabel = (a: unknown, b: unknown) =>
   typeof a === 'string' && typeof b === 'string' && a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/**
- * New tables, fields, options and keys need UUIDs, and models often write names instead. A made-up identity in a
- * schema plan's target takes the identity of the existing field or option with the same label, or else one fresh
- * UUID, used everywhere that identity is referenced.
- */
 async function freshIdentities(plans: unknown[], existing: FindTable) {
   const replaced = new Map<string, string>();
   const claim = (value: unknown, known?: string) => {
@@ -202,7 +184,6 @@ const slug = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, 
 
 type ExistingField = ExistingTable['definition']['fields'][number];
 
-/** A plain value written for a field, such as "Open" for a select or 12 for a number, as the field's typed value. */
 function typedValue(field: ExistingField | undefined, value: unknown): unknown {
   if (value === null || value === undefined || !field?.kind) return value ?? null;
   if (object(value) && typeof object(value)!.kind === 'string') return value;
@@ -263,7 +244,6 @@ function recordValues(value: unknown, table: ExistingTable | undefined) {
   );
 }
 
-/** One record change in the contract's shape: a known kind, a recordId (fresh for a new row) and typed values. */
 function recordChange(item: unknown, fallback: string | undefined, table: ExistingTable | undefined): unknown {
   const change = object(parsed(item));
   if (!change) return item;
@@ -272,7 +252,6 @@ function recordChange(item: unknown, fallback: string | undefined, table: Existi
   ) as string | undefined;
   const known = recordId !== undefined && uuid.test(recordId);
   const control = ['kind', 'action', 'recordId', 'id', 'rowId', 'recordID', 'record_id'];
-  // A change written as the row itself, such as {"Name": "Acme"}, carries its values at the top level.
   const flat = Object.fromEntries(Object.entries(change).filter(([key]) => !control.includes(key)));
   const rawValues =
     [change.values, change.fields, change.data, change.cells, change.row, change.record].find(
@@ -296,7 +275,6 @@ function recordChange(item: unknown, fallback: string | undefined, table: Existi
   };
 }
 
-/** Record changes given as one change, a JSON string, a map by kind, or rows under another name. */
 function recordChanges(plan: Loose, table: ExistingTable | undefined) {
   const given = parsed(plan.changes ?? plan.records ?? plan.rows);
   const list: { item: unknown; kind?: string | undefined }[] = [];
@@ -320,11 +298,6 @@ const planKeys: Record<string, string[]> = {
   restore: ['tableId', 'dependsOn', 'kind', 'expectedRevision'],
 };
 
-/**
- * Fills what an existing table settles in a records, archive or restore plan: the table named instead of its ID,
- * its current revision when none is given, record changes in the contract's shape, and keys the plan has no use
- * for. Import plans are repaired separately once the file's columns are known.
- */
 async function existingTablePlans(plans: unknown[], find: FindTable) {
   const out = [];
   for (const item of plans) {
@@ -349,7 +322,6 @@ async function existingTablePlans(plans: unknown[], find: FindTable) {
   return out;
 }
 
-/** Rewrites a loose tables.propose payload into the strict contract where its meaning is clear. */
 export async function repairProposalShape(raw: unknown, existing: FindTable = async () => undefined): Promise<unknown> {
   const top = object(parsed(raw));
   if (!top) return raw;

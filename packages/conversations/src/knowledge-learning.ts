@@ -13,7 +13,6 @@ import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import type { MaintenanceFence } from './maintenance-contracts.ts';
 import type { ConversationCompactor, EffectiveCompactionPolicy } from './compaction.ts';
 
-/** Saves business facts to the member's Knowledge. Absent where the worker does not provide it. */
 export type LearnedKnowledgePort = Pick<LearnedKnowledge, 'entries' | 'apply'>;
 
 type KnowledgeTransaction = <T>(
@@ -34,7 +33,6 @@ async function complete(tx: AuthorizationTransaction, jobId: string) {
   ]);
 }
 
-/** The member's own messages this job covers that no earlier learning pass read. */
 async function requesterMessages(
   tx: AuthorizationTransaction,
   fence: MaintenanceFence,
@@ -59,11 +57,6 @@ async function requesterMessages(
   );
 }
 
-/**
- * Background learning of business facts from a member's private chat, after personal memory. It reads only the
- * member's own messages in a chat they own and saves facts as Learned notes in their own Knowledge, so nobody sees an
- * entry who could not see its source. One part of the chat per call; returns whether the chat is done.
- */
 export async function reconcileMaintenanceKnowledge(
   transaction: KnowledgeTransaction,
   fence: MaintenanceFence,
@@ -145,7 +138,6 @@ export async function reconcileMaintenanceKnowledge(
       parseLearnedEntries(response.text, input.part),
     );
   } catch (error) {
-    // Without credits or a model the chat is not read for facts; maintenance carries on.
     if (
       !(error instanceof CreditsExhausted) &&
       !(error instanceof Error && error.message === 'compaction-model-unavailable')

@@ -1,5 +1,3 @@
-// Test support for extension slots. Imports node:test, so it is never part of a runtime entry.
-
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -7,7 +5,6 @@ import type { AppFile, AppPublisher, AppRoute, AppTraffic } from './slots.ts';
 
 export type AppPublisherFixture = {
   readonly publisher: AppPublisher;
-  /** A fresh public name the publisher may route. Each call returns a name no other call returned. */
   readonly name: () => Promise<string>;
 };
 
@@ -28,7 +25,6 @@ async function staged(publisher: AppPublisher, releaseId: string) {
   return false;
 }
 
-/** Behavior every `AppPublisher` must show. Hosted and built-in publishers run the same cases. */
 export const appPublisherContract: readonly AppPublisherCase[] = [
   {
     name: 'apply only moves a route forward',
@@ -175,18 +171,15 @@ export const appPublisherContract: readonly AppPublisherCase[] = [
   },
 ];
 
-/** Registers the publisher contract as node:test tests. `setup` runs per test, after any `before` hooks. */
 export function testAppPublisher(label: string, setup: () => AppPublisherFixture | Promise<AppPublisherFixture>) {
   for (const contractCase of appPublisherContract)
     test(`${label}: ${contractCase.name}`, async () => contractCase.run(await setup()));
 }
 
 export type MemoryAppPublisher = AppPublisher & {
-  /** Staged file bytes by `releases/<releaseId>/<path>`. */
   readonly objects: ReadonlyMap<string, Uint8Array>;
 };
 
-/** An in-memory publisher that passes the contract, for tests of code that publishes. */
 export function memoryAppPublisher(
   options: { readonly usage?: (window: { start: string; end: string }) => readonly AppTraffic[] } = {},
 ): MemoryAppPublisher {

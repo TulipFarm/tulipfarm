@@ -37,7 +37,6 @@ function dueText(value: FollowUpView) {
   return value.status === 'pending' || value.status === 'claimed' ? `Runs ${time}` : `Due ${time}`;
 }
 
-/** A follow-up the agent scheduled in this chat: what it will do, when, and a way to cancel it. */
 export function FollowUpCard({ api, chatId, id }: { api: ConversationApi; chatId: string; id: string }) {
   const read = useFeatureRead({
     key: conversationKeys.followUp(chatId, id),

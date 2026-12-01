@@ -9,12 +9,10 @@ export type EffectiveCompactionPolicy = {
   families: string[];
 };
 export type ContextMeasure = { tokens: number; window: number };
-/** `tool-results` summarises older tool results inside one reply; its steps are the reply's model rounds. */
 export type CompactionPurpose = 'summary' | 'handoff' | 'memory' | 'knowledge' | 'tool-results';
 
 export type Summarizer<PolicyContext, Fence, ReplyFence = Fence> = {
   policy(context: PolicyContext): Promise<EffectiveCompactionPolicy>;
-  /** Estimated input tokens for the chat responder's first request, or null when the turn model cannot be measured. */
   measure(input: {
     fence: ReplyFence;
     model: string;
@@ -23,7 +21,6 @@ export type Summarizer<PolicyContext, Fence, ReplyFence = Fence> = {
     generateTitle: boolean;
     timeZone: string | null;
   }): Promise<ContextMeasure | null>;
-  /** Smallest input byte budget among the given summary families. */
   window(families: readonly string[]): Promise<number>;
   summarize(input: {
     fence: Fence;

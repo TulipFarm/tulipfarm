@@ -11,7 +11,6 @@ type Choice = {
   disabled?: boolean | undefined;
 };
 
-/** Repository checkboxes that show a lock beside private and internal repositories. */
 export function GitHubRepositoryChoices({
   legend,
   options,

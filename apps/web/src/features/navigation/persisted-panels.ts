@@ -36,15 +36,9 @@ const under = (...parts: [z.ZodType, ...z.ZodType[]]) => matches(z.tuple(parts))
 const literal = (value: string) => z.literal(value);
 const taskHistory = z.object({ messages: z.array(taskMessageSchema), nextCursor: z.number().nullable() });
 
-/** How many recently opened records keep each panel on disk, matching the record reads themselves. */
 const recent = 15;
-// Transcripts and documents can be large, and every saved read is parsed when the app starts.
 const large = 5;
 
-/**
- * The panels and settings a page shows beside its record, so a reload shows their last answer while the
- * network refreshes them. Later pages, filtered views, searches, receipts and file bytes stay memory-only.
- */
 export const persistedPanelReads: PersistedRead[] = [
   {
     name: 'sign-in-methods',
@@ -84,7 +78,6 @@ export const persistedPanelReads: PersistedRead[] = [
     schema: z.object({ proposals: z.array(taskBatchStatusSchema), nextCursor: z.string().nullable() }),
   },
   {
-    // The unfiltered newest runs only: filters and older pages are read on demand.
     name: 'workflow-runs',
     limit: recent,
     match: under(
@@ -198,7 +191,6 @@ export const persistedPanelReads: PersistedRead[] = [
     schema: planViewSchema,
   },
   {
-    // A revision's document never changes, so a saved copy stays right until the plan moves on.
     name: 'chat-plan-document',
     limit: large,
     match: under(

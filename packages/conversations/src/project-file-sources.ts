@@ -5,13 +5,6 @@ import { z } from 'zod';
 import { fileReaders } from '@tulipfarm/files';
 import { projectReaders } from './project-membership.ts';
 
-/*
- * A project file added from Files keeps its source identity without a schema change.
- * The entry id is the file id XOR a per-project mask that leaves the UUID version and variant bits untouched,
- * so the file id is recoverable. A source-bound revision id is a version 8 UUID; uploads and pasted text never are.
- * The revision row already holds the content digest, and its created_at is the read time.
- */
-
 const hex = (value: string) => Buffer.from(value.replaceAll('-', ''), 'hex');
 const uuid = (bytes: Buffer) =>
   uuidSchema.parse(bytes.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5'));
@@ -32,7 +25,6 @@ function xor(id: string, projectId: string) {
 
 export const isSourceBoundRevision = (revisionId: string) => revisionId[14] === '8';
 
-/** The project entry for a file, and the revision a promotion command writes. Retrying the command yields the same revision. */
 export function projectFileIds(projectId: string, fileId: string, commandId: string) {
   const knowledgeId = xor(fileId, projectId);
   const bytes = hash(`tulipfarm-project-file-revision:${knowledgeId}:${commandId}`);
@@ -41,16 +33,10 @@ export function projectFileIds(projectId: string, fileId: string, commandId: str
   return { knowledgeId, revisionId: uuid(Buffer.from(bytes)) };
 }
 
-/** The Files item a project revision was read from, or null for uploads and pasted text. */
 export function projectSourceFile(projectId: string, knowledgeId: string, revisionId: string) {
   return isSourceBoundRevision(revisionId) ? xor(knowledgeId, projectId) : null;
 }
 
-/**
- * Whether everyone who can read the project can still read the source file of these revisions.
- * Revisions without a source file are always usable. A trashed, revoked, or deleted source is not.
- * Two queries cover every reader and file: the project's readers, then their access to all source files.
- */
 export async function usableProjectSources<T extends { id: string; revisionId: string; digest?: string }>(
   tx: AuthorizationTransaction,
   projectId: string,
@@ -81,7 +67,6 @@ export async function usableProjectSources<T extends { id: string; revisionId: s
   return usable;
 }
 
-/** File dependencies of the project passages a reply used, so later readers of the answer need access to each source file. */
 export async function projectPassageFileSources(
   tx: AuthorizationTransaction,
   projectId: string,

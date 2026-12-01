@@ -4,8 +4,6 @@ import { chromium } from 'playwright';
 import { startBuiltApp } from './built-app.fixture.ts';
 import { chatCatalog } from './chat-catalog.fixture.ts';
 
-// Runs against the production build (`VITE_API_URL= pnpm --filter @tulipfarm/web build`): the dev
-// server's unbundled modules load slower than the provisional render waits for the disk snapshot.
 test(
   'a return visit shows the remembered workspace from disk, holds writes until the session check, and conceals it when access changed',
   { timeout: 120000 },
@@ -146,15 +144,12 @@ test(
             await composer.waitFor({ timeout: 5_000 });
             break;
           } catch (error) {
-            // The disk snapshot must load within the router's 300 ms provisional wait, which a busy
-            // machine can miss. Let the checks pass and try the return visit again.
             if (attempt === 3) throw error;
             state.membershipStatus = 200;
             await release();
             await composer.waitFor();
           }
         }
-        // The session request leaves after the provisional render; held requests stay unanswered until release.
         await waitFor(() => held.length > 0, 'The workspace shows while its access checks are still pending');
       };
 
@@ -166,8 +161,6 @@ test(
         sessionId: 'session',
       });
 
-      // Before the app's code runs, a remembered workspace's pages paint a placeholder: the home its
-      // composer, other pages their title and rows. A home with a query string paints nothing.
       const early = page.locator('#tf-early');
       await page.route('**/assets/*.js', route => route.abort());
       await page.goto(`${origin}northstar/projects`);
@@ -179,13 +172,10 @@ test(
       await page.goto(`${origin}northstar?start=1`);
       assert.equal(await early.count(), 0);
       await page.unroute('**/assets/*.js');
-      // Once the app loads, the page replaces the placeholder.
       await page.goto(`${origin}northstar/projects`);
       await page.locator('header[aria-label="Workspace header"]').waitFor();
       await waitFor(async () => (await early.count()) === 0, 'The page replaces the placeholder');
 
-      // Same session: the provisional workspace is confirmed, held writes go out after the check, and
-      // the reads started for the remembered session are used rather than repeated.
       await heldVisit();
       await new Promise(resolve => setTimeout(resolve, 300));
       assert.equal(log.filter(entry => entry.startsWith('PUT ')).length, 0, 'Writes wait for the session check');
@@ -193,12 +183,10 @@ test(
       await waitFor(async () => log.includes('PUT /v1/workspaces/northstar/last-used'), 'The held write is sent');
       await composer.waitFor();
       assert.equal(log.filter(entry => entry === 'GET /v1/workspaces/northstar').length, 1);
-      // Workspace extras load lazily and may read membership after the composer shows.
       await waitFor(async () => membershipReads() >= firstVisitMembershipReads, 'Membership reads settle');
       await new Promise(resolve => setTimeout(resolve, 300));
       assert.equal(membershipReads(), firstVisitMembershipReads, 'The early membership read is reused');
 
-      // A different user signs in: the remembered reads are discarded and the old user's cache cleared.
       await heldVisit();
       state.user = 'other';
       state.sessionId = 'session-other';
@@ -218,7 +206,6 @@ test(
         return ![...reads, ...admissions].some(id => id.includes('"viewer"'));
       }, "The previous user's persisted reads and admission are cleared");
 
-      // Membership revoked: the provisional workspace is replaced by not found and its cache cleared.
       await confirmedVisit();
       await heldVisit({ membershipStatus: 403 });
       await release();
@@ -230,7 +217,6 @@ test(
       }, 'The denied workspace cache is cleared');
       assert.equal(log.filter(entry => entry.startsWith('PUT ')).length, 0, 'Held writes are not sent');
 
-      // Logging out clears everything persisted on this device.
       state.membershipStatus = 200;
       await confirmedVisit();
       await page.goto(`${origin}logout`);

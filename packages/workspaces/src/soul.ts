@@ -58,7 +58,6 @@ export async function git(directory: string, args: string[], seed?: Seed, input?
   return result;
 }
 
-/** Reads many blobs through one `git cat-file --batch` process, in request order. */
 export async function gitBlobs(directory: string, objects: readonly string[], maxBytes: number) {
   if (!objects.length) return [];
   const command = execute('git', gitArguments(['cat-file', '--batch']), {

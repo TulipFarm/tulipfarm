@@ -22,7 +22,6 @@ import { githubTaskResultSchema } from './github-task-contracts.ts';
 import { requireDraftSources } from './draft-sources.ts';
 import { taskAccessCheck, taskTransition } from './task-telemetry.ts';
 
-// Nested domain operations retain the outer authorization, task, schema and record locks.
 export const boundRuntime = (tx: AgentTransaction & { commonVersion: number }, workspaceId: string): AgentStorage => ({
   transaction: async (id, range, operation) => {
     if (
@@ -297,7 +296,6 @@ export async function executeTaskCall(
   if (!completed && !activity && !(await admitTaskCall(tx, binding.task_id, callId))) return 'waiting';
   if (!action) return true;
   await actionFresh(tx, workspaceId, runId, action);
-  // Proposals stored before read tokens carry no expectedToken; admission names the pinned token that is written.
   const admitted = action.call.tool === 'rows.create' ? action.call : { ...action.call, expectedToken: action.token };
   return withTaskMutation(
     { ...tx, workspaceId },

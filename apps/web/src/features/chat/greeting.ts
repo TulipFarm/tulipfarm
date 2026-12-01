@@ -14,7 +14,6 @@ export function pickGreeting(fullName: string | undefined, firstSession: boolean
       : 'Welcome back';
 }
 
-/** A title template; `{name}` is replaced with the first name, and `plain` is used when there is none. */
 type Title = { named: string; plain: string };
 
 const t = (named: string, plain: string): Title => ({ named, plain });
@@ -71,10 +70,8 @@ function momentOf(hour: number) {
   return 'night';
 }
 
-/** The greeting title split around the name, so the name can be styled on its own. */
 export type HomeGreeting = { before: string; name: string | null; after: string; subtitle: string };
 
-/** A greeting for the new-chat home that follows the time and day, picked at random from a pool. */
 export function pickHomeGreeting(
   fullName: string | undefined,
   firstSession: boolean | null,
@@ -82,7 +79,6 @@ export function pickHomeGreeting(
   random: () => number = Math.random,
 ): HomeGreeting {
   const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length) % items.length]!;
-  // Until the visit is known, a neutral line avoids flipping from "welcome back" to "welcome".
   if (firstSession === null) return { before: pickGreeting(fullName, null), name: null, after: '', subtitle: '' };
   const returning = pickGreeting(fullName, false);
   const name = returning.startsWith('Welcome back, ') ? returning.slice('Welcome back, '.length) : null;

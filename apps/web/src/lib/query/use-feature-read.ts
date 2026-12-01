@@ -43,7 +43,6 @@ export function useFeatureRead<T>(input: FeatureReadOptions<T>) {
     () => runtime.polling.delayed(key),
     () => false,
   );
-  /** Reads again and resolves whether that read succeeded. */
   const check = useCallback(async () => {
     if (input.enabled === false || !current()) return false;
     if (input.pollLoad) await runtime.client.cancelQueries({ queryKey: key, exact: true });
@@ -70,7 +69,6 @@ export function useFeatureChanges(): { change: (input: FeatureChange) => Promise
   return useMemo(() => ({ change: (input: FeatureChange) => runtime.change(scope, input) }), [runtime, scope]);
 }
 
-/** Call alongside the catalog read and pass the result as its enabled flag. */
 export function useCatalogRestoration(key: QueryKey): boolean {
   const { runtime, scope, current } = useFeatureContext();
   const hash = hashKey(featureKey(scope, key));

@@ -112,7 +112,6 @@ export function NameDialog({
   );
 }
 
-/** `sent` counts bytes the browser has handed to the network. `late` marks an upload that finished on the server before its cancellation arrived. */
 type UploadState =
   | { kind: 'waiting' }
   | { kind: 'sending'; sent: number }
@@ -120,10 +119,8 @@ type UploadState =
   | { kind: 'ready'; late: boolean }
   | { kind: 'cancelled' }
   | { kind: 'failed'; message: string; retry: boolean };
-/** A file chosen or dropped. A dropped folder arrives as a `File` too; only its drag entry says it is a folder. */
 export type PickedFile = { file: File; folder: boolean };
 type UploadAuthority = { userId: string; sessionId: string; workspaceId: string; membershipId: string };
-/** A queued file. It carries its own authority, API, and change notice, so it finishes after the Files page that queued it unmounts. */
 type Upload = {
   id: string;
   authority: UploadAuthority;
@@ -157,7 +154,6 @@ async function currentAuthority(authority: UploadAuthority, signal: AbortSignal)
   return parsed.data.user.id === authority.userId && parsed.data.session.id === authority.sessionId;
 }
 
-/** Uploads live for the browser tab, not the route: opening a file or leaving Files keeps the queue running. */
 const queue = (() => {
   let uploads: readonly Upload[] = [];
   const transfers = new Map<string, AbortController>();
@@ -188,7 +184,6 @@ const queue = (() => {
           : upload,
       ),
     );
-  /** The server stops a cancelled upload before it commits, unless it had already finished. Reading the id tells which happened. */
   function settleCancel(upload: Upload) {
     upload.api.read(upload.id, AbortSignal.timeout(15_000)).then(
       () => {
@@ -343,7 +338,6 @@ const stateLabels: Record<UploadState['kind'], string> = {
   failed: 'Not uploaded',
 };
 const count = (total: number, noun: string) => `${total} ${noun}`;
-/** Every byte sent is not yet a stored file: the server still verifies and saves it. */
 const sendingLabel = (sent: number, size: number) =>
   sent >= size ? 'Saving…' : `Uploading ${formatFileSize(sent)} of ${formatFileSize(size)}`;
 
@@ -463,7 +457,6 @@ function SendingProgress({ name, sent, size }: { name: string; sent: number; siz
   );
 }
 
-/** The drag carries files from the device, not text or an element from this page. */
 const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files');
 function dropped(transfer: DataTransfer): PickedFile[] {
   return Array.from(transfer.items).flatMap(item => {
@@ -472,11 +465,6 @@ function dropped(transfer: DataTransfer): PickedFile[] {
   });
 }
 
-/**
- * Drag-and-drop upload targets. Each zone names where its files go, or `null` where the reader can't add,
- * which still swallows the drop so the browser never navigates away to open the file.
- * An inner zone (a folder row) stops the drag from reaching the list around it.
- */
 export function useFileDrop(add: (files: PickedFile[], destination: Destination) => void) {
   const [target, setTarget] = useState<Destination | null>(null);
   const zone = (destination: Destination | null) => ({

@@ -14,7 +14,6 @@ import { creditActivitySchema, creditSummarySchema } from './credits-contracts.t
 
 type Transaction = { client: SqlClient; schema: string; commonVersion?: number };
 const units = z.string().regex(/^(0|[1-9]\d{0,29})$/);
-// What a ledger row is charged as; the image activities exist only in summaries.
 const ledgerActivitySchema = creditActivitySchema.exclude(['image-generation', 'image-recognition']);
 const row = z.object({
   flow_id: z.string(),
@@ -28,15 +27,9 @@ const table = (tx: Transaction, name: string) => qualified(tx.schema, name);
 const credits = (value: string) => Number(BigInt(value)) / 1_000_000_000_000;
 export { creditUnitsForProviderCost };
 
-// The common migration that adds fee_units: the plan fee of calls paid by a member's plan or an own API key.
 const feeUnitsVersion = 108;
 const hasFeeUnits = (tx: Transaction) => (tx.commonVersion ?? 0) >= feeUnitsVersion;
 
-/**
- * A flow's running charge, before the current call: its provider cost of calls paid with credits, its plan fees in
- * unrounded units, and what it has been charged. Each new charge is `round(cost × models rate + fees) - charged`.
- * Charges priced in units, such as the flow's browser time, are not model calls and stay out of the sum.
- */
 async function flowTotals(tx: Transaction, flowId: string) {
   const fees = hasFeeUnits(tx) ? ', COALESCE(sum(fee_units),0)::text AS fees' : '';
   const total = z
@@ -52,7 +45,6 @@ async function flowTotals(tx: Transaction, flowId: string) {
   return { cost: BigInt(total.cost), fees: BigInt(total.fees), charged: BigInt(total.charged) };
 }
 
-/** Credit units for a flow's aggregate: provider cost at the models rate plus unrounded plan fees, rounded once. */
 function flowUnits(cost: bigint, fees: bigint) {
   const pricing = creditPricing();
   return pricing.round(cost * pricing.unitsPerPicoUsd + fees);
@@ -69,9 +61,6 @@ export class CreditAttemptAlreadyDispatched extends Error {
   }
 }
 
-// Usage is metered here in tf_credit_usage; the registered credit gate (unlimited by default) funds it.
-
-/** Serializes credit work in the workspace until the transaction ends. Returns the gate's available units, or null when unlimited. */
 export async function lockCredits(tx: Transaction) {
   return observeChatDetail('credit-account-lock', async () => {
     await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 761040))', [`${tx.schema}:credits`]);
@@ -109,18 +98,12 @@ export async function reserveCredits(
   return true;
 }
 
-/**
- * Records a charge already priced in credit units, such as an app build or an hour of app hosting, and debits the
- * gate for it. The work has already happened, so the charge is never refused for lack of credits. Returns false
- * when a charge with this id was already recorded, so a retried charge debits once.
- */
 export async function chargeCredits(
   tx: Transaction,
   input: {
     id: string;
     flowId: string;
     activity: 'app-build' | 'app-hosting' | 'storage' | 'compute';
-    /** What the charge is for within its activity, shown in place of a model; the activity when omitted. */
     modelId?: string;
     units: bigint;
   },
@@ -136,7 +119,6 @@ export async function chargeCredits(
   return true;
 }
 
-/** Settles a reservation at its provider cost. Returns the settled attempt, or null when it was missing or already settled. */
 export async function settleCredits(tx: Transaction, id: string, providerPicoUsd: string) {
   await lockCredits(tx);
   const previous = row
@@ -183,10 +165,6 @@ export async function settleCredits(tx: Transaction, id: string, providerPicoUsd
   };
 }
 
-/**
- * Finalizes an attempt whose usage stayed unknown without refunding it: the provider may have billed, so the
- * attempt settles as though it cost its whole reservation. Already settled attempts are unchanged.
- */
 export async function settleCreditsAtReservation(tx: Transaction, id: string) {
   await lockCredits(tx);
   const previous = row
@@ -202,20 +180,13 @@ export async function settleCreditsAtReservation(tx: Transaction, id: string) {
       ).rows[0],
     );
   if (!previous || previous.charged !== null) return null;
-  // The largest provider cost whose charge, under the registered pricing, equals the reservation.
   return settleCredits(tx, id, (BigInt(previous.reserved) / creditPricing().unitsPerPicoUsd).toString());
 }
 
-/** The provider cost whose charge, under the registered pricing, equals `units`: the unknown-usage policy of {@link settleCreditsAtReservation}. */
 export function providerCostAtUnits(units: bigint) {
   return (units / creditPricing().unitsPerPicoUsd).toString();
 }
 
-/**
- * Holds credits for a whole reply in one row: up to `preferred` units, never more than the gate has, and at least
- * `minimum`. The hold row becomes the usage row of the first call it funds. Returns the held units, or null when
- * the row already exists (the attempt was already dispatched).
- */
 export async function holdReplyCredits(
   tx: Transaction,
   input: {
@@ -255,22 +226,11 @@ export type ReplyCreditCall = {
   id: string;
   modelId: string;
   pricingRevision: string;
-  /** The real provider cost, 0 for a call paid by a member's plan or an own API key. */
   providerPicoUsd: string;
-  /**
-   * The unrounded fee, in credit units, for a call paid by a member's plan or an own API key: its list-price value
-   * at the plan rate. Ignored, so the call is free, on workspaces before the migration that records it.
-   */
   feeUnits?: bigint;
   planMilliseconds: number | null;
 };
 
-/**
- * Settles a reply hold with every call it funded, in call order, exactly as one settlement per call would: each
- * charge rounds the flow's running provider cost and plan fees. The first call reuses the hold row when it has the hold's id;
- * every other call gets its own row. The gate is debited once for the difference from the hold. Returns the
- * charges, or null when the hold was missing or already settled (for example by crash recovery).
- */
 export async function settleReplyCredits(
   tx: Transaction,
   holdId: string,
@@ -353,11 +313,6 @@ export async function settleReplyCredits(
   return charges.map(({ id, charged }) => ({ id, charged }));
 }
 
-/**
- * Finalizes reply holds that an earlier attempt in this flow left open (a crashed or abandoned worker), under the
- * unknown-usage policy: each settles at its whole reservation. `current` is the live attempt's id prefix, whose rows
- * are never touched. Only one attempt of a conversation holds its lease, so any other open chat row is abandoned.
- */
 export async function recoverReplyHolds(tx: Transaction, flowId: string, current: string) {
   const open = z
     .array(z.object({ id: z.string() }))
@@ -373,20 +328,11 @@ export async function recoverReplyHolds(tx: Transaction, flowId: string, current
   return open.length;
 }
 
-// Balances stay workspace-wide. A workspace view covers all usage. A personal view covers
-// only the given flows: its totals and rows exclude every other flow and workspace knowledge spend.
-// Without a view, the ledger is returned unchanged.
-/**
- * Who the summary is for. Image generations and image recognitions are their own activities, `image-generation` and
- * `image-recognition`, instead of the chat, agent or Knowledge ingestion spend they are charged as.
- */
 export type CreditUsageView = { kind: 'workspace' } | { kind: 'personal'; flowIds: readonly string[] };
 
-// The common migrations that add tf_image_generations (0015) and tf_recognition_receipts (0016).
 const imageGenerationsVersion = 15;
 const recognitionReceiptsVersion = 16;
 
-/** The ledger's activity for a row of `tf_credit_usage` aliased `u`, with image generations named. */
 function usageActivity(tx: Transaction & { commonVersion?: number }) {
   if ((tx.commonVersion ?? 0) < imageGenerationsVersion) return { activity: 'u.activity', join: '' };
   return {
@@ -395,7 +341,6 @@ function usageActivity(tx: Transaction & { commonVersion?: number }) {
   };
 }
 
-/** The activity for a Knowledge attempt aliased `a`, with image recognitions named. */
 function knowledgeActivity(tx: Transaction & { commonVersion?: number }) {
   if ((tx.commonVersion ?? 0) < recognitionReceiptsVersion) return { activity: `'knowledge-' || a.purpose`, join: '' };
   return {
@@ -404,7 +349,6 @@ function knowledgeActivity(tx: Transaction & { commonVersion?: number }) {
   };
 }
 
-/** The workspace's credit balance from the registered credit gate; both null when credits are unlimited (the default gate). */
 export async function creditBalance(tx: Transaction) {
   const gate = creditGate();
   const account: CreditBalance | null = gate.balance
@@ -465,7 +409,6 @@ export async function creditSummary(tx: Transaction & { commonVersion?: number }
   const sums = z
     .object({ used: units, held: units, known: units, pending: units, unfunded: units })
     .parse(sumRows.rows[0]);
-  // Knowledge spend is one aggregate, rounded as a whole under the registered pricing.
   const { round } = creditPricing();
   const knowledgeUsed = round(BigInt(sums.known));
   const totals = {

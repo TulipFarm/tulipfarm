@@ -50,11 +50,6 @@ export class TableImportError extends Error {
       | 'unsupported-cell'
       | 'invalid-value'
       | 'import-unavailable',
-    /**
-     * Where a row or value failed: the 1-based data row (counting from the first row after the header, as
-     * import reviews do), the 1-based row of the file or sheet, the header column and, for a value, a
-     * shortened copy of it.
-     */
     readonly location?: ImportFailureLocation,
     readonly candidates?: { sheet?: string; row: number }[],
   ) {
@@ -69,7 +64,6 @@ export type ImportFailureLocation = {
   value?: string;
 };
 type ImportFailureCode = TableImportError['code'];
-/** Who can fix a failure: the assistant by correcting its selection, the person by fixing the file, or nobody now. */
 const importFailures: Record<
   ImportFailureCode,
   { reason: string; fix: 'reference' | 'selection' | 'value' | 'file' | 'retry' | 'prepared' | 'choose' }
@@ -147,11 +141,6 @@ function failureWhere(location: ImportFailureLocation) {
   ].join(', ');
 }
 
-/**
- * A tool result for a failed file preparation: the reason with the person's next step, which
- * activity shows as the step detail, and the assistant's own next step. Rows are numbered as data
- * rows, like import review problems, and a failing value is quoted in shortened form.
- */
 export function tableImportFailure(error: TableImportError) {
   const { reason, fix } = importFailures[error.code];
   const where = error.location ? `: ${failureWhere(error.location)}` : '';
@@ -170,7 +159,6 @@ export function tableImportFailure(error: TableImportError) {
         : `No file was prepared and no review was created. This is not a permission denial, and tables.import.file is available. ${assistantSteps[fix]} Tell the person this reason, with its data row and file row as given, not a guessed one.`,
   };
 }
-// Stored keys and the tf_table_import_objects object_key CHECK use this prefix.
 const objectPrefix = 'resource-imports';
 const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -194,7 +182,6 @@ const headerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('provided'), names: z.array(nameSchema).min(1).max(64) }),
 ]);
 const tabular = { header: headerSchema, conversions: conversionsSchema, empty: z.enum(['null', 'text']) };
-// Files usually start with a header row, so a file selection may omit it or give the row number alone.
 const fileTabular = {
   header: z
     .preprocess(
@@ -220,7 +207,6 @@ export const fileImportPreparationSchema = z.strictObject({
   empty: fileTabular.empty,
 });
 type FileImportPreparation = z.infer<typeof fileImportPreparationSchema>;
-// A prepared file stores its fitted selection with the adjustments made; files prepared before then store the bare selection.
 const preparedFileSchema = z.union([
   z.strictObject({ selection: fileImportSelectionSchema, adjustments: importAdjustmentsSchema }),
   fileImportSelectionSchema.transform(selection => ({ selection, adjustments: [] as ImportAdjustment[] })),
@@ -255,10 +241,6 @@ const delimiterAliases: Record<string, string> = {
 };
 const selectionKeys = new Set(['format', 'delimiter', 'sheet', 'header', 'conversions', 'empty']);
 
-/**
- * A conversion written as a field kind or a synonym. Field kinds without a conversion of their own, such as
- * single-select, multi-select, status or url, stay text: import plans match and convert text to the field's kind.
- */
 function conversion(value: unknown): Conversion {
   const kind =
     value && typeof value === 'object'
@@ -270,11 +252,6 @@ function conversion(value: unknown): Conversion {
   return parsed.success ? parsed.data : (conversionAliases[key] ?? 'text');
 }
 
-/**
- * Rewrites a chat model's loose file selection into the strict contract where its meaning is clear: a field kind
- * or synonym as a conversion, a named delimiter, header and sheet under common other names, and keys the
- * selection has no use for. A selection that is still invalid after this fails as `invalid-selection`.
- */
 export function lenientFileImportSelection(input: unknown): unknown {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
   const loose = input as Record<string, unknown>;
@@ -362,7 +339,6 @@ async function safe<T>(operation: () => Promise<T>): Promise<T> {
     return await operation();
   } catch (error) {
     if (error instanceof TableImportError || error instanceof AccessDenied) throw error;
-    // Parser, provider, storage, and SQL errors can contain private values.
     throw new TableImportError('import-unavailable');
   }
 }
@@ -602,17 +578,12 @@ async function csvHeaders(
       if (width) candidates.push({ row, width, delimiter });
     }
   } catch {
-    // A guessed delimiter may not parse. The selected parser still reports the actual file error.
   } finally {
     parser.destroy();
   }
   return candidates;
 }
 
-/**
- * Models often give the first data row as the header row. When an earlier row reads as a header and names more
- * of the selection's conversion columns, or the requested row cannot be a header at all, that row is used instead.
- */
 async function headerRowFit(bytes: Uint8Array, selection: FileImportSelection) {
   if (selection.header.kind !== 'row' || selection.header.row < 2) return null;
   const requestedRow = selection.header.row;
@@ -627,7 +598,6 @@ async function headerRowFit(bytes: Uint8Array, selection: FileImportSelection) {
     throw error;
   }
   const wanted = Object.keys(selection.conversions).map(columnKey);
-  // A header row holds unique non-blank text names, and the row after it has no more cells than it.
   const score = (row: number) => {
     const cells = lines[row - 1];
     const next = lines[row];
@@ -650,13 +620,6 @@ async function headerRowFit(bytes: Uint8Array, selection: FileImportSelection) {
   };
 }
 
-/**
- * Resolves omitted format, sheet and header choices from the file and destination fields; an explicit sheet
- * remains authoritative, and an explicit header row only moves to an earlier row that reads as the header. Fits the delimiter, conversions keyed by a header in another case or
- * spacing (others are dropped, so the column stays text), and a conversion that a column's values don't fit
- * replaced by text, or a timestamp for spreadsheet dates. Import plans still convert text to each field's kind.
- * Each change is returned as an adjustment, so the import review can list it.
- */
 export async function fitFileImportSelection(
   bytes: Uint8Array,
   input: unknown,
@@ -824,7 +787,6 @@ export async function parseImportFile(bytes: Uint8Array, input: unknown): Promis
 
 export const pastedImportRowLimit = 1000;
 
-/** Prepares creates only; the normal proposal service still checks authority and applies approved effects. */
 export async function preparePastedImport(text: string, definition: TableDefinition, revision: string) {
   if (Buffer.byteLength(text) > importLimits.bytes) throw new TableImportError('byte-limit');
   if (!text.trim()) return { error: 'empty-paste' as const };
@@ -904,7 +866,6 @@ export async function preparePastedImport(text: string, definition: TableDefinit
   };
 }
 
-/** Reads the file's rows of cells in order until visit returns false. */
 async function fileCells(
   bytes: Uint8Array,
   selection: FileImportSelection,
@@ -1136,7 +1097,6 @@ export function createTableImports(options: TableImportOptions) {
         const selection = validated(fileImportPreparationSchema, decision, 'invalid-selection');
         await runtime.transaction(workspaceId, commonCompatibility, async tx => {
           await owned(tx, actor, origin);
-          // The reference names no file of the requester's in this chat: a wrong ID or digest, not a denial.
           await attachment(tx, actor, origin, reference).catch(error => {
             throw error instanceof AccessDenied ? new TableImportError('attachment-unknown') : error;
           });
@@ -1153,7 +1113,6 @@ export function createTableImports(options: TableImportOptions) {
           return reference;
         });
       }),
-    // Install only around invokeWithSources for an explicitly requested import read.
     captureIntegration: (
       runtime: TableRuntime,
       context: ImportCaptureContext,

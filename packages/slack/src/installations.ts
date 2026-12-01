@@ -21,7 +21,6 @@ import { slackRecommendations } from './recommendations.ts';
 
 export type SlackRuntime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
 export const slackCompatibility = commonCompatibility;
-// Installation management reads 0109 manager and use-grant tables.
 const managementCompatibility = slackCompatibility;
 const linkSchema = z.object({
   workspace_id: z.uuid(),
@@ -68,8 +67,6 @@ export function createSlackInstallations(options: {
         ).rows[0],
       );
   }
-  // Installations created before explicit managers keep their installer only when
-  // the platform link proves this membership authorized the active credential.
   async function adoptInstaller(tx: AuthorizationTransaction, actor: HumanActor, link: Link | undefined) {
     if (!link || link.membership_id !== actor.membershipId || link.user_id !== actor.userId) return;
     await currentMember(tx, actor);
@@ -310,7 +307,6 @@ export function createSlackInstallations(options: {
     try {
       const oauth = await exchangeCode(config, code, options.fetcher ?? fetch);
       const scopes = [...new Set(oauth.scope.split(',').filter(Boolean))];
-      // Only the configured scopes decide whether Slack works; a missing `files:read` leaves shared files unread.
       const missing = config.scopeApproval.botScopes.some(scope => !scopes.includes(scope));
       const reserved = await pool.query(
         `UPDATE app.slack_workspace_links SET team_id=$2 WHERE workspace_id=$1 AND installation_id=$3 AND generation=$4 AND state='authorizing' AND (team_id IS NULL OR team_id=$2) RETURNING workspace_id`,
@@ -364,7 +360,6 @@ export function createSlackInstallations(options: {
             `INSERT INTO ${qualified(tx.schema, 'tf_slack_installation_grants')} (installation_id,membership_id) VALUES ($1,$2)`,
             [link.installation_id, actor.membershipId],
           );
-          // Open by default: every member may use Slack and every admin may manage it, until a manager narrows sharing.
           await tx.client.query(
             `INSERT INTO ${qualified(tx.schema, 'tf_slack_installation_grants')} (installation_id,team_id) SELECT $1,id FROM ${qualified(tx.schema, 'tf_teams')} WHERE name='_everyone'`,
             [link.installation_id],
@@ -462,7 +457,6 @@ export function createSlackInstallations(options: {
         memberIds: z.array(z.uuid()).max(1000),
         teamIds: z.array(z.uuid()).max(1000),
       });
-      // `teams` only labels recipients in the read response; a read sent back unchanged must still save.
       const schema = z.strictObject({
         use: recipients,
         managers: recipients,
@@ -495,7 +489,6 @@ export function createSlackInstallations(options: {
         }
         return { ...result, expectedVersion: hash(JSON.stringify(result)) };
       };
-      // Collaborator lists hide internal teams, so name the ones this manager may share with: Everyone, and Admin for admins.
       const respond = async () => ({
         ...(await read()),
         teams: z
@@ -572,7 +565,6 @@ export function createSlackInstallations(options: {
       return respond();
     });
   }
-  // The bot credential is shared, so reading through it follows the installation grants that status uses; workspace role grants nothing.
   async function botReader(workspaceId: string, userId: string) {
     const link = await installer(workspaceId);
     const local = await runtime.transaction(workspaceId, managementCompatibility, async tx => {
@@ -612,10 +604,6 @@ export function createSlackInstallations(options: {
     };
     return { scopes: local.scopes, manage: local.manage, token };
   }
-  /**
-   * Lists conversations. `member` reads only those the bot user belongs to; `directory` reads every channel
-   * the bot can see, with member counts and whether the bot is in it. Only scopes granted at install decide which kinds are read.
-   */
   async function channels(workspaceId: string, userId: string, mode: 'member' | 'directory' = 'member') {
     const reader = await botReader(workspaceId, userId);
     const types = [
@@ -672,10 +660,6 @@ export function createSlackInstallations(options: {
       manage: reader.manage,
     };
   }
-  /**
-   * Every emoji name the Slack workspace knows. `standard` holds the built-in names by category; `custom`
-   * maps uploaded names to their image URL. Aliases resolve to their target image.
-   */
   async function emoji(workspaceId: string, userId: string) {
     const reader = await botReader(workspaceId, userId);
     if (!reader.scopes.includes('emoji:read'))

@@ -125,8 +125,6 @@ export function createDocumentStore<Context, Source extends { kind: string }>({
     const authorizer = authority(tx, actor);
     const closure = requireAccess(await authorizer.decide('dependencies', revision));
     for (const dependency of closure) {
-      // The closure already contains every dependency. Re-entering eligible's closure
-      // here would recurse forever on corrupt/cyclic retained citations.
       const retained = knowledgeDependency(dependency);
       if (retained) await eligible(tx, actor, retained, false);
       else requireAccess(await authorizer.decide('protectedSource', dependency));

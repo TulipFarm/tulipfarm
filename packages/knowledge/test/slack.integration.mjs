@@ -11,7 +11,6 @@ import { keepBackedSearch } from './fake-keep.mjs';
 import { createFiles } from '@tulipfarm/files';
 
 const ROOT = '1767225600.000100';
-// Search has a bounded 1.95 second deadline. Retry only the storage deadline so host load cannot hide an authorization result.
 async function bounded(operation) {
   for (let attempt = 0; ; attempt++) {
     try {

@@ -30,10 +30,6 @@ export function useTableList(
 ) {
   return useTableQuery(tableQueries.list(api, after, search, sort, archived, hideSystem));
 }
-/**
- * Tables a person may newly choose. Tasks is never offered as a table, but a choice that already points at it stays,
- * so existing workflows, agents and links keep working.
- */
 export function choosableTables<T extends { id: string; systemKind?: string | undefined }>(
   tables: readonly T[],
   keep: string | readonly string[] = [],
@@ -82,7 +78,6 @@ export function useTableQueryResult(
     maxChecks: 200,
   });
 }
-/** Assignment runs change Run state on the server, so a page showing a queued or working task checks again. */
 function runInProgress(data: Awaited<ReturnType<ReturnType<typeof tableQueries.query>['load']>>) {
   return (
     data.mode === 'rows' &&
@@ -101,7 +96,6 @@ export function useMemberDirectory(workspaceId: string) {
   });
 }
 export type MembersTable = { table: TableDefinition; permissions: RowPermissions };
-/** The built-in Members table, its current fields and what the viewer may do with its rows. */
 export function useMembersTable(api: TableApi, workspaceId: string) {
   const directory = useMemberDirectory(workspaceId);
   const tableId = directory.state.kind === 'ready' ? directory.state.data.tableId : '';
@@ -136,7 +130,6 @@ export function useMembersTable(api: TableApi, workspaceId: string) {
     },
   };
 }
-/** Members-table rows for people with no account and no pending invite. */
 export function useManualMembers(api: TableApi, table: TableDefinition | null) {
   return useTableQuery({
     key: [...tableKeys.records(table?.id ?? ''), 'manual-members', table?.revision ?? ''],
@@ -144,7 +137,6 @@ export function useManualMembers(api: TableApi, table: TableDefinition | null) {
     load: async (signal: AbortSignal) => {
       const rows: TableDataRow[] = [];
       let after: string | undefined;
-      // Hand-added people are few; ten pages keeps one slow workspace from loading forever.
       for (let page = 0; page < 10 && table; page++) {
         const result = await api.recordPage(
           table,

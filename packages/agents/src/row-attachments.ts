@@ -35,7 +35,6 @@ export async function rowAttachmentsInstalled(tx: AgentTransaction) {
   );
 }
 
-/** A row's attachments: the description's, and each live comment's by thread item id. */
 export async function listRowAttachments(tx: AgentTransaction, tableId: string, rowId: string) {
   const description: RowAttachment[] = [];
   const comments = new Map<string, RowAttachment[]>();
@@ -55,11 +54,6 @@ export async function listRowAttachments(tx: AgentTransaction, tableId: string, 
   return { description, comments };
 }
 
-/**
- * Makes `ids` exactly the attachments of a description (itemId null) or one comment. New ids must be the creator's
- * own unbound, unexpired uploads in this table. Returns the owned objects of attachments taken off, for the caller to
- * remove after commit. The caller has checked that the actor may change the target.
- */
 export async function setRowAttachments(
   tx: AgentTransaction,
   creatorMembershipId: string,
@@ -99,10 +93,6 @@ export async function setRowAttachments(
     .map(row => row.object_key);
 }
 
-/**
- * Unbound row attachments that borrow the objects of files the actor attached to this chat, so a task an agent writes
- * can carry the chat's screenshot. A chat attachment bound to a message keeps its object, so nothing is copied.
- */
 export async function borrowChatAttachments(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -147,7 +137,6 @@ export async function borrowChatAttachments(
   return ids;
 }
 
-/** A bound attachment of a row the actor can read, with where its bytes are. */
 export async function readableRowAttachment(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -177,7 +166,6 @@ type Runtime = {
   ): Promise<T>;
 };
 
-/** Uploads, downloads and cleanup of row attachment bytes. */
 export function createRowAttachments(
   runtime: Runtime,
   compatibility: unknown,
@@ -195,7 +183,6 @@ export function createRowAttachments(
     );
 
   return {
-    /** Stores an unbound upload that a description or comment can take within 24 hours. */
     async upload(
       workspaceId: string,
       userId: string,
@@ -247,7 +234,6 @@ export function createRowAttachments(
       return { ...found, bytes: content };
     },
 
-    /** A task file by its id alone, for `files.read`; null when it is not one the reader may open. */
     async read(workspaceId: string, userId: string, id: string) {
       if (!z.uuid().safeParse(id).success) return null;
       const found = await as(workspaceId, userId, async (tx, actor) => {
@@ -280,12 +266,10 @@ export function createRowAttachments(
       };
     },
 
-    /** Removes objects that a description or comment change took off, after its transaction committed. */
     async removeObjects(workspaceId: string, objectKeys: readonly string[]) {
       for (const key of objectKeys) await bytes.remove(`${workspaceId}/${key}`).catch(() => {});
     },
 
-    /** Deletes expired unbound uploads and their bytes. */
     async cleanup(workspaceId: string) {
       const expired = await runtime.transaction(workspaceId, compatibility, async tx => {
         if (!(await rowAttachmentsInstalled(tx))) return [];
@@ -298,7 +282,6 @@ export function createRowAttachments(
           )
         ).rows;
       });
-      // ponytail: bytes go after commit, so a crash here leaks objects; sweep the store if that ever shows up.
       for (const row of expired)
         if (!row.chat_attachment_id) await bytes.remove(`${workspaceId}/${row.object_key}`).catch(() => {});
       return expired.length;
@@ -306,10 +289,6 @@ export function createRowAttachments(
   };
 }
 
-/**
- * Adds and removes attachments of a description (itemId null) or one comment against what is there now, so two edits
- * at once do not drop each other's files. Returns the added ids and the owned objects to remove after commit.
- */
 export async function changeRowAttachments(
   tx: AgentTransaction,
   creatorMembershipId: string,
@@ -328,7 +307,6 @@ export async function changeRowAttachments(
   return { added, removed: await setRowAttachments(tx, creatorMembershipId, target, next) };
 }
 
-/** Adds files the actor attached to a chat to a row's description, and hands them to the run working on the row. */
 export async function attachChatFiles(
   tx: AgentTransaction,
   actor: HumanActor,

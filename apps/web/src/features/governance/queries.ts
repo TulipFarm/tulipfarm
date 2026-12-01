@@ -45,10 +45,6 @@ export const governanceTableDependents = governanceDependents.filter(
   key => key[0] !== 'governance' && key[0] !== 'settings',
 );
 
-/**
- * Applies an own-membership read made outside the query cache, such as the focus access check.
- * Returns whether its authority differs from the admitted membership, so the caller can re-admit.
- */
 export function reconcileMembership(
   identity: SessionIdentity,
   workspaceId: string,

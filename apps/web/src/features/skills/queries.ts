@@ -45,7 +45,6 @@ export function useSkillChanges() {
   const { change } = useFeatureChanges();
   return useMemo(() => (id: string) => change({ keys: affected(id) }), [change]);
 }
-/** A skill's expected place after a lifecycle change: off the lists it leaves, with its detail showing the new state. */
 function afterLifecycle(
   data: unknown,
   key: readonly unknown[],
@@ -83,7 +82,6 @@ export function useSkillApi(workspaceId: string) {
           result = await api.send(...args);
         } catch (error) {
           undo();
-          // An unconfirmed delete may have removed the skill; keep its detail mounted so the outcome dialog can check status.
           if (command.kind === 'lifecycle' && command.lifecycle === 'deleted') void change({ keys: [skillKeys.lists] });
           else void changed(id);
           throw error;

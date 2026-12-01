@@ -149,7 +149,9 @@ For docs-only changes, run `pnpm lint` (which checks formatting and doc links); 
   `tooling/` enforce design-system usage, `memory-core` boundaries, authorization lock mode,
   product copy, migration numbering, compatibility pins, and CI test-group membership.
 - **Commits:** [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
-- **Comments:** only comment non-obvious invariants or why-context; do not narrate code.
+- **Comments:** banned by lint (`tulipfarm/no-comments` for TS/JS; `tooling/check-rust-comments.ts`
+  ratchet for Rust). Record non-obvious architectural decisions in `docs/adr/`; only
+  compiler/linter directives are permitted.
 - **Public repository:** keep internal tickets, private repo links, and customer details out of
   commits, PRs, comments, and tests.
 

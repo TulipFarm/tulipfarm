@@ -1,6 +1,5 @@
 type Sniffed = { type: 'png' | 'jpeg' | 'gif' | 'webp' | 'bmp' | 'svg' | 'other'; width?: number; height?: number };
 
-/** Format and declared dimensions, read from headers before any pixels are decoded. */
 export function sniffImage(bytes: Buffer): Sniffed {
   if (bytes.length >= 24 && bytes.readUInt32BE(0) === 0x89504e47 && bytes.toString('latin1', 12, 16) === 'IHDR')
     return { type: 'png', width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };

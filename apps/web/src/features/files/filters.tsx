@@ -35,7 +35,6 @@ const sorts = {
 type SortValue = keyof typeof sorts;
 export const clearedFilters = Object.fromEntries(filterKeys.map(key => [key, undefined])) as Partial<FilesSearch>;
 
-/** Changes to search state. The page drops the page cursor with every change, because a cursor belongs to one order and filter set. */
 export type FilterChange = (next: Partial<FilesSearch>) => void;
 
 export function activeFilterCount(search: FilesSearch) {
@@ -191,10 +190,6 @@ function Fields({
   );
 }
 
-/**
- * Type, owner, and modified filters with sort. Wide layouts show them inline; narrow layouts open them in a bottom sheet.
- * `sort` is false where results come from several sources that each keep their own order.
- */
 export function FilterBar({
   search,
   owners,

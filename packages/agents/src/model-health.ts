@@ -44,7 +44,6 @@ export function createModelRouteHealth(
 }
 export type ModelRouteHealth = ReturnType<typeof createModelRouteHealth>;
 
-// ponytail: cooldowns live per worker replica; use createModelRouteHealth when replicas must share them.
 export function createMemoryRouteHealth(deploymentKey: (resolution: ResolvedModel) => string): ModelRouteHealth {
   const until = new Map<string, number>();
   return {

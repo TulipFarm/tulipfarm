@@ -127,7 +127,6 @@ test(
     const entries = async (userId = ws.userId) =>
       (await history.history(ws.id, userId, tasks.id, { limit: 20 })).entries;
     const latest = async () => (await entries()).find(entry => entry.revert === 'available');
-    /** Proposes the revert from Schema history and returns the generated chat and its pending proposal. */
     const proposeRevert = async executionId => {
       const chatId = randomUUID();
       assert.deepEqual(await revert.propose(ws.id, ws.userId, tasks.id, executionId, chatId), { chatId });

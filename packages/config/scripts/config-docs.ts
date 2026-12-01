@@ -1,6 +1,3 @@
-// Writes the documents generated from packages/config/src/settings.ts and the model catalog JSON Schema.
-// --check exits non-zero instead of writing when a document is stale.
-// The configuration reference lives in the docs site repository.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { modelCatalogJsonSchema } from '../src/model-catalog-file.ts';
 import { renderEnvExample } from '../src/settings-docs.ts';

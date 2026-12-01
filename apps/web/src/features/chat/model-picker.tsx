@@ -21,7 +21,6 @@ import type { ComposerModel } from './composer';
 import { planUsageStatus } from './plan-usage';
 import type { PlanAccountChoice } from './plan-account';
 
-/** Where a model runs: one of the member's own plans, or the workspace's credits. */
 export type ModelSource = PlanProvider | 'credits';
 
 const sourceOrder: readonly ModelSource[] = [
@@ -50,14 +49,11 @@ const sources: Record<ModelSource, { name: string; hint: string; brand: Brand | 
 
 const sourceOf = (model: ComposerModel): ModelSource => model.plan ?? 'credits';
 
-/** What a plan model's replies last said about the plan's usage limit; null for credits. */
 const usageOf = (model: ComposerModel) =>
   model.plan && model.planUsage ? planUsageStatus(model.plan, model.planUsage) : null;
 
-/** One model as people see it, with every source that offers it: plans first, then credits. */
 export type ModelGroup = { key: string; model: ComposerModel; offers: ComposerModel[] };
 
-// Sources list the same model under different family ids, so the shown name is what makes two entries one model.
 const modelKey = (label: string) => label.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 export function groupModels(models: readonly ComposerModel[]): ModelGroup[] {
@@ -74,7 +70,6 @@ export function groupModels(models: readonly ComposerModel[]): ModelGroup[] {
 
 const unavailable = (model: ComposerModel) => `Unavailable: ${model.unavailableReason ?? 'not offered here'}`;
 
-/** A short visible reason for a model that can't be picked; the row's full reason is read to screen readers. */
 function UnavailableTag({ model }: { model: ComposerModel }) {
   return (
     <span className="ml-auto shrink-0 pl-3 text-xs text-muted-foreground">
@@ -91,7 +86,6 @@ function SourceMark({ source }: { source: ModelSource }) {
   return <CoinsIcon size="md" aria-hidden="true" />;
 }
 
-/** A model's logo; a warning dot marks a plan at its usage limit, though the model stays selectable. */
 function ModelMark({ model, warning = false }: { model: ComposerModel; warning?: boolean }) {
   const logo = model.brand ? (
     <BrandIcon brand={model.brand} size="inline" />
@@ -110,7 +104,6 @@ function ModelMark({ model, warning = false }: { model: ComposerModel; warning?:
   );
 }
 
-/** Short guidance hint for a model row so people can pick between speed, quality, and cost without memorizing names. */
 function modelHint(model: ComposerModel, medianCost: number | null): string | null {
   const parts: string[] = [];
   if (model.isDefault) parts.push('Recommended');
@@ -156,14 +149,9 @@ type Props = {
   models: readonly ComposerModel[];
   disabled: boolean;
   onModelChange: (id: string) => void;
-  /** The plan account the selected plan model answers with first; listed when the member has several on for chats. */
   account?: PlanAccountChoice | undefined;
 };
 
-/**
- * The composer's model menu. Each model is listed once; when more than one source offers it, such as the member's
- * Claude plan, their GitHub Copilot plan and workspace credits, a submenu picks where it runs.
- */
 export function ModelPicker({ model, models, disabled, onModelChange, account }: Props) {
   const groups = groupModels(models);
   const planGroups = groups.filter(group => group.offers.some(offer => offer.plan));
@@ -179,9 +167,7 @@ export function ModelPicker({ model, models, disabled, onModelChange, account }:
   const accountName = accounts?.options.find(option => option.id === accounts.value)?.label;
   const choose = (id: unknown) => onModelChange(String(id));
 
-  // The right edge of every row holds at most one thing: a check, a chevron or "Paused".
   const item = (group: ModelGroup) => {
-    // A model no source can run gets no submenu, so its "Paused" lines up with the other unavailable rows.
     if (group.offers.length === 1 || group.offers.every(offer => offer.disabled)) {
       const only = group.offers.length === 1 ? group.offers[0]! : group.model;
       const usage = only.disabled ? null : usageOf(only);
@@ -245,7 +231,6 @@ export function ModelPicker({ model, models, disabled, onModelChange, account }:
             </span>
             <span className="flex min-w-0 flex-col">
               <span className="truncate">{group.model.label}</span>
-              {/* The chosen source or capability hint sits underneath, keeping the right edge for the chevron. */}
               {subline && (
                 <span className="truncate text-xs text-muted-foreground" aria-hidden="true">
                   {subline}
@@ -322,7 +307,6 @@ export function ModelPicker({ model, models, disabled, onModelChange, account }:
             />
           }
         >
-          {/* Phones drop the logo so the full model name stays readable beside the other composer controls. */}
           {model && (
             <span className="hidden sm:flex">
               <ModelMark model={model} />

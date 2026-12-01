@@ -87,10 +87,6 @@ const listItemSchema: z.ZodType<ListItemNode> = z.lazy(() =>
   }),
 );
 const docSchema = z.strictObject({ type: z.literal('doc'), content: z.array(blockNodeSchema).min(1).max(128) });
-/**
- * The account each integration named in the message was sent with, by integration ID, such as `github` to a login.
- * It labels the message's integration chips; the account a reply uses is chosen elsewhere.
- */
 export type ChatDocumentAccounts = Record<string, string>;
 export type ChatDocument = {
   version: 1;

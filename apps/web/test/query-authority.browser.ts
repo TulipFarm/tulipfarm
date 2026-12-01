@@ -151,7 +151,6 @@ test(
             });
             return React.createElement('output', { id: 'navigation' }, JSON.stringify(read.state));
           }
-          // No live stream runs here, so replies are read from history alone.
           const noStream = { status: 'unavailable', previews: new Map(), progress: new Map() };
           function Chat({ id }) {
             const api = {
@@ -275,7 +274,6 @@ test(
         );
       }
       const [first, second] = pages;
-      // Admission revision changes must fence late work without publishing a denial.
       await first.evaluate(async () => {
         const { runtime, scope } = window.proof;
         await runtime.catalog.save(scope, { families: [] }, Date.now(), () => true);
@@ -312,7 +310,6 @@ test(
         'returning to the workspace reuses the fresh cache',
       );
 
-      // Rename changes membership display data, never its access binding.
       for (const page of pages)
         await page.evaluate(() => {
           window.proof.hide(true);
@@ -342,7 +339,6 @@ test(
         'successful rename revalidation does not conceal/refetch unrelated dependents',
       );
 
-      // A remote integration change conceals both running and idle chat queries while hidden.
       await second.evaluate(() => {
         window.proof.hide(true);
         window.proof.state.generation = 2;
@@ -401,7 +397,6 @@ test(
         'received authority changes do not echo',
       );
 
-      // Disabling through the real skill API conceals another tab before its held read completes.
       await first.evaluate(() => {
         window.proof.hide(true);
         window.proof.state.disabled = true;

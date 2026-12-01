@@ -10,7 +10,6 @@ import type { TableWorkspace } from './references';
 import type { TableApi, TableDataRow, TableDefinition } from './api';
 import type { TableField, TableValue } from './review-contracts';
 
-/** Only values that fit in one small control are edited in the grid. */
 export function inlineEditable(field: TableField, systemKind?: TableDefinition['systemKind']): boolean {
   if (systemKind === 'workspace-members') return false;
   if (systemKind === 'tasks' && field.id === taskFields.runState) return false;
@@ -45,10 +44,8 @@ export function InlineCell({
   const current = record.values[field.id] ?? null;
   const editable = inlineEditable(field, table.systemKind);
   if (disabled) return <>{valueView}</>;
-  // Long text opens the full row editor; members and protected fields keep their own editors.
   const longText = field.kind === 'text' && (field.markdown || field.maxLength > 255);
   if (!editable && !(longText && table.systemKind !== 'workspace-members')) return <>{valueView}</>;
-  // The cell's value stays its accessible name; the column header says which field it is.
   if (!editable)
     return (
       <Button
@@ -62,7 +59,6 @@ export function InlineCell({
         {valueView}
       </Button>
     );
-  // A linked row keeps its link to that row, so its edit control sits beside it.
   const linksRows = field.kind === 'relationship';
   const trigger = (
     <PopoverTrigger

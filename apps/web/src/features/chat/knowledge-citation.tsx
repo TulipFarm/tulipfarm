@@ -38,7 +38,6 @@ function labelText(children: ReactNode): string {
   return 'knowledge source';
 }
 
-// Access is checked on every open; a revoked or changed source never shows its old passage.
 export function KnowledgeCitation({
   workspaceId,
   citationId,

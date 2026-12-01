@@ -24,10 +24,6 @@ export function buildSessionSetCookie(token: string, env: NodeJS.ProcessEnv = pr
     : `better-auth.session_token=${encoded}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_COOKIE_MAX_AGE}`;
 }
 
-/**
- * Mints a Better Auth compatible session directly in `app.users` and `app.sessions`
- * with an HMAC-SHA256 signed session cookie, without email or a Turnstile challenge.
- */
 export function createDevSessions(pool: Pool, env: NodeJS.ProcessEnv = process.env) {
   return {
     async signIn(emailInput: string, name?: string): Promise<DevSession> {

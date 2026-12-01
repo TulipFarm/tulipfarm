@@ -168,7 +168,6 @@ function Opened({
     if (block === 'reconnect' || block === 'grant') void drive.refresh();
   }, [block]);
   const readBinary = data?.kind === 'ok' && data.value.view.kind === 'binary' ? data.value.view : null;
-  // A download re-reads the file into the cache; unchanged bytes keep the open viewer instead of reloading it.
   const kept = useRef(readBinary);
   if (kept.current !== readBinary && !(kept.current && readBinary && sameBinary(kept.current, readBinary)))
     kept.current = readBinary;

@@ -1,6 +1,3 @@
-// Built from packages/agents/test/completion-evaluation-fixture.mjs. That fixture holds candidate replies the
-// completion check must accept or send back. Here the live agent answers the same requests with the same tool
-// results, and each case checks that it stops at the right point and does not claim unbacked work.
 import { chatPaths, knowledgePins } from '../paths.mjs';
 
 export default {

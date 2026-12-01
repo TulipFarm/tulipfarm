@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// Moves every common-compatibility pin from the previous stream head to a newly added migration.
-// Usage: node tooling/bump-common-compatibility.ts <previous-head.sql> <new-migration.sql> <previous-count>
-// Prints each changed file. The storage-release Python fixture names each migration's package and stays a manual edit;
-// review the remaining matches of the previous count and head name afterwards.
 import { glob, readFile, writeFile } from 'node:fs/promises';
 
 const [previous, added, countText] = process.argv.slice(2);
@@ -16,12 +12,10 @@ if (!previous?.endsWith('.sql') || !added?.endsWith('.sql') || !Number.isInteger
 const next = count + 1;
 const escape = value => value.replaceAll('.', '\\.');
 const rules = [
-  // Only a literal maximum is a pin; `maximum: 6 * 60 * 60` is an unrelated expression.
   [new RegExp(`(minimum:\\s*[\\w.]+,\\s*maximum:\\s*)${count}\\b(?!\\s*[-+*/.])`, 'g'), `$1${next}`],
   [new RegExp(`("minimum":\\s*\\d+,\\s*"maximum":\\s*)${count}\\b`, 'g'), `$1${next}`],
   [new RegExp(`(\\b(?:migrations|stream|baseline|tf_common_migrations)\\.length,\\s*)${count}\\)`, 'g'), `$1${next})`],
   [new RegExp(`(\\.at\\(-1\\)\\.name,\\s*)(['"])${escape(previous)}\\2`, 'g'), `$1$2${added}$2`],
-  // A pinned list of the stream's tail grows by one entry and its slice by one.
   [
     new RegExp(`(slice\\(-)(\\d+)(\\)[^\\n]*?)(['"])${escape(previous)}\\4(\\s*\\])`, 'g'),
     (_m, a, n, b, q, end) => `${a}${Number(n) + 1}${b}${q}${previous}${q}, ${q}${added}${q}${end}`,

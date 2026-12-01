@@ -129,7 +129,6 @@ export async function fixture() {
       initialAdmin: { userId: workspace.userId, membershipId: workspace.membershipId },
       migrations,
     });
-    // Credit tests exercise the optional billing balance, which the common migrations no longer create.
     await installCreditAccount(platform, workspace.id);
     await registerPlatform();
     return workspace;
@@ -142,7 +141,6 @@ export async function fixture() {
     try {
       await platform.end();
       await databaseAdmin.end();
-      // DROP DATABASE waits for a forced checkpoint, which can outlast the test statement timeout on a busy server.
       await admin.query('SET statement_timeout = 0');
       await admin.query(`DROP DATABASE ${escapeIdentifier(database)} WITH (FORCE)`);
       for (const workspace of workspaces) {
@@ -151,7 +149,6 @@ export async function fixture() {
       }
       await admin.query(`DROP ROLE ${escapeIdentifier(owner)}`);
     } finally {
-      // An open admin socket would keep the test process alive after a failed teardown.
       await admin.end();
     }
   }

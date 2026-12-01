@@ -4,13 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { log } from '@tulipfarm/observability';
 
-// A member's Claude or GitHub Copilot plan runs through the vendor's agent SDK, not a public HTTP API. This module
-// answers the requests the tool loop sends for those routes as if it were the provider's API: Anthropic Messages for
-// Claude, Chat Completions for Copilot. Each conversation keeps one live SDK session. When the model asks for tools,
-// the session pauses inside its tool handlers and the request returns the calls; the loop runs them with its own
-// tools, approvals and guards, and the next request's tool results resume the paused session. So the loop never sees
-// the difference, and each user message costs the plan one request rather than one per tool round.
-
 export type PlanSessionProvider = 'claude' | 'copilot';
 
 type Call = { id: string; name: string; input: unknown };
@@ -26,8 +19,6 @@ type Step =
   | { kind: 'calls'; text: string; calls: Call[]; usage: Usage }
   | { kind: 'answer'; text: string; usage: Usage };
 
-/** A failure the vendor reported, answered as the HTTP error its classifier expects. */
-/** A plan call that failed; `code` is the error code the adapter answers with, such as `plan_reconnect`. */
 export class PlanSessionError extends Error {
   readonly status: number;
   readonly code: string;
@@ -41,15 +32,9 @@ export class PlanSessionError extends Error {
 }
 
 const idleMs = 10 * 60_000;
-/** An answered session only continues for a correction in the same reply; the next reply starts its own. */
 const answeredIdleMs = 60_000;
-/**
- * Each open session keeps a Claude Code or Copilot process of about 200 MB alive, so a worker keeps only a few. Busy
- * sessions are never closed, so more than this may run at once; idle ones close to make room.
- */
 const maxSessions = 2;
 
-/** Answers one request of a Claude or Copilot plan route, in that provider's wire format. */
 export async function planSessionFetch(
   provider: PlanSessionProvider,
   token: string,
@@ -111,12 +96,6 @@ async function raceAbort<T>(work: Promise<T>, signal: AbortSignal | undefined, o
   }
 }
 
-// Wire formats -----------------------------------------------------------------------------------------------------
-
-/**
- * Streams one step as server-sent events in the provider's format. It waits for the first words or the end of the
- * step, so a failure before any output still answers with its HTTP error and status.
- */
 async function streamStep(
   provider: PlanSessionProvider,
   session: Session,
@@ -174,9 +153,7 @@ const asPlanError = (error: unknown) =>
     : new PlanSessionError(502, 'plan_unavailable', error instanceof Error ? error.message : 'The plan failed');
 
 type StepEvents = {
-  /** The next words of the answer. */
   text(words: string): string;
-  /** The rest of the step: any words not yet sent, its tool calls, usage and stop reason. */
   finish(step: Step): string;
   fail(error: PlanSessionError): string;
 };
@@ -184,7 +161,6 @@ type StepEvents = {
 const sse = (event: string | undefined, data: unknown) =>
   `${event ? `event: ${event}\n` : ''}data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
 
-/** The words of `step` not yet streamed; deltas and the final message usually agree, so this is usually empty. */
 const unsent = (step: Step, sent: string) => (step.text.startsWith(sent) ? step.text.slice(sent.length) : '');
 
 function anthropicEvents(model: string): StepEvents {
@@ -296,7 +272,6 @@ function chatCompletionEvents(): StepEvents {
   };
 }
 
-/** Copilot's input count already includes cached tokens; ours counts them apart, as Anthropic does. */
 function copilotUsage(data: Record<string, unknown>): Usage {
   const cacheRead = Number(data.cacheReadTokens ?? 0);
   const cacheWrite = Number(data.cacheWriteTokens ?? 0);
@@ -448,15 +423,8 @@ function toChatCompletions(step: Step) {
   };
 }
 
-// Sessions ---------------------------------------------------------------------------------------------------------
-
-/** The runtime context the loop sends as a user message. It changes as the work goes on; the session gets the update. */
 const isReminder = (message: Message) => message.role === 'user' && message.text.startsWith('<system-reminder>');
 
-/**
- * What a request must start with to continue a session: the messages it has seen, compared by identity only. A runtime
- * reminder matches by position, so a new clock or catalog in it updates the session rather than replacing it.
- */
 const shape = (message: Message) =>
   isReminder(message)
     ? 'u:<system-reminder>'
@@ -466,7 +434,6 @@ const shape = (message: Message) =>
         ? `a:${message.calls.map(call => call.id).join(',')}`
         : `t:${message.results.map(result => result.id).join(',')}`;
 
-/** The system prompt without the deferred tools index, which shrinks as tools load and is safe to leave stale. */
 const stableSystem = (system: string) => system.replace(/# Deferred tools\n[\s\S]*?(?=\n\n|$)/u, '');
 
 const toolsKey = (tools: readonly Tool[]) => tools.map(tool => tool.name).join(',');
@@ -474,11 +441,8 @@ const toolsKey = (tools: readonly Tool[]) => tools.map(tool => tool.name).join('
 type Words = (words: string) => void;
 
 type Vendor = {
-  /** Sends the user's words and runs until the model asks for tools or answers, passing its words on as they come. */
   send(prompt: string, onText?: Words): Promise<Step>;
-  /** Hands the paused tool calls their results and runs until the next tool request or answer. */
   resume(results: Result[], onText?: Words): Promise<Step>;
-  /** Replaces the session's tools in place, when the vendor can; otherwise other tools need a new session. */
   setTools?(tools: Tool[]): Promise<void>;
   close(): void;
 };
@@ -486,7 +450,6 @@ type Vendor = {
 class Session {
   seen: string[] = [];
   pending: Call[] = [];
-  /** The reminder text this session last saw at each position, and the tools it has. */
   reminders = new Map<number, string>();
   tools: string;
   busy = false;
@@ -506,14 +469,11 @@ class Session {
     this.tools = tools;
   }
 
-  /** Whether `conversation` continues exactly what this session has seen, with tools it has or can take. */
   continues({ system, messages, tools }: Conversation) {
     if (this.closed || this.busy || !this.seen.length || messages.length <= this.seen.length) return false;
-    // The vendor fixes the system prompt when the session opens, so a changed style or project prompt needs a new one.
     if (stableSystem(system) !== this.system) return false;
     if (!this.vendor.setTools && toolsKey(tools) !== this.tools) return false;
     if (!this.seen.every((seen, index) => shape(messages[index]!) === seen)) return false;
-    // Anything else, such as a tool round followed by its images, starts a new session that replays the transcript.
     const delta = messages.slice(this.seen.length);
     return this.pending.length
       ? delta.length === 1 && delta[0]!.role === 'tool'
@@ -538,14 +498,12 @@ class Session {
     else if (this.pending.length) {
       const [first, ...rest] = delta;
       if (first?.role !== 'tool' || rest.length) throw new Error('unexpected continuation');
-      // A call the loop did not run still needs an answer, or the paused session would wait for it forever.
       const results = [
         ...first.results,
         ...this.pending
           .filter(call => !first.results.some(result => result.id === call.id))
           .map(call => missing(call.id)),
       ];
-      // A paused turn takes no new message, so the update travels with the last result.
       if (updates.length)
         results[results.length - 1] = {
           ...results[results.length - 1]!,
@@ -635,7 +593,6 @@ async function claim(provider: PlanSessionProvider, token: string, conversation:
   return session;
 }
 
-/** Closes idle sessions, answered ones first and then the oldest, until `opening` more fit under maxSessions. */
 function makeRoom(opening: number) {
   const open = [...sessions.values()].flatMap(set => [...set]);
   const idle = open
@@ -644,7 +601,6 @@ function makeRoom(opening: number) {
   for (let excess = open.length + opening - maxSessions; excess > 0 && idle.length; excess--) idle.shift()!.close();
 }
 
-/** A new session carries the earlier conversation in its instructions and continues from the last message. */
 function startSystem(conversation: Conversation) {
   const earlier = conversation.messages.slice(0, lastAssistant(conversation.messages) + 1);
   if (!earlier.length) return conversation.system;
@@ -688,7 +644,6 @@ function lastAssistant(messages: readonly Message[]) {
   return -1;
 }
 
-/** One deferred result per tool call; handlers wait on them, the next request fills them. */
 class Deferred<T> {
   promise: Promise<T>;
   resolve!: (value: T) => void;
@@ -701,7 +656,6 @@ class Deferred<T> {
   }
 }
 
-/** The step a vendor session is running; tool requests and the end of the turn settle it. */
 class Turn {
   readonly done = new Deferred<Step>();
   text: string[] = [];
@@ -712,7 +666,6 @@ class Turn {
   constructor(onText?: Words) {
     this.onText = onText;
   }
-  /** Passes on the next words of the answer as the model writes them. */
   words(words: string) {
     if (!this.settled && words) this.onText?.(words);
   }
@@ -737,9 +690,6 @@ class Turn {
 
 const notRun = 'The tool was not run.';
 
-// GitHub Copilot ---------------------------------------------------------------------------------------------------
-
-/** The only environment a Copilot runtime sees: never the worker's database URLs or provider keys. */
 const copilotEnv = (home: string) => ({
   HOME: home,
   PATH: process.env.PATH ?? '',
@@ -772,10 +722,6 @@ async function copilot() {
   return copilotClient;
 }
 
-/**
- * Signs in to Copilot with `token` and lists the models its plan offers, with Copilot's names. Leaves out `auto`, which
- * picks a model per request. Throws a PlanSessionError if it cannot.
- */
 export async function copilotPlanModels(token: string): Promise<{ id: string; name: string }[]> {
   const sdk = await import('@github/copilot-sdk');
   const baseDirectory = join(tmpdir(), 'tulipfarm-copilot-check', hash(token));
@@ -804,8 +750,6 @@ function copilotError(data: { errorType?: string; statusCode?: number; message?:
   const type = data.errorType ?? '';
   if (type === 'context_limit' || (!type && contextLimit.test(message)))
     return new PlanSessionError(400, 'context_length_exceeded', message);
-  // A GitHub App user token shares the member's hourly GitHub API quota with their other tools, so Copilot can fail
-  // with a 403 rate-limit answer from GitHub that has no error type.
   if (
     type === 'quota' ||
     type === 'rate_limit' ||
@@ -821,10 +765,6 @@ function copilotError(data: { errorType?: string; statusCode?: number; message?:
   return new PlanSessionError(502, 'plan_unavailable', message);
 }
 
-/**
- * Copilot accepts only letters, digits, _ and - in tool names, so dotted names such as tables.definitions travel
- * under a safe alias and map back before the loop sees the call.
- */
 function toolAliases(names: readonly string[]) {
   const original = new Map<string, string>();
   const aliases = names.map(name => {
@@ -856,8 +796,6 @@ async function copilotVendor(token: string, model: string, system: string, tools
         description: tool.description,
         parameters: tool.parameters as Record<string, unknown>,
         skipPermission: true,
-        // Ours replace any built-in of the same name, such as web_fetch, and stay loaded: with Copilot's own tools
-        // off, the model has no tool search to find a deferred one.
         overridesBuiltInTool: true,
         defer: 'never',
         handler: async (_args: unknown, invocation: { toolCallId: string }) => {
@@ -877,13 +815,10 @@ async function copilotVendor(token: string, model: string, system: string, tools
       gitHubToken: token,
       streaming: true,
       tools: define(tools),
-      // Only our tools: no shell, files or GitHub tools of Copilot's own.
       availableTools: ['custom:*'],
       disabledMcpServers: ['github-mcp-server'],
       systemMessage: { mode: 'replace', content: system },
-      // The loop caps results itself; Copilot would swap larger ones for a temp file path no tool of ours can read.
       largeOutput: { enabled: false },
-      // Grok's default effort spends minutes thinking on one step, past the step timeout.
       ...(model.startsWith('grok') ? { reasoningEffort: 'low' as const } : {}),
       onPermissionRequest: () => ({ kind: 'approved' as const }),
     })
@@ -941,7 +876,6 @@ async function copilotVendor(token: string, model: string, system: string, tools
       for (const item of given) result(item.id).resolve(item);
       return current.done.promise;
     },
-    // A tool loaded mid-turn joins the live session, so the turn keeps its cached context instead of replaying it.
     async setTools(tools) {
       await session.setTools(define(tools)).catch((error: unknown) => {
         throw copilotError({ message: error instanceof Error ? error.message : String(error) });
@@ -956,11 +890,8 @@ async function copilotVendor(token: string, model: string, system: string, tools
 
 const missing = (id: string): Result => ({ id, output: notRun, error: true });
 
-// Claude -----------------------------------------------------------------------------------------------------------
-
 const claudeToolPrefix = 'mcp__tulipfarm__';
 
-/** Runs one tiny request with `token` to check that it signs in to a Claude plan. */
 export async function checkClaudePlan(token: string, model = 'claude-haiku-4-5'): Promise<void> {
   const vendor = await claudeVendor(token, model, 'Answer with the single word OK.', []);
   try {
@@ -970,17 +901,12 @@ export async function checkClaudePlan(token: string, model = 'claude-haiku-4-5')
   }
 }
 
-/**
- * Lists the models Claude Code offers with `token`, by full model id, with Claude's names. Leaves out `default`, which
- * only points at another listed model. The list does not prove the token works; checkClaudePlan does.
- */
 export async function claudePlanModels(token: string): Promise<{ id: string; name: string }[]> {
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
   const home = join(tmpdir(), 'tulipfarm-claude', randomUUID());
   mkdirSync(home, { recursive: true });
   const abort = new AbortController();
   const run = query({
-    // An input stream that sends nothing keeps the session open long enough to ask for its models.
     prompt: {
       [Symbol.asyncIterator]: () => ({
         next: () =>
@@ -1016,7 +942,6 @@ export async function claudePlanModels(token: string): Promise<{ id: string; nam
   }
 }
 
-/** Claude Code gets only its token and a private home, never the worker's own secrets. */
 function claudeEnv(token: string, home: string) {
   return {
     CLAUDE_CODE_OAUTH_TOKEN: token,
@@ -1036,20 +961,13 @@ async function claudeVendor(token: string, model: string, system: string, tools:
   ]);
   const home = join(tmpdir(), 'tulipfarm-claude', randomUUID());
   mkdirSync(home, { recursive: true });
-  // Claude's MCP handler does not see the tool_use id, so a call is matched to its tool_use block by name and
-  // arguments. Claude may run calls one after another, so a call can arrive after the loop already answered it.
   const unclaimed: Call[] = [];
   let fresh: Call[] = [];
   const answers = new Map<string, Result>();
   const waiting = new Map<string, Deferred<Result>>();
   let turn: Turn | undefined;
   let settleTimer: NodeJS.Timeout | undefined;
-  // Whether the model is still writing its message. Claude Code starts a tool while later tool_use blocks of the same
-  // message are still streaming, so a waiting handler does not mean the message is complete; only its message_stop
-  // does. Without stream events this stays false and a waiting handler settles the step after a short pause.
   let streaming = false;
-  // Hands the calls that arrived to the loop once a handler waits and the message is complete. A short pause lets the
-  // last tool_use blocks reach `fresh`.
   const settle = () => {
     const current = turn;
     if (!current || current.settled || streaming || !waiting.size || !fresh.length) return;
@@ -1070,7 +988,6 @@ async function claudeVendor(token: string, model: string, system: string, tools:
       name: tool.name,
       description: tool.description,
       inputSchema: tool.parameters as { type: 'object' },
-      // Lets Claude ask for several calls at once; the loop decides how each one runs.
       annotations: { readOnlyHint: true },
     })),
   }));
@@ -1234,7 +1151,6 @@ async function claudeVendor(token: string, model: string, system: string, tools:
         if (deferred) deferred.resolve(item);
         else answers.set(item.id, item);
       }
-      // A call whose tool_use arrived after the last step settled is still waiting; it is this step's call.
       settle();
       return current.done.promise;
     },
@@ -1248,7 +1164,6 @@ async function claudeVendor(token: string, model: string, system: string, tools:
   };
 }
 
-/** Checked first: size errors mention tokens, and reading one as a sign-out would discard the member's token. */
 const contextLimit = /context (?:window|length|limit)|too long|too large|exceeds? the maximum|maximum context/i;
 const signedOut =
   /bad credentials|unauthori[sz]ed|\b401\b|invalid api key|oauth token|(?:token|credential)s? (?:is |has )?(?:invalid|expired|revoked)|(?:invalid|expired|revoked) (?:oauth )?(?:token|credential)|please (?:run \/)?log ?in|not logged in/i;
@@ -1274,11 +1189,9 @@ export const planSessionsForTest = {
   copilotError,
   sessions,
   maxSessions,
-  /** Replaces the vendor SDKs; pass nothing to restore them. */
   useVendors(fake?: OpenVendor) {
     openVendor = fake ?? vendors;
   },
-  /** Replaces the Claude Agent SDK's `query` behind the real Claude vendor; pass nothing to restore it. */
   useClaudeQuery(fake?: ClaudeQuery) {
     claudeQuery = fake;
   },

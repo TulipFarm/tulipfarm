@@ -7,11 +7,8 @@ type Entry = {
   title: string;
   status: string;
   order: number;
-  /** The proposal's short version name, such as “Add priority field”. */
   label?: string | undefined;
-  /** Whether the proposal changes a table schema, so it has a diagram. */
   schema?: boolean | undefined;
-  /** The schema's fields as newline-separated `table/field` labels, to name a revision by what changed. */
   fields?: string | undefined;
 };
 type Dock = {
@@ -69,7 +66,6 @@ export function ApprovalDockProvider({ children }: { children: ReactNode }) {
     setSelected(id);
     setFocusRequest(request => request + 1);
   }, []);
-  // The dock is hidden until something is docked, so focus waits for the render that shows it.
   useEffect(() => {
     if (focusRequest) target?.focus({ preventScroll: true });
   }, [focusRequest, target]);
@@ -82,8 +78,6 @@ export function ApprovalDockProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (waiting) setLastActive(waiting);
   }, [waiting]);
-  // Proposals already settled when the chat opens stay inline. One that needs action, or that settled
-  // while this chat was open, stays docked until hidden, so its result is still in view.
   const activeId =
     entries.find(entry => entry.id === selected)?.id ??
     waiting ??
@@ -114,7 +108,6 @@ export function useApprovalDockEntry(entry: Entry) {
     : null;
 }
 
-/** Every proposal in this chat, newest first. */
 export function useApprovalDockEntries() {
   return useContext(ApprovalDockContext)?.entries ?? [];
 }
@@ -126,7 +119,6 @@ const entryName = (entry: Entry) => (entry.label ? `${entry.title} (${entry.labe
 export function ApprovalDock() {
   const dock = useContext(ApprovalDockContext);
   if (!dock) return null;
-  // Replaced versions can't be approved; the schema canvas still lists them.
   const entries = dock.entries.filter(entry => entry.status !== 'superseded' || entry.id === dock.activeId);
   const docked = entries.find(entry => entry.id === dock.activeId);
   const settled = !!docked && !activeStatuses.has(docked.status) && docked.status !== 'loading';

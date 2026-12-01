@@ -13,7 +13,6 @@ export type RowReviewTurn = {
 export const tableCreationRequest =
   /\bnew\s+tables?\b|\b(?:create|make|build|set up)\s+(?:(?:a|an|the|new)\s+)*(?:[\w-]+\s+)?tables?\b/i;
 
-/** A high-recall prefilter, not an intent decision. Writes err toward review; completion uses the checker. */
 export function rowReviewPrefilter(turns: readonly RowReviewTurn[], tables: readonly string[] = []) {
   const recent = [...turns].reverse();
   const index = recent.findIndex(turn => turn.role === 'user');

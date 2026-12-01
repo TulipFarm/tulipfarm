@@ -6,7 +6,6 @@ import { formatTaskKey, taskKeysReady, taskNumberOf } from '@tulipfarm/tables/ta
 import { runStateOptions, taskFields } from '@tulipfarm/tables/tasks-table';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 
-/** At most this many reminders run at once on one task. */
 export const maxActiveRemindersPerTask = 5;
 
 const timeOfDaySchema = z
@@ -14,7 +13,6 @@ const timeOfDaySchema = z
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
   .meta({ description: 'Local time of day, HH:MM in 24-hour time.' });
 
-/** When a reminder fires. Repeating reminders fire at most once a day. */
 export const reminderScheduleSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('once'), at: z.iso.datetime({ offset: true }) }),
   z.strictObject({ kind: z.literal('daily'), time: timeOfDaySchema }),
@@ -30,7 +28,6 @@ export type ReminderSchedule = z.infer<typeof reminderScheduleSchema>;
 export const reminderInputSchema = z.strictObject({
   membershipId: z.uuid(),
   schedule: reminderScheduleSchema,
-  /** An IANA time zone for the schedule. Defaults to the workspace's time zone. */
   timeZone: z.string().min(1).max(64).optional(),
 });
 export type ReminderInput = z.infer<typeof reminderInputSchema>;
@@ -66,7 +63,6 @@ export const reminderSchema = z.object({
 export type Reminder = z.infer<typeof reminderSchema>;
 export const remindersSchema = z.object({
   reminders: z.array(reminderSchema),
-  /** Members a reminder may target: the person assignee and members mentioned in the task's comments. */
   targets: z.array(z.uuid()),
   canEdit: z.boolean(),
 });
@@ -93,10 +89,8 @@ export class TaskReminderError extends Error {
 
 const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : String(value));
 
-/** The next time a repeating schedule fires after now, as SQL that reads `time_of_day`, `weekday` and `time_zone`. */
 function nextRepeatSql(alias = '') {
   const p = alias ? `${alias}.` : '';
-  // Today's local time, then each following day until the schedule accepts the weekday.
   return `(SELECT candidate FROM (
       SELECT ((((clock_timestamp() AT TIME ZONE ${p}time_zone)::date + d) + ${p}time_of_day) AT TIME ZONE ${p}time_zone) AS candidate,
         extract(dow FROM ((clock_timestamp() AT TIME ZONE ${p}time_zone)::date + d))::int AS dow
@@ -147,7 +141,6 @@ async function requireReady(tx: AgentTransaction) {
   if (!(await taskKeysReady(tx))) throw new TaskReminderError('tasks-upgrading');
 }
 
-/** The workspace's built-in Tasks table ID, or null. */
 export async function tasksTableId(tx: AgentTransaction) {
   return (
     (
@@ -167,13 +160,11 @@ async function readTask(tx: AgentTransaction, tableId: string, rowId: string) {
   return generation ? readRecord(tx, generation, rowId) : null;
 }
 
-/** The person a task is assigned to, or null for no assignee or an agent. */
 export async function assignedMember(tx: AgentTransaction, tableId: string, rowId: string) {
   const value = (await readTask(tx, tableId, rowId))?.values[taskFields.assignee];
   return value?.kind === 'actor' && value.actor.type === 'member' ? value.actor.id : null;
 }
 
-/** Members a reminder may target on this task. */
 export async function reminderTargets(tx: AgentTransaction, tableId: string, rowId: string) {
   const mentioned = (
     await tx.client.query<{ id: string }>(
@@ -217,7 +208,6 @@ async function canRead(tx: AgentTransaction, membershipId: string, tableId: stri
   );
 }
 
-/** The task's reminders, newest first, with whom a new reminder may target. The caller must be able to read the row. */
 export async function listReminders(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -250,7 +240,6 @@ async function workspaceTimeZone(tx: AgentTransaction) {
   );
 }
 
-/** Adds a reminder. Anyone who can edit the task may; the target must be the person assignee or a mentioned member. */
 export async function createReminder(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -262,7 +251,6 @@ export async function createReminder(
   await requireTask(tx, tableId);
   const input = reminderInputSchema.parse(value);
   await requireTablePermission(tx, actor, tableId, 'table.row.update');
-  // Serializes reminder writes on one task, so the active limit holds.
   await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
     `task-reminders:${tableId}:${rowId}`,
   ]);
@@ -313,7 +301,6 @@ export async function createReminder(
   );
 }
 
-/** Stops one active reminder. Anyone who can edit the task may, and so may the reminded person. */
 export async function cancelReminder(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -351,7 +338,6 @@ export async function cancelReminder(
   );
 }
 
-/** Stops a task's active reminders, or only one member's. Their open Inbox items stay until the member clears them. */
 export async function stopReminders(
   tx: AgentTransaction,
   tableId: string,
@@ -367,11 +353,6 @@ export async function stopReminders(
   );
 }
 
-/**
- * Fires due reminders: each gets a fresh Inbox item, which the Slack notifier sends as a direct message.
- * A one-off reminder then finishes; a repeating one moves to its next time. Reminders whose task is gone or done,
- * or whose member left or lost access, stop instead.
- */
 export async function fireDueReminders(tx: AgentTransaction, limit = 50) {
   if (!(await taskKeysReady(tx))) return 0;
   const due = (
@@ -433,7 +414,6 @@ export async function fireDueReminders(tx: AgentTransaction, limit = 50) {
   return fired;
 }
 
-/** The worker's Tasks upgrade step for one workspace: create the welcome task once, then fire due reminders. */
 export function createTaskUpkeep(runtime: AgentStorage) {
   return {
     async step(workspaceId: string) {

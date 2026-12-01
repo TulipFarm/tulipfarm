@@ -108,10 +108,6 @@ function uploadSummary(files: ReturnType<typeof useConversationAttachments>['fil
   return '';
 }
 
-/**
- * Whether the assistant reads attached files, and whether the selected model sees images or reads a text description.
- * `imageInput` is null while the model catalog loads or fails, so no claim about images is made then.
- */
 export type AttachmentReading = { imageInput: boolean | null };
 
 export function StagedAttachments({
@@ -125,7 +121,6 @@ export function StagedAttachments({
   disabled: boolean;
   blocked?: ReactNode;
   references?: { items: readonly FileReference[]; notice: string | null };
-  /** Absent where the assistant cannot read uploaded files. */
   reading?: AttachmentReading | undefined;
 }) {
   const referenced = references?.items ?? [];

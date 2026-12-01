@@ -29,7 +29,6 @@ const seed = (sql, values) => db.platform.query(sql, values);
 
 before(async () => {
   db = await fixture();
-  // The older workspace has to exist before 0120 is published, the same way a pending rollout leaves one behind.
   legacy = await db.create(
     db.baseline.slice(
       0,

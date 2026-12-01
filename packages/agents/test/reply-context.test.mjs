@@ -14,7 +14,6 @@ import {
   use,
 } from './native-fixture.mjs';
 
-/** Sets the prompt tokens a fixture response reports, with no cached tokens. */
 function withUsage(format, body, tokens) {
   if (format === 'anthropic') Object.assign(body.usage, { input_tokens: tokens, cache_read_input_tokens: 0 });
   if (format === 'azure')
@@ -43,7 +42,6 @@ function withUsage(format, body, tokens) {
 const fetchCall = (round, extra = {}) => use('web.fetch', { url: `https://example.com/${round}` }, 'Reading', extra);
 const page = round => `page-${round} ${'lorem ipsum dolor '.repeat(660)}`;
 const limits = window => ({ window, triggerPercent: 70, targetPercent: 30 });
-/** Every tool result output in a request, in order. */
 function allOutputs(format, body) {
   const items = conversation(format, body);
   switch (format) {
@@ -457,7 +455,6 @@ test('pressure compaction keeps skill instructions whole and compacts other resu
     undefined,
     false,
     null,
-    // The fourth round reports 6000 prompt tokens, past 70% of an 8000-token window.
     { context: limits(8000), compactToolResults: async ({ text }) => notesFor(text) },
   );
   assert.equal(rounds, 5);
@@ -513,7 +510,6 @@ test('a failing summariser leaves stubs with the call ID and the reply still ans
 
 test('the estimate is the last round’s reported prompt plus a quarter of the bytes added since', async t => {
   const format = 'anthropic';
-  // The fixed prompt alone is over 8400 estimated tokens, so a bytes-only estimate would compact from round 3.
   const reported = [1000, 1000, 8300];
   let rounds = 0;
   t.mock.method(globalThis, 'fetch', async (_url, init) => {
@@ -584,7 +580,6 @@ test('pressure compaction keeps searched tools loaded so the tool list stays cac
     undefined,
     false,
     null,
-    // The fifth round reports 5000 prompt tokens, past 70% of a 7000-token window.
     { context: limits(7000), compactToolResults: async ({ text }) => notesFor(text) },
   );
   assert.equal(result.text, 'Answered.');
@@ -632,7 +627,6 @@ test('a tool search shares a response with offered tools and holds only calls to
   assert.match(outputs.fetch_1, /page/);
 });
 
-/** Answers the first model call with `calls`, then records each tool result the model gets back. */
 const oneBatch = (t, calls) => {
   const answers = [];
   let asked = false;
@@ -742,7 +736,6 @@ test('each skill file is read once per turn, however often the model asks for it
   assert.doesNotMatch(answers[0].read_3, /Not run/);
 });
 
-/** Each provider's wording for a request longer than the model's context window. */
 const overflowErrors = {
   'OpenAI context_length_exceeded': [
     'azure',
@@ -818,12 +811,10 @@ for (const [name, [format, error]] of Object.entries(overflowErrors))
     assert.equal(retried.length, 3);
     assert.ok(retried.slice(0, -1).every(output => output.includes('to save context')));
     assert.match(retried.at(-1), /page-3 /);
-    // The rejected call settles as refused, so it is never charged; the retry is a separate, charged step.
     assert.deepEqual(
       settlements.filter(entry => entry.rejected),
       [{ step: settlements.find(entry => entry.rejected).step, usage: 'unknown', rejected: true }],
     );
-    // Three tool rounds, the rejected round, its retry, and the completion check.
     assert.equal(settlements.length, 6);
     assert.equal(new Set(settlements.map(entry => entry.step)).size, 6);
   });

@@ -13,13 +13,11 @@ export {
   type ReviewPolicy,
 } from './action-review-contracts.ts';
 
-/** Holds a shared row lock until the caller's effect commits, fencing concurrent policy changes. */
 export async function readReviewPolicy(tx: {
   client: SqlClient;
   schema: string;
   commonVersion?: number;
 }): Promise<ReviewPolicy> {
-  // The locked migration ledger proves pre-113 workspaces cannot have a saved policy.
   if (
     tx.commonVersion !== undefined &&
     Number.isInteger(tx.commonVersion) &&
@@ -42,7 +40,6 @@ export async function readReviewPolicy(tx: {
   return policy;
 }
 
-/** Only the workspace review gate; all other approval and permission checks still apply. */
 export function shouldAsk(policy: ReviewPolicy, action: ReviewAction) {
   reviewActionSchema.parse(action);
   switch (policy.mode) {

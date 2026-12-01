@@ -19,7 +19,6 @@ export type Status =
   | { kind: 'off'; canConnect: boolean; granted?: readonly string[] }
   | { kind: 'unavailable'; detail: string }
   | { kind: 'error'; detail: string; accessLost: boolean };
-/** The provider has no app credentials on this server, so nobody in any workspace can connect it. */
 export const notSetUp = 'Not set up on this server';
 export type Statuses = Record<
   'google' | 'slack' | 'github' | 'github-personal' | 'atlassian' | 'trello' | 'chatgpt' | 'claude',
@@ -41,7 +40,6 @@ function status<T>(state: ReadState<T>, present: (data: T) => Status): Status {
   return present(state.data);
 }
 
-/** All statuses, or just `provider`'s. AI plans load only when named or with `plans`, since chats never mention them. */
 export function useIntegrationStatus(workspaceId: string, provider?: keyof Statuses, plans = false) {
   const google = useGoogleIntegration(workspaceId, !provider || provider === 'google');
   const slack = useSlackIntegration(workspaceId, !provider || provider === 'slack');
@@ -52,14 +50,12 @@ export function useIntegrationStatus(workspaceId: string, provider?: keyof Statu
   const readClaude = provider ? provider === 'claude' : plans;
   const chatgpt = useChatGptConnection(workspaceId, readChatgpt);
   const claude = useTokenConnection(workspaceId, 'claude', readClaude);
-  // A plan app is connected while any of the member's accounts is, and needs attention when only stale ones are left.
   const plan = (connections: readonly { state: string }[] | undefined): Status => {
     if (!connections) return { kind: 'unavailable', detail: notSetUp };
     const active = connections.filter(connection => connection.state === 'connected').length;
     const lapsed = connections.filter(
       connection => connection.state === 'reconnect-required' || connection.state === 'plan-disabled',
     ).length;
-    // One lapsed account is enough to need attention: it may be the one coding or chats rely on.
     if (lapsed)
       return {
         kind: 'attention',

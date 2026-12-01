@@ -12,18 +12,12 @@ export const transactionSettingsSchema = z.object({
 
 const commitCallbacks = new WeakMap<SqlClient, (() => void)[]>();
 
-/**
- * Runs `callback` once the inTransaction transaction on `client` commits, or drops it on rollback.
- * Outside such a transaction it runs now. A savepoint rollback drops callbacks only through `afterCommitMark`.
- * Callback failures are swallowed: they never undo or fail the committed work.
- */
 export function afterCommit(client: SqlClient, callback: () => void) {
   const callbacks = commitCallbacks.get(client);
   if (callbacks) callbacks.push(callback);
   else runCallback(callback);
 }
 
-/** Marks the callbacks queued so far; `drop` discards those queued after, for use on ROLLBACK TO SAVEPOINT. */
 export function afterCommitMark(client: SqlClient) {
   const callbacks = commitCallbacks.get(client);
   const length = callbacks?.length ?? 0;
@@ -37,9 +31,7 @@ export function afterCommitMark(client: SqlClient) {
 function runCallback(callback: () => void) {
   try {
     callback();
-  } catch {
-    /* Post-commit side effects must not fail committed work. */
-  }
+  } catch {}
 }
 
 export async function inTransaction<T>(
@@ -71,18 +63,12 @@ export async function inTransaction<T>(
   return result;
 }
 
-/** The value of a settled query, or its error. */
 export function settledValue<T>(result: PromiseSettledResult<unknown> | undefined): T {
   if (!result) throw new Error('Missing pipelined query result');
   if (result.status === 'rejected') throw result.reason;
   return result.value as T;
 }
 
-/**
- * Same as `inTransaction` followed by `resetClient`, in fewer round trips: BEGIN, the settings and the queries `setup`
- * starts go out together, then COMMIT and DISCARD ALL go out together. `operation` gets the settled `setup` results in
- * order and checks them before it does any work.
- */
 export async function inPipelinedTransaction<T>(
   client: SqlClient,
   setup: (client: SqlClient) => Promise<unknown>[],

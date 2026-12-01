@@ -57,7 +57,6 @@ test('catalog identities use the same lightweight schema without changing accept
     assert.equal(identifier.parse(id), id);
     assert.equal(modelCatalogFamilySchema.parse({ ...family, id }).id, id);
   }
-  // Family IDs match the workspace table CHECK constraints; model IDs and revisions keep the wider pattern.
   assert.equal(modelIdentifierSchema.parse('0model.v_1'), '0model.v_1');
   for (const id of ['', 'UPPER', '-model', '0model.v_1', 'a'.repeat(101), 'has space']) {
     assert.equal(identifier.safeParse(id).success, false);

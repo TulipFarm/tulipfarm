@@ -8,24 +8,17 @@ import {
   type SubagentSpec,
 } from './subagent-contracts.ts';
 
-/** What a running sub-agent reports while it works. None of it reaches telemetry. */
 export type SubagentProgress = {
-  /** The user-visible activity it started, such as "Searching the web". */
   step(activity: string): void;
-  /** Its latest interim text, kept as partial output if it ends early. */
   text(partial: string): void;
-  /** Credits it spent since the last report. */
   credits(amount: number): void;
-  /** The saved agent's own name, once known. */
   named(name: string): void;
 };
-/** Runs one sub-agent until it reports. It must stop promptly once `signal` aborts. */
 export type SubagentRunner = (
   spec: SubagentSpec,
   context: { key: string; signal: AbortSignal; progress: SubagentProgress },
 ) => Promise<string>;
 
-/** Counts the sub-agents one reply runs at once. */
 export function createSubagentPool(limit: number = subagentLimits.children) {
   let active = 0;
   return {
@@ -44,14 +37,12 @@ export function createSubagentPool(limit: number = subagentLimits.children) {
 }
 export type SubagentPool = ReturnType<typeof createSubagentPool>;
 
-/** A helper's tools: what it asked for, limited to read-only helper tools the delegating chat is offered. */
 export function helperToolGrant(requested: readonly string[], offered: ReadonlySet<string>): HelperToolName[] {
   return [...new Set(requested)].filter(
     (tool): tool is HelperToolName => (helperToolNames as readonly string[]).includes(tool) && offered.has(tool),
   );
 }
 
-/** A saved-agent child's credit budget: what it asked for, never more than the delegating chat has left. */
 export function childCreditBudget(requested: number | undefined, remaining: number | null) {
   const wanted = requested ?? subagentLimits.savedAgentCredits;
   return remaining === null ? wanted : Math.max(0, Math.min(wanted, Math.floor(remaining)));
@@ -65,7 +56,6 @@ export type DelegationRefusal = {
 const ended = new Set<SubagentStatus>(['done', 'failed', 'timed-out', 'stopped']);
 const clip = (text: string, length: number) => (text.length <= length ? text : `${text.slice(0, length - 1)}…`);
 
-/** Fits every report into `bytes` of JSON, sharing the room equally and truncating the longest reports first. */
 export function boundSubagentResult(result: SubagentResult, bytes: number): SubagentResult {
   const size = (value: SubagentResult) => Buffer.byteLength(JSON.stringify(value));
   if (size(result) <= bytes) return result;
@@ -79,7 +69,6 @@ export function boundSubagentResult(result: SubagentResult, bytes: number): Suba
   for (const [position, index] of order.entries()) {
     const share = Math.floor(room / (order.length - position));
     const report = result.agents[index]!.report;
-    // JSON escaping can grow text, so measure the encoded string, not the raw one.
     const encoded = (text: string) => Buffer.byteLength(JSON.stringify(text)) - 2;
     let fitted = report;
     if (encoded(fitted) > share) {
@@ -100,28 +89,18 @@ export function boundSubagentResult(result: SubagentResult, bytes: number): Suba
 
 export type DelegationInput = {
   call: DelegateCall;
-  /** Depth of the agent that delegates. A chat is depth 0. */
   depth: number;
   pool: SubagentPool;
-  /** Aborts when the reply stops; every sub-agent then stops. */
   signal: AbortSignal;
   run: SubagentRunner;
-  /** The model family helpers run on, shown on their cards. */
   family?: string | undefined;
-  /** Receives every card change. Publication is a preview; failures must not throw. */
   publish: (cards: SubagentCard[]) => void;
-  /** Most bytes the JSON result may take, from the reply's tool-result cap. */
   resultBytes: number;
-  /** Registers the per-card Stop listener for this call. Returns the unsubscribe function. */
   stops?: ((stop: (key: string) => void) => () => void) | undefined;
   now?: () => number;
   setTimer?: (callback: () => void, ms: number) => () => void;
 };
 
-/**
- * Starts every sub-agent of one `agents.delegate` call in parallel and waits for all of them. Each has its own time
- * limit; one that reaches it, is stopped by the user, or is stopped with the reply ends with its partial output.
- */
 export async function runSubagents(input: DelegationInput): Promise<SubagentResult | DelegationRefusal> {
   const { call } = input;
   if (input.depth >= subagentLimits.depth)
@@ -176,9 +155,7 @@ export async function runSubagents(input: DelegationInput): Promise<SubagentResu
       if (!ended.has(entry.card.status)) entry.card.elapsedMs = Math.max(0, Math.round(at - entry.started));
     try {
       input.publish(entries.map(entry => ({ ...entry.card })));
-    } catch {
-      /* Live cards are a preview. */
-    }
+    } catch {}
   };
   const stop = (entry: Entry, reason: 'timed-out' | 'stopped') => {
     if (ended.has(entry.card.status) || entry.reason) return;

@@ -16,7 +16,6 @@ import type { CodingRunRecord } from './coding-run-store.ts';
 export { codingAgents, codingModelSchema, codingRunCallSchema, type CodingAgent, type CodingRunCall };
 export type CodingPlanProvider = 'claude' | 'chatgpt' | 'copilot';
 
-/** Each agent runs only on its vendor's plan, from the backend image of the same name. */
 export const codingAgentProviders: Record<CodingAgent, CodingPlanProvider> = {
   'claude-code': 'claude',
   codex: 'chatgpt',
@@ -34,32 +33,21 @@ const shownDiffBytes = 16 * 1024;
 const messageBytes = 16 * 1024;
 const marker = 'TULIPFARM_CODING_RUN ';
 
-/** A plan connection the member may use, with a current token. */
 export type CodingRunPlan = { connectionId: string; ownerMembershipId: string; token: string };
 export type CodingRunServices = {
-  /**
-   * The first plan of `provider` the member may use for coding that gives a token, in the subscription resolver's order,
-   * or null. `preferredConnectionId` is tried first when it is one of those plans; the others follow when it is not usable.
-   */
   plan(
     workspaceId: string,
     membershipId: string,
     provider: CodingPlanProvider,
     preferredConnectionId?: string | null,
   ): Promise<CodingRunPlan | null>;
-  /** Whether the member could use any plan of `provider`, without reading a token. */
   hasPlan(workspaceId: string, membershipId: string, provider: CodingPlanProvider): Promise<boolean>;
-  /**
-   * The token and login of the member's GitHub account named by `login`, else their first account turned on for coding.
-   * Null when the named login is not theirs or is off for coding, or when none is on for coding.
-   */
   github(
     workspaceId: string,
     actor: HumanActor,
     origin: { conversationId: string; turnId: string; runId?: string },
     login?: string | null,
   ): Promise<{ token: string; login: string } | null>;
-  /** Records the exact run for the member's decision; proposing the same run again changes nothing. */
   propose(workspaceId: string, run: CodingRunRecord): Promise<void>;
 };
 
@@ -71,7 +59,6 @@ export type CodingRunContext = {
   generation: number;
   callId: string;
 };
-/** The tool's result while the member decides; the chat continues once the run ends. */
 export type CodingRunWaiting = { provider: 'coding-run'; kind: 'waiting'; runId: string };
 export type CodingRunResult =
   | { status: 'plan-required'; message: string }
@@ -84,7 +71,6 @@ export type CodingRunResult =
       files: string[];
       diff: string;
       diffTruncated: boolean;
-      /** The whole diff, up to 512 KiB, for saving as a chat file. */
       fullDiff: string;
       log?: string;
     };
@@ -110,7 +96,6 @@ const commands: Record<CodingAgent, string> = {
     'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; copilot "${m[@]}" --prompt="$task" --allow-all-tools >"$out/message.txt" 2>"$out/agent.log" </dev/null',
 };
 
-// Node reads the run's files, so no other tool is needed in the image; it prints one capped JSON line.
 const summary = `
 const fs = require('node:fs');
 const [out, stage, agent] = process.argv.slice(1);
@@ -128,11 +113,6 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({
 }) + '\\n');
 `;
 
-/**
- * The run script. Its arguments are the repository, task, branch (or empty), agent and the agent's time limit in
- * seconds, then optionally a branch to push the changes to with the commit's author name, email and message; none is
- * ever interpolated. The agent stops before the job does, so the diff is still collected.
- */
 export function codingRunScript(agent: CodingAgent) {
   return [
     'repo=$1 task=$2 branch=$3 agent=$4 limit=$5 model=$6 push=$7 name=$8 email=$9 message=${10}',
@@ -155,7 +135,6 @@ export function codingRunScript(agent: CodingAgent) {
     '  git -c core.quotePath=false diff --binary "$start" >"$out/diff.patch" 2>/dev/null',
     '  git -c core.quotePath=false diff --name-only "$start" >"$out/files.txt" 2>/dev/null',
     '  stage=done',
-    // The agent may have committed on its own; whatever differs from the start is pushed as one more commit.
     '  if [ -n "$push" ] && [ -s "$out/files.txt" ]; then',
     '    stage=push',
     '    git add --all >"$out/push.log" 2>&1',
@@ -171,7 +150,6 @@ function shellQuote(value: string) {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-/** Held secrets for one run. Only placeholders enter the machine; the backend's egress adds the real values. */
 export function codingRunSecrets(agent: CodingAgent, planToken: string, githubToken: string): ExecutionSecret[] {
   const git: ExecutionSecret = {
     name: 'git',
@@ -189,7 +167,6 @@ export function codingRunSecrets(agent: CodingAgent, planToken: string, githubTo
       header: 'Authorization',
       format: 'Bearer {value}',
     },
-    // The member's ChatGPT plan token is issued for the OpenAI API, so Codex runs in API mode against it.
     codex: {
       name: 'plan',
       value: planToken,
@@ -225,7 +202,6 @@ export function codingRunDigest(call: CodingRunCall, planOwnerMembershipId: stri
     .digest('hex');
 }
 
-/** What the member is told when no plan of the agent's provider is theirs to use. */
 export const planRequiredMessage = (agent: CodingAgent) =>
   `Connect your ${providerLabels[codingAgentProviders[agent]]} plan in Settings → Models and turn on Use for coding to use ${codingAgentLabels[agent]}.`;
 
@@ -244,10 +220,6 @@ type RunnableConfiguration = Exclude<ExecutionConfiguration, { mode: 'off' }>;
 
 export type CodingRuns = ReturnType<typeof createCodingRuns>;
 
-/**
- * Runs a vendor coding agent on a GitHub repository in a fresh machine, on the member's own plan, after approval.
- * Nothing is pushed; the result carries the agent's final message, the changed files and the diff.
- */
 export function createCodingRuns(
   backend: ExecutionBackend,
   configuration: RunnableConfiguration,
@@ -258,13 +230,11 @@ export function createCodingRuns(
 
   return {
     agents,
-    /** Whether chat offers `coding.run` to the member: a plan for an agent the backend can start. */
     async offered(workspaceId: string, membershipId: string) {
       for (const agent of agents)
         if (await services.hasPlan(workspaceId, membershipId, codingAgentProviders[agent])) return true;
       return false;
     },
-    /** Checks the run can start and records it for the member's approval. Nothing runs yet. */
     async run(
       context: CodingRunContext,
       call: CodingRunCall,
@@ -293,7 +263,6 @@ export function createCodingRuns(
       });
       return { provider: 'coding-run', kind: 'waiting', runId: context.callId };
     },
-    /** Runs an approved run, if its plan is still the one the member approved. */
     async execute(workspaceId: string, run: CodingRunRecord, signal?: AbortSignal): Promise<CodingRunResult> {
       const call = codingRunCallSchema.parse({
         tool: 'coding.run',
@@ -311,7 +280,6 @@ export function createCodingRuns(
           status: 'plan-changed',
           message: 'The plan this run would use changed after it was approved, so nothing ran. Ask again to run it.',
         };
-      // The run clones with the account its member approved, even if their marks changed since.
       const github = await services.github(
         workspaceId,
         run.actor,
@@ -339,7 +307,6 @@ export function createCodingRuns(
         },
         signal,
       );
-      // Chat runs never push, so a push failure cannot happen here.
       return { ...result, status: result.status === 'push-failed' ? 'failed' : result.status };
     },
   };
@@ -347,17 +314,14 @@ export function createCodingRuns(
 
 export type CodingJob = {
   workspaceId: string;
-  /** The area whose machines the job shares, such as the chat or the workflow run. */
   areaId: string;
   repository: string;
   task: string;
   branch: string | null;
   agent: CodingAgent;
-  /** Optional model ID passed to the coding agent CLI via `--model`. */
   model?: string | null;
   planToken: string;
   githubToken: string;
-  /** Commits whatever changed and pushes it to a new branch. Without it, nothing leaves the machine. */
   push?: { branch: string; name: string; email: string; message: string };
 };
 export type CodingJobOutcome = {
@@ -367,22 +331,18 @@ export type CodingJobOutcome = {
   files: string[];
   diff: string;
   diffTruncated: boolean;
-  /** The whole diff, up to 512 KiB. */
   fullDiff: string;
-  /** The branch the agent started from, or null when the clone failed. */
   base: string | null;
   pushed: boolean;
   log?: string;
 };
 
-/** Runs a vendor coding agent on a GitHub repository in a fresh machine, with the given plan and GitHub tokens. */
 export async function runCodingJob(
   backend: ExecutionBackend,
   configuration: RunnableConfiguration,
   job: CodingJob,
   signal?: AbortSignal,
 ): Promise<CodingJobOutcome> {
-  // Clone, diff and push share the run's time with the agent.
   const agentSeconds = Math.floor(codingRunLimitMs / 1000) - Math.min(300, Math.floor(codingRunLimitMs / 4000));
   const push = job.push ? [job.push.branch, job.push.name, job.push.email, job.push.message] : [];
   const result = await runIsolated(
@@ -406,7 +366,6 @@ export async function runCodingJob(
           ...push,
         ],
       },
-      // Coding runs have their own limit; the policy's job limit stays for ordinary jobs.
       limitMs: codingRunLimitMs,
       template: job.agent,
       secrets: codingRunSecrets(job.agent, job.planToken, job.githubToken),

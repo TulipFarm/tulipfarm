@@ -423,9 +423,7 @@ try {
     else if (path.endsWith('/agent-tasks') && method === 'POST') {
       writes.push({ suffix: '/task-start', body: request.postDataJSON() });
       json = { id: taskId, generation: 0, status: 'pending' };
-    }
-    // Task summaries carry delegation fields since cloud aed31db6 (#803), packages/agents/src/task-contracts.ts:52.
-    else if (path.includes('/agent-tasks/'))
+    } else if (path.includes('/agent-tasks/'))
       json = path.endsWith('/history')
         ? {
             messages: [
@@ -498,7 +496,6 @@ try {
   enabled = true;
   listStatus = 503;
   await page.reload();
-  // A failed custom app read is reported with the other apps it couldn't check, and Check again retries it.
   const unloaded = page.getByText(/^Couldn’t load your custom apps\./);
   await unloaded.waitFor();
   const failedReads = mcpReads.filter(read => read === '/integrations').length;
@@ -515,7 +512,6 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await setTimeout(300);
   assert.equal(mcpReads.length, beforeFocus, 'window focus does not bypass MCP query freshness');
-  // Registry results list under Browse, beside the apps this member can still connect.
   await page.getByRole('tab', { name: /^Browse/ }).click();
   const directory = page.getByRole('searchbox', { name: 'Search integrations' });
   catalogDelay = 500;
@@ -564,7 +560,6 @@ try {
   await dialog.getByRole('button', { name: 'Open Headers proof', exact: true }).waitFor();
   assert.deepEqual(writes.at(-1).body.auth.headers, [{ name: 'X-Api-Key', value: 'header-secret' }]);
   await connected(dialog);
-  // OAuth sends this tab to the provider; the fixture provider page stands in for it.
   await page.route('https://provider.example/**', route =>
     route.fulfill({ contentType: 'text/html', body: '<h1>Provider sign-in</h1>' }),
   );
@@ -636,7 +631,6 @@ try {
   await page.getByText('Retained confidential answer', { exact: false }).waitFor();
   assert.equal(await page.getByRole('region', { name: 'Custom integration selection' }).count(), 0);
   assert.equal(await page.getByRole('region', { name: 'MCP actions and receipts' }).count(), 0);
-  // A chat call waiting for approval is decided in a card under the reply.
   actions = [structuredClone(action)];
   chatTools = [
     {
@@ -663,7 +657,6 @@ try {
   assert.equal(writes.at(-1).body.decision, 'approve');
   chatTools = [];
 
-  // The full action history, receipts and reconciliation stay on the app's page.
   actions = [structuredClone(action)];
   await go(`/integrations/mcp-${integration.id}?tab=advanced`);
   await page.getByRole('button', { name: 'Approve exact MCP action' }).waitFor();
@@ -827,7 +820,6 @@ try {
       `text-only start sends no MCP receipt when dispatch is ${dispatchEnabled ? 'enabled' : 'disabled'}`,
     );
   }
-  // A task stays readable when the server refuses its MCP selection, for example after its activation was revoked.
   taskSelectionStatus = 403;
   const refused = page.waitForResponse(
     response => response.url().includes(`/selections/task/${taskId}`) && response.status() === 403,

@@ -2,7 +2,6 @@ export type RgbaImage = { width: number; height: number; rgba: Uint8Array };
 
 const compression = { rgb: 0, bitfields: 3, alphaBitfields: 6 };
 
-// Prebuilt sharp has no BMP loader, so uncompressed BMPs are decoded here and passed to sharp as raw RGBA.
 export function decodeBmp(bytes: Uint8Array, checkPixels: (width: number, height: number) => void): RgbaImage {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const pixelOffset = view.getUint32(10, true);

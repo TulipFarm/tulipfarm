@@ -27,10 +27,8 @@ import type { ConversationRuntime } from './runtime.ts';
 
 export type FileContent = Pick<ReturnType<typeof createFiles>, 'download'>;
 export type FileSource = Extract<SourceDependency, { kind: 'tulipfarm-file' | 'library-file' | 'google-file' }>;
-/** Reads a Drive file's current text through the exact integration binding it is given; the Google operations service supplies it. */
 export type GoogleFileReader = {
   fileText(workspaceId: string, userId: string, input: GoogleFileRead, signal?: AbortSignal): Promise<GoogleFileText>;
-  /** Native Docs, Slides and Sheets as office documents, for the images reader. */
   fileDocument?(
     workspaceId: string,
     userId: string,
@@ -38,7 +36,6 @@ export type GoogleFileReader = {
     signal?: AbortSignal,
   ): Promise<GoogleFileText>;
 };
-/** A reference as stored on a sent message part. */
 export const storedReferenceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('file'), messageId: z.uuid(), fileId: z.uuid() }),
   z.object({
@@ -69,7 +66,6 @@ export function bindFileSources<T extends AuthorizationTransaction>(tx: T): T {
   return tx;
 }
 
-/** Gives every transaction of this runtime the Files readability check that file sources depend on. */
 export function withFileSources(runtime: ConversationRuntime): ConversationRuntime {
   return {
     transaction: (workspaceId, compatibility, operation) =>
@@ -91,11 +87,6 @@ async function requireReadable(
   }
 }
 
-/**
- * Whether everyone who can read a chat can open each file, checked before a reference enters a draft.
- * `missing` names who lacks access only when the sender manages the file; otherwise it is null so the
- * reply reveals no more than "someone in this chat can't open it".
- */
 export type FileAudience =
   | { fileId: string; status: 'ready' }
   | { fileId: string; status: 'unavailable' }
@@ -141,10 +132,6 @@ export async function resolveFileAudience(
   return results;
 }
 
-/**
- * Google decides who can open a Drive file, and TulipFarm cannot check that for anyone but the sender, so Google references
- * go only to chats whose audience is the sender alone. Each reference must be bound to the sender's current Drive integration.
- */
 export async function admitGoogleFileReferences(
   tx: AuthorizationTransaction,
   sender: HumanActor,
@@ -176,7 +163,6 @@ export async function admitGoogleFileReferences(
   }
 }
 
-/** Submission check: the sender can read each file, and so can everyone else who can read the chat. */
 export async function admitFileReferences(
   tx: AuthorizationTransaction,
   sender: HumanActor,
@@ -193,11 +179,6 @@ export async function admitFileReferences(
 }
 
 type Origin = 'tulipfarm' | 'google';
-/**
- * `unavailable` withholds content. `cause` says the source was busy (`busy`), TulipFarm access or the Google integration
- * changed (`access`), Google itself denied or lost the file (`source`), or Google refused the request or answered with
- * something TulipFarm can't use (`provider`). A TulipFarm file is only ever busy or inaccessible.
- */
 export type FileReading =
   | { kind: 'read'; origin: Origin; name: string; mediaType: string; text: string; source: FileSource }
   | {
@@ -213,9 +194,7 @@ export type FileReading =
 export type GoogleUnavailable = 'busy' | 'access' | 'source' | 'provider';
 export type UnreadableReason = 'unsupported' | 'failed' | 'too-large' | 'download-restricted' | 'not-exportable';
 
-/** A file's text for a reader outside chat, or why there is none. */
 export type Extraction = { representation: 'text' | 'extracted'; text: string } | { failure: 'unsupported' | 'failed' };
-/** Turns a downloaded file into text; tasks supply one that recognises images. */
 export type FileExtract = (file: { name: string; mediaType: string; bytes: Uint8Array }) => Promise<Extraction>;
 
 const extract: FileExtract = async file => {
@@ -242,12 +221,6 @@ const extract: FileExtract = async file => {
 export type Authorize = (check: (tx: AuthorizationTransaction) => Promise<void>) => Promise<void>;
 export const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
-/**
- * Reads current content for one chat reference under the sender's current access.
- * `authorize` runs the caller's turn guard and this check in one transaction; it runs before the
- * download and again after extraction, so a revocation during the read withholds the content.
- * Nothing is cached: each turn reads and extracts again.
- */
 async function readFileReference(input: {
   workspaceId: string;
   actor: HumanActor;
@@ -292,10 +265,6 @@ async function readFileReference(input: {
   }
 }
 
-/**
- * Reads one file's current text under `userId`'s Files access, for a reader outside chat such as an agent task.
- * Content that fails verification is withheld as lost access. The caller rechecks access after it uses the text.
- */
 export async function readFileText(
   files: FileContent,
   workspaceId: string,
@@ -321,7 +290,6 @@ export async function readFileText(
   };
 }
 
-/** How a failed Google read is told to the model. Unknown failures propagate so the turn retries instead of answering without the file. */
 export function googleFailure(
   error: unknown,
 ): { kind: 'unavailable'; cause: GoogleUnavailable } | { kind: 'unreadable'; reason: UnreadableReason } | null {
@@ -366,11 +334,6 @@ export function googleFailure(
   return null;
 }
 
-/**
- * Reads a Drive file's current text through exactly `input.expectedIntegration`, for a reader outside chat such as an agent task.
- * Provider failures arrive classified as in chat: `unavailable` withholds content, `unreadable` names a format the text reader can't use.
- * Like `readFileText`, the caller rechecks the binding (`requireGoogleDriveBinding`) in the transaction that uses the text.
- */
 export async function readGoogleFileText(
   google: GoogleFileReader,
   workspaceId: string,
@@ -407,10 +370,6 @@ export async function readGoogleFileText(
   }
 }
 
-/**
- * Reads a Drive file's current content through the integration its reference was sent with, never another account of the sender.
- * The reference check runs before and after the provider read, so a disconnect or account switch during the read withholds content.
- */
 async function readGoogleReference(input: {
   workspaceId: string;
   actor: HumanActor;
@@ -472,10 +431,6 @@ async function readGoogleReference(input: {
   }
 }
 
-/**
- * Reads each distinct file the requester referenced in the turn's history, newest first, up to the file limit.
- * Returns the model context for each message and the sources of files whose content or format was read.
- */
 export async function readReferencedFiles(input: {
   workspaceId: string;
   conversationId: string;
@@ -568,7 +523,6 @@ const unreadable = {
   'not-exportable': ['not-exportable', 'Google Drive cannot export this file as text.'],
 } as const satisfies Record<UnreadableReason, readonly [string, string]>;
 
-/** Renders each reading as model input within the per-file and per-turn budgets. Unread content is stated, never implied. */
 function fileContext(readings: readonly FileReading[]) {
   let remaining = fileReferenceLimits.turnCharacters;
   return readings.map(reading => {

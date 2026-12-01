@@ -38,13 +38,11 @@ async function stored(tx: AgentTransaction, lock = false) {
   return row ? storedSchema.parse(row) : null;
 }
 
-/** The model with the compaction role, else the default model. */
 function compactionDefaultFamily() {
   const catalog = loadModelCatalog();
   return (catalog.role('compaction') ?? catalog.defaultModel).id;
 }
 
-/** Families approved for summary work: the compaction model and the default model. */
 function compactionModelFamilies() {
   const catalog = loadModelCatalog();
   const models = [catalog.role('compaction'), catalog.defaultModel].filter(model => model !== null);
@@ -71,7 +69,6 @@ async function current(tx: AgentTransaction, lock = false): Promise<CompactionPo
       updatedAt: null,
       budgetFamilies,
     });
-  // A stored family later removed from the approved list reads as the default rather than widening the list.
   const modelFamilyId = isCompactionBudgetFamily(row.modelFamilyId) ? row.modelFamilyId : compactionDefaultFamily();
   const fallbackFamilyId =
     row.fallbackFamilyId && isCompactionBudgetFamily(row.fallbackFamilyId) && row.fallbackFamilyId !== modelFamilyId
@@ -86,7 +83,6 @@ async function current(tx: AgentTransaction, lock = false): Promise<CompactionPo
   });
 }
 
-/** The policy the conversation runtime applies, with summary families narrowed to approved, workspace-enabled budget families. */
 export async function effectiveCompactionPolicy(tx: AgentTransaction): Promise<EffectiveCompactionPolicy> {
   const policy = await current(tx);
   const enabled = new Set(policy.budgetFamilies.filter(family => family.enabled).map(family => family.id));

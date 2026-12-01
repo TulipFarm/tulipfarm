@@ -221,7 +221,6 @@ test('aborting the reply stops its pending model request and rejects with the ab
   let requests = 0;
   t.mock.method(globalThis, 'fetch', (_url, options) => {
     requests++;
-    // The provider never answers; only the abort ends the request.
     return new Promise((_, reject) => {
       options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
       setTimeout(() => controller.abort(lost), 5);

@@ -19,10 +19,6 @@ const chatSchema = z.object({
   text: z.string(),
 });
 
-/**
- * The chat's generated title, applied after its first turn was delivered or failed for good. Each step is one short transaction,
- * so no transaction is held across the model call, and a title the user set in the meantime always wins.
- */
 export function createConversationTitles(runtime: ConversationRuntime) {
   const transaction = <T>(workspaceId: string, operation: (tx: RuntimeTransaction) => Promise<T>) =>
     runtime.transaction(workspaceId, { minimum: 1, maximum: commonCompatibility.maximum }, async tx => {
@@ -30,7 +26,6 @@ export function createConversationTitles(runtime: ConversationRuntime) {
       return operation(tx);
     });
 
-  /** The requester's first message and the chat's model, or null when the chat no longer needs this title. */
   async function request(value: unknown): Promise<{ text: string; model: string } | null> {
     const work = conversationTitleWorkSchema.parse(value);
     return transaction(work.workspaceId, async tx => {
@@ -60,7 +55,6 @@ export function createConversationTitles(runtime: ConversationRuntime) {
     });
   }
 
-  /** Saves the title unless the user renamed the chat or another title landed first, then tells listeners. */
   async function save(value: unknown, title: string): Promise<'generated' | 'skipped'> {
     const work = conversationTitleWorkSchema.parse(value);
     const parsed = chatTitleSchema.parse(title);

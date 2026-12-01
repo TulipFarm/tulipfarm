@@ -183,7 +183,6 @@ test('a preview host stays bound to the app it was registered for', { timeout: 1
 
 const server = { kind: 'server', runtime: 'node26', serve: { port: 3000, start: 'node server.js' } };
 
-/** Moves the draft head to `commit` and finishes a server build of it. */
 async function serverHead(db, tx, app, membershipId, commit) {
   await db.platform.query(`UPDATE "${tx.schema}".tf_app_drafts SET head_commit = $2 WHERE app_id = $1`, [
     app.id,

@@ -1,4 +1,3 @@
-// Build first: VITE_API_URL= pnpm --filter @tulipfarm/web build
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -48,7 +47,6 @@ after(async () => {
   await app?.close();
 });
 
-/** Mocks the access API for Ada, an admin, whose direct table policies live in `api.policies` by table id. */
 async function openAccess(t, { failWrite, refreshDelay = 0, path = `/acme/members/${memberId}` } = {}) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   t.after(async () => {
@@ -102,7 +100,6 @@ async function openAccess(t, { failWrite, refreshDelay = 0, path = `/acme/member
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (api.watching && request.method() === 'GET') api.reads.push(path);
-    // Saving a policy reloads table authority, which refetches workspace integrations such as Google Workspace.
     if (api.watching && request.method() === 'GET' && path.endsWith('/google-workspace')) {
       api.events.push('refresh started');
       api.refreshStarted?.();
@@ -146,7 +143,6 @@ async function openAccess(t, { failWrite, refreshDelay = 0, path = `/acme/member
   return { page, api };
 }
 
-/** Creates a policy for Ada on one table, or edits it when she already has one, as a person would. */
 async function savePolicy(page, table, extra = []) {
   await page.getByRole('button', { name: 'Create a policy', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
@@ -160,7 +156,6 @@ async function savePolicy(page, table, extra = []) {
 const notice = (page, text) => page.getByRole('status').filter({ hasText: text });
 const directRows = page => page.getByRole('row').filter({ hasText: 'Direct policy' });
 
-// Record whether any part of the page was replaced by a loading state.
 async function watchLoading(page, api) {
   api.watching = true;
   await page.evaluate(() => {
@@ -187,7 +182,6 @@ test('a table owned by the admin team is labelled Admin', async t => {
   assert.equal(await page.getByLabel(`Owning team for ${adminLabel}`).innerText(), 'Admin');
   assert.equal(await page.getByText(`Team ${adminTeamId.slice(0, 8)}`).count(), 0);
 
-  // The policy editor tells the two tables apart the same way.
   await page.goto(`${app.origin}/acme/members/${memberId}`);
   await page.getByRole('button', { name: 'Create a policy', exact: true }).first().click();
   await page.getByRole('dialog').getByLabel('Applies to').click();
@@ -237,13 +231,11 @@ test('a failed policy change for yourself says what was not saved and keeps your
     .getByText(`Your change wasn’t saved. There’s still no policy for Ada on ${opsLabel}. Try again.`, { exact: true })
     .waitFor();
   assert.deepEqual(api.writes, ['admin: table.row.read', 'ops: table.row.read, table.row.create']);
-  // The dialog stays open with what the person chose, ready to try again.
   assert.equal(await dialog.getByLabel('Applies to').innerText(), opsLabel);
   assert.equal(await dialog.getByRole('checkbox', { name: 'Read rows', exact: true }).isChecked(), true);
   assert.equal(await dialog.getByRole('checkbox', { name: 'Create rows', exact: true }).isChecked(), true);
   assert.equal(await dialog.getByRole('checkbox', { name: 'Update rows', exact: true }).isChecked(), false);
   assert.equal(await dialog.getByRole('button', { name: 'Add policy' }).isEnabled(), true);
-  // Only the saved policy is listed.
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await directRows(page).count(), 1);
@@ -311,7 +303,6 @@ test('access policy controls stay in place while a change saves', async t => {
     await table.elementHandle(),
   );
   const dialog = await savePolicy(page, opsLabel);
-  // The page's status line sits under the dialog's overlay, so it is hidden from the accessibility tree.
   await page.locator('[role="status"]', { hasText: 'Saving…' }).waitFor();
   await dialog.waitFor({ state: 'hidden' });
   await notice(page, `Ada can now read rows in ${opsLabel}.`).waitFor();
