@@ -1,4 +1,3 @@
-// A fixture extension that fills every server slot and records what it receives.
 export const received = { events: [], errors: [], usage: [], hooks: [], contexts: [], services: [] };
 
 export default {

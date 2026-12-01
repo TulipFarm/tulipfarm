@@ -119,7 +119,6 @@ export function TaskComposer({
   const tableRead = useTablePicker(tables, needsTableNames);
   const namesLoading = needsTableNames && tableRead.state.kind === 'loading';
   const activation = activations.find(item => item.id === activationId);
-  // Activations arrive newest first, and the server runs an unpinned task under the newest one.
   const scope = activationId === 'latest' ? activations[0]?.scope : activation?.scope;
   const tableNames = useMemo(() => {
     const names = new Map(
@@ -475,11 +474,6 @@ const readableTypes = ['text/plain', 'text/csv', 'text/markdown', 'application/j
 const changedValue = (previous: readonly string[], next: readonly string[]) =>
   next.find(id => !previous.includes(id)) ?? previous.find(id => !next.includes(id));
 
-/**
- * Files placed by Use in chat, or chosen from Files when starting a task, wait in this tab's draft storage under `task:<id>`
- * or `agent-start:<agent id>` until the message that carries them is sent, so leaving the page keeps them. A Google Drive
- * file sends only its id: the server binds it to your current Google integration.
- */
 function useTaskDraftFiles(target: string) {
   const scope = useFeatureScope();
   const draft =
@@ -511,7 +505,6 @@ function TaskFiles({
   files: readonly FileReference[];
   disabled: boolean;
   remove: (file: FileReference) => void;
-  /** The agent can upload these files to websites with the browser. */
   uploads: boolean;
 }) {
   return (

@@ -34,7 +34,6 @@ export async function readMigrations(directory: string): Promise<Migration[]> {
   }
 }
 
-/** Loads the TULIPFARM_EXTENSIONS modules for the database app so migrate() applies their migrations too. */
 export function loadDatabaseExtensions() {
   return loadConfiguredExtensions('database', { resolve: specifier => import.meta.resolve(specifier) });
 }
@@ -47,7 +46,6 @@ async function ensureLedger(client: Client, ledger: string) {
   )`);
 }
 
-/** Returns migrations not yet in the ledger, or throws MigrationDriftError if recorded history differs. */
 async function pendingMigrations(client: Client, ledger: string, migrations: readonly Migration[]) {
   const receipts = z
     .array(receiptSchema)
@@ -66,10 +64,6 @@ async function pendingMigrations(client: Client, ledger: string, migrations: rea
   return migrations.filter(item => !installed.has(item.name));
 }
 
-/**
- * Applies each extension's migrations after TulipFarm's, in registration order. Every set runs in its
- * own schema with its own ledger, `<schema>.schema_migrations`; TulipFarm's ledger never records them.
- */
 async function migrateExtensions(client: Client, sets: readonly ExtensionMigrationSet[]) {
   for (const set of sets) {
     const schema = escapeIdentifier(set.schema),
@@ -110,7 +104,6 @@ async function migrateExtensions(client: Client, sets: readonly ExtensionMigrati
   }
 }
 
-/** Applies TulipFarm's migrations, then each loaded extension's (see migrateExtensions). */
 export async function migrate(
   client: Client,
   directory: string,
@@ -119,7 +112,6 @@ export async function migrate(
   const capability = storageCapability();
   const migrations = await readMigrations(directory);
   await client.query('SELECT pg_advisory_lock(734128, 2)');
-  // Forward migration RAISE NOTICE reports; skip server notices such as "already exists, skipping".
   const report = (notice: { code?: string | undefined; message?: string | undefined }) => {
     if (notice.code === '00000' && notice.message) process.stdout.write(`${notice.message}\n`);
   };
@@ -133,7 +125,6 @@ export async function migrate(
         client,
         async transaction => {
           await transaction.query('SET LOCAL search_path TO app, public');
-          // The legacy reset fence is deferred; queued events block ALTER TABLE after UPDATE in one migration.
           await transaction.query('SET CONSTRAINTS ALL IMMEDIATE');
           await transaction.query(migration.sql);
           await transaction.query(`INSERT INTO ${ledger} (name, checksum) VALUES ($1, $2)`, [

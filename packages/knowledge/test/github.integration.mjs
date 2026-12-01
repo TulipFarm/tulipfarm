@@ -17,7 +17,6 @@ import { keepBackedSearch } from './fake-keep.mjs';
 import { createFiles } from '@tulipfarm/files';
 import { parseKnowledgeDocument, KnowledgeParseError } from '../dist/parser.js';
 
-// Search has a bounded 1.95 second deadline. Retry only the storage deadline so host load cannot hide an authorization result.
 async function bounded(operation) {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -191,7 +190,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
             .filter(([, item]) => item.kind === 'commit' || selection.kinds.includes(kinds[item.kind]))
             .map(([nativeId]) => nativeId);
           const commits = repo.commits && selection.kinds.includes('commits') ? repo.commits : null;
-          // Like GitHub's comparison, a known head lists only the commits after it on the current branch.
           const known = commits ? commits.indexOf(history?.commitHead) : -1;
           const newer = commits?.slice(known + 1).map(sha => `commit:${id}:${sha}`) ?? [];
           return {
@@ -216,7 +214,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           };
         },
       };
-      // Like the GitHub provider, a file's parts come from one pass over the file, from the part asked for to the last.
       const fileOf = nativeId => nativeId.replace(/^((?:doc|code):\d+:)\/p\/\d+\//, '$1');
       const partOf = nativeId => Number(/^(?:doc|code):\d+:\/p\/(\d+)\//.exec(nativeId)?.[1] ?? 1);
       provider.readFile = async (w, userId, b, id, nativeId, selection, path, accept) => {
@@ -294,7 +291,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
             filters: { kinds: ['github'], sourceIds: [sourceId] },
           }),
         );
-      // These passes reconcile fully: they forget the last full pass, as a daily reconciliation would.
       async function sync(id = sourceId) {
         for (let i = 0; i < 12; i++) {
           await db.platform.query(
@@ -582,7 +578,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
             selection: { ...input.selection, repositories: ['acme/handbook'] },
           });
           let expired = false;
-          // Expiry is injected mid-parse; one item at a time keeps it from landing between another item's check and publish.
           const importer = createGitHubKnowledge({
             runtime,
             provider,
@@ -1267,7 +1262,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
               assert.equal(await live(), before, 'a set-aside repository never tombstones');
             }
 
-            // A saved listing cursor GitHub no longer accepts lists that repository again from its start, once.
             let rejected = 0;
             failure = cursor =>
               cursor === 'resume' && rejected++ === 0 ? new GitHubCorpusError('invalid-cursor') : null;
@@ -1296,7 +1290,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
             const restarted = (await github.list(ws.id, ws.userId)).items.find(s => s.sourceId === sourceId);
             assert.equal(restarted.failure, null, 'the restarted repository listed to the end');
 
-            // A repository whose cursor keeps failing is set aside instead of restarting forever.
             failure = cursor => (cursor === 'resume' ? new GitHubCorpusError('invalid-cursor') : null);
             calls.length = 0;
             await pass();
@@ -1421,7 +1414,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         assert.deepEqual(await failures(), [null, null, null, null]);
         assert.equal((await query(ownerActor, 'part3')).hits.length, 1);
 
-        // A part that cannot be indexed fails alone; an error ending the pass fails only the parts after it.
         put('blob:21');
         state.partError = id => (id === ids[1] ? new GitHubCorpusError('too-large') : null);
         state.fileError = id => (id === ids[1] ? new GitHubCorpusError('transient') : null);
@@ -1436,7 +1428,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         assert.deepEqual(await failures(), [null, 'too-large', 'transient', 'transient']);
         assert.equal((await query(ownerActor, 'blob21')).hits.length, 1);
 
-        // An incremental pass that lists nothing reads the retryable parts again, in one pass from the first of them.
         fileReads.length = 0;
         state.lister = () => ({ observations: [], nextCursor: null });
         try {
@@ -1577,13 +1568,11 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           await sync(commits.sourceId);
           assert.deepEqual(commitReads(), [], 'an unchanged head reads nothing');
           assert.equal((await items()).filter(item => item.published).length, 3);
-          // An interrupted or omitted listing keeps the recorded head, and never tombstones a commit.
           state.omit = true;
           await sync(commits.sourceId);
           state.omit = false;
           assert.equal(await head(), sha(3));
           assert.equal((await items()).filter(item => item.published).length, 3);
-          // Turning commits off withdraws them; turning them back on lists and publishes the whole history again.
           const settings = kinds =>
             github.settings(ws.id, ws.userId, commits.sourceId, {
               commandId: randomUUID(),

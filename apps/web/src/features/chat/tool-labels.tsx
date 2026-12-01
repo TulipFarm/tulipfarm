@@ -53,7 +53,6 @@ export function toolLabel(tool: Tool) {
   return tool.api && 'httpStatus' in tool.api ? `${label} · ${tool.api.httpStatus}` : label;
 }
 
-/** What a failed or interrupted step means for the requester; only table steps can have left rows half changed. */
 export function failedDetail(tool: string) {
   if (tool === 'members.find')
     return 'Couldn’t look up people and teams. Nothing changed. See them on the Members and Teams pages, or ask again.';
@@ -62,7 +61,6 @@ export function failedDetail(tool: string) {
   return 'Failed or interrupted. Check whether anything changed before you ask again.';
 }
 
-/** Who is reading the chat; only workspace admins hold every table permission. */
 export type Viewer = { admin?: boolean };
 
 const tableAccessStep = 'Ask a workspace admin to grant it to you or your team in Table access, then ask again.';
@@ -73,11 +71,9 @@ const rowPermissions: [RegExp, string][] = [
   [/^rows\./, 'Read rows'],
 ];
 
-// Admins hold every table permission, so a denial means something the step used changed, never a missing grant.
 const adminTableDenial =
   'Access denied. As a workspace admin you already have every table permission, so a table or file this step used changed or isn’t available to this chat. Ask again to retry.';
 
-/** Names the permission a denied step needs and where to get it; the server never says which check failed. */
 export function deniedDetail(tool: string, { admin = false }: Viewer = {}) {
   if (admin && /^(tables|schema|rows)\./.test(tool)) return adminTableDenial;
   if (tool === 'files.read')
@@ -112,10 +108,6 @@ export function visibleActivityTools(tools: Tool[]): Tool[] {
 
 const recovered = new Set(['completed', 'waiting']);
 
-/**
- * A denied step that a later call of the same tool in this reply got past is folded into that call,
- * so the reply no longer reads as denied.
- */
 export function toolActivityItems(tools: Tool[], viewer: Viewer = {}): ToolActivityItem[] {
   const visible = visibleActivityTools(tools);
   const items = visible.map(tool => toolActivityItem(tool, viewer));

@@ -104,7 +104,6 @@ async function setup({ quotaBytes } = {}) {
         [chatId],
       )
     ).rows;
-  /** Runs one turn whose model asks for each call in order, the way the worker invokes files.create. */
   const reply = async (chatId, sent, calls, store = files, { autonomous = false, before } = {}) => {
     const executor = createConversationExecutor(
       f.runtime,
@@ -660,7 +659,6 @@ test(
   },
 );
 
-/** A sent attachment published into Files, plus helpers that expire the attachment as a future retention rule would. */
 async function published(f) {
   const { workspace: w } = f;
   const content = Buffer.from('a,b\n1,2\n');

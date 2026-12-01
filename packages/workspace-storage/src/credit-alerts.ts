@@ -6,7 +6,6 @@ import type { SqlClient } from './transactions.ts';
 
 type Transaction = { client: SqlClient; schema: string };
 
-/** The first common schema version with `tf_credit_alerts`. */
 export const creditAlertCompatibility = Object.freeze({ minimum: 108, maximum: commonCompatibility.maximum });
 
 export const creditAlertLevels = ['low', 'grace', 'stopped'] as const;
@@ -14,10 +13,6 @@ export type CreditAlertLevel = (typeof creditAlertLevels)[number];
 
 const rank = (level: CreditAlertLevel | null) => (level ? creditAlertLevels.indexOf(level) + 1 : 0);
 
-/**
- * The alert a balance has reached: `stopped` once nothing is spendable (balance plus grace), `grace` once the true
- * balance is zero or less, `low` once 10% or less of the granted credits are left, otherwise null.
- */
 export function creditAlertLevel(balance: CreditBalance): CreditAlertLevel | null {
   if (balance.available + (balance.grace ?? 0n) <= 0n) return 'stopped';
   if (balance.available <= 0n) return 'grace';
@@ -25,10 +20,6 @@ export function creditAlertLevel(balance: CreditBalance): CreditAlertLevel | nul
   return null;
 }
 
-/**
- * Locks the workspace's alert state and records `level`. Returns `level` when it is above the last one recorded, so
- * the caller sends that alert inside the same transaction; a lower level re-arms the levels above it.
- */
 export async function advanceCreditAlert(tx: Transaction, level: CreditAlertLevel | null) {
   const alerts = qualified(tx.schema, 'tf_credit_alerts');
   await tx.client.query(`INSERT INTO ${alerts} (id, level) VALUES (1, NULL) ON CONFLICT (id) DO NOTHING`);
@@ -39,7 +30,6 @@ export async function advanceCreditAlert(tx: Transaction, level: CreditAlertLeve
   return rank(level) > rank(previous) ? level : null;
 }
 
-/** User ids of the workspace's current admins. */
 export async function workspaceAdmins(tx: Transaction) {
   const { rows } = await tx.client.query(
     `SELECT user_id FROM ${qualified(tx.schema, 'tf_memberships')} WHERE role = 'admin' AND removed_at IS NULL ORDER BY created_at LIMIT 100`,

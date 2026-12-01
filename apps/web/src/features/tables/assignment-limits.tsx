@@ -57,7 +57,6 @@ const whole = (text: string, min: number, max: number) => {
   const value = Number(text);
   return Number.isInteger(value) && value >= min && value <= max ? value : null;
 };
-/** An empty box means no cap; anything else must be a whole number in range. */
 const optional = (text: string | undefined, max: number) => {
   const trimmed = text?.trim() ?? '';
   if (!trimmed) return { value: null, invalid: false };
@@ -69,7 +68,6 @@ const zones = (current: string) => {
   return [...new Set(['UTC', current, ...known])];
 };
 
-/** Admin caps on assigned tasks: how many agents work at once, and the runs and credits they use each day. */
 export function AssignmentLimitsSettings({ workspaceId, agentId }: { workspaceId: string; agentId?: string }) {
   const api = useMemo(() => limitsApi(workspaceId), [workspaceId]);
   const [saved, setSaved] = useState<Limits | null>(null);

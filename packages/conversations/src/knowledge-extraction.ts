@@ -51,7 +51,6 @@ export function readableKnowledgeText(content: string) {
   return content;
 }
 
-/** Readable text of a project file, and the parts of it that could not be read: the count and the first few. */
 export type ExtractedKnowledge = { content: string; gaps: KnowledgeGaps | null };
 
 export async function extractKnowledge(filename: string, bytes: Uint8Array): Promise<ExtractedKnowledge> {
@@ -77,7 +76,6 @@ export async function extractKnowledge(filename: string, bytes: Uint8Array): Pro
           : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     });
     if (result.pages > 200) throw new KnowledgeExtractionError('unreadable-file');
-    // Project knowledge has no recognizer: it keeps the readable text and records what it could not read.
     const content = readableKnowledgeText(result.markdown);
     if (!result.gaps.length) return { content, gaps: null };
     return {

@@ -10,7 +10,6 @@ import { mcpPagePrefix } from './mcp-page';
 import { authorizationAttention, type AuthorizationSources } from './authorization-attention';
 import type { ReadState } from '@/features/tables/request-state';
 
-// The banner's controls load only when an integration needs reauthorization.
 const ReauthorizationView = lazy(() => import('./reauthorization-view'));
 
 function loaded<T>(state: ReadState<T>): T | undefined {

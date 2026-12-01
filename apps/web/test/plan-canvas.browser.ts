@@ -405,7 +405,6 @@ test(
       while (failedReads === refreshes) await delay(100);
       await later.getByRole('button', { name: 'Load details again' }).waitFor();
       failRead = null;
-      // A refresh still in flight may succeed first and remove the button.
       await later
         .getByRole('button', { name: 'Load details again' })
         .click({ timeout: 5000 })

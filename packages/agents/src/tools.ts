@@ -267,7 +267,6 @@ const tableProposalInput = z
   .describe(
     'JSON-encoded {plans:[...], label, revises?}: label names this version in 2–5 words; revises is the pending proposal it replaces. Read skills.read(table-authoring) for proposalInputSchema and constraints.',
   );
-/** A personal memory file path; the service checks its shape. */
 const memoryPath = z.string().min(1).max(200);
 export const frameworkCallSchema = z.discriminatedUnion('tool', [
   z.strictObject({ tool: z.literal('packages.inspect'), url: z.url().max(2048) }),
@@ -466,7 +465,6 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
   }),
   z.strictObject({
     tool: z.literal('members.find'),
-    // An empty query, which some models send to list everyone, means the same as omitting it.
     query: z
       .string()
       .trim()
@@ -635,12 +633,10 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
 ]);
 export type FrameworkCall = z.infer<typeof frameworkCallSchema>;
 const [firstCall, ...otherCalls] = frameworkCallSchema.options;
-// Models are offered only the version 2 rows.list request; saved workflow calls with the legacy query still execute.
 const modelVisible = (schema: (typeof frameworkCallSchema.options)[number]) =>
   schema.shape.tool.value === 'rows.list' ? rowsListModelSchema : schema;
 export const chatCallSchema = z.discriminatedUnion('tool', [firstCall, ...otherCalls.map(modelVisible)]);
 export type ToolName = FrameworkCall['tool'];
-// A tool result over 96,000 characters of JSON is dropped whole; a fetched file's result is cut below that instead.
 const fetchedFileChars = 90_000;
 const chatFileTools: ReadonlySet<string> = new Set([
   'files.list',
@@ -729,7 +725,6 @@ export const readOnlyTools: ReadonlySet<ToolName> = new Set([
   'apps.page.read',
   'apps.page.check',
 ]);
-/** A call that changes nothing: a read-only tool, or an `api.request` read. */
 export function readOnlyCall(call: { tool: string; method?: unknown }) {
   return (
     (readOnlyTools as ReadonlySet<string>).has(call.tool) ||
@@ -1048,16 +1043,9 @@ export type ToolAccess = (
       kind: 'chat';
       earlierMessages?: boolean;
       chatFiles?: boolean;
-      /** Offers `coding.run`: the workspace turned coding runs on and the person has a plan for an agent. */
       codingRuns?: boolean;
-      /** Offers `browser.*`: the workspace turned browser use on and this deployment has a browser host. */
       browser?: boolean;
-      /**
-       * The kind of app this chat edits, when the person may edit it and the workspace has app hosting on. A public app
-       * is offered its file tools and a private app its page tools.
-       */
       apps?: AppKind | undefined;
-      /** Offers `slack.*` tools. Defaults to whether this deployment enables Slack actions. */
       slack?: boolean;
     }
   | { kind: 'agent'; tools: readonly ToolName[]; selectedSkills?: boolean; task?: boolean }
@@ -1081,78 +1069,64 @@ const appToolKinds = new Map<string, AppKind>([
 function admittedToolSchemas(access: ToolAccess) {
   if (access.kind === 'agent') access = { ...access, tools: withKnowledgeRetrieveGrant(access.tools) };
   const slack = access.kind === 'chat' ? (access.slack ?? slackOutboundEnabled()) : true;
-  return (
-    frameworkCallSchema.options
-      // Without Slack actions on this deployment every Slack tool fails, so chat is not offered them.
-      .filter(schema => slack || !schema.shape.tool.value.startsWith('slack.'))
-      .filter(schema => schema.shape.tool.value !== 'rows.create.batch' || access.kind === 'chat')
-      .filter(schema => schema.shape.tool.value !== 'rows.update.batch' || access.kind === 'chat')
-      .filter(schema => !schema.shape.tool.value.startsWith('bud.') || access.kind === 'chat')
-      // Secret forms go to the person in this chat or the task's owner, and only when this deployment can encrypt them.
-      .filter(
-        schema =>
-          !schema.shape.tool.value.startsWith('secrets.') ||
-          ((access.kind === 'chat' || (access.kind === 'agent' && access.task === true)) && secretsAvailable()),
-      )
-      // Saved agents delegate through their own task tools; only a chat reply runs sub-agents.
-      .filter(schema => schema.shape.tool.value !== 'agents.delegate' || access.kind === 'chat')
-      // Confirming pending workspace authoring cards from chat requires a direct human chat turn.
-      .filter(schema => schema.shape.tool.value !== 'drafts.decide' || access.kind === 'chat')
-      // Code runs only in a chat reply, and only when this deployment configures an execution backend.
-      .filter(schema => schema.shape.tool.value !== 'execution.run' || (access.kind === 'chat' && executionAvailable()))
-      .filter(
-        schema =>
-          schema.shape.tool.value !== 'coding.run' ||
-          (access.kind === 'chat' ? access.codingRuns === true : access.task === true),
-      )
-      .filter(
-        schema =>
-          !schema.shape.tool.value.startsWith('browser.') ||
-          (access.kind === 'chat' ? access.browser === true : access.task === true),
-      )
-      .filter(schema => {
-        const kind = appToolKinds.get(schema.shape.tool.value);
-        return !kind || (access.kind === 'chat' && access.apps === kind);
-      })
-      .filter(schema => !taskToolNames.has(schema.shape.tool.value) || access.kind === 'chat')
-      // Follow-ups belong to the chat or Slack thread a person asked in, so only a chat reply offers them.
-      .filter(schema => !schema.shape.tool.value.startsWith('followups.') || access.kind === 'chat')
-      // Projects belong to the person in this chat; saved agent runs cannot cite project sources.
-      .filter(schema => !schema.shape.tool.value.startsWith('projects.') || access.kind === 'chat')
-      // Files management acts for the person in this chat, through a card they approve.
-      .filter(schema => !chatFileTools.has(schema.shape.tool.value) || access.kind === 'chat')
-      // A person's own Knowledge entries, managed for them in this chat through a card they approve.
-      .filter(schema => !chatKnowledgeTools.has(schema.shape.tool.value) || access.kind === 'chat')
-      // A person's own personal memory, read and changed only by them in their private chat.
-      .filter(schema => !chatMemoryTools.has(schema.shape.tool.value) || access.kind === 'chat')
-      // A person's own connected accounts, connected and disconnected only by them through a card in this chat.
-      .filter(schema => !chatIntegrationTools.has(schema.shape.tool.value) || access.kind === 'chat')
-      .filter(schema =>
-        isMcpTool(schema.shape.tool.value)
-          ? admittedMcpTools(access.mcp).includes(schema.shape.tool.value)
-          : access.kind === 'chat'
-            ? (access.earlierMessages === true || schema.shape.tool.value !== 'conversation.messages.read') &&
-              // Both need chatFiles, offered only where the turn reads files.
-              (access.chatFiles === true ||
-                (schema.shape.tool.value !== 'files.read' && schema.shape.tool.value !== 'images.generate'))
-            : (access.task === true ||
-                (![
-                  'files.read',
-                  'tables.propose',
-                  'tables.import.file',
-                  'tables.import.paste',
-                  'tables.import.attachments',
-                  'conversation.messages.read',
-                ].includes(schema.shape.tool.value) &&
-                  !schema.shape.tool.value.startsWith('github.personal.') &&
-                  !schema.shape.tool.value.startsWith('github.investigation.') &&
-                  !schema.shape.tool.value.startsWith('atlassian.') &&
-                  !schema.shape.tool.value.startsWith('workflows.'))) &&
-              (access.tools.includes(schema.shape.tool.value) ||
-                (schema.shape.tool.value === 'skills.read' && access.selectedSkills === true) ||
-                (schema.shape.tool.value === 'api.request' && access.task === true)),
-      )
-  );
+  return frameworkCallSchema.options
+    .filter(schema => slack || !schema.shape.tool.value.startsWith('slack.'))
+    .filter(schema => schema.shape.tool.value !== 'rows.create.batch' || access.kind === 'chat')
+    .filter(schema => schema.shape.tool.value !== 'rows.update.batch' || access.kind === 'chat')
+    .filter(schema => !schema.shape.tool.value.startsWith('bud.') || access.kind === 'chat')
+    .filter(
+      schema =>
+        !schema.shape.tool.value.startsWith('secrets.') ||
+        ((access.kind === 'chat' || (access.kind === 'agent' && access.task === true)) && secretsAvailable()),
+    )
+    .filter(schema => schema.shape.tool.value !== 'agents.delegate' || access.kind === 'chat')
+    .filter(schema => schema.shape.tool.value !== 'drafts.decide' || access.kind === 'chat')
+    .filter(schema => schema.shape.tool.value !== 'execution.run' || (access.kind === 'chat' && executionAvailable()))
+    .filter(
+      schema =>
+        schema.shape.tool.value !== 'coding.run' ||
+        (access.kind === 'chat' ? access.codingRuns === true : access.task === true),
+    )
+    .filter(
+      schema =>
+        !schema.shape.tool.value.startsWith('browser.') ||
+        (access.kind === 'chat' ? access.browser === true : access.task === true),
+    )
+    .filter(schema => {
+      const kind = appToolKinds.get(schema.shape.tool.value);
+      return !kind || (access.kind === 'chat' && access.apps === kind);
+    })
+    .filter(schema => !taskToolNames.has(schema.shape.tool.value) || access.kind === 'chat')
+    .filter(schema => !schema.shape.tool.value.startsWith('followups.') || access.kind === 'chat')
+    .filter(schema => !schema.shape.tool.value.startsWith('projects.') || access.kind === 'chat')
+    .filter(schema => !chatFileTools.has(schema.shape.tool.value) || access.kind === 'chat')
+    .filter(schema => !chatKnowledgeTools.has(schema.shape.tool.value) || access.kind === 'chat')
+    .filter(schema => !chatMemoryTools.has(schema.shape.tool.value) || access.kind === 'chat')
+    .filter(schema => !chatIntegrationTools.has(schema.shape.tool.value) || access.kind === 'chat')
+    .filter(schema =>
+      isMcpTool(schema.shape.tool.value)
+        ? admittedMcpTools(access.mcp).includes(schema.shape.tool.value)
+        : access.kind === 'chat'
+          ? (access.earlierMessages === true || schema.shape.tool.value !== 'conversation.messages.read') &&
+            (access.chatFiles === true ||
+              (schema.shape.tool.value !== 'files.read' && schema.shape.tool.value !== 'images.generate'))
+          : (access.task === true ||
+              (![
+                'files.read',
+                'tables.propose',
+                'tables.import.file',
+                'tables.import.paste',
+                'tables.import.attachments',
+                'conversation.messages.read',
+              ].includes(schema.shape.tool.value) &&
+                !schema.shape.tool.value.startsWith('github.personal.') &&
+                !schema.shape.tool.value.startsWith('github.investigation.') &&
+                !schema.shape.tool.value.startsWith('atlassian.') &&
+                !schema.shape.tool.value.startsWith('workflows.'))) &&
+            (access.tools.includes(schema.shape.tool.value) ||
+              (schema.shape.tool.value === 'skills.read' && access.selectedSkills === true) ||
+              (schema.shape.tool.value === 'api.request' && access.task === true)),
+    );
 }
 export function discoverToolNames(access: ToolAccess) {
   return admittedToolSchemas(access).map(schema => schema.shape.tool.value);
@@ -1181,7 +1155,6 @@ export function discoverTools(access: ToolAccess) {
     external: isExternalTool(schema.shape.tool.value),
   }));
 }
-/** A file name that is one safe path part on the chat's computer. */
 function inputName(name: string) {
   const safe = [...name.trim()]
     .map(char => (char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 || /[/\\:]/u.test(char) ? '_' : char))
@@ -1228,14 +1201,12 @@ export function isExternalTool(tool: ToolName) {
 }
 
 type Runtime = AgentStorage;
-/** Files publication for agent outputs. `autonomous` is true when no person requested the turn in a private chat. */
 export type ChatFileOutputs = { files: FileOutputStore; autonomous: boolean };
 export type ChatToolsOptions = {
   privateBud?: (PrivateBudReview & { eligible: ModelFamilyEligibility }) | undefined;
   integrations?: Pick<IntegrationService, 'readIssue'> | undefined;
   atlassian?: AtlassianTools | undefined;
   google?: GoogleOperationsFactory | undefined;
-  /** Reads the person's connected accounts for `integrations.*`; without it, those tools are refused. */
   connections?: ConnectionServices | undefined;
   slack?: SlackActionsFactory | undefined;
   github?:
@@ -1249,15 +1220,10 @@ export type ChatToolsOptions = {
   knowledgeBudgetRuntime?: AgentStorage | undefined;
   outputs?: ChatFileOutputs | undefined;
   skillExecution?: SkillExecutionFactory | undefined;
-  /** Runs `execution.run` code in an isolated machine; without it, the tool is refused. */
   chatExecution?: ChatExecution | undefined;
-  /** Runs `coding.run` agents; without it, the tool is refused. */
   codingRuns?: CodingRuns | undefined;
-  /** Drives this chat's cloud browser for `browser.*`; without it, those tools are refused. */
   browser?: ChatBrowser | undefined;
-  /** Edits the public app of an app's own chat for its file tools; without it, those tools are refused. */
   apps?: AppEditing | undefined;
-  /** Edits the private app of an app's own chat for `apps.page.*`; without it, those tools are refused. */
   appPages?: AppPages | undefined;
   telemetryRuntime?: ToolRuntime | undefined;
   wakePlan?: ((workspaceId: string, planId: string) => Promise<unknown>) | undefined;
@@ -1266,50 +1232,33 @@ export type ChatToolsOptions = {
   githubSubscriptions?: GitHubSubscriptions | undefined;
   fileBytes?: FileBytes | undefined;
   agentSetup?: AgentSetupOptions | undefined;
-  /** Runs an `agents.delegate` call's sub-agents. Without it, the tool is refused. */
   subagents?: SubagentDelegation | undefined;
-  /** Reads this chat's files for `files.read`; without it, the tool is refused. */
   chatFiles?: ChatFiles | undefined;
-  /** Generates and saves images for `images.generate`; without it, the tool is refused. */
   images?: ChatImages | undefined;
-  /** Finds the secrets an `api.request` call names in this chat; without it, a call that names one is refused. */
   apiSecrets?:
     | ((holder: { workspaceId: string; actor: HumanActor; conversationId: string }) => ApiCallSecrets)
     | undefined;
-  /** Whether a member can approve an `api.request` change here; without it, a change fails with `approval-unavailable`. */
   apiApprovals?: boolean | undefined;
-  /** The operator's private hosts `api.request` may reach here; only in a member's own chat in the app. */
   apiPrivateHosts?: SendApiCallOptions['privateHosts'];
-  /** Builds the link to a workflow for this chat; without it, workflows are named without links. */
   workflowLink?: ((workspaceId: string, workflowId: string) => Promise<string | undefined>) | undefined;
 };
-/** What a chat turn or plan specialist generates images with. The model is the one pinned when the work was admitted. */
 export type ChatImages = {
   files: ImageOutputStore;
   attachments?: AttachmentReader | undefined;
   autonomous: boolean;
-  /** The unguarded workspace runtime: image holds settle through it even after the reply is stopped. */
   ledger: Runtime;
-  /** The pinned image model of the turn or run, and its provider call. */
   choose(
     tx: AuthorizationTransaction,
     originId: string,
   ): Promise<{ model: ImageModelChoice; generate: ImageGenerator }>;
-  /**
-   * A plan specialist's attempt: its images count against the attempt rather than a chat turn, and are billed to the
-   * attempt's flow within its credit allowance.
-   */
   run?: { runId: string; allowanceCredits: string } | undefined;
 };
-/** What `files.read` reads with: Files, Google Drive and the images reader of the workspace. */
 export type ChatFiles = {
   files?: FileContent | undefined;
   google?: GoogleFileReader | undefined;
   turnFiles: TurnFiles;
-  /** Whether the route answering the turn reads images; without it, images are read as recognised text. */
   imageInput: boolean;
 };
-/** The chat reply context an `agents.delegate` call runs in. */
 export type SubagentToolContext = {
   workspaceId: string;
   actor: HumanActor;
@@ -1321,7 +1270,6 @@ export type SubagentDelegation = (
   context: SubagentToolContext,
   call: DelegateCall,
 ) => Promise<{ result: unknown; sources: SourceDependency[] }>;
-/** Whether this chat is the member's own private chat, the only place an `api.request` response private to them can go. */
 export function privateChatResults(
   runtime: AgentStorage,
   workspaceId: string,
@@ -1407,7 +1355,6 @@ export function createChatTools(
     );
     return { ...context, origin: { ...context.origin, sources } };
   }
-  /** JSON.parse, tolerating a few stray closing brackets at the end that models sometimes emit. */
   const lenientJson = (text: string): unknown => {
     try {
       return JSON.parse(text);
@@ -1422,7 +1369,6 @@ export function createChatTools(
       throw error;
     }
   };
-  /** The files attached to this chat by the requester, with the digests that tables.import.file needs. */
   const chatAttachments = (
     workspaceId: string,
     actor: HumanActor,
@@ -1657,7 +1603,6 @@ export function createChatTools(
             reference = await prepare(call.attachmentId, call.contentDigest);
           } catch (error) {
             if (!(error instanceof TableImportError) || error.code !== 'attachment-unknown') throw error;
-            // Models see the file but often guess its id or digest; resolve it from this chat's own attachments.
             const { attachments } = await chatAttachments(workspaceId, actor, origin);
             const match =
               attachments.find(item => item.attachmentId === call.attachmentId) ??
@@ -1712,7 +1657,6 @@ export function createChatTools(
           if (!name) return undefined;
           const exact = (await listTables(hint.name)).find(item => item.definition.label.trim().toLowerCase() === name);
           if (exact) return exact;
-          // Models often write “Contacts table” or “contact” for a table labelled “Contacts”.
           const key = tableNameKey(name);
           const loose = (await allTables()).filter(item => tableNameKey(item.definition.label) === key);
           return loose.length === 1 ? loose[0] : undefined;
@@ -1769,7 +1713,6 @@ export function createChatTools(
                     ...(repair.fileColumns ? { fileColumns: repair.fileColumns } : {}),
                   }
                 : {}),
-              // Fresh IDs only help a schema plan that creates tables or fields; an import must use existing IDs.
               ...(schemaIdIssue
                 ? {
                     newIds: freshIds(),
@@ -1901,7 +1844,6 @@ export function createChatTools(
           return await slack(runtime).conversation({ ...context, origin: context.origin }, call);
         } catch (error) {
           if (error instanceof SlackChannelAccessError) return { error: error.code, instruction: error.instruction };
-          // Thrown denials roll back before dispatch; delivery-time denials return a revoked action instead.
           if (error instanceof AccessDenied) {
             log('warn', 'tool', 'call_failed', {
               tool: call.tool,
@@ -2014,7 +1956,6 @@ export function createChatTools(
             linkedWorkflow: linked
               ? {
                   ...summarizeWorkflow(linked),
-                  // Reusing setupId keeps a trigger's ID, switch state and webhook URL across setups.
                   triggers: linked.definition.triggers.map(trigger => {
                     const { id, label, ...rest } = trigger;
                     return { setupId: agentSetupTriggerId(id), workflowTriggerId: id, label, trigger: rest };
@@ -3344,13 +3285,11 @@ export function createChatTools(
       case 'tasks.assign':
       case 'tasks.comment':
       case 'tasks.remind':
-        // Sub-agents, the browser and Tasks run outside a transaction through invokeWithSources.
         throw new AccessDenied();
       default:
         return registry.invoke(context, call);
     }
   }
-  /** Skill import results show third-party package text but record no source, so the chat's own tool calls mark it. */
   async function importedSkillPackages(workspaceId: string, actor: HumanActor, conversationId: string) {
     return withHuman(runtime, workspaceId, actor, 'read', async tx =>
       Boolean(
@@ -3405,10 +3344,6 @@ export function createChatTools(
     });
     return output;
   }
-  /**
-   * Files for the chat's browser: `browser.upload` reads a file the requester may read, as `execution.run` inputs
-   * are read, and each download is saved like a program's output, under the same destination rule as `files.create`.
-   */
   function browserFiles(context: Parameters<typeof invoke>[0]): BrowserFiles | undefined {
     const origin = context.origin;
     if (!origin || !chatFiles || !outputs) return undefined;
@@ -3434,10 +3369,6 @@ export function createChatTools(
         ),
     };
   }
-  /**
-   * `execution.run`: copies the named chat and Files files into the chat's computer, runs the program, and saves the
-   * files it was asked to return into Files. The files it read become the call's sources.
-   */
   async function runExecutionTool(
     context: Parameters<typeof invoke>[0],
     call: Extract<FrameworkCall, { tool: 'execution.run' }>,
@@ -3456,8 +3387,6 @@ export function createChatTools(
         sources: [],
       };
     if (call.inputs?.length && !chatFiles) throw new AccessDenied();
-    // Files that earlier runs copied into this chat's machine may still be there. When the requester can no longer
-    // read one of them, the run starts on a new machine instead.
     const earlier = await withHuman(runtime, workspaceId, actor, 'read', tx =>
       machineFileSources(tx, origin.conversationId, chatMachineMs + chatJobMs),
     );
@@ -3472,7 +3401,6 @@ export function createChatTools(
     let refusal: { error: string; source?: string; instruction: string } | undefined;
     const files: { id: string; name: string; path: string }[] = [];
     const missing: { path: string; error: string; instruction?: string }[] = [];
-    // Each source once, so a long chat's receipts don't grow with every run.
     const unique = <T>(list: T[]) => [...new Map(list.map(source => [JSON.stringify(source), source])).values()];
     const fileSources = () =>
       unique([
@@ -3489,7 +3417,6 @@ export function createChatTools(
         code: call.code,
         outputs: requested,
         fresh,
-        // One input is read and copied at a time, so only one is held in memory.
         stage: async write => {
           for (const source of call.inputs ?? []) {
             const read = await readChatFileBytes({
@@ -3591,10 +3518,6 @@ export function createChatTools(
       sources: unique([...kept, ...sources]),
     };
   }
-  /**
-   * `web.fetch` while the workspace reads images: a link that serves a file is read like an attached file and not
-   * kept; a page, a failure or the flag off falls through to the Markdown fetch unchanged.
-   */
   async function fetchFileTool(
     context: Parameters<typeof invoke>[0],
     call: Extract<FrameworkCall, { tool: 'web.fetch' }>,
@@ -3604,7 +3527,6 @@ export function createChatTools(
     if (!origin || !chatFiles || !links || telemetryRuntime !== 'chat') return null;
     const probe = await links.fetch(call.url, context.signal ?? new AbortController().signal);
     if (probe.kind !== 'file') return null;
-    // A public-web result keeps the chat's web receipt; the file block rides beside it.
     const wrap = (outcome: 'read' | 'partial' | 'unreadable', file: string) => ({
       kind: 'public-web' as const,
       status: outcome === 'read' ? 'success' : outcome === 'partial' ? 'partial' : 'failed',
@@ -3661,7 +3583,6 @@ export function createChatTools(
       }
     );
   }
-  /** Plans belong to one chat; a plan from another chat is treated as missing so its content cannot cross chats. */
   async function invokePlan(
     context: Parameters<typeof invoke>[0],
     call: Extract<FrameworkCall, { tool: `plans.${string}` }>,
@@ -3772,7 +3693,6 @@ export function createChatTools(
         await inChat(planId);
         receipt = await plans.update(workspaceId, actor.userId, planId, callId, update);
       }
-      // The recovery sweep starts work whose wake is lost, so a failed wake does not fail a saved change.
       await wakePlan?.(workspaceId, receipt.id).catch(() => undefined);
       return { result: { planId: receipt.id, version: receipt.version, added: receipt.added }, sources: chat };
     } catch (error) {
@@ -3826,7 +3746,6 @@ export function createChatTools(
         privateResults,
       });
     const keep = chatFiles?.turnFiles.apiFiles?.keep;
-    // Bodies are kept only where files.read can read them back: an app chat.
     const files: ApiCallFiles | undefined =
       origin && keep && telemetryRuntime === 'chat'
         ? {
@@ -3886,7 +3805,6 @@ export function createChatTools(
     return { result, sources };
   }
 
-  /** The Tasks table's ID when chat must use the tasks.* tools for it, or null. */
   async function chatTasksTable(context: Parameters<typeof invoke>[0]) {
     if (!context.origin) return null;
     return withHuman(runtime, context.workspaceId, context.actor, 'read', tx => tasksTableId(tx));
@@ -4337,7 +4255,6 @@ export function createChatTools(
     } catch (error) {
       const failure = rowWriteTools.has(call.tool) ? rowWriteFailure(error, call.tool.startsWith('rows.update')) : null;
       if (failure) return { result: failure, sources: [] };
-      // The definition's own provenance check refuses a member who is not the memory's owner before any result exists.
       if (error instanceof PersonalMemoryDenied && /^(workflows|skills)\./.test(call.tool))
         return { result: privateMemoryDefinition, sources: [] };
       if (error instanceof TableError && error.code === 'table-not-found' && 'tableId' in call) {
@@ -4413,12 +4330,10 @@ export function createChatTools(
       if (call.tool.startsWith('google.') && !sources.length) throw new AccessDenied();
       sources.push(...(await resultSources(tx, call, result, context.actor)));
       sources.push(...(await personalDefinitionSources(tx, sources)));
-      // A definition saved from chat can retain its author's memory; a turn that already read that memory may read it too.
       const ownMemory = !!context.origin?.sources.some(
         source => source.kind === 'personal-memory' && source.membershipId === context.actor.membershipId,
       );
       try {
-        // A Slack thread never reads memory, so only the member whose memory a saved workflow or skill carries may read it there.
         if (telemetryRuntime === 'slack') await requireOwnDefinitionSources(tx, context.actor, sources, ownMemory);
         else await requireDraftSources(tx, context.actor, sources, undefined, undefined, false, ownMemory);
       } catch (error) {
@@ -4520,7 +4435,6 @@ export function toolObservation(value: unknown, tool?: ToolName): ToolObservatio
   let outcome: ToolOutcome = 'success';
   if (!value || typeof value !== 'object') return { outcome };
   const envelope = value as Record<string, unknown>;
-  // Rows already in the table are not missing, so declining to add them again is no failure.
   if (envelope.error === 'rows-already-added') return { outcome, errorCode: envelope.error };
   const nested = tool === undefined || tool === 'google.execute' || tool === 'google.status';
   const result =
@@ -4569,7 +4483,6 @@ export function toolObservation(value: unknown, tool?: ToolName): ToolObservatio
   return {
     outcome,
     errorCode:
-      // An import failure carries why in `code`: a problem in the person's file, or storage that didn't respond.
       (result.error === 'import-file-failed' && typeof result.code === 'string' ? result.code : undefined) ??
       envelope.error ??
       result.error ??
@@ -4594,7 +4507,6 @@ export function toolObservation(value: unknown, tool?: ToolName): ToolObservatio
   };
 }
 
-/** A knowledge retrieval whose branches found no evidence and include a failed or unavailable branch, as the chat shows it. */
 function knowledgeBranchFailure(result: Record<string, unknown>): 'failed' | 'knowledge-unavailable' | undefined {
   if (result.provider !== 'knowledge' || !Array.isArray(result.branches)) return undefined;
   const branches = result.branches.filter(
@@ -4636,7 +4548,6 @@ const githubReadRecovery: Record<GitHubReadError['code'], string> = {
   'read-unqualified':
     'The reviewed GitHub tool rejected this read. Retry once with simpler arguments; if it fails again, tell the human this read is unavailable.',
 };
-// A completed read is withheld when rereading what it returned, with the same account, fails or differs.
 const githubSourceRecovery: Record<GitHubSourceFailure, string> = {
   'source-access-revoked':
     'GitHub answered, but rereading at least one returned repository or item with the selected account was refused, so the whole page was withheld. This is not GitHub denying the request or an empty result. To list the selected account’s own repositories use repository.list; otherwise narrow the query to repositories this account can read (for example with user:, org: or repo:) and retry once. If it fails again, tell the human which read was withheld and that a result could not be reread with this account.',
@@ -4651,7 +4562,6 @@ const workflowChanged = {
   error: 'draft-stale',
   instruction: 'The workflow changed or already exists. Call workflows.list and draft against its current revision.',
 };
-// The result is withheld whole, so the refusal names no owner and quotes nothing from the definition.
 const privateMemoryDefinition = {
   error: 'private-to-author',
   instruction:
@@ -4672,10 +4582,6 @@ const planErrorInstructions: Record<AgentPlanError['code'], string> = {
   'document-unavailable':
     'Nothing changed. Plan documents are not available in this workspace. Leave out document and make the call again.',
 };
-/**
- * Only TulipFarm-internal sources, the Slack channel thread a member invoked the agent from, and the requester's own personal memory leave chat row writes direct; any other source, including a future kind, can carry instructions.
- * Direct writes still run under the invoking member's own table permissions.
- */
 const trustedSourceKinds: ReadonlySet<string> = new Set([
   'private-conversation',
   'shared-slack-turn',
@@ -4692,7 +4598,6 @@ const usedUntrustedContent = (sources: readonly SourceDependency[], actor: Human
       ? source.membershipId !== actor.membershipId
       : !trustedSourceKinds.has(source.kind),
   );
-/** Draft review refuses these sources, so a row draft could never be approved. A Slack thread is reviewable only from a Slack reply. */
 const unreviewableSourceKinds: ReadonlySet<string> = new Set([
   'unknown',
   'unavailable',
@@ -4717,11 +4622,8 @@ const tableIdTools = new Set([
   'rows.reverse',
   'rows.get',
 ]);
-/** Chat refuses these for the Tasks table and points to the tasks.* tools. */
 const tasksRefusedTools: ReadonlySet<string> = new Set([...tableIdTools, 'rows.page', 'schema.context']);
-/** Row calls a tasks.* tool made itself, which may write the Tasks table. */
 const taskRowCalls = new WeakSet<object>();
-/** Chat attachment IDs a tasks.create or tasks.update call adds; such a call always goes to an approval card. */
 const taskRowAttachments = new WeakMap<object, string[]>();
 const taskReminderInstructions: Partial<Record<string, string>> = {
   'reminder-target': 'Only the person assignee or a member mentioned in a comment on the task can be reminded.',
@@ -4747,7 +4649,6 @@ const memberErrorInstructions: Record<z.infer<typeof workspaceMemberErrorCodeSch
   'member-profile-pending': 'Member profiles are still syncing. Tell the user and do not retry in this reply.',
   'member-profile-failed': 'Member profiles failed to sync. Tell the user and do not retry in this reply.',
 };
-/** Fresh UUIDs for new table, field and option ids, because models often write malformed ones. */
 const freshIds = () => Array.from({ length: 32 }, () => randomUUID());
 const generationErrorInstructions: Partial<Record<string, string>> = {
   'stale-generation': 'The table schema changed. Call schema.inspect again, then retry with the new applied revision.',
@@ -4756,7 +4657,6 @@ const generationErrorInstructions: Partial<Record<string, string>> = {
   'not-found': 'The row no longer exists.',
 };
 
-/** Rule failures the model can correct, returned with their cause instead of as an unexplained tool failure. */
 function rowWriteFailure(error: unknown, updating = false) {
   if (error instanceof WorkspaceMemberError)
     return { error: error.code, instruction: `Nothing changed. ${memberErrorInstructions[error.code]}` };
@@ -4805,7 +4705,6 @@ function knowledgeEntryView(entry: KnowledgeEntry) {
   };
 }
 
-/** One of the person's own entries; another person's entry reads as not found. */
 async function ownKnowledgeEntry(knowledge: KnowledgeDrafts, workspaceId: string, userId: string, documentId: string) {
   try {
     return await knowledge.get(workspaceId, userId, documentId);
@@ -4940,10 +4839,6 @@ function libraryFiles(runtime: Runtime) {
   return createFiles(runtime, { putIfAbsent: unavailableBytes, read: unavailableBytes, remove: unavailableBytes });
 }
 
-/**
- * Each item as the review card shows it, once the human manages it. An item they cannot open reads as not found, so a
- * refusal never names it.
- */
 async function fileDraftItems(runtime: Runtime, workspaceId: string, actor: HumanActor, ids: readonly string[]) {
   return withHuman(runtime, workspaceId, actor, 'read', async (tx, human) => {
     const items: FilesProposal['input']['items'] = [];

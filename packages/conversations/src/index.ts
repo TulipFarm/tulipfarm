@@ -109,12 +109,7 @@ import {
 } from './contracts.ts';
 import { conversationEventChannel, subagentResultSchema, type ConversationNotification } from './events.ts';
 
-/** Common migration 0089 adds the plan account a member picked for a turn. */
 const turnPlanConnectionVersion = 89;
-/**
- * A turn's move from one plan connection to another, as JSON for its history row. Account labels are the GitHub login or
- * email of each connection, and only the turn's requester ($3) sees them.
- */
 const planSwitch = (tx: AuthorizationTransaction) => {
   const label = (column: string) =>
     `CASE WHEN m.membership_id = $3 THEN (SELECT COALESCE(a.identity->>'login', c.email) FROM ${table(tx, 'tf_subscription_connections')} c LEFT JOIN ${table(tx, 'tf_github_accounts')} a ON a.id = c.github_account_id WHERE c.id = t.${column}) END`;
@@ -132,22 +127,17 @@ export {
   deleteChatSchema,
 } from './contracts.ts';
 type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
-// When the reply was asked for: the send request when recorded, else when the turn started.
-// Stats appear once the turn has finished, so a queued or running reply shows none.
 const turnStart = `COALESCE((to_jsonb(t)->>'timing_requested_at')::timestamptz, t.timing_started_at)`;
 const turnStats = `CASE WHEN t.timing_finished_at IS NOT NULL THEN jsonb_build_object('model', t.responder,
   'firstTextMs', round(extract(epoch FROM t.timing_first_text_at - ${turnStart}) * 1000),
   'durationMs', round(extract(epoch FROM t.timing_finished_at - ${turnStart}) * 1000),
   'traceId', CASE WHEN (to_jsonb(t)->>'trace_sampled')::boolean THEN to_jsonb(t)->>'trace_id' END) END`;
 const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
-/** A turn sent without a model, such as a follow-up, keeps the chat's latest model while it is still offered. */
 function chatModel(latest: string | null) {
   const catalog = loadModelCatalog();
   const kept = latest ? catalog.model(latest) : undefined;
   return kept?.selectable && !kept.paused ? kept.id : catalog.defaultModel.id;
 }
-// A reply the fallback model answered because the chat model failed until the member acts, such as a plan's usage
-// limit, switches the chat to that fallback model, as if the member had picked it, so the next reply doesn't retry.
 const latestModel = `CASE WHEN t.status = 'completed' AND t.error_code ~ '^${modelFallbackCodePrefix}[a-z][a-z0-9-]*:(${stickyFallbackReasons.join('|')})(:|$)'
   THEN split_part(t.error_code, ':', 2) ELSE t.responder END`;
 const chatColumns = `id, title, title_revision AS "titleRevision", title_manual AS "titleManual", archived_at IS NOT NULL AS archived, COALESCE((to_jsonb(c)->>'is_closed')::boolean,false) AS "isClosed",
@@ -164,7 +154,6 @@ const sentSchema = z.object({
 const revisionSchema = z.object({ titleRevision: z.number().int().nonnegative() });
 const archivedSchema = z.object({ archived: z.boolean() });
 const pinnedSchema = z.object({ pinned: z.boolean() });
-/** Pinned chats beyond this many stay pinned but are not listed. */
 const pinnedLimit = 50;
 const movedSchema = z.object({ projectId: uuidSchema });
 const hiddenReply = 'This reply is hidden because it uses information you cannot access.';
@@ -180,7 +169,6 @@ async function sourcesReadable(tx: AuthorizationTransaction, actor: HumanActor, 
   }
 }
 
-/** A reply's own sources, without the chat's earlier turns, which are checked as their own replies. */
 const withoutConversation = (sources: unknown, chatId: string) => {
   const parsed = sourceDependenciesSchema.safeParse(sources);
   return parsed.success
@@ -188,7 +176,6 @@ const withoutConversation = (sources: unknown, chatId: string) => {
     : sources;
 };
 
-/** The requester's own chats are always listed; a project chat is listed only while its sources are readable. */
 async function listable<T extends { id: string; projectId: string | null }>(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -218,12 +205,9 @@ export const knowledgeUnavailableReply =
 export const knowledgeRemovedReply =
   'This reply is unavailable because a Knowledge source it used was removed or replaced by you. Make a new request to use current Knowledge.';
 const createdFileOutput = z.object({ result: z.object({ file: z.object({ id: uuidSchema }) }) });
-/** The first common migration with follow-ups. */
 const followUpsVersion = 27;
-/** The first common migration with chat pins. A workspace still on an older migration has no pins yet. */
 const pinsVersion = 43;
 const hasPins = (tx: object) => Number((tx as { commonVersion?: number }).commonVersion ?? 0) >= pinsVersion;
-/** The accepted sequence of the turn a message belongs to: its own turn, the turn it replies to, the turn whose question it asks or answers, or the turn whose compaction it reports. */
 const turnSequenceColumn = (tx: AuthorizationTransaction) => `COALESCE(t.accepted_sequence,
   (SELECT min(rt.accepted_sequence) FROM ${table(tx, 'tf_conversation_turns')} rt WHERE rt.conversation_id = m.conversation_id AND rt.response_message_id = m.id),
   (SELECT min(rt.accepted_sequence) FROM ${table(tx, 'tf_conversation_results')} r JOIN ${table(tx, 'tf_conversation_turns')} rt ON rt.id = r.turn_id WHERE r.message_id = m.id),
@@ -319,7 +303,6 @@ function skillImportOutput(row: { tool: string; status: string; output?: unknown
   const output = z.object({ result: z.object({ importId: uuidSchema }) }).safeParse(row.output);
   return output.success ? { importId: output.data.result.importId } : {};
 }
-/** The Files item a completed files.create call published. The card reads it under the viewer's own Files access. */
 function createdFile(row: { tool: string; status: string; output?: unknown }) {
   if (row.tool === 'skills.execute' && row.status === 'completed') {
     const output = z
@@ -333,7 +316,6 @@ function createdFile(row: { tool: string; status: string; output?: unknown }) {
     const output = z.object({ result: z.object({ diffFile: z.object({ id: uuidSchema }) }) }).safeParse(row.output);
     return output.success ? { fileId: output.data.result.diffFile.id } : {};
   }
-  // execution.run saves its program's files, and a browser step the files the page downloaded.
   if ((row.tool === 'execution.run' || row.tool.startsWith('browser.')) && row.status === 'completed') {
     const output = z
       .object({ result: z.object({ files: z.array(z.object({ id: uuidSchema })).max(10) }) })
@@ -361,14 +343,11 @@ const compactionParts = (
 const skillReference = `jsonb_build_object('kind', p.kind, 'skillId', to_jsonb(p)->>'skill_id', 'revision', to_jsonb(p)->>'skill_revision', 'name', to_jsonb(p)->>'skill_name')`;
 
 export type ConversationAdmission = {
-  /** Pins the turn's image models; null leaves the turn unpinned. */
   pinTurn?: (tx: AuthorizationTransaction, workspaceId: string, familyId: string) => Promise<TurnImageModels | null>;
-  /** Runs in the retry's transaction, after the failed turn is queued again, so work the turn owns can continue. */
   retryTurn?: (
     tx: AuthorizationTransaction & { commonVersion: number },
     retry: { workspaceId: string; conversationId: string; turnId: string; actor: HumanActor },
   ) => Promise<void>;
-  /** Starts a code session in the send transaction when a message is sent in code mode. */
   startCodeSession?: (
     tx: AuthorizationTransaction,
     input: {
@@ -403,10 +382,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
       return operation(bindFileSources(tx), actor);
     });
   }
-  /**
-   * Runs a chat read. It changes nothing, so it can run again: its GitHub rereads happen between transactions rather
-   * than inside one, and its source checks take no row locks, so page loads and a running reply never queue behind it.
-   */
   async function reader<T>(
     workspaceId: string,
     userId: string,
@@ -439,7 +414,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
       FROM ${table(tx, 'tf_conversations')} c WHERE id = $1 AND kind = 'private' AND deleted_at IS NULL ${write ? 'FOR UPDATE' : ''}`,
         [chatId, actor.userId, actor.membershipId],
       );
-    // A write takes the row lock, so it waits until the Slack check has passed.
     const [slack, found] = write
       ? [await slackDefault(), undefined]
       : await pipelinedAll(tx.client, [slackDefault, conversation]);
@@ -549,10 +523,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     );
   }
 
-  /**
-   * `recorded` runs only in the call that records the send, never in a replay of its command. `arrivedAt` is the
-   * `performance.now()` at which the send request reached this process; the turn keeps it so reply time includes the save.
-   */
   async function send(
     workspaceId: string,
     userId: string,
@@ -704,9 +674,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
             ? 'code-session-v1'
             : (input.model ?? chatModel(chat.model));
         const turnId = randomUUID();
-        // Measured on this process's monotonic clock and anchored to the database clock that stamps the saved message.
         const requested = arrivedAt !== undefined && tx.commonVersion >= 3;
-        // Workspaces below the plan-accounts migration answer on their plans in the usual order.
         const picked = input.planConnectionId && tx.commonVersion >= turnPlanConnectionVersion;
         const columns = [
           'id',
@@ -838,7 +806,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     );
   }
 
-  /** The reply must be an assistant layout in this chat that draws the pressed component, and must not have been answered by a button before. */
   async function admitLayoutAction(tx: AuthorizationTransaction, chatId: string, action: LayoutAction) {
     const row = (
       await tx.client.query(
@@ -858,7 +825,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     if (sent.rowCount) throw new ConversationConflict('layout-action-sent');
   }
 
-  /** The saved layout of an assistant reply in a chat the person owns, or null when it has none. */
   async function readLayout(workspaceId: string, userId: string, chatIdInput: string, messageIdInput: string) {
     const chatId = uuidSchema.parse(chatIdInput);
     const messageId = uuidSchema.parse(messageIdInput);
@@ -877,7 +843,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     });
   }
 
-  /** Sends the words of a layout button as the person's next message, with the action beside them. */
   async function sendLayoutAction(
     workspaceId: string,
     userId: string,
@@ -1092,7 +1057,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         sources => requireGitHubSources(tx, actor, sources),
       );
       await conceal(hiddenReply, true, sources => requireWorkflowSources(tx, actor, sources));
-      // A lost app or source marks only the replies that read it; the chat itself stays open.
       if (!(await sourcesReadable(tx, actor, chatId)))
         await conceal(sourceUnavailableReply, true, sources =>
           requireMcpSources(tx, actor, chatId, withoutConversation(sources, chatId), undefined, true),
@@ -1136,7 +1100,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         if (message.turn) {
           const rows = toolsByTurn.get(message.turn.id) ?? [];
           message.tools = [];
-          // A card made in this same reply is already shown with it, so only point to earlier ones, once each.
           const shownDrafts = new Set(rows.flatMap(row => (row.row_draft_id ? [row.row_draft_id] : [])));
           for (const row of rows) {
             const retained = sourceDependenciesSchema.safeParse(row.sources);
@@ -1361,12 +1324,10 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     });
   }
 
-  /** Unarchived chats the requester can post in: their own private chats and chats of active projects they can open. */
   async function destinations(workspaceId: string, userId: string, value: unknown = {}) {
     const { query } = destinationQuerySchema.parse(value);
     return human(workspaceId, userId, async (tx, actor) => {
       const chats: z.infer<typeof chatDestinationSchema>[] = [];
-      // The MCP-source check runs per chat after the query, so scan pages until 20 pass, bounded to keep the picker fast.
       let after: { activityAt: string; id: string } | null = null;
       for (let page = 0; page < 10 && chats.length < 20; page++) {
         const [found] = await pipelinedAll(tx.client, [
@@ -1408,7 +1369,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     });
   }
 
-  /** The requester's pinned, unarchived chats across their private chats and active projects, most recently pinned first. */
   async function pinned(workspaceId: string, userId: string) {
     return human(workspaceId, userId, async (tx, actor) => {
       if (!hasPins(tx)) return { chats: [] };
@@ -1432,7 +1392,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     });
   }
 
-  /** Before references enter a draft: can everyone who reads this chat open each file? Submission checks again. */
   async function fileAudience(workspaceId: string, userId: string, chatIdInput: string, value: unknown) {
     const chatId = uuidSchema.parse(chatIdInput);
     const { fileIds } = fileAudienceQuerySchema.parse(value);
@@ -1583,7 +1542,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
           );
         }
         const generation = turn.generation + 1;
-        // Text a stopped reply had already streamed stays in the chat as a partial reply.
         if (operation === 'cancel' && turn.status === 'processing')
           await keepStoppedReply(tx, chatId, { id: turnId, generation: turn.generation, epoch: turn.attempt_epoch });
         if (operation === 'cancel' && tx.commonVersion >= chatExecutionVersion)
@@ -1593,7 +1551,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
           [turnId, status, generation],
         );
         await interruptToolReceipts(tx, turnId, 'failed');
-        // Retrying a turn that stopped at the context limit asks the executor to compact first, even when automatic compaction is off or paused.
         if (operation === 'retry' && contextLimitCodes.has(turn.error_code ?? ''))
           await tx.client.query(
             `UPDATE ${table(tx, 'tf_conversation_turns')} SET compaction_requested=true WHERE id=$1`,
@@ -1638,10 +1595,6 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     );
   }
 
-  /**
-   * Asks the worker running a reply's `agents.delegate` call to stop one sub-agent. The stop is best effort: it is a
-   * notification, so a sub-agent that already ended is unaffected.
-   */
   async function stopSubagent(
     workspaceId: string,
     userId: string,

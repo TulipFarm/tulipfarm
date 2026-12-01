@@ -48,7 +48,6 @@ const labelKinds = new Set<TableField['kind']>([
   'multi-select',
 ]);
 
-/** Tables have no display field, so a row reads as its first two set values that are not references. */
 export function rowLabel(
   definition: TableDefinition,
   values: TableValues,
@@ -64,7 +63,6 @@ export function rowLabel(
   );
 }
 
-/** The title rule: the first non-empty text field, otherwise the first labelable values, otherwise `Row` and the short row ID. */
 export function rowTitle(
   definition: TableDefinition,
   record: { id: string; values: TableValues },

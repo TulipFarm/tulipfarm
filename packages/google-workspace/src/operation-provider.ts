@@ -32,7 +32,6 @@ const responseLimit = 2_097_152;
 const requestLimit = 2_097_152;
 const fileFields = 'id,name,mimeType,description,parents,trashed,starred,size,modifiedTime,webViewLink';
 const permissionFields = 'id,type,role,emailAddress,domain,allowFileDiscovery';
-// A full presentation repeats every master and layout with complete styling, which alone outgrows a model tool result.
 const slideText = 'text(textElements(startIndex,endIndex,textRun/content))';
 const slideElementFields = `objectId,size,transform,title,description,shape(shapeType,placeholder(type,parentObjectId),${slideText}),table(rows,columns,tableRows(tableCells(location,${slideText}))),elementGroup(children(objectId)),line(lineType),wordArt(renderedText)`;
 const slidesOutlineFields = 'presentationId,title,locale,revisionId,pageSize,slides(objectId)';
@@ -215,7 +214,6 @@ function serialize(op: GoogleOperation): Request {
         { uploadType: op.file ? 'multipart' : 'media', fields: fileFields },
       );
       if (!op.file) return { ...target, body: Buffer.from(op.contentBase64, 'base64'), contentType: op.mimeType };
-      // Metadata names the file and, with a Google mimeType, asks Drive to convert the uploaded content.
       const boundary = `tulipfarm-${randomUUID()}`;
       const body = Buffer.concat([
         Buffer.from(
@@ -383,7 +381,6 @@ export function containsCredential(bytes: Buffer, accessToken: string): boolean 
   ].some(value => bytes.includes(Buffer.from(value)));
 }
 
-// Docs and Slides answer a requiredRevisionId mismatch with 400; the body names the revision precondition.
 async function staleRevision(response: Response, signal: AbortSignal) {
   const body = await readBounded(response, signal, 16_384).catch(() => Buffer.alloc(0));
   let json: unknown = null;
@@ -498,10 +495,6 @@ export async function dispatchGoogleOperation({
   return result;
 }
 
-/**
- * The target's current revision: Docs and Slides `revisionId`, or the Drive `version` of a spreadsheet.
- * Drive's `version` rises with every server-side change, metadata included, so a rename also reads as a newer version.
- */
 export async function readGoogleRevision({
   target,
   accessToken,

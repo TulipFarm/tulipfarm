@@ -34,7 +34,6 @@ async function checkTableSources(
 ) {
   await lockAuthorization(tx);
   await requireNoMcpDerived(tx, sources);
-  // The storage worker cannot read these sources' tables, so a definer function checks them, at any depth.
   const allowed = async (source: SourceDependency) => {
     const row = (
       await tx.client.query(`SELECT ${relation(tx, 'tf_table_source_allowed')}($1,$2,$3) AS allowed`, [
@@ -46,7 +45,6 @@ async function checkTableSources(
     if (!z.object({ allowed: z.boolean() }).parse(row).allowed) throw new AccessDenied();
   };
   for (const source of sources) {
-    // Personal GitHub reads cannot be transferred into shared resource records or definitions.
     if (source.kind === 'github-personal') throw new AccessDenied();
     if (
       [
@@ -58,7 +56,6 @@ async function checkTableSources(
       ].includes(source.kind)
     )
       await allowed(source);
-    // The requester reviews the exact change before it is saved, so their own personal memory may inform it.
     else
       await requireDraftSources(
         tx,
@@ -76,11 +73,6 @@ async function checkTableSources(
   }
 }
 
-/**
- * Moves each table source a chat carries to that table's current revision. A chat pins every table it has listed
- * or read, and any later schema change to one of those tables would otherwise fail the exact-revision check of a
- * new import or proposal. Access is still checked against the current table when the sources are required.
- */
 export async function currentTableSources(
   tx: AgentTransaction,
   sources: readonly SourceDependency[],
@@ -115,9 +107,6 @@ export async function currentTableSources(
 
 type KnowledgeDocumentSource = Extract<SourceDependency, { kind: 'knowledge-document' }>;
 
-// Table execution and publication recheck sources in transactions that cannot read knowledge or workflow tables, so
-// definer functions apply those gates for the requester: each cited document's own sources and each cited workflow's
-// tables come back to be checked here.
 export function bindTableSourceAuthorization<X extends AgentTransaction & { workspaceId: string }>(
   tx: X,
   requester: HumanActor,
@@ -141,7 +130,6 @@ export function bindTableSourceAuthorization<X extends AgentTransaction & { work
     async requireKnowledgeSource(actor, source, context) {
       if (context.runId || actor.membershipId !== requester.membershipId || actor.userId !== requester.userId)
         throw new AccessDenied();
-      // Expanding the closure checks every cited document in it; the rest are checked as table sources.
       const closure = await protectedSourceClosure(bound, await sources(source));
       await requireTableSources(
         bound,
@@ -167,7 +155,6 @@ export function bindTableSourceAuthorization<X extends AgentTransaction & { work
   return bound;
 }
 
-/** Returns the ids among `fileIds` the human can open now, checked in one query. */
 export async function readableTableFiles(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -196,7 +183,6 @@ export async function requireTableFiles(tx: AgentTransaction, actor: HumanActor,
   if (ids.some(id => !readable.has(id))) throw new AccessDenied();
 }
 
-/** Composes a table service hook for a direct-human surface. Other actors can open no file. */
 export const humanReadableTableFiles = (tx: AgentTransaction, actor: Actor, fileIds: readonly string[]) =>
   actor.kind === 'human' ? readableTableFiles(tx, actor, fileIds) : Promise.resolve(new Set<string>());
 

@@ -5,7 +5,6 @@ export function conversationPage<T>(value: T, known?: string | null) {
   return { digest, ...(digest === known ? {} : { value }) };
 }
 
-/** Hash only the freshly authorized projection, never stored source content. */
 export async function conversationPages<T, Cursor>(
   count: number,
   cursor: Cursor | null,

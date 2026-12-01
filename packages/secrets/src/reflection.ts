@@ -19,10 +19,6 @@ function decodeUri(input: string) {
   }
 }
 
-/**
- * True when `input` contains any secret in plain, URL-encoded, base64, base64url or HTML-escaped form,
- * including those encodings layered up to four times.
- */
 export function containsSecret(input: unknown, secrets: readonly string[]): boolean {
   const patterns = secrets
     .filter(secret => secret.length >= 4)

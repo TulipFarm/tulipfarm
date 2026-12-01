@@ -1,6 +1,3 @@
-// Reads or changes this repository's @tulipfarm/sprout pin: the exact npm version in every app and
-// package manifest that depends on it.
-// Usage: node .github/sprout-upgrade/pin.mjs current | set <version>
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 
 const root = new URL('../../', import.meta.url);

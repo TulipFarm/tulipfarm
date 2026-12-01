@@ -1,7 +1,3 @@
-// What the onboarding chat asks before sign-up, and the starter agents it can suggest.
-// The chat may only suggest agents from this catalog; every card names apps people can
-// connect today. Strings were reviewed by the copywriter on 25 November 2026.
-
 export const onboardingAgentName = 'TulipFarm';
 
 export const onboardingGoals = [
@@ -121,7 +117,6 @@ export type StarterAgent = (typeof starterAgents)[number];
 export type StarterAgentId = StarterAgent['id'];
 export const starterAgentIds = starterAgents.map(agent => agent.id) as [StarterAgentId, ...StarterAgentId[]];
 
-/** Starter agents for a goal, in catalog order. No goal suggests the "other" set. */
 export function suggestStarterAgents(goal: OnboardingGoalId | null): StarterAgent[] {
   return starterAgents.filter(agent => (agent.goals as readonly OnboardingGoalId[]).includes(goal ?? 'other'));
 }

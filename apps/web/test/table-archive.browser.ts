@@ -4,8 +4,6 @@ import { normalizeQueryRequest } from '@tulipfarm/tables/query';
 import { membership, credits } from './chat-query.fixture.ts';
 import { startBuiltApp, builderBrowserOptions, captureBrowserFailure } from './built-app.fixture.ts';
 
-// The table page names the workflows that block archiving, keeps an opened table and its rows for the
-// next visit, forgets that copy once archived, and opens an archived table read-only.
 const server = await startBuiltApp();
 const { origin } = server;
 const workspace = {
@@ -100,7 +98,6 @@ const savedReads = page =>
     () =>
       new Promise((resolve, reject) => {
         const request = indexedDB.open('tulipfarm-query-cache', 1);
-        // Leave creating the database to the app; until it has, nothing is saved.
         request.onupgradeneeded = () => request.transaction?.abort();
         request.onerror = () => resolve([]);
         request.onsuccess = () => {
@@ -138,7 +135,6 @@ try {
   await page.getByRole('menuitem', { name: 'Archive table', exact: true }).click();
   const dialog = page.getByRole('alertdialog', { name: /^Archive .+\?$/ });
   const archive = () => dialog.getByRole('button', { name: 'Archive table', exact: true }).click();
-  // Without a workflow the person can read, the generic reason stays.
   await archive();
   await dialog
     .getByText('An enabled workflow uses this table. Disable or archive that workflow, then try again.', {

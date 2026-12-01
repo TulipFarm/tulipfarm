@@ -54,7 +54,6 @@ test(
           };
         }),
       );
-      // A synthetic DataTransfer has no directory entries, so the suite marks the item named "Receipts" as a dropped folder.
       await context.addInitScript(() => {
         const entry = DataTransferItem.prototype.webkitGetAsEntry;
         DataTransferItem.prototype.webkitGetAsEntry = function () {
@@ -86,8 +85,6 @@ test(
         }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-valuenow'] });
       });
       const held = new Map();
-      // Uploads reach a real socket so the browser reports upload progress, which it does not for intercepted bodies.
-      // The relay holds named uploads after their bytes arrive, and a cancelled transfer closes the socket before it forwards anything.
       uploads = createHttpServer(async (request, response) => {
         const cors = { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' };
         try {
@@ -475,7 +472,6 @@ test(
         'narrow screens move every action into one menu',
       );
       const content = await page.getByRole('region', { name: 'File content' }).boundingBox();
-      // The page scroller keeps a thin scrollbar gutter since cloud b774750f (src/app.css), so the full width is its client width.
       const scroller = await page
         .locator('[data-slot=page-content]')
         .evaluate(element => element.parentElement.clientWidth);

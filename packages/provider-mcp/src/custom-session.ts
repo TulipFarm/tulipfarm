@@ -33,10 +33,6 @@ export type CustomSessionOptions = {
   secretValues?: readonly string[];
   signal?: AbortSignal;
   deadline?: number;
-  /**
-   * `auto` tries Streamable HTTP first and falls back to the older HTTP+SSE transport when the endpoint answers
-   * the initialize request with 400, 404 or 405. Defaults to `streamable-http`.
-   */
   transport?: CustomMcpTransport | 'auto';
 };
 
@@ -92,7 +88,6 @@ export function createCustomMcpSession(options: CustomSessionOptions) {
   let catalogBytes = 0;
   let active: CustomMcpTransport | undefined =
     options.transport === 'auto' ? undefined : (options.transport ?? 'streamable-http');
-  // The HTTP+SSE event stream of this session; requests are POSTed to `messages` and answered on the stream.
   let stream:
     | {
         reader: ReadableStreamDefaultReader<Uint8Array>;
@@ -141,7 +136,6 @@ export function createCustomMcpSession(options: CustomSessionOptions) {
     }
   }
 
-  /** Opens the HTTP+SSE stream and waits for the server to name its message endpoint, which must be same-origin. */
   async function openStream(signal: AbortSignal) {
     closeStream();
     signal.throwIfAborted();
@@ -501,7 +495,6 @@ export function createCustomMcpSession(options: CustomSessionOptions) {
     clearTimeout(deadlineTimer);
     externalSignal?.removeEventListener('abort', abort);
   }
-  /** The transport this session uses, known once it has initialized. */
   const transport = () => active;
   return { discover, execute, close, transport };
 }

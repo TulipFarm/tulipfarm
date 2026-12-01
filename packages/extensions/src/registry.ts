@@ -42,7 +42,6 @@ export class AppHostUnavailableError extends Error {
   }
 }
 
-/** A switch with `expectedGeneration` found the endpoint already moved on. A newer switch superseded this one. */
 export class AppHostConflictError extends Error {
   override name = 'AppHostConflictError';
   readonly appId: string;
@@ -58,7 +57,6 @@ const unavailable = async () => {
   throw new AppHostUnavailableError();
 };
 
-/** The default app host: every call fails with `AppHostUnavailableError`. */
 export const unavailableAppHost: AppHost = Object.freeze({
   provision: unavailable,
   switch: unavailable,
@@ -67,13 +65,11 @@ export const unavailableAppHost: AppHost = Object.freeze({
   list: () => ({ [Symbol.asyncIterator]: () => ({ next: unavailable }) }),
 });
 
-/** The default credit gate: unlimited credits, nothing stored. Usage is still metered. */
 export const unlimitedCredits: CreditGate = {
   available: async () => null,
   debit: async () => undefined,
 };
 
-/** The default credit pricing: one credit per $0.01 of provider cost, no markup, no rounding. */
 export const providerCostPricing: CreditPricing = Object.freeze({
   unitsPerPicoUsd: 100n,
   round: (units: bigint) => units,
@@ -108,7 +104,6 @@ const empty = (): State => ({
   hooks: [],
   migrations: [],
 });
-// Shared through globalThis so duplicate copies of this package still see one registry.
 const key = Symbol.for('tulipfarm.extensions');
 const holder = globalThis as { [key]?: State };
 const state = (): State => (holder[key] ??= empty());
@@ -138,10 +133,6 @@ function validateMigrations(extension: string, set: ExtensionMigrations, taken: 
 const hasFunctions = (value: unknown, methods: readonly string[]) =>
   methods.every(method => typeof (value as Record<string, unknown> | undefined)?.[method] === 'function');
 
-/**
- * Runs one extension's register() and commits its slots only if it succeeds, so a
- * failing extension leaves the registry unchanged.
- */
 export async function registerExtension(extension: ServerExtension, context: ExtensionContext) {
   const current = state();
   if (!extensionName.test(extension.name))
@@ -324,7 +315,6 @@ export async function registerExtension(extension: ServerExtension, context: Ext
   current.migrations.push(...staged.migrations);
 }
 
-/** Names of the registered extensions, in load order. Empty by default. */
 export function loadedExtensions(): readonly string[] {
   return [...state().extensions];
 }
@@ -337,7 +327,6 @@ export function creditPricing(): CreditPricing {
   return state().creditPricing?.value ?? providerCostPricing;
 }
 
-/** The registered pricing's rates, with defaults applied: compute and storage default to the models rate, plan to 0. */
 export function creditRates(): CreditRates {
   const pricing = creditPricing();
   return {
@@ -348,34 +337,27 @@ export function creditRates(): CreditRates {
   };
 }
 
-/** Credit units charged for an aggregate provider cost in pico-USD of model calls paid with credits, under the registered pricing. */
 export function creditUnitsForProviderCost(picoUsd: bigint): bigint {
   const pricing = creditPricing();
   return pricing.round(picoUsd * pricing.unitsPerPicoUsd);
 }
 
-/** The registered flag provider, or undefined to use the built-in env defaults. */
 export function flagProvider(): FlagProvider | undefined {
   return state().flagProvider?.value;
 }
 
-/** The hosted social platform apps, or undefined when operator settings supply them. */
 export function socialPlatformApps(): SocialPlatformApps | undefined {
   return state().socialPlatformApps?.value;
 }
 
-/** The registered MCP package host, or undefined when hosted MCP integrations are unavailable. */
 export function mcpHost(): McpHost | undefined {
   return state().mcpHost?.value;
 }
 
-/** The registered app builder, or undefined when only `copy` recipes can build. */
 export function appBuilder(): AppBuilder | undefined {
   return state().appBuilder?.value;
 }
 
-/** The registered app publisher, or undefined to use the built-in one, if the operator configured it. */
-/** The registered storage and compute meter, or undefined: then neither is charged. */
 export function resourceMeter(): ResourceMeter | undefined {
   return state().resourceMeter?.value;
 }
@@ -384,7 +366,6 @@ export function appPublisher(): AppPublisher | undefined {
   return state().appPublisher?.value;
 }
 
-/** The registered app host, or `unavailableAppHost` when server apps cannot run. */
 export function appHost(): AppHost {
   return state().appHost?.value ?? unavailableAppHost;
 }
@@ -393,7 +374,6 @@ export function executionBackend(): ExecutionBackend | undefined {
   return state().executionBackend?.value;
 }
 
-/** Selection is explicit; a registered extension cannot enable execution by itself. */
 export function configuredExecutionBackend(
   configuration: ExecutionConfiguration,
   local: Partial<Record<'local' | 'docker', ExecutionBackend>> = {},
@@ -415,7 +395,6 @@ export function configuredExecutionBackend(
   return backend;
 }
 
-/** Extension migrations in load order, each tagged with its owning extension. */
 export function extensionMigrations(): readonly (ExtensionMigrations & { readonly extension: string })[] {
   return state().migrations.map(({ extension, value }) => ({ extension, ...value }));
 }
@@ -424,9 +403,7 @@ function each<T>(entries: readonly Registered<T>[], call: (value: T) => void) {
   for (const { value } of entries) {
     try {
       call(value);
-    } catch {
-      /* A failing extension must not break the caller. */
-    }
+    } catch {}
   }
 }
 
@@ -446,7 +423,6 @@ export function identifyAnalyticsPerson(person: AnalyticsPerson) {
   each(state().analytics, analytics => analytics.person?.(person));
 }
 
-/** Delivers usage to every sink. Sink failures go to the error reporters, never to the caller. */
 export async function recordUsage(usage: UsageRecord) {
   await Promise.all(
     state().usageSinks.map(async ({ value }) => {
@@ -459,10 +435,6 @@ export async function recordUsage(usage: UsageRecord) {
   );
 }
 
-/**
- * Delivers a lifecycle event to every subscriber. Never rejects: a subscriber failure is logged
- * and sent to the error reporters. Callers emit after their change commits and do not await.
- */
 export async function emitHook<E extends HookEvent>(event: E, payload: HookEvents[E]) {
   await Promise.all(
     state().hooks.map(async ({ extension, value }) => {
@@ -496,14 +468,12 @@ export async function flushExtensions() {
   await Promise.allSettled(lifecycleTargets().map(target => ('flush' in target ? target.flush?.() : undefined)));
 }
 
-/** Shuts down registered clients once; later calls wait for the first. */
 export function shutdownExtensions() {
   const current = state();
   current.shutdown ??= Promise.allSettled(lifecycleTargets().map(target => target.shutdown?.())).then(() => undefined);
   return current.shutdown;
 }
 
-/** Clears every registration. For tests. */
 export function resetExtensions() {
   holder[key] = empty();
 }

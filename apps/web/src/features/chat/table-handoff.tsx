@@ -19,10 +19,6 @@ export function tableHandoffPrompt(intent: TableHandoffIntent, table: TableHando
     : `Help me add rows to ${name} (${identity}). Read its current fields first, ask which rows I want to add, then prepare them for my review.`;
 }
 
-/**
- * A handoff writes its prompt only after the table read succeeds, or after the person
- * chooses to continue with the ID alone. Until then the request stays in the link.
- */
 export type TableHandoff =
   | { kind: 'loading' }
   | { kind: 'ready'; prompt: string }

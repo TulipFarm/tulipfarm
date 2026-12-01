@@ -88,16 +88,10 @@ function ExternalLink({ href, children }: { href: string; children: ReactNode })
   );
 }
 
-/**
- * Sign-in for the member's own Claude or GitHub Copilot accounts, up to five. Claude connects with Sign in with Claude,
- * which ends on a Claude page showing a code to paste back, or with a token from `claude setup-token`. Copilot
- * connects with a personal GitHub login, by signing in with GitHub on a code page, or with a pasted token.
- */
 export function useTokenPlan(workspaceId: string, provider: TokenPlanProvider): PlanConnector {
   const text = copy[provider];
   const api = useMemo(() => tokenPlanApi(workspaceId, provider), [workspaceId, provider]);
   const read = useTokenConnection(workspaceId, provider);
-  // Copilot shares the member's personal GitHub sign-in, so it offers the logins they already connected.
   const githubAccounts = useGitHubAccounts(workspaceId, provider === 'copilot');
   const owns = useOwnPlans(workspaceId, provider);
   const { change } = useFeatureChanges();
@@ -105,7 +99,6 @@ export function useTokenPlan(workspaceId: string, provider: TokenPlanProvider): 
   const [message, setMessage] = useState<PlanConnector['message']>(null);
   const [token, setToken] = useState('');
   const [code, setCode] = useState('');
-  // The account a token, device code or Claude sign-in renews, if any.
   const [reconnecting, setReconnecting] = useState<PlanAccount | null>(null);
   const refreshAll = useCallback(
     () =>
@@ -141,7 +134,6 @@ export function useTokenPlan(workspaceId: string, provider: TokenPlanProvider): 
   function freshSignal() {
     signal.current?.abort();
     signal.current = new AbortController();
-    // Claude checks a token by sending it a short message, which can take a while.
     return AbortSignal.any([signal.current.signal, AbortSignal.timeout(90_000)]);
   }
 
@@ -164,7 +156,6 @@ export function useTokenPlan(workspaceId: string, provider: TokenPlanProvider): 
             if (result.status === 'completed') connected();
             else setMessage({ tone: 'error', text: tokenPlanErrorMessage(provider, result.errorCode) });
           },
-          // A missed check is retried on the next tick.
           () => undefined,
         );
       },
@@ -200,13 +191,11 @@ export function useTokenPlan(workspaceId: string, provider: TokenPlanProvider): 
     }
   }
 
-  /** Opens Claude's sign-in in a new tab; the panel keeps the field for the code Claude shows. */
   async function beginClaude(renewing: PlanAccount | null) {
     expectNew(renewing);
     setReconnecting(renewing);
     setMessage(null);
     setCode('');
-    // Open the tab during the click so the browser does not block it, then point it at Claude.
     const tab = window.open('about:blank', '_blank');
     if (tab) tab.opener = null;
     setPhase({ kind: 'starting' });
@@ -237,7 +226,6 @@ export function useTokenPlan(workspaceId: string, provider: TokenPlanProvider): 
       connected();
     } catch (error) {
       const failed = error instanceof TableRequestError ? error.code : 'unavailable';
-      // A wrong paste keeps the sign-in open; a used or expired code needs a new sign-in.
       setPhase(
         failed === 'code-invalid' || failed === 'unavailable' ? { ...phase, finishing: false } : { kind: 'idle' },
       );
@@ -275,7 +263,6 @@ export function useTokenPlan(workspaceId: string, provider: TokenPlanProvider): 
     }
   }
 
-  /** Signs in through the personal GitHub connection; coming back connects Copilot with the same login. */
   async function signInWithGitHub(accountId?: string) {
     if (!accountId) expectNew(null);
     setPhase({ kind: 'starting' });
@@ -328,7 +315,6 @@ export function useTokenPlan(workspaceId: string, provider: TokenPlanProvider): 
       : [],
   );
   const github = githubAccounts.state.kind === 'ready' ? githubAccounts.state.data : null;
-  // The web sign-in through the personal GitHub connection replaces the device code when this server offers it.
   const githubSignIn = provider === 'copilot' && !!github?.configured;
   const deviceSignIn = provider === 'copilot' && !!data?.deviceSignIn;
   const taken = new Set(
@@ -338,7 +324,6 @@ export function useTokenPlan(workspaceId: string, provider: TokenPlanProvider): 
         : [],
     ),
   );
-  // Each personal GitHub login can become its own Copilot account.
   const usable = (github?.accounts ?? []).flatMap(account =>
     account.state === 'active' && account.identity && !taken.has(account.id)
       ? [{ id: account.id, login: account.identity.login }]
@@ -609,10 +594,6 @@ export function useTokenPlan(workspaceId: string, provider: TokenPlanProvider): 
   };
 }
 
-/**
- * Copilot needs no separate account: picking a GitHub login for a Copilot use turns that login into a Copilot account.
- * Returns the Copilot connection the login became.
- */
 export async function copilotFromGitHub(workspaceId: string, accountId: string, signal: AbortSignal) {
   const result = await tokenPlanApi(workspaceId, 'copilot').useGitHubAccount(accountId, signal);
   return result.connections.find(item => item.githubAccountId === accountId) ?? null;

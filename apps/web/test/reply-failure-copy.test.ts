@@ -250,7 +250,6 @@ test('a run of replies the same fallback wrote shows its chip once, and again af
   assert.deepEqual([...starts.keys()], ['a', 'd', 'f']);
   assert.equal(starts.get('a')?.errorCode, 'model-fallback:grok:quota:own');
 
-  // A reply still being written doesn't end the run it continues.
   messages.length = 0;
   exchange('a', 'model-fallback:grok:quota:own');
   exchange('b', null, 'processing');
@@ -279,7 +278,6 @@ test('a fallback chip says briefly who answered and why, tinted by what the memb
     [summary('sign-in:own')?.tone, summary('sign-in:own')?.short],
     ['action', 'ChatGPT needs reconnecting'],
   );
-  // Only the owner can reconnect a shared plan.
   assert.deepEqual(
     [summary('sign-in')?.tone, summary('sign-in')?.short],
     ['warning', 'The ChatGPT plan needs reconnecting'],
@@ -305,7 +303,6 @@ test('a plan model says whose plan it runs on and what is left of it', () => {
     planUsageStatus('copilot', { ...usage, premiumRequests: { remaining, entitlement: 300 } }, now);
   assert.deepEqual([copilot(212).status, copilot(212).warning], ['212 of 300 premium requests left', false]);
   assert.equal(copilot(0).warning, true);
-  // A reached limit outranks the last count read.
   assert.equal(
     planUsageStatus('copilot', { ...limited, premiumRequests: { remaining: 4, entitlement: 300 } }, now).status,
     'Limit reached · 2 h ago',

@@ -38,16 +38,11 @@ const number = new Intl.NumberFormat();
 const total = (counts: Counts) =>
   Math.max(counts.total, counts.ready + counts.queued + counts.failed + counts.skipped + counts.quotaLimited);
 
-/** Share of indexed items that can be searched, rounded down so 99.6% never reads as done. */
 export function searchablePercent(counts: Counts) {
   const all = total(counts);
   return all ? Math.floor((counts.ready / all) * 100) : 0;
 }
 
-/**
- * A stacked bar of every indexed item by state, with a legend that always lists
- * all five states so the layout holds still while counts change.
- */
 export function KnowledgeMeter({ counts, compact = false }: { counts: Counts; compact?: boolean }) {
   const all = total(counts);
   const percent = searchablePercent(counts);

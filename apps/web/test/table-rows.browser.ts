@@ -82,7 +82,6 @@ const matches = (row, node) => {
   const order = compare(node.fieldId, current, node.values[0]);
   return { eq: order === 0, ne: order !== 0, lt: order < 0, lte: order <= 0, gt: order > 0, gte: order >= 0 }[node.op];
 };
-// Mirrors the server: typed RSQL is normalized against the definition, rows sort with NULLS LAST then by ID, and a cursor belongs to one query.
 function rowPage(body) {
   let normalized;
   try {
@@ -898,8 +897,6 @@ try {
     rows
       .locator('table[data-slot=table] tbody tr')
       .evaluateAll(trs => trs.map(tr => tr.querySelectorAll('td')[1]?.textContent));
-  // Every caller follows an action that reads a page, and the old rows can already match, so wait
-  // for a new read and for the table to finish drawing it before comparing.
   let readsSeen = pageReads.length;
   const settled = async (expected, message, read = () => true) => {
     let shown;
@@ -1214,7 +1211,6 @@ try {
   assert.equal(concurrent.values[notesId], undefined, 'A stale update is rejected');
   await linkedEditor.getByRole('button', { name: 'Discard edits', exact: true }).click();
 
-  // Exercise page-scoped selection and real limits with more than one maximum-size page.
   records.clear();
   tombstones.clear();
   pageSize = 100;

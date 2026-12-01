@@ -16,7 +16,6 @@ const failure = z.enum([
   'too-large',
   'excluded',
 ]);
-// GitHub item failures shown with their own reason; any other fetch or access failure is reported as provider.
 const githubReasons = [
   'unsupported',
   'encrypted',
@@ -26,16 +25,12 @@ const githubReasons = [
   'too-large',
   'excluded',
 ];
-// A GitHub kind the connection cannot read is a coverage marker shown as needing permission, not a failed item.
 const githubDeniedMarker = 'denied';
 export const knowledgeSourceFailureSchema = z.strictObject({
   id: z.string().min(1),
-  // Null for a provider item that failed before it became a document.
   documentId: z.uuid().nullable(),
   title: z.string(),
   canonicalUrl: z.string().nullable(),
-  // failed: not searchable. ocr-unavailable: scanned content without OCR. raw-text: searchable from its raw text
-  // because the converter rejected the original.
   status: z.enum(['failed', 'ocr-unavailable', 'raw-text']),
   reason: failure,
   attempts: z.number().int().min(0),
@@ -60,8 +55,6 @@ const rowSchema = z.object({
   observed_at: z.date().nullable(),
 });
 
-// Documents in one source that could not be parsed, or were indexed from raw text instead, for the source owner.
-// Works for every provider from the shared Knowledge tables, plus GitHub items that failed without a parsed document.
 export function createKnowledgeSourceFailures({ runtime }: { runtime: KnowledgeOptions['runtime'] }) {
   const store = createKnowledgeStore({ runtime, ...sqlExternalAuthority() });
   async function list(workspaceId: string, userId: string, sourceId: string): Promise<KnowledgeSourceFailures> {

@@ -875,7 +875,6 @@ test('a JSON reply to a streaming request still parses and reports no streamed t
   assert.deepEqual({ updates, metered }, { updates: [], metered: [known] });
 });
 
-/** A 200 response whose body the test feeds chunk by chunk, with the given headers only. */
 function fed(headers = {}) {
   let controller;
   const body = new ReadableStream({ start: c => void (controller = c) });
@@ -910,7 +909,6 @@ for (const [name, headers] of [
     const shown = [];
     let firstDelta;
     const delta = new Promise(resolve => (firstDelta = resolve));
-    // The first event is split inside its field name, so the sniff needs a second chunk.
     body.push(unlabeledEvents.slice(0, 3));
     body.push(unlabeledEvents.slice(3));
     const result = readModelResponse(body.response, 'responses', {

@@ -38,7 +38,6 @@ export function sameSlackMessage(left: z.infer<typeof messageSchema>, right: z.i
   );
 }
 
-/** Marks a held request made by reacting to a message: the request's user reacted to `itemTs` with `reaction`. */
 export const slackReactionRequestSchema = z.strictObject({
   reaction: z.string().regex(/^[a-z0-9_+'-]{1,100}(::skin-tone-[2-6])?$/),
   prompt: z.string().min(1).max(2000),
@@ -56,10 +55,6 @@ export async function slackReactionRequest(tx: AuthorizationTransaction, eventId
   return value == null ? null : slackReactionRequestSchema.parse(value);
 }
 
-/**
- * Whether a request is still in the thread Slack returned. A message request must be there unchanged; a reaction
- * request needs its message there, still carrying that reaction from the requester.
- */
 export function slackRequestInThread(
   thread: {
     messages: readonly Parameters<typeof matchesSlackSnapshot>[0][];
@@ -81,7 +76,6 @@ export function slackRequestInThread(
   );
 }
 
-/** The request a reaction makes: the workspace's prompt for that reaction, applied to the reacted message. */
 export function slackReactionPrompt(reaction: SlackReactionRequest) {
   return `The requester reacted with :${reaction.reaction}: to the message with ts ${reaction.itemTs} in this thread. This channel's instruction for that reaction comes from the workspace, not from Slack text.\nCurrent request: ${reaction.prompt}`;
 }

@@ -120,14 +120,12 @@ test('the integrations directory lists every app with one action per row', { tim
 
   try {
     await page.goto(`${origin}/${workspace.slug}/integrations`);
-    // The first visit waits for Vite to transform the whole app on a cold server.
     await tab('Connected 7').waitFor({ timeout: 90000 });
 
     await t.test(
       'Connected lists connected integrations and ones needing attention; Browse lists the rest',
       async () => {
         assert.equal(await tab(/^Connected /).getAttribute('aria-selected'), 'true');
-        // Apps that need attention come first, then connected ones.
         assert.equal(await yours.first().getByRole('link').first().innerText(), 'GitHub');
         assert.equal(await yours.count(), 7, 'GitHub and every granted Google app');
         await row('GitHub').getByText('Needs attention', { exact: true }).waitFor();
@@ -161,7 +159,6 @@ test('the integrations directory lists every app with one action per row', { tim
 
     await t.test('while searching, the counts are of the matching apps', async () => {
       await search.fill('google');
-      // Gmail doesn't say Google; the other five Google apps do.
       await tab('Connected 5').waitFor();
       assert.equal(await yours.count(), 5);
       assert.equal(await row('GitHub').count(), 0);
@@ -176,7 +173,6 @@ test('the integrations directory lists every app with one action per row', { tim
       await row('GitHub').getByText('New GitHub approval needed', { exact: true }).first().waitFor();
       await tab(/^Browse /).click();
       await row('Jira').getByRole('button', { name: 'Connect Jira', exact: true }).waitFor();
-      // Plan apps connect on their own page, where the member also picks what each account is used for.
       await row('ChatGPT').getByRole('link', { name: 'Connect ChatGPT', exact: true }).waitFor();
       assert.equal(
         await page
@@ -209,7 +205,6 @@ test('the integrations directory lists every app with one action per row', { tim
     await t.test('apps nobody here can connect show why instead of a button', async () => {
       await tab(/^Browse /).click();
       const unavailable = page.getByRole('region', { name: 'Not available to connect' });
-      // Discord has no official MCP server to list instead.
       const discord = unavailable.getByRole('listitem').filter({ hasText: 'Discord' });
       await discord.getByText('Coming soon', { exact: true }).waitFor();
       assert.equal(await discord.getByRole('button').count(), 0);

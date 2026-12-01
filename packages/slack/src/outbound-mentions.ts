@@ -124,10 +124,6 @@ function skipBareUrl(text: string, index: number): number | null {
   return cursor;
 }
 
-/**
- * Finds `@handle` and `<@U...>` mention candidates in Markdown while skipping fenced code blocks,
- * inline code spans, Markdown links, bare URLs, escaped characters, emails, and scoped packages.
- */
 export function scanSlackOutboundMentions(text: string): OutboundMentionSpan[] {
   const spans: OutboundMentionSpan[] = [];
   let i = 0;

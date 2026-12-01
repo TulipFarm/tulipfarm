@@ -15,7 +15,6 @@ export async function assertRenderedPdf(page) {
     await delay(100);
   }
   assert.ok(viewer, 'full Chromium opens its PDF viewer, not a download-only headless shell');
-  // PDFium paints outside the DOM; inspect its parsed selection, not the source bytes.
   await viewer.waitForFunction(() => document.querySelector('pdf-viewer')?.loadProgress_ === 100, null, {
     timeout: 10000,
   });

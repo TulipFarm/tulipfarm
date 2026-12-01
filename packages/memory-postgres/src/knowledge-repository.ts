@@ -2,7 +2,6 @@ import type { KnowledgeRepository } from '@tulipfarm/memory-core/ports/knowledge
 import type { MemoryQueryClient } from './query-client.ts';
 import { memoryTable, type PostgresMemoryNames } from './names.ts';
 
-/** `usageTotals` reads quota usage from the maintained `usage` row instead of summing every stored row. */
 export function createPostgresKnowledgeRepository(
   client: MemoryQueryClient,
   names: PostgresMemoryNames,

@@ -35,7 +35,6 @@ async function setup(t) {
   await db.platform.query(
     await readFile(new URL('../../../apps/database/migrations/0002_model_bundles.sql', import.meta.url), 'utf8'),
   );
-  // The worker reaches the bundles through its authoring registry login, which the privilege check confines to the routines.
   await provisionTableRegistry(db.platform, { capability: 'authoring', role, password });
   const registry = new URL(db.connectionString);
   registry.username = role;

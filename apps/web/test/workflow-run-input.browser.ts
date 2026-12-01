@@ -84,7 +84,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       const requested = await save('Add request', ['request']);
       const nested = await save('Add nested person', ['person', 'name']);
       const unknown = await save('Add raw input', []);
-      // Saving a different input does not change the active revision used by a manual run.
       await service.save(w.id, w.userId, named.id, {
         revision: randomUUID(),
         expectedRevision: named.revision,

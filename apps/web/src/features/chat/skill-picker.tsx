@@ -207,7 +207,6 @@ export function useRichSkillPicker(
   const [staged, setStaged] = useState<SkillReference | null>(null);
   const [suggestion, setSuggestion] = useState<EditorSuggestionState>(null);
   const [command, setCommand] = useState(false);
-  // The editor keeps the extensions it was created with, so `items` reads the latest values through refs.
   const current = useRef({ api, enabled });
   current.current = { api, enabled };
   const extension = useMemo(
@@ -218,13 +217,9 @@ export function useRichSkillPicker(
         label: 'Skills you can use',
         allowSpaces: true,
         debounce: 150,
-        // Like the plain picker, a slash followed by a space, another trigger or a long run of text is just text, and
-        // chats without skills, such as project chats, open no picker at all.
         allow: query => current.current.enabled && skillAt(`/${query}`, query.length + 1) !== null,
         items: async (query, signal, editor) => {
           const { api } = current.current;
-          // `/compact` is a whole-message command, so it is offered only at the start of the draft. Once typed with a space
-          // the draft is the command itself: no suggestions remain, so Enter sends it.
           const name = query.trimStart().toLowerCase();
           const leading = editor.getText().trimStart().startsWith(`/${query}`);
           const typed = leading && (name === `${compactCommandName} ` || name.startsWith(`${compactCommandName} `));
@@ -317,7 +312,6 @@ export function StagedSkill({
   );
 }
 
-/** The `img` role lets its label replace the compact chip text for assistive technology. */
 export function SentSkill({ skill }: { skill: SkillReference }) {
   return (
     <Badge

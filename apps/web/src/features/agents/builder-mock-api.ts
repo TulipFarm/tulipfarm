@@ -64,7 +64,6 @@ if (import.meta.env.DEV && /^\/agent-builder-mock(?:\/|$)/.test(window.location.
       storageKey,
       JSON.stringify({ drafts: [...setups.values()], commands: [...setupCommands.values()], continued }),
     );
-  // A chat whose setup draft opens the builder in the canvas: /agent-builder-mock/chat/<chatId>
   const chatId = '67676767-6767-4676-8676-676767676767';
   const chatDraftId = '78787878-7878-4787-8787-787878787878';
   const chatAgentId = '89898989-8989-4898-8898-898989898989';

@@ -108,7 +108,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         readerId,
         readers,
       ]);
-      // The creator manages both teams explicitly. Workspace admin status grants no team or agent authority.
       await owner.query(
         `INSERT INTO ${table('tf_member_teams')} (membership_id,team_id,role) VALUES ($1,$2,'manager'),($1,$3,'manager')`,
         [membershipId, engineering, readers],

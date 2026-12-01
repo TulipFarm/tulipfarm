@@ -143,7 +143,6 @@ test(
               author: 'assistant',
               createdAt: workspace.createdAt,
               parts: [{ kind: 'text', text: `Review the ${view.manifest.plans[0].after.label} table changes.` }],
-              // The provider failed the first reply after it saved its proposal, so only the reply text is missing.
               turn:
                 index === 0
                   ? { id: view.manifest.turnId, status: 'failed', generation: 0, errorCode: 'model-rate-limit' }

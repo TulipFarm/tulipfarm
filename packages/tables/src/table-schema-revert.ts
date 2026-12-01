@@ -26,7 +26,6 @@ import { mappedValueKey } from './transforms.ts';
 
 type Transaction = Parameters<TableProposalOptions['requireSources']>[0];
 
-/** Why a revert cannot be proposed now. */
 export class SchemaRevertError extends Error {
   readonly code = 'revert-unavailable';
   constructor() {
@@ -37,7 +36,6 @@ export class SchemaRevertError extends Error {
 export const schemaRevertResultSchema = z.object({ chatId: z.uuid() });
 const responder = 'schema-revert-v1';
 
-/** A stable UUID for one part of a revert request, so retrying the same chat id repeats the same writes. */
 function derivedId(chatId: string, part: string) {
   const hex = createHash('sha256').update(`${chatId}:${part}`).digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
@@ -53,13 +51,8 @@ const latestSchema = z
   })
   .optional();
 
-/**
- * Who may revert which schema change. Only the newest completed change of an active table can be reverted, while the
- * table still has the revision that change produced.
- */
 async function revertable(tx: Transaction, actor: HumanActor, tableId: string) {
   const s = `"${tx.schema}"`;
-  // These are all reads, so they go together in one round trip even when an earlier answer makes a later one moot.
   const [archived, membersTable, manages, latestRows] = await pipelinedAll(tx.client, [
     () => tx.client.query(`SELECT 1 FROM ${s}.tf_table_catalog WHERE id=$1 AND archived_at IS NOT NULL`, [tableId]),
     () => workspaceMembersTable(tx),
@@ -99,12 +92,10 @@ async function revertable(tx: Transaction, actor: HumanActor, tableId: string) {
   } as const;
 }
 
-/** Revert actions and links for Schema history entries. */
 export async function schemaRevertLinks(tx: Transaction, actor: HumanActor, tableId: string) {
   const s = `"${tx.schema}"`;
   const [{ manages, latestId, latest }, changeRows] = await pipelinedAll(tx.client, [
     () => revertable(tx, actor, tableId),
-    // A completed change reverts an earlier one when it swaps that change's definitions back.
     () =>
       tx.client.query(
         `WITH changes AS (
@@ -139,7 +130,6 @@ export async function schemaRevertLinks(tx: Transaction, actor: HumanActor, tabl
       row.reverts && row.reverted_after
         ? {
             id: row.reverts,
-            // The definitions were published as table schema, so anyone who reads the table may see this summary.
             changes: summarizeSchemaChange(
               row.reverted_before,
               row.reverted_after,
@@ -150,17 +140,14 @@ export async function schemaRevertLinks(tx: Transaction, actor: HumanActor, tabl
     ]),
   );
   return {
-    /** `available` for the change that can be reverted now, `later-changes` for older changes. */
     revert(id: string) {
       if (!manages || !links.has(id)) return null;
       if (id === latestId) return latest ? ('available' as const) : null;
       return 'later-changes' as const;
     },
-    /** The earlier change this one reverted. */
     reverts(id: string) {
       return links.get(id)?.id ?? null;
     },
-    /** The summary of the earlier change this one reverted, to head its Schema history entry. */
     revertedChanges(id: string) {
       return links.get(id)?.changes ?? null;
     },
@@ -176,7 +163,6 @@ const retainedSchema = z.object({
   replaced: z.boolean(),
 });
 
-/** Builds the revert from the recorded definitions and the values the change replaced. */
 async function prepare(
   tx: Transaction,
   actor: HumanActor,
@@ -189,7 +175,6 @@ async function prepare(
   const builder = schemaRevertBuilder(latest);
   const fields = new Set<string>(builder.fieldIds);
   const s = `"${tx.schema}"`;
-  /** Per row, each replaced field's value before the change and the value the change wrote. */
   const retained = new Map<string, Map<string, { before: TableValue; after: TableValue }>>();
   if (fields.size)
     for (const row of z.array(retainedSchema).parse(
@@ -222,8 +207,6 @@ async function prepare(
     const page = await data.records(tx, tableId, cursor);
     for (const row of page) {
       const current: Record<string, TableValue> = row.values;
-      // A value written after the change stays current, even when it was later set back. Decimals are read back
-      // padded to the field's scale, so values compare by meaning rather than spelling.
       const unchanged = [...(retained.get(row.id) ?? [])].filter(
         ([id, value]) => mappedValueKey(current[id] ?? null) === mappedValueKey(value.after),
       );
@@ -243,7 +226,6 @@ function rows(count: number, singular: string, plural: string) {
   return `${count.toLocaleString('en-US')} ${count === 1 ? `row ${singular}` : `rows ${plural}`}`;
 }
 
-/** The reply that explains the generated revert before the person reviews it. */
 export function schemaRevertSummary(label: string, revert: SchemaRevert) {
   const lines = [
     `This proposal reverts the latest schema change to ${label}. It returns the table to the fields it had before that change. Nothing changes until you approve it.`,
@@ -271,10 +253,6 @@ const failures: Readonly<Record<string, string>> = {
 export function createTableSchemaRevert(options: TableProposalOptions) {
   const proposals = createTableProposals(options);
   return {
-    /**
-     * Opens a private chat holding a reviewed revert of the table's latest completed schema change.
-     * Retrying with the same chat id returns the same chat.
-     */
     async propose(workspaceId: string, userId: string, tableId: string, executionId: string, chatId: string) {
       const ids = {
         message: derivedId(chatId, 'message'),
@@ -301,7 +279,6 @@ export function createTableSchemaRevert(options: TableProposalOptions) {
         if (existing) {
           if (!existing.owned || !existing.status) throw new AccessDenied();
           if (existing.status === 'completed') return { actor, revert: null, done: true };
-          // An earlier attempt stopped before the proposal was stored; propose returns it unchanged if it was.
           const revert = await prepare(tx, actor, tableId, executionId, options).catch((error: unknown) => {
             if (error instanceof SchemaRevertError) return null;
             throw error;
@@ -354,7 +331,6 @@ export function createTableSchemaRevert(options: TableProposalOptions) {
       if (started.done) return { chatId };
       const plan = started.revert?.plan;
       const input = { plans: plan ? [plan] : [], label: 'Revert schema change' };
-      // The proposal belongs to this chat's turn, so it is reviewed and approved like any chat proposal.
       let result: unknown;
       let failure: string | null = plan ? null : unavailable;
       if (plan)

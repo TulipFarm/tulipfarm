@@ -58,7 +58,6 @@ import type { AuthorizationTransaction, HumanActor } from '@tulipfarm/access';
 
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 export * from './lifecycle-contracts.ts';
-/** Concurrent Google file reads one integration may hold, and the process-wide ceiling across integrations. */
 export const googleFileReadLimits = { perIntegration: 3, total: 12 } as const;
 type Fence = Parameters<ReturnType<typeof createGoogleWorkspaceService>['withCredential']>[0];
 type RevisionTarget = Extract<GoogleWriteTarget, { kind: 'revision' }> & { requiredRevisionId: string };
@@ -74,7 +73,6 @@ function reviewedTarget(operation: GoogleOperation): ReviewedTarget | null {
   if (target.requiredRevisionId === undefined) throw new GoogleLifecycleError('operation-revision-required');
   return { ...target, requiredRevisionId: target.requiredRevisionId };
 }
-/** The spreadsheet id must come from a succeeded receipt of a spreadsheet create, Drive copy, or new Drive upload in this workspace. */
 async function requireCreatedSpreadsheet(tx: AuthorizationTransaction, spreadsheetId: string) {
   const created = await tx.client.query(
     `SELECT 1 FROM ${table(tx, 'receipts')} r JOIN ${table(tx, 'proposals')} p ON p.id=r.proposal_id
@@ -101,7 +99,6 @@ async function previousProposal(
         )
       ).rows[0],
     );
-  // A replay that left the Sheets version to TulipFarm matches the proposal that bound it.
   const target = googleWriteTarget(operation);
   const comparable =
     previous && target.kind === 'created-spreadsheet' && target.requiredVersion === undefined
@@ -147,7 +144,6 @@ export function createGoogleOperations(options: {
             (error instanceof GoogleLifecycleError && error.code === 'integration-required') ||
             error instanceof AccessDenied
           ) {
-            // Fall back to the member's own integration so a mismatched expectedIntegration reports reconnect-required.
             return {
               workspaceId: uuidSchema.parse(workspaceId),
               actor,
@@ -175,7 +171,6 @@ export function createGoogleOperations(options: {
       else fileReads.delete(integration);
     }
   }
-  /** The target's current revision; a reviewed revision that differs is stale. */
   async function requireCurrentRevision(fence: Fence, target: ReviewedTarget) {
     const current = await options.integrations.withCredential(fence, ({ accessToken, signal }) =>
       readGoogleRevision({ target, accessToken, signal, fetcher }),
@@ -222,7 +217,6 @@ export function createGoogleOperations(options: {
         signal,
       );
     },
-    /** Current text-readable content for a chat reference, read only through the integration the reference was bound to. */
     async fileText(workspaceId: string, userId: string, input: GoogleFileReference, signal?: AbortSignal) {
       const value = googleFileReferenceSchema.parse(input);
       return fileRead(
@@ -234,7 +228,6 @@ export function createGoogleOperations(options: {
         signal,
       );
     },
-    /** Like `fileText`, with native Docs, Slides and Sheets exported as office documents so embedded images survive. */
     async fileDocument(workspaceId: string, userId: string, input: GoogleFileReference, signal?: AbortSignal) {
       const value = googleFileReferenceSchema.parse(input);
       return fileRead(
@@ -307,7 +300,6 @@ export function createGoogleOperations(options: {
         (value.operation.kind === 'calendar.events.create' || value.operation.kind === 'calendar.events.update') &&
         value.operation.event.conferenceData
       ) {
-        // Command identity survives retries and is bound into the exact approval digest.
         value.operation.event.conferenceData.createRequest.requestId = value.commandId;
       }
       const target = reviewedTarget(value.operation);
@@ -434,7 +426,6 @@ export function createGoogleOperations(options: {
           const target = reviewedTarget(row.operation);
           if (target?.kind === 'created-spreadsheet') {
             await requireCreatedSpreadsheet(tx, target.id);
-            // A proposal made before versions were bound carries no reviewed version to compare.
             if (target.requiredVersion === undefined) throw new GoogleLifecycleError('operation-revision-required');
           }
           if (claim) await tx.client.query(`INSERT INTO ${table(tx, 'receipts')} (proposal_id) VALUES ($1)`, [row.id]);
@@ -473,7 +464,6 @@ export function createGoogleOperations(options: {
       try {
         await options.integrations.withCredential(claimed.fence, async ({ accessToken, signal }, tx) => {
           if (claimed.row.expires_at.getTime() <= Date.now()) throw new GoogleLifecycleError('operation-expired');
-          // Sheets has no write precondition, so the version is read again as close to the write as TulipFarm can.
           if (
             sheet &&
             (await readGoogleRevision({ target: sheet, accessToken, signal, fetcher })) !== sheet.requiredVersion
@@ -502,7 +492,6 @@ export function createGoogleOperations(options: {
           return result;
         });
       } catch (error) {
-        // A success recorded inside the credential transaction rolled back with it, so the later transaction cannot claim it.
         status = 'outcome-unknown';
         result = null;
         stale = error instanceof GoogleOperationError && error.code === 'target-stale';

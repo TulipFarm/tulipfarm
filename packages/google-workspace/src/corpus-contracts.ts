@@ -20,7 +20,6 @@ export const googleCorpusKindSchema = z.enum(['drive-folder', 'shared-drive', 'd
 export const googleCorpusSelectionSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('drive-folder'), folderId: googleCorpusIdSchema }),
   z.strictObject({ kind: z.literal('shared-drive'), driveId: googleCorpusIdSchema }),
-  // Every Drive file the connected account can read; used only by automatic owner-only Knowledge.
   z.strictObject({ kind: z.literal('drive-all') }),
   z
     .strictObject({

@@ -89,7 +89,6 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
   async function hostedAllowed(workspaceId: string) {
     if (!options.hostedEnabled || !(await options.hostedEnabled(workspaceId))) throw new McpError('disabled');
   }
-  /** Where a hosted integration's package and synthetic endpoint come from, checked against the credential. */
   function hostedSetup(
     credential: McpCredential,
     input: { package?: McpPackage | undefined; egress?: string[] | undefined },
@@ -327,7 +326,6 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
         : null,
     };
   }
-  /** Checks that everyone who can use the integration may send its saved secrets to its endpoint, and lists them. */
   async function bindSecrets(tx: AuthorizationTransaction, row: IntegrationRow, credential: McpCredential) {
     await tx.client.query(`DELETE FROM ${table(tx, 'integration_secrets')} WHERE integration_id=$1`, [row.id]);
     if (credential.kind === 'hosted') {
@@ -348,10 +346,6 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
       );
     return versions;
   }
-  /**
-   * What a request to the integration sends for one member: its stored credential, or the saved secrets it names,
-   * decrypted inside the caller's transaction. Only the worker can decrypt secrets.
-   */
   async function material(
     tx: AuthorizationTransaction,
     workspaceId: string,
@@ -361,7 +355,6 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
   ): Promise<{ credential: McpSendCredential; secrets: McpSecretVersion[]; values: string[] }> {
     const stored = store.credential(workspaceId, row);
     if (stored.kind === 'hosted') {
-      // The sandbox holds the values; here only check that every user may still give it the same secret versions.
       const secrets = await store.checkHosted(tx, row, stored);
       if (expected && !sameVersions(secrets, expected)) throw new McpError('credential-unavailable');
       return { credential: { kind: 'none' }, secrets, values: [] };
@@ -419,7 +412,6 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
       `UPDATE ${table(tx, 'tool_policies')} SET present=false,enabled_revision=NULL,standing_exception=false,policy_version=policy_version+1 WHERE integration_id=$1 AND present AND NOT (name=ANY($2::text[]))`,
       [row.id, names],
     );
-    // Tools are on as soon as they are found, or found changed; read-only ones also run without asking each time.
     const kept = new Set(
       (await policies(tx, row.id))
         .filter(policy => policy.present)
@@ -797,7 +789,6 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
                   : row.secret_version !== value.expectedSecretVersion)
               )
                 throw new McpError('conflict');
-              // A hosted integration keeps its package name, so its server identity and approvals stay with it.
               if (
                 (row.kind === 'hosted') !== !!setup ||
                 (setup && (setup.serverIdentity !== row.server_identity || value.endpoint !== undefined))
@@ -837,7 +828,6 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
         'write',
       );
     },
-    /** Marks discovery as running elsewhere, such as in the worker, and returns the version it must match. */
     queueDiscovery(workspaceId: string, principal: McpPrincipal, id: string) {
       admitted();
       return store.authorized(
@@ -856,7 +846,6 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
         'write',
       );
     },
-    /** Records why queued discovery failed, unless the integration changed since it was queued. */
     async failDiscovery(workspaceId: string, id: string, expectedVersion: number, reason: string) {
       await store.transaction(
         workspaceId,
@@ -1018,7 +1007,7 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
         .strictObject({
           origin: mcpOriginSchema,
           expectedVersion: z.number().int().nonnegative(),
-          integrationIds: z.array(z.uuid()).max(20),
+          integrationIds: z.array(z.uuid()).max(mcpLimits.integrations),
         })
         .parse(input);
       return store.authorized(
@@ -1159,8 +1148,6 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
         const sources = sourceUnion(authority.sources, [
           { kind: 'mcp-integration', integrationId: row.id, authorizationEpoch: row.authorization_epoch },
         ]);
-        // A requester calling their own connected app from their private chat is their consent; the tool's own
-        // "run without asking" setting decides whether it still waits. Tasks run unattended, so they always ask.
         const requiresConsent = value.origin.kind === 'named-task';
         const hash = digest([
           'workspace-mcp-action-v1',
@@ -1363,7 +1350,6 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
         await service.recover(workspaceId);
         return service.dispatchStatus(workspaceId, id);
       }
-      // A hosted sandbox is provisioned before the claim, so build and start time never count against the call deadline.
       const target = await hosted.ensureHosted(
         workspaceId,
         { membershipId: prepared.action.requester.membershipId },
@@ -1384,7 +1370,6 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
         await saveDiscovery(tx, row, discovered);
       });
       const claimed = await store.acting.transaction(workspaceId, async tx => {
-        // The integration row orders this claim check against another dispatch of the same action.
         await store.load(tx, prepared.row.id);
         if ((await tx.client.query(`SELECT 1 FROM ${table(tx, 'claims')} WHERE action_id=$1`, [id])).rowCount)
           return null;

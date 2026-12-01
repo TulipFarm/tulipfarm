@@ -107,7 +107,6 @@ function isoMediaType(bytes: Uint8Array): MediaType | undefined {
   return undefined;
 }
 
-// Entries may use data descriptors, so sizes in local headers can be zero; scan for every header signature instead of walking.
 function zipMediaType(bytes: Uint8Array): MediaType {
   const headers = [
     { signature: [0x50, 0x4b, 0x03, 0x04], nameLength: 26, name: 30 },

@@ -26,7 +26,6 @@ export function useWorkspaceProjects(workspaceId: string) {
   return useProjects(useProjectApi(workspaceId));
 }
 
-/** Project names are matched word by word; sprout's default also accepts scattered letters, which finds unrelated projects. */
 const fold = (text: string) =>
   text
     .normalize('NFD')

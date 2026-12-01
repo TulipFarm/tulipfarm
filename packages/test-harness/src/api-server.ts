@@ -126,9 +126,7 @@ export async function startRustApiServer(options: StartRustApiOptions): Promise<
         ready = true;
         break;
       }
-    } catch {
-      // Waiting for listener bind.
-    }
+    } catch {}
     await delay(50);
   }
   if (!ready) {

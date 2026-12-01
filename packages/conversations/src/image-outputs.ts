@@ -48,10 +48,8 @@ const staleClaimMs = 10 * 60 * 1000;
 
 export type GenerateImagesCall = z.input<typeof generateImagesCallSchema>;
 
-/** The turn or run an image belongs to. A turn's images may use the chat's attachments as sources. */
 export type ImageOrigin = { kind: 'turn'; conversationId: string; turnId: string } | { kind: 'run'; runId: string };
 
-/** The resolved image model of the work, or why it has none. Resolved and pinned by the caller at admission. */
 export type ImageModelChoice =
   | {
       status: 'available';
@@ -66,7 +64,6 @@ export type ImageGenerator = (
     size: string;
     quality: 'standard' | 'high';
     sources: readonly ImageSourceBytes[];
-    /** The type to ask for, when the image's channel does not take PNG. Providers that cannot choose ignore it. */
     format?: 'jpeg';
   },
   signal: AbortSignal | undefined,
@@ -79,13 +76,10 @@ type ImageSourceBytes = { bytes: Uint8Array; mediaType: string; name: string };
 export type ImageOutputContext = {
   workspaceId: string;
   actor: HumanActor;
-  /** Private chats requested by a person may default to that person's files; anything else must name a folder. */
   autonomous: boolean;
   origin: ImageOrigin;
   model: ImageModelChoice;
-  /** The provider call for the resolved model. */
   generate: ImageGenerator;
-  /** The billing flow every image of this work is rounded in, and the task allowance it counts against, if any. */
   credits: {
     flowId: string;
     activity: 'chat' | 'agent';
@@ -93,7 +87,6 @@ export type ImageOutputContext = {
     allowanceCredits?: string | undefined;
   };
   signal?: AbortSignal | undefined;
-  /** Called with every image's state before generation starts and after each one changes. */
   progress?: ((images: readonly GeneratedImage[]) => void) | undefined;
 };
 
@@ -101,19 +94,13 @@ export type ImageOutputStore = FileOutputStore & Pick<ReturnType<typeof createFi
 export type ImageOutputDeps = {
   files: ImageOutputStore;
   attachments?: AttachmentReader | undefined;
-  /** A workspace transaction that also checks the turn or run is still live: it admits rows and holds credits. */
   transaction: <T>(operation: (tx: AuthorizationTransaction) => Promise<T>) => Promise<T>;
-  /**
-   * A workspace transaction that checks no fence: it settles holds and closes rows, which must happen even after the
-   * turn is stopped or the run ends, since the provider may already have billed.
-   */
   ledger: <T>(operation: (tx: AuthorizationTransaction) => Promise<T>) => Promise<T>;
 };
 
 export type ImageState = (typeof imageStates)[number];
 export type ImageFailure = (typeof imageFailures)[number];
 export type GeneratedImage = z.infer<typeof generatedImageSchema>;
-/** What a generated file records, shown in the file viewer (item 29). */
 export type ImageGenerationRecord = {
   prompt: string;
   imageModelId: string;
@@ -131,7 +118,6 @@ const fail = (error: ImageCallError, instruction: string, extra: object = {}): I
   ...extra,
 });
 
-/** The call's identity: everything that changes what is generated, in a fixed order. */
 export function imageCallHash(call: z.output<typeof generateImagesCallSchema>) {
   return createHash('sha256')
     .update(
@@ -145,14 +131,12 @@ export function imageCallHash(call: z.output<typeof generateImagesCallSchema>) {
         call.name ?? null,
         call.folderId ?? null,
         call.sources ?? [],
-        // Appended only when given, so calls without a channel keep their identity.
         ...(call.channel ? [call.channel] : []),
       ]),
     )
     .digest('hex');
 }
 
-/** One id per origin, exact call and image index: the generation row's id and the saved file's id. */
 export function imageOutputId(origin: ImageOrigin, callHash: string, index: number) {
   const hash = createHash('sha256')
     .update(
@@ -181,11 +165,6 @@ type Model = Extract<ImageModelChoice, { status: 'available' }>['model'];
 type Shape = (typeof imageAspects)[number];
 type Quality = (typeof imageQualities)[number];
 
-/**
- * Provider cost of one image in pico-USD. `usage` absent gives the most it can cost: the hold. A per-image price is
- * the same either way; token rates use the catalog's `maxTokens` bound, and a request reporting more than that, or no
- * usage at all, costs its hold.
- */
 export function imageCost(
   model: Model,
   quality: Quality,
@@ -270,11 +249,6 @@ const limitReached = (origin: ImageOrigin, remaining: number) =>
     { remaining },
   );
 
-/**
- * Settles the holds of images whose worker stopped without finishing them: rows still pending past the stale window,
- * all of them or only `ids`. An image that reached Files is charged its hold, since the provider billed it and the
- * usage is lost; any other is released and marked failed, so a repeat of its call tries it again.
- */
 export async function recoverImageHolds(tx: AuthorizationTransaction, ids?: readonly string[]) {
   if ((await tx.client.query(`SELECT to_regclass($1) AS present`, [generationsTable(tx)])).rows[0]?.present === null)
     return 0;
@@ -302,10 +276,6 @@ export async function recoverImageHolds(tx: AuthorizationTransaction, ids?: read
   return stale.length;
 }
 
-/**
- * `images.generate`: checks the call in order before any credits are held, then generates each image on its own:
- * hold the most it can cost, call the provider, save the bytes unchanged in Files, and settle at the billed cost.
- */
 export async function generateImageOutputs(
   deps: ImageOutputDeps,
   context: ImageOutputContext,
@@ -317,7 +287,6 @@ export async function generateImageOutputs(
   const call = parsed.data;
   if (call.aspect && call.preset) return fail('invalid-request', 'Give an aspect or a preset, not both.');
   const sources = [...new Set(call.sources ?? [])];
-  // 1. The tool is enabled and the image model resolves.
   if (context.model.status === 'unavailable')
     return fail(
       'image-model-unavailable',
@@ -330,11 +299,8 @@ export async function generateImageOutputs(
     );
   const { model, catalogRevision } = context.model;
   const hash = imageCallHash(call);
-  // 2. The origin's running count plus this call stays within the limit. A repeat of this call is not counted twice.
-  // Checked again, under the origin's lock, when the rows are added.
   const remaining = await deps.transaction(async tx => imagesRemaining(tx, context.origin, hash));
   if (call.count > remaining) return limitReached(context.origin, remaining);
-  // 3. Edits need a model that edits, within its source limit.
   if (sources.length > 0 && !model.edits)
     return fail(
       'image-edit-unsupported',
@@ -345,7 +311,6 @@ export async function generateImageOutputs(
       'image-edit-unsupported',
       `The image model can use at most ${model.maxSources} source image${model.maxSources === 1 ? '' : 's'} in one edit.`,
     );
-  // 4. The requester can read every source now.
   const read: (ImageSourceBytes & ImageGenerationRecord['sources'][number])[] = [];
   for (const id of sources) {
     const source = await readSource(deps, context, id);
@@ -356,7 +321,6 @@ export async function generateImageOutputs(
       );
     read.push(source);
   }
-  // 5. The destination follows the files.create rules.
   if (!(await destinationAllowed(deps, context, call.folderId)))
     return fail(
       'destination-required',
@@ -380,13 +344,11 @@ export async function generateImageOutputs(
   };
   const ids = Array.from({ length: call.count }, (_, index) => imageOutputId(context.origin, hash, index));
   const rows = await deps.transaction(async tx => {
-    // Two attempts of one turn can overlap, so the count and the new rows are one step per origin.
     await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 761041))', [
       `${tx.schema}:images:${context.origin.kind}:${originId(context.origin)}`,
     ]);
     const remaining = await imagesRemaining(tx, context.origin, hash);
     if (call.count > remaining) return remaining;
-    // A dead attempt's holds are settled before its rows are claimed again.
     await recoverImageHolds(tx, ids);
     const mine = new Set<string>();
     for (const [index, id] of ids.entries()) {
@@ -409,7 +371,6 @@ export async function generateImageOutputs(
       );
       if (inserted.rowCount) mine.add(id);
     }
-    // Earlier failures, cancellations and abandoned claims of the same call are tried again; saved and refused are final.
     const claimed = await tx.client.query(
       `UPDATE ${generationsTable(tx)} SET state='pending',failure=NULL,image_model_id=$3,catalog_revision=$4,updated_at=clock_timestamp()
       WHERE id=ANY($1::uuid[]) AND NOT (id=ANY($6::uuid[])) AND creator_membership_id=$2 AND (state IN ('failed','cancelled')
@@ -470,7 +431,6 @@ export async function generateImageOutputs(
       if (context.signal?.aborted) return finish(index, 'cancelled');
       const usageId = `image:${row.id}:${randomUUID()}`;
       const held = await deps.transaction(async tx => {
-        // The allowance is read under the credit lock, so the images of one call are counted one after another.
         await lockCredits(tx);
         if (context.credits.allowanceCredits !== undefined) {
           const spent = BigInt(
@@ -521,14 +481,12 @@ export async function generateImageOutputs(
           context.signal,
         );
       } catch (error) {
-        // Neither a cancelled request nor a provider error returns an image, so nothing billed reaches the workspace.
         await settle('0');
         if (context.signal?.aborted) return finish(index, 'cancelled');
         void error;
         return finish(index, 'failed', { failure: 'generation-failed' });
       }
       if (outcome.kind === 'refused') {
-        // Only token-priced models bill a refusal, and only for the tokens the provider reports.
         await settle(
           Array.isArray(model.pricing) &&
             outcome.usage.kind === 'known' &&
@@ -572,7 +530,6 @@ export async function generateImageOutputs(
           ...(await checked(outcome.bytes, sniffed)),
         });
       } catch (error) {
-        // The provider billed the image even though it could not be saved.
         await settle(cost);
         if (error instanceof FileError && ['size', 'quota', 'busy', 'conflict'].includes(error.code))
           return finish(index, 'failed', { failure: error.code as ImageFailure });
@@ -586,7 +543,6 @@ export async function generateImageOutputs(
   const refused = images.filter(image => image.state === 'refused').length;
   const unusable = images.filter(image => image.channel && !image.channel.usable);
   return {
-    // Every image refused is the call's outcome; the provider's own wording is never returned.
     ...(refused === images.length ? { error: 'content-refused' as const } : {}),
     images,
     instruction: [
@@ -618,7 +574,6 @@ export async function generateImageOutputs(
   };
 }
 
-/** Whether saved bytes meet a channel's media rules: the same check social makes when they are attached to a post. */
 async function channelCheck(name: ImageChannel, bytes: Uint8Array, mediaType: string) {
   const dimensions = await imageDimensions(bytes);
   const problems = channelImageProblems(name, { mediaType, size: bytes.byteLength, ...dimensions });
@@ -684,10 +639,6 @@ async function savedFile(deps: ImageOutputDeps, context: ImageOutputContext, id:
   }
 }
 
-/**
- * The generation details of a file for one reader: the prompt, model and origin, with each source listed only when
- * the reader can read it now. Null when the file was not generated.
- */
 export async function imageGenerationDetails(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -740,10 +691,6 @@ export async function imageGenerationDetails(
   };
 }
 
-/**
- * The current state of each image of one `images.generate` call of a turn, read from its generation rows. While the
- * call runs, images without a row yet are pending, so every image shows before generation starts.
- */
 export async function imageReceipt(
   tx: AuthorizationTransaction,
   origin: Extract<ImageOrigin, { kind: 'turn' }>,

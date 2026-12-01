@@ -38,7 +38,6 @@ test('an unknown file source is not an empty library result', async () => {
   assert.match(read.result.instruction, /files\.list/);
 });
 
-/** Reads one chat attachment through the turn reader and returns the block the model sees. */
 async function attachmentBlock(download, family = { ...textFamily, maxInputTokens: 100_000, imageInputTokens: 1000 }) {
   const read = await readTurnFiles({
     workspaceId: 'workspace-1',
@@ -56,7 +55,6 @@ async function attachmentBlock(download, family = { ...textFamily, maxInputToken
 }
 
 const recognised = async () => ({ kind: 'recognized', text: 'INVOICE 42', description: 'A blue square' });
-/** Recognition through `recognize`, the shape the worker supplies. */
 const reading = (recognize, cache) => ({
   recognition: { recognizer: { modelId: 'vision', promptVersion: 'media-v1', recognize }, ...(cache ? { cache } : {}) },
 });

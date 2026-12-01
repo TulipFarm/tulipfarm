@@ -141,7 +141,6 @@ test(
         sources: [{ kind: 'private-conversation', conversationId: origin.conversationId }],
         rows: [{ id: { kind: 'text', value: '001' }, title: { kind: 'text', value: 'Private ticket' } }],
       });
-      // A file prepared before adjustments were stored holds the bare selection and still reads.
       const [preparedKey] = [...objects.keys()].filter(key => key.endsWith('.length')).map(key => key.slice(0, -7));
       const prepared = objects.get(preparedKey);
       const legacy = Buffer.from(JSON.stringify(JSON.parse(prepared.toString()).selection));

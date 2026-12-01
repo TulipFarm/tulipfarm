@@ -23,10 +23,8 @@ import {
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { table, type Secrets, type SecretsPrincipal, type SecretTransaction } from './service.ts';
 
-/** How long an unanswered request stays open, matching a conversation request. */
 export const REQUEST_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Where a request came from. A chat request also names the conversation request that pauses the turn. */
 export const requestOriginSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('chat'),
@@ -66,7 +64,6 @@ export const declineRequestSchema = z.strictObject({
   reason: z.string().trim().max(500).optional(),
 });
 
-/** What the agent learns about a provided secret. Never a value. */
 export type SecretReference = {
   referenceId: string;
   fieldId: string;
@@ -85,7 +82,6 @@ const referenceSchema = z.object({
 });
 
 export type RequestStatus = 'waiting' | 'provided' | 'declined' | 'expired' | 'cancelled';
-/** A form a task sent its owner, as the task page shows it. */
 export type TaskSecretRequest = {
   id: string;
   status: RequestStatus;
@@ -101,10 +97,6 @@ export type RequestSettlement =
   | { status: 'expired' }
   | { status: 'cancelled' };
 export type SettledRequest = { workspaceId: string; id: string; membershipId: string; origin: RequestOrigin };
-/**
- * Resumes the chat turn or task run that waits for a request, in the same transaction (P4, P13). Called once
- * per request. `commandId` and `actor` are present when a member submitted or declined.
- */
 export type SettleRequest = (
   tx: AuthorizationTransaction,
   request: SettledRequest,
@@ -125,7 +117,6 @@ export type SecretRequestView = {
   revision: number;
   expiresAt: string;
   purpose: string;
-  /** `plainHttp` marks a destination the value may reach without encryption (API calls P13). */
   destinations: (Destination & { plainHttp: boolean })[];
   fields: (Omit<RequestField, 'placement'> & { placement: Placement | null; options: SecretOption[] })[];
   declineReason: string | null;
@@ -182,7 +173,6 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
          decline_reason = $3 WHERE id = $1 AND status = 'waiting'`,
       [row.id, settlement.status, settlement.status === 'declined' ? settlement.reason : null],
     );
-    // Settling an already-settled request does nothing (P11).
     if (!updated.rowCount) return false;
     await settle(
       tx,
@@ -193,7 +183,6 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
     return true;
   }
 
-  /** A late submission fails even before the sweep expires the request (P11). */
   function open(row: RequestRow) {
     if (row.status === 'waiting' && row.expired) throw new SecretError('expired');
     if (row.status !== 'waiting') throw new SecretError('conflict');
@@ -214,7 +203,6 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
     for (const { id } of candidates) {
       const secret = await internal.load(tx, id, 'none');
       if (!(await internal.access(tx, actor.membershipId, secret)).use) continue;
-      // A temporary secret is offered only in the chat or task run it belongs to (P8, P45).
       if (secret.lifetime === 'conversation' && !(secret.origin && sameOrigin(secret.origin, origin))) continue;
       if (field.placement && !samePlacement(field.placement, secret.placement)) continue;
       const own = z
@@ -291,10 +279,6 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
   }
 
   return {
-    /**
-     * Records a request in the caller's transaction, which also pauses the chat turn or task run. The caller
-     * checks the origin belongs to `membershipId`.
-     */
     async create(
       tx: SecretTransaction,
       input: {
@@ -326,7 +310,6 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
       return { secretRequestId: id, destinations };
     },
 
-    /** The form for the member a request is addressed to (P5-P8, P41). */
     async view(workspaceId: string, principal: SecretsPrincipal, id: string): Promise<SecretRequestView> {
       return internal.authorized(workspaceId, principal, async (tx, actor) => {
         let row = await loadRequest(tx, id);
@@ -361,7 +344,6 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
       });
     },
 
-    /** Stores new values, links chosen secrets and resumes the agent, all at once (P9, P12, P13, P41, P45). */
     async submit(workspaceId: string, principal: SecretsPrincipal, id: string, raw: SubmitRequestInput) {
       if (!secrets.capabilities().enabled) throw new SecretError('disabled');
       const input = submitRequestSchema.parse(raw);
@@ -430,7 +412,6 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
       );
     },
 
-    /** The member declines; the agent continues without the secret (P10). */
     async decline(
       workspaceId: string,
       principal: SecretsPrincipal,
@@ -464,10 +445,6 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
       );
     },
 
-    /**
-     * How a task's request ended, for the run that waits on it, in the caller's transaction. An overdue request is
-     * expired here; `waiting` means the owner has not answered yet.
-     */
     async outcome(
       tx: AuthorizationTransaction,
       workspaceId: string,
@@ -499,10 +476,6 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
       return { status: 'provided', references };
     },
 
-    /**
-     * The forms a task's current run sent to this member, newest first, for the task page. Other members see none,
-     * since only the owner may answer them.
-     */
     async forTask(workspaceId: string, principal: SecretsPrincipal, taskId: string): Promise<TaskSecretRequest[]> {
       return internal.authorized(workspaceId, principal, async (tx, actor) => {
         const ids = z.array(z.object({ id: z.uuid() })).parse(
@@ -558,7 +531,6 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
       });
     },
 
-    /** Where a request a member may answer came from, so a task waiting on it can be woken. */
     async origin(workspaceId: string, principal: SecretsPrincipal, id: string): Promise<RequestOrigin> {
       return internal.authorized(workspaceId, principal, async (tx, actor) => {
         const row = await loadRequest(tx, id, false);
@@ -567,17 +539,8 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
       });
     },
 
-    /**
-     * Cancels the open requests of a chat or task run and deletes its temporary secrets, in the caller's
-     * transaction (P11, P46). The caller has already stopped the turn or run, so nothing is resumed.
-     */
     endOrigin,
 
-    /**
-     * Expires overdue requests, ends the forms and temporary secrets of deleted chats and ended task runs, and
-     * deletes expired secrets.
-     * Run by the worker sweep (P11, P46, P47).
-     */
     async sweep(workspaceId: string) {
       const expired = await secrets.transaction(workspaceId, 'write', async tx => {
         const rows = z.array(requestRowSchema).parse(
@@ -638,7 +601,6 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
       };
     },
 
-    /** The references a member holds in this chat or task run, for `secrets.list` and `api.request` (P15). */
     async references(tx: SecretTransaction, membershipId: string, origin: SecretOrigin) {
       const rows = z
         .array(z.object({ id: z.uuid(), field_id: z.string(), secret_id: z.uuid(), origin: z.unknown() }))
@@ -656,7 +618,6 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
       for (const row of rows) {
         const secret = await internal.load(tx, row.secret_id, 'none');
         const rights = await internal.access(tx, membershipId, secret);
-        // Expired and suspended secrets stay listed so the agent can say why a call failed.
         if (rights.status === 'deleted' || (rights.status === 'active' && !rights.use)) continue;
         const destinations = z
           .array(z.object({ kind: z.enum(['host', 'endpoint']), value: z.string() }))

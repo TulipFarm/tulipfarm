@@ -38,20 +38,13 @@ const defaultSandbox: KnowledgeParserSandbox = {
   readMedia: (...args) => retryTransientParse(() => readKnowledgeMedia(...args)),
 };
 
-/** The document's text in reading order, one segment per page, slide or sheet, with recognized media in place. */
 export type KnowledgeSegments = {
   segments: { location: KnowledgeLocation; markdown: string }[];
   gaps: CoverageGap[];
-  /** Media whose recognition failed, read past under `failedRecognition: 'count'`. */
   failedRecognitions: number;
   pages: number;
 };
 
-/**
- * Extracts a document in the sandbox and recognizes its media on the host, keeping each page, slide or sheet as its
- * own segment. Media that isn't recognized becomes a coverage gap; a document left with no text is `ocr-required`,
- * with reason `recognition-unavailable` when under the `images` rules a recognizer refused units, as for credits.
- */
 export async function readKnowledgeSegments(
   input: KnowledgeParseInput,
   recognition: KnowledgeRecognitionOptions = {},
@@ -94,10 +87,6 @@ export async function readKnowledgeSegments(
   };
 }
 
-/**
- * Parses a document in the sandbox, recognizes its media on the host and chunks the merged result.
- * Media that isn't recognized becomes a coverage gap; a revision left with no text is `ocr-required`.
- */
 export async function parseKnowledgeDocument(
   input: KnowledgeParseInput,
   recognition: KnowledgeRecognitionOptions = {},
@@ -144,18 +133,15 @@ interface MediaOutcome {
   recognized: Map<string, Extract<MediaRecognition, { kind: 'recognized' }>>;
   gaps: CoverageGap[];
   failed: number;
-  /** Set when at least one media item went through the recognizer or its cache. */
   used?: MediaRecognizer;
 }
 
 const imageTypes = new Set(['png', 'jpeg', 'gif', 'webp', 'bmp']);
 
-/** Whether the input is itself a raster image, judged from its header alone. */
 function standaloneImage(input: KnowledgeParseInput) {
   return imageTypes.has(sniffImage(Buffer.from(input.bytes)).type);
 }
 
-/** A file that is itself an image: one passage holding one image unit, read whole by the sandbox. */
 function imageExtraction(input: KnowledgeParseInput): KnowledgeExtraction {
   const location = { kind: 'passage' } as const;
   return {
@@ -179,13 +165,6 @@ function imageExtraction(input: KnowledgeParseInput): KnowledgeExtraction {
   };
 }
 
-/**
- * Recognition for one file: identical bytes are recognised once, the cache answers before the model and at most
- * `recognitionConcurrency` calls run at once. Under the `images` rules the first `recognitionsPerFile` distinct units
- * are recognised, cached or not, and the rest are `limit`; an unavailable recognition, such as a refused credit
- * reservation, affects only its unit. Without them, model calls past `recognitionsPerRevision` are `limit` and the
- * first unavailable recognition makes every later unit unavailable.
- */
 function fileRecognition(
   recognizer: MediaRecognizer,
   { cache, signal, failedRecognition = 'throw', images, source }: KnowledgeRecognitionOptions,
@@ -242,11 +221,9 @@ function fileRecognition(
       }
       return result;
     },
-    /** The outcome for bytes this file already recognised, without reading them again. */
     seen(sha256: string | undefined) {
       return sha256 === undefined ? undefined : results.get(sha256);
     },
-    /** Under the `images` rules, whether the file has reached its cap and every new unit is `limit`. */
     get full() {
       return full();
     },
@@ -259,12 +236,6 @@ function fileRecognition(
   };
 }
 
-/**
- * The one entry point for recognising the units of a file, used by chat, tasks and, through
- * `readKnowledgeSegments`, Knowledge: the cache, deduplication, concurrency, the per-file cap and per-unit credit
- * failures. The recognizer is bound by the host to the requester who pays and the model that reads. Outcomes are in
- * unit order.
- */
 export async function recognise(
   units: readonly RecognitionUnit[],
   options: KnowledgeRecognitionOptions & { recognizer: MediaRecognizer },
@@ -298,7 +269,6 @@ async function recognizeMedia(
     else gap(item, result.kind);
   };
 
-  // Identical stored media is recognized once; rendered pages are deduplicated after rendering.
   const queue = [...extraction.media];
   const pending: Promise<void>[] = [];
   let failure: unknown;
@@ -308,7 +278,6 @@ async function recognizeMedia(
       break;
     }
     if (recognition.full) {
-      // Media past the cap is never read; a repeat of media already recognised keeps its outcome.
       for (const item of queue.splice(0)) {
         const seen = recognition.seen(item.sha256);
         if (seen)
@@ -392,7 +361,6 @@ function label(item: MediaItem): string {
   return item.kind === 'page' ? 'Page image' : 'Image';
 }
 
-/** Model output is untrusted text: no control characters, placeholders or unbalanced code fences. */
 function clean(text: string): string {
   let value = stripPlaceholderMarkers(text)
     .replace(/\r\n?/g, '\n')
@@ -404,7 +372,6 @@ function clean(text: string): string {
   return value;
 }
 
-/** Recognised text as Markdown; `labelled` starts it with `[Recognised image]` so readers can tell it from file text. */
 export function renderRecognition(
   item: Pick<MediaItem, 'kind' | 'alt'>,
   result: Extract<MediaRecognition, { kind: 'recognized' }>,
@@ -422,7 +389,6 @@ function recognitionMarkdown(
   const description = clean(result.description).replace(/\s*\n\s*/g, ' ');
   if (item.kind === 'page')
     return [text, description && `**Image description:** ${description}`].filter(Boolean).join('\n\n');
-  // An embedded image must not restructure the document around it.
   const body = text.replace(/^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/gm, '**$1**');
   const alt = clean(item.alt).replace(/\s*\n\s*/g, ' ');
   return [

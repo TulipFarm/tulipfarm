@@ -19,11 +19,6 @@ import { conversationKeys } from './queries';
 const chatId = z.uuid();
 const projectId = z.uuid();
 
-/**
- * The first reads a workspace page makes, keyed and loaded exactly as its queries do, so the
- * router can start them during workspace admission. Search, archive and paging all start at
- * their defaults on a fresh page.
- */
 export function workspacePageReads(
   workspaceId: string,
   slug: string,
@@ -73,12 +68,10 @@ const projectsKey = z.tuple([z.literal('projects'), z.literal('list')]);
 const pinnedKey = z.tuple([z.literal('conversations'), z.literal('list'), z.literal('pinned')]);
 const creditsKey = JSON.stringify(creditKeys.balance());
 const recentKeys = new Set(ownRecentSections.map(section => JSON.stringify(recentKey(section))));
-// The Models page rail reads each plan connection; keeping the last answer lets a reload show it at once.
 const chatGptKey = z.tuple([z.literal('models'), z.literal('chatgpt-connection')]);
 const tokenPlanKey = z.tuple([z.literal('models'), z.enum(['claude-connection', 'copilot-connection'])]);
 const matches = (schema: z.ZodType) => (key: QueryKey) => schema.safeParse(key).success;
 
-/** The first pages of these reads persist, so a return visit shows them before the network answers. */
 export const persistedPageReads: PersistedRead[] = [
   { name: 'chat-list', limit: 4, match: matches(listKey), schema: chatListSchema },
   { name: 'chat-history', limit: 12, match: matches(historyKey), schema: chatHistorySchema },

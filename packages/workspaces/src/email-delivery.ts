@@ -41,7 +41,6 @@ export function decryptEmailDelivery(id: string, input: unknown, keys: EmailDeli
 }
 
 export function createEmailDeliveryStore(pool: Pick<Pool, 'query'>, keys: EmailDeliveryKeys) {
-  // The delivery expires with the link: 15 minutes for a magic link, an hour for a password reset.
   async function enqueueLink(kind: 'magic-link' | 'password-reset', email: string, url: string) {
     try {
       const id = randomUUID();

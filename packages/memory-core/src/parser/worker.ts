@@ -37,7 +37,6 @@ async function main(): Promise<void> {
     };
     if (request.mode === 'media') {
       const { header, bytes } = await readMedia(input, request.items);
-      // One JSON line, then the raw bytes of ready items in header order.
       await write(Buffer.concat([Buffer.from(`${JSON.stringify(header)}\n`), ...bytes]));
       return;
     }

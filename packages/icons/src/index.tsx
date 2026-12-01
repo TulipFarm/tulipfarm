@@ -1,6 +1,3 @@
-// Every icon has its own module in ./icons/ so pages load only the icons they use.
-// To change an icon everywhere, point its module at another Hugeicons glyph.
-// Sizes and stroke width live in ./icons/create-icon.tsx.
 export { iconSizes, iconStrokeWidth } from './icons/create-icon.tsx';
 export type { IconComponent, IconProps, IconSize } from './icons/create-icon.tsx';
 export { AddCircleIcon } from './icons/add-circle.tsx';

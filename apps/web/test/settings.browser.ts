@@ -114,7 +114,6 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       const input = raw ? JSON.parse(raw) : undefined;
       current.requests.push({ method: request.method, path, input });
       if (request.method === 'POST' && path === '/v1/user/visit') return send({ firstSession: false });
-      // Opening a workspace records it as last used (cloud a5272032 #972, lib/workspaces.ts:33).
       if (request.method === 'PUT' && path === '/v1/workspaces/acme/last-used') {
         response.writeHead(204);
         response.end();
@@ -128,7 +127,6 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
         if (path === `${base}/assignment-limits`)
           return send({ workspace: 10, timeZone: 'UTC', dailyCredits: null, agents: [] });
         if (path === '/v1/auth/options') return send({ turnstileSiteKey: null, google: true, magicLink: true });
-        // The workspace shell's background reads, answered as cloud's own mock does (cloud 866ec800 #1080, features/tables/workspace-members-mock-api.ts:267-273).
         if (path === '/v1/google-workspace/availability') return send({ configured: false });
         if (path === `${base}/google-workspace`) return send({ status: 'disconnected' });
         if (path === `${base}/slack/status`)
@@ -157,10 +155,8 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
             canManage: current.role === 'admin',
           });
         if (path === `${base}/governance/directory`) return send({ members: [] });
-        // The Members page also lists people added by hand; this workspace has none to show.
         if (path === `${base}/workspace-members`) return send({ error: 'not-found' }, 404);
         if (path === `${base}/subscriptions`) return send({ subscriptions: [] });
-        // Model sources read the Claude and Copilot token plans, which are off here.
         for (const provider of ['claude', 'copilot'])
           if (path === `${base}/${provider}/connection`) return send({ error: `${provider}-plan-disabled` }, 404);
         if (path === `${base}/chatgpt/connection`)
@@ -403,7 +399,6 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
     for (let i = 0, last = 'no response'; ; i++) {
       assert.equal(vite.exitCode, null, output);
       if (
-        // On CI Vite colours its output, styling the port separately.
         stripVTControlCharacters(output).includes(origin) &&
         (await fetch(origin).then(
           r => ((last = `HTTP ${r.status}`), r.ok),
@@ -486,7 +481,6 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
           assert.equal(reads().length, 0, 'Restoration must wait for a deliberate check');
           await check.click();
           await page.getByText(/Could not check whether your change was saved/).waitFor();
-          // The transport resends a GET once after a 503, so one deliberate check makes two requests.
           assert.equal(reads().length, 2, 'One deliberate check and its single transport resend');
           await page.evaluate(() => {
             window.dispatchEvent(new Event('focus'));
@@ -683,7 +677,6 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       await page.getByRole('button', { name: 'Keep editing' }).click();
       assert.equal(await page.getByLabel('Workspace name', { exact: true }).inputValue(), 'Unsaved');
       await page.getByRole('button', { name: 'Reset name' }).click();
-      // Members and Teams share one link; the Teams tab keeps that link current.
       for (const [label, heading, tab] of [
         ['Members & teams', 'Members & teams', 'Teams'],
         ['Table access', 'Table access'],

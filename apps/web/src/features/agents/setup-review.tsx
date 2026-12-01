@@ -30,7 +30,6 @@ export function setupTriggerLabel(
   return trigger.kind === 'github' ? describeGitHubTrigger(trigger, names) : triggerLine(trigger, tableNames);
 }
 
-/** Trigger names for a setup, with GitHub repositories, accounts and watched tables named rather than numbered. */
 export function useSetupTriggerNames(workspaceId: string, triggers: readonly SetupTrigger[]) {
   const names = useGitHubNames(
     workspaceId,

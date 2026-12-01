@@ -4,29 +4,20 @@ import { layoutSchema } from '@tulipfarm/conversations/layout-contracts';
 import { createSlackCanvas, slackReplyMessage } from '@tulipfarm/slack';
 import { parseSlackSurface, type SlackMessage } from '@tulipfarm/slack-presentation';
 
-/** What a follow-up event carries besides the request it continues: the reply it came from and the text it sends. */
 export const followUpSchema = z.strictObject({
   parentEventId: z.uuid(),
   text: z.string().min(1).max(4000),
 });
 export type FollowUp = z.infer<typeof followUpSchema>;
 
-// A message's markdown blocks share a 12,000 character limit; the rest is left for the cut notice.
 const reportLimit = 11500;
 
-/** A report as one markdown block, cut at a paragraph when it is longer than a message holds. */
 export function reportText(report: string): string {
   if (report.length <= reportLimit) return report;
   const cut = report.lastIndexOf('\n\n', reportLimit);
   return `${report.slice(0, cut > reportLimit / 2 ? cut : reportLimit).trimEnd()}\n\n_The report is cut here because it is too long for one Slack message._`;
 }
 
-/**
- * The Slack message for a reply laid out with `slack_render`, or `undefined` for a text reply, which is sent as
- * Markdown. A report becomes a canvas when the installation may create one; the reply links it. When the canvas
- * cannot be made, the reply carries the report itself.
- * `reserve` leaves room for blocks the caller adds, such as review cards.
- */
 export async function slackLayoutPresentation(input: {
   layout: unknown;
   token: string;
@@ -51,7 +42,6 @@ export async function slackLayoutPresentation(input: {
         })
       : undefined;
   const room = 50 - (input.reserve ?? 0);
-  // Without a canvas, such as on a free Slack plan, the full report is posted in the reply instead of its preview.
   const blocks = slack.report && !canvas ? [{ type: 'markdown', text: reportText(slack.report) }] : slack.blocks;
   const build = (echo: boolean, feedback: boolean) =>
     slackReplyMessage({

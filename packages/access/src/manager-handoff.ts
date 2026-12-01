@@ -2,8 +2,6 @@ import { escapeIdentifier } from 'pg';
 import { z } from 'zod';
 import type { AuthorizationTransaction } from './index.ts';
 
-// A departure removes manager authority held directly by a person, through one team, or through
-// every member of a deleted team. Forced removal by an admin is not a departure and locks items instead.
 export type ManagerDeparture =
   | { kind: 'member'; membershipId: string }
   | { kind: 'enrollment'; membershipId: string; teamId: string }
@@ -13,10 +11,8 @@ type ManagerSource = {
   kind: string;
   table: string;
   item: string;
-  // Internal SQL over the grant row `g`, selecting rows that confer management.
   manages: string;
   principals: 'person' | 'team' | 'both';
-  // Internal SQL over the item row `i`, selecting items that can still be managed.
   live?: { table: string; condition: string };
 };
 
@@ -58,7 +54,6 @@ const sources: readonly ManagerSource[] = [
     manages: "g.permission='manage'",
     principals: 'team',
   },
-  // Workspaces below common version 4 have no archived_at column; the JSON read treats it as absent there.
   {
     kind: 'workflow',
     table: 'tf_workflow_grants',
@@ -134,8 +129,6 @@ function managerRows(tx: AuthorizationTransaction, source: ManagerSource) {
   return rows;
 }
 
-// True when the departure would leave a currently managed item without any current manager.
-// Items that are already managerless stay locked and do not block the departure.
 export async function departureNeedsManagerHandoff(tx: AuthorizationTransaction, departure: ManagerDeparture) {
   const rows = sources.flatMap(source => managerRows(tx, source));
   if (!rows.length) return false;

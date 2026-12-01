@@ -31,7 +31,6 @@ function call(overrides) {
   };
 }
 
-/** Runs `work` as the workspace's runtime role, at `commonVersion`, and rolls back. */
 async function asRuntime(db, workspace, commonVersion, work) {
   const client = await connect(db.login(workspace));
   try {
@@ -69,10 +68,8 @@ test(
       );
       const agent = randomUUID();
       const records = [
-        // Two credit calls billed in the ledger, one by the admin and one by Mia.
         call({ membershipId: admin }),
         call({ membershipId: mia, modelId: 'grok-4-6', modelProvider: 'xai' }),
-        // The admin's plan answered the same model, under its plan family id, after Tom's plan hit its limit.
         call({
           membershipId: admin,
           modelId: 'chatgpt-gpt-6-sol',
@@ -83,7 +80,6 @@ test(
         }),
         call({ membershipId: mia, paidBy: 'plan', modelProvider: 'copilot', connectionId: miaPlan }),
         call({ membershipId: tom, paidBy: 'plan', modelProvider: 'claude', connectionId: tomPlan, agentId: agent }),
-        // An API key call served on another route of the same model, by Tom's agent.
         call({
           membershipId: tom,
           modelId: 'gpt-6-sol-openai',
@@ -101,14 +97,12 @@ test(
           VALUES ($1,$2,$3,'chat',$4,$4,$5,'prices-test')`,
             [record.id, record.flowId, record.modelId, (100n * pico).toString(), pico.toString()],
           );
-        // A credit call from before usage was recorded, with only its ledger row, and one outside the range.
         await tx.client.query(
           `INSERT INTO ${at('tf_credit_usage')} (id,flow_id,model_id,activity,reserved,charged,provider_pico_usd,pricing_revision,created_at)
         VALUES ('old-in-range',$1,'gpt-6-sol','agent',$2,$2,$3,'p',now()-interval '2 days'),
                ('old-out-of-range',$1,'gpt-6-sol','agent',$2,$2,$3,'p',now()-interval '40 days')`,
           [randomUUID(), (50n * pico).toString(), pico.toString()],
         );
-        // Recording the same call again, as a retried settlement does, writes it once.
         await recordModelUsage(tx, [records[0]]);
 
         const canonical = id => (/^(chatgpt-)?gpt-6-sol(-openai)?$/.test(id) ? 'gpt-sol' : id);

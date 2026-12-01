@@ -1,9 +1,5 @@
 import { loadSecretFiles } from './secret-files.ts';
 
-/**
- * Where agents drive browsers: a browser host that runs one isolated Chromium context per browser session.
- * Undefined while BROWSER_HOST_ENDPOINT is unset, which turns browser use off.
- */
 export function browserHostConfiguration(env: NodeJS.ProcessEnv = process.env) {
   loadSecretFiles(env, ['BROWSER_HOST_TOKEN']);
   if (!env.BROWSER_HOST_ENDPOINT) return undefined;

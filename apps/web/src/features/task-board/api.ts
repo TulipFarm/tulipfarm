@@ -33,7 +33,6 @@ export const taskActivitySchema = z.object({
   comments: z.array(z.object({ rowId: z.uuid(), count: z.number() })),
   me: z.uuid(),
 });
-/** Every task's key, such as TUL-042, by row. */
 export const taskKeysSchema = z.object({
   tableId: z.uuid().nullable(),
   keys: z.array(z.object({ rowId: z.uuid(), key: z.string(), number: z.number().int().nonnegative() })),
@@ -58,10 +57,8 @@ export async function readTaskActivity(workspaceId: string, signal: AbortSignal)
   return taskActivitySchema.parse(value);
 }
 
-/** Most tasks the page loads. Older ones stay in the Tasks table. */
 export const taskPageLimit = 300;
 
-/** Reads the Tasks table's rows a page at a time, up to `taskPageLimit`. */
 export async function readTaskRows(api: TableApi, table: TableDefinition, signal: AbortSignal) {
   const records: TableDataRow[] = [];
   let after: string | undefined;
@@ -115,7 +112,6 @@ const laneOf = (state: RunState | null): Lane =>
           ? 'done'
           : 'todo';
 
-/** Joins each row with its agent assignment. The assignment's state wins, since the row's Run state can lag it. */
 export function taskCards(records: readonly TableDataRow[], activity: TaskActivity | undefined): TaskCard[] {
   const assignments = new Map(activity?.tasks.map(task => [task.rowId, task]));
   const comments = new Map(activity?.comments.map(item => [item.rowId, item.count]));

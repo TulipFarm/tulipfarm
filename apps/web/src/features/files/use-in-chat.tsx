@@ -30,10 +30,6 @@ import type { GoogleBinding, GoogleFileMetadata } from './google-api';
 import { SharingDialog, type FinalFocus } from './sharing';
 import { PrivateMark } from '@/components/private-mark';
 
-/**
- * Where the references go, and how far the audience check has got.
- * A personal chat's audience is the sender alone, so only shared (project) chats are checked.
- */
 type Step =
   | { kind: 'choose' }
   | { kind: 'checking'; chat: ChatDestination }
@@ -48,7 +44,6 @@ const reference = (file: FileSummary): FileReference => ({
   mediaType: file.mediaType ?? '',
   size: file.size,
 });
-/** A task draft shares the chat draft store under `task:<id>`, so its references survive navigation the same way. */
 type Target = { kind: 'new' } | { kind: 'chat'; chat: ChatDestination } | { kind: 'task'; task: TaskDestination };
 const draftTarget = (target: Target) =>
   target.kind === 'new' ? 'new' : target.kind === 'chat' ? target.chat.id : `task:${target.task.id}`;
@@ -59,7 +54,6 @@ const draftName = (target: Target) =>
       ? `The draft in “${target.chat.title}”`
       : `Your next message to “${target.task.title}”`;
 
-/** Adds references to the target's draft and opens it, or explains why the draft has no room. */
 function usePlace(owner: DraftOwner, workspaceSlug: string, onClose: () => void) {
   const navigate = useNavigate();
   return (target: Target, references: readonly FileReference[]): string | null => {
@@ -78,7 +72,6 @@ function usePlace(owner: DraftOwner, workspaceSlug: string, onClose: () => void)
   };
 }
 
-/** Places Files references into a chat's editable draft. Nothing is sent until the person sends it from the chat. */
 export function UseInChatDialog({
   api,
   workspaceId,
@@ -115,7 +108,6 @@ export function UseInChatDialog({
     setFull(placeReferences(target, selected.map(reference)));
   }
 
-  /** `recheck` keeps the review open after a grant so the person sees the result before adding. */
   async function check(chat: ChatDestination, selected: FileSummary[], recheck = false) {
     setFull(null);
     if (!chat.projectId) {
@@ -332,7 +324,6 @@ export function UseInChatDialog({
           invite={{ reason: 'in this chat', people: granting.people }}
           onClose={() => {
             setGranting(null);
-            // The review dialog reclaims focus when the nested sharing dialog closes; move it to the review after that.
             setTimeout(() => review.current?.focus());
             void check(step.chat, files, true);
           }}
@@ -342,7 +333,6 @@ export function UseInChatDialog({
   );
 }
 
-/** One file's audience result. `place` names the destination, such as "this chat"; `fallback` adds an alternative to asking a manager. */
 export function FileStatus({
   file,
   audience,
@@ -397,7 +387,6 @@ export function FileStatus({
   );
 }
 
-/** `tasks` adds the person's own agent tasks as destinations. A task's audience is its owner alone, so Google references may go there too. */
 function Destinations({
   api,
   newChat,
@@ -510,7 +499,6 @@ const taskLabels: Partial<Record<TaskDestination['status'], string>> = {
   failed: 'Stopped',
 };
 
-/** Tasks the person started that take a message now. A task is private to its owner, so no audience check applies. */
 function TaskDestinations({
   workspaceId,
   query,
@@ -589,10 +577,6 @@ function TaskDestinations({
   );
 }
 
-/**
- * Places a Google Drive reference into a personal chat draft. Google controls who can open the file and TulipFarm can check
- * only the sender, so project chats aren't offered. The reference keeps the Google integration it was chosen through.
- */
 export function UseGoogleFileInChatDialog({
   workspaceId,
   workspaceSlug,

@@ -19,7 +19,6 @@ test('media spans and failure logs keep counts, sizes, media types and outcomes,
   const lines = [];
   t.mock.method(process.stdout, 'write', chunk => void lines.push(String(chunk)));
 
-  // Values a careless caller might pass: a filename riding on the media type, text in place of an outcome, a URL.
   const leaky = {
     'media.kind': 'video',
     'media.type': 'image/png; name="PRIVATE.png"',
@@ -43,7 +42,6 @@ test('media spans and failure logs keep counts, sizes, media types and outcomes,
     report.media(leaky);
     report.media({ 'media.outcome': 'image', 'media.type': 'image/png', 'media.bytes': 2048 });
   });
-  // A generated image delivered to Slack records its type, size and delivery outcome, never its name.
   await observeMedia(
     'media.deliver',
     { 'media.kind': 'image', 'media.type': 'image/png; name="PRIVATE.png"', 'media.bytes': 2048 },
@@ -53,7 +51,6 @@ test('media spans and failure logs keep counts, sizes, media types and outcomes,
   const media = span => Object.fromEntries(Object.entries(span.attributes).filter(([key]) => key.startsWith('media.')));
   const [recognize, generate, deliver] = spans.getFinishedSpans();
   assert.equal(recognize.name, 'media.recognize');
-  // A rejected value replaces the earlier one on the span, so the key is dropped rather than kept stale.
   assert.deepEqual(media(recognize), { 'media.outcome': 'failed' });
   assert.equal(generate.name, 'image_generation gpt-image-1');
   assert.deepEqual(media(generate), {

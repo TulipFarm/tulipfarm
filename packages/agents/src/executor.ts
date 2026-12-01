@@ -130,11 +130,6 @@ import {
 
 export { createAgentStore } from './store.ts';
 
-/**
- * Whether a run may upload this file: the owner attached it to the task, or one of the task's own completed calls, in
- * any generation, saved it as a browser download or a generated image. Files has no provenance, so the task's recorded
- * results are the record.
- */
 async function taskFileAllowed(tx: Transaction, taskId: string, fileId: string): Promise<boolean> {
   const found = await tx.client.query(
     `SELECT 1 FROM ${relation(tx, 'tf_agent_task_messages')} m CROSS JOIN LATERAL jsonb_array_elements(m.sources) s
@@ -154,7 +149,6 @@ async function taskFileAllowed(tx: Transaction, taskId: string, fileId: string):
 export { toolCallSchema, executionIdsSchema } from './contracts.ts';
 
 type Runtime = AgentStorage;
-// How soon a run's image requests learn the run stopped.
 const imageHeartbeatMs = 3_000;
 type Transaction = Parameters<Parameters<Runtime['transaction']>[2]>[0];
 type Options = {
@@ -169,18 +163,12 @@ type Options = {
   externalGuard?: ExternalRunGuard | undefined;
   internalActivity?: (transaction: Transaction, ids: ExecutionIds) => Promise<void>;
   knowledge?: KnowledgeToolsFactory | undefined;
-  /** Generates images for `images.generate` in runs; without it, the call is refused. */
   images?: RunImages | undefined;
-  /** Keeps task `api.request` response bodies for `files.read`; without it, or with the flag off, they are omitted. */
   reading?: TaskFileReading | undefined;
-  /** Task `secrets.*` tools and what task `api.request` may reach; without it, both are refused or public only. */
   taskSecrets?: TaskSecretsAccess | undefined;
-  /** The browser task `browser.*` tools use; without it, they are refused. */
   browser?: TaskBrowser | undefined;
-  /** Runs `coding.run` for a saved-agent task; without it, the tool is refused. */
   codingRuns?: TaskCodingRuns | undefined;
 };
-/** Runs `coding.run` for a saved-agent task; returns `{ kind: 'waiting' }` when dispatched asynchronously. */
 export type TaskCodingRuns = {
   run(input: {
     workspaceId: string;
@@ -191,34 +179,23 @@ export type TaskCodingRuns = {
     call: CodingRunCall;
   }): Promise<{ kind: 'waiting' } | TaskCodingRunResult>;
 };
-/** The cloud browser of agents' runs. */
 export type TaskBrowser = {
   client: BrowserHostClient;
-  /** The secrets `browser.signIn` types, held by the run; absent while secrets are turned off. */
   secrets?:
     | ((holder: { workspaceId: string; actor: HumanActor; origin: TaskSecretOrigin }) => BrowserSecrets)
     | undefined;
-  /** Meters the run's browser time; absent when resources are not metered. */
   meter?: ((run: { workspaceId: string; taskId: string; sessionId: string }) => BrowserMeter | undefined) | undefined;
-  /**
-   * Files, where downloads are saved to the folder a call names and from which `browser.upload` reads the files
-   * attached to the run or saved by it, as the run's owner. Without it, runs neither save downloads nor upload.
-   */
   files?: (FileOutputStore & FolderLibrary) | undefined;
-  /** Loads a browser login into a session; throws when the run's owner may not use it. */
   loadLogin?:
     | ((input: { workspaceId: string; actor: HumanActor; sessionId: string; loginId: string }) => Promise<void>)
     | undefined;
 };
-/** A task run's secret forms, the secrets it holds and the operator's private hosts. */
 export type TaskSecretsAccess = {
   tools: TaskSecretTools;
   privateHosts: SendApiCallOptions['privateHosts'];
-  /** Absent while secrets are turned off. */
   held?: (holder: { workspaceId: string; actor: HumanActor; origin: TaskSecretOrigin }) => ApiCallSecrets;
 };
 type TaskSecretOrigin = { kind: 'task'; taskId: string; runId: string };
-/** What runs generate images with. The model is the one pinned on the run at admission. */
 export type RunImages = {
   files: ImageOutputStore;
   choose(tx: Transaction, runId: string): Promise<{ model: ImageModelChoice; generate: ImageGenerator }>;
@@ -250,8 +227,6 @@ const githubTaskHandoffs = {
   },
 } as const;
 
-// A parallel batch call's synchronous settlement ends the shared reservation, so
-// an in-flight sibling waits for a fresh reservation instead of being blocked.
 class TaskWorkFenced extends AccessDenied {}
 
 async function requireIssueAccess(
@@ -269,10 +244,6 @@ async function requireIssueAccess(
   if (!source.rowCount) throw new AccessDenied();
 }
 
-/**
- * Hides why a tool call could not run: an unexpected error's text can carry workspace data. A connection-wait or lock
- * timeout is kept as the cause, so tool telemetry records its code instead of `unclassified`; Temporal retries the step.
- */
 function executionUnavailable(error: unknown) {
   return new Error('Agent tool execution unavailable', transientFailure(error) ? { cause: error } : undefined);
 }
@@ -314,10 +285,6 @@ export function createAgentExecutor(options: Options) {
     });
   }
 
-  /**
-   * Runs a task's `browser.*` call in the task's own session. A hand-off completes at once and leaves the task needing
-   * the owner's answer, with the agent's request as its message; their reply continues the run.
-   */
   async function runTaskBrowser(
     ids: ExecutionIds,
     call: Extract<ToolCall, { tool: `browser.${string}` }>,
@@ -383,7 +350,6 @@ export function createAgentExecutor(options: Options) {
         error: 'browser-unavailable',
         instruction: 'Browser use is not available here. Finish without the browser and say why.',
       });
-    // A hand-off made before a reply could continue the run still waits for a hand back, until its deadline.
     if (call.tool === 'browser.handoff' && task.waitingUntil) {
       if (Date.parse(task.waitingUntil) > Date.now()) return 'waiting';
       await browser.client.close(sessionId).catch(() => undefined);
@@ -415,7 +381,6 @@ export function createAgentExecutor(options: Options) {
                 origin: { kind: 'task', taskId: task.taskId, runId: ids.runId },
               })
           : undefined,
-        // Preselected logins load only when the run's owner may use them now; any other is skipped.
         opened: async () => {
           for (const loginId of task.settings?.logins ?? [])
             await browser
@@ -438,10 +403,6 @@ export function createAgentExecutor(options: Options) {
       : settle('completed', step.result);
   }
 
-  /**
-   * A run's Files for the browser: downloads go to the folder the call names, as the owner's files; uploads read, as
-   * the owner, only a file attached to the task or saved by one of its own calls.
-   */
   function taskBrowserFiles(
     files: FileOutputStore & FolderLibrary,
     ids: ExecutionIds,
@@ -551,7 +512,6 @@ export function createAgentExecutor(options: Options) {
     );
   }
 
-  /** `failed` receives a caught failure for the caller's tool log; without it, this function logs the failure itself. */
   async function perform(
     input: ExecutionIds,
     batch?: { work: TaskWork },
@@ -823,7 +783,6 @@ export function createAgentExecutor(options: Options) {
                       )
                     ).rows[0],
                   );
-                  // A task's images count against its credit allowance, in its flow; other runs bill in their own.
                   const task = binding
                     ? z
                         .object({ flow_id: z.uuid(), limits: z.object({ credits: z.number().int().nonnegative() }) })
@@ -1122,7 +1081,6 @@ export function createAgentExecutor(options: Options) {
                     ).rowCount
                   )
                     return 'waiting';
-                  // A hand-off already waiting keeps its deadline; it is checked again, never asked again.
                   const waiting = row.status === 'waiting' ? browserToolResultSchema.safeParse(row.result) : null;
                   await transaction.client.query(
                     `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
@@ -1299,7 +1257,6 @@ export function createAgentExecutor(options: Options) {
                   return 'completed';
                 }
                 if (row.status === 'failed' || row.status === 'blocked') return row.status;
-                // A record conflict is settled: the model is told to re-read, so it must not hold back that read.
                 const predecessor = await transaction.client.query(
                   `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed' AND NOT (status = 'failed' AND result = $3::jsonb) LIMIT 1`,
                   [ids.runId, row.sequence, JSON.stringify(recordConflict)],
@@ -1760,7 +1717,6 @@ export function createAgentExecutor(options: Options) {
             const billing = 'images' in outcome ? outcome.images : undefined;
             if (!options.images || actor.kind !== 'human' || !billing) throw new AccessDenied();
             const images = options.images;
-            // Every generation write re-checks that the run and this call are still live.
             const transaction = <T>(operation: (tx: Transaction) => Promise<T>) =>
               runtime.transaction(ids.workspaceId, agentCompatibility, async tx => {
                 await lockAuthorization(tx);
@@ -1768,11 +1724,9 @@ export function createAgentExecutor(options: Options) {
                 if (!(await work.live(tx))) throw new AccessDenied();
                 return operation(tx);
               });
-            // Holds settle and rows close even after the run stops, since the provider may already have billed.
             const ledger = <T>(operation: (tx: Transaction) => Promise<T>) =>
               runtime.transaction(ids.workspaceId, agentCompatibility, operation);
             const chosen = await transaction(async tx => images.choose(tx, ids.runId));
-            // Pausing, cancelling or running out of active time makes the guarded transaction refuse; requests then abort.
             const live = new AbortController();
             let beating = false;
             const heartbeat = setInterval(() => {
@@ -1792,7 +1746,6 @@ export function createAgentExecutor(options: Options) {
               {
                 workspaceId: ids.workspaceId,
                 actor,
-                // No person asked for this in a private chat, so images go only to a folder the call names.
                 autonomous: true,
                 origin: { kind: 'run', runId: ids.runId },
                 model: chosen.model,
@@ -2466,11 +2419,6 @@ export function createAgentExecutor(options: Options) {
   return { ...store, execute, executeBatch, readResult, activities: { executeAgentTool } };
 }
 
-/**
- * Settles a waiting saved-agent `coding.run` tool call with its final result and wakes the task's
- * status back to `pending` when no other calls in the run are still waiting. Returns `true` when
- * this call transitioned from `waiting` to `completed`.
- */
 export async function settleTaskCodingRun(
   runtime: AgentStorage,
   input: {

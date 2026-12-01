@@ -699,7 +699,6 @@ try {
       await check(`${workspace.label} ${capability} agent authorization read`, async () => {
         assert.equal((await client.query(`SELECT id FROM ${at('tf_agents')}`)).rowCount, 1);
       });
-      // The common baseline lets both roles read agent definitions and confirmation read tool calls, to check agent work.
       for (const table of [
         'tf_invitations',
         'tf_invitation_redemptions',

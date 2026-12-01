@@ -42,7 +42,6 @@ type Value =
   | { kind: 'single-select'; optionId: string }
   | { kind: 'multi-select'; optionIds: string[] }
   | { kind: 'relationship'; tableId: string; recordIds: string[] };
-/** Tables a template links to, by their seeded ids in the same workspace. */
 type Links = { contacts: string };
 type Template = {
   label: string;
@@ -290,7 +289,6 @@ async function readCatalog(context: SeedContext, workspaceId: string, tableId: s
   );
 }
 
-// Mirrors packages/tables/test/fixture.mjs: an activated generation is what an approved table proposal leaves behind.
 export async function ensureTable(
   context: SeedContext,
   workspace: ManifestWorkspace,
@@ -302,7 +300,6 @@ export async function ensureTable(
     throw new Error(`Unknown table template ${input.template}; choose ${Object.keys(tableTemplates).join(', ')}`);
   const label = input.label ?? template.label;
   const tableId = stableId('table', workspace.id, label);
-  // Linked tickets point at the first Contacts rows, so those rows must exist before tickets are written.
   if (template.linksContacts)
     await ensureTable(context, workspace, owner, {
       template: 'contacts',

@@ -2,7 +2,6 @@ import type { AppRuntimeState, AppServerSize } from '../app.ts';
 import type { AppId, AppOperationId, AppReleaseId } from '../ids.ts';
 import { rows, table, type AppTransaction } from './sql.ts';
 
-/** The host an operation is bringing up to serve next. */
 export type AppRuntimeCandidate = {
   readonly operationId: AppOperationId;
   readonly releaseId: AppReleaseId;
@@ -10,7 +9,6 @@ export type AppRuntimeCandidate = {
   readonly hostRef: string;
 };
 
-/** The running server of one server app. `hostRef` is the app host's own name for the live host. */
 export type AppRuntime = {
   readonly appId: AppId;
   readonly liveReleaseId: AppReleaseId | null;
@@ -18,10 +16,6 @@ export type AppRuntime = {
   readonly hostRef: string | null;
   readonly state: AppRuntimeState;
   readonly candidate: AppRuntimeCandidate | null;
-  /**
-   * The host the endpoint was last switched to, or a switch since may have moved it to, and the generation last
-   * reported, or null before the first switch.
-   */
   readonly endpoint: AppEndpoint | null;
   readonly updatedAt: string;
 };
@@ -76,7 +70,6 @@ export async function readAppRuntime(tx: AppTransaction, appId: AppId, lock = fa
   return row ? runtimeOf(row) : null;
 }
 
-/** Creates or replaces an app's runtime record and returns it as stored. The endpoint is kept as it was. */
 export async function putAppRuntime(tx: AppTransaction, runtime: Omit<AppRuntime, 'updatedAt' | 'endpoint'>) {
   const { candidate } = runtime;
   const [row] = await rows<RuntimeRow>(
@@ -108,10 +101,6 @@ export async function putAppRuntime(tx: AppTransaction, runtime: Omit<AppRuntime
   return runtimeOf(row!);
 }
 
-/**
- * Records the host a switch is about to move the endpoint to, keeping the stored generation. A switch the host applies
- * but no one records then still shows the endpoint off the live host, so reconcile moves it back.
- */
 export async function recordAppEndpointTarget(tx: AppTransaction, appId: AppId, hostRef: string) {
   await tx.client.query(
     `UPDATE ${table(tx, 'tf_app_runtimes')} SET endpoint_host_ref = $2, updated_at = clock_timestamp()
@@ -120,10 +109,6 @@ export async function recordAppEndpointTarget(tx: AppTransaction, appId: AppId, 
   );
 }
 
-/**
- * Records where an endpoint switch left the app's endpoint. A report older than the one stored is ignored, so a late
- * retry cannot move the record back.
- */
 export async function recordAppEndpoint(tx: AppTransaction, appId: AppId, endpoint: AppEndpoint) {
   await tx.client.query(
     `UPDATE ${table(tx, 'tf_app_runtimes')} SET endpoint_host_ref = $2, endpoint_generation = $3,

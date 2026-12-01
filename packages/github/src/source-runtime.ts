@@ -40,7 +40,6 @@ export type GitHubSourceFailure =
   | 'github-unavailable'
   | 'source-access-revoked'
   | 'source-changed';
-// Reverification could not reach GitHub, so the source stays refused but the denial is not evidence of revoked access.
 export class GitHubSourceUnavailable extends SourceAuthorizationUnavailable {
   readonly code: Extract<GitHubSourceFailure, 'github-rate-limited' | 'github-unavailable'>;
   constructor(code: GitHubSourceUnavailable['code']) {
@@ -63,11 +62,6 @@ type Proof = NonNullable<PersonalSource['proof']>;
 const personalCheckKey = (workspaceId: string, actor: HumanActor, source: PersonalSource) =>
   remoteSourceCheckKey(['github-personal', workspaceId, actor, source]);
 
-/**
- * Counts the sources a read just returned as checked, within the surrounding `withRemoteSourceCheckMemo`: the read
- * itself proved the actor's account can see them, so rereading them from GitHub straight after would add nothing.
- * Downloads and task sources still get their full check.
- */
 export function rememberFreshGitHubSources(
   workspaceId: string,
   actor: HumanActor,
@@ -78,18 +72,14 @@ export function rememberFreshGitHubSources(
       rememberRemoteSourceCheck(personalCheckKey(workspaceId, actor, source));
 }
 
-/** How many GitHub reads one source's check may make, such as rereading each target of a pinned search. */
 const rereadsPerSource = 32;
 
-// Running out of rereads proves nothing about access, so the source is unavailable rather than denied.
 function spendReread(limits: { attempts: number }) {
   if (limits.attempts++ >= rereadsPerSource) throw new GitHubSourceUnavailable('github-unavailable');
 }
 
-/** How many of a pinned search's access targets are reread from GitHub at once. */
 const accessTargetConcurrency = 8;
 
-/** Rereads a GitHub source with the actor's account and fails unless it still shows what the proof recorded. */
 async function verifyGitHubProof(
   source: PersonalSource,
   proof: Proof,
@@ -97,7 +87,6 @@ async function verifyGitHubProof(
   withCredential: <T>(operation: (credential: GitHubCredential) => Promise<T>) => Promise<T>,
   limits: { attempts: number; deadline: number },
 ) {
-  // Search pages carry volatile metadata (pushed_at, size, score), so a pinned search proves access by rereading its original targets.
   const pinnedSearch = proof.transport === 'rest' && proof.accessTargets !== undefined && !proof.download;
   let transient: GitHubSourceUnavailable['code'] | null = null;
   try {
@@ -192,7 +181,6 @@ async function verifyGitHubProof(
         }
         const targets = [...proof.accessTargets];
         let failure: { error: unknown } | undefined;
-        // Workers stop taking targets after the first failure and all settle before it is thrown.
         await Promise.all(
           Array.from({ length: Math.min(accessTargetConcurrency, targets.length) }, async () => {
             for (let operation = targets.shift(); operation && !failure; operation = targets.shift())
@@ -249,7 +237,6 @@ async function verifyGitHubProof(
     }
   } catch (error) {
     if (transient) throw new GitHubSourceUnavailable(transient);
-    // A deferred check reads the credential in its own transaction, which a busy pool can refuse; that revokes nothing.
     if (error instanceof StorageUnavailableError) throw error;
     if (error instanceof GitHubReadError && error.code === 'read-rate-limited')
       throw new GitHubSourceUnavailable('github-rate-limited');
@@ -266,10 +253,8 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
 ): T {
   const { oauth: configuration, readBindings: bindings } = githubRuntimeConfiguration(env);
   const keyring = configuration ? integrationCredentialKeyring(env) : null;
-  // Checks deferred by `deferRemoteSourceChecks` read the credential in short transactions of their own.
   const outside = createGitHubAccounts({ runtime, configuration, keyring });
   let batches: ReturnType<typeof createGitHubBatches> | undefined;
-  // Concurrent calls that defer the same check, such as the requests of one page load, share one GitHub reread.
   const inFlight = new Map<string, Promise<void>>();
   const once = (key: string, check: () => Promise<void>) => {
     let pending = inFlight.get(key);
@@ -279,7 +264,6 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
     }
     return pending;
   };
-  // Deferred batch checks need this wrapped runtime, so the batch's own GitHub sources are checked too.
   const outsideBatches = () =>
     (batches ??= createGitHubBatches({
       runtime: wrapped,
@@ -308,7 +292,6 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
         const accounts = createGitHubAccounts({ runtime: bound, configuration, keyring });
         const checked = new Set<string>();
         let attempts = 0;
-        // Starts with the first inline GitHub check, so time spent waiting for database locks does not count.
         let deadline: number | undefined;
         const check =
           (mode: 'snapshot' | 'access'): NonNullable<AuthorizationTransaction['requireGitHubSource']> =>
@@ -345,8 +328,6 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
             if (source.origin === 'task' && source.batchId) {
               if (attempts++ >= 32) throw new SourceAuthorizationUnavailable();
               const batchId = source.batchId;
-              // Batch checks may refresh the account's single-use token, which must not be rolled back with a
-              // deferred transaction, so a deferred batch check runs whole outside it, with its own deferred sources.
               const remote = remoteSourceCheck(
                 remoteSourceCheckKey(['github-batch', workspaceId, actor, source]),
                 async () => {
@@ -423,7 +404,6 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
               await requireUsable(accounts, workspaceId, actor, source);
             } else {
               deadline ??= Date.now() + 10000;
-              // Each source gets its own rereads, so several large search results in one call cannot exhaust them.
               await verifyGitHubProof(
                 source,
                 proof,
@@ -458,7 +438,6 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
         try {
           result = await operation(guarded);
         } catch (error) {
-          // A deferred check let this transaction continue as if the source were allowed, so nothing in it may commit.
           if (deferred) throw new RemoteSourceChecksDeferred();
           throw error;
         }
@@ -469,7 +448,6 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
   return wrapped;
 }
 
-// The account's token kept changing during a check, or its storage was busy; neither is evidence of revoked access.
 const accountUnavailable = (error: unknown) =>
   error instanceof GitHubAccountError && error.code === 'account-unavailable';
 

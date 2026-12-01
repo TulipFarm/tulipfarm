@@ -51,7 +51,6 @@ test('review requests over many GitHub search results open, survive unavailable 
         [sent.turnId],
       )
     ).rows[0];
-    // Two issue searches of 30 results each need 62 GitHub reads to recheck, more than one call's old shared 32.
     const sources = [];
     for (const query of ['first', 'second'])
       sources.push(
@@ -117,11 +116,9 @@ test('review requests over many GitHub search results open, survive unavailable 
     assert.equal((await read()).status, 'pending');
     assert.equal(rereads, 62, 'every search target is reread once');
 
-    // Each read checks GitHub again, so lost access is seen on the next open.
     assert.equal((await read()).status, 'pending');
     assert.equal(rereads, 124);
 
-    // GitHub rate limiting and a spent check budget are retryable and leave the review open.
     mode = 'rate-limited';
     await assert.rejects(read(), error => error instanceof SourceAuthorizationUnavailable);
     mode = 'ok';
@@ -130,7 +127,6 @@ test('review requests over many GitHub search results open, survive unavailable 
     remoteSourceCheckLimits.checks = originalLimits.checks;
     assert.deepEqual(await state(), { request: 'pending', turn: 'waiting' });
 
-    // A real denial still closes the review, and says why.
     mode = 'revoked';
     await assert.rejects(
       read(),

@@ -3,15 +3,12 @@ import { z, type ZodType } from 'zod';
 import { indexedDatabase, persistedAgeValid, transactionDone } from './persistence';
 import type { SessionIdentity, WorkspaceScope } from './scope';
 
-/** A first-page read a feature lets the next page load show from disk while the network answers. */
 export type PersistedRead = { name: string; limit: number; match: (key: QueryKey) => boolean; schema: ZodType };
 export type RestoredRead = { key: QueryKey; data: unknown; updatedAt: number };
 export type AdmissionSnapshot<T> = { sessionId: string; expiresAt: number; updatedAt: number; read: T };
 
-// Sizes count JSON characters. Larger reads are not worth the disk or the parse on the next load.
 const maxReadSize = 1_000_000;
 const maxUserSize = 10_000_000;
-// Rewrite an unchanged admission this often, so a daily visitor keeps one younger than the maximum age.
 const admissionRefresh = 60 * 60_000;
 
 const timestamp = z.number().finite().nonnegative();
@@ -40,7 +37,6 @@ const admissionSchema = z.strictObject({
 const readId = (scope: WorkspaceScope, key: QueryKey) =>
   JSON.stringify([scope.userId, scope.workspaceId, scope.membershipId, hashKey(key)]);
 const admissionId = (userId: string, slug: string) => JSON.stringify([userId, slug]);
-// Ids are JSON arrays of strings, so every id under a scope shares this prefix.
 const under = (parts: string[]) => {
   const prefix = `${JSON.stringify(parts).slice(0, -1)},`;
   return IDBKeyRange.bound(prefix, `${prefix}\uffff`);
@@ -50,12 +46,6 @@ const startsWith = (key: readonly unknown[], prefix: QueryKey) =>
 const sameScope = (a: WorkspaceScope, b: WorkspaceScope) =>
   a.userId === b.userId && a.workspaceId === b.workspaceId && a.membershipId === b.membershipId;
 
-/**
- * Chat, project and workspace-shell reads kept on disk for 24 hours, so a return visit can show them
- * before the session and membership checks finish. Everything is keyed by user, workspace and
- * membership, validated with the feature's response schema on the way in and out, and cleared on
- * sign-out, 401 and workspace denial. IndexedDB failures leave normal network reads available.
- */
 export function createReadPersistence(factory: () => IDBFactory | undefined = () => globalThis.indexedDB) {
   const open = indexedDatabase(factory, 'tulipfarm-query-cache', 1, db => {
     db.createObjectStore('reads');
@@ -104,13 +94,11 @@ export function createReadPersistence(factory: () => IDBFactory | undefined = ()
   }
 
   return {
-    /** Features name the reads that may persist; nothing persists before this is called. */
     configure(next: readonly PersistedRead[]) {
       definitions = next;
       configured = true;
       markConfigured();
     },
-    /** Pending until `configure` runs, which can be after the first reads succeed; null once it has. */
     untilConfigured: () => (configured ? null : configuration),
     persists: (key: QueryKey) => definitions.some(definition => definition.match(key)),
     async restore(scope: WorkspaceScope, known: readonly PersistedRead[] = definitions): Promise<RestoredRead[]> {
@@ -164,12 +152,8 @@ export function createReadPersistence(factory: () => IDBFactory | undefined = ()
         transaction.objectStore('index').put({ ...envelope, savedAt: Date.now(), size }, id);
         prune(transaction, scope.userId);
         await transactionDone(transaction);
-      } catch {
-        /* Persistence must not prevent memory-only reads. */
-      }
+      } catch {}
     },
-    /** Drops persisted reads under these feature-key prefixes, such as after a concealing change or a denied read. */
-    /** Deletes reads under the prefixes, except the feature keys `keep` names. */
     async remove(scope: WorkspaceScope, prefixes: readonly QueryKey[], keep: ReadonlySet<string> = new Set()) {
       try {
         const db = await open();
@@ -191,11 +175,8 @@ export function createReadPersistence(factory: () => IDBFactory | undefined = ()
           cursor.continue();
         };
         await transactionDone(transaction);
-      } catch {
-        /* Storage can be blocked or unavailable. */
-      }
+      } catch {}
     },
-    /** Without a user, clears every user's data, as sign-out does. */
     async clear(userId?: string, workspaceId?: string) {
       savedAdmissions.clear();
       if (provisional && (userId === undefined || provisional.scope.userId === userId)) provisional.reads = [];
@@ -219,11 +200,8 @@ export function createReadPersistence(factory: () => IDBFactory | undefined = ()
           };
         }
         await transactionDone(transaction);
-      } catch {
-        /* Storage can be blocked or unavailable. */
-      }
+      } catch {}
     },
-    /** The last confirmed workspace admission for this person and slug, read for a provisional render. */
     async saveAdmission(
       identity: SessionIdentity,
       slug: string,
@@ -253,9 +231,7 @@ export function createReadPersistence(factory: () => IDBFactory | undefined = ()
           id,
         );
         await transactionDone(transaction);
-      } catch {
-        /* Storage can be blocked or unavailable. */
-      }
+      } catch {}
     },
     async restoreAdmission<T>(userId: string, slug: string, schema: ZodType<T>): Promise<AdmissionSnapshot<T> | null> {
       try {
@@ -292,11 +268,8 @@ export function createReadPersistence(factory: () => IDBFactory | undefined = ()
         const transaction = db.transaction('admissions', 'readwrite');
         transaction.objectStore('admissions').delete(admissionId(userId, slug));
         await transactionDone(transaction);
-      } catch {
-        /* Storage can be blocked or unavailable. */
-      }
+      } catch {}
     },
-    /** A workspace shown from disk before its admission is confirmed. Its reads seed the session client once. */
     beginProvisional(identity: SessionIdentity, scope: WorkspaceScope, reads: RestoredRead[]) {
       provisional = { identity, scope, reads, confirmed: false };
     },
@@ -306,7 +279,6 @@ export function createReadPersistence(factory: () => IDBFactory | undefined = ()
     endProvisional() {
       provisional = null;
     },
-    /** True while a scope is shown from disk and unconfirmed; nothing read in it is saved until confirmed. */
     unconfirmed: (scope: WorkspaceScope) =>
       !!provisional && !provisional.confirmed && sameScope(provisional.scope, scope),
     provisionalReads(identity: SessionIdentity, scope: WorkspaceScope) {

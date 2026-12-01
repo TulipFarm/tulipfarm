@@ -36,7 +36,6 @@ export function taskInformationRequest(taskId: string, request: TaskSecretReques
   };
 }
 
-/** The secret forms a task sent its owner. The API returns none to anyone else. */
 export function TaskSecretRequests({
   workspaceId,
   taskId,

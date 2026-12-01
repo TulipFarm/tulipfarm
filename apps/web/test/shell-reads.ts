@@ -1,10 +1,5 @@
-// Reads the signed-in workspace shell makes on every page: integration status for the banner and
-// composer, Bud, recommendations, the sidebar's pinned chats and recent items, last-used, the
-// session visit, build feature flags, the Inbox count and settings. Tests that do not exercise them
-// answer with these neutral states rather than failing on an unexpected request.
 export function shellRead(method, path, workspace) {
   if (method === 'PUT' && path.endsWith('/last-used')) return { status: 204 };
-  // The session records a visit once per load since cloud f58aaca3 (#1142), src/lib/user-visit.tsx:18.
   if (method === 'POST' && path === '/v1/user/visit') return { json: { firstSession: false } };
   if (method !== 'GET') return undefined;
   if (path === '/v1/feature-flags') return { json: {} };
@@ -28,7 +23,6 @@ export function shellRead(method, path, workspace) {
   if (/^\/v1\/workspaces\/[^/]+\/integrations$/.test(path)) return { json: { integrations: [] } };
   if (path.endsWith('/atlassian/accounts')) return { json: { accounts: [], providers: [] } };
   if (path.endsWith('/workspace-mcp/capabilities')) return { status: 404, json: { error: 'not-found' } };
-  // Members reads the built-in Members table for people added by hand; these mocks have none.
   if (/^\/v1\/workspaces\/[^/]+\/workspace-members$/.test(path)) return { status: 404, json: { error: 'not-found' } };
   if (/^\/v1\/workspaces\/[^/]+\/workspace-members\/identities\/search$/.test(path)) return { json: { matches: [] } };
   if (/^\/v1\/workspaces\/[^/]+\/workspace-members\/[^/]+\/identities$/.test(path))
@@ -44,7 +38,6 @@ export function shellRead(method, path, workspace) {
         preferences: [],
       },
     };
-  // The sidebar lists pinned chats and recent agents.
   if (path.endsWith('/conversations/pinned')) return { json: { chats: [] } };
   if (path.endsWith('/agents/recent')) return { json: [] };
   if (path.endsWith('/recommendations') || path.endsWith('/recommendations/events'))

@@ -91,12 +91,52 @@ function loadFile(workspaceId: string, tableId: string, rowId: string, file: Row
   return pending;
 }
 
-// ponytail: staged previews live until page unload; revoke on remove if many large pastes matter.
-const stagedPreviews = new WeakMap<File, string>();
-function stagedPreview(file: File) {
-  if (!file.type.startsWith('image/')) return undefined;
-  if (!stagedPreviews.has(file)) stagedPreviews.set(file, URL.createObjectURL(file));
-  return stagedPreviews.get(file);
+function useStagedPreview(file: File) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!file.type.startsWith('image/')) {
+      setUrl(undefined);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    setUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [file]);
+  return url;
+}
+
+function StagedFile({
+  item,
+  look,
+  onRemove,
+  onRetry,
+}: {
+  item: Staged;
+  look: 'grid' | 'chip';
+  onRemove: () => void;
+  onRetry: () => void;
+}) {
+  const url = useStagedPreview(item.file);
+  return (
+    <FileAttachment
+      variant={look}
+      viewable
+      preview
+      file={{
+        id: item.key,
+        name: item.file.name,
+        mediaType: item.file.type,
+        size: formatFileSize(item.file.size),
+        state: item.state,
+        url,
+        source: { kind: 'local', file: item.file },
+      }}
+      onRemove={onRemove}
+      onRetry={onRetry}
+    />
+  );
 }
 
 function useThumbnail(workspaceId: string, tableId: string, rowId: string, file: RowAttachment) {
@@ -174,7 +214,6 @@ type Staged = {
   message?: string;
 };
 
-/** Files chosen, dropped or pasted, uploaded at once to the table so a description or comment can take them. */
 export function useRowUploads(workspaceId: string, tableId: string, limit: number) {
   const api = rowAttachmentsApi(workspaceId, tableId);
   const [files, setFiles] = useState<Staged[]>([]);
@@ -210,7 +249,6 @@ export function useRowUploads(workspaceId: string, tableId: string, limit: numbe
   return {
     files,
     error,
-    /** Adds files under the limit, counting `taken` files already saved. Resolves with the ones that uploaded. */
     add(picked: File[], taken = 0) {
       if (taken + files.length + picked.length > limit) {
         setError(`Attach at most ${limit} files.`);
@@ -230,7 +268,6 @@ export function useRowUploads(workspaceId: string, tableId: string, limit: numbe
       controllers.current.get(key)?.abort();
       setFiles(current => current.filter(item => item.key !== key));
     },
-    /** Forgets uploads that a description or comment now holds. */
     drop: (ids: string[]) => setFiles(current => current.filter(item => !item.saved || !ids.includes(item.saved.id))),
     clear: () => {
       setFiles([]);
@@ -242,14 +279,12 @@ export function useRowUploads(workspaceId: string, tableId: string, limit: numbe
 }
 export type RowUploads = ReturnType<typeof useRowUploads>;
 
-/** Pasted files from a clipboard event, or none when the paste is only text. */
 export function pastedFiles(event: ClipboardEvent) {
   const files = [...event.clipboardData.files];
   if (files.length) event.preventDefault();
   return files;
 }
 
-/** Saved files of a description or comment, and files still uploading. Images show as thumbnails. */
 export function RowFiles({
   workspaceId,
   tableId,
@@ -288,20 +323,10 @@ export function RowFiles({
               />
             ))}
           {staged.map(item => (
-            <FileAttachment
+            <StagedFile
               key={item.key}
-              variant={look}
-              viewable
-              preview
-              file={{
-                id: item.key,
-                name: item.file.name,
-                mediaType: item.file.type,
-                size: formatFileSize(item.file.size),
-                state: item.state,
-                url: stagedPreview(item.file),
-                source: { kind: 'local', file: item.file },
-              }}
+              item={item}
+              look={look}
               onRemove={() => uploads?.remove(item.key)}
               onRetry={() => uploads?.retry(item)}
             />
@@ -331,13 +356,11 @@ export function RowFiles({
   );
 }
 
-/** A paste into another field, such as the chat box, belongs to that field; the description's own box is ours. */
 function typingIn(target: EventTarget | null) {
   if (!(target instanceof HTMLElement) || target.closest('[data-description-paste]')) return false;
   return target.closest('input, textarea, [contenteditable]') !== null;
 }
 
-/** The task description's files: thumbnails, an attach button, and paste or drop anywhere on the page. Saving binds each upload at once. */
 export function DescriptionFiles({
   workspaceId,
   tableId,

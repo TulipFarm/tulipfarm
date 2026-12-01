@@ -1,7 +1,5 @@
 export const primaryTaskCount = 3;
 
-// Keep the first choices scannable; the rest stay one click away instead of competing as siblings (#1116).
-// A short saved list is topped up with general prompts so the first screen never offers a lone choice.
 export function fillTasks<T extends { id: string; label: string }>(
   saved: T[],
   general: T[],

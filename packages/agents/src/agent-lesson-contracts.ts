@@ -1,10 +1,8 @@
 import { z } from 'zod';
 import { uuidSchema } from '@tulipfarm/access/contracts';
 
-/** What taught a lesson. */
 export const lessonKinds = ['rejection', 'approval', 'tool-failure', 'correction', 'clarification'] as const;
 export type LessonKind = (typeof lessonKinds)[number];
-/** What part of the agent a suggestion would change. Suggestions never apply without an approved agent draft. */
 export const suggestionAreas = ['instructions', 'skills', 'tools'] as const;
 export type SuggestionArea = (typeof suggestionAreas)[number];
 
@@ -13,9 +11,7 @@ export const agentLessonLimits = Object.freeze({
   suggestions: 5,
   lessonCharacters: 200,
   suggestionCharacters: 300,
-  /** Characters of lessons one run receives. */
   contextCharacters: 2000,
-  /** Keep stores at most 8 KiB per file; stay below it with room for its own framing. */
   fileBytes: 7600,
 });
 

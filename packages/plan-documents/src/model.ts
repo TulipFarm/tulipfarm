@@ -19,7 +19,6 @@ export type PlanDocumentTaskInput = {
 
 export type PlanPrerequisiteStatus = 'verified' | 'blocked' | 'unknown';
 
-/** A plan snapshot. Objects may carry more fields, such as a `PlanView`'s; the model copies only those named here. */
 export type PlanDocumentInput = {
   title: string;
   brief?: string | undefined;
@@ -93,10 +92,6 @@ function owner(assignee: PlanDocumentAssigneeInput | null | undefined): string |
   return text(assignee.name) || (assignee.kind === 'agent' ? 'An agent' : 'A specialist');
 }
 
-/**
- * Builds the document model from an allowlist. Task results, evidence, specialist instructions and links to the app
- * never reach it, whatever else the snapshot carries.
- */
 export function planDocumentModel(input: PlanDocumentInput): PlanDocumentModel {
   const keys = new Set(input.tasks.map(task => task.key));
   return {
@@ -217,7 +212,6 @@ function sectionChanges(previous: PlanDocumentSections, current: PlanDocumentSec
   return lines;
 }
 
-/** Short descriptions of what changed between two snapshots of a plan, each marked with who made the change. */
 export function changeList(
   previous: PlanContent,
   current: PlanContent,

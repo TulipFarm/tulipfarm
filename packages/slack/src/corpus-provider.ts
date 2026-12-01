@@ -184,7 +184,6 @@ export function serializeSlackThread(channel: Channel, messages: readonly Messag
 export type SlackCorpusCredential = { binding: SlackCorpusBinding; token: string; scopes: string[] };
 export type SlackCorpusCredentials = (workspaceId: string, userId: string) => Promise<SlackCorpusCredential>;
 
-// Resolves the caller's own linked Slack user token. Every corpus request is made with this identity only.
 export function slackCorpusCredentials(options: {
   runtime: SlackRuntime;
   appId: string;
@@ -218,7 +217,6 @@ export function slackCorpusCredentials(options: {
           ).rows[0],
         );
       if (!row) throw new SlackCorpusError('not-linked');
-      // A linked identity outlives grant changes, so each use rechecks the installation grant.
       if (!(await canAccessSlackInstallation(tx, actor, row.installation_id, 'use')))
         throw new SlackCorpusError('not-linked');
       const binding = parse(slackCorpusBindingSchema, {
@@ -515,7 +513,6 @@ export const unconfiguredSlackCorpusProvider: SlackCorpusProvider = {
   read: unconfigured,
 };
 
-// Reuses the existing Slack app configuration and credential keys. Missing or unusable configuration reports not-configured instead of blocking API startup.
 export function slackCorpusFromEnvironment(options: {
   runtime: SlackRuntime;
   env?: NodeJS.ProcessEnv;

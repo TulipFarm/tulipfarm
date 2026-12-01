@@ -1,10 +1,3 @@
-/**
- * Dev-only mock of ChatGPT, Claude, GitHub Copilot and GitHub logins, so their connect flows can be clicked through
- * locally without real accounts. Open any page in the `seed-github-ux` workspace with `?planMock=<scenario>`:
- * `empty`, `one`, `many` or `attention`. The state lives in localStorage, so it survives navigation and is shared
- * with the fake sign-in tabs; `?planMock=off` turns it off. Sign-in opens a fake provider page at `/mock-provider`.
- */
-
 import { loadOwnMembership } from '../../lib/governance';
 const storageKey = 'tf-plan-mock';
 const local = ['localhost', '127.0.0.1'].includes(window.location.hostname);
@@ -44,7 +37,6 @@ type Mock = {
   grants: Record<string, unknown[]>;
 };
 
-/** Who the fake provider pages offer to sign in as. Free accounts fail the plan check, like the real providers. */
 export const mockPeople: Record<Plan | 'github', { account: string; plan: string | null }[]> = {
   chatgpt: [
     { account: 'ada@acme.co', plan: 'Plus' },
@@ -155,13 +147,11 @@ function scenario(name: string): Mock {
 if (import.meta.env.DEV && local && param === 'off') localStorage.removeItem(storageKey);
 else if (import.meta.env.DEV && local && param) localStorage.setItem(storageKey, JSON.stringify(scenario(param)));
 if (import.meta.env.DEV && local && param) {
-  // Drop the param so return addresses built from this page don't reset the scenario.
   const clean = new URL(window.location.href);
   clean.searchParams.delete('planMock');
   history.replaceState(history.state, '', clean);
 }
 
-// Blocked storage throws here; the app must still start, just without the mock.
 const stored = () => {
   try {
     return localStorage.getItem(storageKey);
@@ -174,7 +164,6 @@ export const planMockEnabled = import.meta.env.DEV && local && stored() !== null
 const read = (): Mock => JSON.parse(localStorage.getItem(storageKey) ?? 'null') ?? scenario('empty');
 const write = (mock: Mock) => localStorage.setItem(storageKey, JSON.stringify(mock));
 
-/** Completes a fake sign-in: adds the account, or renews the one being reconnected. Returns an error code on failure. */
 export function finishMockSignIn(attemptId: string, index: number): string | null {
   const mock = read();
   const attempt = mock.attempts[attemptId];
@@ -185,7 +174,6 @@ export function finishMockSignIn(attemptId: string, index: number): string | nul
     const account = existing ?? login(person.account, { primary: !mock.logins.some(item => item.primary) });
     if (existing) existing.state = 'active';
     else mock.logins.push(account);
-    // Like the real sign-in, a login with a Copilot plan connects Copilot too.
     const copilot = mockPeople.copilot.findIndex(item => item.account === person.account && item.plan);
     if (copilot >= 0 && !mock.plans.some(item => item.provider === 'copilot' && item.githubAccountId === account.id)) {
       mock.plans.push(plan('copilot', copilot, true, true, 'connected', account));
@@ -213,7 +201,6 @@ export function readMockAttempt(attemptId: string) {
   return read().attempts[attemptId] ?? null;
 }
 
-/** The code the fake Claude page shows; pasting it back finishes that attempt as that account. */
 export const mockClaudeCode = (attemptId: string, index: number) => `mock-claude-${index}-${attemptId}`;
 
 if (planMockEnabled) {
@@ -422,7 +409,6 @@ if (planMockEnabled) {
   };
 }
 
-/** Adds one plan model per provider the member has a connected account on for chats, so the chat picker lists them. */
 async function withPlanFamilies(response: Response) {
   if (!response.ok) return response;
   const catalog = (await response.json()) as { families: Record<string, unknown>[] };
@@ -447,7 +433,6 @@ async function withPlanFamilies(response: Response) {
 
 const providerNames = { chatgpt: 'ChatGPT', claude: 'Claude', copilot: 'GitHub Copilot', github: 'GitHub' } as const;
 
-/** The fake sign-in page each mocked provider opens: pick an account, then get a code or go back. */
 function renderProviderPage() {
   const search = new URLSearchParams(window.location.search);
   const which = search.get('provider') as keyof typeof providerNames | null;

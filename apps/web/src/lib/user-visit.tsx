@@ -28,9 +28,7 @@ export function UserVisitProvider({
         if (!response.ok) return;
         const result = visitSchema.parse(await readJson(response));
         if (!controller.signal.aborted) setVisit({ key: sessionKey, firstSession: result.firstSession });
-      } catch {
-        /* The application remains usable without a personalized greeting. */
-      }
+      } catch {}
     }
     void recordVisit();
     return () => controller.abort();

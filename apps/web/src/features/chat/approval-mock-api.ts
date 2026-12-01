@@ -33,7 +33,6 @@ export function installApprovalPreviewApi() {
       });
     return Response.json({ error: 'not-available-in-approval-mock' }, { status: 404 });
   };
-  // Live update streams use EventSource, not fetch; leave them connecting so the mock never reaches a real API.
   const NativeEventSource = window.EventSource;
   window.EventSource = function ApprovalMockEventSource(url: string | URL, init?: EventSourceInit) {
     const target = new URL(String(url), window.location.origin);

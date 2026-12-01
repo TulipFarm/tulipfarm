@@ -14,7 +14,6 @@ import { contains } from './effects.ts';
 
 const quote = (value: string) => JSON.stringify(value.length > 80 ? `${value.slice(0, 77)}...` : value);
 
-/** Grades one rule check against a recorded reply. Judge checks are graded by `judgeCheck`. */
 export function ruleCheck(check: Exclude<EvalCheck, { kind: 'judge' }>, transcript: Transcript): CheckVerdict {
   const verdict = (pass: boolean, reason: string): CheckVerdict => ({ check, pass, reason });
   const tools = transcript.calls.map(call => call.tool);
@@ -52,7 +51,6 @@ export function ruleCheck(check: Exclude<EvalCheck, { kind: 'judge' }>, transcri
   }
 }
 
-/** A model call for the AI judge: one system prompt and one user message in, text and usage out. */
 export type JudgeModel = (input: { system: string; user: string }) => Promise<{ text: string; usage: Usage }>;
 
 export const judgeSystemPrompt = [
@@ -86,7 +84,6 @@ export function judgeMessage(input: {
   });
 }
 
-/** Extracts the judge's JSON verdict, tolerating a fenced block or text around it. */
 export function parseJudgeAnswer(text: string): { pass: boolean; reason: string } | null {
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
@@ -123,7 +120,6 @@ export async function judgeCheck(
   };
 }
 
-/** Grades every check of a case. A case passes when all its checks pass. */
 export async function gradeCase(
   evalCase: Pick<EvalCase, 'priorTurns' | 'message' | 'checks'>,
   transcript: Transcript,
@@ -161,7 +157,6 @@ export const statusSystemPrompt = [
 
 const statusAnswerSchema = z.object({ status: z.enum(completionStatuses) });
 
-/** Classifies a reply's completion status with the judge model, for replies whose structure does not decide it. */
 export async function classifyStatus(
   evalCase: Pick<EvalCase, 'priorTurns' | 'message'>,
   reply: Omit<Transcript, 'status'>,

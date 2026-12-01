@@ -1,25 +1,14 @@
 export type ReadState<T> =
   | { kind: 'loading' }
   | { kind: 'ready'; data: T; refreshing: boolean; error: string | null }
-  /** `busy` marks a capacity refusal (HTTP 429): the request was fine and can succeed shortly. */
-  /**
-   * `updating` marks a workspace still taking a release's update: the read succeeds by itself once it finishes.
-   * `retrying` while automatic retries continue, `stopped` once they have run out.
-   */
   | { kind: 'error'; message: string; busy?: true; updating?: 'retrying' | 'stopped' }
   | { kind: 'unavailable'; status: number };
 
 export class TableRequestError extends Error {
   readonly status: number;
   readonly code: string;
-  /** The field a rejected write names, when the server identifies one. */
   readonly fieldId: string | undefined;
-  /** The unique key's fields when a write collides with another row. */
   readonly fieldIds: string[] | undefined;
-  /**
-   * Whether a 401, 403 or 404 means the resource or access is gone, which clears loaded data. False for a 404 that
-   * did not come from the resource's own not-found answer, such as a route a deploy has not reached yet.
-   */
   accessLost = true;
   constructor(status: number, code: string, message: string, fieldId?: string, fieldIds?: string[]) {
     super(message);
@@ -49,7 +38,6 @@ export type WriteState<T> =
   | { kind: 'idle' }
   | { kind: 'sending'; input: T }
   | { kind: 'uncertain'; input: T; message: string }
-  /** `conflict` names a unique key another row already uses, with the refused input, so the screen can point to that row. */
   | { kind: 'rejected'; message: string; conflict?: { fieldIds: string[]; input: T } }
   | { kind: 'accepted' };
 

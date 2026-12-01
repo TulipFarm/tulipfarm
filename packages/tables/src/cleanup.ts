@@ -62,7 +62,6 @@ async function pruneMemberImages(tx: TableTransaction, limit: number) {
 
 const proposalCopies = ['tf_table_proposal_matches', 'tf_table_proposal_freshness', 'tf_table_proposal_capture'];
 
-// Each retry releases the migration fence before waiting, so the lock wait itself is not retried in place.
 async function retryAuthorization<T>(operation: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -80,7 +79,6 @@ async function retryAuthorization<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 async function hasCleanupCandidates(tx: TableTransaction) {
-  // A negative preflight skips only this sweep; mutations still recheck under the authority fence.
   const result = await tx.client.query(`SELECT EXISTS(
     SELECT 1 FROM ${table(tx, 'tf_table_proposals')} p
     WHERE p.redacted_at IS NULL AND p.expires_at<=clock_timestamp()-interval '30 days'
@@ -124,7 +122,6 @@ async function hasCleanupCandidates(tx: TableTransaction) {
 }
 
 async function pruneProposals(tx: TableTransaction, limit: number) {
-  // The authority fence also excludes previews that have not inserted their capture yet.
   await withErrorStage('table-cleanup-authorization', () => lockAuthorization(tx, 'write', { retry: false }));
   const row = (
     await tx.client.query(`SELECT p.* FROM ${table(tx, 'tf_table_proposals')} p
@@ -205,7 +202,6 @@ async function pruneProposals(tx: TableTransaction, limit: number) {
     )
       return true;
   }
-  // A change log entry may still invalidate an in-flight preview or resumable import.
   if (
     (
       await tx.client.query(

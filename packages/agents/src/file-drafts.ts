@@ -12,7 +12,6 @@ export function createFileDrafts(storage: AgentStorage, workspaceId: string) {
     for (const item of proposal.input.items) await requireFileManager(tx, actor, item.id);
   }
 
-  /** Stale once any listed item was renamed, moved, trashed, restored or deleted since the card was drafted. */
   async function stale(tx: AgentTransaction, proposal: FilesProposal) {
     const rows = z
       .array(z.object({ id: z.uuid(), name: z.string(), parent_id: z.uuid().nullable(), trashed: z.boolean() }))

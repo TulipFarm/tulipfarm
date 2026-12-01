@@ -110,7 +110,6 @@ const githubBody = (draft: GitHubDraft): TriggerBody | null =>
     ? { kind: 'github', repositories: draft.repositories, events: draft.events }
     : null;
 
-// Saved definitions come back from jsonb with reordered keys, so compare with keys sorted.
 const sameJson = (value: unknown) =>
   JSON.stringify(value, (_, item: unknown) =>
     item && typeof item === 'object' && !Array.isArray(item)
@@ -118,7 +117,6 @@ const sameJson = (value: unknown) =>
       : item,
   );
 
-/** A once trigger whose time was saved unchanged; it may stay after its time passed, and never fires again. */
 function keptOnce(item: Item, saved: readonly Trigger[]) {
   const body = item.body;
   return (
@@ -138,13 +136,11 @@ function problem(item: Item, saved: readonly Trigger[]) {
   return triggerSchema.safeParse(trigger).success ? null : 'Check this trigger’s settings.';
 }
 
-/** What a trigger watches, naming GitHub repositories, accounts and tables instead of their IDs. */
 function summary(item: Item, names: GitHubNames, tableNames: ReadonlyMap<string, string>) {
   if (!item.body) return `${triggerKindNames[item.kind]}, not set up yet`;
   return item.body.kind === 'github' ? describeGitHubTrigger(item.body, names) : triggerLine(item.body, tableNames);
 }
 
-/** Lists, edits and saves a Workflow's triggers, and switches each active one on or off. */
 export function TriggerList({
   workspaceId,
   workflow,
@@ -593,7 +589,6 @@ function switchFailure(error: unknown) {
   return 'The trigger couldn’t be switched. Refresh workflows and try again.';
 }
 
-/** Whether a once trigger whose time has passed started a run, judged from the runs you can see. */
 function OnceOutcome({
   workspaceId,
   workflowId,

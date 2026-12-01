@@ -10,7 +10,6 @@ import { callSlackApi } from './web-api.ts';
 
 type Route = NonNullable<Awaited<ReturnType<ReturnType<typeof createSlackInstallations>['route']>>>;
 
-/** Prompts offered when someone opens a new conversation with TulipFarm in Slack's agent view. */
 export const slackSuggestedPrompts = [
   {
     title: 'Summarize this channel',
@@ -24,7 +23,6 @@ export const slackSuggestedPrompts = [
   },
 ] as const;
 
-/** The App Home tab: what TulipFarm can do in Slack and how to start. */
 export function slackHomeView(appUrl: string | undefined) {
   return {
     type: 'home',
@@ -80,10 +78,6 @@ const threadStartedSchema = z.object({
 });
 const homeOpenedSchema = z.object({ type: z.literal('app_home_opened'), user: slackId, tab: z.string() });
 
-/**
- * Answers Slack's agent and App Home events: suggested prompts and a title when someone starts a conversation in the
- * agent view, and the Home tab when they open it. Both are best effort.
- */
 export function createSlackWelcome(options: {
   runtime: SlackRuntime;
   cipher: ReturnType<typeof slackCredentialCipher>;
@@ -160,7 +154,6 @@ export function createSlackWelcome(options: {
   return { handle };
 }
 
-/** Names a conversation in Slack's agent view after its first request. Best effort. */
 export async function setSlackThreadTitle(input: {
   token: string;
   channel: string;

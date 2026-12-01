@@ -24,7 +24,6 @@ export const conversationKeys = {
   lists: () => ['conversations', 'list'] as const,
   list: (archived: boolean, search: string, pages: number, projectId: string | null) =>
     ['conversations', 'list', { archived, search, pages, projectId }] as const,
-  /** Under `lists()`, so every chat change refreshes it. */
   pinned: () => ['conversations', 'list', 'pinned'] as const,
   detail: (id: string) => ['conversations', 'detail', id] as const,
   followUp: (chatId: string, id: string) => ['conversations', 'detail', chatId, 'follow-up', id] as const,
@@ -132,10 +131,6 @@ export function usePinnedChats(api: ConversationApi, enabled = true) {
   return useFeatureRead({ key: conversationKeys.pinned(), load: signal => api.pinned(signal), enabled });
 }
 
-/**
- * Shows a rename, archive, delete, or pin in every chat list, the sidebar, and the open chat before
- * the server confirms it. Undo when the command fails; report the command as usual either way.
- */
 export function useChatOptimism() {
   const optimistic = useOptimisticUpdate();
   return useCallback(
@@ -156,7 +151,6 @@ export function useChatOptimism() {
   );
 }
 
-/** Changes the chat lists also show: a settled turn, or a title that arrived after its reply. */
 export function listChanges(history: ConversationHistory) {
   return [
     ...history.messages.flatMap(message =>
@@ -226,7 +220,6 @@ export function useConversationInteraction(
 export const draftPending = (draft: Awaited<ReturnType<ConversationApi['draft']>>) =>
   draft.status === 'pending' || draft.status === 'preparing';
 
-// Saving a setup with triggers can take minutes: every 2 s for a minute, then every 5 s for five more.
 const draftBackoff = (checks: number) => (checks < 30 ? 2000 : 5000);
 
 export function useAuthoringDraft(api: ConversationApi, chatId: string, id: string, enabled = true) {

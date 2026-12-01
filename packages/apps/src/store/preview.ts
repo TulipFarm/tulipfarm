@@ -15,7 +15,6 @@ export { previewKeyPattern } from '../names.ts';
 
 export type PreviewHost = { readonly previewKey: string; readonly workspaceId: string; readonly appId: AppId };
 
-/** Who a redeemed preview cookie speaks for. Access is checked again on every request. */
 export type PreviewSession = {
   readonly workspaceId: string;
   readonly appId: AppId;
@@ -25,10 +24,6 @@ export type PreviewSession = {
 const digest = (secret: string) => createHash('sha256').update(secret).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
 
-/**
- * Records which workspace app a preview host serves, so the gateway resolves a host without scanning workspace
- * schemas. Registering the same host again is a no-op; a key bound to another app is a bug and throws.
- */
 export async function registerPreviewHost(platform: SqlClient, host: PreviewHost) {
   await platform.query(
     `INSERT INTO app.app_preview_hosts (preview_key, workspace_id, app_id) VALUES ($1, $2, $3)
@@ -45,10 +40,6 @@ export async function registerPreviewHost(platform: SqlClient, host: PreviewHost
     throw new Error(`Draft host ${host.previewKey} belongs to another app`);
 }
 
-/**
- * Checks that a signed-in user may preview an app and returns the membership and host a ticket is issued for. Only
- * editors preview, and only public apps have a preview host.
- */
 export async function admitPreview(
   tx: AppTransaction,
   appId: AppId,
@@ -72,10 +63,6 @@ export async function admitPreview(
   return { ok: true, membershipId: member.id, previewKey: app.preview_key };
 }
 
-/**
- * Issues a one-time ticket that opens a preview session on one host within `previewTicketSeconds`. The session it
- * opens belongs to the sign-in session that asked for it. Expired rows of that sign-in session are removed here.
- */
 export async function issuePreviewTicket(
   platform: SqlClient,
   input: { readonly previewKey: string; readonly authSessionId: string; readonly membershipId: MembershipId },
@@ -104,10 +91,6 @@ export async function issuePreviewTicket(
   return { ticket };
 }
 
-/**
- * Redeems a ticket on the host it was issued for and returns the session cookie value. A ticket redeems once; a
- * second, late or wrong-host redemption returns null.
- */
 export async function redeemPreviewTicket(
   platform: SqlClient,
   previewKey: string,
@@ -123,7 +106,6 @@ export async function redeemPreviewTicket(
   return redeemed.rowCount === 1 ? { token } : null;
 }
 
-/** Reads the live session a preview cookie names on its host. Signing out or expiry ends it. */
 export async function readPreviewSession(
   platform: SqlClient,
   previewKey: string,
@@ -151,19 +133,10 @@ export async function readPreviewSession(
 
 export type PreviewBuild = { readonly buildId: AppBuildId; readonly manifestKey: string };
 
-/**
- * What a draft preview serves. A draft whose head commit's newest build is a server build previews that server: its
- * draft host, or the live host when the head is what is live. Any other draft previews the files of its previewed
- * build, or nothing before its first build.
- */
 export type PreviewTarget =
   | { readonly kind: 'files'; readonly build: PreviewBuild | null }
   | { readonly kind: 'server'; readonly host: DraftServer };
 
-/**
- * What a preview session may serve right now, while the member is current and still holds `edit` and the app is
- * neither archived nor disabled. A server draft of an app paused for credits fails, so the editor learns why.
- */
 export async function readPreviewTarget(
   tx: AppTransaction,
   session: PreviewSession,
@@ -226,7 +199,6 @@ export async function readPreviewTarget(
   };
 }
 
-/** Streams an object from the apps bucket, such as a build manifest or a file blob, or null when it is missing. */
 export async function readAppObject(storage: AppSourceStorage, key: string): Promise<Readable | null> {
   try {
     const object = await storage.client.send(new GetObjectCommand({ Bucket: storage.bucket, Key: key }));

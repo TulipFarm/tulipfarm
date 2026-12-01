@@ -43,7 +43,6 @@ test('multiple personal and shared Google accounts enforce grants, explicit rout
       ],
     );
 
-    // Bob connects his own personal account; before any grant he only sees his personal account.
     f.behavior({ account: 'bob-sub-1', email: 'bob@example.com' });
     await f.connect(bobPrincipal);
     assert.deepEqual(
@@ -89,7 +88,6 @@ test('multiple personal and shared Google accounts enforce grants, explicit rout
       ],
     );
 
-    // Bob holds only 'use', so managing grants or disconnecting the shared account is denied.
     await assert.rejects(f.service.listGrants(f.workspace.id, bob.userId, shared.integrationId), AccessDenied);
     await assert.rejects(f.service.disconnect(f.workspace.id, bob.userId, shared.integrationId), AccessDenied);
 
@@ -141,7 +139,6 @@ test('multiple personal and shared Google accounts enforce grants, explicit rout
     const executed = await operations.execute(f.workspace.id, bob.userId, proposal.id);
     assert.equal(executed?.status, 'succeeded');
 
-    // Carol has no grant on the shared account and is denied immediately.
     await assert.rejects(
       operations.read(f.workspace.id, carol.userId, {
         operation: readOp,
@@ -150,7 +147,6 @@ test('multiple personal and shared Google accounts enforce grants, explicit rout
       AccessDenied,
     );
 
-    // Revoking Bob's grant immediately blocks subsequent reads and proposals on the shared account.
     await f.service.setGrants(f.workspace.id, f.member.userId, shared.integrationId, {
       expectedGrantsVersion: 2,
       grants: [{ kind: 'member', membershipId: f.member.membershipId, role: 'manage' }],
@@ -166,7 +162,6 @@ test('multiple personal and shared Google accounts enforce grants, explicit rout
       }),
       AccessDenied,
     );
-    // Bob's own personal account still works without an explicit integrationId.
     const bobPersonalRead = await operations.read(f.workspace.id, bob.userId, { operation: readOp });
     assert.equal(bobPersonalRead.untrusted, true);
 

@@ -18,7 +18,6 @@ type Context = {
   };
 };
 
-/** Auto is opt-in at the private Bud worker composition, never a tool argument. */
 export type PrivateBudReview = {
   link(workspaceId: string, kind: string, id: string): Promise<string | undefined>;
 };
@@ -41,7 +40,6 @@ const trustedPrivateCreationSourceKinds: ReadonlySet<string> = new Set([
   'creation-team',
 ]);
 
-/** Whether a message asks to create a `kind` now: Jev's decision, or the phrase check when Jev is off or unsure. */
 async function creationDecision(workspaceId: string, text: string, kind: string) {
   const started = performance.now();
   const decided = await creationRequested(workspaceId, text, kind);
@@ -91,10 +89,6 @@ const bulkConfirmPhrase =
 const draftDismissPhrase =
   /\b(?:cancel|dismiss|reject|scrap|abort|drop\s+it|never\s*mind|nevermind|no\b|nope|nah|(?:don't|don’t|do\s+not)\s+(?:create|save|activate|apply|do|make|build|add|update|delete|move|rename|share|archive|restore)|change\b|modify\b|instead\b)\b/i;
 
-/**
- * Server-side check that the human's actual latest chat message expresses the requested decision on a pending
- * workspace authoring card. Never trusts model prose or tool arguments alone.
- */
 export function chatDraftConfirmation(text: string, decision: ChatDraftDecisionChoice): boolean {
   const normalized = text.trim();
   if (!normalized || normalized.includes('?')) return false;
@@ -104,7 +98,6 @@ export function chatDraftConfirmation(text: string, decision: ChatDraftDecisionC
     if (explicitSaveVerb.test(normalized) && !explicitActivateVerb.test(normalized)) return false;
   }
   if (previewOnlyPhrase.test(normalized)) return false;
-  // Allow "save without activating" for save, otherwise block decline/negation phrases.
   if (!(decision === 'save' && saveDraftOnlyPhrase.test(normalized)) && draftDeclinePhrase.test(normalized))
     return false;
   return standaloneConfirmPhrase.test(normalized) || explicitActionConfirmPhrase.test(normalized);
@@ -114,10 +107,6 @@ export type ChatDraftVerification =
   | { ok: true; digest: string; proposalKind: string; bulkConfirmed: boolean }
   | { ok: false; reason: 'not-found' | 'already-decided' | 'same-turn' | 'not-confirmed' };
 
-/**
- * Verifies in the database that a pending authoring draft in this conversation was created in a strictly earlier turn
- * and that the human's actual message in the current turn confirms the requested decision.
- */
 export async function verifyChatDraftDecision(
   runtime: AgentStorage,
   workspaceId: string,

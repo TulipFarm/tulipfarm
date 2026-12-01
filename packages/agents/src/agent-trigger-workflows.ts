@@ -25,16 +25,12 @@ export type AgentWorkflowOptions = {
 };
 type WorkflowTransaction = AgentTransaction & { commonVersion: number };
 
-/** A UUID derived from its parts, so a retried setup or migration finds the workflow it already made. */
 export function derivedId(...parts: string[]) {
   const hash = createHash('sha256').update(parts.join(':')).digest('hex');
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
-/** The per-trigger Workflow an earlier setup command created; such Workflows are combined into the linked one. */
 export const agentSetupWorkflowId = (commandId: string, triggerId: string) => derivedId(commandId, triggerId);
-/** Every activating setup of an agent updates this one Workflow. */
 export const agentLinkedWorkflowId = (agentId: string) => derivedId('agent', uuidSchema.parse(agentId).toLowerCase());
-/** The setup trigger UUID a linked Workflow trigger ID was made from, or null for IDs kept from older Workflows. */
 export function agentSetupTriggerId(workflowTriggerId: string) {
   const match = /^t_([0-9a-f]{32})$/.exec(workflowTriggerId);
   if (!match) return null;
@@ -42,10 +38,8 @@ export function agentSetupTriggerId(workflowTriggerId: string) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** Thrown when the linked Workflow changed after review; the setup ends as `conflict` and changes nothing. */
 export class LinkedWorkflowConflict extends Error {}
 
-/** An interval or cron trigger starts a private task owned by its sponsor, so it runs at most hourly. */
 export const agentTriggerMinimumMinutes = 60;
 
 function nextRun(trigger: Extract<Trigger, { kind: 'interval' | 'cron' }>, now: Date) {
@@ -81,7 +75,6 @@ export function requireAgentTriggerCadence(trigger: AgentTrigger) {
 const defaultRunLimits = { toolCalls: 100, activeMilliseconds: 300000, credits: 100 };
 const workflowName = (agentName: string) => (agentName.length > 100 ? `${agentName.slice(0, 99)}…` : agentName);
 
-/** The agent step every linked Workflow runs: the prompt, with the trigger that started the run passed as data. */
 function agentStep(
   agentId: string,
   prompt: string,
@@ -100,7 +93,6 @@ function agentStep(
   };
 }
 
-/** The linked Workflow's definition for a setup: every setup trigger, then one step that runs the prompt. */
 export function agentLinkedDefinition(
   agent: { id: string; name: string },
   setup: Pick<AgentSetup, 'prompt' | 'runLimits' | 'triggers'>,
@@ -122,7 +114,6 @@ function bindWorkflows(tx: WorkflowTransaction, storage: AgentStorage, options: 
   const wake = options.workflowWake;
   return createWorkflows(storage, {
     agentSteps: true,
-    // A wake before commit could reach a run that rolls back, so it waits for the caller's commit.
     ...(wake
       ? { wake: (work: Work) => Promise.resolve(afterCommit(tx.client, () => void wake(work).catch(() => undefined))) }
       : {}),
@@ -138,7 +129,6 @@ const workflowRowSchema = z.object({
   enabled: z.boolean(),
   archived: z.boolean(),
 });
-/** The agent's linked Workflow as the setup review binds it, or null when it has none. */
 export async function agentLinkedWorkflow(tx: AgentTransaction, agentId: string, lock = false) {
   return workflowRowSchema
     .nullable()
@@ -162,7 +152,6 @@ const oldWorkflowSchema = z.object({
   definition: definitionSchema,
 });
 type OldWorkflow = z.infer<typeof oldWorkflowSchema>;
-/** The agent's other unarchived Workflows: per-trigger ones from before it had one linked Workflow. */
 async function oldWorkflows(tx: WorkflowTransaction, agentId: string) {
   return oldWorkflowSchema
     .array()
@@ -175,7 +164,6 @@ async function oldWorkflows(tx: WorkflowTransaction, agentId: string) {
       ).rows,
     );
 }
-/** Maps each earlier per-trigger Workflow ID to the setup trigger UUID it was created for. */
 async function setupTriggerIds(tx: WorkflowTransaction, agentId: string) {
   const rows = (
     await tx.client.query(
@@ -202,17 +190,11 @@ async function lockedGeneration(tx: WorkflowTransaction, id: string) {
     );
 }
 
-/** Whether the actor may archive every old Workflow; a combination that would leave one running is not applied. */
 async function managesAll(tx: WorkflowTransaction, membershipId: string, olds: readonly OldWorkflow[]) {
   for (const old of olds) if (!(await hasGrant(tx, membershipId, old.id, 'manage'))) return false;
   return true;
 }
 
-/**
- * Moves each old Workflow's webhook keys to the matching trigger of the linked Workflow, so its URL forwards there,
- * then archives it. An old Workflow the actor cannot manage would keep running beside the linked one, so it fails the
- * whole combination.
- */
 async function absorb(
   tx: WorkflowTransaction,
   storage: AgentStorage,
@@ -244,10 +226,6 @@ async function absorb(
   }
 }
 
-/**
- * Saves a revision of the linked Workflow, gives it the grants of `grantsFrom`, sponsors it when it has unattended
- * triggers, and sets it on or off. Grants come before sponsorship, which needs every audience member to read it.
- */
 async function saveLinked(
   tx: WorkflowTransaction,
   storage: AgentStorage,
@@ -305,12 +283,6 @@ async function saveLinked(
   });
 }
 
-/**
- * Applies an activating setup to the agent's linked Workflow inside `tx`, so it commits or rolls back with the caller.
- * The Workflow must still be the revision and generation the setup reviewed. A setup with triggers or a prompt saves
- * and turns it on, sponsored by `actor` when a trigger is unattended, and combines the agent's older per-trigger
- * Workflows into it. A setup with neither turns an existing linked Workflow off. Returns the linked Workflow's ID.
- */
 export async function applyAgentLinkedWorkflow(
   tx: WorkflowTransaction,
   storage: AgentStorage,
@@ -365,8 +337,6 @@ export async function applyAgentLinkedWorkflow(
     const fromSetup = await setupTriggerIds(tx, input.agentId);
     const claimed = new Set<string>();
     const webhooks = definition.triggers.filter(trigger => trigger.kind === 'webhook');
-    // An old webhook forwards to the reviewed trigger made from the same setup trigger, else to an unclaimed webhook
-    // with the same payload.
     const target = (old: OldWorkflow, trigger: Trigger) => {
       const setupId = fromSetup.get(old.id);
       const exact = setupId ? agentWorkflowTriggerId(setupId) : null;
@@ -398,12 +368,6 @@ export async function applyAgentLinkedWorkflow(
 }
 
 const membershipUserSchema = z.object({ user_id: z.string() });
-/**
- * Combines an agent's per-trigger Workflows into its linked Workflow when they all run the same agent step (prompt,
- * limits and activation) for the same sponsor and audience. Triggers keep their labels, switch state and webhook
- * keys; a trigger made by a setup takes the ID the next setup gives it. Returns `separate` when they differ, which
- * leaves them for the agent's next setup.
- */
 export async function combineAgentWorkflows(
   tx: WorkflowTransaction,
   storage: AgentStorage,
@@ -503,7 +467,6 @@ export async function combineAgentWorkflows(
   const triggers: Trigger[] = [];
   for (const old of olds)
     for (const trigger of old.definition.triggers) {
-      // A once trigger whose time has passed never fires again, so it is not carried over.
       if (trigger.kind === 'once' && Date.parse(trigger.at) <= now) continue;
       const setupId = old.definition.triggers.length === 1 ? fromSetup.get(old.id) : undefined;
       const id = unique(setupId ? agentWorkflowTriggerId(setupId) : trigger.id);
@@ -541,7 +504,6 @@ export async function combineAgentWorkflows(
       enabled,
       ...(first.sponsor && audience.length ? { sponsor: { membershipId: first.sponsor, audience } } : {}),
       switchedOff,
-      // People who could see or manage the old Workflows keep that access to the combined one.
       grantsFrom: olds.map(old => old.id),
     },
     options,

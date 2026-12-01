@@ -1207,7 +1207,6 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
     return output;
   };
 
-  // Direct create request with activate: true auto-saves inactive in Auto mode.
   const directChat = randomUUID();
   await store.create(w.id, w.userId, { chatId: directChat, commandId: randomUUID() });
   const direct = await runTurn(directChat, 'Create a weekday review workflow.', {
@@ -1221,7 +1220,6 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
   const [directWorkflow] = (await service.list(w.id, w.userId)).filter(item => item.id === direct.workflowId);
   assert.equal(directWorkflow.enabled, false);
 
-  // Multi-turn clarifying answer inherits the earlier create request and auto-saves inactive.
   const multiChat = randomUUID();
   await store.create(w.id, w.userId, { chatId: multiChat, commandId: randomUUID() });
   await runTurn(multiChat, 'Create a weekday review workflow.');
@@ -1234,7 +1232,6 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
   assert.equal(clarified.decision, 'workspace-policy');
   assert.equal(clarified.enabled, false);
 
-  // Preview-only requests and questions still require review even after an earlier create request.
   const previewChat = randomUUID();
   await store.create(w.id, w.userId, { chatId: previewChat, commandId: randomUUID() });
   await runTurn(previewChat, 'Create a weekday review workflow.');

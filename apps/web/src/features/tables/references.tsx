@@ -21,7 +21,6 @@ import type { TableDataRow } from './api';
 import type { ReadState } from './request-state';
 import type { TableDefinition, TableValue, TableValues } from './review-contracts';
 
-/** `sessionId` lets an upload refuse to send after the person signs in as someone else. */
 export type TableWorkspace = { id: string; slug: string; sessionId: string };
 export type LinkedLabels = ReadState<Record<string, string>>;
 export type FileNames = ReadState<Record<string, FileSummary>>;
@@ -43,7 +42,6 @@ export function fileIdsOf(values: readonly (TableValues | null)[]) {
 }
 
 const noFiles: FileNames = { kind: 'ready', data: {}, refreshing: false, error: null };
-/** One access-checked request per 100 files. Ids the server already marked unavailable are never requested. */
 export function useFileNames(workspaceId: string, fileIds: readonly string[], unavailable: readonly string[] = []) {
   const api = useFilesApi(workspaceId);
   const ids = [...new Set(fileIds)].filter(id => !unavailable.includes(id)).sort();
@@ -123,7 +121,6 @@ function FileName({ fileId, files, workspace }: { fileId: string; files: FileNam
   );
 }
 
-/** A link to a linked row, for a Button to render: people in Members open their page, other rows their table. */
 function rowLink(memberTableId: string | null, workspace: TableWorkspace, tableId: string, recordId: string) {
   return memberTableId === tableId ? (
     <Link
@@ -201,7 +198,6 @@ function LinkedRowName({
   );
 }
 
-/** Linked rows on one line: two avatars and linked names, and everyone else as a count. Hovering the avatars lists every name. */
 function LinkedPeople({
   tableId,
   ids,
@@ -217,7 +213,6 @@ function LinkedPeople({
   const names = ids.map(id => (linked.kind === 'ready' ? linked.data[id] : undefined) ?? linkedLabel(linked, id));
   const rest = ids.length - 2;
   const avatars = (
-    // The ring matches the card and grid surface, so overlapping avatars stay distinct.
     <span className="flex shrink-0" style={{ '--sprout-avatar-ring': 'var(--card)' } as CSSProperties}>
       <AvatarGroup>
         {ids.slice(0, 2).map((id, index) => (
@@ -273,7 +268,6 @@ const accessTone = (optionId: string) =>
       ? 'warning'
       : 'outline';
 
-/** Grid cells are compact and truncate long text with a tooltip; detail views wrap the full value. */
 export function TableValueView({
   value,
   definition,
@@ -288,7 +282,6 @@ export function TableValueView({
   withPhoto = false,
 }: {
   compact?: boolean;
-  /** Show the member's photo beside their name, for grids that fold the Photo column into Name. */
   withPhoto?: boolean;
   value: TableValue | undefined;
   definition: TableDefinition;
@@ -396,7 +389,6 @@ export function TableValueView({
   const text = compact && value == null ? '—' : formatTableValue(value, definition, fieldId);
   const textField = definition.fields.find(item => item.id === fieldId);
   const markdown = value?.kind === 'text' && textField?.kind === 'text' && textField.markdown === true;
-  // The grid shows a Markdown value's first line as plain text; the row detail renders it.
   if (markdown && !compact) return <MessageResponse>{text}</MessageResponse>;
   if (markdown) {
     const line =

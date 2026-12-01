@@ -45,7 +45,6 @@ test('focus applies same-membership authority changes to loaded administration',
   async function fixture(run) {
     const page = await browser.newPage();
     page.setDefaultTimeout(10_000);
-    // The first visit waits for Vite to transform the whole app on a cold server.
     page.setDefaultNavigationTimeout(60_000);
     await page.clock.install();
     const state = { role: 'admin', held: null, inflight: 0, adminReads: [], errors: [], unexpected: [] };
@@ -139,7 +138,6 @@ test('focus applies same-membership authority changes to loaded administration',
         const search = page.getByRole('searchbox', { name: 'Search by name, email, or handle', exact: true });
         const invite = page.getByRole('link', { name: 'Invite members', exact: true });
         await page.goto(`${origin}/acme/members`);
-        // The first visit waits for Vite to transform the whole app on a cold server.
         await search.waitFor({ timeout: 60_000 });
         await search.fill('Ada');
         await invite.waitFor();
@@ -202,7 +200,6 @@ test('focus applies same-membership authority changes to loaded administration',
         state.role = 'member';
         assert.deepEqual(await focusCheck(), membership.member);
         await readOnly.waitFor();
-        // Only an admin's invite-members prompt counts members; Models itself never loads administration.
         assert.deepEqual(
           state.adminReads.filter(read => read.path !== '/' || read.role !== 'admin'),
           [],

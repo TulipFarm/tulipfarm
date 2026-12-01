@@ -203,7 +203,6 @@ export function useWorkflowRuns(
     enabled: id !== null,
     pollWhile: page => page.runs.some(run => unfinishedStatuses.some(live => live === run.status)),
   });
-  // Disabled observers still set a query's loader, so the older-page loader must not replace the first page's.
   const olderKey = workflowKeys.runs(id ?? '', status, triggerId, Math.max(2, pages));
   const older = useWorkflowRead({
     key: olderKey,
@@ -267,7 +266,6 @@ export function useWorkflowGitHubRepositories(workspaceId: string, enabled = tru
   useWorkflowAuthority();
   return useWorkflowRead({ ...workflowQueries.githubRepositories(workspaceId), enabled });
 }
-/** Repository and account names for the GitHub triggers in a list, so people never see raw GitHub IDs. */
 export function useGitHubNames(workspaceId: string, triggers: readonly { kind: string }[]): GitHubNames {
   const read = useWorkflowGitHubRepositories(
     workspaceId,
@@ -276,7 +274,6 @@ export function useGitHubNames(workspaceId: string, triggers: readonly { kind: s
   const repositories = read.state.kind === 'ready' ? read.state.data : [];
   return useMemo(() => githubNames(repositories), [repositories]);
 }
-/** Names of the tables that row triggers watch, loaded only when a trigger needs one. */
 export function useRowTableNames(workspaceId: string, triggers: readonly { kind: string }[]) {
   const tables = useMemo(() => tableApi(workspaceId), [workspaceId]);
   return useTableNames(

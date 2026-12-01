@@ -383,11 +383,42 @@ async fn get_model_catalog(
             "limitedAt": pm.limited_at,
             "premiumRequests": Value::Null,
         });
+        let display_name = if pm.label.trim().is_empty() {
+            pm.slug.as_str()
+        } else {
+            pm.label.as_str()
+        };
+        let current_version = {
+            let candidate: String = pm
+                .slug
+                .to_ascii_lowercase()
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-')
+                    {
+                        c
+                    } else {
+                        '-'
+                    }
+                })
+                .take(100)
+                .collect();
+            let valid = !candidate.is_empty()
+                && candidate
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+            if valid {
+                candidate
+            } else {
+                pm.family_id.clone()
+            }
+        };
         projected.families.push(json!({
             "id": pm.family_id,
-            "displayName": pm.label,
+            "displayName": display_name,
             "vendor": plan_model_vendor(&pm.provider, &pm.slug),
-            "currentVersion": pm.slug,
+            "currentVersion": current_version,
             "provider": pm.provider,
             "inputCreditsPerMillionTokens": Value::Null,
             "outputCreditsPerMillionTokens": Value::Null,

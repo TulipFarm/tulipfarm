@@ -1,18 +1,11 @@
 import type { ComponentProps, ReactNode } from 'react';
 
 type ChipProps = Omit<ComponentProps<'button'>, 'className' | 'style'> & {
-  /** A 16px icon or avatar before the text. */
   icon?: ReactNode;
-  /** Muted text for a placeholder, such as "Assignee" before anyone is chosen. */
   placeholder?: boolean;
-  /** Square and icon only; give it an `aria-label`. */
   square?: boolean;
 };
 
-/**
- * A compact property pill, as in Linear's issue composer: an icon and a short value that opens a menu.
- * Pass it as the `render` of a popover or menu trigger.
- */
 export function Chip({ icon, placeholder = false, square = false, children, type = 'button', ...props }: ChipProps) {
   return (
     <button
@@ -33,7 +26,6 @@ export function Chip({ icon, placeholder = false, square = false, children, type
   );
 }
 
-/** A flat full-width property value for a side panel: no border until hovered. */
 export function PropertyChip({
   icon,
   placeholder = false,

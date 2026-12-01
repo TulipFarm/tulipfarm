@@ -6,7 +6,6 @@ import { TokenSet, escapeMarkdown } from './tokens.js';
 
 export type GapKind = CoverageGap['kind'];
 
-/** Model-facing gap labels are fixed strings so documents can't place instructions in them. */
 export const gapLabels = Object.freeze({
   linkedImage: 'Linked image',
   video: 'Video',
@@ -41,12 +40,10 @@ export function cleanAlt(value: string | undefined): string {
   );
 }
 
-/** Collects media items, coverage gaps and their tokens while a document is rewritten. */
 export class MediaCollector {
   readonly tokens = new TokenSet();
   readonly media: MediaItem[] = [];
   readonly gaps: CoverageGap[] = [];
-  /** Tokens created for each segment key, in creation order, so lost tokens are appended to their own segment. */
   readonly bySegment = new Map<string, string[]>();
   #segment = 'passage';
   #location: KnowledgeLocation = { kind: 'passage' };
@@ -68,12 +65,10 @@ export class MediaCollector {
     return token;
   }
 
-  /** Adds a media item and returns the token marking its position. */
   image(ref: MediaRef, alt: string | undefined, bytes?: Buffer, kind: MediaItem['kind'] = 'image'): string {
     return this.#token(this.item(ref, alt, bytes, kind));
   }
 
-  /** Adds a media item and returns its placeholder, for callers that place it themselves. */
   item(
     ref: MediaRef,
     alt: string | undefined,
@@ -99,7 +94,6 @@ export class MediaCollector {
     return mediaPlaceholder(id);
   }
 
-  /** Records a coverage gap; the returned token only marks where the media was. */
   gapToken(kind: GapKind, label: string): string {
     this.gap(kind, 'unsupported-media', label);
     return this.#token('');
@@ -110,12 +104,10 @@ export class MediaCollector {
     this.gaps.push({ kind, reason, location: this.#location, label });
   }
 
-  /** Generated Markdown (chart data, diagram text) placed as its own block. */
   block(markdown: string): string {
     return this.#token(stripPlaceholderMarkers(markdown));
   }
 
-  /** Moves everything to one passage when segment boundaries could not be recovered. */
   flatten(): void {
     for (const item of this.media) item.location = { kind: 'passage' };
     for (const gap of this.gaps) gap.location = { kind: 'passage' };

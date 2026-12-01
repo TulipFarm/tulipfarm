@@ -182,9 +182,7 @@ export function atlassianKnowledgeApi(workspaceId: string, accountId?: string) {
       let filename = 'atlassian-item.md';
       try {
         if (encoded) filename = decodeURIComponent(encoded);
-      } catch {
-        /* The server name is optional; keep the safe default. */
-      }
+      } catch {}
       return { blob, filename };
     },
   };

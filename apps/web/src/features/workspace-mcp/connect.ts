@@ -20,24 +20,17 @@ export const mcpStatusLabel: Record<Integration['status'], string> = {
 export type Ownership = 'personal' | 'shared';
 type Registration = Extract<SetupResult, { kind: 'registration-required' }>;
 
-/** The connection a person can already use or manage for this server, if any. */
 export const connectionFor = (integrations: readonly Integration[], endpoint: string) =>
   integrations.find(
     integration => (integration.canManage || integration.canUse) && sameEndpoint(integration.endpoint, endpoint),
   );
 
-/** A lone `Authorization: Bearer` header is saved as a bearer token; anything else as headers. */
 const credentialOf = (headers: { name: string; value: string }[]) => {
   const bearer =
     headers.length === 1 && /^authorization$/i.test(headers[0]!.name) && /^Bearer (.+)$/.exec(headers[0]!.value);
   return bearer ? ({ kind: 'bearer', token: bearer[1]! } as const) : ({ kind: 'headers', headers } as const);
 };
 
-/**
- * One click to connect a remote server: it saves the connection and goes straight to the provider's sign-in.
- * Servers that don't register apps automatically come back asking for a client ID, kept in `registration`.
- * Servers that only sign in to a local address return `paste`: show `McpPasteSignIn` with it.
- */
 export function useMcpConnect({
   api,
   name,
@@ -50,11 +43,9 @@ export function useMcpConnect({
   api: McpApi;
   name: string;
   endpoint: string;
-  /** `headers` sends a person's API key with every request instead of signing in. */
   authentication: 'oauth' | 'none' | { headers: { name: string; value: string }[] };
   existing: Integration | undefined;
   refresh: () => Promise<void>;
-  /** Called with the saved connection, before any sign-in redirect. */
   opened?: ((result: SetupResult) => void) | undefined;
 }) {
   const [registration, setRegistration] = useState<Registration | null>(null);
@@ -68,7 +59,6 @@ export function useMcpConnect({
   const paste = pasteId && pasteUrl ? { integrationId: pasteId, authorizationUrl: pasteUrl } : null;
   const request = useRef<{ key: string; id: string } | null>(null);
   const connect = (ownership: Ownership) => {
-    // A retry after a lost response reuses its request id, so it can't create a second connection.
     const key = JSON.stringify([
       current?.id,
       current?.version,

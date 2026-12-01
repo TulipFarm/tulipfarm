@@ -6,9 +6,6 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { build } from 'vite';
 
-// A missing chunk must 404 rather than fall back to index.html, while application routes keep
-// the single-page fallback. Static hosts that fall back per directory use assets/404.html;
-// the self-host Caddyfile serves /assets/* without a fallback.
 test('the artifact 404s missing assets and keeps the route fallback', async t => {
   const root = await mkdtemp(join(tmpdir(), 'web-static-hosting-'));
   t.after(() => rm(root, { recursive: true, force: true }));

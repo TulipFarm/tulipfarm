@@ -40,7 +40,6 @@ import { startEgressProxy } from './egress.ts';
 export class HostError extends Error {
   readonly code: BrowserHostErrorCode;
   readonly status: number;
-  /** For `browser-busy`: the request's place in its workspace's queue when it stopped waiting. */
   position: number | undefined;
   constructor(code: BrowserHostErrorCode, message: string, status: number) {
     super(message);
@@ -53,31 +52,18 @@ export type HostOptions = {
   executablePath?: string | undefined;
   sandbox?: boolean;
   maxSessions: number;
-  /** Sessions one workspace may run at once. Opening another waits in the workspace's queue. */
   maxSessionsPerWorkspace?: number;
-  /** How long opening a session waits in its workspace's queue before it fails with `browser-busy`. */
   queueWaitMs?: number;
-  /** A session nobody used for this long is closed, unless it waits for a person. */
   idleMs: number;
-  /** How long a session that needs a person waits for one. */
   holdMs: number;
-  /** Lets pages reach private and loopback addresses. Only for tests against a local site. */
   allowPrivateNetworks?: boolean;
-  /** Which resolved addresses pages may reach. Defaults to public addresses only; tests narrow it. */
   allowAddress?: (address: string) => boolean;
-  /** Most characters of snapshot returned to the agent. */
   snapshotChars?: number;
-  /** Largest download kept. Defaults to the largest file in Files. */
   maxDownloadBytes?: number;
-  /** How long a step waits for the downloads it started to finish before it returns. */
   downloadWaitMs?: number;
-  /** How long a download may take before it is cancelled. */
   downloadTimeoutMs?: number;
-  /** How long a finished download waits to be saved before it is deleted. */
   downloadHoldMs?: number;
-  /** Most downloads a session may hold or have in progress at once. */
   maxHeldDownloads?: number;
-  /** Most bytes a session's held and in-progress downloads may take on disk together. */
   maxHeldDownloadBytes?: number;
   now?: () => number;
 };
@@ -85,7 +71,6 @@ export type HostOptions = {
 type Waiter = {
   sessionId: string;
   allowedSites: readonly string[] | undefined;
-  /** Open requests for this session waiting in line; the place is given up when the last one ends. */
   requests: number;
   admitted: Promise<{ session: Promise<Session> }>;
   admit(session: Promise<Session>): void;
@@ -95,7 +80,6 @@ type Waiter = {
 export type SessionEvent = { type: 'frame'; frame: BrowserFrame } | { type: 'state'; state: BrowserSessionState };
 type Listener = (event: SessionEvent) => void;
 
-/** Escapes text as Playwright quotes it in a snapshot's YAML, without the surrounding quotes. */
 function yamlEscape(text: string): string {
   const named: Record<string, string> = {
     '\\': '\\\\',
@@ -121,32 +105,23 @@ class Session {
   readonly openedAt: number;
   readonly context: BrowserContext;
   page: Page;
-  /** Whether a person clicked or typed in the browser since the agent's last step. */
   personUsed = false;
   needsPerson: string | null = null;
   signIn: string | null = null;
   readonly logins = new Map<string, BrowserLoadedLogin>();
-  /** Counts logins loaded, so each load's storage replaces the previous one's once. */
   loads = 0;
   lastUsed: number;
   notice: string | undefined;
   title = '';
-  /** Finished downloads, kept on disk until the agent's tool takes them to save in Files or they expire. */
   readonly downloads = new Map<
     string,
     { id: string; name: string; size: number; download: Download; expiresAt: number }
   >();
-  /** Downloads still in progress, with their names and the work that keeps them when they finish. */
   readonly downloading = new Map<Download, { name: string; work: Promise<void> }>();
-  /** The browser's own record of each download in progress, by its id, with the bytes received so far. */
   readonly transfers = new Map<string, { url: string; name: string; received: number; download?: Download }>();
-  /** The browser's id for this session's context, which its download events are traced back to. */
   contextId = '';
-  /** Why a download was stopped, for the notice the agent gets. */
   readonly stopped = new WeakMap<Download, string>();
-  /** What happened to downloads since the agent's last step, such as one too large to keep. */
   downloadNotices: string[] = [];
-  /** Every form of the secrets typed in this session, longest first, to keep out of what the host returns. */
   private typed: string[] = [];
   private cdp: CDPSession | undefined;
   private screencasting = false;
@@ -172,29 +147,20 @@ class Session {
     this.limits = limits;
   }
 
-  /** How long the session stays open unused: longer while it waits for a person. */
   get idleLimit() {
     return this.needsPerson ? this.limits.holdMs : this.limits.idleMs;
   }
 
-  /** Agent actions and a person's input take turns, so a click lands between the agent's steps, never inside one. */
   run<T>(work: () => Promise<T>): Promise<T> {
     const next = this.queue.then(work, work);
     this.queue = next.catch(() => undefined);
     return next;
   }
 
-  /** Whether a secret was typed in this session; from then on the agent gets no screenshots. */
   get hasTypedSecret() {
     return this.typed.length > 0;
   }
 
-  /**
-   * Remembers a typed secret so `redact` removes it. A page or snapshot may show it changed: an input drops line
-   * breaks (and an email box trims), Playwright drops zero-width spaces and soft hyphens, trims and collapses white
-   * space. Each such form is also remembered as a snapshot's JSON and YAML quoting escapes it and as an address
-   * encodes it.
-   */
   remember(value: string) {
     const changes = [
       (text: string) => text.replace(/[\r\n]/g, ''),
@@ -204,11 +170,9 @@ class Session {
       (text: string) => text.replace(/\s+/g, ' '),
     ];
     const shown = new Set([value]);
-    // A set's loop also visits what is added during it, so this applies every combination of changes.
     for (const text of shown) for (const change of changes) shown.add(change(text));
     const forms = new Set<string>();
     for (const text of shown) {
-      // A changed form too short to mean anything would blank out ordinary text.
       if (text !== value && text.length < 4) continue;
       const json = JSON.stringify(text).slice(1, -1);
       forms.add(text);
@@ -225,10 +189,6 @@ class Session {
     this.dropDownloads();
   }
 
-  /**
-   * A page can write a typed secret into a file, and redaction covers only what the host returns as text, so once
-   * a secret is typed no download leaves this browser: held ones are deleted and those in progress stopped.
-   */
   private dropDownloads() {
     for (const held of this.downloads.values()) {
       void held.download.delete().catch(() => undefined);
@@ -238,14 +198,12 @@ class Session {
     for (const [download, { name }] of this.downloading) this.stop(download, notSaved(name, secretTyped));
   }
 
-  /** Cancels a download in progress, keeping why for the agent's notice. */
   stop(download: Download, reason: string) {
     if (this.stopped.has(download)) return;
     this.stopped.set(download, reason);
     void download.cancel().catch(() => undefined);
   }
 
-  /** Bytes the session's downloads take on disk, held or in progress, leaving out one being checked. */
   downloadBytes(except?: Download) {
     let bytes = 0;
     for (const held of this.downloads.values()) bytes += held.size;
@@ -286,7 +244,6 @@ class Session {
     this.emit({ type: 'state', state: this.state() });
   }
 
-  /** Live frames are not redacted: they go to the chat's member, who gave TulipFarm any secret typed here. */
   async subscribe(listener: Listener): Promise<() => void> {
     this.listeners.add(listener);
     listener({ type: 'state', state: this.state() });
@@ -305,7 +262,6 @@ class Session {
   async session(): Promise<CDPSession> {
     if (this.cdp) return this.cdp;
     const cdp = await this.context.newCDPSession(this.page);
-    // One frame handler per CDP session; screencasting starts and stops many times on it.
     cdp.on('Page.screencastFrame', frame => {
       void cdp.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => undefined);
       this.lastFrame = {
@@ -337,7 +293,6 @@ class Session {
     await this.cdp.send('Page.stopScreencast').catch(() => undefined);
   }
 
-  /** Follows a new tab or popup, so the agent and the live view act on the page the site opened. */
   async switchTo(page: Page) {
     const watching = this.screencasting;
     await this.stopScreencast();
@@ -366,7 +321,6 @@ const hasFrame = (tree: FrameTree, frameId: string): boolean =>
 
 const markerPrefix = '__tulipfarm_login_';
 const loadMarker = `${markerPrefix}load`;
-/** Whether two sites can share sign-in cookies: one is the other or its parent. */
 const sitesOverlap = (a: string, b: string) => siteIncludes(a, b) || siteIncludes(b, a);
 
 export type BrowserHost = Awaited<ReturnType<typeof createBrowserHost>>;
@@ -379,7 +333,6 @@ function frameOf(request: Request) {
   }
 }
 
-/** The notice for a page outside the allowed sites, naming up to five of them. */
 export function blockedNotice(origin: string, sites: readonly string[]) {
   const named = sites.slice(0, 5).join(', ');
   const more = sites.length > 5 ? ` and ${sites.length - 5} more` : '';
@@ -400,20 +353,14 @@ export async function createBrowserHost(options: HostOptions) {
   const opening = new Map<string, { workspaceId: string | undefined; session: Promise<Session> }>();
   const perWorkspace = options.maxSessionsPerWorkspace ?? Number.POSITIVE_INFINITY;
   const queueWaitMs = options.queueWaitMs ?? 60_000;
-  /** Each workspace's requests to open a session, first come first served, while all its browsers are in use. */
   const queues = new Map<string, Waiter[]>();
   let browser: Promise<Browser> | undefined;
   const allowAddress = options.allowAddress ?? publicAddress;
   const egress = options.allowPrivateNetworks ? undefined : await startEgressProxy({ allowed: allowAddress });
   const resolved = new Map<string, { publicOnly: boolean; at: number }>();
 
-  // Downloads in progress the browser reported whose session is still being found, by the browser's id.
   const unclaimed = new Map<string, { url: string; name: string; received: number; frameId: string }>();
-  // The browser context of every page and frame the host has seen, kept for a while after the frame is gone, so a
-  // download is traced to its session even when the frame that started it was removed straight away.
   const frameContexts = new Map<string, string>();
-  // When each frame that is gone was removed, oldest first. A download no session can be found for is stopped, so
-  // forgetting a frame only stops a download it starts after this long.
   const removedFrames = new Map<string, number>();
   const removedFrameMs = 60_000;
   const maxRemovedFrames = 2000;
@@ -432,7 +379,6 @@ export async function createBrowserHost(options: HostOptions) {
     forgetFrames();
   }
 
-  /** Forgets frames removed over a minute ago, and the oldest beyond the cap for a context. */
   function forgetFrames() {
     const needed = new Set([...unclaimed.values()].map(transfer => transfer.frameId));
     const counts = new Map<string, number>();
@@ -450,11 +396,7 @@ export async function createBrowserHost(options: HostOptions) {
       counts.set(contextId, count - 1);
     }
   }
-  // Downloads stopped because no session could be found for them, by address and file name, so the session
-  // Playwright reports them to gets the reason.
   const untraced = new Set<string>();
-  // The browser's own download events cover every context and tab, so a download a new tab starts before the host
-  // could watch that tab is still stopped mid-transfer.
   let monitor: Promise<{ cdp: CDPSession; downloadsPath: string }> | undefined;
 
   const sessionIn = (contextId: string | undefined) =>
@@ -481,7 +423,6 @@ export async function createBrowserHost(options: HostOptions) {
           link(owner);
           return;
         }
-        // A download no session can be found for is never let through unbounded.
         untraced.add(`${transfer.url}\n${transfer.name}`);
         const contexts = new Set([...sessions.values()].map(session => session.contextId));
         const contextId = frameContexts.get(event.frameId);
@@ -508,10 +449,6 @@ export async function createBrowserHost(options: HostOptions) {
     await cdp.send('Target.setDiscoverTargets', { discover: true });
   }
 
-  /**
-   * Finds the session a download's frame belongs to when it wasn't seen being created: a page or an iframe in its
-   * own process is a browser target, and any other iframe is looked up in its page's frame tree.
-   */
   async function ownerOf(cdp: CDPSession, frameId: string) {
     const known = sessionIn(frameContexts.get(frameId));
     if (known) return known;
@@ -529,10 +466,6 @@ export async function createBrowserHost(options: HostOptions) {
     return undefined;
   }
 
-  /**
-   * Records the context of a page's frames as they are attached, including ones already there. Closing a page sends
-   * no removal for its own iframes, so they are all removed with it.
-   */
   async function trackFrames(context: BrowserContext, contextId: string, page: Page) {
     const frames = new Set<string>();
     const track = (frameId: string) => {
@@ -547,7 +480,6 @@ export async function createBrowserHost(options: HostOptions) {
     if (!cdp) return;
     cdp.on('Page.frameAttached', event => track(event.frameId));
     cdp.on('Page.frameNavigated', event => track(event.frame.id));
-    // A frame swapped into its own process lives on as a browser target, so only a removal counts.
     cdp.on('Page.frameDetached', event => {
       if (event.reason !== 'remove') return;
       frames.delete(event.frameId);
@@ -570,7 +502,6 @@ export async function createBrowserHost(options: HostOptions) {
         downloadsPath,
         ...(options.executablePath ? { executablePath: options.executablePath } : {}),
         chromiumSandbox: options.sandbox ?? false,
-        // Every connection, loopback included, goes through the egress proxy. QUIC and direct WebRTC UDP would not.
         ...(egress ? { proxy: { server: egress.server, bypass: '<-loopback>' } } : {}),
         args: [
           '--no-first-run',
@@ -639,8 +570,6 @@ export async function createBrowserHost(options: HostOptions) {
     if (sessions.size + opening.size >= options.maxSessions)
       throw new HostError('capacity', 'The browser host is running as many sessions as it can. Try again soon.', 503);
     const started = await launch();
-    // Routes don't see redirect hops, so a limited session gets its own egress proxy that refuses other sites on every
-    // hop, as well as private addresses unless the host allows them.
     const limit = allowedSites
       ? await startEgressProxy({
           allowed: options.allowPrivateNetworks ? () => true : allowAddress,
@@ -666,9 +595,7 @@ export async function createBrowserHost(options: HostOptions) {
       const url = new URL(route.request().url());
       if (url.protocol === 'data:' || url.protocol === 'blob:' || url.protocol === 'about:') return route.continue();
       const request = route.request();
-      // A popup's first request comes before its frame exists, so it counts as no frame.
       const frame = request.isNavigationRequest() ? frameOf(request) : undefined;
-      // Limited to listed sites, nothing reaches another site: no page, popup, frame, or resource.
       if (allowedSites && !siteAllows(allowedSites, url.hostname)) {
         if (session && frame === session.page.mainFrame()) session.notice = blockedNotice(url.origin, allowedSites);
         return route.abort('blockedbyclient');
@@ -679,7 +606,6 @@ export async function createBrowserHost(options: HostOptions) {
         session.notice = `Blocked ${url.origin}: the browser only opens public websites.`;
       return route.abort('blockedbyclient');
     });
-    // Page routes don't see WebSockets, so they get the same checks here.
     await context.routeWebSocket(/.*/, async socket => {
       const url = new URL(socket.url());
       if (allowedSites && !siteAllows(allowedSites, url.hostname)) return socket.close();
@@ -704,8 +630,6 @@ export async function createBrowserHost(options: HostOptions) {
     context.on('page', added => {
       watch(added);
       void trackFrames(context, contextId, added);
-      // A tab opened only to download a file never shows a page and can't be captured, so follow a tab once it
-      // shows something.
       if (added.url()) void opened.switchTo(added);
       else {
         const follow = (frame: Frame) => {
@@ -721,7 +645,6 @@ export async function createBrowserHost(options: HostOptions) {
         if (opened.page === added && last) void opened.switchTo(last);
       });
     });
-    // The proxy refuses a redirect to another site; the agent hears why, as for a link to it.
     if (allowedSites)
       context.on('request', request => {
         if (!request.redirectedFrom() || frameOf(request) !== opened.page.mainFrame()) return;
@@ -734,10 +657,6 @@ export async function createBrowserHost(options: HostOptions) {
     return session;
   }
 
-  /**
-   * Turns on the browser's download events for a new context before it opens anything, with the same settings
-   * Playwright uses, so its own download handling is unchanged.
-   */
   async function watchContextDownloads(context: BrowserContext, page: Page) {
     const { cdp, downloadsPath } = await (monitor ?? Promise.reject(new Error('The browser is not running.')));
     const target = await context.newCDPSession(page);
@@ -753,10 +672,6 @@ export async function createBrowserHost(options: HostOptions) {
     return targetInfo.browserContextId;
   }
 
-  /**
-   * Pairs each download in progress with the browser's record of it, which Playwright reports separately. Both belong
-   * to this session already, so only identical downloads in the same session could swap records.
-   */
   function link(session: Session) {
     const paired = new Set([...session.transfers.values()].map(transfer => transfer.download));
     for (const transfer of session.transfers.values()) {
@@ -780,7 +695,6 @@ export async function createBrowserHost(options: HostOptions) {
     else if (session.downloadBytes() > maxHeldDownloadBytes) session.stop(download, notSaved(name, tooManyDownloads));
   }
 
-  /** Keeps a page's download once it finishes, unless it is too large or the session already holds too many. */
   function keep(session: Session, download: Download) {
     const name = session.redact(download.suggestedFilename().trim()).slice(-255) || 'download';
     const refused = session.hasTypedSecret
@@ -842,7 +756,6 @@ export async function createBrowserHost(options: HostOptions) {
     link(session);
   }
 
-  /** Deletes finished downloads that waited too long to be saved, even while the session is in use. */
   function expireDownloads(session: Session) {
     for (const [id, held] of session.downloads) {
       if (now() < held.expiresAt) continue;
@@ -852,7 +765,6 @@ export async function createBrowserHost(options: HostOptions) {
     }
   }
 
-  /** Sessions a workspace runs or is opening. */
   function inUse(workspaceId: string) {
     let count = 0;
     for (const session of sessions.values()) if (session.workspaceId === workspaceId) count += 1;
@@ -871,7 +783,6 @@ export async function createBrowserHost(options: HostOptions) {
       },
     );
     opening.set(sessionId, { workspaceId, session });
-    // A session that failed to open frees its place for the next in line.
     void session
       .finally(() => {
         opening.delete(sessionId);
@@ -881,7 +792,6 @@ export async function createBrowserHost(options: HostOptions) {
     return session;
   }
 
-  /** Opens sessions for the first in a workspace's queue while it has browsers free. */
   function admitNext(workspaceId: string) {
     const queue = queues.get(workspaceId);
     while (queue?.length && inUse(workspaceId) < perWorkspace) {
@@ -891,7 +801,6 @@ export async function createBrowserHost(options: HostOptions) {
     if (!queue?.length) queues.delete(workspaceId);
   }
 
-  /** Waits in the workspace's queue until a browser is free, the wait runs out, or the request ends. */
   async function queued(
     sessionId: string,
     workspaceId: string,
@@ -900,7 +809,6 @@ export async function createBrowserHost(options: HostOptions) {
   ): Promise<Session> {
     const queue = queues.get(workspaceId) ?? [];
     queues.set(workspaceId, queue);
-    // Requests to open the same session share one place in line.
     let waiter = queue.find(entry => entry.sessionId === sessionId);
     if (!waiter) {
       let admit!: (session: Promise<Session>) => void;
@@ -957,10 +865,6 @@ export async function createBrowserHost(options: HostOptions) {
     return error;
   }
 
-  /**
-   * Opens a session, or returns the open one. Allowed sites apply only when the session is created. A new session for a
-   * workspace that runs all the browsers it may waits in that workspace's queue; an open one never waits.
-   */
   async function open(
     sessionId: string,
     allowedSites?: readonly string[],
@@ -1000,8 +904,6 @@ export async function createBrowserHost(options: HostOptions) {
       snapshot = '(The page could not be read. Take a snapshot again after it loads.)';
     }
     const truncated = snapshot.length > snapshotChars;
-    // Redaction covers text, not pixels, and a page can draw a typed secret anywhere, so after one is typed the
-    // agent gets no screenshots from this browser.
     const withheld = session.hasTypedSecret;
     const screenshot = withheld
       ? undefined
@@ -1038,10 +940,6 @@ export async function createBrowserHost(options: HostOptions) {
     return session.run(() => perform(session, action));
   }
 
-  /**
-   * Starts an agent's step: it ends any wait for a person. A person who used the browser while it waited for a sign-in
-   * has signed in again, so the site's logins are current.
-   */
   function agentStep(session: Session) {
     if (session.signIn && session.personUsed)
       for (const login of session.logins.values())
@@ -1065,7 +963,6 @@ export async function createBrowserHost(options: HostOptions) {
       switch (action.action) {
         case 'navigate':
           await page.goto(action.url, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(error => {
-            // An address that serves a file starts a download instead of a page.
             if (!session.notice && !/Download is starting/i.test((error as Error).message)) throw error;
           });
           await page.waitForLoadState('load', { timeout: 5_000 }).catch(() => undefined);
@@ -1106,7 +1003,6 @@ export async function createBrowserHost(options: HostOptions) {
     return result(session);
   }
 
-  /** Whether a page or frame address is on one of a secret's hosts, over https or, in local tests, http. */
   function onHosts(url: string, hosts: ReadonlySet<string>) {
     try {
       const { protocol, hostname } = new URL(url);
@@ -1129,7 +1025,6 @@ export async function createBrowserHost(options: HostOptions) {
           'This page is not on a site the secret may be used on, so nothing was typed.',
           403,
         );
-      // Every field is checked before anything is typed. Playwright's messages are never returned: they can echo a value.
       const resolve = async (ref: string) => {
         const handle = await page
           .locator(`aria-ref=${ref}`)
@@ -1170,8 +1065,6 @@ export async function createBrowserHost(options: HostOptions) {
       try {
         for (const { handle, field } of fields) {
           session.remember(field.value);
-          // Set in the element's own document in one step, not typed through the keyboard, so a frame that takes
-          // focus can't receive it. The checks repeat there in case the page changed since they first ran.
           const typed = await handle.evaluate(
             (element, { value, kind, hosts, http }) => {
               const input = element as unknown as {
@@ -1192,11 +1085,9 @@ export async function createBrowserHost(options: HostOptions) {
                 HTMLInputElement: { prototype: object };
                 Event: new (type: string, init: { bubbles: boolean }) => unknown;
               };
-              // The native setter, so frameworks that track an input's value (React) see the change.
               Object.getOwnPropertyDescriptor(scope.HTMLInputElement.prototype, 'value')?.set?.call(input, value);
               input.dispatchEvent(new scope.Event('input', { bubbles: true }));
               input.dispatchEvent(new scope.Event('change', { bubbles: true }));
-              // Hides the username in screenshots too; a password box already hides its value.
               if (kind === 'username') input.style.setProperty('-webkit-text-security', 'disc');
               return true;
             },
@@ -1222,10 +1113,6 @@ export async function createBrowserHost(options: HostOptions) {
     });
   }
 
-  /**
-   * Sets a file on a file input: the element `ref`, the input a label is for, or the only file input inside the
-   * element, as sites often hide the input inside a styled upload button. Nothing else is accepted.
-   */
   async function upload(sessionId: string, input: BrowserUpload, bytes: Buffer): Promise<BrowserActionResult> {
     const session = get(sessionId);
     return session.run(async () => {
@@ -1277,7 +1164,6 @@ export async function createBrowserHost(options: HostOptions) {
     });
   }
 
-  /** Hands a finished download over once. The caller deletes it with `done` after reading it. */
   function takeDownload(sessionId: string, downloadId: string) {
     const session = get(sessionId);
     expireDownloads(session);
@@ -1296,7 +1182,6 @@ export async function createBrowserHost(options: HostOptions) {
     const session = get(sessionId);
     session.needsPerson = request.reason;
     session.signIn = request.signIn ?? null;
-    // Asked to sign in to a site whose login is loaded, the login has signed out.
     if (session.signIn)
       for (const login of session.logins.values()) if (sitesOverlap(login.site, session.signIn)) login.signedOut = true;
     await session.emitState();
@@ -1306,7 +1191,6 @@ export async function createBrowserHost(options: HostOptions) {
   async function loadLogin(sessionId: string, login: BrowserLoadLogin): Promise<BrowserSessionState> {
     const session = get(sessionId);
     return session.run(async () => {
-      // A login replaces the site's sign-in, so a login loaded earlier for it no longer describes this browser.
       for (const loaded of session.logins.values())
         if (sitesOverlap(loaded.site, login.site)) session.logins.delete(loaded.id);
       for (const cookie of await session.context.cookies())
@@ -1317,11 +1201,8 @@ export async function createBrowserHost(options: HostOptions) {
       const load = ++session.loads;
       for (const { origin, localStorage } of login.state.origins) {
         if (!siteIncludes(login.site, new URL(origin).hostname) || !localStorage.length) continue;
-        // Storage is replaced once per origin and load, on its first page, so the site's later changes are kept and
-        // an earlier load's script never applies again.
         await session.context.addInitScript(
           ({ origin, items, marker, load }) => {
-            // This runs in the page, where the DOM's globals exist.
             const page = globalThis as unknown as {
               location: { origin: string };
               localStorage: {
@@ -1475,7 +1356,6 @@ export async function createBrowserHost(options: HostOptions) {
     close,
     sweep,
     size: () => sessions.size,
-    /** How many pages and frames the host is tracking, so tests can see removed ones are forgotten. */
     trackedFrames: () => frameContexts.size,
     async shutdown() {
       for (const queue of queues.values())

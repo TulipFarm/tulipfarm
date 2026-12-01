@@ -14,10 +14,8 @@ import type { PlanApi, PlanDetail } from './plans';
 
 const recreateLabel = 'Save a new PDF';
 
-// Matches the policy the API sends with the page; the frame also runs without scripts or same-origin access.
 const framePolicy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
-/** Pins the page to the frame policy and opens its links in a new tab, since a sandboxed frame can't leave itself. */
 function framed(html: string) {
   const page = new DOMParser().parseFromString(html, 'text/html');
   const policy = page.createElement('meta');
@@ -29,7 +27,6 @@ function framed(html: string) {
   return `<!doctype html>${page.documentElement.outerHTML}`;
 }
 
-/** The stamp the PDF carries for the shown revision. */
 function stamp(view: PlanDetail, revision: number) {
   const approval = view.approval;
   if (!approval || revision < approval.revision) return { text: 'Draft, not approved', variant: 'outline' as const };
@@ -42,7 +39,6 @@ function stamp(view: PlanDetail, revision: number) {
   return { text, variant: tone === 'approved' ? ('success' as const) : ('warning' as const) };
 }
 
-/** The Document view: the latest produced revision as a page, with its PDF in Files. */
 export function PlanDocument({
   api,
   workspaceSlug,
@@ -55,7 +51,6 @@ export function PlanDocument({
   view: PlanDetail;
 }) {
   const render = view.documentRender ?? null;
-  // A failed or in-progress revision leaves the newest ready page in place.
   const shown = render?.pageRevision ?? null;
   const updating =
     !!render &&
@@ -86,7 +81,6 @@ export function PlanDocument({
     }
   };
 
-  // Sharing goes through chat so the agent proposes the share and checks who can see the plan's sources.
   const { requestComposer } = useCanvas();
   const canShare = view.canControl && !!fileId;
 
@@ -110,7 +104,6 @@ export function PlanDocument({
                 : `Revision ${render.revision} couldn’t be created.`}
             {shown ? ` This shows revision ${shown}.` : ''}
           </AlertDescription>
-          {/* The same revision always renders to the same size, so trying it again can't help. */}
           {view.canControl && !tooLarge && (
             <div className="mt-2">
               <Button

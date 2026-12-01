@@ -105,7 +105,6 @@ function useSetSearch(): SetSearch {
 type Context = {
   state: ExplorerState;
   set: SetSearch;
-  /** Any change other than the time range or search makes the view custom. */
   custom: SetSearch;
   report: UsageReport;
   dims: UsageDimensions;
@@ -122,7 +121,6 @@ export function UsageExplorer({ workspaceId }: { workspaceId: string }) {
     const list = directory.state.kind === 'ready' ? directory.state.data : [];
     return new Map<string, Member>(list.map(member => [member.id, member]));
   }, [directory.state]);
-  // Keep showing the last report while a changed view loads, so the page doesn't blank on every click.
   const [last, setLast] = useState<{ report: UsageReport; groups: UsageDimension[] } | null>(null);
   if (read.kind === 'ready' && last?.report !== read.data) setLast({ report: read.data, groups: query.group });
   if (read.kind === 'loading' && last)
@@ -282,9 +280,6 @@ function Explorer({
   );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Payment sources: credits, plans, keys. Each card opens the matching breakdown.
-
 function SourceSummary({ context }: { context: Context }) {
   const { report, state } = context;
   const total = (paidBy: string) =>
@@ -356,7 +351,6 @@ function SourceSummary({ context }: { context: Context }) {
   );
 }
 
-/** The start of the credits card caption: how the balance stands against what was granted, or the grace left. */
 function balanceCaption(balance: UsageReport['balance']) {
   if (balance.available === null) return '';
   if (balance.grace == null)
@@ -411,9 +405,6 @@ function copilotOwner(connection: UsageConnection, context: Context) {
   const name = context.dims.member.name(connection.ownerMembershipId);
   return `${name.split(' ')[0]}’s `;
 }
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Controls.
 
 function RangePicker({ context }: { context: Context }) {
   const { state, set } = context;
@@ -570,7 +561,6 @@ function setFilter(context: Context, dimension: UsageFilterDimension, values: st
   context.custom({ filter: encodeFilters({ ...context.state.filters, [dimension]: values }) });
 }
 
-/** A dimension's values in the time range, busiest first; chosen values stay listed even when they have no usage. */
 function FilterValues({ context, dimension }: { context: Context; dimension: UsageFilterDimension }) {
   const chosen = context.state.filters[dimension] ?? [];
   const options = [...(context.report.options[dimension] ?? [])].sort((a, b) => b.requests - a.requests);
@@ -694,9 +684,6 @@ function FilterChips({ context }: { context: Context }) {
   );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Chart: bars per group stacked by the second group, or bars per day stacked by a group.
-
 type Point = { at: string; stack: string | null; measures: UsageMeasures };
 const dayLabel = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
@@ -707,7 +694,6 @@ function ExplorerChart({ context }: { context: Context }) {
   const [first, second] = state.groups;
   const timeFirst = isTime(first);
   const mode = timeFirst ? 'time' : state.chartMode;
-  // Over time, stack by the first non-time group: the second when the first is a day or week.
   const stackDim = mode === 'time' ? (timeFirst ? (isTime(second) ? undefined : second) : first) : second;
 
   const points = useMemo<Point[]>(() => {
@@ -833,9 +819,6 @@ function ExplorerChart({ context }: { context: Context }) {
   );
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Table.
-
 function ConnectionStatus({ value, context }: { value: string; context: Context }) {
   const { report } = context;
   if (value === 'credits')
@@ -955,7 +938,6 @@ function ExplorerTable({ rows, context }: { rows: PivotRow[]; context: Context }
         ),
       })),
     ],
-    // `context` changes every render; the columns depend only on these.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [state.groups.join(','), state.cols.join(','), showStatus, dims],
   );
@@ -999,7 +981,6 @@ function ExplorerTable({ rows, context }: { rows: PivotRow[]; context: Context }
   );
 }
 
-/** Phones: one card per group with its measures, and the second level folded inside. */
 function MobileRows({ rows, context }: { rows: PivotRow[]; context: Context }) {
   const { state } = context;
   const [open, setOpen] = useState<Set<string>>(new Set());

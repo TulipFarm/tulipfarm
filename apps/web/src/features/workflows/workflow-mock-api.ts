@@ -111,7 +111,6 @@ export const mockTriggers: Record<TriggerKind, Trigger> = {
   },
   row: { id: 'row', kind: 'row', tableId, event: 'deleted' },
 };
-/** GitHub repositories the mock user has connected, two accounts deep. */
 export const mockGitHubRepositories = [
   { repositoryId: '1296269', fullName: 'octocat/Hello-World', ownerId: '583231' },
   { repositoryId: '1300192', fullName: 'octocat/Spoon-Knife', ownerId: '583231' },

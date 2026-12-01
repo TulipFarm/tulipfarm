@@ -7,7 +7,6 @@ import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { useFeatureChanges, useFeatureRead } from '@/lib/query';
 import { TableRequestError } from '@/features/tables/request-state';
 
-// The server's schema lives beside Node-only code, so the web app keeps its own copy, as it does for secrets.
 const browserLoginSummarySchema = z.object({
   id: z.uuid(),
   name: z.string(),
@@ -44,7 +43,6 @@ export function browserLoginErrorMessage(error: unknown) {
 const listSchema = z.object({ enabled: z.boolean(), logins: z.array(browserLoginSummarySchema) });
 const stateSchema = z.object({ browser: browserSessionStateSchema });
 
-/** Saved browser logins: listing, managing, and saving or loading them in a chat's browser. */
 export function browserLoginsApi(workspaceId: string) {
   const workspace = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}`;
   const base = `${workspace}/browser-logins`;
@@ -98,5 +96,4 @@ export function useBrowserLoginChanges() {
   return useMemo(() => ({ changed: () => change({ keys: [browserLoginKeys.all] }) }), [change]);
 }
 
-/** A login's site from a page address, or empty for pages that aren't on a named public host. */
 export const siteOfPage = (url: string) => browserSiteOf(url) ?? '';

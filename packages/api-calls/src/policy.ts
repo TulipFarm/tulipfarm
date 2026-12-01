@@ -11,7 +11,6 @@ export const API_CALL_USER_AGENT = 'TulipFarm-ApiCall/1';
 const defaultAccept = 'application/json, text/*;q=0.9, */*;q=0.8';
 const credentialParts = ['key', 'token', 'secret', 'password', 'passwd', 'auth', 'session', 'signature', 'credential'];
 
-/** True for a header or query name that can only be filled by a secret placement, such as `X-Api-Key`. */
 export function isCredentialName(name: string): boolean {
   const folded = name.toLowerCase().replace(/[-_.]/g, '');
   return credentialParts.some(part => folded.includes(part));
@@ -20,10 +19,6 @@ export function isCredentialName(name: string): boolean {
 const credentialMessage = (name: string) =>
   `"${name}" carries a credential. Remove it and send the credential through a secret instead; use secrets.request if the chat holds none.`;
 
-/**
- * The operator's private hosts from `API_CALL_PRIVATE_HOSTS`: `host[:port][;http]` entries separated by commas. An
- * invalid entry throws, so the api and worker stop at startup.
- */
 export function apiCallPrivateHosts(env: NodeJS.ProcessEnv = process.env): PrivateHost[] {
   try {
     return parsePrivateHosts(env.API_CALL_PRIVATE_HOSTS ?? '');
@@ -34,10 +29,6 @@ export function apiCallPrivateHosts(env: NodeJS.ProcessEnv = process.env): Priva
   }
 }
 
-/**
- * The URL with the agent's query pairs added, checked as secrets and workspace MCP check destinations. A host on
- * `privateHosts` may use its listed port and, if listed so, `http:`.
- */
 export function normalizeApiUrl(
   input: string,
   query: ApiRequestCall['query'] = [],
@@ -71,7 +62,6 @@ export function normalizeApiUrl(
   return url;
 }
 
-/** Lower-cased headers the agent may send, with TulipFarm's user agent and a default `accept`. */
 export function requestHeaders(input: ApiRequestCall['headers'] = {}): Record<string, string> {
   const entries = Object.entries(input);
   if (entries.length > API_CALL_LIMITS.headers)
@@ -98,7 +88,6 @@ export function requestHeaders(input: ApiRequestCall['headers'] = {}): Record<st
 
 const textTypes = /^(?:text\/[a-z0-9.+-]+|application\/(?:json|xml|[a-z0-9.-]+\+(?:json|xml)))$/;
 
-/** JSON with object keys sorted, so a body reads the same after a jsonb round trip reorders its keys. */
 export function canonical(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
@@ -108,7 +97,6 @@ export function canonical(value: unknown): string {
     .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
     .join(',')}}`;
 }
-/** The request body and its content type. */
 export function encodeBody(body: ApiRequestBody): { body: string; contentType: string } {
   let encoded: { body: string; contentType: string };
   switch (body.kind) {

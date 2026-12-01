@@ -1,4 +1,3 @@
-/** A read-only window of worksheet cells. The region scrolls on its own so wide sheets never scroll the page. */
 export function WorksheetGrid({
   label,
   columns,
@@ -47,7 +46,6 @@ export function WorksheetGrid({
   );
 }
 
-/** Sheet values have no column headings, so they render as bare rows rather than in sprout's Table, which always draws a header row. */
 export function SheetValues({ values }: { values: readonly (readonly unknown[])[] }) {
   return (
     <div className="max-h-80 overflow-auto">

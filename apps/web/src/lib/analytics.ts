@@ -41,7 +41,6 @@ export function startAnalytics() {
   });
 }
 
-/** Sets the open workspace, or clears it with `undefined` when the user leaves the workspace. */
 export function setAnalyticsWorkspace(next: BrowserAnalyticsWorkspace | undefined) {
   workspace = next;
   analytics.workspace(next);

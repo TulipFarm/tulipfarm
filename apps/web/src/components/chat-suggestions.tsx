@@ -22,10 +22,8 @@ const glows: Record<SuggestionTone, string> = {
   warning: 'var(--warning)',
 };
 
-/** Shared with the sent message, so a chosen card morphs into it during the view transition. */
 export const sentPromptTransition = 'chat-sent-prompt';
 
-/** A bento grid: the first card is featured and tall, the last spans the bottom row. */
 export function SuggestionGrid({ children }: { children: ReactNode }) {
   return (
     <ul className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:[&>li:first-child]:row-span-2 sm:[&>li:nth-child(4)]:col-span-2">

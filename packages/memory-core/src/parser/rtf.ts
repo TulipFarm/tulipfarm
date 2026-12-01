@@ -86,7 +86,6 @@ function malformed(): never {
 
 export interface RtfPicture {
   index: number;
-  /** Picture format control word, such as `pngblip` or `emfblip`. */
   format: string;
   start: number;
   end: number;
@@ -95,7 +94,6 @@ export interface RtfPicture {
 export interface RtfMediaGroup {
   start: number;
   end: number;
-  /** Pictures shown for the group; empty for an object without a result picture. */
   pictures: RtfPicture[];
   kind: 'picture' | 'object' | 'alternate';
 }
@@ -120,10 +118,6 @@ function groupEnd(text: string, start: number): number {
   malformed();
 }
 
-/**
- * Finds pictures and objects in RTF. `\shppict` pictures are kept and their `\nonshppict` fallbacks dropped; an
- * object shows its `\result` picture. Picture indexes are stable for the same bytes, so they address media later.
- */
 export function scanRtfMedia(text: string): RtfMediaGroup[] {
   const groups: RtfMediaGroup[] = [];
   let index = 0;
@@ -141,7 +135,6 @@ export function scanRtfMedia(text: string): RtfMediaGroup[] {
   const pattern = /\{(?:\\\*)?\\(pict|shppict|nonshppict|object)(?![a-zA-Z])/g;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(text))) {
-    // Escaped braces such as `\{` are text.
     let slashes = 0;
     while (text[match.index - 1 - slashes] === '\\') slashes += 1;
     if (slashes % 2) continue;
@@ -159,7 +152,6 @@ export function scanRtfMedia(text: string): RtfMediaGroup[] {
   return groups;
 }
 
-/** Binary data of a picture group: hexadecimal digits or a `\bin` run after the control words. */
 export function rtfPictureData(text: string, picture: RtfPicture): Buffer {
   const body = text.slice(picture.start + 1, picture.end - 1);
   let position = 0;

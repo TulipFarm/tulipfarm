@@ -149,7 +149,6 @@ try {
           : []),
       ],
     });
-    // Agent policies carry person grants (cloud e445ed86 #478, packages/agents/src/saved-contracts.ts:28).
     const policy = {
       version: 1,
       owningTeamId: teamId,
@@ -272,7 +271,6 @@ try {
           teams: tableAccess ? teams : [],
           capabilities,
         };
-      // Table list and detail reads carry the applied definition state (cloud 7e345588 #844, features/tables/api.ts:10-11,19).
       else if (path.endsWith('/tables'))
         json = {
           tables: [
@@ -301,7 +299,6 @@ try {
       else if (path.endsWith('/rows/query')) json = { records: [], total: '0', nextCursor: null };
       else if (path.endsWith('/agents/authoring-context'))
         json = { currentSoulRevision: 'a'.repeat(40), teams, admin: true };
-      // Access and Triggers tabs need the manage capability; workspace admin is not enough (cloud 5fbb6c7c #566 and e445ed86 #478, features/agents/setup.ts:8-12).
       else if (path.endsWith(`/agents/${agentId}`))
         json = {
           id: agentId,
@@ -392,7 +389,6 @@ try {
       }
       await page.goto(`${origin}/acme/tables`);
       await page.getByRole('heading', { name: 'Tables', exact: true }).last().waitFor();
-      // Table creation moved to a reviewed chat handoff; the list no longer gates it on authoring context (cloud 0c6cac9d, 5e9daa6e #880, features/tables/tables.tsx:51; features/chat/private-conversations.tsx:143).
       await page.getByRole('link', { name: 'New table', exact: true }).first().click();
       await page.waitForURL(url => url.pathname === '/acme' && url.searchParams.get('intent') === 'create-table');
       const tablePrompt = page
@@ -432,7 +428,6 @@ try {
       assert.equal(await page.getByRole('heading', { name: 'Saved fields', exact: true }).isVisible(), false);
       if (process.env.P1_SCREENSHOT_DIR)
         await page.screenshot({ path: `${process.env.P1_SCREENSHOT_DIR}/tables-${mobile ? 'mobile' : 'desktop'}.png` });
-      // On mobile Bud's launcher is fixed bottom-right over the last form footer; move it as a user would (cloud features/chat/bud-position.ts:3-12).
       if (mobile) await page.evaluate(() => localStorage.setItem('tulipfarm:bud-corner', 'bottom-left'));
       await page.goto(`${origin}/acme/agents/${agentId}`);
       await page.getByRole('heading', { name: 'Customer reviewer', exact: true }).waitFor();

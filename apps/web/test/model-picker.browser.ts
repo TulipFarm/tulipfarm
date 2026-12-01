@@ -41,7 +41,6 @@ try {
       const preferences = new Map();
       let saveStatus = 200;
       let saves = 0;
-      // While set, preference saves and catalog reads wait until the test has seen their pending state.
       let holdSave = null;
       let holdCatalog = Promise.withResolvers();
       await page.route('**/v1/**', async route => {
@@ -129,7 +128,6 @@ try {
       userId = 'grace';
       await page.reload();
       await modelPicker(page, defaultModel).waitFor();
-      // A saved model the operator removed from the catalog falls back to the default, with a notice.
       userId = 'lin';
       preferences.set('lin', 'retired-model');
       await page.reload();
@@ -185,7 +183,6 @@ try {
           : family,
       );
       await notifyChange(page, workspace.id, userId, 'catalog');
-      // A selection that becomes disabled falls back to the workspace default and says so.
       await modelPicker(page, defaultModel).waitFor();
       await page
         .getByText('Your last model is no longer available. New messages use Claude Sonnet 5.', { exact: true })
@@ -213,7 +210,6 @@ try {
         `${mobile ? 'Mobile' : 'Desktop'} ${theme}: pricing, persisted user choice, workspace switching, account isolation, save recovery, unavailable preference, keyboard, search, loading, empty and retry passed.`,
       );
     }
-  // A plan model with several of the member's own chat accounts lists them; the one picked answers the message.
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   activePage = page;
   const astra = catalog.find(family => family.displayName === 'GPT-6 Astra');

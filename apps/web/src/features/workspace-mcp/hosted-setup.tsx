@@ -37,7 +37,6 @@ const hostName = /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?:\.(?!-)[a-z0-9-]{1,63})+$
 const normalizeName = (registry: McpPackage['registry'], name: string) =>
   registry === 'pypi' ? name.toLowerCase().replace(/[-_.]+/g, '-') : name;
 
-/** The identity a hosted package's secret reveals are granted to: the digest of its registry and normalized name. */
 export async function hostedServerIdentity(value: Pick<McpPackage, 'registry' | 'name'>) {
   const digest = await crypto.subtle.digest(
     'SHA-256',
@@ -46,12 +45,10 @@ export async function hostedServerIdentity(value: Pick<McpPackage, 'registry' | 
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** A protected secret stays on the server, which adds it to the package's requests to the secret's own hosts. */
 export const protectable = (secret: SecretSummary) =>
   (secret.placement.kind === 'bearer' || secret.placement.kind === 'basic' || secret.placement.kind === 'header') &&
   secret.destinations.some(destination => destination.kind === 'host');
 
-/** Sets up an npm or PyPI MCP server package that TulipFarm runs in an isolated sandbox for this workspace. */
 export function HostedSetup({
   api,
   capabilities,

@@ -64,6 +64,5 @@ test('in a chat that is not the member’s own, calls with secrets or to private
   assert.equal(privateHost.result.code, 'unavailable');
   assert.equal(uses.length, 0);
 
-  // In the member's own chat the same call passes the check and goes on to the network.
   assert.notEqual((await call(owner, { url: 'https://metrics.invalid/q' })).result.code, 'unavailable');
 });

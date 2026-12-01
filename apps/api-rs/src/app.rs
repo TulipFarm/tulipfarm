@@ -388,6 +388,7 @@ mod tests {
                 temporal_namespace: "default".into(),
                 temporal_api_key: None,
                 temporal_tls: false,
+                temporal_task_queue: "tulipfarm".into(),
                 temporal_storage_task_queue: "tulipfarm-storage-v1".into(),
                 proxy_mode: ProxyMode::Direct,
                 rate_limit_per_minute: 300,

@@ -67,24 +67,20 @@ type ProtocolCredential =
       scopes: string[];
       accountId: string | null;
     };
-/** A hosted server's running sandbox, reached at a URL its host returned instead of the public endpoint. */
 type HostTarget = { endpoint: string; headers: Record<string, string> };
 type ProtocolContext = {
   endpoint: string;
   credential: ProtocolCredential;
   signal: AbortSignal;
   hostTarget?: HostTarget;
-  /** The transport an earlier discovery detected. Without it, the session detects it again. */
   transport?: CustomMcpTransport;
 };
-// An HTTP+SSE stream carries every response of a call: two tool catalogs and the result, within those deadlines.
 const legacyStreamPolicy = {
   maximumBytes: 2 * CUSTOM_MCP_LIMITS.catalogBytes + CUSTOM_MCP_LIMITS.responseBytes + 1048576,
   redirects: 'deny' as const,
   timeoutMs: 2 * CUSTOM_MCP_LIMITS.discoveryMs + CUSTOM_MCP_LIMITS.callMs,
 };
 
-/** The host decides where its sandboxes listen, so this accepts that exact URL only and never follows redirects. */
 function hostTargetUrl(input: string) {
   const url = new URL(input);
   if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.hash)
@@ -146,12 +142,10 @@ export function createWorkspaceMcpTransport({ fetcher }: { fetcher?: typeof fetc
     return createCustomMcpSession({
       endpoint,
       secretValues,
-      // Hosted sandboxes always speak Streamable HTTP.
       transport: input.hostTarget ? 'streamable-http' : (input.transport ?? 'auto'),
       ...(input.deadline === undefined ? {} : { deadline: input.deadline }),
       ...(input.signal ? { signal: input.signal } : {}),
       fetcher: (url, init) => {
-        // An HTTP+SSE server posts messages to a URL it names, which may only differ from the endpoint in path and query.
         if (String(url) !== endpoint && (input.hostTarget || new URL(String(url)).origin !== origin))
           throw new Error('mcp-endpoint-denied');
         const authorized = { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), ...headers } };
@@ -180,7 +174,6 @@ export function createWorkspaceMcpTransport({ fetcher }: { fetcher?: typeof fetc
     });
   }
   return {
-    /** Detects the transport again, ignoring any recorded one, and returns it with the tools. */
     async discover(input: ProtocolContext) {
       const { transport: _recorded, ...rest } = input;
       const client = domainSession(rest);

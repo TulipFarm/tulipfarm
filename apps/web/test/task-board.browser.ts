@@ -3,10 +3,6 @@ import { chromium } from 'playwright';
 import { startBuiltApp, builderBrowserOptions, captureBrowserFailure } from './built-app.fixture.ts';
 import { rowId, tasksApi, until } from './tasks.fixture.ts';
 
-// The Tasks page shows tasks as a board by status, each card with its key. Dragging a card marks it done, reopens it
-// or runs its agent; drops that would mean nothing are refused, and opening a card shows the task's own page. The board
-// keeps up on its own: new tasks and run changes appear without a reload, and no column header spins. The sidebar's
-// New task opens the composer in place.
 const server = await startBuiltApp();
 const { origin } = server;
 const api = tasksApi();
@@ -26,7 +22,6 @@ try {
   const board = page.getByRole('region', { name: 'Tasks by status', exact: true });
   await board.waitFor();
   const card = title => board.getByRole('group', { name: title, exact: true });
-  // Cells render in column order: To do, Queued, Working, Needs you, Done.
   const columnOf = title =>
     page.evaluate(name => {
       const cells = [...document.querySelectorAll('[data-task-board] .sprout-board-cell')];
@@ -35,8 +30,6 @@ try {
   const columns = ['To do', 'Queued', 'Working', 'Needs you', 'Done'];
   const lane = async title => columns[await columnOf(title)];
   const cell = column => page.locator('[data-task-board] .sprout-board-cell').nth(columns.indexOf(column));
-  // Drops a card on a column and returns whether the column took it while dragging, then its drop hint.
-  // An earlier drag can leave the board scrolled sideways, so bring both ends into view before grabbing the card.
   const drag = async (title, column) => {
     await cell(column).scrollIntoViewIfNeeded();
     await card(title).scrollIntoViewIfNeeded();
@@ -74,7 +67,6 @@ try {
   assert.equal(await lane('Write the pricing FAQ'), 'To do', 'A task without an agent has nothing to run');
   assert.equal(moves.length, 3, 'Refused drops change nothing');
 
-  // Someone else adds a task and an agent starts work; the board picks both up by itself.
   const headers = page.locator('[data-task-board] .sprout-board-column-header');
   await until(async () => (await headers.count()) === columns.length, 'Every column has a header');
   assert.equal(await headers.locator('.sprout-status-spin').count(), 0, 'No column header spins');
@@ -90,7 +82,6 @@ try {
 
   await card('Order new labels').getByText('TUL-001').waitFor();
   await card('Draft the launch note').getByText('TUL-003').waitFor();
-  // The board ignores the first click straight after a drag ends, so click until the task's page opens.
   await until(async () => {
     if (page.url().endsWith('/acme/tasks/TUL-001')) return true;
     await card('Order new labels').click();
@@ -102,7 +93,6 @@ try {
   await page.getByRole('heading', { name: 'TUL-001' }).or(page.getByText('TUL-001').first()).waitFor();
   assert.equal(await page.getByRole('textbox', { name: 'Title' }).inputValue(), 'Order new labels');
 
-  // The sidebar's New task opens the composer over the current page instead of leaving it.
   const before = page.url();
   await page.getByRole('button', { name: 'New', exact: true }).click();
   await page.getByRole('menuitem', { name: 'New task', exact: true }).click();

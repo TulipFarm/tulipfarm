@@ -13,8 +13,6 @@ export function useGovernanceChanges() {
   const { runtime, scope } = useFeatureContext();
   const { change } = useFeatureChanges();
   const workspaces = useWorkspaceChanges();
-  // Changes made in one tick share a refetch batch. Queuing other features' keys after this tick's batch has
-  // dispatched gives them their own, so a slow provider read such as Slack status never holds a save open.
   const elsewhere = (input: Parameters<typeof change>[0]) => queueMicrotask(() => void change(input));
   return {
     saved: async (path: string, method: string, body?: unknown) => {
@@ -44,7 +42,6 @@ export function useGovernanceChanges() {
         }
       }
       if (path === '/grants' || path === '/policies' || path.endsWith('/owner')) {
-        // Table grants can narrow protected reads, but the admin snapshot stays visible while it refreshes.
         const governance = Promise.all([
           change({ kind: 'conceal', keys: [governanceKeys.tableAuthority] }),
           change({ kind: 'change', keys: [governanceKeys.administration, governanceKeys.memberAccess] }),

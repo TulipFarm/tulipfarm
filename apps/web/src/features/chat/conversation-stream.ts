@@ -15,18 +15,14 @@ import { flushSync } from 'react-dom';
 
 export type LiveSubagents = StreamSubagents & { receivedAt: number };
 export type ConversationStreamStatus = 'connecting' | 'open' | 'unavailable';
-/** What a burst of changes asks the owner to read again. A change naming only a plan leaves history alone. */
 export type ConversationStreamChange = { history: boolean; plans: boolean };
 export type ConversationStreamSnapshot = {
   status: ConversationStreamStatus;
   previews: ReadonlyMap<string, StreamTextState>;
-  /** Streamed `reply.render` arguments by turn, as JSON text that may be incomplete. */
   layouts?: ReadonlyMap<string, StreamTextState>;
-  /** Renderer calls for just-saved replies, by message ID. They arrive live only. */
   layoutCalls?: ReadonlyMap<string, readonly RendererCall[]>;
   progress: ReadonlyMap<string, StreamProgress>;
   tools?: ReadonlyMap<string, StreamTool>;
-  /** Live sub-agent cards, keyed by the `agents.delegate` call id. `receivedAt` lets the page advance run times. */
   subagents?: ReadonlyMap<string, LiveSubagents>;
 };
 
@@ -52,11 +48,6 @@ export const browserStreamEnvironment: ConversationStreamEnvironment = {
   commit: flushSync,
 };
 
-/**
- * Owns one chat's event stream. `changed` asks the owner to read history or plans again, coalesced per burst.
- * Three consecutive errors with no successful open between them mark the stream unavailable until
- * `retry`, `start`, or a one-minute timer reconnects. Losing an open stream also rereads durable history.
- */
 export function createConversationStream(
   url: string,
   changed: (change: ConversationStreamChange) => void,
@@ -253,14 +244,11 @@ export function createConversationStream(
         listeners.delete(listener);
       };
     },
-    /** Connects unless a stream is already open or reconnecting. */
     start,
-    /** Returning to the page reads durable state without waiting for timers or a stream open. */
     resume() {
       changed({ history: true, plans: true });
       start();
     },
-    /** Reconnects now when the stream gave up. */
     retry() {
       if (snapshot.status === 'unavailable') restart();
     },

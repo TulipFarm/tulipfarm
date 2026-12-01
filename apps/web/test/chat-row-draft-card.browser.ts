@@ -412,7 +412,6 @@ test('row review drafts show the exact change and act only on the member decisio
             path: `${shots}/batch-card-pending-${mobile ? 'mobile-dark' : 'desktop-light'}.png`,
           });
 
-        // A later reply that was held behind the card says so and takes the member to it.
         const waiting = page.getByRole('region', { name: 'Row change waiting for approval' });
         await waiting
           .getByText(

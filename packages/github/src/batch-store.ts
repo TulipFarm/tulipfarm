@@ -136,7 +136,6 @@ export async function selectOnlyAccount(tx: AuthorizationTransaction, actor: Hum
   const only =
     accounts.rows.length === 1 ? z.object({ id: z.uuid(), generation: z.number() }).parse(accounts.rows[0]) : null;
   if (!only) return;
-  // A chat whose account was turned off for chats moves to the member's only account left on for chats.
   const replaceChatOff = chatUseFilter(tx)
     ? `DO UPDATE SET account_id=EXCLUDED.account_id,account_generation=EXCLUDED.account_generation,version=tf_github_chat_selection.version+1 WHERE NOT tf_github_chat_selection.investigation AND tf_github_chat_selection.integration_id IS NULL AND EXISTS (SELECT 1 FROM ${batchTable(tx, 'accounts')} a WHERE a.id=tf_github_chat_selection.account_id AND NOT a.use_for_chat)`
     : 'DO NOTHING';

@@ -11,7 +11,6 @@ export const list = value =>
     .map(item => item.trim())
     .filter(Boolean);
 
-/** The suites to run: the named ones, else those whose source paths a change touches, else all. */
 export function selectSuites(env = process.env) {
   const named = list(env.EVALS_SUITES);
   for (const name of named)

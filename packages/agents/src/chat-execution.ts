@@ -19,18 +19,9 @@ export type ChatExecutionResult = {
   stderr: string;
   truncated: boolean;
 };
-/** A file a run asked to return, or why it could not be. */
 export type ChatExecutionOutput =
   | { path: string; bytes: Uint8Array }
   | { path: string; error: 'missing' | 'not-a-file' | 'unchanged' | 'too-large' | 'unreadable' | 'not-run' };
-/**
- * Runs one snippet of model-written code in the chat's own isolated machine. The machine and its `/workspace` stay
- * for the chat's later runs until it sits idle, so tools installed and files written by one run are there for the next.
- *
- * `stage` copies the run's input files in one at a time and returns false to stop before anything runs. `save` takes
- * each returned file in turn, so at most one file is held in memory. A file is returned only when the run exits 0 and
- * wrote the file itself. `fresh` replaces the chat's machine with a new one first.
- */
 export type ChatExecution = (
   input: {
     workspaceId: string;
@@ -53,22 +44,14 @@ const commands: Record<ChatExecutionLanguage, (code: string) => ExecutionCommand
 };
 const chatOutputLimit = 65536;
 const poll = 200;
-// Waits between checks double up to this, so many long runs do not flood the backend.
 const longestPoll = 2000;
 const slack = 120000;
-/** The profile chat runs use when the policy has it: a machine big enough for office suites and media tools. */
 export const chatProfileId = 'computer';
-/** One chat run may take this long, within the reply's own time limit. */
 export const chatJobMs = 5 * 60 * 1000;
-/** A chat's machine runs for at most this long in all, then the next run starts a new one. */
 export const chatMachineMs = 4 * 60 * 60 * 1000;
-/** A chat's machine is destroyed after this long without a run. */
 export const chatIdleSeconds = 30 * 60;
-/** The largest file a run may return. Files keep the same limit. */
 export const chatFileBytes = 100 * 1024 * 1024;
-/** All the files one run returns together. */
 const chatOutputBytes = 2 * chatFileBytes;
-/** How long a run that was cancelled may take to stop before its machine is destroyed instead. */
 const stopMs = 15000;
 
 type RunnableConfiguration = Exclude<ExecutionConfiguration, { mode: 'off' }>;
@@ -167,13 +150,6 @@ async function runJob(
   };
 }
 
-/**
- * Runs one command in a fresh allocation and destroys the allocation afterwards.
- * `timeoutMs` shortens the policy's job timeout for callers with a tighter budget. `limitMs` replaces that job timeout
- * for work with a limit of its own, such as a coding run; ordinary jobs keep the policy's. `template` starts the default
- * profile from another backend image, `secrets` are held by the backend for the allocation's life, and `outputBytes`
- * raises the 64 KiB output cap.
- */
 export async function runIsolated(
   backend: ExecutionBackend,
   configuration: RunnableConfiguration,
@@ -223,7 +199,6 @@ export async function runIsolated(
   }
 }
 
-/** The same allocation ID for every run of one chat, so any worker finds the chat's machine. */
 export function chatAllocationId(workspaceId: string, conversationId: string) {
   const hash = createHash('sha256').update(`chat-machine-v2:${workspaceId}:${conversationId}`).digest();
   hash.writeUInt8((hash.readUInt8(6) & 0x0f) | 0x40, 6);
@@ -236,10 +211,6 @@ async function* once(bytes: Uint8Array) {
   yield bytes;
 }
 
-/**
- * Reports each output as `ok <size> <sha256>` or the reason it can't be returned. A file whose status time is not
- * after the run's marker was not written by the run, so an earlier run's file is never returned as this run's.
- */
 const checkOutputs = `m=\${TMPDIR:-/tmp}/.tulipfarm-run-$1; max=$2; shift 2
 for p in "$@"; do
   p=./$p
@@ -257,7 +228,6 @@ const checkedSchema = /^(?:ok (\d+) ([a-f0-9]{64})|(missing|not-a-file|unchanged
 
 export function createChatExecution(backend: ExecutionBackend, configuration: RunnableConfiguration): ChatExecution {
   const profile = profileOf(configuration, chatProfileId);
-  // Two runs of one chat at once must not both start a machine for it.
   const preparing = new Map<string, Promise<void>>();
   async function ready(allocation: Allocation, workspaceId: string, fresh: boolean, signal: AbortSignal) {
     if (fresh) await backend.destroy(allocation, { signal });
@@ -276,13 +246,11 @@ export function createChatExecution(backend: ExecutionBackend, configuration: Ru
       );
     let state = await prepare();
     if (state !== 'ready') {
-      // A machine that was lost or stopped is replaced; its files are gone.
       await backend.destroy(allocation, { signal });
       state = await prepare();
     }
     if (state !== 'ready') throw new Error(`execution-allocation-${state}`);
   }
-  /** Runs a job; when the reply is cancelled, stops it, or destroys the machine when it won't stop. */
   async function job(
     allocation: Allocation,
     command: ExecutionCommand,
@@ -309,7 +277,6 @@ export function createChatExecution(backend: ExecutionBackend, configuration: Ru
     let size = 0;
     try {
       for await (const part of backend.readFile({ ...allocation, file }, { signal })) {
-        // A file that grew after it was checked is not held in memory beyond its checked size.
         size += part.byteLength;
         if (size > file.size) return { path: file.path, error: 'unreadable' };
         parts.push(part);
@@ -361,9 +328,6 @@ export function createChatExecution(backend: ExecutionBackend, configuration: Ru
         { signal },
       );
     };
-    // Earlier runs' files are checked against the chat's recorded runs, so a run that copied files in but recorded
-    // nothing leaves no files behind. Inputs of a run that never started are removed; after a program ran, it may
-    // have copied them anywhere, so the machine goes.
     const destroy = () =>
       backend.destroy(allocation, { signal: AbortSignal.timeout(60000) }).then(
         () => undefined,
@@ -399,8 +363,6 @@ export function createChatExecution(backend: ExecutionBackend, configuration: Ru
     async function execute() {
       const jobId = randomUUID();
       const command = commands[language](code);
-      // The marker's time separates files this run wrote from earlier runs' files. It goes in the machine's temp
-      // directory, which is writable on every backend.
       const marked = outputs.length && save;
       const result = await job(
         allocation,

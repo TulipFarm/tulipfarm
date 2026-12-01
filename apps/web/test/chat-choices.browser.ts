@@ -421,7 +421,6 @@ test(
       await load();
       await recommended.waitFor();
       await page.clock.runFor(61_000);
-      // Status checks stop quietly once the polling budget is spent; only a failed check shows a notice.
       let spent = -1;
       for (let round = 0; round < 40 && requestReads !== spent; round++) {
         spent = requestReads;

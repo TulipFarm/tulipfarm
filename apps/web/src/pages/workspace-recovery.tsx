@@ -210,8 +210,6 @@ function AvailabilityRecovery({ pending }: { pending: Extract<PendingCommand, { 
 function useRecoveredChange(workspaceId: string) {
   const { runtime, scope } = useFeatureContext();
   return (family: 'models' | 'settings') => {
-    // The receipt is account-owned and carries no current membership identity.
-    // Invalidate every membership partition, including ones held only in another tab.
     return runtime.change(
       { kind: 'account', userId: scope.userId },
       { keys: [['workspace', workspaceId], ...(family === 'settings' ? [['workspaces']] : [])] },

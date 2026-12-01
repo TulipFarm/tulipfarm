@@ -169,7 +169,6 @@ test('file byte boundary, binary data, symlinks, unknown files and pagination', 
   assert.equal(new Set([...first.entries, ...last.entries].map(entry => entry.path)).size, 102);
   assert.deepEqual((await readSoulTree(f.storage, snapshot, { search: 'private' })).entries, []);
 
-  // JSON escaping counts toward the response bound, not just the raw file bytes.
   for (let i = 0; i < 6; i++) await add(`tables/escaped-${i}.json`, Buffer.alloc(soulPreviewBytes, 1));
   const oversizedTree = (await git(repository, ['write-tree'])).stdout.trim();
   const oversizedCommit = (

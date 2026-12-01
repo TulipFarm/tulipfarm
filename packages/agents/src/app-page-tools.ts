@@ -63,16 +63,11 @@ const failure = ({ code, message, retryable }: AppFailure): Failure => ({ error:
 type DraftPage = { readonly id: string } & Record<string, unknown>;
 const draftPagesSchema = z.object({ pages: z.array(z.looseObject({ id: z.string() })) });
 
-/** The pages as last written. Only `apps.page.replace` writes them, always as `{ pages }` with an ID on each. */
 const draftPages = (definition: unknown): DraftPage[] => draftPagesSchema.safeParse(definition).data?.pages ?? [];
 
 const withPage = (pages: readonly DraftPage[], page: DraftPage) =>
   pages.some(({ id }) => id === page.id) ? pages.map(item => (item.id === page.id ? page : item)) : [...pages, page];
 
-/**
- * The page tools of a private app's own chat. Every call checks again that the chat edits a private app and that the
- * person still holds `edit` on it, so a revoked grant stops the next call.
- */
 export function createAppPages(runtime: AgentStorage) {
   async function withApp<T>(
     chat: AppChat,
@@ -131,7 +126,6 @@ export function createAppPages(runtime: AgentStorage) {
     });
 
   return {
-    /** Whether this chat is offered the page tools. The worker asks once per turn; each call checks again. */
     async admitted(chat: AppChat) {
       return !('error' in (await withApp(chat, async () => ({ admitted: true }))));
     },
@@ -147,7 +141,6 @@ export function createAppPages(runtime: AgentStorage) {
       }
     },
 
-    /** Frees this chat's hold on the draft once its turn settles. Replaced pages are already in the draft. */
     async finishTurn(chat: AppChat) {
       await withHuman(runtime, chat.workspaceId, chat.actor, 'read', async raw => {
         const tx = { client: raw.client, schema: raw.schema };

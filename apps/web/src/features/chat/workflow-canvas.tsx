@@ -156,7 +156,6 @@ export function WorkflowCanvasButton({
   reference: WorkflowReference;
   name?: string;
   status?: string;
-  /** A plain button for cards that already show the steps. */
   compact?: boolean;
 }) {
   const { show } = useCanvas();

@@ -44,7 +44,6 @@ const subscribeWidth = (changed: () => void) => {
   media.addEventListener('change', changed);
   return () => media.removeEventListener('change', changed);
 };
-/** Bud continues the creator's onboarding chat; the API does it once and otherwise returns Bud as it is. */
 async function continueOnboarding(workspaceId: string) {
   const response = await jsonResponse(`${apiOrigin}/v1/workspaces/${workspaceId}/bud/onboarding`, {
     method: 'POST',
@@ -83,7 +82,6 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
   const router = useRouter();
   const pathname = useLocation({ select: location => location.pathname });
   const globalHeader = useContext(ChatHeaderContext);
-  // The calendar, new-chat home and open chats keep controls at the bottom, so the launcher sits in the header instead.
   const docked =
     pathname === `/${workspace.slug}/calendar` ||
     pathname.replace(/\/$/, '') === `/${workspace.slug}` ||
@@ -144,8 +142,6 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
       mounted.current = false;
     };
   }, []);
-  // The first landing after sign-up: Bud's chat opens full page, continuing the onboarding chat and starting to build
-  // the agents picked there.
   const ready = !!data;
   useEffect(() => {
     if (!ready || !takeOnboardingToContinue(workspace.id)) return;
@@ -195,7 +191,6 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
     [workspace.id, current, runtime, scope],
   );
   useEffect(() => {
-    // The stream loads after first paint; nudges are not needed to show the page.
     let stream: ReturnType<typeof import('./recommendation-stream').createRecommendationStream> | undefined;
     let closed = false;
     const sync = () => {
@@ -387,7 +382,6 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
         }
         disabled={busy || read.state.kind === 'loading'}
         onMouseDown={event => {
-          // Stop Chromium from starting a native drag on a link behind the floating launcher as it moves away.
           if (!docked && event.button === 0) event.preventDefault();
         }}
         onPointerDown={event => {

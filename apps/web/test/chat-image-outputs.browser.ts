@@ -39,7 +39,6 @@ const chat = {
   projectId: null,
 };
 
-/** Answers the app shell's reads. Returns false for a request the test itself must answer. */
 async function serveShell(route, workspace, session, path) {
   if (await serveWorkspaceShellEvent(route, workspace)) return true;
   const shell = new Map([
@@ -228,7 +227,6 @@ test(
               },
             },
           });
-        // The sidebar's Recents section lists chats.
         if (path === `/v1/workspaces/${workspace.id}/conversations` && method === 'GET')
           return route.fulfill({ json: { chats: [], nextCursor: null } });
         throw new Error(`Unexpected API request ${method} ${path}`);

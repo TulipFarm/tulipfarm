@@ -76,7 +76,6 @@ import { BulkRecordActions, BulkRecordDelete } from './bulk-record-actions';
 import { MemberDirectoryStatus } from './member-status';
 import { MemberProfilePanel } from './member-profile';
 
-// Sprout gives its select trigger a resting shadow; table controls stay flat like the rest of the toolbar.
 const noControlShadow = { '--sprout-shadow-control': 'none' } as CSSProperties;
 
 const readOnly = { create: false, update: false, delete: false };
@@ -92,7 +91,6 @@ export function TableDetail({
   search: TableRowsSearch;
   changeSearch: ChangeRowsSearch;
 }) {
-  // A malformed address can never name a table, so it gets the not-found panel without a request.
   if (!z.uuid().safeParse(tableId).success) return <TableNotFound workspaceSlug={workspace.slug} />;
   return <TableDetailView workspace={workspace} tableId={tableId} search={search} changeSearch={changeSearch} />;
 }
@@ -120,7 +118,6 @@ function TableDetailView({
       notFound={<TableNotFound workspaceSlug={workspaceSlug} refresh={read.refresh} />}
     >
       {state =>
-        // Members never show as a table; its rows open as people.
         state.systemKind === 'workspace-members' ? (
           search.row ? (
             <Navigate
@@ -227,7 +224,6 @@ type RowSelection =
   | { kind: 'edit' | 'history' | 'delete' | 'profile'; record: TableDataRow }
   | { kind: 'bulk-delete'; records: TableDataRow[] };
 type QueryRecord = Extract<TableQueryResult, { mode: 'rows' }>['records'][number];
-/** Query rows match the web row shape apart from branded value keys and an optional file list. */
 const dataRow = (record: QueryRecord) =>
   ({ ...record, unavailableFileIds: record.unavailableFileIds ?? [] }) as unknown as TableDataRow;
 
@@ -279,12 +275,10 @@ export function Records({
     storeLayout(tableId, next);
     changeSearch({ view: next });
   };
-  // Board and List always show rows; grouping applies to the Table layout only.
   const shown = layout === 'table' ? view : { ...view, groupBy: [], metrics: [] };
   const groupProblem = layout === 'table' ? groupLink(search) : null;
   const filtered = narrowed(view);
   const summary = summarized(shown);
-  // Column choice is display-only, so toggling a column never refetches rows.
   const fetched = { ...shown, select: undefined };
   const queryScope = JSON.stringify([applied.revision, fetched, limit]);
   const pages = useCursorPages(queryScope, initialAfter);
@@ -466,7 +460,6 @@ export function Records({
     </Button>
   );
   const headerAdd = permissions.create && read.state.kind === 'ready' && !firstUse;
-  // Say where a new row is only once the refreshed rows show it isn't on screen.
   const addedHidden =
     addedRow !== null &&
     result?.mode === 'rows' &&
@@ -481,7 +474,6 @@ export function Records({
   const columns = view.select
     ? table.definition.fields.filter(field => view.select!.includes(field.id))
     : table.definition.fields;
-  // The member grid shows each photo beside the name instead of in its own column.
   const photoInName =
     systemKind === 'workspace-members' &&
     columns.some(field => field.id === workspaceMemberFields.name) &&
@@ -1038,7 +1030,6 @@ export function Records({
             !firstUse &&
             !groupProblem &&
             (read.state.kind === 'loading' || result) &&
-            // One short page has nothing to page through; the heading already states the count.
             !(
               result &&
               pages.page === 1 &&
@@ -1110,7 +1101,6 @@ function GroupLinkProblem({
   );
 }
 
-/** Tasks' three starting views: rows assigned to me, a board grouped by Status (or Run state), and every task. */
 function TaskPresets({
   table,
   where,
@@ -1187,7 +1177,6 @@ function TaskPresets({
   );
 }
 
-/** The row menu's items, shared by the table and list menu button and the board card menu. */
 function RowActionItems({ record, permissions, select, systemKind }: RowActionProps) {
   return (
     <>
@@ -1212,7 +1201,6 @@ function RowActionItems({ record, permissions, select, systemKind }: RowActionPr
   );
 }
 
-/** One menu per row keeps the grid compact. The trigger names the row so screen readers can tell rows apart. */
 function RowActions({
   disabled,
   label,

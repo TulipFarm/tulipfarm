@@ -48,7 +48,6 @@ export type AuthorizationTransaction = {
     source: Extract<SourceDependency, { kind: 'knowledge-document' }>,
     context: { runId?: string; publicOnly: boolean },
   ) => Promise<void>;
-  /** `item` accepts any readable Files item, folders included, rather than only a readable file. */
   requireTulipFarmFile?: (
     actor: HumanActor,
     reference: { fileId: string; item?: boolean; cited?: boolean },
@@ -60,10 +59,6 @@ export type AuthorizationTransaction = {
   knowledgeSourceDependencies?: (
     source: Extract<SourceDependency, { kind: 'knowledge-document' }>,
   ) => Promise<SourceDependency[]>;
-  /**
-   * The transaction only reads and writes nothing. Its GitHub chat and account checks then read the rows without the
-   * locks that writing callers take, so concurrent readers and a running reply do not queue behind one another.
-   */
   readOnly?: boolean;
 };
 type GitHubSourceCheck = (
@@ -78,7 +73,6 @@ export class AccessDenied extends Error {
   }
 }
 
-/** Denies an actor kind a `switch` does not name. Typed `never` so a new kind fails the build at every such switch. */
 export function unhandledActor(_actor: never): never {
   throw new AccessDenied();
 }
@@ -96,12 +90,7 @@ export class SourceAuthorizationUnavailable extends AccessDenied {}
 export class SkillUnavailable extends AccessDenied {
   readonly code = 'skill-unavailable';
 }
-/** Refuses another member's personal memory, so callers can say why instead of reporting a missing resource. */
 export class PersonalMemoryDenied extends AccessDenied {}
-/**
- * Refuses a step that could carry data from a connected MCP integration to another tool or outside service. It is a
- * data-protection rule, not missing access, so callers can explain it instead of reporting a missing resource.
- */
 export class McpEgressDenied extends AccessDenied {
   readonly code = 'mcp-egress-denied';
 }
@@ -110,21 +99,8 @@ function table(transaction: AuthorizationTransaction, name: string) {
   return `${escapeIdentifier(transaction.schema)}.${escapeIdentifier(name)}`;
 }
 
-/** How long one lock acquisition may keep retrying waits that time out, before the last error is returned. */
 const lockBudgetMs = 15_000;
 
-/**
- * Takes the workspace authorization lock, shared for reads and exclusive for writes.
- *
- * Postgres lets a new shared row lock past a queued exclusive one, so steady reads could hold off a write forever.
- * Every caller therefore queues on a matching advisory lock first, which Postgres grants in arrival order.
- *
- * A wait that hits `lock_timeout` or a deadlock rolls back to a savepoint taken just before it and tries again after
- * a jittered backoff, until about 15 seconds have passed; the last wait can run past that by up to one
- * `lock_timeout`. Only the lock statement is repeated, so nothing else in the transaction is repeated or lost, which
- * makes the retry safe for reads and writes alike. A read first tries the lock without waiting, so the usual
- * uncontended read needs no savepoint. A caller that retries its whole transaction passes `retry: false`.
- */
 export async function lockAuthorization(
   transaction: AuthorizationTransaction,
   mode: 'read' | 'write' = 'read',
@@ -154,10 +130,6 @@ async function takeAuthorizationLock(
   if ((await retryLockWait(transaction, mode, budgetMs, take)).taken.rowCount !== 1) throw new AccessDenied();
 }
 
-/**
- * Other transactions change memberships only under the exclusive lock, so once this transaction holds either lock each
- * member it reads stays as read. This transaction's own membership writes call `forgetMembers`.
- */
 function heldLock(transaction: AuthorizationTransaction, mode: 'read' | 'write') {
   rememberInTransaction(transaction.client, `authorization:${mode}`, true);
 }
@@ -169,7 +141,6 @@ function membersStable(transaction: AuthorizationTransaction) {
   );
 }
 
-/** Drops members read earlier in this transaction. Call it after every write to `tf_memberships`. */
 export function forgetMembers(transaction: AuthorizationTransaction) {
   forgetInTransaction(transaction.client, 'member:');
 }
@@ -180,14 +151,12 @@ function rememberMember(transaction: AuthorizationTransaction, member: z.infer<t
   rememberInTransaction(transaction.client, `member:user:${member.user_id}`, member);
 }
 
-// The row is locked only after the join has produced it, so the queue is always joined first.
 const waitForLock = (transaction: AuthorizationTransaction, mode: 'read' | 'write') => () =>
   transaction.client.query(
     `SELECT authorization_lock.id FROM (SELECT ${mode === 'write' ? 'pg_advisory_xact_lock' : 'pg_advisory_xact_lock_shared'}(hashtextextended($1, 518204))) queue, ${table(transaction, 'tf_authorization_lock')} authorization_lock WHERE authorization_lock.id = 1 FOR ${mode === 'write' ? 'UPDATE' : 'SHARE'} OF authorization_lock`,
     [transaction.schema],
   );
 
-// Neither lock waits here, and a busy lock returns no row instead of an error that would abort the transaction.
 const tryReadLock = (transaction: AuthorizationTransaction) =>
   transaction.client.query(
     `SELECT authorization_lock.id FROM (SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1, 518204)) AS taken) queue, ${table(transaction, 'tf_authorization_lock')} authorization_lock WHERE queue.taken AND authorization_lock.id = 1 FOR SHARE OF authorization_lock SKIP LOCKED`,
@@ -199,11 +168,6 @@ function lockWaitFailed(error: unknown) {
   return code === '55P03' || code === '40P01';
 }
 
-/**
- * Takes the lock inside a savepoint so a timed-out wait can be retried. Each attempt sends the savepoint, the lock, the
- * release and `follow` together in one round trip; Postgres runs them in order, so `follow` reads only once the lock is
- * held. A failed wait leaves the later statements failed as well, and rolling back to the savepoint clears them.
- */
 async function retryLockWait<T extends { rowCount: number | null }, F = never>(
   transaction: AuthorizationTransaction,
   mode: 'read' | 'write',
@@ -265,10 +229,6 @@ export async function resolveHuman(transaction: AuthorizationTransaction, userId
   return humanFrom(transaction, await readMember(transaction, userId)(), userId);
 }
 
-/**
- * `lockAuthorization(transaction, mode)`, reading `userId`'s membership in the same round trip so a later `resolveHuman`
- * for them needs none. A non-member is not refused here: `resolveHuman` still refuses them where it did before.
- */
 export async function lockAndPrefetchHuman(
   transaction: AuthorizationTransaction,
   userId: string,
@@ -288,11 +248,6 @@ function humanFrom(transaction: AuthorizationTransaction, result: { rows: unknow
   return { kind: 'human', userId: member.user_id, membershipId: member.id };
 }
 
-/**
- * `lockAuthorization(transaction, mode)` then `resolveHuman(transaction, userId)`. For a read, in one round trip when
- * the lock is free. Both statements go out together and Postgres runs them in order, so the member is still read after the lock is
- * held. A busy lock discards that read and waits as `lockAuthorization` does, then reads the member again.
- */
 export async function lockAndResolveHuman(
   transaction: AuthorizationTransaction,
   userId: string,
@@ -310,7 +265,6 @@ export async function lockAndResolveHuman(
     heldLock(transaction, 'write');
     return humanFrom(transaction, followed!, userId);
   }
-  // One round trip for both. `pipelined` keeps pipelining on until queries siblings sent beside them are answered too.
   const [lock, member] = (await pipelined(transaction.client, () => [
     tryReadLock(transaction),
     readMember(transaction, userId)(),
@@ -319,7 +273,6 @@ export async function lockAndResolveHuman(
     PromiseSettledResult<Awaited<ReturnType<ReturnType<typeof readMember>>>>,
   ];
   if (lock.status === 'rejected') throw lock.reason;
-  // A failed read aborted the transaction, so report it as resolveHuman would have after the wait.
   if (member.status === 'rejected') throw member.reason;
   if (lock.value.rowCount !== 1) {
     const { taken, followed } = await retryLockWait(
@@ -338,7 +291,6 @@ export async function lockAndResolveHuman(
   return humanFrom(transaction, member.value, userId);
 }
 
-/** `lockAuthorization(transaction, mode)`, then `resolveHuman` for a user id, in one round trip when the lock is free. */
 export async function lockAndResolvePrincipal<A>(
   transaction: AuthorizationTransaction,
   principal: string | A,
@@ -380,7 +332,6 @@ export async function tablePersonGrantsInstalled(transaction: AuthorizationTrans
   return relationInstalled(transaction.client, table(transaction, 'tf_table_person_grants'));
 }
 
-// Expressions are trusted SQL from callers, never request input. Values stay parameterized.
 export async function humanTableGrantPredicate(
   transaction: AuthorizationTransaction,
   expressions: { membershipId: string; assetId: string; permissions: string },
@@ -389,7 +340,6 @@ export async function humanTableGrantPredicate(
   const team = `EXISTS (SELECT 1 FROM ${table(transaction, 'tf_member_teams')} mt
     JOIN ${table(transaction, 'tf_grants')} g ON g.team_id = mt.team_id
     WHERE mt.membership_id = ${membershipId} AND g.asset_id = ${assetId} AND g.permission = ANY(${permissions}))`;
-  // A grant on a team rather than a table covers every table that team owns, now or later.
   const owned = `EXISTS (SELECT 1 FROM ${table(transaction, 'tf_table_catalog')} cat
     JOIN ${table(transaction, 'tf_grants')} og ON og.asset_id = cat.owning_team_id
     JOIN ${table(transaction, 'tf_member_teams')} omt ON omt.team_id = og.team_id
@@ -411,7 +361,6 @@ export async function humanTableGrantPredicate(
     SELECT 1 FROM ${table(transaction, 'tf_system_tables')} directory
     JOIN ${table(transaction, 'tf_memberships')} reader ON reader.id=${membershipId} AND reader.removed_at IS NULL
     WHERE directory.kind='workspace-members' AND directory.table_id=${assetId}))`);
-  // Every member works with the shared Tasks table's rows; its schema stays with its owning team.
   if (installed)
     alternatives.push(`(${permissions} && ARRAY['table.row.read','table.row.create','table.row.update','table.row.delete'] AND EXISTS (
     SELECT 1 FROM ${table(transaction, 'tf_system_tables')} shared
@@ -440,7 +389,6 @@ function grantTarget(permission: AssetPermission) {
   return { name: 'tf_grants', column: 'asset_id', permission, people: null };
 }
 
-// Workspace admins administer resources. Every other asset requires an explicit person or team grant.
 export async function canAccessAsset(
   transaction: AuthorizationTransaction,
   actor: Actor,
@@ -479,7 +427,6 @@ export async function canAccessAsset(
     case 'agent':
       return canAgentAccess(transaction, actor.runId, assetId, permission);
     case 'app':
-      // Asset grants are table-wide; an app reads only through its own row- and field-bounded grants.
       return false;
     default:
       return unhandledActor(actor);
@@ -571,7 +518,6 @@ async function agentAuthority(transaction: AuthorizationTransaction, runId: stri
     ).rowCount
   )
     throw new AccessDenied();
-  // Only a delegated run acts; scheduled runs are history left from removed agent schedules.
   if (authority.kind !== 'delegated' || !authority.user_id || !authority.membership_id) throw new AccessDenied();
   const owner: HumanActor = { kind: 'human', userId: authority.user_id, membershipId: authority.membership_id };
   await currentMember(transaction, owner);
@@ -594,7 +540,6 @@ export async function requireCurrentActor(transaction: AuthorizationTransaction,
   }
 }
 
-/** The person whose access bounds a run: its delegating member. */
 export async function agentRunOwner(transaction: AuthorizationTransaction, runId: string): Promise<HumanActor> {
   return (await agentAuthority(transaction, runId)).owner;
 }
@@ -623,7 +568,6 @@ export async function resolveActor(transaction: AuthorizationTransaction, princi
   return actor;
 }
 
-/** `lockAuthorization(transaction, mode)`, then `resolveActor`, in one round trip for a user id when the lock is free. */
 export async function lockAndResolveActor(
   transaction: AuthorizationTransaction,
   principal: string | Actor,
@@ -684,7 +628,6 @@ async function canAgentAccess(
   return canUseAgentEnrollment(transaction, owner, authority.agent_id, assetId, permission, authority.activation_id);
 }
 
-/** Enrollment and the person's current access; callers must also apply the agent's three scope bounds. */
 export async function canUseAgentEnrollment(
   transaction: AuthorizationTransaction,
   owner: HumanActor,
@@ -694,7 +637,6 @@ export async function canUseAgentEnrollment(
   activationId?: string,
 ) {
   const target = grantTarget(permission);
-  // Table permissions may also come from a policy on every table the owning team owns.
   const owned =
     target.name === 'tf_grants' && permission.startsWith('table.') && permission !== 'table.create'
       ? ` OR g.asset_id = (SELECT owning_team_id FROM ${table(transaction, 'tf_table_catalog')} WHERE id = $2)`

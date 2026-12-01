@@ -28,11 +28,6 @@ async function allPages<T>(read: (after?: string) => Promise<{ items: T[]; nextC
   return items;
 }
 
-/**
- * Lists what the requester can read, for a reply's context. An item whose sources the requester can no longer read is
- * left out. A workspace whose storage is not yet on a version every listing reads has no inventory, so the model lists
- * through its tools instead.
- */
 export async function readWorkspaceInventory(runtime: AgentStorage, workspaceId: string, actor: HumanActor) {
   try {
     return await listWorkspaceInventory(runtime, workspaceId, actor);
@@ -98,7 +93,6 @@ async function listWorkspaceInventory(runtime: AgentStorage, workspaceId: string
     revision: skill.revision,
   });
   const readable = await withHuman(runtime, workspaceId, actor, 'read', async tx => {
-    // Only an item's own sources may leave it out; a requester who is no longer a member still fails.
     await currentMember(tx, actor);
     const memberIds = z
       .array(z.object({ id: z.uuid() }))

@@ -181,9 +181,7 @@ export function githubKnowledgeApi(workspaceId: string) {
       let filename = 'github-document.md';
       try {
         if (encoded) filename = decodeURIComponent(encoded);
-      } catch {
-        /* The server name is optional; keep the safe default. */
-      }
+      } catch {}
       return { blob, filename };
     },
   };

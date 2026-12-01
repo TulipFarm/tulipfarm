@@ -16,7 +16,6 @@ export const skillIdSchema = z.enum([
   'planning',
 ]);
 export const skillResourceSchema = z.string().regex(/^references\/[a-z0-9][a-z0-9-]*\.md$/);
-// Built-in skills always load the bundled SKILL.md. Saved agents may still hold an old numeric revision; it is accepted and ignored.
 export const builtinSkillRevision = 'latest';
 export const skillSelectionSchema = z.strictObject({
   id: skillIdSchema,

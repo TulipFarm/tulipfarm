@@ -53,7 +53,6 @@ type Draft = { originalId: string | null; id: string; language: CodeLanguage; so
 
 const idPattern = /^[a-z][a-z0-9_]{0,47}$/;
 
-/** Adds, edits and removes a workflow's code steps by saving a new revision, like the trigger list does. */
 export function CodeSteps({
   workspaceId,
   workflow,
@@ -424,7 +423,6 @@ export function CodeSteps({
   );
 }
 
-/** Earlier steps a code step may read: everything before it, or every step when it is added at the end. */
 function earlierSteps(draft: Draft, steps: readonly Step[]) {
   const index = draft.originalId ? steps.findIndex(step => step.id === draft.originalId) : steps.length;
   return steps.slice(0, index);

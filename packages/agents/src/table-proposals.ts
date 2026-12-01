@@ -24,7 +24,6 @@ const archiveBlocked = {
   'workflow-active':
     'No proposal was created: an enabled workflow uses this table, so it cannot be archived. Tell the person to archive or turn off the workflows that use it first; this is not a permission denial.',
 } as const;
-/** Proposal failures the model can correct or retry, returned with the next step instead of thrown. */
 const proposalFailures = {
   'invalid-values':
     'A row value does not fit its field: a link or file field that holds one item needs exactly one ID or null, and a required field needs a value. Fix the value using the schema from schema.inspect and propose again.',
@@ -81,7 +80,6 @@ const importValuesInstruction =
 const importMappingInstruction =
   'No proposal was created and nothing changed. This is not a permission denial: the import plan does not fit the file or the table. Fix the plan using "problems" (use only the listed file columns, field IDs from the table schema, and matchFieldIds equal to one unique key), then propose again in this reply. If the table has no unique key that the file can fill, tell the person.';
 
-/** What chat is told when an import plan's file values or mappings cannot become rows; names each problem. */
 export function importPlanResult(error: TableImportPlanError) {
   const mapping = error.problems.some(problem => mappingCodes.has(problem.code));
   const listed = error.problems.slice(0, 5).map(problem => problemText[problem.code](problem));
@@ -111,7 +109,6 @@ const planKinds = z.object({
 const structureOnly =
   'This review creates only the structure of the new table: it holds no rows, so approving it imports nothing. If the person asked to import a file or add rows, say plainly that the rows are not in this review. Tell them that after they approve the table, you can import the file into it as a separate review, or add the rows.';
 
-/** A note for a proposal that creates a table but brings no rows, so chat never calls it an import. */
 export function structureOnlyNote(value: unknown) {
   const parsed = planKinds.safeParse(value);
   if (!parsed.success) return {};
@@ -162,7 +159,6 @@ const schemaOutputs = z.object({
   ),
 });
 
-/** A note for a blocked schema change whose invalid fields had no transform output, so chat adds the conversion. */
 export function missingTransformNote(report: unknown, input: unknown) {
   const blocked = blockedRecords.safeParse(report);
   const parsed = schemaOutputs.safeParse(input);
@@ -197,7 +193,6 @@ export function tableProposalOptions(
 type BlockingWorkflow = { id: string; name: string; url?: string };
 type WorkflowsUsing = (tableId: string) => Promise<BlockingWorkflow[]>;
 
-/** What chat is told when an archive is blocked: the readable workflows that block it, or the generic reason. */
 export async function blockedArchive(
   code: 'table-linked' | 'workflow-active',
   value: unknown,
@@ -221,7 +216,6 @@ export async function blockedArchive(
 export function createChatTableProposals(
   runtime: TableProposalOptions['runtime'],
   objects?: Pick<TableImportOptions, 'attachments' | 'snapshots'>,
-  /** Enabled workflows using a table that the person can read; unreadable ones must never be returned. */
   workflowsUsing?: WorkflowsUsing,
 ) {
   const service = createTableProposals(tableProposalOptions(runtime, objects));

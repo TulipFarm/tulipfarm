@@ -45,7 +45,6 @@ const date = (value: string) => {
   return Number.isNaN(parsed.getTime()) ? '' : parsed.toLocaleDateString(undefined, { dateStyle: 'medium' });
 };
 
-/** What this agent learned from earlier runs, and the changes its runs suggest. Only people who can edit it see this. */
 export function AgentLessons({
   workspaceId,
   workspaceSlug,

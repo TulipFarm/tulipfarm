@@ -33,7 +33,6 @@ const table = (tx: AuthorizationTransaction, name: string) =>
 
 export async function mcpSourceClosure(tx: AuthorizationTransaction, sources: unknown): Promise<McpSource[]> {
   const retained = await sourceClosure(tx, sources, false);
-  // A catalog read is only tool metadata: it needs access to the integration, but it carries none of its data.
   const mcp = retained.filter((source): source is McpSource => source.kind === 'mcp-integration' && !source.catalog);
   if (
     mcp.length &&
@@ -52,14 +51,12 @@ type ConversationSourceRows = {
   actions: { integration_id: string; authorization_epoch: number; sources: unknown; result_sources: unknown }[];
 };
 
-/** Rows a batch of private-conversation sources expand into, read once for a page of conversations. */
 export type ConversationSourcePrefetch = {
   installed: Map<string, boolean>;
   resultsReadable?: boolean;
   conversations: Map<string, ConversationSourceRows>;
 };
 
-/** `drafts: false` leaves out the chats an agent, skill or workflow was drafted in. */
 export async function protectedSourceClosure(
   tx: AuthorizationTransaction,
   sources: unknown,
@@ -69,7 +66,6 @@ export async function protectedSourceClosure(
   return sourceClosure(tx, sources, true, prefetch, drafts);
 }
 
-/** Moves each table-rows and table-schema source to its table's current revision. */
 export async function currentTableRevisions(
   tx: AuthorizationTransaction,
   sources: readonly SourceDependency[],
@@ -119,10 +115,6 @@ async function resultsReadable(tx: AuthorizationTransaction) {
   ).allowed;
 }
 
-/**
- * Reads the rows each private conversation's source closure expands into, with one query per table for the whole batch.
- * Each conversation keeps the 1001-row bound the closure checks.
- */
 async function readConversationSources(
   tx: AuthorizationTransaction,
   conversationIds: string[],
@@ -186,17 +178,12 @@ async function readConversationSources(
   return prefetch;
 }
 
-/** Reads a page of private conversations' source rows up front so their closures need no per-conversation reads. */
 const conversationSourceTables = [
   'tf_conversation_model_sources',
   'tf_conversation_results',
   'tf_mcp_actions',
 ] as const;
 
-/**
- * Checks, for the rest of this transaction, which tables a conversation's sources are read from. Send it with the
- * query that finds the conversations so the source check needs no round trip of its own.
- */
 export function warmConversationSources(tx: AuthorizationTransaction) {
   return Promise.all(conversationSourceTables.map(name => relationInstalled(tx.client, table(tx, name))));
 }
@@ -240,7 +227,6 @@ async function sourceClosure(
     )
       continue;
     if (source.kind === 'task') retained.set(`task:${source.taskId}`, { kind: 'private-task', taskId: source.taskId });
-    // A task's Files or Google Drive input is checked against its owner's current access where it is read, so it adds no retained dependency.
     else if (source.kind !== 'attachment' && source.kind !== 'file' && source.kind !== 'google-drive-file')
       retained.set(key, source);
     switch (source.kind) {
@@ -384,7 +370,6 @@ async function sourceClosure(
           if (receipts.rows.length > 1000) throw new AccessDenied();
           for (const receipt of receipts.rows) {
             if (receipt.result?.kind === 'public-web')
-              // Web results list the pages they read, not source dependencies; each page is a public-web dependency.
               append(
                 webPagesSchema.parse(receipt.result.sources ?? []).map(page => ({ kind: 'public-web', url: page.url })),
               );
@@ -505,10 +490,6 @@ export function denyMcpEgress() {
   if (context.getStore()?.length) throw new McpEgressDenied();
 }
 
-/**
- * Whether `sources` carry data from a connected MCP integration, so steps that send data out would be refused. A
- * closure that cannot be checked counts as MCP-derived.
- */
 export async function hasMcpDerivedSources(tx: AuthorizationTransaction, sources: unknown): Promise<boolean> {
   if (context.getStore()?.length) return true;
   try {

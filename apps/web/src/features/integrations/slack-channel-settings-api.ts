@@ -6,13 +6,11 @@ import { jsonResponse, readJson, requestSignal } from '@/lib/http';
 export const slackReplyRules = ['tag', 'every-message'] as const;
 export type SlackReplyRule = (typeof slackReplyRules)[number];
 
-/** A Slack emoji short name, standard or custom, optionally with a skin tone. */
 export const slackReactionNameSchema = z.string().regex(/^[a-z0-9_+'-]{1,100}(::skin-tone-[2-6])?$/);
 
 export const maxReactionRules = 5;
 export const maxReactionPromptLength = 2000;
 
-/** The agent runs `prompt` on the reacted message and its thread, with the tools it already has. */
 const reactionRuleSchema = z.object({
   reaction: slackReactionNameSchema,
   prompt: z.string().trim().min(1).max(maxReactionPromptLength),
@@ -23,10 +21,8 @@ const channelSchema = z.object({
   id: z.string().regex(/^[CG][A-Z0-9]{1,63}$/),
   name: z.string().min(1),
   private: z.boolean(),
-  /** `null` when Slack didn't report a count. */
   members: z.number().int().nonnegative().nullable(),
   botMember: z.boolean(),
-  /** `null` uses the workspace default agent. */
   agentId: z.uuid().nullable(),
   replies: z.enum(slackReplyRules),
   reactions: z.array(reactionRuleSchema).max(maxReactionRules),
@@ -38,7 +34,6 @@ const settingsSchema = z.object({
   canManage: z.boolean(),
   channels: z.array(channelSchema),
   agents: z.array(z.object({ id: z.uuid(), name: z.string().min(1) })),
-  /** Bot scopes the channel list needs but the installation lacks. */
   missingScopes: z.array(z.string()).default([]),
 });
 export type SlackChannelSettings = z.infer<typeof settingsSchema>;

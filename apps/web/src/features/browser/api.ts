@@ -19,7 +19,6 @@ const messages: Record<string, string> = {
   'task-not-found': 'This run is no longer available to you.',
 };
 
-/** Whose browser it is: a chat's, or an agent run's. */
 export type BrowserTarget = { kind: 'chat'; chatId: string } | { kind: 'run'; taskId: string };
 
 export function browserErrorMessage(error: unknown) {
@@ -28,7 +27,6 @@ export function browserErrorMessage(error: unknown) {
 
 const stateResponse = z.object({ browser: browserSessionStateSchema.nullable() });
 
-/** The live browser of one chat or run: its state, its screen stream, and taking it over. */
 export function browserApi(workspaceId: string, target: BrowserTarget) {
   const owner =
     target.kind === 'chat'

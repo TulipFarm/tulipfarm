@@ -8,13 +8,10 @@ export const turnImageModelsSchema = z.object({
   imageModelId: z.string().nullable(),
   catalogRevision: z.string(),
 });
-/** The models a turn was admitted with, stored on the turn so later setting and catalog changes do not affect it. */
 export type TurnImageModels = z.infer<typeof turnImageModelsSchema>;
 
-/** The first common migration with `tf_conversation_turns.image_models`. */
 export const turnImageModelsVersion = 13;
 
-/** The models stored on the turn, pinning them on first use for turns admitted without a pin. */
 export async function pinnedImageModels(
   tx: AuthorizationTransaction & { commonVersion?: number },
   turnId: string,

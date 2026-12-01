@@ -66,17 +66,14 @@ export function endpointIdentity(input: string) {
   }
 }
 export const serverIdentity = (endpoint: string) => digest(['workspace-mcp-server-v1', endpointIdentity(endpoint)]);
-/** A hosted integration's identity comes from its package, so changing version or settings keeps its approvals' server. */
 export function hostedIdentity(value: Pick<McpPackage, 'registry' | 'name'>) {
   const identity = createHash('sha256')
     .update(packageKey({ registry: value.registry, name: normalizePackageName(value.registry, value.name) }))
     .digest('hex');
   return { serverIdentity: identity, endpoint: `https://${identity.slice(0, 32)}.hosted-mcp.invalid/mcp` };
 }
-/** The hosts a hosted integration may reach: its saved secrets' hosts, then the ones a manager added. */
 export const hostedEgress = (egress: readonly string[], secrets: readonly Pick<McpHostedSecret, 'hosts'>[]) =>
   [...new Set([...secrets.flatMap(secret => secret.hosts), ...egress])].sort();
-/** Identifies what a sandbox was launched with, without any setting or secret value. */
 export function hostedFingerprint(input: {
   package: McpPackage;
   egress: readonly string[];

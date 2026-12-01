@@ -40,12 +40,7 @@ export const textPartSchema = z
     'Rich content text does not match its projection',
   );
 export const attachmentPartSchema = z.strictObject({ kind: z.literal('attachment'), attachmentId: uuidSchema });
-/** Identifies a TulipFarm file by id. The message stores a reference, not a name, path, or copy. */
 export const filePartSchema = z.strictObject({ kind: z.literal('file'), fileId: uuidSchema });
-/**
- * Identifies a Google Drive file and the sender's Google integration it was chosen through. The name and type label the chip;
- * content is read from Google through that integration each time a reply uses it.
- */
 export const googleFilePartSchema = z.strictObject({
   kind: z.literal('google-file'),
   fileId: googleFileIdSchema,
@@ -63,7 +58,6 @@ export const skillPartSchema = z.strictObject({
   skillId: skillIdSchema,
   revision: skillRevisionSchema,
 });
-/** A `/compact` command. With compactionId it regenerates that compaction's handoff instead of compacting again. */
 export const compactPartSchema = z
   .strictObject({
     kind: z.literal('compact'),
@@ -106,12 +100,7 @@ export const timeZoneSchema = z
 export const sendMessageSchema = z.strictObject({
   commandId: uuidSchema,
   messageId: uuidSchema,
-  /** Model family of the reply; the server's default model when absent. */
   model: conversationModelSchema.optional(),
-  /**
-   * For a plan model: the plan account (subscription connection) the member picked to answer first. The member's other
-   * accounts on for chats, then plans shared with them, answer when it is unavailable or out of usage.
-   */
   planConnectionId: uuidSchema.optional(),
   mode: z.enum(['normal', 'plan', 'code']).optional(),
   code: z
@@ -204,7 +193,6 @@ export const chatTitleSchema = unicodeText
   .refine(value => [...segmenter.segment(value)].length <= chatTitleLimit, 'Title exceeds 50 characters');
 const wordSegmenter = new Intl.Segmenter('und', { granularity: 'word' });
 const titleFits = (value: string) => value.length <= 640 && [...segmenter.segment(value)].length <= chatTitleLimit;
-/** Fits text within the title limits, cutting at the last word boundary that fits and marking the cut with an ellipsis. */
 export function shortenTitle(text: string) {
   if (titleFits(text)) return text;
   let kept = '';
@@ -244,7 +232,6 @@ export const renameChatSchema = z.strictObject({
   title: chatTitleSchema,
 });
 export const archiveChatSchema = z.strictObject({ commandId: uuidSchema, archived: z.boolean() });
-/** Pins or unpins a chat for the requester only. */
 export const pinChatSchema = z.strictObject({ commandId: uuidSchema, pinned: z.boolean() });
 export const deleteChatSchema = z.strictObject({ commandId: uuidSchema });
 export const historyQuerySchema = z.strictObject({ before: z.number().int().positive().max(2147483647).optional() });
@@ -261,16 +248,13 @@ export const chatSchema = z.object({
   titleRevision: z.number().int(),
   titleManual: z.boolean().default(false),
   archived: z.boolean(),
-  /** Pinned by the requester; pins are per member. */
   pinned: z.boolean().default(false),
   isClosed: z.boolean().default(false),
   activityAt: z.string(),
   createdAt: z.string(),
   projectId: uuidSchema.nullable().default(null),
-  /** The model of the chat's latest reply; null before the first one. */
   model: conversationModelSchema.nullable().default(null),
 });
-/** A chat the requester can post in, offered by Use in chat. */
 export const chatDestinationSchema = z.object({
   id: uuidSchema,
   title: z.string(),
@@ -296,13 +280,7 @@ export const turnStatusSchema = z.enum([
   'cancelled',
   'blocked',
 ]);
-/**
- * A completed turn's `errorCode` starts with this when a configured fallback model answered after the chat model failed;
- * the rest is that model family's id, then `:` and why the chat model failed when that is known, then `:own` when the
- * failed plan was the requester's own, such as `model-fallback:grok-fast:quota:own`. The turn itself succeeded.
- */
 export const modelFallbackCodePrefix = 'model-fallback:';
-/** The part of a fallback turn's code after `modelFallbackCodePrefix`. */
 export function modelFallbackCode(answer: {
   fallback: string;
   fallbackReason?: string | undefined;
@@ -318,10 +296,6 @@ export const turnSummarySchema = z.object({
   epoch: z.number().int().nonnegative().optional(),
   errorCode: z.string().nullable().optional(),
   mode: z.literal('plan').optional(),
-  /**
-   * Set when the reply moved off a plan connection to another one, such as when the first hit its usage limit.
-   * Account labels are the GitHub login or email, shown to the turn's requester only.
-   */
   planSwitch: z
     .object({
       fromConnectionId: uuidSchema,
@@ -332,7 +306,6 @@ export const turnSummarySchema = z.object({
     })
     .nullable()
     .optional(),
-  /** How the reply was produced: its model, milliseconds from the send to the first word and to the end, and kept trace. */
   stats: z
     .object({
       model: z.string().optional(),
@@ -365,24 +338,18 @@ export const displayPartSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('skill-use'), ...skillReference }),
   compactCommandPartSchema,
   compactionPartSchema,
-  /** An assistant reply drawn as an A2UI layout. `text` is its plain-text form. */
   z.strictObject({ kind: z.literal('layout'), text: z.string(), layout: layoutSchema }),
-  /** A person's message sent by a button in an assistant layout, beside the text part with its words. */
   z.strictObject({ kind: z.literal('layout-action'), action: layoutActionSchema }),
-  /** Live card in chat linking to a code session started from this conversation. */
   z.strictObject({ kind: z.literal('code-session'), sessionId: uuidSchema }),
 ]);
 export const imageReceiptSchema = z.array(
   z.object({
     index: z.number().int().min(0).max(3),
-    /** Also the saved file's id. */
     id: uuidSchema,
     state: z.enum(['pending', 'saved', 'refused', 'failed', 'cancelled']),
   }),
 );
-/** One card per image of an `images.generate` call in a chat. */
 export type ImageReceipt = z.infer<typeof imageReceiptSchema>;
-/** The card an `integrations.connect`, `integrations.disconnect` or `integrations.mcp.connect` call shows; the card reads the account live. */
 export const integrationCardSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('connect'), app: z.string().regex(/^[a-z][a-z-]{0,39}$/) }),
   z.strictObject({
@@ -397,7 +364,6 @@ export const integrationCardSchema = z.discriminatedUnion('action', [
     endpoint: z.url({ protocol: /^https$/ }).max(2048),
     authentication: z.enum(['oauth', 'secrets', 'none']),
   }),
-  /** An npm or PyPI package to run in a hosted sandbox. Settings name its environment variables, never their values. */
   z.strictObject({
     action: z.literal('mcp-package'),
     name: z.string().min(1).max(120),
@@ -429,50 +395,36 @@ export const toolReceiptSchema = z.object({
   tool: z.string(),
   status: z.enum(['running', 'completed', 'blocked', 'failed']),
   activityStatus: activityStatusSchema.optional(),
-  /** Why the step ended as it did, when its status alone would mislead. */
   activityDetail: z.string().max(300).optional(),
-  /** Active workflows that blocked a table archive and that the viewer can still read, so the step can link them. */
   blockingWorkflows: z
     .array(z.object({ id: uuidSchema, name: z.string().max(256) }))
     .max(5)
     .optional(),
   activity: z.string().nullable().default(null),
-  /** What the model wrote before this call; null when none was saved or it must stay hidden. */
   narration: z.string().nullable().default(null),
   presentation: toolPresentationSchema.optional(),
   web: publicWebReceiptSchema.nullable().default(null),
-  /** The HTTP status or error code of an `api.request` call. */
   api: apiCallReceiptSchema.nullable().optional(),
-  /** The code and output of an `execution.run` call. */
   execution: executionReceiptSchema.nullable().optional(),
-  /** A browser call refused before any browser opened, so the chat has no browser to show for it. */
   browserNotOpened: z.literal(true).optional(),
-  /** A `coding.run` call recorded for its member's approval, whose review card reads the run. */
   codingRun: z.literal(true).optional(),
   knowledge: knowledgeActivitySchema.nullable().optional(),
   fileId: uuidSchema.optional(),
   fileIds: z.array(uuidSchema).max(64).optional(),
   importId: uuidSchema.optional(),
-  /** The follow-up a `followups.schedule` call saved. */
   followUpId: uuidSchema.optional(),
   googleProposalId: uuidSchema.optional(),
-  /** A `tables.propose` call that saved a proposal, whose review card stays valid even when the reply failed. */
   tableProposal: z.literal(true).optional(),
   integration: integrationCardSchema.optional(),
   rowDraftId: uuidSchema.optional(),
-  /** The undecided row card this row write was refused behind. */
   waitingRowDraft: z.object({ id: uuidSchema, table: z.string().max(256).optional() }).optional(),
   rowView: rowViewSchema.optional(),
   rowChange: rowChangeSchema.optional(),
   workflows: z.array(workflowReferenceSchema).optional(),
-  /** The final sub-agent cards and reports of an `agents.delegate` call. */
   subagents: subagentResultSchema.optional(),
-  /** One entry per image of an `images.generate` call, pending until it is saved, refused, failed or cancelled. */
   images: imageReceiptSchema.optional(),
-  /** A memory or Knowledge change a chat tool applied, shown as one line above the reply. */
   memoryChange: memoryChangeSchema.optional(),
 });
-/** Stops one sub-agent of a running `agents.delegate` call. `id` is the call's receipt ID. */
 export const stopSubagentSchema = z.strictObject({ id: uuidSchema, key: subagentCardSchema.shape.key });
 export const stopSubagentResultSchema = z.object({ requested: z.boolean() });
 export const messageSchema = z.object({
@@ -484,11 +436,8 @@ export const messageSchema = z.object({
   turn: turnSummarySchema.nullable(),
   tools: z.array(toolReceiptSchema).default([]),
   calendarResults: z.array(calendarHistoryResultSchema).default([]),
-  /** Set on a message that a scheduled follow-up sent for its requester, not one they typed then. */
   followUp: z.object({ id: uuidSchema, instruction: z.string(), requestedAt: z.string() }).nullable().optional(),
-  /** The stopped turn whose streamed text this partial assistant reply keeps. */
   stoppedTurnId: uuidSchema.optional(),
-  /** The sequence of the turn this message belongs to; the transcript orders by it before `sequence`. */
   turnSequence: z.number().int().positive().optional(),
 });
 export const historySchema = z.object({

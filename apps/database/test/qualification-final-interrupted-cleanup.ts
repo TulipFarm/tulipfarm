@@ -3,7 +3,6 @@ import { writeFileSync } from 'node:fs';
 import { Client, escapeIdentifier as ident } from 'pg';
 import { workspaceNames } from '../../../packages/workspace-storage/src/provisioning.ts';
 
-// Exact objects emitted by the qualification attempt interrupted at 2026-09-27T18:25:06Z.
 const database = 'storage_qual_d65925e9ed5573a44695b379';
 const provisioner = `${database}_provisioner`;
 const roles = [
