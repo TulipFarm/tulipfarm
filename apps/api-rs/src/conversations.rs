@@ -913,9 +913,7 @@ async fn stream_conversation_events_handler(
         .await?;
 
     let rx = state.events.subscribe_conversation(workspace_id, chat_id);
-    let initial = Event::default()
-        .event("resync")
-        .data(json!({ "type": "resync", "conversationId": chat_id }).to_string());
+    let initial = Event::default().event("resync").data("{}");
 
     let event_stream = stream::unfold((Some(initial), rx), move |(first, mut rx)| async move {
         if let Some(ev) = first {
@@ -924,14 +922,23 @@ async fn stream_conversation_events_handler(
         loop {
             match rx.recv().await {
                 Ok(ev) => {
-                    let (kind, data) = match &ev {
-                        StreamEvent::Resync { .. } => {
-                            ("resync", serde_json::to_string(&ev).unwrap_or_default())
+                    let (kind, data) = match ev {
+                        StreamEvent::Resync { .. } => ("resync".to_string(), "{}".to_string()),
+                        StreamEvent::ConversationEvent { mut payload, .. } => {
+                            let Some(kind) = payload
+                                .get("kind")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                            else {
+                                continue;
+                            };
+                            if let Some(map) = payload.as_object_mut() {
+                                map.remove("kind");
+                                map.remove("workspaceId");
+                                map.remove("conversationId");
+                            }
+                            (kind, payload.to_string())
                         }
-                        StreamEvent::ConversationEvent { .. } => (
-                            "conversation.event",
-                            serde_json::to_string(&ev).unwrap_or_default(),
-                        ),
                         StreamEvent::RecommendationEvent { .. } => continue,
                     };
                     return Some((
@@ -940,9 +947,7 @@ async fn stream_conversation_events_handler(
                     ));
                 }
                 Err(RecvError::Lagged(_)) => {
-                    let ev = Event::default()
-                        .event("resync")
-                        .data(json!({ "type": "resync", "conversationId": chat_id }).to_string());
+                    let ev = Event::default().event("resync").data("{}");
                     return Some((Ok::<Event, Infallible>(ev), (None, rx)));
                 }
                 Err(RecvError::Closed) => return None,

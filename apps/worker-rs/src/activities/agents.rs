@@ -20,8 +20,8 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::activities::llm::{
-    LlmMessage, LlmRequest, LlmToolDef, LlmUsage, invoke_llm, resolve_model_route,
-    sanitize_chat_title, truncate_str,
+    LlmMessage, LlmRequest, LlmToolDef, LlmUsage, invoke_llm, invoke_llm_streaming,
+    resolve_model_route, sanitize_chat_title, truncate_str,
 };
 use crate::sweeps::list_ready_workspaces_page;
 
@@ -892,9 +892,26 @@ pub async fn process_conversation_reply(
                         return Ok(None);
                     }
                     let upd_turn = format!(
-                        "UPDATE {turns} SET status = 'processing', attempts = attempts + 1, lease_until = clock_timestamp() + interval '5 minutes', error_code = NULL WHERE id = $1"
+                        "UPDATE {turns} SET status = 'processing', attempts = attempts + 1, attempt_epoch = attempt_epoch + 1, lease_until = clock_timestamp() + interval '5 minutes', error_code = NULL WHERE id = $1 RETURNING generation, attempt_epoch"
                     );
-                    tx.tx.execute(&upd_turn, &[&turn_id]).await?;
+                    let upd_row = tx.tx.query_one(&upd_turn, &[&turn_id]).await?;
+                    let generation: i32 = upd_row.get(0);
+                    let epoch: i32 = upd_row.get(1);
+
+                    let claim_notify = json!({
+                        "kind": "changed",
+                        "workspaceId": ws.to_string(),
+                        "conversationId": conv_id.to_string(),
+                        "turnId": turn_id.to_string(),
+                    })
+                    .to_string();
+                    let _ = tx
+                        .tx
+                        .execute(
+                            "SELECT pg_notify('tf_conversation_events', $1)",
+                            &[&claim_notify],
+                        )
+                        .await;
 
                     let sel_conv = format!(
                         "SELECT owner_membership_id, title FROM {convs} WHERE id = $1"
@@ -947,6 +964,8 @@ pub async fn process_conversation_reply(
                         history,
                         table_names,
                         review_policy,
+                        generation,
+                        epoch,
                     )))
                 })
             },
@@ -954,8 +973,15 @@ pub async fn process_conversation_reply(
         .await
         .map_err(|e| AgentActivityError::Storage(e.to_string()))?;
 
-    let Some((owner_membership_id, requested_model, mut messages, table_names, review_policy)) =
-        claimed
+    let Some((
+        owner_membership_id,
+        requested_model,
+        mut messages,
+        table_names,
+        review_policy,
+        generation,
+        epoch,
+    )) = claimed
     else {
         return Ok(());
     };
@@ -984,10 +1010,32 @@ pub async fn process_conversation_reply(
     let tools = default_workspace_tools();
     let mut total_usage = LlmUsage::default();
     let mut tool_seq: i32 = 0;
+    let mut progress_seq: i32 = 0;
     let mut final_text = String::new();
     let mut response_model = route.model.clone();
 
-    for _ in 0..MAX_TOOL_LOOP_TURNS {
+    for step_idx in 0..MAX_TOOL_LOOP_TURNS {
+        let step_num = step_idx as i32;
+        let round_num = (step_idx + 1) as i32;
+        progress_seq += 1;
+        notify_conversation_event(
+            rt,
+            &ws_str,
+            json!({
+                "kind": "progress",
+                "workspaceId": ws.to_string(),
+                "conversationId": conv_id.to_string(),
+                "turnId": turn_id.to_string(),
+                "generation": generation,
+                "epoch": epoch,
+                "step": step_num,
+                "round": round_num,
+                "status": "thinking",
+                "seq": progress_seq,
+            }),
+        )
+        .await;
+
         let req = LlmRequest {
             route: route.clone(),
             system: Some(system_prompt.clone()),
@@ -998,7 +1046,29 @@ pub async fn process_conversation_reply(
             stream: true,
             timeout_ms: 90_000,
         };
-        let resp = match invoke_llm(http, &req).await {
+        let (delta_tx, mut delta_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let llm_fut = async {
+            let res = invoke_llm_streaming(http, &req, |chunk| {
+                let _ = delta_tx.send(chunk.to_string());
+            })
+            .await;
+            drop(delta_tx);
+            res
+        };
+        let pub_fut = publish_stream_deltas(
+            rt,
+            &ws_str,
+            ws,
+            conv_id,
+            turn_id,
+            generation,
+            epoch,
+            step_num,
+            &mut delta_rx,
+        );
+        let (llm_res, ()) = tokio::join!(llm_fut, pub_fut);
+
+        let resp = match llm_res {
             Ok(r) => r,
             Err(err) => {
                 warn!(
@@ -1027,6 +1097,26 @@ pub async fn process_conversation_reply(
         let mut blocked_message: Option<String> = None;
         for tc in &resp.tool_calls {
             tool_seq += 1;
+            progress_seq += 1;
+            let tool_label: String = tc.name.chars().take(64).collect();
+            notify_conversation_event(
+                rt,
+                &ws_str,
+                json!({
+                    "kind": "progress",
+                    "workspaceId": ws.to_string(),
+                    "conversationId": conv_id.to_string(),
+                    "turnId": turn_id.to_string(),
+                    "generation": generation,
+                    "epoch": epoch,
+                    "step": step_num,
+                    "round": round_num,
+                    "status": "tool",
+                    "tool": tool_label,
+                    "seq": progress_seq,
+                }),
+            )
+            .await;
             let (status, output) = execute_workspace_tool(
                 rt,
                 http,
@@ -1158,6 +1248,123 @@ pub async fn process_conversation_reply(
         "conversation reply processed"
     );
     Ok(())
+}
+
+async fn notify_conversation_event(rt: &WorkspaceRuntime, ws_str: &str, payload: Value) {
+    let text = payload.to_string();
+    let _ = rt
+        .transaction(
+            ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            move |tx| {
+                Box::pin(async move {
+                    let _ = tx
+                        .tx
+                        .execute("SELECT pg_notify('tf_conversation_events', $1)", &[&text])
+                        .await;
+                    Ok(())
+                })
+            },
+        )
+        .await;
+}
+
+fn split_utf8_chunks(input: &str, max_bytes: usize) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < input.len() {
+        let mut end = (start + max_bytes).min(input.len());
+        while end > start && !input.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end == start {
+            end = input[start..]
+                .chars()
+                .next()
+                .map(|c| start + c.len_utf8())
+                .unwrap_or(input.len());
+        }
+        out.push(&input[start..end]);
+        start = end;
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn publish_stream_deltas(
+    rt: &WorkspaceRuntime,
+    ws_str: &str,
+    ws: Uuid,
+    conv_id: Uuid,
+    turn_id: Uuid,
+    generation: i32,
+    epoch: i32,
+    step: i32,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+) {
+    let mut seq: i32 = 0;
+    let mut utf16_offset: usize = 0;
+    let mut pending = String::new();
+    let mut last_flush: Option<Instant> = None;
+    let interval = Duration::from_millis(60);
+
+    loop {
+        if pending.is_empty() {
+            match rx.recv().await {
+                Some(chunk) => pending.push_str(&chunk),
+                None => break,
+            }
+        } else {
+            let wait = last_flush
+                .map(|t| interval.saturating_sub(t.elapsed()))
+                .unwrap_or(Duration::ZERO);
+            if wait.is_zero() {
+                while let Ok(chunk) = rx.try_recv() {
+                    pending.push_str(&chunk);
+                }
+            } else {
+                match tokio::time::timeout(wait, rx.recv()).await {
+                    Ok(Some(chunk)) => {
+                        pending.push_str(&chunk);
+                        while let Ok(more) = rx.try_recv() {
+                            pending.push_str(&more);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        while let Ok(more) = rx.try_recv() {
+                            pending.push_str(&more);
+                        }
+                    }
+                }
+            }
+        }
+
+        let should_flush = last_flush.is_none_or(|t| t.elapsed() >= interval) || rx.is_closed();
+        if should_flush && !pending.is_empty() {
+            let batch = std::mem::take(&mut pending);
+            for part in split_utf8_chunks(&batch, 5500) {
+                let payload = json!({
+                    "kind": "text",
+                    "workspaceId": ws.to_string(),
+                    "conversationId": conv_id.to_string(),
+                    "turnId": turn_id.to_string(),
+                    "generation": generation,
+                    "epoch": epoch,
+                    "step": step,
+                    "seq": seq,
+                    "offset": utf16_offset,
+                    "text": part,
+                    "reset": seq == 0,
+                });
+                notify_conversation_event(rt, ws_str, payload).await;
+                seq += 1;
+                utf16_offset += part.encode_utf16().count();
+            }
+            last_flush = Some(Instant::now());
+        }
+    }
 }
 
 async fn mark_turn_failed(rt: &WorkspaceRuntime, ws_str: &str, turn_id: Uuid, code: &str) {
