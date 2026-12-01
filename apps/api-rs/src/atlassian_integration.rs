@@ -107,12 +107,19 @@ async fn list_atlassian_accounts(
                     let client = tx.tx.client();
                     lock_authorization(client, &tx.schema, LockMode::Read, true, None).await?;
                     let auth = resolve_human(client, &tx.schema, &user_id).await?;
-                    let _member = current_member(client, &tx.schema, &auth).await?;
+                    let member = current_member(client, &tx.schema, &auth).await?;
+                    let is_admin = member.role == tulipfarm_access::WorkspaceRole::Admin;
+                    let atlassian_configured = std::env::var("ATLASSIAN_OAUTH_CLIENT_ID")
+                        .map(|v| !v.trim().is_empty())
+                        .unwrap_or(false);
+                    let trello_configured = std::env::var("TRELLO_API_KEY")
+                        .map(|v| !v.trim().is_empty())
+                        .unwrap_or(false);
                     let accts_t = qualified(&tx.schema, "tf_atlassian_accounts");
                     let rows = client
                         .query(
                             &format!(
-                                "SELECT id, protocol, ownership, owner_membership_id, generation, grants_version, state FROM {accts_t} ORDER BY id DESC"
+                                "SELECT id, protocol, ownership, owner_membership_id, generation, grants_version, state, identity, resources, scopes FROM {accts_t} ORDER BY id DESC"
                             ),
                             &[],
                         )
@@ -120,18 +127,41 @@ async fn list_atlassian_accounts(
                     let accounts: Vec<Value> = rows
                         .into_iter()
                         .map(|r| {
+                            let protocol: String = r.get("protocol");
+                            let ownership: String = r.get("ownership");
+                            let owner_id: Option<Uuid> = r.get("owner_membership_id");
+                            let configured = if protocol == "trello" {
+                                trello_configured
+                            } else {
+                                atlassian_configured
+                            };
+                            let can_manage = owner_id == Some(member.id) || (ownership == "business" && is_admin);
                             json!({
                                 "id": r.get::<_, Uuid>("id"),
-                                "protocol": r.get::<_, String>("protocol"),
-                                "ownership": r.get::<_, String>("ownership"),
-                                "ownerMembershipId": r.get::<_, Option<Uuid>>("owner_membership_id"),
-                                "generation": r.get::<_, i32>("generation"),
-                                "grantsVersion": r.get::<_, i32>("grants_version"),
+                                "protocol": protocol,
+                                "ownership": ownership,
                                 "state": r.get::<_, String>("state"),
+                                "configured": configured,
+                                "identity": r.get::<_, Option<Value>>("identity"),
+                                "resources": r.get::<_, Value>("resources"),
+                                "scopes": r.get::<_, Vec<String>>("scopes"),
+                                "generation": r.get::<_, i32>("generation").max(1),
+                                "grantsVersion": r.get::<_, i32>("grants_version").max(1),
+                                "capabilities": {
+                                    "read": true,
+                                    "manage": can_manage,
+                                    "use": owner_id == Some(member.id) || is_admin,
+                                },
                             })
                         })
                         .collect();
-                    Ok::<_, ApiError>(json!({ "accounts": accounts }))
+                    Ok::<_, ApiError>(json!({
+                        "accounts": accounts,
+                        "providers": [
+                            { "protocol": "atlassian-mcp", "configured": atlassian_configured },
+                            { "protocol": "trello", "configured": trello_configured },
+                        ],
+                    }))
                 })
             },
         )

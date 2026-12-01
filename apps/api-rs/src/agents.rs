@@ -948,7 +948,7 @@ async fn get_model_fallback_rule_handler(
                         .client()
                         .query_opt(
                             &format!(
-                                "SELECT source_family_id, target_family_id, revision, updated_at
+                                "SELECT source_family_id, target_family_id, revision, editor_membership_id, updated_at
                                  FROM {t_rules}
                                  WHERE source_family_id = $1"
                             ),
@@ -959,11 +959,13 @@ async fn get_model_fallback_rule_handler(
                         Some(r) => {
                             let target: Option<String> = r.get("target_family_id");
                             let revision: i32 = r.get("revision");
+                            let editor_membership_id: Option<Uuid> = r.get("editor_membership_id");
                             let updated_at: DateTime<Utc> = r.get("updated_at");
                             json!({
                                 "sourceFamilyId": source_family_id,
                                 "targetFamilyId": target,
                                 "revision": revision,
+                                "editorMembershipId": editor_membership_id,
                                 "updatedAt": updated_at.to_rfc3339(),
                             })
                         }
@@ -971,6 +973,8 @@ async fn get_model_fallback_rule_handler(
                             "sourceFamilyId": source_family_id,
                             "targetFamilyId": null,
                             "revision": 0,
+                            "editorMembershipId": null,
+                            "updatedAt": null,
                         }),
                     };
                     Ok::<_, AgentApiError>(resp)
@@ -1082,6 +1086,8 @@ async fn save_model_fallback_rule_handler(
                         "sourceFamilyId": source,
                         "targetFamilyId": target,
                         "revision": next_rev,
+                        "editorMembershipId": actor.membership_id,
+                        "updatedAt": Utc::now().to_rfc3339(),
                     });
                     tx.tx
                         .client()

@@ -203,7 +203,7 @@ async fn load_owned_task(
                 "SELECT id, agent_id, activation_id, definition_revision, parent_task_id, \
                         delegation_depth, skills, scope, limits, flow_id, generation, status, \
                         pause_reason, active_milliseconds::text AS active_milliseconds, \
-                        tool_calls, created_at::text AS created_at \
+                        tool_calls, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
                  FROM {t_tasks} \
                  WHERE id = $1 AND owner_user_id = $2 AND owner_membership_id = $3{lock_sql}"
             ),
@@ -307,7 +307,7 @@ async fn list_agent_tasks_handler(
                                 "SELECT id, agent_id, activation_id, definition_revision, parent_task_id, \
                                         delegation_depth, skills, scope, limits, flow_id, generation, status, \
                                         pause_reason, active_milliseconds::text AS active_milliseconds, \
-                                        tool_calls, created_at::text AS created_at \
+                                        tool_calls, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
                                  FROM {t_tasks} \
                                  WHERE owner_user_id = $1 AND owner_membership_id = $2 \
                                    AND ($3::text IS NULL OR status = $3) \
@@ -770,7 +770,7 @@ async fn read_agent_task_history_handler(
                         .client()
                         .query(
                             &format!(
-                                "SELECT sequence, role, text AS content, created_at::text AS created_at \
+                                "SELECT sequence, role, text AS content, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
                                  FROM {t_msgs} WHERE task_id = $1 AND sequence > $2 \
                                  ORDER BY sequence ASC LIMIT $3"
                             ),
@@ -912,7 +912,7 @@ async fn list_task_proposals_handler(
                         .client()
                         .query(
                             &format!(
-                                "SELECT id, run_id, status, created_at::text AS created_at \
+                                "SELECT id, run_id, status, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
                                  FROM {t_props} \
                                  WHERE task_id = $1 AND ($2::uuid IS NULL OR id > $2) \
                                  ORDER BY id ASC LIMIT 26"
@@ -1033,7 +1033,7 @@ async fn read_task_proposal_handler(
                         .client()
                         .query_opt(
                             &format!(
-                                "SELECT id, run_id, status, proposal, created_at::text AS created_at \
+                                "SELECT id, run_id, status, proposal, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
                                  FROM {t_props} WHERE id = $1 AND task_id = $2"
                             ),
                             &[&proposal_id, &task_id],
@@ -1089,7 +1089,7 @@ async fn read_task_proposal_status_handler(
                         .client()
                         .query_opt(
                             &format!(
-                                "SELECT id, run_id, status, created_at::text AS created_at \
+                                "SELECT id, run_id, status, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at \
                                  FROM {t_props} WHERE id = $1 AND task_id = $2"
                             ),
                             &[&proposal_id, &task_id],
@@ -1160,7 +1160,7 @@ async fn decide_task_proposal_handler(
                             &format!(
                                 "UPDATE {t_props} SET status = $3 \
                                  WHERE id = $1 AND task_id = $2 AND status = 'pending' \
-                                 RETURNING id, run_id, status, created_at::text AS created_at"
+                                 RETURNING id, run_id, status, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at"
                             ),
                             &[&proposal_id, &task_id, &next_status],
                         )

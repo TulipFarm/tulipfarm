@@ -205,7 +205,7 @@ async fn build_plan_view(
             &format!(
                 "SELECT id, conversation_id, starter_user_id, starter_membership_id, \
                         title, brief, lifecycle, execution, planning, version, budget, \
-                        {doc_cols}, created_at::text AS created_at, updated_at::text AS updated_at \
+                        {doc_cols}, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
                  FROM {t_plans} WHERE id = $1"
             ),
             &[&plan_id],
@@ -323,7 +323,7 @@ async fn list_chat_plans_handler(
                         .query(
                             &format!(
                                 "SELECT id, title, lifecycle, execution, version, \
-                                        created_at::text AS created_at, updated_at::text AS updated_at \
+                                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
                                  FROM {t_plans} WHERE conversation_id = $1 \
                                  ORDER BY created_at DESC, id DESC"
                             ),
