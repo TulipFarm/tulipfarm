@@ -256,7 +256,6 @@ export function createGitHubInvestigation(
       const selected = await binding(workspaceId, actor, origin, 'github.investigation.repositories');
       if (selected.missing) throw new GitHubReadError('selection-required');
       if (selected.team) return team().repositories(workspaceId, actor, selected.team, query);
-      // Without a query, list the selected account's own repositories rather than searching all of GitHub.
       return personal.read(
         workspaceId,
         actor,

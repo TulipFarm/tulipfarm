@@ -78,7 +78,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     remove: async key => void objects.delete(key),
   };
   const drafts = createAuthoringDrafts(runtime, undefined, undefined, undefined, undefined, undefined, bytes);
-  /** A Knowledge card from before chat changed Knowledge at once, as older chats still hold. */
   const legacyCard = (title, text, sources = []) =>
     reply('Review the card.', { tool: 'knowledge.add', title, text }, sources, {
       invoke: async context => ({
@@ -129,7 +128,6 @@ test('chat adds, updates and removes a Knowledge note at once, refusing a stale 
   });
   assert.equal(renamed.status, 'applied');
   assert.deepEqual(renamed.change, { store: 'knowledge', operation: 'update', title: 'Plans and pricing' });
-  // A change made against the replaced revision would lose the new title.
   const late = await tool({
     tool: 'knowledge.update',
     documentId: listed.documentId,
@@ -256,7 +254,6 @@ for (const change of ['remove note', 'replace note', 'remove file']) {
     const citedText = `${text} [Pricing](#knowledge-citation=${publicationId}:0)`;
     const dependent = await legacyCard('Source-dependent draft', 'Based on the source.', [source]);
     await reply(citedText, undefined, [source]);
-    // Both cited and uncited reuse expose the model to the earlier source.
     await reply(`See [Pricing](#knowledge-citation=${publicationId}:0).`);
     const copyFromContext = messages => {
       const prior = messages.find(message => message.role === 'assistant' && message.text?.includes(text));
@@ -487,7 +484,6 @@ for (const change of ['remove note', 'replace note', 'remove file']) {
       const reader = createAuthoringDrafts(runtime);
       assert.equal((await reader.read(w.id, w.userId, chatId, before.draftId)).status, 'pending');
       const history = await createConversations(runtime).history(w.id, w.userId, chatId);
-      // Later replies had the changed source in their context, so their steps are withheld with them.
       assert.deepEqual(
         history.messages.flatMap(message =>
           message.tools.flatMap(step => (step.memoryChange ? [step.memoryChange.operation] : [])),

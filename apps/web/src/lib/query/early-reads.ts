@@ -2,14 +2,6 @@ import { hashKey, type QueryKey } from '@tanstack/react-query';
 import { requestSignal } from '../http';
 import type { SessionIdentity, WorkspaceScope } from './scope';
 
-/**
- * Reads a route starts while workspace admission is still running, so a page's first
- * query can reuse the response instead of waiting for the frame to mount.
- *
- * An entry is only handed to a query for the same session, workspace and admitted
- * membership, once, and only a successful response. Anything else falls back to the
- * query's own request, so denial handling stays with the query.
- */
 export type EarlyRead = { key: QueryKey; load: (signal: AbortSignal) => Promise<unknown> };
 type Outcome = { value: unknown } | null;
 type Entry = {
@@ -22,8 +14,6 @@ type Entry = {
   controller: AbortController;
 };
 
-// Long enough for the page to mount after admission, short enough that a response is never
-// treated as fresher than the query's own freshness window.
 const maxAge = 10_000;
 const entries = new Map<string, Entry>();
 
@@ -63,7 +53,6 @@ export function startEarlyReads(identity: SessionIdentity, workspaceId: string, 
     started.push([hash, entry]);
   }
   return {
-    /** Only reads bound to the admitted membership can be used. */
     admit(membershipId: string) {
       for (const [, entry] of started) entry.membershipId = membershipId;
     },
@@ -73,7 +62,6 @@ export function startEarlyReads(identity: SessionIdentity, workspaceId: string, 
   };
 }
 
-/** Resolves to the early response, or null when the query must read for itself. */
 export function takeEarlyRead<T>(
   identity: SessionIdentity,
   scope: WorkspaceScope,
@@ -83,7 +71,6 @@ export function takeEarlyRead<T>(
   const hash = entryHash(scope.userId, scope.workspaceId, key);
   const entry = entries.get(hash);
   if (!entry) return null;
-  // Handed over, not removed: a pending read keeps running for the query that took it.
   entries.delete(hash);
   if (
     entry.identity.userId !== identity.userId ||
@@ -111,7 +98,6 @@ export function takeEarlyRead<T>(
 const startsWith = (key: QueryKey, prefix: QueryKey) =>
   prefix.length <= key.length && hashKey(key.slice(0, prefix.length)) === hashKey(prefix);
 
-/** Drops early reads a change, revocation or sign-out makes unsafe to reuse. */
 export function discardEarlyReads(userId: string, workspaceId?: string, keys?: readonly QueryKey[]) {
   for (const [hash, entry] of entries) {
     if (entry.identity.userId !== userId) continue;

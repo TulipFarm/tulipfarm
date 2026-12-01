@@ -16,7 +16,6 @@ const eventSchema = z.strictObject({
   sessionId: z.string().min(1),
   scope: scopeSchema,
   kind: z.enum(['change', 'conceal', 'denied', 'logout']),
-  // Serialized key prefixes only. Never send query results or credentials.
   keys: z.array(z.array(z.json())).max(100),
 });
 export type QueryNotice = z.infer<typeof eventSchema>;
@@ -27,9 +26,7 @@ export function queryNotifications(receive: (event: QueryNotice) => void, sessio
   try {
     if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined')
       channel = new BroadcastChannel('tulipfarm:query:v1');
-  } catch {
-    /* Memory-only operation remains available. */
-  }
+  } catch {}
   if (channel)
     channel.onmessage = event => {
       const parsed = eventSchema.safeParse(event.data);
@@ -47,9 +44,7 @@ export function queryNotifications(receive: (event: QueryNotice) => void, sessio
       if (parsed.success) {
         try {
           channel?.postMessage(parsed.data);
-        } catch {
-          /* Cross-tab delivery is best effort. */
-        }
+        } catch {}
       }
     },
     close: () => channel?.close(),

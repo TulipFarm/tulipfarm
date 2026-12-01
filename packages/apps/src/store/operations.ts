@@ -21,12 +21,9 @@ export type AppOperation = {
   readonly requestedBy: MembershipId;
   readonly generation: AppGeneration;
   readonly targetReleaseId: AppReleaseId | null;
-  /** Set only on a resize. */
   readonly targetSize: AppServerSize | null;
-  /** The host a server operation brought up, once it has recorded one. */
   readonly hostRef: string | null;
   readonly status: AppOperationStatus['status'];
-  /** The generation that had replaced this one when it tried to switch. */
   readonly supersededBy: AppGeneration | null;
   readonly failure: AppFailure | null;
 };
@@ -132,10 +129,6 @@ type Admission = AppResult<{ readonly operation: AppOperation }>;
 
 type Target = { readonly releaseId: (generation: number) => Promise<string>; readonly size?: AppServerSize };
 
-/**
- * Admits a publish, rollback or resize under the app row lock: a repeated request returns its operation, otherwise
- * the operation claims the next release generation. Only the operation holding the newest generation can switch.
- */
 async function admitRelease(
   tx: AppTransaction,
   request: Request,
@@ -171,13 +164,11 @@ async function admitRelease(
   return { ok: true, operation };
 }
 
-/** Admits publishing a succeeded build of this app as its next numbered release. */
 export function admitPublish(
   tx: AppTransaction,
   input: Request & { readonly buildId: AppBuildId },
 ): Promise<Admission> {
   return admitRelease(tx, input, 'publish', async app => {
-    // The share lock waits out a cleanup that is discarding the build's server output, which clears `manifest_key`.
     const [build] = await rows<{ commit: string; manifest_digest: string; manifest_key: string | null }>(
       tx,
       `SELECT commit, manifest_digest, manifest_key FROM ${table(tx, 'tf_app_builds')}
@@ -201,10 +192,6 @@ export function admitPublish(
   });
 }
 
-/**
- * Admits pointing the app back at one of its earlier releases that the publisher already holds. The share lock waits
- * out a cleanup that is discarding the release, which clears `staged_at` first.
- */
 export function admitRollback(
   tx: AppTransaction,
   input: Request & { readonly releaseId: AppReleaseId },
@@ -221,15 +208,10 @@ export function admitRollback(
   });
 }
 
-/**
- * Admits moving a running server app to a new size. The live release stays: a resize targets it and goes live through
- * the same generation-checked switch as a publish, so whichever was admitted last wins.
- */
 export function admitResize(
   tx: AppTransaction,
   input: Request & {
     readonly size: AppServerSize;
-    /** The largest size this workspace allows, or null while no workspace limit is set. */
     readonly maximumSize: AppServerSize | null;
   },
 ): Promise<Admission> {
@@ -274,7 +256,6 @@ export async function readRelease(tx: AppTransaction, id: AppReleaseId): Promise
     : null;
 }
 
-/** Marks an admitted operation as copying its release into delivery. */
 export async function markOperationStaging(tx: AppTransaction, id: AppOperationId) {
   await tx.client.query(
     `UPDATE ${table(tx, 'tf_app_operations')} SET status = 'staging' WHERE id = $1 AND status = 'admitted'`,
@@ -283,7 +264,6 @@ export async function markOperationStaging(tx: AppTransaction, id: AppOperationI
   return (await readOperation(tx, id))!;
 }
 
-/** Records that the publisher holds every file of a release. */
 export async function markReleaseStaged(tx: AppTransaction, id: AppReleaseId) {
   await tx.client.query(
     `UPDATE ${table(tx, 'tf_app_releases')} SET staged_at = clock_timestamp() WHERE id = $1 AND staged_at IS NULL`,
@@ -291,12 +271,6 @@ export async function markReleaseStaged(tx: AppTransaction, id: AppReleaseId) {
   );
 }
 
-/**
- * What a finished operation leaves behind. `retiredHostRef` is a host nothing serves from any more, which the caller
- * removes: the replaced live host after a switch, or the operation's own host when it lost or failed. It is null when
- * that host is still live, still a candidate or still wanted by an active operation, since hosts are shared by release
- * and size.
- */
 export type AppOperationEnd = { readonly operation: AppOperation; readonly retiredHostRef: string | null };
 
 const active = (operation: AppOperation) => operation.status === 'admitted' || operation.status === 'staging';
@@ -305,11 +279,6 @@ function unused(hostRef: string | null, runtime: AppRuntime | null) {
   return hostRef !== null && hostRef !== runtime?.hostRef && hostRef !== runtime?.candidate?.hostRef ? hostRef : null;
 }
 
-/**
- * Clears the operation's candidate, if it still holds the slot, and returns its host unless something still uses it.
- * An active operation for the same release and size will reuse the host even before it records it. The app row lock
- * keeps a new one from being admitted while this looks.
- */
 async function releaseCandidate(tx: AppTransaction, operation: AppOperation, idle: 'none' | 'failed') {
   if (operation.hostRef === null) return null;
   await readApp(tx, operation.appId, true);
@@ -362,10 +331,6 @@ async function supersede(tx: AppTransaction, operation: AppOperation): Promise<A
   };
 }
 
-/**
- * Ends an unfinished operation as superseded, for when the app host refused its switch because another switch moved
- * the endpoint first. The live release keeps serving.
- */
 export async function supersedeOperation(tx: AppTransaction, id: AppOperationId): Promise<AppOperationEnd> {
   const operation = await readOperation(tx, id, true);
   if (!operation) throw new Error(`App operation ${id} not found`);
@@ -373,7 +338,6 @@ export async function supersedeOperation(tx: AppTransaction, id: AppOperationId)
   return supersede(tx, operation);
 }
 
-/** Whether an operation's release runs as a server on an app host rather than as files the publisher delivers. */
 export async function runsServer(tx: AppTransaction, operation: AppOperation) {
   if (operation.kind === 'resize') return true;
   const [row] = await rows<{ kind: string }>(
@@ -385,7 +349,6 @@ export async function runsServer(tx: AppTransaction, operation: AppOperation) {
   return row?.kind === 'server';
 }
 
-/** Ends an unfinished operation with a failure. The live release keeps serving. */
 export async function failOperation(
   tx: AppTransaction,
   id: AppOperationId,
@@ -402,7 +365,6 @@ export async function failOperation(
   return { operation, retiredHostRef: await releaseCandidate(tx, operation, 'failed') };
 }
 
-/** The release and size a server operation's host must run. A publish or rollback keeps the app's current size. */
 export async function readRuntimeTarget(
   tx: AppTransaction,
   id: AppOperationId,
@@ -413,10 +375,6 @@ export async function readRuntimeTarget(
   return { releaseId: operation.targetReleaseId, size: operation.targetSize ?? runtime?.size ?? defaultServerSize };
 }
 
-/**
- * Records the host a server operation brought up as the app's candidate, replacing any older candidate. If a newer
- * operation was admitted meanwhile, the operation is superseded here instead, before anything switches to its host.
- */
 export async function recordRuntimeCandidate(
   tx: AppTransaction,
   id: AppOperationId,
@@ -443,12 +401,6 @@ export async function recordRuntimeCandidate(
   return { operation, retiredHostRef: null };
 }
 
-/**
- * Moves the live pointer to the operation's release only while its generation is still the newest. An operation
- * admitted later wins even if it finishes first; the older one is then superseded. A server operation's candidate
- * becomes the live host and size in the same transaction. Stop columns are never written, so a publish or resize
- * cannot undo a pause or disable. Running it again returns the recorded outcome.
- */
 export async function switchRelease(
   tx: AppTransaction,
   id: AppOperationId,
@@ -475,7 +427,6 @@ export async function switchRelease(
   };
 }
 
-/** Makes the operation's candidate the live host and size, and returns the host it replaced. */
 async function promoteCandidate(tx: AppTransaction, operation: AppOperation) {
   const runtime = await readAppRuntime(tx, operation.appId, true);
   const candidate = runtime?.candidate;
@@ -501,10 +452,6 @@ const stopChanges: Record<AppStopKind, string> = {
   enable: 'disabled_at = NULL, disabled_by = NULL',
 };
 
-/**
- * Sets or clears one stop column and bumps the edge version, recording the request as a finished operation. Editors
- * pause and resume; only workspace admins disable and enable.
- */
 export async function changeAppStop(
   tx: AppTransaction,
   input: Request & { readonly kind: AppStopKind },

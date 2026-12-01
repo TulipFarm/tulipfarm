@@ -18,8 +18,6 @@ import { savedTaskAgent } from './task-fixture.mjs';
 import { syntheticContinuity } from './continuity-fixture.mjs';
 import { memorySkillBytes, reviewSkillDraft, skillDraftImports } from './skill-draft-fixture.mjs';
 
-// Chat skill drafts now install through package imports. The import keeps the discovery source, but the installed
-// revision does not, so tasks using the skill no longer recheck the discovered metadata.
 const lostPackageProvenance = 'installed chat-drafted skill packages drop discovery source provenance';
 
 for (const role of ['member', 'admin'])
@@ -220,7 +218,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         agentId: consumer.agentId,
         text: 'Recheck metadata.',
       });
-      // Team placement is visible to current team members. Admin status no longer retains revoked discovery.
       if (tool === 'agents.context')
         await db.platform.query(`DELETE FROM ${table('tf_member_teams')} WHERE team_id=$1 AND membership_id=$2`, [
           source.teamId,

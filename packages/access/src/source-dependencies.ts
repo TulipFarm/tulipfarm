@@ -30,10 +30,6 @@ export const mcpSourceDependencySchema = z.strictObject({
   kind: z.literal('mcp-integration'),
   integrationId: uuidSchema,
   authorizationEpoch: z.number().int().positive(),
-  /**
-   * The integration's tool catalog (names, descriptions and schemas) was read, but none of its tools ran. Reading the
-   * source still needs access to the integration, but it is not MCP data, so it never makes a step MCP-derived.
-   */
   catalog: z.literal(true).optional(),
 });
 export const privateTaskSourceDependencySchema = z.strictObject({
@@ -46,7 +42,6 @@ export const fileReadReceiptSchema = z.strictObject({
   representation: z.enum(['text', 'extracted', 'metadata']),
 });
 export type FileReadReceipt = z.infer<typeof fileReadReceiptSchema>;
-/** A chat-scoped read of a TulipFarm file. Only the member who referenced the file in that chat can rely on it. */
 export const tulipfarmFileSourceSchema = z.strictObject({
   kind: z.literal('tulipfarm-file'),
   fileId: uuidSchema,
@@ -54,20 +49,12 @@ export const tulipfarmFileSourceSchema = z.strictObject({
   membershipId: uuidSchema,
   read: fileReadReceiptSchema,
 });
-/**
- * A Files item chat read or listed by its ID. It stays readable only by the member who read it, while Files lets them
- * read it. `read` is null when only the item's name and place were listed, which a folder also allows.
- */
 export const libraryFileSourceSchema = z.strictObject({
   kind: z.literal('library-file'),
   fileId: uuidSchema,
   membershipId: uuidSchema,
   read: fileReadReceiptSchema.nullable(),
 });
-/**
- * A chat-scoped read of a Google Drive file through the sender's Google integration, bound to the integration generation the
- * reference was sent with. `revision` is what Google reported for the content read; Google decides who can open the file.
- */
 const googleFileIdSchema = z
   .string()
   .min(1)
@@ -94,10 +81,6 @@ export const googleFileSourceSchema = z.strictObject({
   ...googleBinding,
   read: googleFileReadReceiptSchema,
 });
-/**
- * A Google Drive file a task owner gave an agent task. TulipFarm bound it to the owner's Google integration when the task
- * received it; the owner never supplies the binding. Only the task runtime writes `read`, the receipt of the content a step was given.
- */
 export const taskGoogleFileSourceSchema = z.strictObject({
   kind: z.literal('google-drive-file'),
   fileId: googleFileIdSchema,
@@ -210,18 +193,15 @@ export const sourceDependencySchema = z.discriminatedUnion('kind', [
     generation: z.number().int().positive(),
   }),
   z.strictObject({ kind: z.literal('workspace-skill'), skillId: uuidSchema, revision: z.string() }),
-  /** A project's settings and knowledge list, readable only by its current members. */
   z.strictObject({ kind: z.literal('project'), projectId: uuidSchema, revision: z.number().int().nonnegative() }),
   z.strictObject({ kind: z.literal('creation-team'), teamId: uuidSchema, authority: z.enum(['agent', 'table']) }),
   z.strictObject({
     kind: z.literal('private-conversation'),
     conversationId: uuidSchema,
-    /** The producer retained the consumed dependencies beside this owner-only reference. */
     snapshot: z.literal(true).optional(),
   }),
   z.strictObject({ kind: z.literal('shared-slack-turn'), eventId: uuidSchema }),
   z.strictObject({ kind: z.literal('public-web'), url: z.url().max(2048) }),
-  /** The requester's own saved personal memory; valid only for that membership. */
   z.strictObject({ kind: z.literal('personal-memory'), membershipId: uuidSchema }),
   z.strictObject({ kind: z.literal('unknown') }),
   z.strictObject({ kind: z.literal('unavailable') }),

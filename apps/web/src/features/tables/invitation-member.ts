@@ -3,7 +3,6 @@ import { tableApi, workspaceMembersApi, type TableDataRow, type TableDefinition 
 
 type MemberRequest = { email: string; memberRequestId: string; memberRecordId: string };
 
-/** "jessica.smith+ops@example.com" becomes "Jessica Smith Ops". */
 export function memberNameFromEmail(email: string) {
   const words = (email.split('@')[0] ?? '').split(/[._+-]+/).filter(Boolean);
   return words.length ? words.map(word => word[0]!.toUpperCase() + word.slice(1)).join(' ') : email;
@@ -19,11 +18,6 @@ function isActive(row: TableDataRow) {
   return !(value?.kind === 'boolean' && value.value === false);
 }
 
-/**
- * Finds the Workspace members row for an email, or creates one, so every
- * invitation links a member without asking the inviter to pick it. One
- * resolver serves one batch and loads the members table once.
- */
 export function invitationMemberResolver(workspaceId: string) {
   const members = workspaceMembersApi(workspaceId);
   const rows = tableApi(workspaceId);

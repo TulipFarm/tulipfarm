@@ -55,13 +55,10 @@ import { isAssetLoadError, reloadOnceForAssetError } from '@/lib/asset-recovery'
 import { routeErrorEvent, routeErrorProperties } from '@/lib/route-error-report';
 import { onWindowReturn } from '@/lib/window-return';
 
-// Admission and 401/403 responses already catch revocation; this only bounds how long a
-// background tab can keep showing a workspace after another person removes access.
 const accessCheckInterval = 60_000;
 
 type RoutePages = typeof import('./route-pages');
 let routePages: Promise<RoutePages> | null = null;
-/** A page's loader. Page loaders live in their own module, fetched the first time a page other than sign-in loads. */
 function routePage<K extends keyof RoutePages>(name: K): RoutePages[K] {
   const load = () => {
     routePages ??= import('./route-pages').catch(error => {
@@ -179,7 +176,6 @@ function NotFoundPage() {
   );
 }
 
-/** Inside the admitted workspace shell, the shell owns the main landmark; an unknown workspace has no shell. */
 function WorkspaceNotFoundPage() {
   const match = useMatch({ from: '/$workspaceSlug', shouldThrow: false });
   if (match?.status !== 'success') return <NotFoundPage />;
@@ -243,8 +239,6 @@ function SessionLayout() {
     const firstObservation = !observedSession.current;
     observedSession.current = true;
     previousSession.current = identity;
-    // Route guards read this same session store, so the first session this layout sees
-    // was already checked by them. Later changes, including recovery after a 401, re-run guards.
     if (alreadyAdmitted || (firstObservation && routeGuardsSaw(identity))) return;
     void router.invalidate();
   }, [identity, session, isPending, error, router]);
@@ -300,7 +294,6 @@ function SessionLayout() {
   const workspaceListChanged = useCallback(() => {
     void router.invalidate();
   }, [router]);
-  // A provisional list came from disk; seeding it would let the admission check read it back unchecked.
   const initialWorkspaces =
     !admission?.workspaceProvisional &&
     admission?.user?.id === queryIdentity?.userId &&
@@ -330,7 +323,6 @@ function RouteErrorPage({ error }: ErrorComponentProps) {
   const router = useRouter();
   const [retrying, setRetrying] = useState(false);
   const assetFailure = isAssetLoadError(error);
-  // Reload only once a route is blocked. A failed background prefetch must not discard unsaved input.
   useEffect(() => {
     if (assetFailure) reloadOnceForAssetError();
   }, [assetFailure]);
@@ -379,7 +371,6 @@ function RouteErrorPage({ error }: ErrorComponentProps) {
 const rootRoute = createRootRoute({
   component: SessionLayout,
   notFoundComponent: NotFoundPage,
-  // Sign-in pages first load a smaller stylesheet (vite.config.ts); other pages need the full one.
   beforeLoad: ({ location }) => (isSignInPage(location.pathname) ? undefined : globalThis.window?.__tfStyles?.()),
 });
 const githubCallbackRoute = createRoute({
@@ -387,7 +378,6 @@ const githubCallbackRoute = createRoute({
   path: '/github/callback',
   component: GitHubCallbackPage,
 });
-// The GitHub App's setup URL: GitHub sends people here after they install or update the App.
 const githubSetupRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/integrations/github',
@@ -424,9 +414,6 @@ export const mcpCallbackRoute = createRoute({
       })
       .parse(search),
 });
-// TanStack Router preloads route components only after every beforeLoad settles. Session
-// gates start the matched routes' code at once so it downloads during the session check.
-// This fetches public bundle code only; private data still waits for the guards.
 export function preloadRouteCode(pathname: string): Promise<unknown> {
   return Promise.all(
     router.getMatchedRoutes(pathname)[0].map(route => route.options.component?.preload?.()?.catch(() => {})),
@@ -656,7 +643,6 @@ export const newChatSearch = chatScopeSearch.extend({
     .optional()
     .catch(undefined),
   agentId: z.uuid().optional().catch(undefined),
-  /** A change the agent's earlier runs suggest, shown to the person before anything is sent. */
   suggestion: z.string().min(1).max(400).optional().catch(undefined),
   workflowId: z.uuid().optional().catch(undefined),
   tableId: z.uuid().optional().catch(undefined),
@@ -889,7 +875,6 @@ export const workspaceWorkflowsRoute = createRoute({
   validateSearch: search => workflowPageSearch.parse(search),
   component: lazyRouteComponent(routePage('workflows')),
 });
-// The workflows page reads this param itself, so opening a workflow keeps the page mounted.
 export const workspaceWorkflowRoute = createRoute({
   getParentRoute: () => workspaceWorkflowsRoute,
   path: '$workflowId',
@@ -955,7 +940,6 @@ export const workspaceModelsRoute = createRoute({
   validateSearch: search =>
     z
       .object({
-        // The model source or setting shown: a plan shared with the member is `plan:<connection id>`.
         tab: z
           .union([
             z.enum(['access', 'chatgpt', 'claude', 'copilot', 'keys', 'compaction', 'images']),
@@ -963,7 +947,6 @@ export const workspaceModelsRoute = createRoute({
           ])
           .optional()
           .catch(undefined),
-        // The outcome of a ChatGPT sign-in that finished on this server's loopback address.
         chatgpt: z.string().max(64).optional().catch(undefined),
       })
       .parse(search),
@@ -997,7 +980,6 @@ const workspaceExternalAccessRoute = createRoute({
 const workspaceUsageRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'settings/usage',
-  // The explorer checks these values itself, which keeps its schema out of the startup bundle.
   validateSearch: (search: Record<string, unknown>) => search as UsageSearch,
   component: UsagePage,
 });
@@ -1043,7 +1025,6 @@ const workspaceMembersRoute = createRoute({
 const workspaceInviteMembersRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'members/invite',
-  // Inviting someone already in Members links the invite to their profile.
   validateSearch: search =>
     z
       .object({

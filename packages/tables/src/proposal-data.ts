@@ -38,7 +38,6 @@ import { nonTableAssetIds } from './identities.ts';
 import { WorkspaceMemberError } from './workspace-members.ts';
 
 export type FileAccess = (tx: TableTransaction, actor: HumanActor, fileIds: string[]) => Promise<void>;
-/** Returns the subset of `fileIds` the actor can open now. */
 export type ReadableFiles = (
   tx: TableTransaction,
   actor: HumanActor,
@@ -48,7 +47,6 @@ export const fileCheckBatch = 256;
 
 const fieldFileIds = (value: TableValue | null | undefined) => (value?.kind === 'file' ? value.fileIds : []);
 
-/** File ids that `after` adds to a field relative to `before`. Kept and removed references are not returned. */
 export function addedFileIds(before: TableValues | null, after: TableValues | null) {
   const existing = new Map(Object.entries(before ?? {}).map(([fieldId, value]) => [fieldId, fieldFileIds(value)]));
   return [
@@ -60,7 +58,6 @@ export function addedFileIds(before: TableValues | null, after: TableValues | nu
   ].sort();
 }
 
-// File checkers accept at most fileCheckBatch IDs per call, so every reference is checked one bounded batch at a time.
 export async function requireFileBatches(
   tx: TableTransaction,
   actor: HumanActor,
@@ -250,7 +247,6 @@ export async function archiveBlockers(tx: TableTransaction, tableId: string) {
   );
   if (linked.rowCount) return 'table-linked';
   const check = table(tx, 'tf_table_workflow_active');
-  // The storage worker cannot read workflows; workspaces before migration 44 lack the function that checks for it.
   const checked = z
     .object({ active: z.boolean().nullable() })
     .parse(
@@ -375,10 +371,6 @@ function matchOption(field: Extract<TableField, { kind: 'single-select' | 'multi
   return loose.length === 1 ? loose[0]!.id : null;
 }
 
-/**
- * Converts one prepared file value to the destination field's kind. A file value is text unless its
- * column had a conversion, so a column mapped to a select field matches option labels here.
- */
 export function convertImportValue(field: TableField, value: ImportSourceValue): Converted {
   if (value === null) return { value: null };
   if (value.kind === field.kind) return { value };

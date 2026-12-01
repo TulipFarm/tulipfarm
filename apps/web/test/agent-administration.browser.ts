@@ -124,7 +124,6 @@ test(
           colorScheme: device.theme,
         });
         const page = await context.newPage();
-        // Bud's labelled launcher sits bottom-right over the section save buttons; move it as a user would by dragging.
         await page.addInitScript(() => localStorage.setItem('tulipfarm:bud-corner', 'bottom-left'));
         page.setDefaultTimeout(15000);
         page.setDefaultNavigationTimeout(60000);
@@ -134,7 +133,6 @@ test(
         };
         const errors = [];
         page.on('pageerror', error => errors.push(String(error)));
-        // Chromium logs every non-2xx response; each must be a failure this mock served on purpose.
         const failedLoads = [];
         const servedFailures = [];
         page.on('console', message => {
@@ -385,7 +383,6 @@ test(
           'true',
         );
         await tableAccess.getByRole('checkbox', { name: 'Update rows', exact: true }).click();
-        // Saving includes the picked table even when Add table access was never clicked.
         await dataScope.getByText('Unsaved changes', { exact: true }).waitFor();
         assert.equal(await execution.getByText('Unsaved changes', { exact: true }).count(), 0);
         assert.deepEqual(dataScopeWrites, []);
@@ -426,7 +423,6 @@ test(
         await execution.getByRole('button', { name: 'Save execution settings', exact: true }).click();
         await execution.getByText('Administration saved.', { exact: true }).waitFor();
         assert.equal(await page.getByText('Administration saved.', { exact: true }).count(), 1);
-        // Cloud administration.ts:23,33 (3e124b0f #1004) sends task limits (schema default maximumTaskLimits) and the Slack sender.
         assert.deepEqual(configureWrites, [
           {
             version: 2,

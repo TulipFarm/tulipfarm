@@ -1,10 +1,3 @@
-/**
- * Models often send an import plan in a loose shape: a table name instead of its ID, field labels instead of field
- * IDs, a mapping mode instead of explicit mappings, or the file reference under another key. Each of these has one
- * unambiguous meaning once the table and the prepared file are known, so the plan is rewritten into the strict
- * contract instead of sending the model back to guess IDs.
- */
-
 export type RepairField = { id: string; label: string };
 export type RepairTable = {
   id: string;
@@ -15,11 +8,8 @@ export type RepairReference =
   | { kind: 'file'; attachmentId: string; contentDigest: string }
   | { kind: 'integration'; resultId: string; contentDigest: string };
 export type ImportPlanRepair = {
-  /** The readable table with this ID or, case-insensitively, this label. */
   table: (hint: { id?: string; name?: string }) => Promise<RepairTable | undefined>;
-  /** The column names of a file or result prepared in this chat. */
   columns: (reference: RepairReference) => Promise<string[] | undefined>;
-  /** Readable tables, used when the plan names no table that can be found. */
   tables?: () => Promise<RepairTable[]>;
 };
 
@@ -66,14 +56,12 @@ function tableHints(plan: Loose) {
   return hints;
 }
 
-/** A table name reduced for loose comparison: case, punctuation, a trailing “table” and a plural “s” are ignored. */
 export function tableNameKey(value: string) {
   return slug(value)
     .replace(/_?tables?$/, '')
     .replace(/(?<=\p{L}{2})s$/u, '');
 }
 
-/** The one table that holds most of the file's columns, when at least half of them match its field labels. */
 function coveringTable(tables: RepairTable[], columns: string[] | undefined) {
   if (!columns?.length) return undefined;
   const wanted = new Set(columns.map(slug));
@@ -88,10 +76,6 @@ function coveringTable(tables: RepairTable[], columns: string[] | undefined) {
 
 export type DeferredPlan = { kind: string; table: string };
 
-/**
- * Records and import plans cannot target a table that the same proposal creates: the table has no revision until the
- * person approves it. Such plans are taken out so the table can be reviewed now and filled in a later proposal.
- */
 export function deferNewTablePlans(raw: unknown): { input: unknown; deferred: DeferredPlan[] } {
   const top = object(raw);
   if (!top || !Array.isArray(top.plans)) return { input: raw, deferred: [] };
@@ -140,13 +124,11 @@ function fieldResolver(table: RepairTable) {
     if (!name) return undefined;
     const exact = fields.find(field => field.id === name);
     if (exact) return exact.id;
-    // Some models prefix a label with the table ID, such as "<tableId>-Order ID".
     const bare = name.startsWith(`${table.id}`) ? name.slice(table.id.length).replace(/^[^\p{L}\p{N}]+/u, '') : name;
     return fields.find(field => slug(field.label) === slug(bare))?.id;
   };
 }
 
-/** Flattens the loose ways a match key is written: an ID, a label, a list, or an object naming fields or a key. */
 function matchValues(value: unknown): unknown[] {
   if (Array.isArray(value)) return value.flatMap(matchValues);
   const entry = object(value);
@@ -209,7 +191,6 @@ async function mappings(plan: Loose, table: RepairTable, columns: () => Promise<
     }
     if (pairs.length) return pairs;
   }
-  // No explicit mapping, or only a mode such as “by name”: map each file column to the field with that name.
   for (const column of (await columns()) ?? []) add(column, column);
   return pairs;
 }
@@ -220,11 +201,9 @@ export type RepairOutcome = {
   template?: Loose;
   fields?: Loose[];
   fileColumns?: string[];
-  /** Set when an explicit destination is missing, or an unnamed destination cannot be inferred. */
   missingTable?: { requested?: string; tables: { id: string; label: string }[] };
 };
 
-/** Rewrites loose import plans in a tables.propose payload into the strict contract when their meaning is clear. */
 export async function repairImportPlans(raw: unknown, repair: ImportPlanRepair): Promise<RepairOutcome> {
   const top = object(raw);
   if (!top) return { input: raw, repaired: false };

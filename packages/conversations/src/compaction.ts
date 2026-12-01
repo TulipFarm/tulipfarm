@@ -42,7 +42,6 @@ export type ReplyCompactionFence = {
 };
 export type CompactionFence = ReplyCompactionFence | MaintenanceFence;
 
-/** Worker-supplied model access. Conversations owns what is compacted; the compactor owns pricing, routing, and metering. */
 export type ConversationCompactor = Summarizer<AuthorizationTransaction, CompactionFence, ReplyCompactionFence> & {
   filterMessages?: <T extends { role: string; text: string }>(
     fence: CompactionFence,
@@ -138,7 +137,6 @@ export function parseWorkingSummary(
     !summary.openWork.length
   )
     throw new Error('compaction-invalid-summary');
-  // Identifiers come from untrusted model output; keep only ones that name a covered message.
   return {
     ...summary,
     references: summary.references.filter(item => covered.has(item.messageId)),
@@ -147,7 +145,6 @@ export function parseWorkingSummary(
 }
 
 const wordingLimit = 32768;
-/** Marks a request the member stopped, so a later turn answers the newest message instead of resuming this one. */
 export function stoppedRequest(text: string) {
   return `[The member stopped this request before the reply finished. It is cancelled: do not answer, resume or repeat it, and treat any reply to it as partial. Answer only the newest message.]${text ? `\n\n${text}` : ''}`;
 }
@@ -180,10 +177,6 @@ export function summaryBlock(summary: WorkingSummary, wording: readonly { id: st
 }
 
 export const omittedHeading = 'Earlier conversation messages omitted to fit the context window.';
-/**
- * Stands in for the oldest messages that were left out of a reply's context because it would not fit otherwise and no
- * summary could make it fit. The messages are unchanged and remain readable by ID.
- */
 export function omittedBlock(messageIds: readonly string[]): ChatMessage {
   const listed = messageIds.slice(-50);
   const more = messageIds.length - listed.length;
@@ -195,11 +188,9 @@ export function omittedBlock(messageIds: readonly string[]): ChatMessage {
     ].join('\n'),
   };
 }
-/** Whether a model context stands in for earlier messages that `conversation.messages.read` can reread. */
 export const refersToEarlierMessages = (messages: readonly ChatMessage[]) =>
   messages.some(message => message.text.startsWith(summaryHeading) || message.text.startsWith(omittedHeading));
 
-/** `files` names each unloaded file with its `files.read` pointer; without it, `files.read` is not offered. */
 export function cleanedFileNote(messageId: string, files?: string): ChatMessage {
   return {
     role: 'user',
@@ -389,7 +380,6 @@ export async function insertCompaction(tx: AuthorizationTransaction, record: Com
   );
 }
 
-/** Replaces the active working summary. Returns false when another attempt already changed it, so the caller must not commit stale coverage. */
 export async function replaceWorkingSummary(
   tx: AuthorizationTransaction,
   input: {
@@ -468,7 +458,6 @@ export async function updateBreaker(
   );
 }
 
-/** A visible status entry that is outside every turn, so it never re-enters model context. */
 export async function insertStatusMessage(
   tx: AuthorizationTransaction,
   conversationId: string,
@@ -487,7 +476,6 @@ export async function insertStatusMessage(
   return id;
 }
 
-/** Rolling summary: each chunk updates the previous summary, so transcripts larger than the summary model's window still compact. */
 export async function summarize(
   compactor: ConversationCompactor,
   fence: CompactionFence,
@@ -576,7 +564,6 @@ export function compactionFailure(error: unknown): CompactionError {
   return message === 'compaction-families-unavailable' ? 'compaction-model-unavailable' : 'compaction-model-failed';
 }
 
-/** Mirrors the reply context checks: project chats recheck every result source for the reader; a private chat's own requester rechecks revocable knowledge and Google sources. */
 async function requireReadable(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -598,7 +585,6 @@ async function requireReadable(
   return project;
 }
 
-/** Caller has already authorized the actor for the conversation. Handoff text is withheld when its sources are no longer readable. */
 export async function readCompaction(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -645,7 +631,6 @@ export async function readCompaction(
 }
 
 export const messageReadLimit = 16384;
-/** One earlier message of the origin conversation, sliced. Assistant text is returned only while its recorded sources stay readable. */
 export async function readConversationMessage(
   tx: AuthorizationTransaction,
   actor: HumanActor,

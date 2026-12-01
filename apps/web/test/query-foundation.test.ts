@@ -6,7 +6,6 @@ import { IDBFactory } from 'fake-indexeddb';
 import { registerHooks } from 'node:module';
 import type { WorkspaceScope } from '../src/lib/query/scope.ts';
 
-// Vite resolves extensionless source imports; mirror that resolution for Node's TS runner.
 const hooks = registerHooks({
   resolve(specifier, context, next) {
     if (specifier === '@/lib/query/policy')
@@ -243,7 +242,6 @@ test('observers share one in-flight read; focus is inert; transient errors retai
     await first.refetch();
     assert.equal(readState(first.getCurrentResult()).kind, 'ready');
     assert.deepEqual(runtime.client.getQueryData(options.queryKey), ['private']);
-    // A 404 that is not the resource's own not-found answer says nothing about access.
     failure = 404;
     accessLost = false;
     await first.refetch();
@@ -897,7 +895,6 @@ test('a workspace taking an update is retried every 5 seconds for about 5 minute
     updating: 'retrying',
   });
   assert.equal(readState({ ...retrying, error: updating, isFetching: false }).updating, 'stopped');
-  // Data already on screen stays there quietly while the update finishes.
   assert.deepEqual(readState({ ...retrying, data: ['plan'] }), {
     kind: 'ready',
     data: ['plan'],

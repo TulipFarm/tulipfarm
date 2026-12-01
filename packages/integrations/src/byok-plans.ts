@@ -20,12 +20,6 @@ import { planTokenCipher } from './plan-cipher.ts';
 import { liveAccounts, maxPlanAccounts, nextGeneration } from './plan-accounts.ts';
 import type { SubscriptionModel } from './subscriptions.ts';
 
-/**
- * Bring-your-own-key (BYOK) API key connections for Anthropic, OpenAI, Google Gemini, xAI, and OpenAI-compatible
- * custom endpoints (OpenRouter, Groq, Together, Ollama, vLLM, etc.). Keys are verified by calling the provider's live
- * model-listing endpoint, encrypted at rest with AES-256-GCM, and stored in `tf_subscription_connections` so sharing,
- * multi-account fallback, per-model toggles, and unmetered billing work identically to subscription plans.
- */
 export const byokPlanProviders = [
   'byok-anthropic',
   'byok-openai',
@@ -173,7 +167,6 @@ function defaultAccountLabel(provider: ByokPlanProvider, apiKey: string, endpoin
   return `${names[provider]} (${maskKey(apiKey)})`;
 }
 
-// Excludes non-chat endpoints (embeddings, audio, image generation, moderation, legacy completions) from OpenAI's /models.
 const openAiNonChatPattern =
   /^(?:text-embedding|embedding|whisper|tts-|dall-e|gpt-image|chatgpt-image|omni-moderation|text-moderation|babbage|davinci|ada|curie|sora|gpt-.*-(?:realtime|audio|transcribe|tts|search))/i;
 
@@ -332,7 +325,6 @@ const googleModelsSchema = z.object({
     .default([]),
 });
 
-/** Discovers live chat-capable models from a BYOK provider using the member's API key and endpoint. */
 export async function discoverByokModels(
   provider: ByokPlanProvider,
   apiKey: string,
@@ -391,7 +383,6 @@ export async function discoverByokModels(
     return models;
   }
 
-  // OpenAI, xAI, and OpenAI-compatible endpoints all expose GET {base}/models with Bearer auth.
   const raw = await fetchJson(provider, `${base}/models`, { Authorization: `Bearer ${apiKey}` }, fetchImpl);
   const parsed = openAiCompatibleModelsSchema.safeParse(raw);
   if (!parsed.success) throw new ByokPlanError(provider, 'unavailable', 'unexpected model list format');
@@ -461,10 +452,6 @@ export function createByokPlans(options: {
   }
 
   return {
-    /**
-     * Connects a new BYOK API key or reconnects an existing connection owned by the caller. Verifies the key and
-     * discovers available models before saving.
-     */
     async connect(
       workspaceId: string,
       userId: string,
@@ -483,7 +470,6 @@ export function createByokPlans(options: {
       const endpoint = normalizeEndpoint(provider, input.endpoint, env);
       const existingId = input.connectionId ? uuid.parse(input.connectionId) : null;
 
-      // Authorize workspace membership, connection ownership, and account cap BEFORE making any outbound request.
       await authorized(workspaceId, userId, 'read', async (tx, actor) => {
         if (existingId) {
           const existing = await tx.client.query(
@@ -574,7 +560,6 @@ export function createByokPlans(options: {
       });
     },
 
-    /** Re-fetches the live model list for an owner's connected BYOK API key and persists the updated list. */
     async refreshModels(
       workspaceId: string,
       userId: string,
@@ -610,7 +595,6 @@ export function createByokPlans(options: {
           [id, provider, JSON.stringify(models), [...listed], actor.membershipId, generation],
         );
         if (!updated.rows[0]) {
-          // A concurrent key rotation superseded this refresh; return the current persisted status without overwriting it.
           const current = await tx.client.query(
             `SELECT id, owner_membership_id, generation, state, email, endpoint, credential, models, created_at
                FROM ${connections(tx)} WHERE id=$1 AND provider=$2 AND owner_membership_id=$3`,
@@ -624,7 +608,6 @@ export function createByokPlans(options: {
       });
     },
 
-    /** Disconnects an owner's BYOK API key, deleting its encrypted credential and all sharing grants. */
     async disconnect(workspaceId: string, userId: string, provider: ByokPlanProvider, connectionId: string) {
       const id = uuid.parse(connectionId);
       await authorized(workspaceId, userId, 'write', async (tx, actor) => {
@@ -646,7 +629,6 @@ export function createByokPlans(options: {
       });
     },
 
-    /** Decrypts a connected BYOK API key, canonical endpoint, and generation for a model inference call. */
     async accessCredential(
       workspaceId: string,
       provider: ByokPlanProvider,
@@ -673,7 +655,6 @@ export function createByokPlans(options: {
       });
     },
 
-    /** Marks a BYOK connection as needing reconnection after a provider rejects its key, clearing its credential. */
     async markReconnectRequired(
       workspaceId: string,
       provider: ByokPlanProvider,

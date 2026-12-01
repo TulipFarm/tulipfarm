@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { glob, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
-// Sources and tests import commonCompatibility so a stream bump cannot leave a reader rejected with incompatible_version.
-// Tests that stub the runtime or build a historical stream may pin an older maximum.
 const historicalPins = {
   'apps/database/test/integration/workspace-operations-tombstone.test.ts': [6],
   'packages/agents/test/store.integration.mjs': [26],

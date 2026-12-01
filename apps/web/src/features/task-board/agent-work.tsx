@@ -20,7 +20,6 @@ export const stateLabels = {
   failed: 'Failed',
 } as const;
 
-/** Everything about the assigned agent's work in one place: why it stopped, what it is doing, and its runs. */
 export function AgentWork({
   card,
   tableId,

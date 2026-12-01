@@ -14,10 +14,6 @@ const denied: readonly { pattern: RegExp; reason: string }[] = [
   { pattern: /^\s*(?:style|classDef|linkStyle)\b[^\n]*url\s*\(/im, reason: 'Styles must not load URLs.' },
 ];
 
-/**
- * Server-side denylist for diagram sources a model writes. It does not parse Mermaid: a source that passes can still
- * fail to draw, and the render step reports that per diagram so the document shows the source instead.
- */
 export function checkMermaid(source: string): MermaidCheck {
   if (typeof source !== 'string' || !source.trim()) return { ok: false, reason: 'The diagram is empty.' };
   if (source.length > mermaidSourceLimit)

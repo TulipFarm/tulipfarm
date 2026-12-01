@@ -113,7 +113,6 @@ test(
           replacementReads: calls - beforeReplacement,
         };
       });
-      // StrictMode aborts its first mount's read, then starts one shared read on remount.
       assert.deepEqual(result, {
         initial: 2,
         afterFocus: 2,
@@ -165,7 +164,6 @@ test(
       assert.deepEqual(await second.evaluate(() => window.queryProof.state), { calls: 2, notices: 1 });
       await page.evaluate(() => window.queryProof.close());
       await second.evaluate(() => window.queryProof.close());
-      // Real BroadcastChannels carry authority notices while a transport ignores cancellation.
       for (const tab of [page, second])
         await tab.evaluate(async () => {
           const { createFeatureClient, featureReadOptions, featureKey } =
@@ -215,7 +213,6 @@ test(
             lost,
             notices,
             channel,
-            // The read starts its load after checking for an early read, so the signal arrives later.
             get signal() {
               return signal;
             },

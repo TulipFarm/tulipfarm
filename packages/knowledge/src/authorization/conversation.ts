@@ -25,7 +25,6 @@ export async function requireConversationRevision(
   revisionId: string,
   writing = false,
 ) {
-  // The chat lock serializes final evidence checks with reopening and deletion.
   if (
     !(
       await tx.client.query(

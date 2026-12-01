@@ -99,7 +99,6 @@ test('split chat list retains loading, recovery, filters, pagination, and denial
       }
       throw new Error(`Unexpected API request ${path}`);
     });
-    // Each chat is a link in the main list; the sidebar's Recents may list the same chat.
     const chatRow = name => page.getByRole('main').getByRole('link', { name, exact: true });
     await page.goto(`${origin}/${workspace.slug}/chat`);
     await page.getByRole('status', { name: 'Loading chats', exact: true }).waitFor();

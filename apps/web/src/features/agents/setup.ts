@@ -95,7 +95,6 @@ export type SetupStep = {
   detail: string;
   link?: SetupLink;
 };
-/** `hidden`: the person cannot read execution settings; only managers can. */
 export type ExecutionCheck = 'on' | 'off' | 'checking' | 'error' | 'hidden';
 export type ModelCheck =
   | { kind: 'checking' }

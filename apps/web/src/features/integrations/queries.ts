@@ -404,7 +404,6 @@ export function useGoogleIntegration(workspaceId: string, enabled = true) {
 type GoogleIntegration = Awaited<ReturnType<typeof loadGoogleIntegration>>;
 function calendarBinding(integration: GoogleIntegration | null | undefined) {
   const status = integration?.status;
-  // Without calendar permission every read is refused, so the card stays hidden instead of requesting.
   return status?.status === 'connected' && googleAppScopes.calendar.every(scope => status.scopes.includes(scope))
     ? {
         integrationId: status.integrationId,
@@ -471,7 +470,6 @@ export function useUpcomingMeetings(workspaceId: string): UpcomingMeetingsState 
     () =>
       onWindowReturn(() => {
         setNow(Date.now());
-        // Compare times directly: observers update their stale flag with timers, which background tabs throttle.
         const refetchStale = (key: QueryKey, staleTime: number) =>
           runtime.client.refetchQueries(
             {
@@ -483,7 +481,6 @@ export function useUpcomingMeetings(workspaceId: string): UpcomingMeetingsState 
             { cancelRefetch: false },
           );
         const integrationKey = integrationKeys.accounts('google');
-        // Read the binding from the refetched integration: the last render may still hold a replaced account.
         void refetchStale(integrationKey, freshness.ordinary).then(() =>
           refetchStale(
             upcomingKey(
@@ -495,7 +492,6 @@ export function useUpcomingMeetings(workspaceId: string): UpcomingMeetingsState 
       }),
     [runtime, scope],
   );
-  // Render nothing until Google is known to be connected with calendar access, so the section never flashes.
   if (!binding) return { kind: 'hidden' };
   if (integration.state.kind === 'error' || integration.error) return { kind: 'error', retry };
   if (read.state.kind === 'loading') return { kind: 'loading' };
@@ -601,7 +597,6 @@ export function useIntegrationWorkspace(workspaceId: string | undefined) {
   );
 }
 
-// Explicit recovery reads share the same cache and transport as mounted readers.
 export function useIntegrationRecovery() {
   const { runtime, scope, current } = useFeatureContext();
   return useCallback(

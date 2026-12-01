@@ -44,7 +44,6 @@ test('DOCX closed grammar rejects unknown attributes, parts, properties and orph
     'orphan endnote body',
   ])
     await assert.rejects(parse(await fixtures.get(name), 'facts.docx'), failure('unsupported'), name);
-  // A numbered list inside a note reads as the note's plain paragraphs.
   for (const name of ['numbering inside footnote', 'numbering inside endnote'])
     assert.equal(
       (await parse(await fixtures.get(name), 'facts.docx')).markdown,
@@ -92,7 +91,6 @@ test('DOCX special hyphens, symbols, right-to-left and double strike read as the
       wordText('Balance 450'),
       container,
     );
-  // A hidden symbol is hidden text; unmapped symbol-font and private-use characters cannot become a wrong letter.
   const hidden = await parse(wordRun('<w:rPr><w:vanish/></w:rPr><w:sym w:font="Symbol" w:char="F02D"/>'), 'facts.docx');
   assert.deepEqual(
     hidden.gaps.map(gap => gap.label),
@@ -113,7 +111,6 @@ test('DOCX special hyphens, symbols, right-to-left and double strike read as the
 });
 
 test('DOCX unqualified semantic properties reject while revisions read as current text', async () => {
-  // Tracked changes read as the current text: insertions and move targets stay, deletions and move sources go.
   for (const [revision, kept] of [
     ['ins', true],
     ['del', false],
@@ -217,7 +214,6 @@ test('XLSX closes cell, row, worksheet and workbook semantic attributes and chil
     '<c r="B2"><f t="dataTable">200+250</f><v>450</v></c>',
   ])
     await assert.rejects(parse(cellXlsx(cell), 'facts.xlsx'), failure('unsupported'));
-  // Shared formulas, the master and its followers, read their saved values.
   for (const cell of [
     '<c r="B2"><f t="shared" ref="B2:B3" si="0">200+250</f><v>450</v></c>',
     '<c r="B2"><f t="shared" si="0"/><v>450</v></c>',
@@ -227,7 +223,6 @@ test('XLSX closes cell, row, worksheet and workbook semantic attributes and chil
     replacePart(cellXlsx('<c r="B2"><v>450</v></c>'), 'xl/workbook.xml', xml =>
       xml.replace('</sheets>', `</sheets><definedNames>${definitions}</definedNames>`),
     );
-  // A workbook's own defined names are ignored; macro names stay unsupported.
   assert.equal(
     (
       await parse(
@@ -278,10 +273,8 @@ function styledWorkbook(formatCode = undefined, property = '', value = '450') {
 
 test('XLSX ordinary styles and fonts remain supported and custom number formats show the saved value', async () => {
   assert.match((await parse(styledWorkbook(), 'styles.xlsx')).markdown, /\| Apple \| 450 \|/);
-  // Whole-cell fonts read as plain text, whatever their emphasis, strike, underline or raised position.
   for (const property of ['<b/>', '<i/>', '<strike/>', '<u/>', '<u val="double"/>', '<vertAlign val="superscript"/>'])
     assert.match((await parse(styledWorkbook(undefined, property), 'styles.xlsx')).markdown, /\| Apple \| 450 \|/);
-  // A custom format other than a date, a time or `0%` shows the saved value rather than invented formatting.
   for (const [format, value, text] of [
     ['0&quot; kg&quot;', '450', '450'],
     ['[Red]0', '450', '450'],
@@ -300,7 +293,6 @@ test('XLSX ordinary styles and fonts remain supported and custom number formats 
       (await parse(styledWorkbook(format, '', value), 'format.xlsx')).markdown.includes(`| Apple | ${text} |`),
       format,
     );
-  // Unknown built-in formats are not invented.
   for (const id of ['11', '44', '999'])
     await assert.rejects(
       parse(
@@ -342,7 +334,6 @@ test('PPTX reads run emphasis, raised and lowered text and fields while closing 
       property,
     );
   }
-  // Fields such as the slide number and date read as their saved text.
   for (const [content, text] of [
     [
       '<a:r><a:t>Slide </a:t></a:r><a:fld id="{1}" type="slidenum"><a:rPr lang="en-US"/><a:t>4</a:t></a:fld>',
@@ -373,7 +364,6 @@ test('PPTX reads run emphasis, raised and lowered text and fields while closing 
   assert.equal((await parse(pptx(), 'plain.pptx')).markdown, '## Orchard harvest briefing\n');
 });
 
-// A page that paints an image becomes page media; without a recognizer its native text is kept and the page is a gap.
 async function imagePage(bytes, filename) {
   const result = await parse(bytes, filename);
   assert.deepEqual(
@@ -420,7 +410,6 @@ for (const appearance of ['N', 'R', 'D']) {
   for (const stateful of [false, true]) {
     for (const kind of ['inline', 'xobject', 'mask']) {
       test(`PDF annotation ${appearance} ${stateful ? 'state dictionary' : 'stream'} nested Form ${kind} is unsupported`, async () => {
-        // Annotations stay unsupported; page renders leave them out.
         await assert.rejects(
           parse(await annotationPdf(kind, appearance, stateful), 'annotation.pdf'),
           failure('unsupported'),

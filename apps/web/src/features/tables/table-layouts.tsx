@@ -48,7 +48,6 @@ const dataRow = (record: QueryRecord) =>
   ({ ...record, unavailableFileIds: record.unavailableFileIds ?? [] }) as unknown as TableDataRow;
 const choice = (kind: string) => kind === 'single-select' || kind === 'multi-select';
 
-/** A row's title is its first shown text field, so cards and list rows read like the table's own names. */
 function parts(columns: Fields, skip?: string) {
   const title = columns.find(field => field.kind === 'text') ?? columns[0];
   const rest = columns.filter(field => field !== title && field.id !== skip);
@@ -77,7 +76,6 @@ function Value({ record, fieldId, values }: { record: TableDataRow; fieldId: str
   );
 }
 
-/** Secondary values carry their field name, because a bare "No" or "3" means nothing out of its column. */
 const labeled = (record: TableDataRow, fields: Fields, values: Values): RecordListValue[] =>
   fields.filter(filled(record)).map(field => ({
     label: field.label,
@@ -93,7 +91,6 @@ function Badges({ record, fields, values }: { record: TableDataRow; fields: Fiel
 
 type ListRecord = TableDataRow & { title: string };
 
-/** Stacked rows: title and up to four labelled values, with choice badges and row actions on the right. */
 export function ListView({
   label,
   records,
@@ -137,7 +134,6 @@ type BoardProps = {
   workspace: TableWorkspace;
   menu?: ((record: TableDataRow) => ReactNode) | undefined;
   open?: ((record: TableDataRow) => void) | undefined;
-  /** Lets cards drag between columns, saving the new choice to the row. */
   canMove?: boolean | undefined;
 };
 type Lane = { key: string; id: string | null; label: string };
@@ -146,7 +142,6 @@ type Card = BoardItem & { record: TableDataRow };
 
 const none = '\u0000none';
 
-/** Read states are rebuilt every render, so compare what they hold rather than the object. */
 function sameState(a: LaneRead['state'] | undefined, b: LaneRead['state']) {
   if (!a || a.kind !== b.kind) return false;
   if (a.kind === 'ready' && b.kind === 'ready')
@@ -156,7 +151,6 @@ function sameState(a: LaneRead['state'] | undefined, b: LaneRead['state']) {
   return true;
 }
 
-/** Loads one column on its own, so a slow or failed column never holds back the others. */
 function LaneLoader({
   api,
   table,
@@ -180,7 +174,6 @@ function LaneLoader({
   return null;
 }
 
-/** One column per option of a single-select field, plus rows with no value. Columns load separately and show their first 20 rows. */
 export function BoardView({
   api,
   table,
@@ -278,10 +271,8 @@ export function BoardView({
       }),
     };
   });
-  // Workspace access changes through invitations and removals, never by editing the row.
   const managed = table.systemKind === 'workspace-members' && singleSelect.id === workspaceMemberFields.access;
   const movable = !!canMove && !managed && !move.locked;
-  // While a move saves, the card waits in its new column instead of jumping back.
   const pending = move.state.kind === 'sending' && move.state.input.kind === 'update' ? move.state.input : null;
   const laneKeyOf = (optionId: string | null) => `${singleSelect.id}:${optionId ?? none}`;
   const items: Card[] = lanes.flatMap(lane =>
@@ -402,7 +393,6 @@ export function BoardView({
   );
 }
 
-/** A small field picker shared by Chart and Timeline, styled like the board's "Columns by". */
 function FieldPicker({
   label,
   value,
@@ -441,7 +431,6 @@ function FieldPicker({
   );
 }
 
-/** Row counts for each option of a single-select field, across every row that matches the search. */
 export function ChartView({
   api,
   table,
@@ -457,7 +446,6 @@ export function ChartView({
   noun: string;
   fieldId: string | undefined;
   changeField: (fieldId: string) => void;
-  /** Applies a filter while staying on the chart. */
   filter: (where: string) => void;
 }) {
   const definition = queryDefinition(table.definition);
@@ -498,7 +486,6 @@ export function ChartView({
               <CategoryChart
                 title={title}
                 horizontal
-                // The axis draws four intervals, so a multiple of four keeps every tick a whole count.
                 max={Math.max(4, Math.ceil(Math.max(...bars.map(bar => bar.count)) / 4) * 4)}
                 rows={bars.map(bar => ({ label: bar.label, count: bar.count }))}
                 category="label"
@@ -535,7 +522,6 @@ const dateOf = (record: TableDataRow, field: Fields[number] | undefined) => {
 
 const noEnd = 'No end date';
 
-/** The loaded rows on a time axis by a date field, with an optional end field for spans. */
 export function TimelineView({
   label,
   table,

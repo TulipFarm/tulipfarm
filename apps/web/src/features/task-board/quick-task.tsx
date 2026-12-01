@@ -7,7 +7,6 @@ import { useTaskKeys } from './task-api';
 import { TaskComposer } from './task-composer';
 import { keysByRow, taskOptions, useTaskActivity, useTaskRows, useTasksTable, useTasksTableRead } from './task-data';
 
-/** The task composer over whatever page is open, loading the Tasks table it needs itself. */
 export function QuickTask({ workspace, close }: { workspace: TableWorkspace; close: () => void }) {
   const tableRead = useTasksTableRead(workspace.id);
   const tableId = tableRead.state.kind === 'ready' ? tableRead.state.data : null;
@@ -42,7 +41,6 @@ function Composer({ workspace, tableId, close }: { workspace: TableWorkspace; ta
 const failed = 'Tasks could not be loaded. Try again.';
 const denied = 'You can’t create tasks in this workspace.';
 
-/** Closes the request with a reason instead of leaving an empty dialog. */
 function Unavailable({ title, close }: { title: string; close: () => void }) {
   useEffect(() => {
     toast.add({ title, type: 'error' });

@@ -334,7 +334,6 @@ test(
     const note = entry('Team handbook'),
       file = entry('Old file title', { kind: 'file', fileId: randomUUID() });
     const { page, library, entries, requests } = await environment(t, { entries: [note, file] });
-    // Removing reads the entry's revision, so wait for the refreshed list before acting on it.
     const refreshEntries = async () => {
       const listed = page.waitForResponse(response =>
         new URL(response.url()).pathname.endsWith('/knowledge/documents'),

@@ -25,7 +25,6 @@ function messageNode(node: DraftNode): JSONContent {
     result.marks = marks.map(mark => {
       if (mark.type !== 'link' || !mark.attrs) return mark;
       const attrs = { ...mark.attrs };
-      // These control the editor's DOM, not the persisted link destination.
       for (const key of ['target', 'rel', 'class', 'title']) delete attrs[key];
       return { ...mark, attrs };
     });

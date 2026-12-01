@@ -72,14 +72,12 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
            FROM ${table('documents')} d WHERE d.id=k.document_id AND d.tombstoned_at IS NOT NULL`,
         );
       }
-      // Moves a tombstone back in time, as if its 30 days of retention had passed.
       const expire = documentId =>
         query(
           `UPDATE ${table('documents')} SET tombstoned_at=now()-interval '31 days', retain_until=now()-interval '1 day'
            WHERE id=$1 AND tombstoned_at IS NOT NULL`,
           [documentId],
         );
-      // Counts every row stored for a document, so a purge that leaves any behind is caught.
       async function stored(documentId) {
         const [row] = await query(
           `SELECT (SELECT count(*) FROM ${table('documents')} WHERE id=$1)::int AS documents,
@@ -141,7 +139,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.ok((await w.stored(expired.documentId)).chunks > 0);
       await w.expire(expired.documentId);
 
-      // Keep still holds the document until the feed forgets it.
       assert.equal(await w.retention.pending(w.ws.id), false);
       assert.equal(await w.purgeAll(), 0);
       assert.equal((await w.stored(expired.documentId)).documents, 1);
@@ -219,7 +216,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       const doc = await w.note('supplier payment deadline');
       await w.remove(doc);
       await w.expire(doc.documentId);
-      // A second session that locks the row and revives it, as a sync's revival does.
       const reviver = db.databaseAdmin;
       await reviver.query('BEGIN');
       await reviver.query(`SELECT 1 FROM ${w.table('documents')} WHERE id=$1 FOR UPDATE`, [doc.documentId]);

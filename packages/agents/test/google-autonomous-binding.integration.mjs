@@ -61,7 +61,6 @@ async function saveDefinition(f, executor, actor, teamId, scope, definition) {
 test('verifyGoogleDefaults enforces manage grant for autonomousWrites and google.propose executes autonomous writes with allowlist guardrails', async () => {
   const f = await googleFixture();
   try {
-    // Make Founder 1 (f.member) and Member 2 (bob) workspace admins so activation tests verifyGoogleDefaults directly.
     await f.db.platform.query(`UPDATE ${f.table('tf_memberships')} SET role = 'admin' WHERE id = $1`, [
       f.member.membershipId,
     ]);
@@ -122,14 +121,12 @@ test('verifyGoogleDefaults enforces manage grant for autonomousWrites and google
       },
     };
 
-    // Member 2 holds only 'use' grant on the shared account -> cannot activate with autonomousWrites.
     const bobAttempt = await saveDefinition(f, executor, bob, teamId, scope, autonomousDefinition);
     await assert.rejects(
       executor.activate(f.workspace.id, bob, { agentId: bobAttempt.agentId, revision: bobAttempt.revision, scope }),
       AccessDenied,
     );
 
-    // Member 2 CAN activate an agent bound to the shared account without autonomousWrites.
     const bobReadOnly = await saveDefinition(f, executor, bob, teamId, scope, {
       ...autonomousDefinition,
       defaults: {
@@ -146,7 +143,6 @@ test('verifyGoogleDefaults enforces manage grant for autonomousWrites and google
     });
     assert.ok(bobActivated.activationId);
 
-    // Founder 1 holds 'manage' grant -> CAN activate with autonomousWrites.
     const managerSaved = await saveDefinition(f, executor, f.member, teamId, scope, autonomousDefinition);
     const managerActivated = await executor.activate(f.workspace.id, f.member, {
       agentId: managerSaved.agentId,
@@ -154,13 +150,11 @@ test('verifyGoogleDefaults enforces manage grant for autonomousWrites and google
       scope,
     });
 
-    // Run as Member 2 ('use' grantee) using the manager-activated autonomous agent.
     const run = await executor.startDelegated(f.workspace.id, bob, {
       activationId: managerActivated.activationId,
       scope,
     });
 
-    // 1. Allowlisted recipient without explicit integrationId -> executes autonomously on bound shared account.
     const allowedCallId = randomUUID();
     await executor.queueCall(f.workspace.id, bob, {
       runId: run.runId,
@@ -188,7 +182,6 @@ test('verifyGoogleDefaults enforces manage grant for autonomousWrites and google
     assert.equal(allowedStored.result.data.receipt.result.data.id, 'auto-msg-1');
     assert.equal(providerCalls.length, 1);
 
-    // 2. Disallowed operation kind -> falls back to normal proposal (not executed autonomously).
     const fallbackCallId = randomUUID();
     await executor.queueCall(f.workspace.id, bob, {
       runId: run.runId,
@@ -220,7 +213,6 @@ test('verifyGoogleDefaults enforces manage grant for autonomousWrites and google
     assert.ok(fallbackStored.result.data.id);
     assert.equal(providerCalls.length, 1);
 
-    // 3. Non-allowlisted recipient -> blocked with operation-policy-denied, provider NOT called.
     const blockedCallId = randomUUID();
     await executor.queueCall(f.workspace.id, bob, {
       runId: run.runId,

@@ -238,7 +238,6 @@ export function createAttachments(
         if (
           current.state !== 'bound' ||
           !(
-            // An API call's response file is its caller's alone, kept under the call's ID.
             (current.membership_id === actor.membershipId &&
               (
                 await tx.client.query(
@@ -252,7 +251,6 @@ export function createAttachments(
                 [target.conversationId, current.message_id, target.id],
               )
             ).rowCount ||
-            // A file shared as a link is kept as an attachment of the message that shared it.
             ((await linkReadsInstalled(tx)) &&
               (
                 await tx.client.query(
@@ -287,7 +285,6 @@ export function createAttachments(
     );
     for (const candidate of candidates) {
       const claimed = await transaction(workspaceId, async tx => {
-        // Taken first, as reserve does, so this orders against Files deletion without deadlocking a reservation.
         await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 209871))', [tx.schema]);
         await tx.client.query(`SELECT id FROM ${table(tx, 'tf_conversations')} WHERE id = $1 FOR UPDATE`, [
           candidate.conversation_id,
@@ -298,8 +295,6 @@ export function createAttachments(
           `UPDATE ${table(tx, 'tf_conversation_attachments')} SET state = 'abandoned', cleanup_after = clock_timestamp() + interval '1 hour' WHERE id = $1`,
           [current.id],
         );
-        // A published file that is not being deleted still reads this object, as its current or an earlier version;
-        // Files purge removes it when that file goes.
         const versions = z
           .object({ relation: z.string().nullable() })
           .parse(
@@ -322,12 +317,6 @@ export function createAttachments(
     }
     return candidates.length;
   }
-  /**
-   * Publishes each attachment the sender bound to one sent message as a personal file under the attachment's id.
-   * Call it only after the request that recorded the send: a replayed send must not republish a file the person deleted.
-   * The shared id makes concurrent calls converge on one file. The file borrows the attachment's object, so the pair is stored
-   * and charged once. Staged attachments are never bound to a message, so they are never published.
-   */
   async function publishSent(workspaceId: string, userId: string, conversationId: string, messageId: string) {
     const files = options.files;
     if (!files) return [];
@@ -350,11 +339,6 @@ export function createAttachments(
       published.push((await files.publishAttachment(target.workspaceId, userId, attachment.id)).id);
     return published;
   }
-  /**
-   * Keeps what reading one link of a human message produced, once per message and link. A file is stored and charged
-   * like an upload, as a bound attachment of that message from its sender carrying the link, and never published to
-   * Files. The outcome already kept wins a race, and the loser's bytes are removed.
-   */
   const keepLink: KeepLink = async (workspaceId, input) => {
     const target = ids(workspaceId, input.conversationId, input.messageId);
     const { result } = input;
@@ -441,11 +425,6 @@ export function createAttachments(
       if (!stored) await bytes.remove(key).catch(() => {});
     }
   };
-  /**
-   * Keeps an `api.request` response body as a bound attachment of the turn's request message, under the call's ID and
-   * from the member who made the call, charged like an upload. Only that member reads it, by the call ID, and it is
-   * never published to Files. `sourceUrl` is the URL of a call that sent no secret. Returns false when storage is full.
-   */
   const keepCallFile: KeepCallFile = async (workspaceId, input) => {
     const target = ids(workspaceId, input.conversationId, input.callId);
     const file = reserveAttachmentSchema.parse({
@@ -501,12 +480,6 @@ export function createAttachments(
       if (!stored) await bytes.remove(key).catch(() => {});
     }
   };
-  /**
-   * Stores bytes received from outside chat, such as a file shared in a Slack direct message, before any transaction.
-   * Each call stores under a new key, so runs that overlap for the same source never share an object. The type is taken
-   * from the bytes, falling back to the type the source declared. `adoptShared` then makes them a ready attachment, and
-   * `discardShared` removes bytes that were never adopted.
-   */
   async function stageShared(
     workspaceId: string,
     file: { filename: string; declaredType: string | null; bytes: Uint8Array },
@@ -523,10 +496,6 @@ export function createAttachments(
     await bytes.putIfAbsent(`${uuidSchema.parse(workspaceId)}/${staged.objectKey}`, file.bytes);
     return staged;
   }
-  /**
-   * Makes staged bytes a ready attachment of `userId` in a chat they may send to, charged like an upload, so their next
-   * message can carry it. Returns false when the workspace's attachment storage is full.
-   */
   async function adoptShared(
     workspaceId: string,
     userId: string,
@@ -555,11 +524,9 @@ export function createAttachments(
       return true;
     });
   }
-  /** Whether the workspace's attachment storage has room for `size` more bytes. */
   async function hasRoom(workspaceId: string, size: number) {
     return transaction(uuidSchema.parse(workspaceId), async tx => (await chargedBytes(tx)) + size <= quota);
   }
-  /** Removes staged bytes unless they became an attachment. */
   async function discardShared(workspaceId: string, staged: SharedAttachment) {
     const adopted = await transaction(workspaceId, async tx =>
       Boolean(
@@ -602,5 +569,4 @@ export type KeepCallFile = (
   },
 ) => Promise<boolean>;
 
-/** Bytes stored for a file received from outside chat, waiting to become an attachment. */
 export type SharedAttachment = z.infer<typeof reserveAttachmentSchema> & { objectKey: string };

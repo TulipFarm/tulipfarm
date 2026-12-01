@@ -3,7 +3,6 @@ import { useFeatureRead } from '@/lib/query';
 import { settingsRequest } from '@/features/settings/api';
 import type { ReportQuery } from './usage-model.ts';
 
-// Under the credit keys, so anything that reports spending credits also refreshes the explorer.
 const usageKeys = { report: (query: ReportQuery) => ['credits', 'usage', query] as const };
 
 export function useUsageReport(workspaceId: string, query: ReportQuery) {

@@ -2,10 +2,6 @@ import type { AppFailure } from '../app.ts';
 import type { AppBuildId, AppId } from '../ids.ts';
 import { rows, table, type AppTransaction } from './sql.ts';
 
-/**
- * Where the host that runs an app's unpublished draft is. Each app has one draft, so it has at most one draft host.
- * `generation` counts the starts, so a start that lost to a newer one can tell.
- */
 export type DraftHost = {
   readonly appId: AppId;
   readonly generation: number;
@@ -18,14 +14,12 @@ export type DraftHost = {
   | { readonly state: 'stopped' }
 );
 
-/** What a draft preview can say about the draft's server. */
 export type DraftServer =
   | { readonly state: 'stopped' }
   | { readonly state: 'starting' }
   | { readonly state: 'ready'; readonly hostRef: string }
   | { readonly state: 'failed'; readonly failure: AppFailure };
 
-/** A start that has not recorded a host after this long was lost, and the next request starts again. */
 export const draftHostStartMinutes = 10;
 
 type DraftHostRow = {
@@ -38,7 +32,6 @@ type DraftHostRow = {
   opened_at: Date;
 };
 
-/** Maps a stored state to what a preview says. */
 export function draftServerOf(row: {
   state: DraftHost['state'];
   host_ref: string | null;
@@ -71,12 +64,6 @@ export async function readDraftHost(tx: AppTransaction, appId: AppId, lock = fal
   return row ? draftHostOf(row) : null;
 }
 
-/**
- * Records that an editor opened the draft preview, and starts a draft host when the draft needs one. A draft needs one
- * when its head commit's newest build is a succeeded server build that is not the live release's build. A host starts
- * again for a new build, after a failure or a stop, and when a start recorded nothing for `draftHostStartMinutes`. A
- * ready host of an older build loses its reference here; reconcile removes it. Returns the generation to start, if any.
- */
 export async function requestDraftHost(
   tx: AppTransaction,
   appId: AppId,
@@ -125,11 +112,6 @@ export async function requestDraftHost(
   return { start: { generation: Number(started!.generation) } };
 }
 
-/**
- * Records the host a start brought up. A start that a newer one replaced, or that already failed, gets its host back
- * to remove, unless the row already names that host: a retried recording, or a newer start that reached the same host,
- * keeps it.
- */
 export async function recordDraftHost(
   tx: AppTransaction,
   appId: AppId,
@@ -151,10 +133,6 @@ export async function recordDraftHost(
   return { retiredHostRef: null };
 }
 
-/**
- * Fails every start that recorded nothing for `draftHostStartMinutes`, so previews stop saying the server is starting
- * and reconcile stops holding the app's hosts for it. A late recording of such a start gets its host back to remove.
- */
 export async function expireDraftHostStarts(tx: AppTransaction, failure: AppFailure): Promise<void> {
   await tx.client.query(
     `UPDATE ${table(tx, 'tf_app_draft_hosts')} SET state = 'failed', failure = $2, updated_at = clock_timestamp()
@@ -163,7 +141,6 @@ export async function expireDraftHostStarts(tx: AppTransaction, failure: AppFail
   );
 }
 
-/** Ends a start that could not bring up its host. A start that a newer one replaced changes nothing. */
 export async function failDraftHost(
   tx: AppTransaction,
   appId: AppId,
@@ -178,7 +155,6 @@ export async function failDraftHost(
   return { failed: result.rowCount === 1 };
 }
 
-/** Stops a ready draft host while it still names `hostRef`, so it can be removed. Returns whether it did. */
 export async function stopDraftHost(
   tx: AppTransaction,
   appId: AppId,

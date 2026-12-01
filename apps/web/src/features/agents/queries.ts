@@ -161,7 +161,6 @@ export function useAgentAccessChanges() {
   const { change } = useFeatureChanges();
   return useMemo(() => (keys: readonly QueryKey[]) => change({ kind: 'conceal', keys }), [change]);
 }
-/** Drops an agent from a cached list page on the `archived` shelf, and from the sidebar when it lists current agents. */
 function withoutAgent(data: unknown, key: readonly unknown[], id: string, archived: boolean) {
   const shelf = key[2];
   if (shelf === 'sidebar') return archived ? data : editListed(data, id, () => null);
@@ -199,7 +198,6 @@ export function useAgentApi(workspaceId: string) {
       void accessChanged(agentChangeKeys(id));
       return result;
     }
-    /** Shows the agent leaving its `archived` shelf at once; restores the lists if `send` fails. */
     async function leaving<T>(id: string, archived: boolean, send: () => Promise<T>) {
       const undo = await optimistic([agentKeys.lists], (data, key) => withoutAgent(data, key, id, archived));
       try {

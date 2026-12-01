@@ -4,11 +4,6 @@ import { KnowledgeParseError, parserLimits } from './contracts.js';
 
 type Token = { kind: 'name' | 'word'; value: string } | { kind: 'value' };
 
-/**
- * Validates page content and returns the 1-based numbers of pages that paint images: inline images, image XObjects
- * (also inside Forms, tiling patterns and annotation appearances) and applied soft masks. Native text extraction
- * misses what those pages show, so each becomes a rendered page image.
- */
 export function checkPdf(document: PDFDocument): Set<number> {
   const imagePages = new Set<number>();
   let painted = false;
@@ -55,10 +50,8 @@ export function checkPdf(document: PDFDocument): Set<number> {
           const state = states?.lookup(PDFName.of(previous.value));
           if (!(state instanceof PDFDict)) malformed();
           const mask = state.lookup(PDFName.of('SMask'));
-          // Soft-mask rendering is not represented in native text extraction.
           if (mask && !(mask instanceof PDFName && mask.decodeText() === 'None')) painted = true;
         }
-        // Tiling patterns have their own content streams, which can paint images; shadings can't.
         if ((token.value === 'scn' || token.value === 'SCN') && previous?.kind === 'name') {
           const patterns = resources?.lookupMaybe(PDFName.of('Pattern'), PDFDict);
           const object = patterns?.lookup(PDFName.of(previous.value));
@@ -167,7 +160,6 @@ function* tokens(text: string): Generator<Token> {
     } else if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) || ['true', 'false', 'null'].includes(value))
       yield { kind: 'value' };
     else if (value === 'ID') {
-      // Inline image data is binary and runs to the first whitespace-delimited `EI`.
       const end = /\sEI(?=[\s/[<(%]|$)/g;
       end.lastIndex = position + 1;
       const match = end.exec(text);

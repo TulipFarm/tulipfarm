@@ -7,21 +7,14 @@ export const githubCorpusLimits = Object.freeze({
   excludePatternLength: 200,
   listPageSize: 100,
   issuePageSize: 100,
-  // GitHub's largest page of commits; each commit's changed files are read in pages of GitHub's own size.
   commitPageSize: 100,
-  // GitHub lists at most this many changed files for one commit.
   commitFiles: 3000,
-  // Files are indexed in parts of about this many bytes, split at a line break, so any file size fits the parser.
   partBytes: 128 * 1024,
-  // Issues and discussions are indexed in parts of this many top-level comments.
   commentsPerPart: 100,
-  // One stored item's Markdown; larger issue or discussion parts are reported as too large.
   markdownBytes: 1024 * 1024,
-  // JSON metadata responses only; file content is streamed and never buffered whole.
   responseBytes: 8 * 1024 * 1024,
   requestTimeoutMs: 10000,
   blobTimeoutMs: 10 * 60 * 1000,
-  // Larger or truncated recursive trees are walked one directory at a time.
   recursiveTreeEntries: 10000,
   treeRequestsPerPage: 50,
 });
@@ -32,13 +25,8 @@ export const githubRepositoryNameSchema = z
   .refine(value => !value.endsWith('/.') && !value.endsWith('/..'));
 export const githubRepositoryIdSchema = z.string().regex(/^[1-9][0-9]{0,19}$/);
 export const githubCorpusCursorTokenSchema = z.string().min(1).max(4096).refine(printable);
-// Adding a kind here turns it on for automatic sources, which select every kind.
 export const githubCorpusKinds = ['code', 'commits', 'discussions', 'docs', 'issues', 'pulls'] as const;
 export const githubCorpusKindSchema = z.enum(githubCorpusKinds);
-// Opt-out patterns run on a backtracking engine, so only shapes with a small, bounded cost are accepted: no repeated
-// group whose body can itself repeat or branch (`(a+)+`, `(a|a)*`), no backreferences, at most one unbounded
-// repetition and a few optional parts (one beside an unbounded repetition). Patterns search anywhere in the path, so a leading `^.*` or trailing `.*$` is
-// redundant and is removed before counting. Paths are at most 1,024 characters, which bounds each test.
 function patternShape(pattern: string) {
   const groups: boolean[] = [];
   let unbounded = 0,
@@ -70,7 +58,6 @@ function patternShape(pattern: string) {
       if (groups.length) groups[groups.length - 1] = true;
     }
   }
-  // Each optional part multiplies the backtracking of an unbounded repetition, so together only one is allowed.
   return unbounded === 0 ? (bounded <= 4 ? pattern : null) : unbounded === 1 && bounded <= 1 ? pattern : null;
 }
 const redundant = (pattern: string) => pattern.replace(/^\^?\.\*\??/, '').replace(/(^|[^\\])\.\*\??\$?$/, '$1') || '.';
@@ -99,7 +86,6 @@ export const githubCorpusKindsSchema = z
   );
 export const githubCorpusSelectionSchema = z
   .strictObject({
-    // `all` follows every repository the account can read; `repositories` is then empty and opt-outs are stored per source.
     scope: z.literal('all').optional(),
     repositories: z
       .array(githubRepositoryNameSchema)
@@ -111,10 +97,7 @@ export const githubCorpusSelectionSchema = z
         'Repositories must be unique and sorted',
       ),
     kinds: githubCorpusKindsSchema,
-    // Repository-relative file paths matching any pattern are never indexed.
     excludePaths: z.array(githubExcludePatternSchema).max(githubCorpusLimits.excludePatterns).optional(),
-    // Issues, pull requests and discussions updated before this date are skipped. Absent means full history. Files and
-    // commits are not date-bounded.
     after: z.iso.date().optional(),
   })
   .refine(
@@ -131,7 +114,6 @@ function excludePattern(pattern: string) {
   }
   return value;
 }
-/** True when a repository-relative file path matches one of the selection's opt-out patterns. */
 export function githubPathOptedOut(selection: Pick<GitHubCorpusSelection, 'excludePaths'>, path: string) {
   return path.length <= 1024 && !!selection.excludePaths?.some(pattern => excludePattern(pattern).test(path));
 }
@@ -180,12 +162,9 @@ export type GitHubRepository = {
   fullName: string;
   visibility: 'public' | 'private' | 'internal';
   title: string;
-  /** The numeric ID of the account that owns the repository, which workflow GitHub triggers match on. */
   ownerId?: string;
-  /** Set by discovery when the repository is a fork. An all-repositories source skips forks. */
   fork?: boolean;
 };
-// `readable` is the reader's own current pull access, observed with their own account at `accessedAt`.
 export type GitHubRepositoryAccess = GitHubRepository & { accessedAt: string; readable: boolean };
 export type GitHubItemObservation = {
   nativeId: string;
@@ -195,47 +174,29 @@ export type GitHubItemObservation = {
   canonicalURL: string;
   sourceRevision: string;
   accessedAt: string;
-  // `denied` marks a kind the connection cannot read in a repository it can still see.
   coverage: 'supported' | 'too-large' | 'unsupported' | 'excluded' | 'denied';
-  // The full repository path of a file; `nativeId` carries only its hash when the path is longer than 1,024 bytes.
   path?: string;
 };
 export type GitHubCorpusPage = {
   observations: GitHubItemObservation[];
   nextCursor: string | null;
-  // Set on the page that finishes a repository's commit listing. `head` is the default-branch commit whose whole
-  // history is now listed; `retained` means only commits newer than the caller's `commitHead` were listed, so every
-  // commit item already stored for the repository is still current.
   commits?: { head: string; retained: boolean };
-  // Files, by their first part's native ID, whose parts not observed on this page no longer exist: files removed or
-  // renamed away between two commits, and changed files that may now have fewer parts.
   removed?: string[];
-  // Progress this page adds to the repository's mark.
   mark?: GitHubRepositoryMark;
-  // The incremental listing could not be trusted, so the next pass must fully reconcile.
   reconcile?: boolean;
 };
-/**
- * Where one repository's last completed listing ended: the default-branch head whose files were listed, and when the
- * listings of issues and pull requests and of discussions started. An incremental listing starts from it.
- */
 export type GitHubRepositoryMark = {
   head?: string | undefined;
   issues?: string | undefined;
   discussions?: string | undefined;
 };
-/** Repositories that GitHub reported as changed, by numeric ID; `all` stands for every repository of an installation. */
 export type GitHubKnowledgeChanges = { repositories: readonly string[]; all: boolean };
 export type GitHubListHistory = {
-  // The last default-branch head whose every commit was listed.
   commitHead: string | null;
-  // When present, list only what changed since this mark; otherwise list everything in scope.
   mark?: GitHubRepositoryMark;
-  // The default-branch head this pass already read for the repository's files; the commit listing pins to it too.
   head?: string;
 };
 export type GitHubItemRead = GitHubItemObservation & { markdown: string };
-/** One part of a file read in a single pass: its read, or the error that part alone could not avoid. */
 export type GitHubFilePart = { nativeId: string } & ({ read: GitHubItemRead } | { error: GitHubCorpusError });
 export type GitHubCorpusProvider = {
   discover(
@@ -243,7 +204,6 @@ export type GitHubCorpusProvider = {
     userId: string,
     accountId: string,
     cursor?: string,
-    // Also lists private repositories the credential's scopes cannot read, so they can be reported as needing permission.
     options?: { includeUnreadable?: boolean },
   ): Promise<{ binding: GitHubCorpusBinding; items: GitHubRepository[]; nextCursor: string | null }>;
   inspectSelection(
@@ -276,11 +236,6 @@ export type GitHubCorpusProvider = {
     selection: GitHubCorpusSelection,
     path?: string | null,
   ): Promise<GitHubItemRead>;
-  /**
-   * Reads a file's parts in order, from the part `nativeId` names to the file's last, with one download of the file.
-   * Each part goes to `accept` before the next is read, so memory holds about one part; `accept` returns false to stop
-   * early. An error that affects the whole file is thrown, and the parts not yet accepted are left unread.
-   */
   readFile?(
     workspaceId: string,
     userId: string,
@@ -304,7 +259,6 @@ export const githubKnowledgeSettingsSchema = z.strictObject({
   kinds: githubCorpusKindsSchema,
   excludePaths: z.array(githubExcludePatternSchema).max(githubCorpusLimits.excludePatterns),
   after: z.iso.date().nullable(),
-  // The complete set of the source's repositories to leave out; every other repository is indexed.
   excludedRepositories: z.array(githubRepositoryIdSchema).max(githubCorpusLimits.repositories),
 });
 export const githubKnowledgeManageSchema = z.strictObject({
@@ -326,7 +280,6 @@ const repositorySchema = z.strictObject({
   visibility: z.enum(['public', 'private', 'internal']),
   title: z.string().max(512),
   ownerId: githubRepositoryIdSchema.optional(),
-  // A fork: an all-repositories source skips it, and a source that chooses it by name indexes it.
   fork: z.boolean().optional(),
 });
 export const githubKnowledgeDiscoverySchema = z.strictObject({
@@ -334,10 +287,6 @@ export const githubKnowledgeDiscoverySchema = z.strictObject({
   items: z.array(repositorySchema).max(100),
   nextCursor: githubCorpusCursorTokenSchema.nullable(),
 });
-// `needs-permission`: the repository is visible but some selected kinds cannot be read (`missingKinds`).
-// `access-lost`: the repository can no longer be read at all; its content stays hidden until access returns.
-// `indexed-elsewhere`: an all-repositories source skips a repository the owner's chosen-repository source
-// (`indexedBy`) indexes; it takes the repository back when that source no longer does.
 export const githubKnowledgeRepositoryStatusSchema = z.enum([
   'active',
   'excluded',
@@ -370,9 +319,7 @@ export const githubKnowledgeSourceSchema = z.strictObject({
   syncState: z.enum(['queued', 'syncing', 'ready', 'failed']),
   failure: z.string().max(128).nullable(),
   nextAttemptAt: z.iso.datetime(),
-  // `reconnect-required` when the owner's GitHub account was revoked, expired or disconnected; sync resumes on reconnect.
   connection: z.enum(['connected', 'reconnect-required']),
-  // The owner's GitHub account to reconnect; null for members who do not manage the source.
   accountId: z.uuid().nullable(),
   repositoryCounts: githubKnowledgeRepositoryCountsSchema.nullable(),
   repositories: z.array(githubKnowledgeRepositorySchema).max(githubCorpusLimits.repositories).nullable(),

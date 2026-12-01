@@ -17,7 +17,6 @@ import {
 import { registerExtension } from '@tulipfarm/extensions';
 import { hostedCreditPricingExtension } from '../../workspace-storage/test/hosted-credit-pricing.mjs';
 
-// Budget and balance assertions here count whole credits, so they use the hosted price.
 await registerExtension(hostedCreditPricingExtension, { app: 'worker', env: {} });
 
 test(
@@ -450,7 +449,6 @@ test(
     assert.equal(task('verify-setup').state, 'blocked');
     assert.match(task('verify-setup').reason, /^Waiting on "Draft the agent", which is blocked: /);
 
-    // Plans saved before blocked work always carried a reason still show one.
     await db.platform.query(
       `UPDATE ${table('tf_agent_plan_tasks')} SET reason=NULL WHERE plan_id=$1 AND key='verify-setup'`,
       [created.id],
@@ -498,7 +496,6 @@ test(
       'a paused plan leaves the recovery queue',
     );
 
-    // Continue on the failed reply carries the plan on with it; the reply's next model call is admitted.
     const conversations = createConversations(runtime, undefined, { retryTurn: resumeOwnerEndedPlans });
     let epoch = 1;
     const claim = async () => {
@@ -536,7 +533,6 @@ test(
     assert.equal(resumed.version, paused.version + 1);
     assert.equal(await admit(await claim()), null, 'the retried reply is admitted again');
 
-    // A pause the starter chose stays in place when the reply is retried.
     await plans.control(w.id, w.userId, created.id, {
       requestId: randomUUID(),
       expectedVersion: (await read()).version,

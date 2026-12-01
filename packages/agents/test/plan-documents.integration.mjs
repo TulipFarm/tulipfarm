@@ -136,7 +136,6 @@ test(
       'a revision too large to save is not rendered again',
     );
 
-    // Verifying a prerequisite while running is the plan's own progress: a revision, but no new approval.
     await plans.update(w.id, w.userId, created.id, randomUUID(), {
       expectedVersion: view.version,
       planning: {
@@ -151,7 +150,6 @@ test(
     assert.equal(view.lifecycle, 'active');
     assert.equal(view.awaitingApproval, false);
 
-    // Rewriting the document is the starter's change: it pauses the plan until that revision is approved.
     await plans.update(w.id, w.userId, created.id, randomUUID(), {
       expectedVersion: view.version,
       document: { summary: 'Set up alert triage for the support team.' },

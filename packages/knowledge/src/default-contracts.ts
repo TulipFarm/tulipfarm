@@ -57,20 +57,17 @@ export const defaultKnowledgeIntentSchema = z.strictObject({
       state: z.enum(['planned', 'created', 'failed']),
       failure: z.string().nullable(),
       sourceState: z.enum(['active', 'paused', 'disconnected', 'removed']).nullable(),
-      /** The provider's own sync of a created source; null until it exists. */
       syncState: z.enum(['queued', 'syncing', 'ready', 'failed']).nullable(),
       syncFailure: z.string().nullable(),
     }),
   ),
   counts: defaultKnowledgeCountsSchema,
-  /** Provider ingestion of the active created sources: pending until each finishes its first full pass; failed when any source-wide sync fails. Discovery being ready says nothing about this. */
   ingestion: z.strictObject({
     state: z.enum(['idle', 'pending', 'ready', 'failed']),
     pending: z.number().int(),
     failed: z.number().int(),
     failure: z.string().nullable(),
   }),
-  /** Groups (Atlassian sites) skipped in the latest discovery pass because access was refused; other groups still sync. */
   groupFailures: z.array(z.strictObject({ title: z.string().max(256), failure: z.string().max(128) })).max(256),
 });
 export type DefaultKnowledgeIntent = z.infer<typeof defaultKnowledgeIntentSchema>;

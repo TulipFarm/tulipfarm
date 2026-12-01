@@ -2,7 +2,6 @@ import { rowThreadApi } from '@/features/tables/row-thread';
 import { TableRequestError } from '@/features/tables/request-state';
 import type { Lane, TaskCard } from './api';
 
-/** What dropping a card on a column does. Working and Needs you only change through the agent or a reply. */
 export type TaskMove = 'run' | 'done' | 'reopen';
 
 export function taskMove(card: TaskCard, lane: Lane): TaskMove | null {

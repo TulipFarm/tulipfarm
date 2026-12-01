@@ -29,10 +29,6 @@ type Live =
 
 const buttons = ['left', 'middle', 'right'] as const;
 
-/**
- * The live screen of a chat's or a run's browser. Whoever watches can click and type in it at any time, even while the
- * agent works. When the agent asks for a step, the member does it here and replies in the chat or run.
- */
 export function LiveBrowserCanvas({
   workspaceId,
   target,
@@ -55,9 +51,7 @@ export function LiveBrowserCanvas({
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState<string | null>(null);
-  // The site a member signed in to themselves, so they can save the login once the agent moves on.
   const signingIn = useRef<string | null>(null);
-  // The panel can open while the agent's first browser action is still starting the browser.
   const opening = useRef({ since: 0, seen: false, refused: 0 });
 
   useEffect(() => {
@@ -80,12 +74,10 @@ export function LiveBrowserCanvas({
       const parsed = browserFrameSchema.safeParse(JSON.parse((event as MessageEvent<string>).data));
       if (parsed.success) setFrame(parsed.data);
     });
-    // The stream ends every few minutes and reconnects by itself. A closed or missing browser ends it for good.
     source.addEventListener('error', () => {
       api.state(controller.signal).then(
         state => {
           if (state) {
-            // A refused stream does not reconnect by itself, though the browser has opened since.
             if (source.readyState !== EventSource.CLOSED) return;
             const refused = ++opening.current.refused;
             if (refused > maxRefusals) setLive({ kind: 'error', message: browserErrorMessage(null) });
@@ -122,8 +114,6 @@ export function LiveBrowserCanvas({
     if (site && !state?.logins.some(login => login.site === site)) setSaving(site);
   }, [signIn, chatId, state?.logins]);
 
-  // Inputs go in order, one request at a time, so a click lands before the keys typed after it. Inputs made while a
-  // request is out go together in the next one: a request per key would soon pass the API's rate limit.
   const pending = useRef<{ api: typeof api; inputs: BrowserInput[]; sending: boolean }>({
     api,
     inputs: [],
@@ -195,7 +185,6 @@ export function LiveBrowserCanvas({
   };
   const key = (event: React.KeyboardEvent<HTMLDivElement>, type: 'keyDown' | 'keyUp') => {
     if (event.key.length > 64) return;
-    // Let the person paste with the usual shortcut; the paste event sends the text.
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v') return;
     event.preventDefault();
     const text = typedText(event);

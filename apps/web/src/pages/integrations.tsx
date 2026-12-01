@@ -41,11 +41,9 @@ import { McpSetup } from '@/features/workspace-mcp/setup';
 import { integrationsRoute, workspaceRoute } from '@/router';
 
 const available = integrations.filter(app => app.provider !== 'soon');
-// A 'soon' app whose maker now runs an MCP server is listed from the catalog instead.
 const upcoming = (app: Integration) => app.provider === 'soon' && !mcpAppById(app.id);
 export const isConnected = (status: Status | null) => status?.kind === 'connected' || status?.kind === 'installed';
 export const needsAttention = (status: Status | null) => status?.kind === 'attention' || status?.kind === 'error';
-// Everything but a connection that's working, turned off or still being checked waits on someone.
 export const mcpNeedsAttention = (server: McpIntegration) =>
   !['ready', 'disabled', 'discovering'].includes(server.status) || !!server.reauthorizationRequired;
 export const brandOf = (server: McpIntegration) => (server.endpoint ? mcpAppForEndpoint(server.endpoint) : undefined);
@@ -55,7 +53,6 @@ export function IntegrationsPage() {
   const { workspace, user, sessionId } = workspaceRoute.useRouteContext();
   const { returnChat } = integrationsRoute.useSearch();
   const hash = useLocation({ select: location => location.hash });
-  // Old links opened a sheet or a section from the hash; send them to the integration's own page.
   const target = integrationFromHash(hash);
   const server = mcpHash.exec(hash)?.[1];
   if (target || server)
@@ -128,15 +125,12 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
   const admin = membership?.role === 'admin';
   const needle = query.trim().toLowerCase();
   const loading = mcp.loading || Object.values(statuses).some(status => status.kind === 'loading');
-  // Hold the apps briefly for every status, so rows don't jump as each provider answers,
-  // but never let one slow or retrying provider hide the others.
   const [patient, setPatient] = useState(true);
   useEffect(() => {
     const timer = window.setTimeout(() => setPatient(false), directoryPatience);
     return () => window.clearTimeout(timer);
   }, []);
   const holding = loading && patient && !needle;
-  // Only providers with an app in the directory can be named in the notice.
   const errors = Object.entries(statuses).flatMap(([provider, status]) => {
     const names = apps.filter(app => app.provider === provider).map(app => app.name);
     return status.kind === 'error' && names.length ? [{ provider, names, detail: status.detail }] : [];
@@ -144,7 +138,6 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
   const checking = refreshing || mcp.refreshing;
   const servers = mcp.servers;
 
-  // What needs attention, then what's connected, then everything else.
   const entries = useMemo((): Entry[] => {
     const app = (item: Integration) => ({ kind: 'app', app: item }) as const;
     const server = (item: McpIntegration) => ({ kind: 'server', server: item }) as const;
@@ -164,12 +157,10 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
       ...integrations.filter(upcoming).map(app),
     ];
   }, [apps, statuses, servers, mcp.capabilities]);
-  // While searching, both tabs and their counts show only the matching apps.
   const matching = useMemo(
     () => (needle ? entries.filter(entry => entryText(entry).toLowerCase().includes(needle)) : entries),
     [needle, entries],
   );
-  // Your apps: connected or needing attention. Browse: what this member can connect, then what nobody here can.
   const sorted = useMemo(() => {
     const integrationsEnabled = !!mcp.capabilities?.integrationsEnabled;
     const blocked = (entry: Entry) => {
@@ -193,14 +184,12 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
     () => entries.some(entry => ['connected', 'attention'].includes(groupOf(entry, statuses))),
     [entries, statuses],
   );
-  // Earlier links named the category views; the ones about your own apps open Your apps.
   const linked: View | null =
     viewParam === 'browse' || viewParam === 'available'
       ? 'browse'
       : viewParam && ['yours', 'connected', 'attention'].includes(viewParam)
         ? 'yours'
         : null;
-  // With nothing connected there's no Your apps tab, so the page is just Browse.
   const tabbed = holding || owned;
   const view: View = tabbed ? (linked ?? 'yours') : 'browse';
   const setView = (value: View) =>
@@ -281,7 +270,6 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
                   params: { workspaceSlug: slug, integrationId: `${mcpPagePrefix}${id}` },
                 })
               }
-              // Sign-in comes back to the page that started it, so start it from the new server's page.
               authorizing={id =>
                 window.history.replaceState(window.history.state, '', `/${slug}/integrations/${mcpPagePrefix}${id}`)
               }
@@ -314,7 +302,6 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
               </Alert>
             )}
             <Tabs value={view} onValueChange={value => setView(value as View)}>
-              {/* Tabs and search stay in reach while the list scrolls. */}
               <div className="sticky top-0 z-20 -mx-4 flex flex-col gap-2 bg-background px-4 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                 {tabbed && (
                   <TabsList aria-label="Filter integrations">
@@ -431,7 +418,6 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
                 </>
               )}
             </Tabs>
-            {/* Room under the last section, so the floating chat button never covers it. */}
             <div aria-hidden="true" className="h-18" />
           </div>
         </fieldset>
@@ -442,7 +428,6 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
 
 type Setup = { entry?: CatalogEntry; hosted?: boolean } | null;
 
-/** Registry results while searching. */
 function McpMore({
   api,
   capabilities,
@@ -562,7 +547,6 @@ function Registry({
   );
 }
 
-/** Remote servers that sign in with OAuth, or need nothing, connect in one click. Others need their keys first. */
 function RegistryRow({
   api,
   capabilities,
@@ -580,7 +564,6 @@ function RegistryRow({
 }) {
   const navigate = useNavigate();
   const page = (id: string) => `${mcpPagePrefix}${id}`;
-  // The registry often doesn't say how a server signs in: try without sign-in first, then OAuth.
   const [authentication, setAuthentication] = useState<'none' | 'oauth'>(
     entry.authentication === 'oauth' ? 'oauth' : 'none',
   );
@@ -593,7 +576,6 @@ function RegistryRow({
     existing: undefined,
     refresh: async () => {},
     opened: result => {
-      // Sign-in returns to the page it started from, so start it from the new connection's page.
       if (result.kind === 'oauth')
         window.history.replaceState(window.history.state, '', `/${slug}/integrations/${page(result.integration.id)}`);
       else
@@ -618,7 +600,6 @@ function RegistryRow({
   }, [fallBack, flow.command]);
   useEffect(() => {
     if (authentication === 'oauth' && retry && entry.authentication === 'unknown') flow.connect(retry);
-    // Runs once, when the no-sign-in attempt falls back to OAuth.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authentication]);
   const oneClick = !entry.package && ['oauth', 'none', 'unknown'].includes(entry.authentication) && !!entry.endpoint;
@@ -658,7 +639,6 @@ function RegistryRow({
   );
 }
 
-/** The first letter of a registry server's own name, after any `io.github.owner/` style namespace. */
 const monogram = (name: string) =>
   (
     name
@@ -666,20 +646,14 @@ const monogram = (name: string) =>
       .at(-1)
       ?.match(/[a-z0-9]/i)?.[0] ?? '?'
   ).toUpperCase();
-/** Registry names are often ids such as `io.github.owner/some-server`: show `Some server`. */
 const readableName = (name: string) =>
   name.includes('/') ? sentence((name.split('/').at(-1) ?? name).replace(/[-_]+/g, ' ').trim()) || name : name;
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-// Rows bleed into the page margin so their logos line up with the tabs above.
 const gridClass = '-mx-4 grid grid-cols-apps gap-x-8 gap-y-2';
 type Tone = 'muted' | 'warning' | 'error' | 'pending';
 type LinkProps = ReturnType<typeof useLinkProps>;
 
-/**
- * One app: logo, name and what it does, with its actions on the right. The name is the link to the app's page,
- * stretched over the whole row, so the actions stay separate controls beside it.
- */
 function Row({
   icon,
   name,
@@ -699,7 +673,6 @@ function Row({
   actions?: ReactNode;
   connected?: boolean;
 }) {
-  // A word beside the mark, so the state never rests on colour alone.
   const state =
     tone === 'warning'
       ? { mark: 'warning' as const, label: 'Needs attention', text: 'text-warning' }
@@ -777,7 +750,6 @@ function DirectorySkeleton() {
   );
 }
 
-/** Gives a button a reason: a tooltip on hover or focus, and its accessible description. */
 function Explained({
   reason,
   children,
@@ -789,7 +761,6 @@ function Explained({
   if (!reason) return children;
   return (
     <>
-      {/* A disabled button ignores pointer events, so the wrapper opens the tooltip; focus still reaches it from the button. */}
       <Tooltip>
         <TooltipTrigger render={<span className="inline-flex" />}>
           {cloneElement(children, { 'aria-describedby': id })}
@@ -803,10 +774,6 @@ function Explained({
   );
 }
 
-/**
- * Why an app can't be connected here, in place of its button: a short label anyone can see, with the full reason
- * in a tooltip on hover or focus and in the label's accessible description.
- */
 function Unavailable({ label, reason }: { label: string; reason: string }) {
   const id = useId();
   return (
@@ -834,7 +801,6 @@ function Unavailable({ label, reason }: { label: string; reason: string }) {
   );
 }
 
-/** Opens the app's own page, on the tab where it's set up. */
 function Configure({
   slug,
   id,
@@ -914,7 +880,6 @@ const pageLink = (slug: string, id: string, returnChat: string | undefined) =>
     search: { returnChat },
   }) as const;
 
-/** A built-in app. Connect and Reconnect start the same sign-in its own page does. */
 function AppRow({
   app,
   status,
@@ -979,7 +944,6 @@ function AppRow({
       />
     );
   const hint = action.kind === 'none' ? action.hint : undefined;
-  // Connect and Reconnect: a sign-in where the app has one, otherwise the tab where it's set up.
   const begin = (label: string, reason?: string) =>
     action.kind === 'connect' ? (
       <Start label={label} name={app.name} busy={busy} reason={reason} urgent={!!reason} onClick={() => void start()} />
@@ -1000,8 +964,6 @@ function AppRow({
         reason={hint ?? 'You can’t connect it here.'}
       />
     );
-  // The subtitle says what the app does, or which account it uses once connected.
-  // A failed start replaces it until the next try.
   const account = status?.kind === 'connected' ? status.detail : status?.kind === 'attention' ? status.detail : null;
   const row = (actions: ReactNode, tone: Tone = 'muted') => (
     <Row
@@ -1025,7 +987,6 @@ function AppRow({
         'pending',
       );
     case 'attention':
-      // One action per row; Configure is on the app's page, which the row opens.
       return row(begin('Reconnect', status.detail), 'warning');
     case 'error':
       return row(
@@ -1046,12 +1007,10 @@ function AppRow({
     case 'off':
       return row(begin('Connect'));
     default:
-      // Workflow triggers have no sign-in; they're set up on their page.
       return row(configure);
   }
 }
 
-/** An app whose maker runs an official MCP server, before anyone has connected it. */
 function CuratedRow({
   app,
   api,
@@ -1068,7 +1027,6 @@ function CuratedRow({
   refresh: () => Promise<void>;
 }) {
   const link = useLinkProps(pageLink(slug, app.id, returnChat));
-  // Apps that need an account address or an API key ask for them on their own page.
   const direct = app.auth !== 'api-key' && !app.variables.length;
   const flow = useMcpConnect({
     api,
@@ -1077,7 +1035,6 @@ function CuratedRow({
     authentication: app.auth === 'none' ? 'none' : 'oauth',
     existing: undefined,
     refresh,
-    // Sign-in returns to the page it started from, so start it from the new connection's page.
     opened: result => {
       if (result.kind === 'oauth')
         window.history.replaceState(
@@ -1112,7 +1069,6 @@ function CuratedRow({
   );
 }
 
-/** A connected MCP server, beside built-in apps. */
 function ServerRow({
   server,
   api,
@@ -1145,7 +1101,6 @@ function ServerRow({
   });
   const attention = mcpNeedsAttention(server);
   const lapsed = server.reauthorizationRequired || server.status === 'disconnected';
-  // The same sign-in the server's page offers; a client ID it still needs is asked for there.
   const signIn =
     server.kind === 'remote' &&
     server.authMethod === 'oauth' &&
@@ -1156,8 +1111,6 @@ function ServerRow({
     server.reauthorizationRequired && server.status !== 'review-required'
       ? 'Sign-in expired'
       : mcpStatusLabel[server.status];
-  // Once it works, the subtitle says whose account it is and who shares it.
-  // Someone else's connection says only that it's shared; their account is theirs to show.
   const about = !server.canManage
     ? 'Shared with you'
     : [
@@ -1175,7 +1128,6 @@ function ServerRow({
       connected={!attention && server.status === 'ready'}
       link={link}
       actions={
-        // One action per row, the most pressing first; the rest are on the server's page, which the row opens.
         signIn ? (
           capabilities.integrationsEnabled ? (
             <Start

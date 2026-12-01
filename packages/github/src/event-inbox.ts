@@ -41,7 +41,6 @@ export type GitHubEventAuthority = GitHubEventLease &
   Pick<GitHubStoredEvent, 'installationId' | 'repositoryId' | 'ownerId' | 'ownerKind' | 'privateRepository'>;
 type Pool = { connect(): Promise<SqlClient & { release(error?: Error | boolean): void }> };
 
-/** Platform routes locate sources; the required worker callback and workspace admission enforce authority. */
 export function createGitHubEventInbox(options: {
   pool: Pool;
   appId: string;

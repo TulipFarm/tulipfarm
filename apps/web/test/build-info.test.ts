@@ -88,7 +88,6 @@ test('the HTML preconnects to the credentialed API origin the client uses', asyn
     await build({ root, logLevel: 'silent' });
     return readFile(join(root, 'dist/index.html'), 'utf8');
   };
-  // Unset calls the API on the page's own origin, which needs no preconnect.
   assert.doesNotMatch(await html({}), /rel="preconnect"/);
   assert.match(
     await html({ VITE_API_URL: 'https://api.staging.example/v1-ignored' }),

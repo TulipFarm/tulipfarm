@@ -20,10 +20,6 @@ export async function turnRequester(
   return humanActorSchema.parse(row);
 }
 
-/**
- * A fired chat follow-up runs on its saved instruction alone: no earlier turn of its chat is in its context, so the
- * checks that guard earlier private turns treat it like a chat's first turn. Its source message id is the follow-up id.
- */
 export async function standaloneTurn(
   tx: AuthorizationTransaction,
   conversationId: string,
@@ -51,10 +47,6 @@ export async function standaloneTurn(
   );
 }
 
-/**
- * The plan account (subscription connection) a turn's member picked to answer first; null when they picked none or the
- * workspace is below common migration 0089, which adds it.
- */
 export async function turnPlanConnection(
   tx: AuthorizationTransaction & { commonVersion: number },
   conversationId: string,

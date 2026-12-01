@@ -1,5 +1,3 @@
-// Regression for GHSA-vfj7-8cjw-p6xm: braces is reached via shadcn > fast-glob > micromatch,
-// and patches/braces@3.0.3.patch bounds parser and AST-walker recursion depth.
 import assert from 'node:assert/strict';
 import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';

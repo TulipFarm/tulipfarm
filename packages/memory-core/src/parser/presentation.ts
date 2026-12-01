@@ -6,10 +6,8 @@ const string = /^\S(?:[^\r\n]*\S)?$/;
 const shapes = 'p:sp p:pic p:graphicFrame p:grpSp p:cxnSp p:contentPart mc:AlternateContent';
 const language = /^[a-zA-Z]{2,3}(?:-[A-Za-z0-9]+)*$/;
 const anyValue = /^[^\r\n]*$/;
-/** Fill, outline, effect, font and link formatting that AnyDoc does not render and that cannot carry text. */
 const runFormatting =
   'a:ln a:noFill a:solidFill a:gradFill a:blipFill a:pattFill a:grpFill a:effectLst a:effectDag a:highlight a:uLnTx a:uLn a:uFillTx a:uFill a:latin a:ea a:cs a:sym a:hlinkClick a:hlinkMouseOver a:rtl a:extLst';
-/** AnyDoc renders bold, italic and struck runs as Markdown emphasis; underline reads as plain text. */
 const runEmphasis = {
   b: /^(?:0|1|true|false)$/,
   i: /^(?:0|1|true|false)$/,
@@ -18,7 +16,6 @@ const runEmphasis = {
   baseline: /^-?\d{1,7}$/,
 };
 const runLayout = /^(?:lang|altLang|sz|kern|spc|noProof|smtClean|smtId|err|bmk|cap|dirty|kumimoji|normalizeH)$/;
-/** Slide-number and date placeholders hold generated fields; the converter removes them before AnyDoc runs. */
 const isAutomaticField = (node: XmlElement) =>
   node.children.some(child =>
     child.children.some(grand =>
@@ -106,20 +103,17 @@ export const presentationGrammar: OfficeGrammar = {
     ignoredAttributes: /^(?:marL|marR|lvl|indent|defTabSz|rtl|eaLnBrk|fontAlgn|latinLnBrk|hangingPunct)$/,
   },
   'a:r': { children: 'a:rPr a:t', required: 'a:t' },
-  // A field, such as a slide number or date, reads as the text PowerPoint last saved for it.
   'a:fld': {
     children: 'a:rPr a:pPr a:t',
     attributes: { id: string, type: string },
     requiredAttributes: 'id',
   },
-  // Raised and lowered runs keep a `^` or `_` mark, as in Word.
   'a:rPr': {
     children: '',
     ignored: runFormatting,
     attributes: { ...runEmphasis, lang: language },
     ignoredAttributes: runLayout,
   },
-  // Paragraph defaults are not applied to the runs AnyDoc reads.
   'a:defRPr': {
     children: '',
     ignored: runFormatting,

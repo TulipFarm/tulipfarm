@@ -17,7 +17,6 @@ import { recoverLayoutCall } from './tool-text.ts';
 
 export const slackRenderToolName = 'slack_render';
 const checkSurfaceId = '00000000-0000-4000-8000-000000000000';
-/** Blocks kept free for the feedback buttons and the canvas and TulipFarm links added at delivery. */
 const reservedBlocks = 2;
 const maxFollowUp = 500;
 const block = z.record(z.string(), z.unknown());
@@ -53,7 +52,6 @@ const interactivePrompt = [
   '- Suggest at most three follow-ups, and only ones that would help.',
 ].join('\n');
 
-/** The Slack answer rules. The text is fixed per mode, so provider prompt caches still hit. */
 export const slackRenderPrompt = (interactive: boolean) =>
   [
     '# Answer format',
@@ -106,10 +104,6 @@ const inputElements = new Set([
 ]);
 const isObject = (value: unknown): value is Element => Boolean(value) && typeof value === 'object';
 
-/**
- * Gives every interactive element a server action ID, so a press can only do what its kind allows: send a follow-up,
- * send a choice, submit the message's inputs, open one of the reply's modals, or open a link.
- */
 function assignActions(blocks: Element[], options: { interactive: boolean; modals: Set<string>; inModal: boolean }) {
   const errors: string[] = [];
   let next = 0;
@@ -196,14 +190,12 @@ function assignActions(blocks: Element[], options: { interactive: boolean; modal
   return errors;
 }
 
-/** Markdown bold and links that models write in mrkdwn text, which Slack would show as literal characters. */
 export function markdownToMrkdwn(text: string) {
   return text
     .replace(/\*\*([^*\n]+)\*\*/gu, '*$1*')
     .replace(/\[([^\]\n]+)\]\(((?:https?|mailto):[^)\s]+)\)/gu, '<$2|$1>');
 }
 
-/** Rewrites every mrkdwn text object in place, inside blocks, fields and elements. */
 function fixMrkdwn(value: unknown) {
   if (Array.isArray(value)) return value.forEach(fixMrkdwn);
   if (!isObject(value)) return;
@@ -211,7 +203,6 @@ function fixMrkdwn(value: unknown) {
   Object.values(value).forEach(fixMrkdwn);
 }
 
-/** Slack mrkdwn as Markdown: bold, strike and links. */
 export function mrkdwnToMarkdown(text: string) {
   return text
     .replace(/<((?:https?|mailto):[^|>\s]+)\|([^>]+)>/gu, '[$2]($1)')
@@ -236,7 +227,6 @@ const textOf = (value: unknown): string => {
   return '';
 };
 
-/** The Slack blocks as A2UI, so the web chat shows the same reply: interactive Slack elements become notes. */
 function slackBlocksToA2ui(input: SlackRenderInput) {
   const components: Element[] = [];
   let next = 0;
@@ -417,9 +407,7 @@ const failed = (errors: string[]): ReplyRender => ({
     .join('\n')}`,
 });
 
-/** A run of block characters, the usual sign of a bar chart drawn in text. */
 const textChart = /[\u2580-\u259f\u25a0-\u25aa\u25ac]{3,}/u;
-/** A line that starts with a bold name and carries a price: one option of a comparison written as a list. */
 const pricedOption = /^\s*(?:[-•*]\s+)?\*{1,2}[^*\n]{1,80}\*{1,2}[^\n]*?[$€£₹]\s?\d/u;
 
 const textsOf = (value: unknown): string[] =>
@@ -431,7 +419,6 @@ const textsOf = (value: unknown): string[] =>
         )
       : [];
 
-/** Layout advice sent back once: valid blocks that leave out web sources or list a priced comparison as lines. */
 function designHints(blocks: Element[], usedWeb: boolean) {
   const hints: string[] = [];
   const json = JSON.stringify(blocks);
@@ -448,11 +435,6 @@ function designHints(blocks: Element[], usedWeb: boolean) {
   return hints;
 }
 
-/**
- * Checks a `slack_render` call against Slack's Block Kit rules. On success the input is a web layout built from the
- * blocks, with the Slack blocks, report and modals kept for delivery. With `design`, valid blocks may also come back
- * once with layout advice.
- */
 export function parseSlackRender(
   input: unknown,
   options: { interactive: boolean; design?: boolean; usedWeb?: boolean },
@@ -509,7 +491,6 @@ export function parseSlackRender(
   return { ok: true, input: layout, text: layoutText(checked.layout) };
 }
 
-/** One or two plain sentences from Markdown, for a reply's notification text. */
 function plainSummary(text: string) {
   const plain = mrkdwnToMarkdown(text)
     .replace(/\[([^\]\n]+)\]\([^)\s]+\)/gu, '$1')
@@ -520,10 +501,6 @@ function plainSummary(text: string) {
   return sentence.length > 300 ? `${sentence.slice(0, 297).trimEnd()}...` : sentence;
 }
 
-/**
- * A `slack_render` call that a model wrote as text, read back as the tool's input. The title and summary default
- * from the blocks when the text leaves them out. `undefined` when the text holds no Block Kit array.
- */
 export function slackRenderFromText(text: string): SlackRenderInput | undefined {
   const call = recoverLayoutCall(text, {
     list: 'blocks',
@@ -543,11 +520,6 @@ export function slackRenderFromText(text: string): SlackRenderInput | undefined 
   };
 }
 
-/**
- * A plain-text answer as `slack_render` input: one markdown block, so the reply is posted like any laid-out answer,
- * with the TulipFarm link and feedback buttons. An answer longer than a message holds is kept whole as a canvas
- * report, and the message shows it cut at a paragraph.
- */
 export function slackRenderFromAnswer(text: string): SlackRenderInput {
   const answer = text.trim();
   const cut = reportText(answer);

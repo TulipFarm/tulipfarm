@@ -11,7 +11,6 @@ import type { SqlClient } from './sql.ts';
 
 export const liveRequestSeconds = 60;
 
-/** The app and release serving a visitor request. */
 export type LiveAppRequest = {
   readonly workspaceId: string;
   readonly appId: AppId;
@@ -24,7 +23,6 @@ const liveRequestRowSchema = z
 
 const digest = (handle: RequestHandle) => createHash('sha256').update(handle).digest();
 
-/** Opens a request for `liveRequestSeconds`. The handle is returned once; only its digest is stored. */
 export async function mintRequestHandle(
   platform: SqlClient,
   key: RequestHandleKey,
@@ -39,7 +37,6 @@ export async function mintRequestHandle(
   return { handle };
 }
 
-/** Keeps an open request live for another `liveRequestSeconds`. Returns false once it has expired or closed. */
 export async function renewRequestHandle(platform: SqlClient, handle: RequestHandle): Promise<boolean> {
   const renewed = await platform.query(
     `UPDATE app.app_live_requests SET expires_at = clock_timestamp() + make_interval(secs => $2)
@@ -49,12 +46,10 @@ export async function renewRequestHandle(platform: SqlClient, handle: RequestHan
   return renewed.rowCount === 1;
 }
 
-/** Ends a request. Closing it again does nothing. */
 export async function closeRequestHandle(platform: SqlClient, handle: RequestHandle) {
   await platform.query('DELETE FROM app.app_live_requests WHERE handle_sha256 = $1', [digest(handle)]);
 }
 
-/** Reads the request a verified handle names, or null when it is unknown, expired or closed. */
 export async function resolveRequestHandle(
   platform: SqlClient,
   { handle, appId }: SignedRequestHandle,
@@ -69,7 +64,6 @@ export async function resolveRequestHandle(
   return row ? liveRequestRowSchema.parse(row) : null;
 }
 
-/** Deletes expired requests and returns how many it removed. */
 export async function sweepExpiredRequestHandles(platform: SqlClient): Promise<number> {
   return (
     (await platform.query('DELETE FROM app.app_live_requests WHERE expires_at <= clock_timestamp()')).rowCount ?? 0

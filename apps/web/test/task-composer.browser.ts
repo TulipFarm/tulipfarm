@@ -91,7 +91,6 @@ agents.push({
   activations: [{ id: activationId, revision: 'b'.repeat(64), scope, effectiveScope: [] }],
 });
 const limits = { toolCalls: 100, activeMilliseconds: 300000, credits: 100 };
-// Task summaries carry delegation fields since cloud aed31db6 (#803), packages/agents/src/task-contracts.ts:52.
 const taskFixture = (id, status) => ({
   id,
   generation: 1,
@@ -214,7 +213,6 @@ async function open(device, holdTables = false, tableResult = 'ready') {
     if (agent) return send(agent);
     if (path.endsWith('/chat')) return send({ configured: true });
     if (path.includes('/workspace-mcp/')) return send({ enabled: false });
-    // Channel reads report occupancy and channel responses since cloud 3e124b0f (#1004), features/agents/slack-queries.ts:30.
     if (path.includes('/slack/channels/'))
       return send({ version: 0, agentId: null, occupied: false, channelResponses: false });
     if (path.endsWith('/github/accounts')) return send({ configured: true, accounts: [] });
@@ -285,7 +283,6 @@ try {
   active = page;
 
   await page.goto(`${origin}/acme/agents/${aid}`);
-  // The private task form is the "Run agent now" section (cloud features/tasks/composer.tsx:35, 7b51be61 #727).
   const region = page.getByRole('region', { name: 'Run agent now', exact: true });
   const message = region.getByRole('textbox', { name: 'What should this agent do?', exact: true });
   const start = region.getByRole('button', { name: 'Start task', exact: true });
@@ -407,7 +404,6 @@ try {
   await delay(300);
   assert.equal(commands.length, 2, 'a blocked Start task sends nothing');
 
-  // Activations arrive newest first; an unpinned task uses the newest one's data without asking for a scope.
   await page.goto(`${origin}/acme/agents/${scopedId}`);
   await region.getByText(/^Data this task may use:/).waitFor();
   assert.equal(await region.getByRole('combobox', { name: 'Task data scope', exact: true }).count(), 0);

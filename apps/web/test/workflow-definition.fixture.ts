@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
-// A trigger without an ID takes its kind as ID; no trigger means people start the workflow by hand.
 export function reviewDefinition(name, trigger) {
   return {
     version: 1,

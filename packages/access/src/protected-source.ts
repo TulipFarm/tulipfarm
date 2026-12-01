@@ -25,7 +25,6 @@ export type LibraryFileReference = Omit<Extract<SourceDependency, { kind: 'libra
   read?: Extract<SourceDependency, { kind: 'library-file' }>['read'];
 };
 
-/** The member who read or listed this Files item can still see it. Files supplies the check; a recorded citation (`read` set or null) also admits its manager once it is in Trash, a live read (`read` absent) does not. */
 export async function requireLibraryFileReference(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -39,7 +38,6 @@ export async function requireLibraryFileReference(
   });
 }
 
-/** The member referenced this file in this chat and can read it now. Files supplies the readability check. */
 export async function requireTulipFarmFileReference(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -63,10 +61,6 @@ export async function requireTulipFarmFileReference(
 
 export type GoogleFileReference = Omit<Extract<SourceDependency, { kind: 'google-file' }>, 'read'>;
 
-/**
- * The member sent this Drive file in this private chat through this exact Google integration, and that integration is still theirs,
- * connected, and at the same generation. Google decides whether the file itself can be read; the caller reads through the binding.
- */
 export async function requireGoogleFileReference(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -130,7 +124,6 @@ async function loadAllowedGoogleScopes(
   return z.array(z.string()).optional().parse(row?.scopes);
 }
 
-/** The bound Google integration is still accessible to the member, connected, at the same account and generation, and holds Drive access. */
 export async function requireGoogleDriveBinding(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -140,7 +133,6 @@ export async function requireGoogleDriveBinding(
   if (!scopes?.includes('https://www.googleapis.com/auth/drive')) throw new AccessDenied();
 }
 
-/** Personal memory is readable only by the current member who saved it. */
 export async function requirePersonalMemorySource(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -150,7 +142,6 @@ export async function requirePersonalMemorySource(
   await currentMember(tx, actor);
 }
 
-/** Whether the actor can read a table source's table now, at any revision. Other sources count as readable. */
 export async function tableSourceReadable(tx: AuthorizationTransaction, actor: HumanActor, source: SourceDependency) {
   if (source.kind !== 'table' && source.kind !== 'table-rows' && source.kind !== 'table-schema') return true;
   const catalog = `${escapeIdentifier(tx.schema)}.${escapeIdentifier('tf_table_catalog')}`;
@@ -161,13 +152,6 @@ export async function tableSourceReadable(tx: AuthorizationTransaction, actor: H
   );
 }
 
-/**
- * The sources a chat review card depends on, as of now. A chat pins the revision of every table it listed or read, and
- * a later change to one of those tables must not lock the person out of the card, so tables move to their current
- * revision. A card also depends on its whole chat. The chat leaves an earlier answer that used a table the requester
- * can no longer read out of model context, so a table that only the chat's history reached, and that the requester
- * can't read, is left out.
- */
 export async function chatReviewClosure(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -385,7 +369,6 @@ export async function requireProtectedSource(
       break;
     }
     case 'agent-definition': {
-      // Deleting an agent must not lock its readers out of what was made with it, so the read grant still counts.
       await requireAgentGrant(tx, actor, source.agentId, 'read', { deleted: true });
       if (
         !(
@@ -464,7 +447,6 @@ export async function requireProtectedSource(
       break;
     case 'public-web':
       break;
-    // Saved definitions and shared artifacts never carry personal memory; chat drafts bind it with requirePersonalMemorySource.
     case 'shared-slack-turn':
     case 'personal-memory':
     case 'unknown':
@@ -477,30 +459,18 @@ export async function requireProtectedSource(
   }
 }
 
-/**
- * Checks a workflow definition's sources. A revision saved from chat keeps that chat's sources, which include its owner's
- * personal memory whenever the chat read it, so the owner can still read it.
- */
 export async function requireWorkflowDefinitionSources(
   tx: AuthorizationTransaction,
   actor: HumanActor,
   sources: readonly SourceDependency[],
 ) {
   const closure = await savedDefinitionSources(tx, await protectedSourceClosure(tx, sources));
-  // Memory first, so a definition derived from someone else's memory is refused as such rather than by whichever
-  // other source of the same chat happens to be checked first.
   for (const source of closure)
     if (source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
   for (const source of closure)
     if (source.kind !== 'personal-memory') await requireProtectedSource(tx, actor, source, undefined, false, true);
 }
 
-/**
- * The sources a saved definition still depends on. A chat draft records every table, agent and skill its chat could
- * list, so editing, archiving or deleting any of them must not lock anyone out of what was saved: tables move to their
- * current revision, and a deleted table, agent or skill is left out. One that still exists keeps needing the actor's
- * current access.
- */
 export async function savedDefinitionSources(
   tx: AuthorizationTransaction,
   sources: readonly SourceDependency[],

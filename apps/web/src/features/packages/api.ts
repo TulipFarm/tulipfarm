@@ -177,7 +177,6 @@ export function systemPackageApi(workspaceId: string) {
         return { items: [{ id: own.adminTeamId, label: workspaceAdminsLabel }], nextCursor: null };
       return { items: teams.map(team => ({ id: team.id, label: team.name })), nextCursor: null };
     },
-    // Workspaces start with only the internal admin team; packages then default to it instead of asking.
     defaultTeam: async (signal: AbortSignal): Promise<{ id: string; label: string } | null> => {
       const own = await loadOwnMembership(workspaceId, signal);
       if (!own.adminTeamId) return null;

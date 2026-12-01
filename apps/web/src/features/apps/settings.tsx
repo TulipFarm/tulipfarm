@@ -45,7 +45,6 @@ export function AppSettingsPage() {
   );
 }
 
-/** Runs one change at a time and keeps its failure for the section that started it. */
 function useAction() {
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);

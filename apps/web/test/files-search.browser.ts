@@ -199,7 +199,6 @@ test(
       page.setDefaultTimeout(20000);
       page.on('pageerror', error => errors.push(error));
       const main = page.getByRole('main');
-      // Cloud 95c3b7db (#837) replaced the native selects with listbox Selects (features/files/filters.tsx:30-74).
       const choose = async (scope, label, option) => {
         await scope.getByRole('combobox', { name: label, exact: true }).first().click();
         await page.getByRole('option', { name: option, exact: true }).click();

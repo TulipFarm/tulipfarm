@@ -78,7 +78,6 @@ const rowOperation = ({ input }: RowProposal) =>
     : input.tool === 'rows.update' || input.tool === 'rows.update.batch'
       ? ('update' as const)
       : ('delete' as const);
-/** The rows a draft writes: a single create uses the draft ID, a batch derives one ID per row from it. */
 const rowRecordIds = (id: string, { input }: RowProposal) =>
   input.tool === 'rows.create'
     ? [id]
@@ -95,7 +94,6 @@ const staleRowError = (error: unknown) =>
   (error instanceof TableError &&
     ['applied-revision-conflict', 'table-maintenance', 'table-not-found'].includes(error.code));
 
-/** Runs the exact chat row call, then adds the task's chat files to its description. */
 async function applyRow(
   bound: AgentStorage,
   tx: AgentTransaction,
@@ -115,7 +113,6 @@ async function applyRow(
       proposal.attachments,
     );
 }
-/** Runs the exact chat row call through the same table mutation as a direct chat write. */
 async function writeRow(
   bound: AgentStorage,
   workspaceId: string,
@@ -168,7 +165,6 @@ async function savepoint<T>(tx: AgentTransaction, operation: () => Promise<T>, k
   }
 }
 
-/** Confirms the member can still see the Slack thread a turn answered; draft sources cannot check it themselves. */
 export type SlackTurnAudience = (
   tx: AgentTransaction,
   workspaceId: string,
@@ -183,7 +179,6 @@ export function createAuthoringDrafts(
   setupOptions?: AgentSetupOptions,
   slackTurnAudience?: SlackTurnAudience,
   githubSubscriptions?: GitHubSubscriptions,
-  /** Reads Files originals when approving a card that adds or updates a Files entry in Knowledge. */
   fileBytes?: FileBytes,
 ) {
   async function transaction<T>(
@@ -193,7 +188,6 @@ export function createAuthoringDrafts(
     operation: (tx: AgentTransaction, actor: HumanActor, bound: AgentStorage) => Promise<T>,
   ) {
     return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async tx => {
-      // Workflow reads take the authorization write lock, so a workflow draft must hold it from the start rather than upgrade a shared lock.
       const exclusive =
         typeof write === 'boolean'
           ? write
@@ -234,7 +228,6 @@ export function createAuthoringDrafts(
     if (proposal.kind === 'files') return createFileDrafts(bound, workspaceId).writable(tx, actor, proposal);
     if (proposal.kind === 'file-share') return createFileShareDrafts(bound, workspaceId).writable(tx, actor, proposal);
     if (proposal.kind === 'knowledge') return createKnowledgeDrafts(bound, workspaceId).writable(actor, proposal);
-    // Only the requester's own document is ever read or replaced.
     if (proposal.kind === 'memory') return;
     if (proposal.kind === 'task-comment')
       return requireTablePermission(tx, actor, proposal.input.tableId, 'table.row.read');
@@ -280,7 +273,6 @@ export function createAuthoringDrafts(
       ).rowCount !== 0
     );
   }
-  // A later create draft replaces an earlier unsaved one in the same chat. Once that one is saved, a create draft makes another workflow.
   async function chatWorkflow(
     tx: AgentTransaction,
     conversationId: string,
@@ -523,10 +515,6 @@ export function createAuthoringDrafts(
       throw error;
     }
   }
-  /**
-   * A draft may carry only the requester's own personal memory: they review the exact change before it is saved.
-   * Only row drafts may carry the Slack thread they were asked from, checked against its current audience.
-   */
   async function requireSources(
     tx: AgentTransaction,
     workspaceId: string,
@@ -535,8 +523,6 @@ export function createAuthoringDrafts(
     sources: z.infer<typeof sourcesSchema>,
   ) {
     const audience = proposal.kind === 'row' ? slackTurnAudience : undefined;
-    // A later change to a table the chat listed or read must not lock the person out of a draft. A draft checks its
-    // own target for staleness separately.
     await requireDraftSources(
       bindFileSources(tx),
       actor,
@@ -789,7 +775,6 @@ export function createAuthoringDrafts(
       };
     });
   }
-  /** The latest builder save or activation of a continued chat draft's agent, made after the chat drafted it. */
   async function builderReceipt(
     tx: AgentTransaction,
     actor: HumanActor,
@@ -963,7 +948,6 @@ export function createAuthoringDrafts(
     chatId = uuidSchema.parse(chatId);
     id = uuidSchema.parse(id);
     const input = draftDecisionSchema.parse(value);
-    // Woken runs read their workflow state, so they are signalled only once this decision has committed.
     const woken: Work[] = [];
     const decided = await transaction(workspaceId, user, true, async (tx, actor, bound) => {
       const receipt = await knowledgeReceipt(tx, actor, chatId, id);
@@ -989,7 +973,6 @@ export function createAuthoringDrafts(
       ).rows[0];
       if (previous) {
         const earlier = draftOutcomeSchema.parse(previous.outcome);
-        // Every save in the builder reports the handoff again; the first one decided it.
         if (input.decision === 'continue' && previous.draft_id === id && earlier.kind === 'builder') return earlier;
         if (previous.draft_id !== id || canonicalJson(previous.input) !== canonicalJson(input))
           throw new AgentError('idempotency-conflict');
@@ -1016,7 +999,6 @@ export function createAuthoringDrafts(
       }
       let outcome: z.infer<typeof draftOutcomeSchema> = { kind: 'dismissed' };
       if (input.decision === 'continue' && row.proposal.kind === 'agent') {
-        // Only a builder save by this requester after the chat drafted the setup continues it.
         const continued = await tx.client.query(
           `SELECT 1 FROM ${relation(tx, 'tf_agent_setup_drafts')} s JOIN ${relation(tx, 'tf_chat_authoring_drafts')} d ON d.id=$3 WHERE s.agent_id=$1 AND s.membership_id=$2 AND s.created_at>=d.created_at LIMIT 1`,
           [row.proposal.targetId, actor.membershipId, id],
@@ -1170,7 +1152,6 @@ export function createAuthoringDrafts(
     if (await stale(tx, proposal, actor, bound, workspaceId, id)) throw new AgentError('draft-stale');
     return createKnowledgeDrafts(bound, workspaceId, fileBytes).apply(actor, id, proposal);
   }
-  /** Edits the requester's memory or Knowledge at once. `id` is the change's command, so a replay changes it once. */
   async function change(workspaceId: string, actor: HumanActor, id: string, origin: Origin, value: unknown) {
     id = uuidSchema.parse(id);
     const proposal = authoringProposalSchema.parse(value);

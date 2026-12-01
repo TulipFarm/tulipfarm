@@ -22,12 +22,10 @@ class FakeSource {
     this.readyState = 1;
     this.emit('open');
   }
-  /** A dropped stream that EventSource retries itself. */
   drop() {
     this.readyState = 0;
     this.emit('error');
   }
-  /** A non-stream response, such as 503, after which EventSource gives up. */
   reject() {
     this.readyState = 2;
     this.emit('error');

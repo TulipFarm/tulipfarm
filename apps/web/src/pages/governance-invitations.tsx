@@ -27,7 +27,6 @@ type DetailsState =
   | { kind: 'unavailable' }
   | { kind: 'failed' };
 
-/** What a signed-out invitee sees: the invitation creates their account, or they sign in as the invited address. */
 function SignedOutInvitation({ token, onSignedIn }: { token: string; onSignedIn: () => void }) {
   const continuation = `/invite?token=${token}`;
   const [state, setState] = useState<DetailsState>({ kind: 'loading' });
@@ -62,7 +61,6 @@ function SignedOutInvitation({ token, onSignedIn }: { token: string; onSignedIn:
     setSignIn('working');
     try {
       const { error } = await authClient.$fetch('/invitation/sign-in', { method: 'POST', body: { token } });
-      // Signed in now, or already signed in elsewhere in this browser: the signed-in page takes over.
       if (!error) return onSignedIn();
       const code = errorCodeSchema.safeParse(error).data?.code;
       if (code === 'SIGNED_IN') return onSignedIn();
@@ -231,7 +229,6 @@ export function JoinWorkspacePage() {
         setMessage('Your membership was saved. Use Open joined workspace to try opening it again.');
       }
     } catch {
-      // Opening TulipFarm again should not return here; the link itself still works.
       forgetInvitation();
       setRetryAvailable(true);
       setMessage(

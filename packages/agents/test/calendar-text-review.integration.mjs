@@ -17,7 +17,6 @@ import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 import { useModelCatalog } from '../../../apps/worker/test/model-catalog-fixture.mjs';
 
-// These tests exhaust workspace balances, so they fund work from the credit account as a billing extension would.
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 for (const mode of ['correct', 'inconclusive', 'credits'])
@@ -106,8 +105,6 @@ for (const mode of ['correct', 'inconclusive', 'credits'])
         }),
       );
       const work = { workspaceId: w, conversationId: chatId, turnId: sent.turnId, generation: 0 };
-      // A reply's first hold funds all of its calls, so credits must run out before it: one unit admits the turn but
-      // cannot open the hold, and the reply fails before any model call or Calendar check.
       if (mode === 'credits') await f.db.platform.query(`UPDATE ${f.table('tf_credit_account')} SET available=1`);
       assert.equal(await executor.process(work), mode === 'credits' ? 'failed' : 'completed');
       const proposals = (await f.db.platform.query(`SELECT operation FROM ${f.table('tf_google_proposals')}`)).rows;

@@ -83,7 +83,6 @@ test(
       if ((await client.query("SELECT 1 FROM pg_roles WHERE rolname = 'tulipfarm'")).rowCount) {
         assert.deepEqual(await access('tulipfarm'), { schema: false, register: true, read: true });
       }
-      // The registry login's privilege boundary still holds with the routines granted.
       await provisionTableRegistry(client, {
         capability: 'authoring',
         role,

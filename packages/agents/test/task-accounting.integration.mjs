@@ -24,7 +24,6 @@ import { latestGeneration, settleAttempt } from '../src/continuity.ts';
 import { registerExtension } from '@tulipfarm/extensions';
 import { hostedCreditPricingExtension } from '../../workspace-storage/test/hosted-credit-pricing.mjs';
 
-// Budget and balance assertions here count whole credits, so they use the hosted price.
 await registerExtension(hostedCreditPricingExtension, { app: 'worker', env: {} });
 
 test('task accounting preserves work, authority and crash reservations', { timeout: 600000 }, async t => {
@@ -178,7 +177,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.fail('boundary not reached');
   };
   const engine = createTaskRuntime(runtime, model);
-  // One attempt's hold: its request bytes, including the rows.get and rows.update tool schemas, priced as input tokens.
   const heldReservation = '25000000000000';
 
   await t.test('failed admitted reads consume the limit once across replay', async () => {
@@ -431,7 +429,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         ).rows[0].pending,
         true,
       );
-      // Expire the lease directly, so a slow test host cannot let it lapse before the live checks above.
       await db.platform.query(
         `UPDATE ${table('tf_model_attempts')} SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`,
         [attempt],

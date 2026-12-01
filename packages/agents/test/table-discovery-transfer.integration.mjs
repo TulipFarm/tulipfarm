@@ -199,7 +199,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     }
     assert.fail('Execution did not converge');
   };
-  // Table titles are fixed after creation, so each schema change adds a field labelled with the change.
   const schema = (item, change) => ({
     kind: 'schema',
     tableId: item.id,
@@ -403,7 +402,6 @@ for (const scenario of ['resume', 'external-change', 'revoked-read'])
       await assert.rejects(review(), AccessDenied);
       await assert.rejects(effects(), AccessDenied);
       await assert.rejects(control('resume'), AccessDenied);
-      // Remove only the pause to exercise executor admission independently of resume.
       await f.db.platform.query(`DELETE FROM ${f.s}.tf_table_proposal_controls WHERE proposal_id=$1`, [p.id]);
       await assert.rejects(f.publish(f.ws.id, p.id), AccessDenied);
       assert.equal(await f.advance(f.ws.id, p.id), 'blocked');
@@ -604,7 +602,6 @@ test('schema.context provenance completes its own publication and rejects other 
     "Another proposal's applied revision does not satisfy schema provenance",
   );
   await assert.rejects(control(paused, 'resume'), AccessDenied);
-  // Remove only the pause to exercise executor admission independently of resume.
   await f.db.platform.query(`DELETE FROM ${f.s}.tf_table_proposal_controls WHERE proposal_id=$1`, [paused.id]);
   assert.equal(await f.advance(f.ws.id, paused.id), 'blocked');
   assert.ok(hasField((await latest()).definition, 'Other rename'));
@@ -649,7 +646,6 @@ test('transfer then chat discovery/proposal/apply uses current owner and preserv
       actor.membershipId,
       actor.userId,
     ]);
-  // Team enrollment belongs to the team's manager, not to workspace admin status.
   await f.db.platform.query(`INSERT INTO ${f.s}.tf_member_teams(team_id,membership_id,role) VALUES($1,$2,'manager')`, [
     f.team,
     f.actor.membershipId,

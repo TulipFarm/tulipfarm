@@ -1,5 +1,3 @@
-// Vendor-neutral browser privacy rules: the consent cookie and URL scrubbing. An analytics
-// extension (the `analytics` web override) uses these; TulipFarm itself sends nothing.
 export const consentKey = 'tulipfarm.analytics-consent.v2';
 const legacyKey = 'tulipfarm.analytics-consent.v1';
 export const preferencesEvent = 'tulipfarm:analytics-preferences';
@@ -16,7 +14,6 @@ function origin(value: string | undefined) {
   }
 }
 
-/** The app is wherever it is served; the website and docs origins come from the build. */
 export function siteOrigins(): SiteOrigins {
   return {
     app: typeof window !== 'undefined' ? origin(window.location?.href) : undefined,
@@ -25,7 +22,6 @@ export function siteOrigins(): SiteOrigins {
   };
 }
 
-// The consent cookie is shared with the website when the app is served from one of its subdomains.
 function consentCookieDomain(origins: SiteOrigins) {
   if (!origins.marketing) return '';
   const site = new URL(origins.marketing).hostname;
@@ -100,14 +96,11 @@ export function readConsent(): Consent {
 export function writeConsent(accepted: boolean) {
   const value = accepted && !privacySignal() ? 'accepted' : 'rejected';
   const domain = consentCookieDomain(siteOrigins());
-  // biome-ignore lint/suspicious/noDocumentCookie: synchronous consent checks must work without Cookie Store support.
   document.cookie = `${consentKey}=${value}; Path=/; Max-Age=15552000; SameSite=Lax${domain}${window.location.protocol === 'https:' ? '; Secure' : ''}`;
   try {
     localStorage.removeItem(legacyKey);
     localStorage.setItem(consentKey, value);
-  } catch {
-    /* Cookies remain the authority when localStorage is unavailable. */
-  }
+  } catch {}
   window.dispatchEvent(new Event(consentEvent));
 }
 
@@ -119,9 +112,7 @@ export function migrateConsent() {
   try {
     if (!storedConsent() && localStorage.getItem(legacyKey) === 'accepted') writeConsent(true);
     localStorage.removeItem(legacyKey);
-  } catch {
-    /* A missing preference never implies consent. */
-  }
+  } catch {}
 }
 
 export function privateEntry() {
@@ -147,7 +138,6 @@ export function safeUrl(value: string, site: Site = 'marketing', origins: SiteOr
       !privatePaths.has(url.pathname.split('/')[1] || '') &&
       !/^\/assets\/[\w.-]+\.(js|css)$/.test(url.pathname)
     ) {
-      // Workspace slugs and record identifiers are private, even in a URL.
       const parts = url.pathname.split('/').filter(Boolean);
       url.pathname =
         '/workspace' +

@@ -1,6 +1,3 @@
-// Preloaded into a browser test that run-browser-tests.ts starts in its own network namespace.
-// The namespace has only loopback, so this forwards the test database's loopback port to the
-// runner's Unix socket outside it, which forwards on to the real database.
 import { createConnection, createServer } from 'node:net';
 
 const socketPath = process.env.TULIPFARM_TEST_DATABASE_SOCKET;

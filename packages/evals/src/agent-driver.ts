@@ -13,19 +13,12 @@ type Decision = Awaited<ReturnType<AgentModel>>;
 export interface AgentDriverOptions {
   definition: z.infer<typeof agentDefinitionSchema>;
   scope: z.infer<typeof scopeSchema>;
-  /** The agent's skills, resolved for the person who started the run. */
   procedures?: ModelInput['procedures'];
-  /** The task instructions the saved agent runs under. */
   instructions: string;
-  /** One agent decision on `model`. Usage is reported through `meter`. */
   decide(model: string, input: ModelInput, signal?: AbortSignal): Promise<InferenceResult>;
-  /** Provider cost of one decision's usage in picodollars, or 0 when unknown. */
   price(model: string, usage: InferenceResult['usage']): number;
-  /** Whether a call changes nothing. */
   isRead(call: EvalToolCall): boolean;
-  /** Runs a read-only call live with the starter's access. Throws when the agent may not make it. */
   live(call: EvalToolCall): Promise<unknown>;
-  /** Decisions per reply before the run stops it as blocked. */
   maxSteps?: number;
 }
 
@@ -46,10 +39,6 @@ const callsOf = (decision: Decision): EvalToolCall[] =>
       ? decision.calls.map(item => item.call as EvalToolCall)
       : [];
 
-/**
- * Runs a saved agent the way a private agent task does, without a task: the agent decides, its read-only calls run
- * live or pinned, its approval requests are recorded and treated as approved, and every write is simulated.
- */
 export function createAgentDriver(options: AgentDriverOptions): EvalDriver {
   const maxSteps = options.maxSteps ?? 12;
   return async ({ evalCase, model, meter, signal }): Promise<DriverTranscript> => {

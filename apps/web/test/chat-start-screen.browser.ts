@@ -22,7 +22,6 @@ test(
     const origin = server.resolvedUrls.local[0];
     try {
       await page.goto(`${origin}bud-mock?start=setup`);
-      // The home offers three suggested tasks and the first setup step as bento cards.
       const recommended = page.getByRole('region', { name: 'Recommended for you', exact: true });
       const chips = recommended.getByRole('button');
       const labels = () =>
@@ -74,7 +73,6 @@ test(
       assert.deepEqual(await disabled(), [false, false, false, false]);
       const warning = page.getByRole('region', { name: 'Integration authorization', exact: true });
       assert.match(await warning.innerText(), /GitHub reads and actions with this account need renewed access/);
-      // The home keeps the composer at the bottom, so Bud docks in the header instead of a corner.
       const launcher = page.getByRole('button', { name: 'Bud. Open quick chat', exact: true });
       assert.equal(
         await page.locator('[aria-label="Workspace header"] [aria-label="Bud assistant"]').getByRole('button').count(),
@@ -185,7 +183,6 @@ test(
       }
       await page.goto(`${origin}bud-mock?start=empty`);
       await recommended.getByRole('button', { name: /Plan customer follow-ups/ }).waitFor();
-      // Three starter tasks show; the rest of the saved list stays off the home (starting-task-priority.ts).
       assert.deepEqual(await labels(), starters, 'No invented setup when the saved list is empty');
       await page.goto(`${origin}bud-mock?start=sparse`);
       await recommended.getByRole('button', { name: /Set how Bud replies to you/ }).waitFor();

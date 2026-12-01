@@ -5,7 +5,6 @@ import { searchPublicWeb, fetchPublicText } from '../src/web-fetch.ts';
 import { publicWebReceipt, publicWebUrlSchema } from '../../conversations/src/public-web.ts';
 import { parseToolCall, discoverTools } from '../src/tools.ts';
 
-/** Replaces the public web settings for one test and restores them afterwards. */
 function usePublicWeb(t, settings) {
   const names = ['HUNTSMAN_ENDPOINT', 'HUNTSMAN_TOKEN', 'HUNTSMAN_TOKEN_FILE', 'SEARXNG_ENDPOINT'];
   const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));

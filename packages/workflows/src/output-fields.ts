@@ -63,7 +63,6 @@ export function stepValueEntries(step: Step): { value: Value; path: (string | nu
   }
 }
 
-/** Undefined means impossible; unknown means the runtime alone can decide. */
 export function outputAt(shape: OutputShape, path: readonly string[]): OutputShape | undefined {
   let current: OutputShape | undefined = shape;
   for (const part of path) {
@@ -87,7 +86,6 @@ export function outputAt(shape: OutputShape, path: readonly string[]): OutputSha
 
 function literalShape(value: unknown, depth = 0): OutputShape {
   if (depth >= 16) return unknown;
-  // Arrays can contain unlike items; their contents are not a uniform schema.
   if (Array.isArray(value)) return array(unknown);
   if (value !== null && typeof value === 'object')
     return object(
@@ -115,7 +113,6 @@ function tableValueShape(kind: string): OutputShape {
   }
 }
 
-/** Describes successful receipts, not waiting receipts or examples from a run. */
 export function stepOutputShapes(steps: readonly Step[], tables: readonly OutputTable[] = []) {
   const outputs = new Map<string, OutputShape>();
   const valueShape = (value: Value) =>

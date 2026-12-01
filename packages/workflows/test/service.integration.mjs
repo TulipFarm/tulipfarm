@@ -48,7 +48,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       await service.save(w.id, w.userId, id, { revision, expectedRevision: null, definition });
       await service.save(w.id, w.userId, id, { revision, expectedRevision: null, definition });
       assert.equal((await service.list(w.id, w.userId))[0].definition.name, 'Review order');
-      // Chat runs read-only tools side by side, so workflow reads must share the authorization lock.
       const reader = await connect(db.login(w));
       try {
         await reader.query(`BEGIN; SELECT id FROM ${table('tf_authorization_lock')} WHERE id=1 FOR SHARE`);
@@ -180,7 +179,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
                     return typeof value === 'function' ? value.bind(client) : value;
                   }
                   return async (sql, params) => {
-                    // The run row is already written when the audience insert fails, so the rollback has partial work to discard.
                     if (
                       typeof sql === 'string' &&
                       sql.includes('INSERT INTO') &&

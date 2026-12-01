@@ -3,21 +3,14 @@ import { createServer, request as httpRequest, type IncomingMessage, type Server
 import { connect, isIP, type AddressInfo, type Socket } from 'node:net';
 
 export type EgressOptions = {
-  /** Whether Chromium may connect to this resolved address. */
   allowed: (address: string) => boolean;
   resolve?: (host: string) => Promise<string[]>;
-  /** Whether Chromium may reach this host name at all, such as only a session's allowed sites. */
   host?: (hostname: string) => boolean;
 };
 
 const resolveAll = async (host: string) =>
   (await lookup(host, { all: true, verbatim: true })).map(item => item.address);
 
-/**
- * The only way out for Chromium. Each connection, including every redirect hop and websocket, is resolved here once,
- * checked, and opened to that same address, so neither a redirect nor a DNS answer that changes can reach a private
- * network.
- */
 export async function startEgressProxy(options: EgressOptions) {
   const resolve = options.resolve ?? resolveAll;
 
@@ -29,7 +22,6 @@ export async function startEgressProxy(options: EgressOptions) {
     return addresses[0]!;
   }
 
-  // Upstream requests and tunnels, so a cancelled request or a shutdown never leaves one open.
   const open = new Set<{ destroy: () => unknown }>();
   function track<T extends { destroy: () => unknown; once: (event: 'close', listener: () => void) => unknown }>(
     item: T,
@@ -108,7 +100,6 @@ export async function startEgressProxy(options: EgressOptions) {
       client.once('close', () => upstream.destroy());
     })();
   });
-  // Chromium tunnels websockets with CONNECT; a plain upgrade through the proxy is refused.
   server.on('upgrade', (_request: IncomingMessage, socket: Socket) => socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'));
 
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done));

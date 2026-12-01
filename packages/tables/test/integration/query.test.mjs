@@ -12,7 +12,6 @@ import { createTableWithRows, tableDefinition, textField } from '../fixture.mjs'
 
 const option = label => ({ id: randomUUID(), label, retired: false });
 
-// A reference evaluator for the documented semantics. SQL results must agree with it row for row.
 function matches(definition, node, values) {
   if (node.kind === 'all') return node.nodes.every(child => matches(definition, child, values));
   if (node.kind === 'any') return node.nodes.some(child => matches(definition, child, values));

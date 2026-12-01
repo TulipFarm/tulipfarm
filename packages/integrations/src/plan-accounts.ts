@@ -1,15 +1,10 @@
 import type { AuthorizationTransaction } from '@tulipfarm/access';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 
-/**
- * A member's several accounts of one plan provider. Each provider module stores its own sign-ins; these helpers keep
- * the per-member limit and record which connections chats and coding runs may use.
- */
 export const maxPlanAccounts = 5;
 export const planUses = ['chat', 'coding'] as const;
 export type PlanUse = (typeof planUses)[number];
 
-// Workspaces below this common migration keep one connection per provider and have no use columns.
 const planAccountsVersion = 89;
 export const hasPlanAccounts = (tx: object) =>
   ((tx as { commonVersion?: number }).commonVersion ?? 0) >= planAccountsVersion;
@@ -17,7 +12,6 @@ export const hasPlanAccounts = (tx: object) =>
 const connections = (tx: AuthorizationTransaction) => qualified(tx.schema, 'tf_subscription_connections');
 export const useColumn = (use: PlanUse) => (use === 'chat' ? 'use_for_chat' : 'use_for_coding');
 
-/** How many of the member's connections of `provider` are signed in, other than `except`. */
 export async function liveAccounts(
   tx: AuthorizationTransaction,
   membershipId: string,
@@ -32,7 +26,6 @@ export async function liveAccounts(
   return Number((result.rows[0] as { count: number }).count);
 }
 
-/** The generation a new connection starts at, above the member's others so no two share a credential binding. */
 export async function nextGeneration(tx: AuthorizationTransaction, membershipId: string, provider: string) {
   const result = await tx.client.query(
     `SELECT COALESCE(max(generation),0)+1 AS next FROM ${connections(tx)} WHERE owner_membership_id=$1 AND provider=$2`,
@@ -41,7 +34,6 @@ export async function nextGeneration(tx: AuthorizationTransaction, membershipId:
   return Number((result.rows[0] as { next: number }).next);
 }
 
-/** Turns `connectionId` on or off for chats, coding runs or both. Other connections keep their choices. */
 export async function setUses(
   tx: AuthorizationTransaction,
   connectionId: string,

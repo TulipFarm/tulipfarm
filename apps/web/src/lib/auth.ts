@@ -14,8 +14,6 @@ export const authClient = createAuthClient({
     magicLinkClient(),
     inferAdditionalFields({ user: { lastModelFamilyId: { type: 'string', required: false } } }),
   ],
-  // Look fetch up per call so the dev mocks, which patch it after this module loads, also answer auth.
-  // The first session check takes the request index.html started (vite.config.ts earlyRequests).
   fetchOptions: {
     credentials: 'include',
     customFetchImpl: (input, init) => takeEarlySession(input, init) ?? fetch(input, init),
@@ -32,10 +30,8 @@ declare global {
 function takeEarlySession(input: RequestInfo | URL, init: RequestInit | undefined) {
   const early = globalThis.window?.__tfSession;
   if (!early || (init?.method ?? 'GET').toUpperCase() !== 'GET') return undefined;
-  // The HTML's API origin comes from the build env; a client built with another origin asks again.
   if (new URL(input instanceof Request ? input.url : String(input), location.href).href !== early.url) return undefined;
   delete globalThis.window?.__tfSession;
-  // A failed early request retries once on the network, so it fails no differently than a normal check.
   return early.response.catch(() => fetch(input, init));
 }
 
@@ -43,7 +39,6 @@ function hasUnsafeCharacters(value: string) {
   return /[\\\s]/.test(value) || Array.from(value).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
 }
 
-// Signed-in pages outside a workspace. Their first segments are reserved from workspace slugs.
 function isAccountDestination(pathname: string) {
   if (
     pathname === '/_chat' ||
@@ -110,8 +105,6 @@ interface SessionStore {
   get(): SessionState;
   listen(listener: (value: SessionState) => void): () => void;
 }
-// The store behind authClient.useSession(). Route guards read it too, so a guard check
-// and the mounted hook share one request instead of fetching the session separately.
 const sessionAtom = authClient.$store.atoms.session;
 if (!sessionAtom) throw new Error('Better Auth session store is unavailable');
 const sessionStore: SessionStore = sessionAtom;
@@ -123,7 +116,6 @@ export function sessionIdentity(session: Session | null) {
   return session ? JSON.stringify([session.session.id, session.user.id, session.user.name]) : 'signed-out';
 }
 
-/** True when route guards already evaluated this identity or are evaluating the current session now. */
 export function routeGuardsSaw(identity: string) {
   return pendingCheck !== undefined || checkedIdentity === identity;
 }
@@ -151,9 +143,7 @@ const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 async function checkSession() {
   try {
-    // Mounting starts the store's refresh manager; its mount fetch joins the refetch below.
     guardHold ??= sessionStore.listen(() => {});
-    // Join a request already in flight; a refetch would cancel it after it reached the API.
     if (!sessionStore.get().isRefetching) await sessionStore.get().refetch();
     let { data, error } = await settledSession();
     for (const delay of sessionRetryDelays) {
@@ -162,8 +152,6 @@ async function checkSession() {
       if (!sessionStore.get().isRefetching) await sessionStore.get().refetch();
       ({ data, error } = await settledSession());
     }
-    // A dropped connection or server error says nothing about the session. Better Auth keeps
-    // the last good session in that case, so keep using it; only a 401 clears it.
     if (error && error.status !== 401 && !data) throw new SessionCheckError(error.status);
     checkedIdentity = sessionIdentity(data);
     return data;
@@ -172,7 +160,6 @@ async function checkSession() {
   }
 }
 
-/** Guards keep the session store mounted until the session layout subscribes, so mounting it does not refetch. */
 export function releaseGuardSessionHold() {
   guardHold?.();
   guardHold = undefined;

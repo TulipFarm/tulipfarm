@@ -31,20 +31,14 @@ type SetupProps = {
   api: McpApi;
   capabilities: Capabilities;
   entry?: CatalogEntry | undefined;
-  /** A chat's suggestion. It sets up a personal integration only. */
   proposal?: { name: string; endpoint: string; authentication: 'oauth' | 'secrets' | 'none' } | undefined;
-  /** A chat's suggestion to run a package. It sets up a personal integration only. */
   packageProposal?: { name: string; package: McpPackage; settings: HostedSetting[]; egress: string[] } | undefined;
   integration?: Integration | undefined;
-  /** Who the new connection is for; sharing with everyone includes people who join later. */
   ownership?: 'personal' | 'shared' | undefined;
-  /** Opens the package form without a suggestion or catalog listing. */
   hosted?: boolean | undefined;
-  /** Switches a server added by hand to the package form. */
   runPackage?: (() => void) | undefined;
   close: () => void;
   saved: (id: string) => void;
-  /** Receives the provider sign-in link when OAuth setup starts. */
   authorizing?: ((id: string, authorizationUrl: string) => void) | undefined;
 };
 
@@ -644,7 +638,6 @@ const keyLabels = {
   secrets: 'Saved secret',
 };
 
-/** "https://mcp.acme-tools.com/mcp" → "Acme-tools". */
 export function nameFromEndpoint(endpoint: string) {
   try {
     const parts = new URL(endpoint.trim()).hostname

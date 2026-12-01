@@ -10,7 +10,6 @@ import { connect, fixture } from './fixture.mjs';
 const credit = 1_000_000_000_000n;
 const balanceTable = schema => qualified(schema, 'tf_test_gate_balance');
 
-// A gate that keeps its own per-workspace balance, created when TulipFarm provisions the workspace.
 const gate = {
   async available(tx) {
     return BigInt(

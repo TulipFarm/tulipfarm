@@ -36,7 +36,6 @@ import { McpToolsTab } from './tools-tab';
 type Tab = 'overview' | 'tools' | 'access' | 'advanced';
 const connecting: Integration['status'][] = ['setup', 'oauth-pending', 'registration-required', 'discovering'];
 
-/** The page for one MCP app: a curated app such as Linear, or a server someone connected (`mcp-<id>`). */
 export function McpAppPage({
   workspaceId,
   slug,
@@ -183,7 +182,6 @@ function Hero({
   );
 }
 
-/** "Just me" or "Everyone", asked only of people who can share. Everyone else connects for themselves in one click. */
 export function useOwnershipChoice(capabilities: Capabilities, connect: (ownership: Ownership) => void, signIn = true) {
   const [asking, setAsking] = useState(false);
   const [ownership, setOwnership] = useState<Ownership>('personal');

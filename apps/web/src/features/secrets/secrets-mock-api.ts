@@ -12,10 +12,6 @@ const secretRequestId = '28282828-2828-4828-8828-282828282828';
 const turnId = '29292929-2929-4929-8929-292929292929';
 const hour = 3_600_000;
 
-/**
- * Local demo data for secrets, served under /bud-mock with `?start=secrets`. `secrets-other` shows the chat as a
- * member the request is not addressed to, and `secrets-off` shows the workspace with secrets turned off.
- */
 export function createSecretsMock(scenario: string) {
   const now = Date.now();
   const at = (offset: number) => new Date(now + offset).toISOString();

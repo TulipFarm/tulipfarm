@@ -222,7 +222,6 @@ const toolAreaNames: Record<string, string> = {
   atlassian: 'Atlassian',
   mcp: 'Connected apps',
 };
-/** A short product name for a tool, without its arguments, such as "Knowledge" or "Slack". */
 export function toolDisplayName(tool: string) {
   return toolAreaNames[currentToolName(tool).split('.')[0] ?? ''] ?? 'a tool';
 }
@@ -496,7 +495,6 @@ function mcpSearchLabel(call: unknown) {
 }
 
 const apiCallShape = z.object({ method: z.string().regex(/^[A-Z]{3,7}$/), url: z.string() });
-/** "GET host/path" without the query, which may carry a secret placement. */
 function apiCallLabel(call: unknown) {
   const parsed = apiCallShape.safeParse(call);
   if (!parsed.success || !URL.canParse(parsed.data.url)) return null;
@@ -504,7 +502,6 @@ function apiCallLabel(call: unknown) {
   return `${parsed.data.method} ${url.host}${url.pathname === '/' ? '' : url.pathname}`;
 }
 
-/** `review` marks a change that waited for its member's approval, which the chat shows as a review card. */
 export const apiCallReceiptSchema = z.union([
   z.object({ httpStatus: z.int().min(100).max(599), review: z.literal(true).optional() }),
   z.object({ error: z.string().max(64), review: z.literal(true).optional() }),
@@ -516,7 +513,6 @@ const apiCallOutputSchema = z.object({
     z.object({ status: z.literal('failed'), code: z.string().max(64) }),
   ]),
 });
-/** The HTTP status of a sent API call, or the error code of a failed one; never the body, headers or URL. */
 export function apiCallReceipt(
   tool: string,
   output: unknown,
@@ -548,7 +544,6 @@ export const executionReceiptSchema = z.object({
 export type ExecutionReceipt = z.infer<typeof executionReceiptSchema>;
 const executionCallSchema = executionReceiptSchema.pick({ language: true, code: true });
 const executionOutputSchema = z.object({ result: executionReceiptSchema.shape.result.unwrap() });
-/** The code an `execution.run` call ran and, once it ended, what it printed. */
 export function executionReceipt(tool: string, call: unknown, output: unknown): ExecutionReceipt | null {
   if (tool !== 'execution.run') return null;
   const parsed = executionCallSchema.safeParse(call);
@@ -597,7 +592,6 @@ export function toolOutcomeStatus(output: unknown): z.infer<typeof activityStatu
   if (!parsed.success) return 'completed';
   const value = parsed.data;
   if (value.status === 'pending') return value.error === 'execution-outcome-unknown' ? 'unknown' : 'waiting';
-  // Chat declined to add rows that are already in the table: nothing was missing, so nothing failed.
   if (value.error === 'rows-already-added') return 'completed';
   if (value.error != null || value.code === 'access-denied' || value.code === 'tool-failed')
     return value.error === 'access-denied' || value.code === 'access-denied' ? 'blocked' : 'failed';

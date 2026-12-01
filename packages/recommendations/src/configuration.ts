@@ -16,7 +16,6 @@ const configurationSchema = z.object({
   periodSeconds: z.coerce.number().int().min(1).max(31_536_000),
 });
 
-/** Recommendations run when a RECOMMENDATION_ setting is set and the model catalog has a recommendation model. */
 export function recommendationConfiguration(env: NodeJS.ProcessEnv = process.env) {
   if (!Object.keys(env).some(key => key.startsWith('RECOMMENDATION_') && env[key])) return null;
   const family = loadModelCatalog(env).role('recommendation')?.id;

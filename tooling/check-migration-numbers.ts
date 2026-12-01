@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Each stream's LATEST file names its newest migration. Two pull requests that add the same number both rewrite that
-// one line, so git refuses to merge the second instead of both landing.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -40,7 +38,6 @@ function mergedTree(base) {
   try {
     return git('merge-tree', '--write-tree', '--no-messages', base, 'HEAD').split('\n')[0];
   } catch (error) {
-    // Exit status 1 means the merge has conflicts; the first line is still the merged tree.
     if (error.status === 1 && error.stdout) return error.stdout.split('\n')[0];
     throw error;
   }

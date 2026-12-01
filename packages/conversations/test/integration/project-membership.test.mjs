@@ -38,7 +38,6 @@ test('project roles grant no admin access, require a manager handoff, and follow
     assert.deepEqual((await projects.read(w.id, creator.user, id)).members, [
       { membershipId: creator.id, userId: creator.user, role: 'manager' },
     ]);
-    // An unrelated workspace admin cannot list, read, edit, or add themselves.
     assert.deepEqual(await projects.list(w.id, w.userId), []);
     await assert.rejects(projects.read(w.id, w.userId, id), /Resource not found/);
     await assert.rejects(
@@ -56,12 +55,10 @@ test('project roles grant no admin access, require a manager handoff, and follow
       projects.edit(w.id, reader.user, id, { expectedRevision: 0, name: 'Stolen', instructions: '', archived: false }),
       /Resource not found/,
     );
-    // A member who leaves cannot promote themselves on the way out.
     await projects.member(w.id, reader.user, id, { membershipId: reader.id, role: 'manager', removed: true });
     await assert.rejects(projects.read(w.id, reader.user, id), /Resource not found/);
     await projects.member(w.id, creator.user, id, { membershipId: reader.id, role: 'member', removed: false });
     assert.equal((await projects.read(w.id, reader.user, id)).project.manager, false);
-    // The last manager cannot leave or step down before handing off.
     await assert.rejects(
       projects.member(w.id, creator.user, id, { membershipId: creator.id, role: 'manager', removed: true }),
       /project-manager-required/,
@@ -78,7 +75,6 @@ test('project roles grant no admin access, require a manager handoff, and follow
       projects.member(w.id, reader.user, id, { membershipId: reader.id, role: 'manager', removed: true }),
       /project-manager-required/,
     );
-    // An unexpected departure leaves the project managerless and locked; admins cannot take it over.
     await f.db.platform.query(`UPDATE ${f.table('tf_memberships')} SET removed_at=now() WHERE id=$1`, [reader.id]);
     await f.db.platform.query(`INSERT INTO ${f.table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'member')`, [
       randomUUID(),

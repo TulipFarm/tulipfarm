@@ -67,7 +67,6 @@ export function ModelAvailability({
   userId: string;
   workspaceId: string;
   families: ModelCatalogFamily[];
-  /** Image models, listed after the chat families with the same access switch. */
   imageModels?: ModelCatalogImageModel[];
   admin: boolean;
   concealed: boolean;

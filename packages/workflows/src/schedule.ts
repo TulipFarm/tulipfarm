@@ -18,9 +18,7 @@ export function nextOccurrence(trigger: Trigger, now: Date): string | null {
     case 'record':
       if (trigger.field.kind === 'date')
         new Intl.DateTimeFormat('en', { timeZone: trigger.field.timezone }).format(now);
-      // The sweep reads the table when this comes due, then waits for the earliest record occurrence.
       return now.toISOString();
-    // The sweep reads changes when this comes due, then every minute after.
     case 'row':
       return now.toISOString();
     case 'webhook':

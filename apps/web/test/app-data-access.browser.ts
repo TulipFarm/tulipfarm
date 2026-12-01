@@ -86,7 +86,6 @@ const initialViews = () => [
     approvedAt: null,
     blockers: ['not-approved'],
   }),
-  // The API lists blockers in this order: app-not-serving, not-approved, view-unresolvable.
   dataView(3, null, { approvedBy: null, approvedAt: null, blockers: ['not-approved', 'view-unresolvable'] }),
   dataView(5, tables.returns, {
     sharedBy: null,
@@ -107,7 +106,6 @@ async function open({ role = 'admin', appRole = 'edit', failingList = false } = 
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
-  // refusals maps a view id to the view as it stands when the API refuses a share or approval with 404.
   const state = { views: initialViews(), writes: [], errors: [], failing: failingList, refusals: new Map() };
   const summary = { ...app, role: appRole };
   page.on('pageerror', error => state.errors.push(error.message));
@@ -211,7 +209,6 @@ test(
       await page.getByRole('link', { name: 'Data access' }).click();
       await page.waitForURL(/\/data-access$/);
 
-      // A read that keeps failing offers a retry, and the retry shows the list.
       await page.getByRole('heading', { name: 'Couldn’t load data access.' }).waitFor({ timeout: 30_000 });
       state.failing = false;
       await page.getByRole('button', { name: 'Try again' }).click();
@@ -234,7 +231,6 @@ test(
       await feedback.getByText('Shared by Grace on Nov 12, 2026').waitFor();
       await feedback.getByRole('button', { name: 'Approve Feedback data view' }).waitFor();
 
-      // A broken view says so before any other blocker and offers only Stop sharing.
       const deleted = card(page, 'Unavailable table');
       await deleted
         .getByText('The table was deleted. Stop sharing this view, then create a new data view from another table.')
@@ -247,7 +243,6 @@ test(
         .waitFor();
       assert.equal(await returns.getByRole('button', { name: 'Share with this app' }).count(), 0);
 
-      // Create a view on Orders: it starts unshared and gives the app nothing.
       await page.getByRole('button', { name: 'Create data view' }).click();
       const form = page.getByRole('dialog', { name: 'New data view' });
       await form.getByRole('combobox').first().click();
@@ -265,7 +260,6 @@ test(
       const orders = card(page, 'Orders');
       await orders.getByText('This view isn’t shared with the app.').waitFor();
 
-      // Cancelling the confirmation changes nothing.
       await orders.getByRole('button', { name: 'Share with this app' }).click();
       const shareDialog = page.getByRole('alertdialog', { name: 'Share Orders data view with this app?' });
       await shareDialog.getByRole('button', { name: 'Cancel' }).click();
@@ -313,7 +307,6 @@ test(
       const broke = view => ({ ...view, blockers: [...view.blockers, 'view-unresolvable'] });
       const changed = 'This data view or its table was removed or changed. The list now shows its current state.';
 
-      // The feedback table changes while the admin reads the list.
       state.refusals.set(id('d0', 2), broke);
       const feedback = card(page, 'Feedback');
       await feedback.getByRole('button', { name: 'Approve Feedback data view' }).click();
@@ -328,7 +321,6 @@ test(
         .waitFor();
       assert.equal(await feedback.getByRole('button', { name: 'Approve Feedback data view' }).count(), 0);
 
-      // An unchanged view refused with 404 means the sharer lacks rights on the table.
       state.views[0] = {
         ...state.views[0],
         sharedBy: null,
@@ -346,7 +338,6 @@ test(
       await share.getByText('You can’t share this table.', { exact: false }).waitFor();
       await share.getByRole('button', { name: 'Cancel' }).click();
 
-      // The same refusal after the table was deleted names the change instead.
       state.refusals.set(id('d0', 1), view => ({ ...broke(view), table: null }));
       await customers.getByRole('button', { name: 'Share with this app' }).click();
       await share.getByRole('button', { name: 'Share' }).click();

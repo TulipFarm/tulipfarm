@@ -62,7 +62,6 @@ const activities: Record<string, string> = {
   compute: 'Compute',
   other: 'Other',
 };
-// Storage and compute charges name what they measured in place of a model.
 const resourceModels: Record<string, string> = {
   'storage-database': 'Database storage',
   'storage-objects': 'File storage',
@@ -93,7 +92,6 @@ function glyph(Icon: ComponentType<{ size?: number; 'aria-hidden'?: boolean }>, 
   );
 }
 
-/** Names and icons for every group value in a report, from its labels and the workspace's members. */
 export function usageDimensions(report: UsageReport, members: ReadonlyMap<string, Member>) {
   const memberName = (id: string) => {
     if (id === 'others') return 'Other members';

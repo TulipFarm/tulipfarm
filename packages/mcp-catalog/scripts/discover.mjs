@@ -1,6 +1,3 @@
-// Lists servers added to the official MCP Registry in the last N days (default 8) under a company's own
-// domain name, with a hosted URL, that the catalog doesn't have yet. A person checks each one is official.
-// Usage: node scripts/discover.mjs [days]
 import { appendFileSync, readFileSync, readdirSync } from 'node:fs';
 
 const days = Number(process.argv[2] ?? 8);

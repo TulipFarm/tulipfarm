@@ -8,7 +8,6 @@ import type { ConversationApi, MaintenanceView } from './conversation-api';
 
 type Maintenance = NonNullable<MaintenanceView['maintenance']>;
 
-/** The quiet line for a recap that needs attention, or null when the recap is routine. */
 export function maintenanceProblem(maintenance: Maintenance) {
   if (maintenance.errorCode) return maintenanceReason(maintenance.errorCode);
   switch (maintenance.state) {
@@ -23,10 +22,6 @@ export function maintenanceProblem(maintenance: Maintenance) {
   }
 }
 
-/**
- * Sits after the last message of a closed chat. It stays silent while the recap is pending, shows a
- * divider once the recap is saved to Knowledge, and a muted line with recovery actions if it is stuck.
- */
 export function ChatMaintenance({
   api,
   chatId,

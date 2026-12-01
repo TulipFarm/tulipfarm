@@ -26,7 +26,6 @@ import {
 
 type Transaction = Parameters<Parameters<SlackRuntime['transaction']>[2]>[0];
 const compatibility = commonCompatibility;
-/** A message that cannot be admitted yet: its sender is not allowed now, or the workspace is out of credits. */
 const held = (error: unknown) =>
   error instanceof AccessDenied ||
   error instanceof CreditsExhausted ||
@@ -56,7 +55,6 @@ export function createSlackDirectMessages(options: {
   cipher: ReturnType<typeof slackCredentialCipher>;
   fetcher?: typeof fetch;
   modelFamilyId?: string;
-  /** Reads shared files as attachments; without it files are named, not read. */
   files?: SlackFileReading;
 }) {
   const { runtime, cipher, files: reading } = options;
@@ -72,19 +70,12 @@ export function createSlackDirectMessages(options: {
       return operation(tx);
     });
   }
-  // Polling runs every few seconds for every workspace, so it only shares the authorization lock; admission and
-  // delivery still take it exclusively.
   async function poll<T>(workspaceId: string, operation: (tx: Transaction) => Promise<T>) {
     return runtime.transaction(z.uuid().parse(workspaceId), compatibility, async tx => {
       await lockAuthorization(tx, 'read');
       return operation(tx);
     });
   }
-  /**
-   * Admits one held message as a chat turn. With `files` set to 'defer', a message that shares files is checked but
-   * not admitted, returning 'files' so its files are downloaded outside the dispatch pass. With 'failed', every
-   * shared file is named as not read. `adopted` collects the object keys of staged files that became attachments.
-   */
   async function admit(
     workspaceId: string,
     eventId: string,
@@ -146,7 +137,6 @@ export function createSlackDirectMessages(options: {
           : files === 'defer'
             ? null
             : files;
-      // Files that are read leave the text as attachments; files that are not keep a line naming why.
       const unread = (share?.unread ?? []).map(({ file, reason }) => ({ line: file.line, replacement: reason }));
       const read = (share?.staged ?? []).map(({ file }) => ({ line: file.line, replacement: '' }));
       let text = share ? slackMessageTextWithFiles(message, [...unread, ...read]) : slackMessageText(message);
@@ -262,11 +252,6 @@ export function createSlackDirectMessages(options: {
       return true;
     });
   }
-  /**
-   * Admits held messages without downloading anything. A message that shares files, where files are read, is
-   * returned instead, for `admitFiles` to download and admit in its own activity; later messages in its thread wait
-   * for it. One message's failure is reported without holding up messages in other threads.
-   */
   async function admitPending(workspaceId: string) {
     const candidates = await poll(workspaceId, async tx =>
       z.array(z.object({ id: z.uuid(), root: z.string().nullable() })).parse(
@@ -304,10 +289,6 @@ export function createSlackDirectMessages(options: {
     }
     return { files, failures };
   }
-  /**
-   * Downloads the files shared in one held message, stores them, and admits the message with them as attachments.
-   * Bytes that did not become an attachment are removed, whatever the outcome.
-   */
   async function admitFiles(value: unknown) {
     const work = slackPromptWorkSchema.parse(value);
     const share = shared
@@ -330,10 +311,6 @@ export function createSlackDirectMessages(options: {
       if (shared && share) await discardSlackFiles(shared, work.workspaceId, share, adopted);
     }
   }
-  /**
-   * Admits a held message whose files could not be read on any attempt, with each file named as not read, so the
-   * sender gets a reply and later messages in its thread are no longer held behind it.
-   */
   async function admitUnreadFiles(value: unknown) {
     const work = slackPromptWorkSchema.parse(value);
     try {

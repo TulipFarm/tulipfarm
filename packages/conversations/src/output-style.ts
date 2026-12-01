@@ -5,13 +5,11 @@ import { outputStyleSchema, type OutputStyle } from './bud-contracts.ts';
 
 const outputStyleVersion = 122;
 
-/** Whether the workspace has the output style columns. Older workspaces reply in the plain style. */
 export const outputStylesInstalled = (tx: { schema: string; commonVersion?: number }) =>
   Number(tx.commonVersion ?? 0) >= outputStyleVersion;
 
 export type ChosenOutputStyle = { style: Exclude<OutputStyle, 'plain'>; custom?: string };
 
-/** The member's chosen style for Bud's replies, or undefined for the plain default. */
 export async function readOutputStyle(
   tx: AuthorizationTransaction & { commonVersion?: number },
   actor: Pick<HumanActor, 'membershipId'>,

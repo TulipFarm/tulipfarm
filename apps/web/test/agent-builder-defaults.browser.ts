@@ -53,7 +53,6 @@ async function environment(t, fromDirectory = false) {
     );
     throw error;
   }
-  // Wait for the step to open: the other steps' panels stay mounted, and may share field names.
   const step = async name => {
     const tab = page.getByRole('tab', { name: new RegExp(name) }).first();
     await tab.click();

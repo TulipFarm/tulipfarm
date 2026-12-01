@@ -31,7 +31,6 @@ const comparisonSchema = z.union([
   z.strictObject({ fieldId: fieldIdSchema, op: z.enum(['is-null', 'not-null']) }),
 ]);
 
-/** Rows a view reaches: every comparison holds. An empty list reaches every row. */
 export const rowPredicateSchema = z.strictObject({ all: z.array(comparisonSchema).max(16) });
 export type RowPredicate = z.infer<typeof rowPredicateSchema>;
 
@@ -54,14 +53,9 @@ const dataViewObject = z.strictObject({
     ),
 });
 
-/** A view a member asks for, before it has an id. */
 export const dataViewDraftSchema = dataViewObject.omit({ id: true });
 export type DataViewDraft = z.infer<typeof dataViewDraftSchema>;
 
-/**
- * A field the predicate compares with a parameter by anything but `eq` although the view does not list it. An app
- * could binary-search such a field's hidden values by varying the parameter.
- */
 export function rangedHiddenField(view: Pick<DataViewDraft, 'fieldIds' | 'predicate'>) {
   return view.predicate.all.find(
     comparison =>
@@ -72,26 +66,21 @@ export function rangedHiddenField(view: Pick<DataViewDraft, 'fieldIds' | 'predic
   )?.fieldId;
 }
 
-/** What one app may do with one table: the listed fields, the rows `predicate` reaches, and `actions`. */
 export const dataViewSchema = dataViewObject.refine(view => rangedHiddenField(view) === undefined, {
   message: 'A parameter may only test a field the view does not list for equality',
   path: ['predicate'],
 });
 export type DataView = z.infer<typeof dataViewSchema>;
 
-/** Values an app supplies for the predicate's parameters. They narrow the view's rows and never widen them. */
 export const dataViewParametersSchema = z
   .record(parameterNameSchema, literalSchema)
   .refine(parameters => Object.keys(parameters).length <= 16, 'Too many parameters');
 export type DataViewParameters = z.infer<typeof dataViewParametersSchema>;
 
-/** Field kinds a view may list. Relationship and file values reach other assets, which a view does not grant. */
 const viewKinds: readonly string[] = [...scalarKinds, 'multi-select'];
 
-/** One request's reach: the view's fields as the table defines them now, and its predicate as SQL. */
 export type DataViewScope = { fields: TableField[]; predicates: string[]; parameters: unknown[] };
 
-/** The first field of `view` that `definition` lacks or holds with a kind the view cannot use there. */
 export function unresolvedDataViewField(
   view: Pick<DataViewDraft, 'fieldIds' | 'predicate'>,
   definition: TableDefinition,
@@ -109,7 +98,6 @@ function viewFields(view: DataView, definition: TableDefinition) {
   return view.fieldIds.map(id => definition.fields.find(field => field.id === id)!);
 }
 
-/** Resolves `view` for `action` against the table's current `definition`. Anything that does not resolve exactly denies. */
 export function dataViewScope(
   view: DataView,
   definition: TableDefinition,
@@ -145,18 +133,15 @@ export function dataViewScope(
 
 const listed = (scope: DataViewScope, fieldId: string) => scope.fields.some(field => field.id === fieldId);
 
-/** Throws AccessDenied when a query filters or sorts on a field outside the view. Search covers only view text fields. */
 export function requireViewQuery(scope: DataViewScope, query: RecordQuery) {
   if (query.filters.some(filter => !listed(scope, filter.fieldId))) throw new AccessDenied();
   if (query.sort && !listed(scope, query.sort.fieldId)) throw new AccessDenied();
 }
 
-/** Throws AccessDenied when a write sets a field outside the view. */
 export function requireViewWrite(scope: DataViewScope, values: TableValues) {
   if (Object.keys(values).some(fieldId => !listed(scope, fieldId))) throw new AccessDenied();
 }
 
-/** The values a view shows: only its fields, whatever else the row holds. */
 export function projectValues(scope: DataViewScope, values: TableValues): TableValues {
   return Object.fromEntries(scope.fields.flatMap(field => (field.id in values ? [[field.id, values[field.id]!]] : [])));
 }

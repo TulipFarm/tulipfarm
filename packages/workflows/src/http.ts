@@ -43,7 +43,6 @@ const hextets = (address: string) => {
 
 const ipv4 = (high: number, low: number) => [high >> 8, high & 255, low >> 8, low & 255].join('.');
 
-// IPv6 forms that carry an IPv4 destination: mapped, translated, compatible, NAT64, and 6to4.
 const embeddedIpv4 = (parts: number[]) => {
   const zero = (from: number, to: number) => parts.slice(from, to).every(part => part === 0);
   if ((zero(0, 5) && parts[5] === 0xffff) || (zero(0, 4) && parts[4] === 0xffff && parts[5] === 0) || zero(0, 6))
@@ -61,7 +60,6 @@ const privateAddress = (address: string): boolean => {
   return embedded ? blocked.check(embedded, 'ipv4') : blocked.check(address.replace(/%.*$/, ''), 'ipv6');
 };
 
-/** A Node or OpenSSL error code such as ENOTFOUND or CERT_HAS_EXPIRED; never a message, which can carry the URL. */
 const failureReason = (error: unknown) => {
   const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : 'unknown';
@@ -95,7 +93,6 @@ export async function requestHttp(input: {
   if (!addresses.length || addresses.some(({ address }) => privateAddress(address)))
     throw new HttpStepError('egress-denied');
   const address = addresses[0]!;
-  // Connect only to the addresses checked above. Node asks for every address when it races IPv4 and IPv6.
   const pinned: LookupFunction = (_hostname, options, callback) => {
     if (options.all) callback(null, addresses);
     else callback(null, address.address, address.family);
@@ -114,7 +111,6 @@ export async function requestHttp(input: {
       url,
       {
         method: input.method,
-        // Some APIs, such as GitHub's, reject requests without a User-Agent; a step's own header wins.
         headers: Object.keys(input.headers).some(name => name.toLowerCase() === 'user-agent')
           ? input.headers
           : { 'user-agent': 'TulipFarm-Workflows/1', ...input.headers },

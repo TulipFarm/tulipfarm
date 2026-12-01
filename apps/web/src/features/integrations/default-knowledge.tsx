@@ -104,7 +104,6 @@ const retrying = new Set(['rate-limited', 'transient', 'provider', 'unavailable'
 const quota = new Set(['quota', 'resource-limited']);
 
 type Problem = { badge: string; message: string; recovery: 'reconnect' | 'check' | 'retry' };
-/** Discovery failures come first; otherwise a source-wide provider import failure is the problem to show. */
 function failureOf(intent: DefaultKnowledgeIntent) {
   if (intent.syncState === 'failed' && intent.failure) return { failure: intent.failure, importing: false };
   if (intent.ingestion.state === 'failed') return { failure: intent.ingestion.failure ?? 'provider', importing: true };
@@ -164,7 +163,6 @@ type Repair =
   | { kind: 'hint'; text: string; recheck?: () => Promise<void> }
   | null;
 
-/** The provider's own repair flow for the exact account behind an intent, or where to repair it when this person can't. */
 function useRepair(workspaceId: string, product: DefaultKnowledgeProduct, accountKey: string, wanted: boolean): Repair {
   const atlassianProduct = product === 'jira' || product === 'confluence';
   const github = useGitHubAccounts(workspaceId, wanted && product === 'github');
@@ -273,7 +271,6 @@ export const indexing = (intent: DefaultKnowledgeIntent) =>
     intent.counts.queued > 0 ||
     intent.ingestion.state === 'pending');
 
-/** A ring that fills as items become searchable, or spins while TulipFarm is still finding them. */
 function IntentMark({ intent, issue }: { intent: DefaultKnowledgeIntent; issue: Problem | null }) {
   if (intent.state === 'opted-out') return <Status state="stopped" aria-hidden="true" tooltip={false} />;
   if (issue)
@@ -300,7 +297,6 @@ function IntentMark({ intent, issue }: { intent: DefaultKnowledgeIntent; issue: 
   );
 }
 
-/** Automatic Knowledge for one product, polled while anything is still indexing. */
 export function useDefaultKnowledge(workspaceId: string) {
   const api = useMemo(() => defaultKnowledgeApi(workspaceId), [workspaceId]);
   const read = useFeatureRead({
@@ -333,7 +329,6 @@ function RepairAction({
 }) {
   const [state, setState] = useState<'idle' | 'opening' | 'failed'>('idle');
   const lock = useRef(false);
-  // Back from the provider can restore this page from the back/forward cache with the button still opening.
   useEffect(() => {
     const restored = (event: PageTransitionEvent) => {
       if (event.persisted) {
@@ -422,14 +417,12 @@ function IntentRow({
   useEffect(() => {
     if (selecting) selectionRef.current?.focus();
   }, [selecting]);
-  // Each control unmounts when activated, so focus moves deliberately to the action that replaces it.
   const focus = useRef<Focus>(null),
     last = useRef<DefaultKnowledgeAction>('retry');
   const stopRef = useRef<HTMLButtonElement>(null),
     confirmRef = useRef<HTMLButtonElement>(null),
     resumeRef = useRef<HTMLButtonElement>(null);
   const feedbackRef = useRef<HTMLDivElement>(null);
-  // Keep the confirmation until the refreshed row arrives, so Stop doesn't flash back before Turn back on replaces it.
   const command = useCommand(
     (action: DefaultKnowledgeAction, signal: AbortSignal) => {
       last.current = action;
@@ -802,7 +795,6 @@ function AtlassianConsent({ workspaceId, product }: { workspaceId: string; produ
   );
 }
 
-/** Owner-only automatic Knowledge disclosure and status for one eligible product. */
 export function DefaultKnowledge({
   workspaceId,
   product,

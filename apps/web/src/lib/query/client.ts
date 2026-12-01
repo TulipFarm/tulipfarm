@@ -10,7 +10,6 @@ import { featureKey, scopeKey, type FeatureScope, type SessionIdentity, type Wor
 
 export type FeatureChange = { kind?: 'change' | 'conceal'; keys: readonly QueryKey[] };
 
-// Successful reads are written to disk after this quiet period, so a burst of refetches writes once.
 const persistDelay = 2000;
 
 export function createFeatureClient(
@@ -43,16 +42,13 @@ export function createFeatureClient(
   const account: FeatureScope = { kind: 'account', userId: identity.userId };
   const catalog = createCatalogPersistence();
   const persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  // Workspaces whose persisted reads this client has already shown, from a provisional admission or after one.
   const restored = new Set<string>();
-  // Values put back from disk, so writing them into the cache does not save them again.
   const fromDisk = new WeakSet<object>();
   const restoreRead = (fullKey: QueryKey, read: { data: unknown; updatedAt: number }) => {
     if (typeof read.data === 'object' && read.data !== null) fromDisk.add(read.data);
     client.setQueryData(fullKey, read.data, { updatedAt: read.updatedAt });
     void client.invalidateQueries({ queryKey: fullKey, exact: true, refetchType: 'none' });
   };
-  /** The workspace scope and feature key of a cached read that may persist, if it is one. */
   const persistedTarget = (queryKey: QueryKey) => {
     const [user, userId, workspace, workspaceId, membership, membershipId, ...key] = queryKey;
     if (
@@ -72,7 +68,6 @@ export function createFeatureClient(
       onError(error, query) {
         const status = deniedStatus(error);
         if (status === undefined) return;
-        // Keep the error observable, but remove the protected result from the cache itself.
         query.setState({ data: undefined, dataUpdatedAt: 0 });
         const entry = catalogs.get(query.queryHash);
         if (entry) {
@@ -120,8 +115,6 @@ export function createFeatureClient(
         polling.revalidate(query.queryKey);
       }
     } else if (scope.kind === 'workspace') {
-      // Only reads on screen refetch and save again, so drop the rest from disk; otherwise the next
-      // load shows their pre-change answer, such as a table that was archived from another page.
       const shown = new Set(
         keys.flatMap(queryKey =>
           client
@@ -143,7 +136,6 @@ export function createFeatureClient(
     changeTask ??= Promise.resolve().then(async () => {
       const batch = [...pending.values()];
       pending.clear();
-      // Coalesce only until dispatch; later changes must not wait for this batch's network reads.
       changeTask = undefined;
       if (!active) return;
       const hashes = new Set(
@@ -155,7 +147,6 @@ export function createFeatureClient(
         ),
       );
       const predicate = (query: { queryHash: string }) => hashes.has(query.queryHash);
-      // Cancel even an initial request, where invalidateQueries alone would reuse the old fetch.
       await client.cancelQueries({ predicate });
       await client.invalidateQueries({ predicate, refetchType: 'none' });
       if (active && visible() && online()) await client.refetchQueries({ predicate, type: 'active' });
@@ -222,7 +213,6 @@ export function createFeatureClient(
     const target = persistedTarget(queryKey);
     if (!target) return;
     const { scope, key } = target;
-    // Only the membership this client admitted, and never one still shown from disk unconfirmed.
     const admitted = () =>
       memberships.get(scope.workspaceId)?.membershipId === scope.membershipId && !persistedReads.unconfirmed(scope);
     const current = fence(scope, admitted);
@@ -280,11 +270,6 @@ export function createFeatureClient(
       memberships.set(scope.workspaceId, scope);
       if (denied.delete(hashKey(scopeKey(scope)))) authorityChanged();
     },
-    /**
-     * Seeds a workspace the router is showing from disk with its persisted reads, before the page's
-     * queries mount. They are marked stale so each refetches; a query that already has newer data, is
-     * reading or failed keeps its own state.
-     */
     restorePersisted(scope: WorkspaceScope) {
       if (!isCurrent(scope)) return;
       const reads = persistedReads.provisionalReads(identity, scope);
@@ -297,10 +282,6 @@ export function createFeatureClient(
         restoreRead(fullKey, read);
       }
     },
-    /**
-     * Once per workspace, after a confirmed admission that was not shown from disk, fills persisted reads
-     * the network has not answered yet. A read still in flight keeps going and replaces the disk copy.
-     */
     async restoreAdmitted(scope: WorkspaceScope) {
       const hash = hashKey(scopeKey(scope));
       if (restored.has(hash) || persistedReads.unconfirmed(scope)) return;
@@ -317,7 +298,6 @@ export function createFeatureClient(
         restoreRead(fullKey, read);
       }
     },
-    /** Saves a scope's current reads once its provisional admission is confirmed. */
     persistScope(scope: WorkspaceScope) {
       for (const query of client.getQueryCache().findAll({ queryKey: scopeKey(scope) }))
         if (query.state.status === 'success') persist(query.queryHash, query.queryKey);
@@ -341,8 +321,6 @@ export function createFeatureClient(
           (!existing.error && existing.fetchStatus === 'idle' && existing.dataUpdatedAt < snapshot.updatedAt)
         ) {
           client.setQueryData(fullKey, snapshot.data, { updatedAt: snapshot.updatedAt });
-          // Show the stored catalog at once, but re-read it once per page load: a feature flag or operator
-          // change since it was stored must not wait for the catalog's freshness window.
           void client.invalidateQueries({ queryKey: fullKey, exact: true, refetchType: 'none' });
         }
       });
@@ -366,7 +344,6 @@ export function createFeatureClient(
           const parsed = modelCatalogSchema.safeParse(event.query.state.data);
           if (entry?.current() && parsed.success)
             void catalog.save(entry.scope, parsed.data, event.query.state.dataUpdatedAt, entry.current);
-          // A feature's own edits persist too, so a reload shows what the person last saw; disk restores don't.
           const data = event.query.state.data;
           if (!event.action.manual || typeof data !== 'object' || data === null || !fromDisk.has(data))
             persist(event.query.queryHash, event.query.queryKey);

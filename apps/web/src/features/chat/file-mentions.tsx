@@ -73,11 +73,9 @@ function searchDelay(signal: AbortSignal) {
     );
   });
 }
-/** Google types the chat can read as text. Folders, forms, and shortcuts have no readable content. */
 export const googleReadable = (file: Pick<GoogleFileMetadata, 'name' | 'mimeType'>) =>
   ['pdf', 'sheet', 'blob'].includes(googleType(file).view);
 
-/** The `@query` being typed at the caret, if any. `@` must start the text or follow whitespace. */
 export function mentionAt(text: string, caret: number) {
   const match = /(?:^|\s)@([^\n@]{0,80})$/u.exec(text.slice(0, caret));
   const query = match?.[1];
@@ -330,7 +328,6 @@ export function useFileMentions(
       setReferences([]);
       setNotice(null);
     },
-    /** Moves Google Drive references to the new private chat draft. Returns false when that draft has no room. */
     moveGoogleToNewChat: () => {
       const moving = references.filter(reference => reference.source === 'google');
       if (!addDraftFiles({ workspaceId, membershipId }, 'new', moving)) {
@@ -342,10 +339,6 @@ export function useFileMentions(
       setReferences(list => list.filter(reference => reference.source !== 'google'));
       return true;
     },
-    /**
-     * The message box keeps its textbox role (a textarea takes no combobox role), so it reports the list's state
-     * through `aria-expanded` and names the list only while it is open.
-     */
     input: {
       'aria-expanded': open,
       'aria-autocomplete': 'list' as const,
@@ -434,11 +427,9 @@ export function useRichFileMentions(
     if (!initialized.current && !documentReferences.length) return;
     initialized.current = true;
     const keys = new Set(documentReferences.map(referenceKey));
-    // `content` can trail the editor by a render, so a chip inserted since then must not lose its file.
     input.current?.editor()?.state.doc.descendants(node => {
       if (node.type.name === 'fileReference') keys.add(referenceKey({ source: node.attrs.source, id: node.attrs.id }));
     });
-    // Each parse yields a new document, so keep the same array when nothing was removed or this effect re-renders forever.
     setReferences(current =>
       current.every(reference => keys.has(referenceKey(reference)))
         ? current
@@ -504,7 +495,6 @@ export function useRichFileMentions(
                   setNotice(`Add up to ${referenceLimit} files per message. Remove one to add another.`);
                   return;
                 }
-                // The chip's node view reads the ref as soon as it is inserted, before React re-renders.
                 referencesRef.current = [
                   ...referencesRef.current,
                   {
@@ -596,10 +586,6 @@ export function useRichFileMentions(
     extensions,
     suggestion,
     panel: suggestion ? <EditorSuggestionPanel state={suggestion} empty="No files you can open match." /> : null,
-    /**
-     * Records references whose chips the caller adds to the document itself. Returns the ones that were new, or null,
-     * changing nothing, when the message would exceed the reference limit.
-     */
     attach: (added: readonly FileReference[]) => {
       const current = referencesRef.current;
       const fresh = added.filter(file => !current.some(entry => referenceKey(entry) === referenceKey(file)));
@@ -652,7 +638,6 @@ function GoogleMentionIcon({ file }: { file: Pick<GoogleFileMetadata, 'name' | '
   return brand ? <BrandIcon brand={brand} size="glyph" /> : <FileTypeIcon name={file.name} mediaType={file.mimeType} />;
 }
 
-/** A sent Google Drive reference. Its name was recorded when it was sent; opening it reads the file live under the viewer's current Google access. */
 export function ConversationGoogleFileReference({
   slug,
   fileId,
@@ -683,7 +668,6 @@ export function ConversationGoogleFileReference({
   );
 }
 
-/** A sent reference or a file the reply created. The name loads under the viewer's own access; a file they can't open stays nameless. */
 export function ConversationFileReference({
   workspaceId,
   slug,

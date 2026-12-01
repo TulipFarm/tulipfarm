@@ -45,7 +45,6 @@ test('DOCX rejects proven native semantic loss before returning any chunks', asy
     rewriteDocx(await fixtures.get('superscript exponent'), [
       ['word/document.xml', xml => xml.replace('superscript', alignment)],
     ]);
-  // Raised and lowered text keeps a mark, so an exponent cannot read as a larger number.
   for (const [alignment, text] of [
     ['superscript', 'Area 10^2 square metres\n'],
     ['subscript', 'Area 10_2 square metres\n'],
@@ -67,7 +66,6 @@ test('DOCX rejects proven native semantic loss before returning any chunks', asy
   const aliased = await rewriteDocx(await fixtures.get('superscript exponent'), [
     ['word/document.xml', xml => xml.replaceAll('w:', 'word:').replace('xmlns:w=', 'xmlns:word=')],
   ]);
-  // An aliased WordML prefix is the same namespace, so the raised digit is still marked.
   assert.equal((await parse(aliased, 'facts.docx')).markdown, 'Area 10^2 square metres\n');
   const result = await parse(await fixtures.get('struck out amount'), 'facts.docx');
   assert.equal(result.markdown, 'Limit ~~450~~ 500\n');
@@ -446,7 +444,6 @@ test('scanned PDFs need recognition while mixed PDFs keep native text and report
     mixed.gaps.map(gap => [gap.kind, gap.reason, gap.location]),
     [['image', 'recognition-unavailable', { kind: 'page', page: 2 }]],
   );
-  // A page that paints an image falls back to its native text when it can't be recognized.
   const page = await parse(await pdf(['mixed']), 'mixed-page.pdf', 'application/pdf');
   assert.ok(page.markdown.includes('Harvest apples on Tuesday.'));
   assert.deepEqual(

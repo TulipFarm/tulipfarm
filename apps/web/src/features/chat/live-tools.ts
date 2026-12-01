@@ -2,16 +2,12 @@ import type { ConversationMessage } from './conversation-api';
 import type { StreamTool } from '@tulipfarm/conversations/events';
 
 type Tool = ConversationMessage['tools'][number];
-// A live `completed` update says the tool returned, not that it worked: a result with an error also completes. Until the
-// saved receipt arrives with the outcome, such a tool shows its activity but no card that reads its result.
 const unsavedOutcomes = new WeakSet<Tool>();
 
-/** Whether the tool's saved receipt shows a completed call whose result was not an error. */
 export function succeeded(tool: Tool) {
   return tool.status === 'completed' && tool.activityStatus !== 'failed' && !unsavedOutcomes.has(tool);
 }
 
-/** Whether the tool has ended and its saved receipt, with the outcome, has arrived. */
 export function outcomeSaved(tool: Tool) {
   return tool.status !== 'running' && !unsavedOutcomes.has(tool);
 }
@@ -72,7 +68,6 @@ export function newestTools(
   messages: ConversationMessage[],
   updates?: ReadonlyMap<string, StreamTool>,
 ): ConversationMessage['tools'] {
-  // A turn not yet in the history has no saved receipts, so its ended tools' outcomes are unknown.
   const incoming = unclaimedTools(messages, updates)
     .reverse()
     .map(update => {

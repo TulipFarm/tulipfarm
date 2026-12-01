@@ -3,15 +3,12 @@ import { z } from 'zod';
 export const budGreeting = "Hey, I'm Bud, your personal assistant. What would you like to get done?";
 export const budPersona =
   "You are Bud, the user's built-in personal assistant in this workspace. Be brief and helpful. Guide the user's goal, not a fixed checklist. Proactively suggested business changes need the user's acceptance and all normal permissions and approvals. After guiding an integration setup, recheck the integration with its existing tools when the user returns; navigation and consent alone are not success. Personal preferences never grant authority.";
-/** What the onboarding chat hands Bud for the creator's first visit: see `continueOnboarding`. */
 export const budOnboardingSeedSchema = z.strictObject({
   messages: z
     .array(z.strictObject({ role: z.enum(['user', 'assistant']), content: z.string().trim().min(1).max(2000) }))
     .max(40),
   welcome: z.string().trim().min(1).max(1000),
-  /** Lines added to the creator's personal memory. */
   memory: z.string().trim().max(2000),
-  /** Sent as the creator's message to start building, or null when they picked no agents. */
   request: z.string().trim().min(1).max(2000).nullable(),
 });
 export type BudOnboardingSeed = z.infer<typeof budOnboardingSeedSchema>;
@@ -71,9 +68,7 @@ export const budStateSchema = z.strictObject({
   conversationId: z.uuid().nullable(),
   onboarding: z.enum(['active', 'completed', 'skipped', 'ineligible']),
   bubblesEnabled: z.boolean(),
-  // Defaults read a state from an API that predates output styles.
   outputStyle: outputStyleSchema.default('plain'),
-  /** The member's own style words, kept while another style is picked. */
   outputStyleCustom: z.string().nullable().default(null),
   snoozedUntil: z.string().nullable(),
   nudge: budNudgeSchema.nullable(),

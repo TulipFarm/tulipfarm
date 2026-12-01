@@ -116,7 +116,6 @@ function PolicyForm({
   const [enabled, setEnabled] = useState(policy.enabled);
   const [dataScope, setDataScope] = useState(policy.limits);
   const [pendingTable, setPendingTable] = useState(noPendingTable);
-  // Saving includes a table that was picked but not added with "Add table access".
   const savedScope =
     pendingTable.assetId && pendingTable.permissions.length
       ? withScopeEntry(dataScope, pendingTable.assetId, pendingTable.permissions)

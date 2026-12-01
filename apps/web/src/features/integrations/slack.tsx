@@ -212,7 +212,6 @@ export function SlackAccount({ workspaceId, knowledge = true }: { workspaceId: s
   );
 }
 
-/** Slack channels in Knowledge, once the workspace is connected. */
 export function SlackKnowledge({ workspaceId }: { workspaceId: string }) {
   const read = useSlackIntegration(workspaceId);
   if (read.state.kind !== 'ready' || read.state.data === 'unavailable' || read.state.data.state !== 'active')

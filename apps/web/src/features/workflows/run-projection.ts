@@ -31,7 +31,6 @@ export function workflowRunStates({
     $trigger: run.status === 'skipped' ? 'unknown' : run.startedAt || run.steps.length ? 'completed' : 'pending',
   };
   let next = live && run.status !== 'queued';
-  // A failed run stops at one step: the one still waiting, or the first one it would have run next.
   const failed = run.status === 'failed';
   let blame = failed;
   for (const step of definition.steps) {

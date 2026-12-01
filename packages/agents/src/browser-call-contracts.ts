@@ -59,7 +59,6 @@ export const browserCallSchemas = [
       .describe('The ref of the sign-in button to click after typing, from the latest snapshot.'),
   }),
 ] as const;
-/** In a run, only the files attached to the run or saved by it may be uploaded. */
 export const browserUploadCallSchema = z.strictObject({
   tool: z.literal('browser.upload'),
   file: z

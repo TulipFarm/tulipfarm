@@ -131,14 +131,12 @@ export const citationSchema = knowledgeCitationSchema.extend({
     .max(knowledgeLimits.chunksPerRevision - 1),
 });
 export type KnowledgeCitation = z.infer<typeof citationSchema>;
-/** The connected provider account is no longer the one an automatic request was recorded for. */
 export class KnowledgeAccountChanged extends Error {
   readonly code = 'account-changed';
   constructor() {
     super('Knowledge account changed');
   }
 }
-/** The external Knowledge index could not answer, so a search has no trustworthy result. */
 export class KnowledgeSearchUnavailable extends Error {
   readonly code = 'knowledge-search-unavailable';
   constructor(readonly reason: string) {

@@ -180,7 +180,6 @@ export const replyWorkSchema = z.strictObject({
 export type ReplyWork = z.infer<typeof replyWorkSchema>;
 const fenceSchema = replyWorkSchema.extend({ epoch: z.number().int().positive() });
 export type ReplyFence = z.infer<typeof fenceSchema>;
-/** Where a failed reply stopped. Logged as a fixed label so a denial can be located without request content or identifiers. */
 type ReplyStage =
   | 'resume'
   | 'claim'
@@ -208,7 +207,6 @@ async function staged<T>(
 }
 const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
 
-// Names of teams the requester is not in stay private, as in the agent's table authoring context.
 export async function ownerTeamChoices(tx: AuthorizationTransaction, actor: HumanActor) {
   const rows = z.array(z.object({ id: z.uuid(), name: z.string(), member: z.boolean() })).parse(
     (
@@ -227,9 +225,7 @@ export async function ownerTeamChoices(tx: AuthorizationTransaction, actor: Huma
   if (choices[0]?.label === 'Everyone') choices[0] = { ...choices[0], recommended: true };
   return choices;
 }
-// A button press reaches the model as data beside the words it sent. to_jsonb reads the column on older schemas too.
 const modelPartText = `CASE p.kind WHEN 'layout-action' THEN E'\\n\\n[Layout action] The person used a control in your reply instead of typing: ' || (to_jsonb(p)->'layout_action')::text ELSE p.text END`;
-// Where the requester can see for themselves what a failed read would have returned.
 const failureFallbacks: Readonly<Record<string, string>> = {
   'members.find': 'Point them to the Members and Teams pages instead.',
 };
@@ -318,47 +314,30 @@ export type ConversationToolContext = {
     generation?: number;
     epoch?: number;
   };
-  /** Aborted once the reply is stopped or loses its turn, so an external call stops its own requests. */
   signal?: AbortSignal;
 };
 export type ConversationReplyOutcome = {
   outcome: 'completed' | 'idle' | 'retry' | 'failed' | 'stale';
-  /**
-   * Present when the chat still needs its generated title, at this title revision, after its first turn was delivered
-   * or failed for good. A failed turn names its final generation, which the title work must use instead of the reply's.
-   */
   title?: { titleRevision: number; generation?: number };
 };
-/** Hears, after the turn's final write commits, that its chat still needs its first generated title. */
 type TitleListener = (titleRevision: number, generation?: number) => void;
-// Accepting a chat's first message sets its placeholder title at this revision, so a later one is a generated title.
 const placeholderTitleRevision = 1;
-/** Whether a private chat still has its placeholder title, which a generated title may replace. */
 const needsGeneratedTitle = (chat: {
   title_manual: boolean;
   title_revision: number;
   slack: unknown;
   context: unknown;
 }) => !chat.title_manual && chat.title_revision <= placeholderTitleRevision && !chat.slack && !chat.context;
-/** A reply's final credit write. It runs inside the executor's last transaction for the attempt. */
 export type ReplySettlement = (tx: ReplyTransaction) => Promise<void>;
 export type ReplyTransaction = RuntimeTransaction;
 export type ConversationReply = (input: {
   model: string;
-  /** User messages carry images as content only when the turn's family reads images. */
   messages: ({ role: 'user' | 'assistant'; text: string } | { role: 'user'; content: ReplyContent })[];
   sourceMessages?: { role: 'user' | 'assistant'; text: string; rowReviews?: { table: string; input: unknown }[] }[];
   fence: ReplyFence;
-  /** Fresh, runtime-authorized preference context, excluded from snapshots and history. */
   readPersonalMemory: () => Promise<{ content: string; revision: number } | undefined>;
-  /** The same context, read once in the reply's start transaction. Later preference edits apply to the next reply. */
   personalMemory?: () => Promise<{ content: string; revision: number } | undefined>;
-  /** The requester's chosen reply style for their own chats, read in the start transaction. Absent means plain. */
   outputStyle?: ChosenOutputStyle;
-  /**
-   * Registers the reply's final credit write. The executor runs it in the same transaction that delivers or fails
-   * the turn, or in its own transaction when the attempt ends any other way, so it runs once per attempt.
-   */
   settle?: (settlement: ReplySettlement) => void;
   timeZone: string | null;
   priorCalls?: number;
@@ -367,26 +346,16 @@ export type ConversationReply = (input: {
   priorToolResults?: readonly { call: unknown; output: unknown }[];
   readWorkspaceDirectory?: () => Promise<unknown>;
   priorReviewCards?: readonly import('./results.ts').ReviewCardReference[];
-  /** The working context holds a compaction summary, so earlier messages may be reread by id. */
   earlierMessages?: boolean;
-  /** The images reader read this turn's files, so the model may call `files.read`. */
   chatFiles?: boolean;
-  /** The person may run coding agents here, so the model may call `coding.run`. */
   codingRuns?: boolean;
   builtinSkills?: readonly string[];
-  /** Counts the requester's undecided review and approval cards in this chat, so a reply may point to one. */
   waitingCards?: () => Promise<number>;
-  /** The requester's undecided row cards from earlier turns in this chat, newest first, with their table and proposed change. */
   waitingRowCards?: () => Promise<{ table: string; input: unknown }[]>;
   retainedSources?: SourceDependency[];
-  /** The sources streamed text may draw on besides tool results, read when the text is saved for a stop. */
   previewSources?: () => SourceDependency[];
   describedHandles?: string[];
   project?: ProjectContext;
-  /**
-   * The workspace compaction policy, which also sets when a long reply compacts its own tool results. Slack and
-   * external-context chats receive it too, though only private chats keep a working summary.
-   */
   compactionPolicy?: EffectiveCompactionPolicy;
   executeTool: (
     name: string,
@@ -411,7 +380,6 @@ const priorHistorySchema = z.array(historySchema.element.extend({ stopped: z.boo
 
 type AnswerLayout = { input: ReplyRenderInput } | { failed: string } | undefined;
 
-/** The reply's layout, or `null` for a text reply. Text replaced after the model answered stays text. */
 function replyLayout(answer: AnswerLayout, text: string, messageId: string): Layout | null {
   if (!answer) return null;
   if ('failed' in answer)
@@ -421,7 +389,6 @@ function replyLayout(answer: AnswerLayout, text: string, messageId: string): Lay
   return checked.ok ? checked.layout : textLayout(text, messageId, { notice: 'layout-failed' });
 }
 
-/** The reply's screen actions as A2UI renderer calls on its surface. */
 function rendererCalls(input: ReplyRenderInput, messageId: string): RendererCall[] {
   return (input.screenActions ?? []).map(action => ({
     version: '1.0',
@@ -447,7 +414,6 @@ export type ResumeMcpAction = (
   context: ConversationToolContext,
   call: unknown,
 ) => Promise<{ result: { kind: string; actionId?: string; status?: string }; sources: SourceDependency[] }>;
-/** Continues an `api.request` change waiting for its member's decision; `waiting` means it is not decided yet. */
 export type ResumeApiCall = (context: {
   runtime: ConversationRuntime;
   workspaceId: string;
@@ -456,7 +422,6 @@ export type ResumeApiCall = (context: {
   turnId: string;
   callId: string;
 }) => Promise<{ state: 'waiting' } | { state: 'done'; result: unknown; sources: SourceDependency[] }>;
-/** Continues a `coding.run` call after its member's decision; `waiting` means it is undecided or still running. */
 export type ResumeCodingRun = ResumeApiCall;
 const executionStepSchema = z.object({
   call_id: uuidSchema,
@@ -513,8 +478,6 @@ const modelFailureSchema = z.enum([
   'model-copilot-member-required',
 ]);
 type ModelFailure = z.infer<typeof modelFailureSchema>;
-// A retry repeats the same request, so failures caused by the model's setup or the request itself end the turn.
-// A timeout already waited the full model-call limit; the person decides whether to retry or switch models.
 const terminalModelFailures = new Set<ModelFailure>([
   'model-timeout',
   'model-configuration',
@@ -539,7 +502,6 @@ const terminalModelFailures = new Set<ModelFailure>([
   'model-copilot-not-eligible',
   'model-copilot-member-required',
 ]);
-/** A non-model cause a failed attempt records, so a reply that cannot resume after tool calls can say why it stopped. */
 function replyFailureCause(error: unknown): string | undefined {
   const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
   if (code === '40P01' || code === '40001') return 'database-conflict';
@@ -548,7 +510,6 @@ function replyFailureCause(error: unknown): string | undefined {
   if (code === 'tool-unavailable') return code;
   return undefined;
 }
-// A retry repeats the same tool request, so these causes end the turn.
 const terminalReplyCauses = new Set(['tool-unavailable']);
 export const conversationToolNameAllowed = (name: string) => /^[a-z][a-zA-Z0-9.]{0,63}$/.test(name);
 
@@ -556,15 +517,11 @@ export const modelFailureEndsTurn = (failure: string) => {
   const parsed = modelFailureSchema.safeParse(failure);
   return parsed.success && terminalModelFailures.has(parsed.data);
 };
-// A busy provider usually frees up within minutes, so these failures get more attempts: about three minutes of backoff, not 30 seconds.
 const busyModelFailures = new Set(['model-rate-limit', 'model-overload']);
 const attemptLimit = (code: string | null | undefined) => (code && busyModelFailures.has(code) ? 10 : 5);
 
-// Renewed well inside the 60 second lease, so one slow renewal does not let it lapse.
 const filesLeaseRenewMs = 20_000;
-// How soon an external call learns its reply was stopped; each beat also renews the turn's lease.
 const toolHeartbeatMs = 3_000;
-// Reading a turn's files stops here; files not yet read are named for files.read instead of holding the reply.
 const turnFilesDeadlineMs = 120_000;
 
 export async function renewConversationReplyLease(
@@ -572,7 +529,6 @@ export async function renewConversationReplyLease(
   fence: ReplyFence,
   leaseMs = 60_000,
 ): Promise<void> {
-  // Match the executor's conversation-before-turn lock order.
   await tx.client.query(`SELECT id FROM ${table(tx, 'tf_conversations')} WHERE id=$1 FOR UPDATE`, [
     fence.conversationId,
   ]);
@@ -599,7 +555,6 @@ const replyTimingSchema = z.object({
   error_code: z.string().nullable().default(null),
 });
 
-/** Notes the reply's final timing for `cloud_chat_reply_duration`; the timing trigger has already run in this transaction. */
 async function noteReplyTiming(
   tx: AuthorizationTransaction & { commonVersion?: number },
   turnId: string,
@@ -620,7 +575,6 @@ async function noteReplyTiming(
     ).rows[0],
   );
   if (!row) return;
-  // Only a failed reply reports its runtime, so a completed one costs no extra query.
   const slack =
     row.status === 'failed' &&
     Boolean(
@@ -661,7 +615,6 @@ async function changed(tx: AuthorizationTransaction, work: ReplyWork, settled = 
   if (settled) await noteReplyTiming(tx, work.turnId);
 }
 
-/** Ends a turn without an answer. Logged like a thrown reply failure, so every stopped reply has a matching error. */
 async function failTurn(tx: AuthorizationTransaction, work: ReplyWork, code: string, stage: ReplyStage = 'context') {
   logStoppedTurn(code, stage);
   await tx.client.query(
@@ -695,10 +648,6 @@ export type ConversationPlanning = {
   failure?: (error: unknown) => { code: 'plan-budget'; instruction: string } | null;
 };
 
-/**
- * Secret forms for private chats, supplied by the secrets service. The runtime only pauses and resumes the turn; it
- * never sees a value.
- */
 export type ConversationSecrets = {
   enabled(): boolean;
   prepare(call: unknown): { ok: true; prompt: string; request: unknown } | { ok: false; result: unknown };
@@ -731,7 +680,6 @@ export function createConversationExecutor(
   codingRuns?: { offered(workspaceId: string, membershipId: string): Promise<boolean>; resume?: ResumeCodingRun },
 ) {
   const resumeCodingRun = codingRuns?.resume;
-  // Matches the durable replay rule in prepare: these chats store every tool receipt, so a turn can resume its model.
   const replayable = (chat: { slack: unknown; context: unknown }) =>
     Boolean(resumeMcp || resumeApiCall || resumeCodingRun) && !chat.slack && !chat.context;
 
@@ -776,10 +724,6 @@ export function createConversationExecutor(
     return { readable, unavailable: rows.length - readable };
   }
 
-  /**
-   * Keeps the turn's lease while `work` runs, since reading files can outlast one lease. Losing the lease aborts `work`
-   * through its signal, so a stale attempt stops recognising, and billing, the rest of its files.
-   */
   async function whileLeased<T>(fence: ReplyFence, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const lost = new AbortController();
     let renewing = false;
@@ -788,7 +732,6 @@ export function createConversationExecutor(
       renewing = true;
       transaction(fence.workspaceId, tx => renewConversationReplyLease(tx, fence))
         .catch(error => {
-          // Any other failure is retried on the next tick; the lease outlasts two of them.
           if (error instanceof AccessDenied) lost.abort(new Error('conversation-turn-stale'));
         })
         .finally(() => {
@@ -809,9 +752,7 @@ export function createConversationExecutor(
 
   const settlements = new Map<string, ReplySettlement>();
   const attempt = (fence: ReplyFence) => `${fence.turnId}:${fence.generation}:${fence.epoch}`;
-  // The error code of the attempt before each claimed one; claiming clears the turn's code.
   const previousFailures = new Map<string, string>();
-  /** Runs the attempt's final write: its body, then the registered credit settlement, in one transaction. */
   async function finalTransaction<T>(fence: ReplyFence, operation: (tx: RuntimeTransaction) => Promise<T>) {
     const result = await transaction(fence.workspaceId, async tx => {
       const result = await operation(tx);
@@ -821,7 +762,6 @@ export function createConversationExecutor(
     settlements.delete(attempt(fence));
     return result;
   }
-  /** An attempt that ended without a final write (waiting, superseded or failed to fail) still settles its credits. */
   async function settleUnfinished(fence: ReplyFence) {
     const settle = settlements.get(attempt(fence));
     if (!settle) return;
@@ -829,7 +769,6 @@ export function createConversationExecutor(
     try {
       await transaction(fence.workspaceId, settle);
     } catch (error) {
-      // The next attempt's start recovers an open hold, so a failed settlement is logged rather than raised.
       log('error', 'activity', 'call_failed', {
         operation: 'conversation.reply-settlement',
         'error.type': errorType(error),
@@ -995,7 +934,6 @@ export function createConversationExecutor(
         await changed(tx, work, true);
         return null;
       }
-      // A replayable chat waits only on a send still in flight; a settled send replays from its stored receipt.
       if (
         (
           await tx.client.query(
@@ -1049,7 +987,6 @@ export function createConversationExecutor(
         await changed(tx, work, true);
         return null;
       }
-      // The latest attempt's trace: an operator looks it up from the chat, so no id goes into telemetry.
       const traced = activeTrace();
       const traceColumns = tx.commonVersion >= 2;
       const previousFailure = z
@@ -1122,7 +1059,6 @@ export function createConversationExecutor(
     generateTitle: boolean;
     timeZone: string | null;
     inherited: SourceDependency[];
-    /** Chat recall on Keep is on: messages this compaction covers are queued for Keep. */
     keepRecall?: boolean;
   };
   const rethrown = (error: unknown) =>
@@ -1149,12 +1085,6 @@ export function createConversationExecutor(
     return ids.map(id => ({ id, text: known.get(id)! }));
   };
 
-  /**
-   * Applies cleanup, then a rolling summary, when the measured next request crosses the workspace trigger. Returns the
-   * model context or 'stale'. Size never stops the reply: a request that does not fit the window is compacted even when
-   * automatic compaction is off or paused, and when no summary makes it fit, the oldest messages are left out behind a
-   * note that `conversation.messages.read` can reread them.
-   */
   async function automaticContext(
     fence: ReplyFence,
     source: CompactionSource,
@@ -1203,11 +1133,6 @@ export function createConversationExecutor(
     const threshold = Math.floor((before.window * policy.triggerPercent) / 100);
     if (before.tokens < threshold && !state.requested) return context;
     const latest = latestSequence(prior);
-    /**
-     * The last resort when nothing else fits: leaves out the oldest shown messages, keeping the current message and the
-     * latest completed exchange, until the request is within the target or at least the window. The latest exchange
-     * goes last. Nothing is deleted; each left-out message stays readable by ID.
-     */
     const trim = async () => {
       const goal = Math.floor((before.window * policy.targetPercent) / 100);
       let measured = await measure(context);
@@ -1230,9 +1155,7 @@ export function createConversationExecutor(
       }
       return context;
     };
-    // An earlier attempt of this turn already compacted; it only needs to fit now.
     if (state.completed) return fits(before) ? context : trim();
-    // Paused or disabled automatic compaction still compacts once when the request would not fit at all.
     if (!state.requested && (!policy.automatic || breakerOpen(state.breaker)) && fits(before)) return context;
     const record: CompactionRecord = {
       id: randomUUID(),
@@ -1284,7 +1207,6 @@ export function createConversationExecutor(
       if ((await persist(code)) === 'stale') return 'stale' as const;
       return fits(before) ? context : trim();
     };
-    // Source-backed cleanup first: older file contents leave context while their originals stay attached to the message.
     for (const message of prior)
       if (latest !== null && message.acceptedSequence < latest && hasFile(message.id)) cleaned.add(message.id);
     if (cleaned.size) {
@@ -1539,7 +1461,6 @@ export function createConversationExecutor(
     return done === 'stale' ? 'stale' : 'completed';
   }
 
-  /** `onTitle` hears, after delivery commits, that this reply's chat still needs its first generated title. */
   async function complete(value: unknown, onTitle?: TitleListener): Promise<'completed' | 'stale' | 'retry'> {
     const fence = fenceSchema.parse(value);
     const previousFailure = previousFailures.get(attempt(fence));
@@ -1593,8 +1514,6 @@ export function createConversationExecutor(
             await failTurn(tx, fence, 'compaction-unavailable');
             return null;
           }
-          // Slack and external-context chats keep no working summary, but a long reply still compacts its own tool
-          // results with the workspace policy.
           const compactionPolicy = compactor ? await compactor.policy(tx) : null;
           const summarySources: SourceDependency[] = [];
           if (compaction?.summary)
@@ -1620,7 +1539,6 @@ export function createConversationExecutor(
               summarySources.push(...compaction.summary.sources);
             } catch (error) {
               if (!(error instanceof AccessDenied)) throw error;
-              // An unreadable summary leaves context; the covered messages return so their own checks apply.
               compaction.summary = null;
               compaction.wording = [];
             }
@@ -1697,7 +1615,6 @@ export function createConversationExecutor(
                 )
                 .reverse();
           messages.push(currentMessage);
-          // Only the requester's own references authorize reads for this request; newest first, so the current message wins the file budget.
           const fileReferences = z.array(storedReferenceSchema).parse(
             (
               await tx.client.query(
@@ -1722,12 +1639,10 @@ export function createConversationExecutor(
                 chat.requester.membershipId,
               )
             : fileReferences;
-          // Files of messages compaction cleaned are named, not read; attachments are parts only with the images reader.
           const unloadedFiles = fileParts.filter(part => cleaned.has(part.messageId));
           const turnFileParts = turnFiles ? fileParts.filter(part => !cleaned.has(part.messageId)) : [];
           const turnModel = turn.responder === 'reverse-text-v1' ? loadModelCatalog().defaultModel.id : turn.responder;
           const imageModels = turnFiles ? await pinnedImageModels(tx, fence.turnId, turnModel, turnFiles) : null;
-          // Links in the current message are read once, as files; their kept outcomes answer every later attempt.
           const links =
             turnFiles?.links && (await linkReadsInstalled(tx))
               ? {
@@ -1791,7 +1706,6 @@ export function createConversationExecutor(
               priorTools.some(call => call.tool === 'present.choice' || call.tool === 'secrets.request')) &&
             !chat.slack &&
             !chat.context;
-          // The member chose Continue after these tool calls, so this attempt resumes from their receipts.
           const continued =
             priorTools.length > 0 &&
             !chat.slack &&
@@ -1818,7 +1732,6 @@ export function createConversationExecutor(
                     ).rows,
                   )
               : [];
-          // An automatic retry never re-runs the model over tool calls it cannot replay; the turn stops with the original cause.
           if (
             priorTools.length &&
             !continued &&
@@ -1831,7 +1744,6 @@ export function createConversationExecutor(
           }
           for (const step of executionSteps) {
             if (step.tool !== 'present.choice' && step.tool !== 'secrets.request') continue;
-            // A rejected secret request never opened a form; its stored error is already the model's answer.
             if (
               step.tool === 'secrets.request' &&
               !z
@@ -1956,7 +1868,6 @@ export function createConversationExecutor(
             }
             inherited.push(...sources);
           }
-          // Question and approval cards add no text to model context, so they carry no result sources.
           const assistants = messages.filter(message => message.role === 'assistant' && message.text);
           const rows = z
             .array(z.object({ message_id: uuidSchema, sources: conversationResultSchema.shape.sources }))
@@ -1969,8 +1880,6 @@ export function createConversationExecutor(
               ).rows,
             );
           for (const row of rows) {
-            // An earlier answer that used a table the requester can no longer read leaves model context, so later
-            // cards don't inherit that table and stay openable.
             if (!(await canReadTableSources(tx, chat.requester, row.sources))) {
               const hidden = messages.find(message => message.id === row.message_id);
               if (hidden) hidden.text = '';
@@ -1985,8 +1894,6 @@ export function createConversationExecutor(
                 if (hidden) hidden.text = '';
                 continue;
               }
-            // A prior answer whose sources the requester can no longer read, such as a disconnected Google account,
-            // leaves model context.
             try {
               await requireGitHubSources(tx, chat.requester, row.sources);
               await requireGoogleSources(tx, chat.requester, row.sources);
@@ -2000,7 +1907,6 @@ export function createConversationExecutor(
               if (hidden) hidden.text = '';
               continue;
             }
-            // Earlier assistant text exposes its sources even when the new reply has no citation.
             for (const dependency of row.sources)
               inherited.push(
                 ownerOnly &&
@@ -2083,7 +1989,6 @@ export function createConversationExecutor(
     const durable = source.durable;
     const interactiveChat = source.interactiveChat;
     const inheritedSources = source.inherited;
-    // Knowledge entries this turn changed at the requester's request no longer gate its own reply or later tool calls.
     const changedKnowledge = new Set<string>();
     const unchangedKnowledge = (list: SourceDependency[]) =>
       list.filter(source => source.kind !== 'knowledge-document' || !changedKnowledge.has(source.documentId));
@@ -2134,7 +2039,6 @@ export function createConversationExecutor(
         const { links } = source;
         const read = await staged('files', () =>
           whileLeased(fence, async signal => {
-            // Each link fetch has its own deadline, so link reading needs no share of the files deadline.
             const linked =
               links && turnFiles.links && links.read.length
                 ? await readMessageLinks({
@@ -2214,8 +2118,6 @@ export function createConversationExecutor(
         }
         return source.personalMemory;
       };
-      // Cards from earlier replies that still wait for the requester. Chat drafts, such as row cards, are read fresh;
-      // table and Google proposals keep their status from the start of the reply.
       const earlierProposals =
         source.tableProposals.filter(proposal => proposal.status === 'pending').length +
         source.openGoogleProposals.filter(proposal => !proposal.approved).length;
@@ -2224,7 +2126,6 @@ export function createConversationExecutor(
           const drafts = await readableDrafts(tx, fence, source.requester);
           return drafts.readable + earlierProposals;
         });
-      // The requester's undecided row cards from earlier turns in this chat, newest first, so a reply can say what each one holds.
       const waitingRowCards = () =>
         transaction(fence.workspaceId, async tx =>
           (
@@ -2282,7 +2183,6 @@ export function createConversationExecutor(
             },
             sources: [],
           };
-        // Keep the claim alive through a full knowledge call and its final receipt.
         const leaseMs = name.startsWith('knowledge.') ? defaultCallTimeoutMs + 60_000 : 60_000;
         const captureOutput =
           durable ||
@@ -2489,7 +2389,6 @@ export function createConversationExecutor(
               ),
             );
           }
-          // Keep native receipts for a later choice pause without changing legacy raw callbacks into replayable tools.
           if ((captureOutput || (interactiveChat && protectedOutput.success)) && call !== undefined) {
             const parsed = protectedOutputSchema.parse(output);
             if (Buffer.byteLength(JSON.stringify(parsed)) > 2 * 1024 * 1024) throw new Error('tool-result-limit');
@@ -2554,7 +2453,6 @@ export function createConversationExecutor(
             throw new ExternalActionWaiting();
           }
           if (name === 'secrets.request' || name === 'secrets.list') {
-            // Forms are addressed to the chat's owner, so shared, Slack, external-context and project chats have none.
             if (!interactiveChat || external || source.project || !secrets?.enabled()) throw new AccessDenied();
             if (name === 'secrets.list')
               return await guarded(async (tx, context) => {
@@ -2618,7 +2516,6 @@ export function createConversationExecutor(
                     await renewConversationReplyLease(current, fence, leaseMs);
                     if (chat.slack)
                       await requireResultSources(current, chat.requester, fence.conversationId, currentSources);
-                    // Batch execution rechecks its immutable sources and own receipts. Chat admission and result delivery still require exact snapshots.
                     if (name !== 'github.personal.execute')
                       await requireGitHubSources(current, chat.requester, [...inheritedSources, ...currentSources]);
                     await requireGoogleSources(current, chat.requester, [...inheritedSources, ...currentSources]);
@@ -2639,7 +2536,6 @@ export function createConversationExecutor(
               };
               return { ...context, runtime: guardedRuntime };
             });
-            // Stop, or another attempt taking the turn, makes the guarded runtime refuse; the call's signal then aborts.
             const live = new AbortController();
             let beating = false;
             const heartbeat = setInterval(() => {
@@ -2803,8 +2699,6 @@ export function createConversationExecutor(
               return true;
             }).catch(async (denied: unknown) => {
               if (!(denied instanceof AccessDenied)) throw denied;
-              // The source check that denied the tool also denies this guard. The terminal status discloses no tool data, so record
-              // it under the turn fence alone and return the denial to the model. Each later model step and delivery recheck all sources.
               await transaction(fence.workspaceId, async tx => {
                 const chat = await root(tx, fence);
                 const turn = await head(tx, fence.conversationId);
@@ -2837,9 +2731,7 @@ export function createConversationExecutor(
               'error.type': 'invalid-arguments',
               'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`),
             });
-          // An MCP egress refusal is a data-protection rule that applies to every role, so it is never an Admin fault.
           const egress = error instanceof McpEgressDenied;
-          // Dispatch failures were already logged by observeTool; this logs only failures in the receipt and source checks around it.
           if (!toolFailureLogged(error))
             log('error', 'tool', 'call_failed', {
               tool: name,
@@ -2852,7 +2744,6 @@ export function createConversationExecutor(
                 ? { 'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`) }
                 : {}),
             });
-          // An Admin holds every workspace permission, so a denial for one is a TulipFarm fault, never a missing grant.
           const admin =
             !planningFailure && !egress && !(error instanceof SourceAuthorizationUnavailable)
               ? await transaction(
@@ -2862,7 +2753,6 @@ export function createConversationExecutor(
                     'admin',
                 ).catch(() => false)
               : false;
-          // One signal per Admin denial, apart from the per-tool call_failed record, so it can alert on its own.
           if (admin && error instanceof AccessDenied)
             log('error', 'activity', 'call_failed', {
               operation: 'chat.admin-access-denied',
@@ -2920,8 +2810,6 @@ export function createConversationExecutor(
             );
         }
       };
-      // A failed or paused tool names itself and the kinds of the sources it ran with, so a later refusal can be traced
-      // to the step that recorded them. A pause for an answer or approval reports `ExternalActionWaiting`.
       const executeTool: Parameters<ConversationReply>[0]['executeTool'] = (...args) =>
         staged(
           'tool',
@@ -3268,7 +3156,6 @@ export function createConversationExecutor(
             `INSERT INTO ${table(tx, 'tf_conversation_parts')} (conversation_id, message_id, ordinal, kind, text, layout) VALUES ($1,$2,$3,'layout',$4,$5)`,
             [fence.conversationId, messageId, ordinal++, layoutText(layout), JSON.stringify(layout)],
           );
-        // The policy saved it, not the model. Keep its link even if the model omitted it from its reply.
         if (tx.commonVersion >= 113 && !chat.project_id && !chat.slack && !chat.context && !chat.standalone) {
           const links = (
             await tx.client.query<{ action: string; url: string }>(
@@ -3303,7 +3190,6 @@ export function createConversationExecutor(
             JSON.stringify(mergeSources([...source.inherited, ...sources])),
           ],
         );
-        // A completed turn has no error; its code only notes which fallback model answered.
         await tx.client.query(
           `UPDATE ${table(tx, 'tf_conversation_turns')} SET status = 'completed', response_message_id = $2, lease_until = NULL, retry_at = NULL, error_code = $3${tx.commonVersion >= stoppedReplyVersion ? ', streamed = NULL' : ''} WHERE id = $1`,
           [fence.turnId, messageId, fallback ? `${modelFallbackCodePrefix}${fallback}` : null],
@@ -3325,7 +3211,6 @@ export function createConversationExecutor(
           [fence.conversationId],
         );
         await recordConversationActivity(tx, fence.conversationId);
-        // The title is generated after delivery from the requester's message alone, so it never waits on or reveals the reply.
         if (titled && !chat.title_manual && chat.title_revision === source.titleRevision)
           titleRevision = source.titleRevision;
         const next = await head(tx, fence.conversationId);
@@ -3341,7 +3226,6 @@ export function createConversationExecutor(
     return delivered;
   }
 
-  // A denial is deterministic, so retrying would repeat the same checks; an unverifiable source may recover and retries.
   async function fail(
     value: unknown,
     creditFailure = false,
@@ -3394,7 +3278,6 @@ export function createConversationExecutor(
           `INSERT INTO ${table(tx, 'tf_conversation_outbox')} (turn_id, conversation_id, generation, next_attempt_at) SELECT id, conversation_id, generation, retry_at FROM ${table(tx, 'tf_conversation_turns')} WHERE id = $1`,
           [turn.id],
         );
-      // The title comes from the requester's message alone, so a first turn that failed for good still gets one.
       if (exhausted && turn.accepted_sequence === 1 && needsGeneratedTitle(chat))
         title = { titleRevision: chat.title_revision, generation: turn.generation + 1 };
       return exhausted ? 'failed' : 'retry';
@@ -3403,22 +3286,15 @@ export function createConversationExecutor(
     return result;
   }
 
-  /** Only the API cancels a turn, so a run that lost its fence to a cancellation records it here. */
   async function noteCancelled(fence: ReplyFence | null, result: string) {
     if (!fence || result !== 'stale' || !chatReplyMeasured()) return;
     await transaction(fence.workspaceId, tx => noteReplyTiming(tx, fence.turnId, ['cancelled'])).catch(() => undefined);
   }
 
-  /** One attempt checks each source with its provider once, not again in every transaction that reads it. */
   function process(value: unknown, onTitle?: TitleListener) {
     return withRemoteSourceCheckMemo(() => processAttempt(value, onTitle));
   }
 
-  /**
-   * Runs a waiting turn's resume hook and its hand-back. An AccessDenied here is permanent: the requester can no longer
-   * read a source the action depends on, or the action is gone. The turn is blocked the way a denied first call blocks
-   * it, instead of being thrown back to the dispatcher, which would wake the same waiting turn forever.
-   */
   async function resumeOrBlock(work: ReplyWork, resume: () => Promise<'idle' | undefined>) {
     try {
       return await resume();
@@ -3705,7 +3581,6 @@ export function createConversationExecutor(
                     await changed(tx, work);
                     return true;
                   });
-                  // The model continues from the send's receipt and writes its own reply.
                   if (continued) return undefined;
                   return {
                     finish: () =>
@@ -3780,7 +3655,6 @@ export function createConversationExecutor(
                 return undefined;
               },
             );
-            // Terminal Slack delivery already returned its transaction without entering the reply-recovery catch.
             if (resumed !== undefined)
               return typeof resumed === 'object' ? observeChatDetail('resume', resumed.finish) : resumed;
             fence = await staged('claim', () => claim(value));
@@ -3860,7 +3734,6 @@ export function createConversationExecutor(
     }
   }
 
-  /** A conversation narrows the same due query; every gate still applies. Reads only; dispatchers use `lease`. */
   async function due(workspaceId: string, conversationId?: string): Promise<ReplyWork[]> {
     const scope = conversationId === undefined ? null : uuidSchema.parse(conversationId);
     return dueQuery(workspaceId, async tx =>
@@ -3878,12 +3751,6 @@ export function createConversationExecutor(
     );
   }
 
-  /**
-   * Takes due turns for one dispatcher: the same gates as `due`, and in the same statement pushes each turn's next
-   * attempt `leaseMs` ahead. A concurrent send or sweep skips a turn another dispatcher holds, so a turn is started by
-   * one dispatcher until its lease lapses; `acknowledge` then holds it for the claim grace, and `release` hands a failed
-   * start straight back to the sweep.
-   */
   async function lease(
     workspaceId: string,
     conversationId: string | undefined,
@@ -3917,7 +3784,6 @@ export function createConversationExecutor(
     );
   }
 
-  /** Returns a leased turn whose start failed to the sweep at once, instead of after its lease. */
   async function release(value: unknown) {
     const work = replyWorkSchema.parse(value);
     await transaction(work.workspaceId, async tx => {
@@ -3928,10 +3794,6 @@ export function createConversationExecutor(
     });
   }
 
-  /**
-   * Records a started workflow. A queued turn the worker has not claimed within `graceMs` is due again; turns waiting
-   * on an external action keep their 30-second poll.
-   */
   async function acknowledge(value: unknown, graceMs = 30_000) {
     const work = replyWorkSchema.parse(value);
     const grace = z.number().int().positive().parse(graceMs);
@@ -3951,7 +3813,6 @@ export function createConversationExecutor(
     });
   }
 
-  /** Processes a reply and reports whether its first turn, delivered or failed for good, still needs a generated title. */
   async function processReply(value: unknown): Promise<ConversationReplyOutcome> {
     let title: ConversationReplyOutcome['title'];
     const outcome = await process(value, (titleRevision, generation) => {

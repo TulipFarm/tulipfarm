@@ -13,7 +13,6 @@ import {
 
 const shippedCatalog = JSON.parse(readFileSync(new URL('../catalog/models.json', import.meta.url), 'utf8'));
 
-// The wire behaviour each shipped model had before the catalog file, on every route, plus its declared image input.
 const shipped = {
   'claude-haiku': { toolChoice: 'forced', responseModelAliases: ['claude-haiku-4-5-20251001'], imageInput: true },
   'claude-sonnet': { toolChoice: 'auto', imageInput: true },
@@ -30,7 +29,6 @@ const shipped = {
   'kimi-code': { reasoningEffort: 'none', imageInput: true },
   'gemini-flash': { imageInput: true },
   'gemini-pro': { imageInput: true },
-  // ChatGPT plan models are newer than the catalog file; they use the Responses API and read images.
   'chatgpt-sol': { imageInput: true },
   'chatgpt-astra': { imageInput: true },
   'chatgpt-luna': { imageInput: true },

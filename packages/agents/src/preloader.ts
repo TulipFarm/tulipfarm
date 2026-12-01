@@ -1,6 +1,5 @@
 import type { WorkspaceInventory } from './workspace-inventory.ts';
 
-/** Items of each kind the runtime context carries at most; the counts tell the model when to look further. */
 const perKind = 8;
 
 const ignored = new Set(
@@ -9,7 +8,6 @@ const ignored = new Set(
   ),
 );
 
-/** Lower-case word stems, so "Leads", "lead" and "LEADS" meet. */
 export function words(text: string): Set<string> {
   return new Set(
     (
@@ -30,10 +28,6 @@ export function words(text: string): Set<string> {
   );
 }
 
-/**
- * How well a name fits the request, from 0 to 1: 1 when the whole name is in the request, otherwise the share of the
- * name's words the request uses. One shared word is enough to be a candidate; the best fits come first.
- */
 export function fit(name: string, request: string, requestWords = words(request)): number {
   const trimmed = name.trim().toLowerCase();
   if (trimmed.length > 1 && request.toLowerCase().includes(trimmed)) return 1;
@@ -53,11 +47,6 @@ function best<T>(items: readonly T[], text: (item: T) => string, request: string
 const modelTalk =
   /\b(agents?|models?|llms?|workflows?|gpt|claude|gemini|grok|opus|sonnet|haiku|kimi|deepseek|byok|subscriptions?)\b/i;
 
-/**
- * The part of the workspace inventory this request needs: counts of everything, and only the items whose names match
- * what the person wrote. The model finds anything else with the list tools, so a large workspace costs no more to
- * greet than an empty one.
- */
 export function matchInventory(inventory: WorkspaceInventory, request: string) {
   const requestWords = words(request);
   const tables = best(inventory.tables, table => table.name, request, requestWords);

@@ -21,8 +21,6 @@ async function installed(tx: AuthorizationTransaction, name: string) {
   return await relationInstalled(tx.client, qualified(tx.schema, name));
 }
 
-// Reads the same reader and eligibility relations as each provider adapter, without
-// constructing provider clients. Missing relations fail closed without aborting SQL.
 export function sqlExternalAuthority(): Authority {
   return {
     async requireExternalSource(tx, actor, source) {
@@ -68,7 +66,6 @@ export function sqlExternalAuthority(): Authority {
   };
 }
 
-// Dispatches external source and proof checks to the adapter that owns each provider.
 export function externalAuthority(
   adapters: Partial<Record<'google' | 'slack' | 'github' | 'confluence' | 'jira', { authority: Authority }>>,
 ) {

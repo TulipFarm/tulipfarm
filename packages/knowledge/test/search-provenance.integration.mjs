@@ -87,7 +87,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         [text],
       );
 
-      // Skill execution records these sources for the files it creates; an unavailable source models one the reader lost.
       const skillId = randomUUID(),
         skillRevision = 'a'.repeat(64),
         invocationId = randomUUID();

@@ -38,7 +38,6 @@ export function unavailable(context: SeedContext, target: Target, generator: str
 
 export const booleanFlags = new Set(['list', 'help', 'all', 'users', 'json']);
 
-// Generator options are open-ended (`--count 500`), so flags are parsed by hand rather than with a fixed schema.
 export function parseFlags(argv: string[]) {
   const values: Record<string, string | boolean> = {};
   const positionals: string[] = [];

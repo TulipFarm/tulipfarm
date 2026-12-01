@@ -28,7 +28,6 @@ import {
 } from './task-approval-contracts.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
-/** The schema version that stores a rejection's reason. */
 const decisionReasonVersion = 102;
 const digest = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
 type Transaction = AgentTransaction & { commonVersion: number };
@@ -36,7 +35,6 @@ type AppliedDefinition = NonNullable<
   Awaited<ReturnType<ReturnType<typeof createAgentRecordTools>['status']>>['appliedDefinition']
 >;
 type ActionRecord = z.infer<typeof taskActionSchema>['before'];
-// Only referenced options are stored: full option lists across 50 actions can exceed the 1 MiB proposal actions limit.
 function actionFields(definition: AppliedDefinition, records: ActionRecord[]) {
   return definition.fields.map(field => {
     if (!('options' in field)) return { id: field.id, label: field.label };
@@ -386,7 +384,6 @@ function taskApprovalOperations(runtime: AgentStorage) {
             calls.push({ ...action.call, expectedAppliedRevision: current.appliedRevision });
             continue;
           }
-          // The owner recovers without an agent read, so the refreshed proposal pins the row as it is now and shows that to the owner.
           const snapshot = await resources.recordSnapshot(
             workspaceId,
             actor,

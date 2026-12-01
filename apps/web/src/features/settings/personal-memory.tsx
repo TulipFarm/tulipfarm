@@ -64,7 +64,6 @@ const units: [Intl.RelativeTimeFormatUnit, number][] = [
   ['hour', 3_600],
   ['minute', 60],
 ];
-/** "3 days ago", "yesterday", "just now". */
 export function updatedAgo(at: string, now = Date.now()) {
   const seconds = Math.max(0, (now - Date.parse(at)) / 1000);
   const format = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
@@ -73,7 +72,6 @@ export function updatedAgo(at: string, now = Date.now()) {
 }
 
 const list = (names: string[]) => new Intl.ListFormat('en', { type: 'conjunction' }).format(names);
-/** "Updated Preferences and Career. Deleted Project Falcon." */
 export function describeChanges(changed: MemoryFileChange[], files: MemoryFile[]) {
   const you = new Set(files.filter(file => file.group === 'you').map(file => file.path));
   const words: [string, (change: MemoryFileChange) => boolean][] = [
@@ -235,10 +233,8 @@ function MemoryGroupList({ group, empty, children }: { group: MemoryGroup; empty
   );
 }
 
-/** Matches `max-h-40`. */
 const clampHeight = 160;
 
-/** The file's text as Markdown, cut to a few lines until the reader asks for the rest. */
 function MemoryText({ id, content }: { id: string; content: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
