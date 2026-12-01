@@ -1,0 +1,41 @@
+tulipfarm.
+
+Delivery check
+
+
+EMAIL IS WORKING
+
+This message reached you from TulipFarm through your configured email provider.
+
+[[#if has_app_url]]
+Open TulipFarm [[app_origin]]
+
+[[/if has_app_url]]
+
+✓
+
+Sender
+
+Your configured sender address accepted the message.
+
+✓
+
+Domain
+
+Your sending domain passed delivery to your inbox.
+
+✓
+
+Templates
+
+HTML and plain-text versions rendered from React Email.
+
+Sent [[sent_at]].
+
+Your agents, at work in TulipFarm.
+
+[[#if has_app_url]]
+
+[[app_host]] [[app_origin]]
+
+[[/if has_app_url]]

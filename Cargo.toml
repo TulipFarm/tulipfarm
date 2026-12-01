@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/tulipfarm-config",
+  "crates/tulipfarm-email",
   "crates/tulipfarm-keyring",
   "crates/tulipfarm-db",
   "crates/tulipfarm-telemetry",
@@ -26,6 +27,7 @@ license = "AGPL-3.0-only"
 [workspace.dependencies]
 # Internal shared crates
 tulipfarm-config = { path = "crates/tulipfarm-config" }
+tulipfarm-email = { path = "crates/tulipfarm-email" }
 tulipfarm-keyring = { path = "crates/tulipfarm-keyring" }
 tulipfarm-db = { path = "crates/tulipfarm-db" }
 tulipfarm-telemetry = { path = "crates/tulipfarm-telemetry" }

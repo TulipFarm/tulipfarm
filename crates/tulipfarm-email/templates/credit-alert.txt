@@ -1,0 +1,48 @@
+tulipfarm.
+
+[[eyebrow]]
+
+
+[[title_upper]]
+
+[[description]]
+
+[[action_label]] [[action_href_plain]]
+
+Balance: [[available_credits]][[#if has_granted]] of [[granted_credits]] granted so far[[/if has_granted]].
+
+[[#if has_grace]]
+
+Grace credits: [[grace_left]] of [[grace_credits]] left. Work stops when they run out.
+
+[[/if has_grace]][[#if not_low]]
+
+Storage is still charged each day, so the balance can keep falling.
+
+[[/if not_low]][[#if has_support_email]]
+
+To add credits, email [[support_email]]. See usage in Settings → Usage.
+
+Usage:
+
+[[url]]
+
+[[/if has_support_email]][[#unless has_support_email]]
+
+See usage and add credits in Settings → Usage.
+
+Button not working? Paste this link into your browser:
+
+[[url]]
+
+[[/unless has_support_email]]
+
+You get this email because you are an admin of [[workspace_name]]. We send it once each time the balance crosses this level.
+
+Your agents, at work in TulipFarm.
+
+[[#if has_app_url]]
+
+[[app_host]] [[app_origin]]
+
+[[/if has_app_url]]

@@ -98,9 +98,11 @@ pnpm dev:session --email dev@tulipfarm.test --redirect /seed-basic [--json]
 - Or open `http://localhost:3001/v1/dev/session?email=dev@tulipfarm.test&redirect=/`. **Always use
   `localhost` (never `127.0.0.1`)** so cookies match `http://localhost:5173`.
 
-### 4. Seed data
+### 4. Email templates & seed data
 
 ```sh
+pnpm dev:email                                       # React Email dev server (http://localhost:3005)
+pnpm --filter @tulipfarm/email generate              # compile React Email templates into crates/tulipfarm-email/templates/
 pnpm seed --list                                     # list scenarios and generators
 pnpm seed basic | rich | empty | agent-builder       # seed a workspace scenario
 pnpm seed add <generator> --workspace <slug>         # add member, team, table, rows, ...
@@ -167,4 +169,5 @@ For docs-only changes, run `pnpm lint` (which checks formatting and doc links); 
 | Web design tokens                                                                     | [apps/web/DESIGN.md](apps/web/DESIGN.md)                                     | Colors, typography, radii, light/dark tokens                                                          |
 | Web build & extensions                                                                | [apps/web/README.md](apps/web/README.md)                                     | `VITE_*` build vars, `useFlag`, `VITE_TULIPFARM_WEB_EXTENSIONS`                                       |
 | Model catalog & config                                                                | [packages/config/README.md](packages/config/README.md)                       | Model catalog, feature flags, secret files                                                            |
+| Email templates                                                                       | [packages/email/README.md](packages/email/README.md)                         | React Email authoring, `pnpm dev:email`, and codegen into `crates/tulipfarm-email`                    |
 | Extension points                                                                      | [packages/extensions/README.md](packages/extensions/README.md)               | Server and web extension contracts                                                                    |

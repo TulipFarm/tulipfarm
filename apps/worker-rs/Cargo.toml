@@ -44,6 +44,7 @@ tulipfarm-access = { workspace = true }
 tulipfarm-browser = { workspace = true }
 tulipfarm-config = { workspace = true }
 tulipfarm-db = { workspace = true }
+tulipfarm-email = { workspace = true }
 tulipfarm-keep = { workspace = true }
 tulipfarm-keyring = { workspace = true }
 tulipfarm-object-storage = { workspace = true }

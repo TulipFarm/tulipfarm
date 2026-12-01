@@ -3754,6 +3754,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tulipfarm-email"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "percent-encoding",
+ "url",
+]
+
+[[package]]
 name = "tulipfarm-gateway"
 version = "0.1.0"
 dependencies = [
@@ -3905,6 +3914,7 @@ dependencies = [
  "tulipfarm-browser",
  "tulipfarm-config",
  "tulipfarm-db",
+ "tulipfarm-email",
  "tulipfarm-keep",
  "tulipfarm-keyring",
  "tulipfarm-object-storage",
