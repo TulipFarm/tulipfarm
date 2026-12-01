@@ -442,6 +442,29 @@ async fn get_linked_workflow_handler(
     Ok(Json(result))
 }
 
+fn format_setup_draft_response(
+    agent_id: Uuid,
+    version: i32,
+    digest: String,
+    input: Value,
+) -> Value {
+    let mut obj = match input {
+        Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
+    obj.remove("requestId");
+    obj.remove("expectedVersion");
+    obj.insert("agentId".to_string(), json!(agent_id));
+    obj.insert("version".to_string(), json!(version));
+    obj.insert("digest".to_string(), json!(digest));
+    obj.entry("expectedWorkflowRevision".to_string())
+        .or_insert(Value::Null);
+    obj.entry("expectedWorkflowGeneration".to_string())
+        .or_insert(Value::Null);
+    obj.insert("legacy".to_string(), json!("current"));
+    Value::Object(obj)
+}
+
 async fn get_setup_draft_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -470,7 +493,7 @@ async fn get_setup_draft_handler(
                         .client()
                         .query_opt(
                             &format!(
-                                "SELECT version, request_id, input, digest, created_at
+                                "SELECT version, input, digest
                                  FROM {t_drafts}
                                  WHERE agent_id = $1 AND membership_id = $2
                                  ORDER BY version DESC
@@ -478,30 +501,14 @@ async fn get_setup_draft_handler(
                             ),
                             &[&agent_id, &actor.membership_id],
                         )
-                        .await?;
-                    let resp = match row {
-                        Some(r) => {
-                            let version: i32 = r.get("version");
-                            let request_id: Uuid = r.get("request_id");
-                            let input: Value = r.get("input");
-                            let digest: String = r.get("digest");
-                            let created_at: DateTime<Utc> = r.get("created_at");
-                            json!({
-                                "agentId": agent_id,
-                                "version": version,
-                                "requestId": request_id,
-                                "input": input,
-                                "digest": digest,
-                                "createdAt": created_at.to_rfc3339(),
-                            })
-                        }
-                        None => json!({
-                            "agentId": agent_id,
-                            "version": 0,
-                            "input": null,
-                        }),
-                    };
-                    Ok::<_, AgentApiError>(resp)
+                        .await?
+                        .ok_or(AgentApiError::NotFound("setup-draft-not-found"))?;
+                    let version: i32 = row.get("version");
+                    let input: Value = row.get("input");
+                    let digest: String = row.get("digest");
+                    Ok::<_, AgentApiError>(format_setup_draft_response(
+                        agent_id, version, digest, input,
+                    ))
                 })
             },
         )
@@ -509,31 +516,38 @@ async fn get_setup_draft_handler(
     Ok(Json(result))
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SaveSetupDraftBody {
-    request_id: Uuid,
-    #[serde(default)]
-    expected_version: Option<i32>,
-    input: Value,
-}
-
 async fn save_setup_draft_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((workspace_id, agent_id)): Path<(Uuid, Uuid)>,
-    Json(body): Json<SaveSetupDraftBody>,
+    Json(body): Json<Value>,
 ) -> Result<Json<Value>, AgentApiError> {
     let user = extract_user(&state, &headers).await?;
-    if !body.input.is_object() {
+    let obj = body
+        .as_object()
+        .ok_or(AgentApiError::BadRequest("invalid-request"))?;
+    let request_id = obj
+        .get("requestId")
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .ok_or(AgentApiError::BadRequest("invalid-request"))?;
+    let expected_version = obj
+        .get("expectedVersion")
+        .and_then(Value::as_i64)
+        .map(|v| v as i32);
+    let stored_input = if let Some(inner) = obj.get("input").filter(|v| v.is_object()) {
+        inner.clone()
+    } else if obj.get("setup").is_some_and(Value::is_object) {
+        body.clone()
+    } else {
         return Err(AgentApiError::BadRequest("invalid-request"));
-    }
+    };
     let runtime = state
         .workspace_runtime
         .as_deref()
         .ok_or(AgentApiError::Unavailable)?;
     let user_id = user.id.clone();
-    let digest = canonical_digest(&body.input);
+    let digest = canonical_digest(&stored_input);
 
     let result = runtime
         .transaction_try(
@@ -542,7 +556,7 @@ async fn save_setup_draft_handler(
             WorkspaceAccess::Shared,
             |tx| {
                 let user_id = user_id.clone();
-                let input = body.input.clone();
+                let input = stored_input.clone();
                 let digest = digest.clone();
                 Box::pin(async move {
                     let actor =
@@ -554,11 +568,11 @@ async fn save_setup_draft_handler(
                         .client()
                         .query_opt(
                             &format!(
-                                "SELECT version, request_id, input, digest, created_at
+                                "SELECT version, input, digest
                                  FROM {t_drafts}
                                  WHERE membership_id = $1 AND request_id = $2"
                             ),
-                            &[&actor.membership_id, &body.request_id],
+                            &[&actor.membership_id, &request_id],
                         )
                         .await?
                     {
@@ -568,15 +582,12 @@ async fn save_setup_draft_handler(
                         }
                         let version: i32 = existing.get("version");
                         let saved_input: Value = existing.get("input");
-                        let created_at: DateTime<Utc> = existing.get("created_at");
-                        return Ok(json!({
-                            "agentId": agent_id,
-                            "version": version,
-                            "requestId": body.request_id,
-                            "input": saved_input,
-                            "digest": prev_digest,
-                            "createdAt": created_at.to_rfc3339(),
-                        }));
+                        return Ok(format_setup_draft_response(
+                            agent_id,
+                            version,
+                            prev_digest,
+                            saved_input,
+                        ));
                     }
 
                     let current_version: i32 = tx
@@ -592,42 +603,37 @@ async fn save_setup_draft_handler(
                         )
                         .await?
                         .get("v");
-                    if let Some(exp) = body.expected_version
+                    if let Some(exp) = expected_version
                         && exp != current_version
                     {
                         return Err(AgentApiError::Conflict("draft-version-conflict"));
                     }
                     let next_version = current_version + 1;
-                    let row = tx
-                        .tx
+                    tx.tx
                         .client()
-                        .query_one(
+                        .execute(
                             &format!(
                                 "INSERT INTO {t_drafts}
                                     (agent_id, membership_id, user_id, version, request_id, input, digest)
-                                 VALUES ($1, $2, $3, $4, $5, $6, $7)
-                                 RETURNING created_at"
+                                 VALUES ($1, $2, $3, $4, $5, $6, $7)"
                             ),
                             &[
                                 &agent_id,
                                 &actor.membership_id,
                                 &user_id,
                                 &next_version,
-                                &body.request_id,
+                                &request_id,
                                 &input,
                                 &digest,
                             ],
                         )
                         .await?;
-                    let created_at: DateTime<Utc> = row.get("created_at");
-                    Ok::<_, AgentApiError>(json!({
-                        "agentId": agent_id,
-                        "version": next_version,
-                        "requestId": body.request_id,
-                        "input": input,
-                        "digest": digest,
-                        "createdAt": created_at.to_rfc3339(),
-                    }))
+                    Ok::<_, AgentApiError>(format_setup_draft_response(
+                        agent_id,
+                        next_version,
+                        digest,
+                        input,
+                    ))
                 })
             },
         )

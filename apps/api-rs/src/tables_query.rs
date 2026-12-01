@@ -869,7 +869,7 @@ async fn validate_query(
                     Ok(json!({
                         "query": query,
                         "rsql": rsql,
-                        "references": [],
+                        "references": json!({}),
                     }))
                 })
             },
@@ -953,9 +953,9 @@ async fn run_query(
                                 "mode": "rows",
                                 "query": query,
                                 "rsql": rsql,
-                                "references": [],
+                                "references": json!({}),
                                 "records": page.0,
-                                "total": page.1,
+                                "total": page.1.to_string(),
                                 "nextCursor": page.2,
                             }))
                         }
@@ -973,9 +973,9 @@ async fn run_query(
                                 "mode": "summary",
                                 "query": query,
                                 "rsql": rsql,
-                                "references": [],
+                                "references": json!({}),
                                 "groups": page.0,
-                                "totalRows": page.1,
+                                "groupCount": page.1.to_string(),
                                 "nextCursor": Value::Null,
                             }))
                         }
