@@ -1,24 +1,3 @@
-//! Wave 2f-1: Bud, Follow-ups, Recommendations (+ SSE), Usage, Credits, Coding Runs, and Layout Interactions (12 routes).
-//!
-//! - Bud (3):
-//!   - `GET  /v1/workspaces/{workspaceId}/bud`
-//!   - `POST /v1/workspaces/{workspaceId}/bud`
-//!   - `POST /v1/workspaces/{workspaceId}/bud/onboarding`
-//! - Follow-ups (2):
-//!   - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/follow-ups/{followUpId}`
-//!   - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/follow-ups/{followUpId}/cancel`
-//! - Recommendations (2):
-//!   - `GET  /v1/workspaces/{workspaceId}/recommendations`
-//!   - `GET  /v1/workspaces/{workspaceId}/recommendations/events`
-//! - Usage & Credits (2):
-//!   - `GET  /v1/workspaces/{workspaceId}/usage`
-//!   - `GET  /v1/workspaces/{workspaceId}/credits`
-//! - Coding Runs (1):
-//!   - `POST /v1/workspaces/{workspaceId}/coding-runs/{runId}/decision`
-//! - Layout Interactions (2):
-//!   - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/layouts/{messageId}/actions`
-//!   - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/layouts/{messageId}/functions`
-
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -48,7 +27,6 @@ use crate::events::StreamEvent;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Bud (3)
         .route(
             "/v1/workspaces/{workspaceId}/bud",
             get(get_bud_handler).post(command_bud_handler),
@@ -57,7 +35,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/bud/onboarding",
             post(continue_bud_onboarding_handler),
         )
-        // Follow-ups (2)
         .route(
             "/v1/workspaces/{workspaceId}/conversations/{chatId}/follow-ups/{followUpId}",
             get(get_follow_up_handler),
@@ -66,7 +43,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/conversations/{chatId}/follow-ups/{followUpId}/cancel",
             post(cancel_follow_up_handler),
         )
-        // Recommendations (2)
         .route(
             "/v1/workspaces/{workspaceId}/recommendations",
             get(get_recommendations_handler),
@@ -75,18 +51,15 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/recommendations/events",
             get(stream_recommendations_handler),
         )
-        // Usage & Credits (2)
         .route("/v1/workspaces/{workspaceId}/usage", get(get_usage_handler))
         .route(
             "/v1/workspaces/{workspaceId}/credits",
             get(get_credits_handler),
         )
-        // Coding Runs (1)
         .route(
             "/v1/workspaces/{workspaceId}/coding-runs/{runId}/decision",
             post(coding_run_decision_handler),
         )
-        // Layout Interactions (2)
         .route(
             "/v1/workspaces/{workspaceId}/conversations/{chatId}/layouts/{messageId}/actions",
             post(layout_actions_handler),
@@ -176,10 +149,6 @@ async fn lock_and_resolve<C: GenericClient>(
     let member = current_member(client, schema, &actor).await?;
     Ok((actor, member.role == WorkspaceRole::Admin))
 }
-
-// ---------------------------------------------------------------------------
-// Bud (3 routes)
-// ---------------------------------------------------------------------------
 
 async fn read_bud_state<C: GenericClient>(
     client: &C,
@@ -437,10 +406,6 @@ async fn continue_bud_onboarding_handler(
     get_bud_handler(State(state), headers, Path(workspace_id)).await
 }
 
-// ---------------------------------------------------------------------------
-// Follow-ups (2 routes)
-// ---------------------------------------------------------------------------
-
 async fn get_follow_up_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -537,10 +502,6 @@ async fn cancel_follow_up_handler(
         .await?;
     Ok(Json(item))
 }
-
-// ---------------------------------------------------------------------------
-// Recommendations (2 routes)
-// ---------------------------------------------------------------------------
 
 async fn get_recommendations_handler(
     State(state): State<AppState>,
@@ -665,10 +626,6 @@ async fn stream_recommendations_handler(
         .insert("x-accel-buffering", HeaderValue::from_static("no"));
     Ok(resp)
 }
-
-// ---------------------------------------------------------------------------
-// Usage & Credits (2 routes)
-// ---------------------------------------------------------------------------
 
 const CREDIT_UNIT_SCALE: f64 = 1_000_000_000_000.0;
 
@@ -958,10 +915,6 @@ async fn get_credits_handler(
     Ok(Json(res))
 }
 
-// ---------------------------------------------------------------------------
-// Coding Runs (1 route)
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CodingRunDecisionBody {
@@ -1032,10 +985,6 @@ async fn coding_run_decision_handler(
         .await?;
     Ok(Json(res))
 }
-
-// ---------------------------------------------------------------------------
-// Layout Interactions (2 routes)
-// ---------------------------------------------------------------------------
 
 async fn layout_actions_handler(
     State(state): State<AppState>,

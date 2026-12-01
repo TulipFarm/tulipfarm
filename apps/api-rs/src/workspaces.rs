@@ -1,8 +1,3 @@
-//! Workspace lifecycle, discovery, setup status, and background provisioning dispatch.
-//!
-//! Parity with `apps/api/src/workspaces.ts`, `packages/workspaces/src/store.ts`,
-//! and `packages/workspaces/src/contracts.ts`.
-
 use crate::app::AppState;
 use crate::auth::{AuthRejection, authenticate_session};
 use crate::security::is_transient_pg_error;
@@ -450,7 +445,6 @@ pub async fn pending_workspace_ids(pool: &Pool) -> Result<Vec<Uuid>, String> {
     Ok(rows.into_iter().map(|r| r.get("id")).collect())
 }
 
-/// Spawns the 5-second background workspace provisioning dispatcher matching `apps/api/src/workspaces.ts`.
 pub fn spawn_provisioning_dispatcher(state: AppState) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(5));

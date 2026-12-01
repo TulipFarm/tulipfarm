@@ -1,7 +1,3 @@
-//! Structured table query contract, RSQL parser/emitter, capabilities, and SQL predicate compiler.
-//!
-//! Mirrors `packages/tables/src/query.ts`, `query-limits.ts`, `row-filters.ts`, and `query-execution.ts`.
-
 use std::collections::{BTreeMap, HashMap};
 
 use base64::Engine as _;
@@ -419,7 +415,6 @@ fn looks_like_field_selector(s: &str) -> bool {
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Compute `QueryCapabilities` for a table definition, matching `packages/tables/src/query.ts`.
 pub fn query_capabilities(
     definition: &TableDefinition,
     member_table_id: Option<&str>,
@@ -550,7 +545,6 @@ pub fn query_capabilities(
     }
 }
 
-/// Emit canonical RSQL from a `QueryNode`.
 pub fn emit_rsql(definition: &TableDefinition, node: Option<&QueryNode>) -> String {
     let Some(node) = node else {
         return String::new();
@@ -622,8 +616,6 @@ fn emit_node(selectors: &HashMap<&str, &str>, node: &QueryNode, parenthesized: b
     }
 }
 
-/// Minimal deterministic RSQL parser supporting `;` (AND), `,` (OR), parentheses,
-/// standard + custom `=op=` operators, single/double quoted strings, and `(v1,v2)` lists.
 pub fn parse_rsql(
     definition: &TableDefinition,
     input: &str,
@@ -810,7 +802,6 @@ impl<'a> RsqlParser<'a> {
         }
         let field_id = matching[0].field_id.clone();
 
-        // Parse operator
         let op_start = self.pos;
         let raw_op = if self.input[self.pos..].starts_with("==") {
             self.pos += 2;
@@ -920,7 +911,6 @@ impl<'a> RsqlParser<'a> {
             }
         };
 
-        // Resolve single/multi-select option labels to UUIDs when needed.
         let resolved_values = self.resolve_select_values(&field_id, norm_values)?;
 
         Ok(QueryNode::Rule {
@@ -1043,7 +1033,6 @@ impl<'a> RsqlParser<'a> {
     }
 }
 
-/// Validate a `QueryNode` tree against field definitions, allowed operators, and structural limits.
 pub fn validate_query_node(
     definition: &TableDefinition,
     node: &QueryNode,
@@ -1156,7 +1145,6 @@ pub fn validate_query_node(
     }
 }
 
-/// Bind a query digest (22-char base64url SHA-256 prefix) matching `query-execution.ts#queryDigest`.
 pub fn query_digest(
     table_id: Uuid,
     revision: &str,
@@ -1200,7 +1188,6 @@ pub fn decode_cursor<T: for<'de> Deserialize<'de>>(cursor: &str) -> Result<T, St
     serde_json::from_slice(&raw).map_err(|_| "Malformed cursor".to_string())
 }
 
-/// Return SQL order expression, cast, and key text expression for a field.
 pub fn order_expression(field: &FieldDefinition) -> (String, &'static str, String) {
     let col = field_column(&field.id);
     match &field.spec {

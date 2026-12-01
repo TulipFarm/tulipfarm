@@ -10,7 +10,6 @@ use crate::names::{
     workspace_names,
 };
 
-/// Optional extension hooks invoked during workspace provisioning and readiness.
 #[async_trait]
 pub trait ProvisionHooks: Send + Sync {
     async fn after_common_migrations(
@@ -26,14 +25,12 @@ pub trait ProvisionHooks: Send + Sync {
     }
 }
 
-/// Default no-op hooks implementation for OSS deployments.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopProvisionHooks;
 
 #[async_trait]
 impl ProvisionHooks for NoopProvisionHooks {}
 
-/// Plaintext role passwords used when provisioning a workspace schema and roles.
 #[derive(Debug, Clone)]
 pub struct WorkspaceRolePasswords {
     pub runtime: String,
@@ -41,7 +38,6 @@ pub struct WorkspaceRolePasswords {
     pub confirmation: String,
 }
 
-/// Inputs for `provision_workspace`.
 #[derive(Debug, Clone)]
 pub struct ProvisionInput<'a> {
     pub workspace_id: &'a str,
@@ -50,14 +46,12 @@ pub struct ProvisionInput<'a> {
     pub publish_rollout_target: bool,
 }
 
-/// Result of `provision_workspace`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProvisionResult {
     pub names: WorkspaceNames,
     pub common_version: i32,
 }
 
-/// Transaction handle passed to maintenance callbacks.
 pub struct MaintenanceTransaction<'a> {
     pub tx: Transaction<'a>,
     pub schema: String,
@@ -66,7 +60,6 @@ pub struct MaintenanceTransaction<'a> {
     pub common_version: i32,
 }
 
-/// Timeout overrides for a maintenance transaction.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TransactionTimeouts {
     pub lock_timeout_ms: Option<u64>,
@@ -74,8 +67,6 @@ pub struct TransactionTimeouts {
     pub transaction_timeout_ms: Option<u64>,
 }
 
-/// Opens a direct connection to a workspace database using a decrypted role connection string,
-/// checks common migration compatibility, runs `f` inside a transaction, and commits.
 pub async fn with_maintenance_transaction<F, T>(
     connection_string: &str,
     workspace_id: &str,
@@ -125,7 +116,6 @@ where
     Ok(output)
 }
 
-/// Reads the highest installed common migration number from `tf_common_migrations`.
 pub async fn read_common_version<C: GenericClient>(client: &C, schema: &str) -> Result<i32> {
     let ledger = qualified(schema, "tf_common_migrations");
     let row = client
@@ -144,7 +134,6 @@ pub async fn read_common_version<C: GenericClient>(client: &C, schema: &str) -> 
     })
 }
 
-/// Builds a Postgres URL overriding the username and password for a workspace role.
 pub fn build_role_connection_url(endpoint_url: &str, role: &str, password: &str) -> Result<String> {
     let mut parsed = url::Url::parse(endpoint_url).map_err(|e| {
         StorageError::InvalidInput(format!("invalid workspace database endpoint URL: {e}"))
@@ -158,7 +147,6 @@ pub fn build_role_connection_url(endpoint_url: &str, role: &str, password: &str)
     Ok(parsed.to_string())
 }
 
-/// Checks whether pgvector (`vector` extension) is installed in the database.
 pub async fn pgvector_installed<C: GenericClient>(client: &C) -> Result<bool> {
     let row = client
         .query_opt("SELECT 1 FROM pg_extension WHERE extname = 'vector'", &[])
@@ -166,7 +154,6 @@ pub async fn pgvector_installed<C: GenericClient>(client: &C) -> Result<bool> {
     Ok(row.is_some())
 }
 
-/// Checks whether online capture prerequisites (`tf_table_dirty` & `tf_table_triggers`) are installed.
 pub async fn online_capture_ready<C: GenericClient>(client: &C, schema: &str) -> Result<bool> {
     let dirty = qualified(schema, "tf_table_dirty");
     let triggers = qualified(schema, "tf_table_triggers");
@@ -179,7 +166,6 @@ pub async fn online_capture_ready<C: GenericClient>(client: &C, schema: &str) ->
     Ok(row.get("ready"))
 }
 
-/// Provisions a workspace's Postgres roles, schema, grants, and common migrations idempotently.
 pub async fn provision_workspace(
     client: &mut Client,
     input: &ProvisionInput<'_>,
@@ -282,7 +268,6 @@ async fn ensure_role<C: GenericClient>(
     Ok(())
 }
 
-/// Grants workspace settings authority to the runtime role if `tf_workspace_settings` exists.
 pub async fn grant_workspace_settings_authority<C: GenericClient>(
     client: &C,
     names: &WorkspaceNames,
@@ -306,8 +291,6 @@ pub async fn grant_workspace_settings_authority<C: GenericClient>(
     Ok(())
 }
 
-/// Verifies that a workspace's roles are isolated (no superuser/createdb/createrole,
-/// no CREATE on public, and schema privileges properly scoped).
 pub async fn verify_workspace_isolation<C: GenericClient>(
     client: &C,
     workspace_id: &str,

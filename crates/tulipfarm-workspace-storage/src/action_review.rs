@@ -4,10 +4,8 @@ use tokio_postgres::GenericClient;
 use crate::error::{Result, StorageError};
 use crate::names::qualified;
 
-/// Minimum common migration version that installs `tf_action_review`.
 pub const ACTION_REVIEW_MIN_VERSION: i32 = 113;
 
-/// Actions subject to workspace action-review policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ReviewAction {
@@ -53,7 +51,6 @@ impl ReviewAction {
     }
 }
 
-/// Workspace action-review policy mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReviewMode {
@@ -75,7 +72,6 @@ impl ReviewMode {
     }
 }
 
-/// Workspace action-review policy row from `tf_action_review`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewPolicy {
     pub mode: ReviewMode,
@@ -96,7 +92,6 @@ impl ReviewPolicy {
         }
     }
 
-    /// Validates row invariants matching `packages/workspace-storage/src/action-review.ts`.
     pub fn validate(&self) -> Result<()> {
         match self.mode {
             ReviewMode::Ask => {
@@ -126,12 +121,6 @@ impl ReviewPolicy {
     }
 }
 
-/// Evaluates whether the given action requires human confirmation under `policy`.
-///
-/// Exact parity with `shouldAsk` in `packages/workspace-storage/src/action-review.ts`:
-/// - `Auto` -> `false`
-/// - `Ask` -> `policy.actions.contains(&action)`
-/// - `Legacy` -> `!action.is_row_action()`
 pub fn should_ask(policy: &ReviewPolicy, action: ReviewAction) -> bool {
     match policy.mode {
         ReviewMode::Auto => false,
@@ -140,8 +129,6 @@ pub fn should_ask(policy: &ReviewPolicy, action: ReviewAction) -> bool {
     }
 }
 
-/// Reads the workspace action-review policy with `FOR SHARE`, returning the legacy default
-/// for workspaces below common migration version 113.
 pub async fn read_review_policy<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -197,7 +184,6 @@ mod tests {
             ReviewAction::DeleteRow,
         ];
 
-        // Legacy: asks for creation actions, auto-allows row actions
         let legacy = ReviewPolicy::legacy_default();
         assert!(legacy.validate().is_ok());
         assert!(should_ask(&legacy, ReviewAction::CreateTable));
@@ -208,7 +194,6 @@ mod tests {
         assert!(!should_ask(&legacy, ReviewAction::UpdateRow));
         assert!(!should_ask(&legacy, ReviewAction::DeleteRow));
 
-        // Auto: never asks
         let auto = ReviewPolicy {
             mode: ReviewMode::Auto,
             revision: 3,
@@ -221,7 +206,6 @@ mod tests {
             assert!(!should_ask(&auto, action));
         }
 
-        // Ask: asks only for listed actions
         let ask = ReviewPolicy {
             mode: ReviewMode::Ask,
             revision: 4,

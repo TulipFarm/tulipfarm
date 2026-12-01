@@ -1,5 +1,3 @@
-//! Axum router assembly for `tulipfarm-api`.
-
 use crate::access_tokens;
 use crate::actors;
 use crate::agent_authoring;
@@ -99,7 +97,6 @@ pub fn build_app(state: AppState) -> Router {
         .route("/health", get(health::health))
         .route("/v1/health/live", get(health::liveness))
         .route("/v1/health", get(health::health))
-        // Wave 2a: Viewer, account & feature flags
         .route(
             "/v1/viewer",
             get(viewer::viewer_handler)
@@ -112,7 +109,6 @@ pub fn build_app(state: AppState) -> Router {
             get(viewer::account_sign_in_methods_handler),
         )
         .route("/v1/feature-flags", get(viewer::feature_flags_handler))
-        // Wave 2a: Workspaces lifecycle & discovery
         .route(
             "/v1/workspaces",
             get(workspaces::list_workspaces_handler).post(workspaces::create_workspace_handler),
@@ -129,7 +125,6 @@ pub fn build_app(state: AppState) -> Router {
             "/v1/workspaces/{slug}",
             get(workspaces::get_workspace_handler),
         )
-        // Wave 2a: External access & personal access tokens
         .route(
             "/v1/workspaces/{workspaceId}/external-access",
             get(access_tokens::get_external_access_handler)
@@ -144,7 +139,6 @@ pub fn build_app(state: AppState) -> Router {
             "/v1/workspaces/{workspaceId}/access-tokens/{tokenId}",
             delete(access_tokens::revoke_access_token_handler),
         )
-        // Wave 2a: Workspace settings, action-review & command recovery
         .route(
             "/v1/workspaces/{workspaceId}/settings",
             get(workspace_settings::get_workspace_settings_handler),
@@ -178,7 +172,6 @@ pub fn build_app(state: AppState) -> Router {
             "/v1/workspace-settings/{workspaceId}/model-availability/commands/{requestId}",
             get(workspace_settings::get_model_availability_command_handler),
         )
-        // Wave 2b-1: Actors & workspace members / external identities
         .route(
             "/v1/workspaces/{workspaceId}/actors",
             get(actors::get_workspace_actors_handler),
@@ -209,57 +202,40 @@ pub fn build_app(state: AppState) -> Router {
             "/v1/workspaces/{workspaceId}/workspace-members/{memberId}/photos/{digest}",
             get(workspace_members::get_workspace_member_photo_handler),
         )
-        // Wave 2b-2: Governance & invitations (26 routes)
         .merge(governance::router(state.clone()))
-        // Wave 2c-1: Tables read, catalog, schema history, row reads, history & reverse links (8 routes)
         .merge(tables_read::router(state.clone()))
-        // Wave 2c-2: Tables query, capabilities, references & idempotent row mutations (7 routes)
         .merge(tables_query::router(state.clone()))
         .merge(tables_mutations::router(state.clone()))
-        // Wave 2c-3: Tables proposals, decisions, controls, archive/restore & schema revert (13 routes)
         .merge(tables_proposals::router(state.clone()))
-        // Wave 2d-1: Workspace secrets & secret requests (18 routes)
         .merge(secrets::router(state.clone()))
-        // Wave 2d-2a: Personal memory (10 routes)
         .merge(personal_memory::router(state.clone()))
-        // Wave 2d-2b: Files (24 routes)
         .merge(files::router())
-        // Wave 2d-3: Core Knowledge & Default Knowledge (15 routes)
         .merge(knowledge::router())
-        // Wave 2e-1: Workspace Skills (9) + Agent Lessons (5) + Agent Evals (10)
         .merge(skills::router())
         .merge(agent_lessons::router())
         .merge(agent_evals::router())
-        // Wave 2e-2: Agent Plans (6) + Authoring Drafts (2) + Skill Imports (12) + Agent Tasks (16)
         .merge(agent_plans::router())
         .merge(authoring_drafts::router())
         .merge(skill_imports::router())
         .merge(agent_tasks::router())
-        // Wave 2e-3: Agents (38) + Agent Authoring Assistance (2) + Workflows (41)
         .merge(agents::router())
         .merge(agent_authoring::router())
         .merge(workflows::router())
-        // Wave 2f-1: Conversations (28) + Projects (11) + Bud/Follow-ups/Recommendations/Usage/Credits/Coding/Layouts (12)
         .merge(conversations::router())
         .merge(projects::router())
         .merge(bud_and_activity::router())
-        // Wave 2f-2: Row Work/Tasks/Inbox (26) + Onboarding (4) + Soul Explorer (3) + Subscriptions (4)
         .merge(row_work::router())
         .merge(onboarding::router())
         .merge(soul_and_subscriptions::router())
-        // Wave 2g-1: Apps/Pages/App-Data (36) + Public API/Guide/MCP (24) + Auth/Catalog/API Calls/Exec Files/Query Translations/System Packages (19)
         .merge(apps_and_pages::router())
         .merge(public_api::router())
         .merge(auth_and_ops::router())
-        // Wave 2g-2: Workspace MCP (25) + Code Sessions/Browser Live/Browser Logins (24) + Model Plans (25)
         .merge(workspace_mcp::router())
         .merge(code_sessions_and_browser::router())
         .merge(model_plans::router())
-        // Wave 2g-3: Integrations & Google (37) + GitHub (28) + Atlassian (17)
         .merge(integrations_and_google::router())
         .merge(github_integration::router())
         .merge(atlassian_integration::router())
-        // Wave 2g-4: Slack & Slack Actions (28) + Social (21) + Knowledge Connectors (42)
         .merge(slack_integration::router())
         .merge(social_integration::router())
         .merge(knowledge_integrations::router())
@@ -347,7 +323,6 @@ pub(crate) async fn catch_panic_middleware(req: AxumRequest, next: Next) -> Resp
     }
 }
 
-/// The `jobs` role router: health and root endpoints only, without request routes.
 pub fn build_jobs_app(state: AppState) -> Router {
     Router::new()
         .route("/", get(health::root_info))
@@ -625,7 +600,6 @@ mod tests {
         let member = "00000000-0000-4000-8000-000000000002";
         let identity = "00000000-0000-4000-8000-000000000003";
 
-        // Actors and workspace-members endpoints return 503 when DB is unconfigured (mounted, not 404)
         for (method, uri) in [
             (Method::GET, format!("/v1/workspaces/{ws}/actors")),
             (
@@ -685,7 +659,6 @@ mod tests {
         let table = "00000000-0000-4000-8000-000000000004";
         let inv = "00000000-0000-4000-8000-000000000005";
 
-        // All 26 governance & invitation routes should be mounted (not 404).
         let routes = [
             (Method::GET, format!("/v1/workspaces/{ws}/governance")),
             (Method::GET, format!("/v1/workspaces/{ws}/governance/me")),
@@ -814,7 +787,6 @@ mod tests {
             );
         }
 
-        // Mutating governance route must enforce CSRF Origin guard.
         let bad_origin = build_app(test_state())
             .oneshot(
                 Request::builder()
@@ -1513,7 +1485,6 @@ mod tests {
         let case_id = "00000000-0000-4000-8000-000000000004";
         let run_id = "00000000-0000-4000-8000-000000000005";
         let routes = [
-            // Workspace Skills (9)
             (Method::GET, format!("/v1/workspaces/{ws}/skills"), false),
             (
                 Method::GET,
@@ -1555,7 +1526,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/skills/{skill}/deletion"),
                 false,
             ),
-            // Agent Lessons (5)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/agents/{agent}/lessons"),
@@ -1581,7 +1551,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/agents/{agent}/lessons/suggestions/abcd1234ef56"),
                 true,
             ),
-            // Agent Evals (10)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/agents/{agent}/evals"),
@@ -1675,7 +1644,6 @@ mod tests {
         let att = "00000000-0000-4000-8000-000000000010";
         let rev = "a".repeat(64);
         let routes = [
-            // Agent Plans (6)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/conversations/{chat}/plans"),
@@ -1706,7 +1674,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/agent-plans/{plan}/document/recreate"),
                 true,
             ),
-            // Authoring Drafts (2)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/conversations/{chat}/drafts/{draft}"),
@@ -1717,7 +1684,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/conversations/{chat}/drafts/{draft}/decision"),
                 true,
             ),
-            // Skill Imports (12)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/skills/{skill}/history"),
@@ -1780,7 +1746,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/skill-imports/{import}/decision"),
                 true,
             ),
-            // Agent Tasks (16)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/agent-tasks/recent"),
@@ -1903,7 +1868,6 @@ mod tests {
         let integ = "00000000-0000-4000-8000-000000000009";
         let run = "00000000-0000-4000-8000-000000000010";
         let routes = [
-            // Agents (38)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/agents/setup-commands/{cmd}"),
@@ -2090,7 +2054,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/agents/{agent}/chat/{turn}/retry"),
                 true,
             ),
-            // Agent Authoring Assistance (2)
             (
                 Method::POST,
                 format!("/v1/workspaces/{ws}/agents/authoring/improve-instructions"),
@@ -2101,7 +2064,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/agents/authoring/test-chat"),
                 true,
             ),
-            // Workflows (41)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/workflows/calendar"),
@@ -2350,7 +2312,6 @@ mod tests {
         let fu = "00000000-0000-4000-8000-000000000012";
         let run = "00000000-0000-4000-8000-000000000013";
         let routes = [
-            // Conversations (28)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/conversations/{chat}/maintenance"),
@@ -2493,7 +2454,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/conversations/{chat}/turns/{turn}/subagents/stop"),
                 true,
             ),
-            // Projects (11)
             (
                 Method::PUT,
                 format!("/v1/workspaces/{ws}/projects/{proj}"),
@@ -2549,7 +2509,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/projects/{proj}/promotions"),
                 true,
             ),
-            // Bud, Follow-ups, Recommendations, Usage, Credits, Coding Runs, Layouts (12)
             (Method::GET, format!("/v1/workspaces/{ws}/bud"), false),
             (Method::POST, format!("/v1/workspaces/{ws}/bud"), true),
             (
@@ -2634,7 +2593,6 @@ mod tests {
         let clar = "00000000-0000-4000-8000-000000000007";
         let conn = "00000000-0000-4000-8000-000000000008";
         let routes = [
-            // Row Work / Tasks / Inbox (26)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/tables/{tbl}/rows/{row}/thread"),
@@ -2761,7 +2719,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/assignment-limits"),
                 true,
             ),
-            // Onboarding (4)
             (
                 Method::POST,
                 "/v1/onboarding/availability".to_string(),
@@ -2770,7 +2727,6 @@ mod tests {
             (Method::POST, "/v1/onboarding/drafts".to_string(), true),
             (Method::POST, "/v1/onboarding/resume".to_string(), true),
             (Method::POST, "/v1/onboarding/complete".to_string(), true),
-            // Soul Explorer (3)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/soul/snapshot"),
@@ -2782,7 +2738,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/soul/file?path=agents/a.json"),
                 false,
             ),
-            // Subscriptions (4)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/subscriptions"),
@@ -2850,7 +2805,6 @@ mod tests {
         let inst_id = "00000000-0000-4000-8000-000000000013";
 
         let routes = [
-            // Apps (29)
             (Method::GET, format!("/v1/workspaces/{ws}/apps"), false),
             (Method::POST, format!("/v1/workspaces/{ws}/apps"), true),
             (
@@ -2993,7 +2947,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/apps/{app_id}/data-views/{view_id}/approval"),
                 true,
             ),
-            // App pages (4)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/apps/{app_id}/pages"),
@@ -3014,7 +2967,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/apps/{app_id}/pages/home/actions/submit"),
                 true,
             ),
-            // App data views (3)
             (
                 Method::POST,
                 format!("/v1/app-data/views/{view_id}/list"),
@@ -3030,7 +2982,6 @@ mod tests {
                 format!("/v1/app-data/views/{view_id}/mutate"),
                 true,
             ),
-            // Public REST API (16)
             (
                 Method::GET,
                 format!("/v1/public/workspaces/{ws}/tables"),
@@ -3111,7 +3062,6 @@ mod tests {
                 format!("/v1/public/workspaces/{ws}/tasks/{task_id}"),
                 false,
             ),
-            // Public guide (7)
             (Method::GET, "/v1/public/guide/options".to_string(), false),
             (Method::POST, "/v1/public/guide/session".to_string(), true),
             (Method::POST, "/v1/public/guide/messages".to_string(), true),
@@ -3123,19 +3073,15 @@ mod tests {
             ),
             (Method::POST, "/v1/public/guide/signup".to_string(), true),
             (Method::GET, "/v1/public/guide/google".to_string(), false),
-            // Public MCP (2 checked: POST & DELETE)
             (Method::POST, "/v1/mcp".to_string(), true),
             (Method::DELETE, "/v1/mcp".to_string(), false),
-            // Auth options/wildcard (2 checked; dev endpoints intentionally 404 when TULIPFARM_DEV_AUTH unset)
             (Method::GET, "/v1/auth/options".to_string(), false),
             (Method::GET, "/v1/auth/get-session".to_string(), false),
-            // Model catalog (1)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/model-catalog"),
                 false,
             ),
-            // API calls (3)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/agent-tasks/{task_id}/api-calls"),
@@ -3151,7 +3097,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/api-calls/{call_id}/decision"),
                 true,
             ),
-            // Execution files (2)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/conversations/{chat_id}/execution/files"),
@@ -3162,7 +3107,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/conversations/{chat_id}/execution/files/content"),
                 false,
             ),
-            // Table query translations (2)
             (
                 Method::POST,
                 format!("/v1/workspaces/{ws}/tables/{tbl_id}/query/translate"),
@@ -3173,7 +3117,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/tables/{tbl_id}/query/translations/{req_id}"),
                 false,
             ),
-            // System packages (7)
             (
                 Method::POST,
                 format!("/v1/workspaces/{ws}/system-packages/validate"),
@@ -3254,7 +3197,6 @@ mod tests {
         let conn_id = "00000000-0000-4000-8000-000000000012";
 
         let routes = [
-            // Workspace MCP (25)
             (
                 Method::GET,
                 "/.well-known/mcp-client.json".to_string(),
@@ -3380,7 +3322,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/workspace-mcp/oauth/complete"),
                 true,
             ),
-            // Code sessions (14)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/code-mode/availability"),
@@ -3451,7 +3392,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/code-sessions/{sess_id}/terminal/stream"),
                 false,
             ),
-            // Browser live (4)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/conversations/{chat_id}/browser/live"),
@@ -3472,7 +3412,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/agent-tasks/{task_id}/browser/input"),
                 true,
             ),
-            // Browser logins (6)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/browser-logins"),
@@ -3505,7 +3444,6 @@ mod tests {
                 ),
                 true,
             ),
-            // Claude plan (8)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/claude/connection"),
@@ -3546,7 +3484,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/claude/connection/{conn_id}/disconnect"),
                 true,
             ),
-            // Copilot plan (8)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/copilot/connection"),
@@ -3587,7 +3524,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/copilot/connection/{conn_id}/disconnect"),
                 true,
             ),
-            // ChatGPT plan (6)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/chatgpt/connection"),
@@ -3618,7 +3554,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/chatgpt/connection/{conn_id}/disconnect"),
                 true,
             ),
-            // BYOK plans (3)
             (
                 Method::POST,
                 format!("/v1/workspaces/{ws}/byok-plans/openai/connect"),
@@ -3678,7 +3613,6 @@ mod tests {
         let src_id = "00000000-0000-4000-8000-000000000011";
 
         let routes = [
-            // Integrations (13)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/integrations/collaborators"),
@@ -3744,7 +3678,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/integrations/read-issue"),
                 true,
             ),
-            // Google Workspace (9)
             (
                 Method::GET,
                 "/v1/google-workspace/availability".to_string(),
@@ -3790,7 +3723,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/google-workspace/accounts/{int_id}/grants"),
                 true,
             ),
-            // Google Operations (10)
             (
                 Method::POST,
                 format!("/v1/workspaces/{ws}/google-workspace/operations/files/list"),
@@ -3845,7 +3777,6 @@ mod tests {
                 ),
                 true,
             ),
-            // Google Heartbeat (4)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/google-workspace/heartbeat"),
@@ -3866,13 +3797,11 @@ mod tests {
                 format!("/v1/workspaces/{ws}/google-workspace/heartbeat/retry"),
                 true,
             ),
-            // Files Google Copy (1)
             (
                 Method::PUT,
                 format!("/v1/workspaces/{ws}/files/{file_id}/google-copy"),
                 true,
             ),
-            // GitHub Accounts (13)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/github/bot-grants"),
@@ -3934,7 +3863,6 @@ mod tests {
                 true,
             ),
             (Method::POST, "/v1/github/oauth/callback".to_string(), true),
-            // GitHub Batches (7)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/github/chats/{chat_id}/batches"),
@@ -3972,7 +3900,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/github/chats/{chat_id}/batches/{batch_id}/reconcile"),
                 true,
             ),
-            // GitHub Tasks (8)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/github/tasks/{task_id}/selection"),
@@ -4015,7 +3942,6 @@ mod tests {
                 format!("/v1/workspaces/{ws}/github/tasks/{task_id}/downloads/{dl_id}"),
                 false,
             ),
-            // Atlassian Accounts (8)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/atlassian/accounts"),
@@ -4056,7 +3982,6 @@ mod tests {
                 "/v1/atlassian/oauth/callback".to_string(),
                 false,
             ),
-            // Atlassian Operations (9)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/atlassian/sources"),
@@ -4147,7 +4072,6 @@ mod tests {
         let doc_id = "00000000-0000-4000-8000-000000000012";
 
         let mut routes: Vec<(Method, String, bool)> = vec![
-            // Slack (19)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/slack/grants"),
@@ -4223,7 +4147,6 @@ mod tests {
                 true,
             ),
             (Method::GET, "/v1/slack/oauth/callback".to_string(), false),
-            // Slack Actions (9)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/slack/tasks/{task_id}/actions"),
@@ -4265,7 +4188,6 @@ mod tests {
                 true,
             ),
             (Method::POST, "/v1/slack/actions".to_string(), true),
-            // Social (21)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/social/availability"),
@@ -4367,7 +4289,6 @@ mod tests {
                 true,
             ),
             (Method::GET, "/v1/social/oauth/callback".to_string(), false),
-            // Knowledge Connectors extra routes (2)
             (
                 Method::GET,
                 format!("/v1/workspaces/{ws}/knowledge/atlassian/sites"),
@@ -4379,7 +4300,6 @@ mod tests {
                 true,
             ),
         ];
-        // Shared 10 routes x 4 providers = 40
         for p in ["atlassian", "github", "google", "slack"] {
             routes.extend([
                 (

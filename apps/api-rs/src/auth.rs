@@ -1,6 +1,3 @@
-//! Request authentication helpers wiring `tulipfarm-auth` and `tulipfarm-access`
-//! into Axum handlers.
-
 use crate::app::AppState;
 use crate::security::{check_origin, is_transient_pg_error, temporarily_unavailable_response};
 use axum::Json;
@@ -79,8 +76,6 @@ impl RequestPrincipal {
     }
 }
 
-/// Authenticate a request via personal access token (`Authorization: Bearer tfp_...`)
-/// or Better Auth session cookie, enforcing `Origin` checks on mutating browser requests.
 pub async fn authenticate_request(
     state: &AppState,
     method: &Method,
@@ -91,7 +86,6 @@ pub async fn authenticate_request(
         .as_ref()
         .ok_or(AuthRejection::TemporarilyUnavailable)?;
 
-    // 1. Personal access token (`Authorization: Bearer tfp_...`)
     let auth_header = headers.get("authorization").and_then(|v| v.to_str().ok());
     if let Some(token) = bearer_value(auth_header)
         && looks_like_access_token(token)
@@ -110,7 +104,6 @@ pub async fn authenticate_request(
         };
     }
 
-    // 2. Better Auth session cookie + Origin CSRF guard on mutating methods
     if !check_origin(headers, method, &state.config.web_origin) {
         return Err(AuthRejection::UntrustedOrigin);
     }
@@ -144,8 +137,6 @@ pub async fn authenticate_request(
     }
 }
 
-/// Extract the authenticated session user from headers (session-only, no PATs).
-/// Mutating governance routes enforce CSRF Origin checking via router middleware.
 pub async fn extract_user(
     state: &AppState,
     headers: &HeaderMap,
@@ -153,7 +144,6 @@ pub async fn extract_user(
     let session = authenticate_session(state, &Method::GET, headers, false).await?;
     Ok(session.user)
 }
-/// Read the Better Auth session cookie if present, returning `Ok(None)` when unauthenticated.
 pub async fn try_session(
     state: &AppState,
     headers: &HeaderMap,
@@ -188,7 +178,6 @@ pub async fn try_session(
     }
 }
 
-/// Authenticate a browser session-cookie request (personal access tokens are not accepted).
 pub async fn authenticate_session(
     state: &AppState,
     method: &Method,
@@ -230,7 +219,6 @@ pub async fn authenticate_session(
     }
 }
 
-/// Map `tulipfarm_access::AccessError` to the HTTP error response expected by clients.
 pub fn map_access_error(err: AccessError) -> Response<Body> {
     match err {
         AccessError::McpEgressDenied => (

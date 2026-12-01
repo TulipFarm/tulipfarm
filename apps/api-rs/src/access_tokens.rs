@@ -1,7 +1,3 @@
-//! External access toggle and personal access token management routes.
-//!
-//! Parity with `apps/api/src/access-tokens.ts` and `apps/api/src/access-token-routes.ts`.
-
 use crate::app::AppState;
 use crate::auth::{AuthRejection, authenticate_session};
 use axum::Json;

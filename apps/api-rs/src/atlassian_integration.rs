@@ -1,5 +1,3 @@
-//! Wave 2g-3c: Atlassian Accounts (8) and Atlassian Operations (9) — 17 routes total.
-
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -19,7 +17,6 @@ use crate::route_support::{
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Atlassian Accounts (8 routes)
         .route(
             "/v1/workspaces/{workspaceId}/atlassian/accounts",
             get(list_atlassian_accounts),
@@ -48,7 +45,6 @@ pub fn router() -> Router<AppState> {
             "/v1/atlassian/oauth/callback",
             get(atlassian_oauth_callback),
         )
-        // Atlassian Operations (9 routes)
         .route(
             "/v1/workspaces/{workspaceId}/atlassian/sources",
             get(list_atlassian_sources).post(create_atlassian_source),
@@ -90,8 +86,6 @@ struct CallbackQuery {
     #[serde(default)]
     error: Option<String>,
 }
-
-// ---------- Atlassian Accounts ----------
 
 async fn list_atlassian_accounts(
     State(state): State<AppState>,
@@ -456,8 +450,6 @@ async fn atlassian_oauth_callback(
     };
     Redirect::temporary(&format!("{base}/settings/integrations{suffix}")).into_response()
 }
-
-// ---------- Atlassian Operations ----------
 
 async fn list_atlassian_sources(
     State(state): State<AppState>,

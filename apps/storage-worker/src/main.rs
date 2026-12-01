@@ -1,8 +1,3 @@
-//! Native Rust `tulipfarm-storage-worker` binary.
-//!
-//! Runs the isolated workspace storage maintenance sweeps (invitation expiry and
-//! table history cleanup) and the `tulipfarm-storage-v1` Temporal task queue.
-
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;

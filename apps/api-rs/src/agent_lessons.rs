@@ -1,8 +1,3 @@
-//! Wave 2e-1: Agent Lessons (5 routes).
-//!
-//! Mirrors `apps/api/src/agent-lessons.ts`, `packages/agents/src/agent-lessons-service.ts`,
-//! and `packages/agents/src/agent-lessons.ts`.
-
 use std::sync::LazyLock;
 
 use axum::Json;

@@ -6,14 +6,12 @@ use serde_json::{Map, Value};
 use crate::definition::{TableDefinition, TableValues, trim_decimal, validate_record};
 use crate::error::{Result, TableError};
 
-/// Structural safety bounds matching `packages/tables/src/transforms.ts`.
 pub const MAX_TRANSFORM_DEPTH: usize = 16;
 pub const MAX_TRANSFORM_EXPRESSIONS: usize = 256;
 pub const MAX_TRANSFORM_OUTPUTS: usize = 64;
 pub const MAX_TRANSFORM_CASES: usize = 256;
 pub const MAX_TRANSFORM_ROWS: usize = 1000;
 
-/// Target type for the `convert` transform op.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConvertTarget {
@@ -24,14 +22,12 @@ pub enum ConvertTarget {
     Timestamp,
 }
 
-/// Case entry for the `map` transform op.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MapCase {
     pub when: Value,
     pub then: TransformExpr,
 }
 
-/// All 9 transform expression ops supported in `packages/tables/src/transforms.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum TransformExpr {
@@ -73,14 +69,12 @@ pub enum TransformExpr {
     },
 }
 
-/// Mapping from target field IDs to transform expressions.
 pub type TransformPlan = BTreeMap<String, TransformExpr>;
 
 struct EvalState {
     expressions_seen: usize,
 }
 
-/// Validates structural limits on a transform plan before evaluation.
 pub fn validate_transform_plan(plan: &TransformPlan) -> Result<()> {
     if plan.len() > MAX_TRANSFORM_OUTPUTS {
         return Err(TableError::Transform {
@@ -151,7 +145,6 @@ fn check_expr_bounds(expr: &TransformExpr, depth: usize, state: &mut EvalState) 
     }
 }
 
-/// Evaluates a single transform expression against a source row snapshot.
 pub fn evaluate_expr(expr: &TransformExpr, source: &TableValues) -> Result<Value> {
     match expr {
         TransformExpr::Field { field } => Ok(source.get(field).cloned().unwrap_or(Value::Null)),
@@ -356,9 +349,6 @@ fn convert_value(val: Value, to: ConvertTarget) -> Result<Value> {
     }
 }
 
-/// Evaluates `plan` against an immutable `source` row snapshot and validates the output
-/// against `target_definition`. Fields not present in `plan` are carried over from `source`
-/// when they exist in `target_definition`.
 pub fn evaluate_transforms(
     target_definition: &TableDefinition,
     plan: &TransformPlan,

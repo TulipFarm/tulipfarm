@@ -1,6 +1,3 @@
-//! Hostname, app-name, preview-key, and static file path helpers
-//! (port of `@tulipfarm/apps` `names.ts` + `src/preview.ts` `previewFilePath`).
-
 #![forbid(unsafe_code)]
 
 use percent_encoding::percent_decode_str;
@@ -103,10 +100,6 @@ pub fn is_preview_key(key: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
 }
 
-/// Returns:
-/// - `None`: host is NOT owned by the preview gateway
-/// - `Some(None)`: host IS under the preview domain/prefix, but the key is invalid
-/// - `Some(Some(key))`: valid 26-char base32 preview key
 pub fn preview_key_of(host: Option<&str>, hosts: &PreviewHosts) -> Option<Option<String>> {
     let host = host?;
     let name = strip_host_port_and_dot(host);
@@ -153,10 +146,6 @@ pub fn is_valid_app_name(name: &str) -> bool {
     true
 }
 
-/// Returns:
-/// - `None`: host is NOT under `.<domain>`
-/// - `Some(None)`: host is under `.<domain>` but app name is invalid
-/// - `Some(Some(name))`: valid public app name
 pub fn app_name_of(host: Option<&str>, domain: &str) -> Option<Option<String>> {
     let host = host?;
     let name = strip_host_port_and_dot(host);
@@ -169,7 +158,6 @@ pub fn app_name_of(host: Option<&str>, domain: &str) -> Option<Option<String>> {
     }
 }
 
-/// Maps a request pathname to a safe relative file path (port of `previewFilePath`).
 pub fn preview_file_path(pathname: &str) -> Option<String> {
     let decoded = percent_decode_str(pathname).decode_utf8().ok()?;
     if !decoded.starts_with('/') || decoded.contains('\0') {

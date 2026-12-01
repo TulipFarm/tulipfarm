@@ -1,10 +1,3 @@
-//! Wave 2g-1: Public REST API, Public Guide, and Public MCP endpoints.
-//!
-//! Covers:
-//! - `public-api.ts` (16 routes under `/v1/public/workspaces/{workspaceId}/...`)
-//! - `public-guide.ts` (7 routes under `/v1/public/guide/...`)
-//! - `public-mcp.ts` (`/v1/mcp` JSON-RPC POST/GET/DELETE)
-
 use crate::app::AppState;
 use crate::route_support::{ApiError, parse_uuid, require_runtime, workspace_uuid};
 use axum::body::Bytes;
@@ -24,7 +17,6 @@ use uuid::Uuid;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Public token-authenticated REST API
         .route(
             "/v1/public/workspaces/{workspaceId}/tables",
             get(public_list_tables),
@@ -75,7 +67,6 @@ pub fn router() -> Router<AppState> {
             "/v1/public/workspaces/{workspaceId}/tasks/{taskId}",
             get(public_get_task),
         )
-        // Public guide routes (unauthenticated onboarding assistant)
         .route("/v1/public/guide/options", get(public_guide_options))
         .route("/v1/public/guide/session", post(public_guide_session))
         .route("/v1/public/guide/messages", post(public_guide_messages))
@@ -83,7 +74,6 @@ pub fn router() -> Router<AppState> {
         .route("/v1/public/guide/onboarding", post(public_guide_onboarding))
         .route("/v1/public/guide/signup", post(public_guide_signup))
         .route("/v1/public/guide/google", get(public_guide_google))
-        // Public MCP endpoint
         .route(
             "/v1/mcp",
             post(public_mcp_post)
@@ -1060,8 +1050,6 @@ async fn public_get_task(
     Ok(Json(json!({ "task": task })))
 }
 
-// --- Public guide routes ---
-
 async fn public_guide_options() -> Json<Value> {
     Json(json!({
         "enabled": true,
@@ -1117,8 +1105,6 @@ async fn public_guide_google() -> Result<(StatusCode, HeaderMap), ApiError> {
     );
     Ok((StatusCode::FOUND, headers))
 }
-
-// --- Public MCP endpoint ---
 
 async fn public_mcp_post(
     State(state): State<AppState>,

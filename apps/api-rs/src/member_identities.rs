@@ -1,7 +1,3 @@
-//! Member external identities (verified OAuth/webhook links + manual handles).
-//!
-//! Exact parity with `packages/integrations/src/member-identities.ts`.
-
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
@@ -209,7 +205,6 @@ fn is_valid_handle(handle: &str) -> bool {
 }
 
 fn encode_uri_component(input: &str) -> String {
-    // Matches JS `encodeURIComponent` unescaped set: A-Z a-z 0-9 - _ . ! ~ * ' ( )
     const JS_URI_COMPONENT: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
         .remove(b'-')
         .remove(b'_')
@@ -809,7 +804,6 @@ pub async fn remove_manual_member_identity<C: GenericClient>(
     Ok(())
 }
 
-/// Deduplicates a slice of UUIDs preserving order.
 #[allow(dead_code)]
 pub fn dedup_uuids(ids: &[Uuid]) -> Vec<Uuid> {
     let mut seen = HashSet::new();

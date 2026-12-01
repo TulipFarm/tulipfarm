@@ -1,7 +1,3 @@
-//! Agent and skill permission grant checks.
-//!
-//! Mirrors `packages/access/src/agent-permissions.ts`.
-
 use crate::contracts::{AgentPermission, HumanActor, SkillPermission, WorkspaceRole};
 use crate::error::{AccessError, Result};
 use crate::lock::qualified_table;
@@ -21,9 +17,6 @@ pub struct AgentGrantOptions {
     pub deleted: bool,
 }
 
-/// Build the SQL predicate checking person or team grants for an agent or skill.
-/// `id_expr`, `membership_expr`, and `permission_expr` must be internal SQL expressions
-/// or parameter placeholders (`$1`, `$2`, ...), never untrusted values.
 pub fn definition_grant_predicate(
     schema: &str,
     kind: DefinitionKind,
@@ -171,7 +164,6 @@ pub async fn require_agent_run_history<C: GenericClient>(
     Ok(())
 }
 
-/// Checks whether a qualified table/relation exists via `to_regclass($1) IS NOT NULL`.
 pub async fn relation_installed<C: GenericClient>(
     client: &C,
     qualified_name: &str,
@@ -192,9 +184,6 @@ pub async fn table_person_grants_installed<C: GenericClient>(
     relation_installed(client, &qualified_table(schema, "tf_table_person_grants")).await
 }
 
-/// Builds the SQL predicate for human table permissions (team grants + team-owned grants + optional direct person grants).
-///
-/// Expressions must be trusted SQL fragments, never user input.
 pub fn build_human_table_grant_predicate(
     schema: &str,
     membership_expr: &str,
@@ -235,7 +224,6 @@ pub fn build_human_table_grant_predicate(
     format!("({})", alternatives.join(" OR "))
 }
 
-/// Checks whether a human actor has `permission` on `asset_id` (a table or owning team for `table.create`).
 pub async fn can_access_table<C: GenericClient>(
     client: &C,
     schema: &str,
@@ -294,7 +282,6 @@ pub async fn require_table_permission<C: GenericClient>(
     Ok(())
 }
 
-/// Mirrors `packages/access/src/manager-handoff.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagerDeparture {
     Member { membership_id: Uuid },
@@ -465,7 +452,6 @@ pub fn build_manager_handoff_sql(schema: &str) -> String {
     )
 }
 
-/// True when the departure would leave a currently managed item without any current manager.
 pub async fn departure_needs_manager_handoff<C: GenericClient>(
     client: &C,
     schema: &str,

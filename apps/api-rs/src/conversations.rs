@@ -1,36 +1,3 @@
-//! Wave 2f-1: Conversations, Messages, Turns, Approvals, Requests, Uploads, Compactions, Maintenance, and SSE Events (28 routes).
-//!
-//! Mirrors `apps/api/src/conversations.ts`.
-//!
-//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/maintenance`
-//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}/maintenance`
-//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/approvals/{requestId}`
-//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}/approvals/{requestId}/decision`
-//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/compactions/{compactionId}`
-//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/requests/{requestId}`
-//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}/requests/{requestId}/responses/{responseId}`
-//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/requests/{requestId}/cancel`
-//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}/uploads/{uploadId}`
-//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/uploads/{uploadId}`
-//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}/uploads/{uploadId}/content`
-//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/attachments/{uploadId}/content`
-//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}`
-//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/move`
-//! - `POST /v1/workspaces/{workspaceId}/conversations/pages`
-//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/messages/pages`
-//! - `GET  /v1/workspaces/{workspaceId}/conversations/destinations`
-//! - `GET  /v1/workspaces/{workspaceId}/conversations/pinned`
-//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/file-audience`
-//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}`
-//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/events`
-//! - `GET  /v1/workspaces/{workspaceId}/conversations/{chatId}/messages`
-//! - `PUT  /v1/workspaces/{workspaceId}/conversations/{chatId}/messages/{messageId}`
-//! - `PATCH  /v1/workspaces/{workspaceId}/conversations/{chatId}`
-//! - `DELETE /v1/workspaces/{workspaceId}/conversations/{chatId}`
-//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/turns/{turnId}/retry`
-//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/turns/{turnId}/cancel`
-//! - `POST /v1/workspaces/{workspaceId}/conversations/{chatId}/turns/{turnId}/subagents/stop`
-
 use std::convert::Infallible;
 use std::time::Duration;
 

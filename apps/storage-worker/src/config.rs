@@ -1,5 +1,3 @@
-//! Configuration loader for `tulipfarm-storage-worker`.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;

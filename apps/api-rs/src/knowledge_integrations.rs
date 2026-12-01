@@ -1,6 +1,3 @@
-//! Parity Wave 3: Full Postgres-backed Knowledge Connectors for Atlassian (11), GitHub (11),
-//! Google (10), and Slack (10) — 42 routes total.
-
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};

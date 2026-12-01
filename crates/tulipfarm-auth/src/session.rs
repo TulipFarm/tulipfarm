@@ -1,9 +1,3 @@
-//! Better Auth session cookie verification and Postgres lookup.
-//!
-//! Better Auth signs session cookies using standard Base64-encoded HMAC-SHA256
-//! (`<token>.<base64(hmac_sha256(secret, token))>`), stored in either
-//! `__Secure-better-auth.session_token` (HTTPS) or `better-auth.session_token`.
-
 use crate::error::{AuthError, Result};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -43,7 +37,6 @@ pub struct AuthenticatedSession {
     pub user: SessionUser,
 }
 
-/// Sign a Better Auth session token using standard Base64 HMAC-SHA256.
 pub fn sign_session_token(token: &str, secret: &str) -> String {
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key size");
     mac.update(token.as_bytes());
@@ -51,8 +44,6 @@ pub fn sign_session_token(token: &str, secret: &str) -> String {
     format!("{token}.{sig}")
 }
 
-/// Verify a Better Auth signed cookie value (`<token>.<base64_sig>`) in constant time
-/// and return the raw session token stored in the `sessions.token` column.
 pub fn verify_signed_session_token(signed: &str, secret: &str) -> Option<String> {
     let decoded = percent_decode(signed);
     let (token, sig_b64) = decoded.rsplit_once('.')?;
@@ -66,8 +57,6 @@ pub fn verify_signed_session_token(signed: &str, secret: &str) -> Option<String>
     Some(token.to_string())
 }
 
-/// Extract the Better Auth session cookie value from a `Cookie` header,
-/// preferring `__Secure-better-auth.session_token` over `better-auth.session_token`.
 pub fn extract_session_token(cookie_header: &str, secret: &str) -> Option<String> {
     let mut secure_val: Option<&str> = None;
     let mut plain_val: Option<&str> = None;
@@ -99,8 +88,6 @@ pub fn extract_session_token(cookie_header: &str, secret: &str) -> Option<String
     None
 }
 
-/// Look up an active Better Auth session and its user from Postgres using the
-/// raw `Cookie` header and optional `x-tulipfarm-expected-session` header.
 pub async fn get_session_from_headers<C: GenericClient>(
     client: &C,
     cookie_header: Option<&str>,

@@ -1,14 +1,3 @@
-//! Wave 4 Temporal workflows:
-//! - `rebuildRecommendations` (with `wakeRecommendations` signal, on recommendations queue)
-//! - `slackLinkPrompt`
-//! - `slackDirectMessage`
-//! - `slackDirectMessageFiles` (with unread-files fallback)
-//! - `slackChannelAgent`
-//! - `gmailHeartbeat`
-//! - `workspaceMcpDiscovery`
-//! - `skillImport`
-//! - `conversationMaintenance`
-
 use std::time::Duration;
 
 use serde_json::Value;

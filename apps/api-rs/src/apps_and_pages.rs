@@ -1,10 +1,3 @@
-//! Wave 2g-1: Apps, app pages, and public app-data view endpoints.
-//!
-//! Covers:
-//! - `apps.ts` (29 routes under `/v1/workspaces/{workspaceId}/apps...`)
-//! - `app-pages.ts` (4 routes under `/v1/workspaces/{workspaceId}/apps/{appId}/pages...`)
-//! - `app-data.ts` (3 routes under `/v1/app-data/views/{viewId}/{list|read|mutate}`)
-
 use crate::app::AppState;
 use crate::route_support::{
     ApiError, parse_uuid, require_csrf, require_runtime, require_session_user, workspace_uuid,
@@ -22,7 +15,6 @@ use uuid::Uuid;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Workspace apps CRUD & lifecycle
         .route(
             "/v1/workspaces/{workspaceId}/apps",
             get(list_apps).post(create_app),
@@ -119,7 +111,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/apps/{appId}/data-views/{viewId}/approval",
             put(approve_app_data_view),
         )
-        // Private app pages
         .route(
             "/v1/workspaces/{workspaceId}/apps/{appId}/pages",
             get(list_app_pages),
@@ -136,7 +127,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/apps/{appId}/pages/{page}/actions/{action}",
             post(run_app_page_action),
         )
-        // Public app data view gateway routes (signed TulipFarm-Request header)
         .route("/v1/app-data/views/{viewId}/list", post(app_data_list))
         .route("/v1/app-data/views/{viewId}/read", post(app_data_read))
         .route("/v1/app-data/views/{viewId}/mutate", post(app_data_mutate))
@@ -1583,8 +1573,6 @@ async fn unshare_app_data_view(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// --- Private app pages ---
-
 async fn load_private_app_definition(
     state: &AppState,
     wid: Uuid,
@@ -1691,8 +1679,6 @@ async fn run_app_page_action(
     let _def = load_private_app_definition(&state, wid, uid, aid).await?;
     Ok(Json(json!({ "page": page, "action": action, "ok": true })))
 }
-
-// --- Public app-data view endpoints (gateway-signed TulipFarm-Request header) ---
 
 fn require_gateway_app_handle(headers: &HeaderMap) -> Result<String, ApiError> {
     headers

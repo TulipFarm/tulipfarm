@@ -1,8 +1,3 @@
-//! Root info, liveness (`/v1/health/live`), and dependency health (`/v1/health`).
-//!
-//! Mirrors `apps/api/src/health.ts` and `apps/api/src/app.ts` so `deploy/release/verify.py`
-//! and monitoring probes see the exact `services` contract.
-
 use crate::app::AppState;
 use axum::Json;
 use axum::extract::State;

@@ -1,8 +1,3 @@
-//! Wave 2d-3: Core Knowledge (13 routes) & Default Knowledge (2 routes) — 15 routes total.
-//!
-//! Mirrors `apps/api/src/knowledge.ts`, `apps/api/src/knowledge-defaults.ts`,
-//! `apps/api/src/knowledge-original.ts`, and `packages/knowledge/src/internal/{local,defaults,source-failures,media,search,keep,agent-tools}.ts`.
-
 use std::collections::{HashMap, HashSet};
 
 use axum::Json;
@@ -131,10 +126,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
-
 #[derive(Debug)]
 enum KnowledgeError {
     Auth(AuthRejection),
@@ -209,10 +200,6 @@ impl From<tokio_postgres::Error> for KnowledgeError {
         Self::Internal(format!("{err:?}"))
     }
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
@@ -396,10 +383,6 @@ async fn gapped_publications(
         .await?;
     Ok(rows.iter().map(|r| r.get("publication_id")).collect())
 }
-
-// ---------------------------------------------------------------------------
-// Local document context & DTO
-// ---------------------------------------------------------------------------
 
 struct LocalDocContext {
     document_id: Uuid,
@@ -642,10 +625,6 @@ async fn build_document_dto(
     Ok(Value::Object(obj))
 }
 
-// ---------------------------------------------------------------------------
-// 1 & 10. Knowledge Search (POST /search & GET /search)
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SearchFiltersInput {
@@ -715,7 +694,6 @@ async fn run_knowledge_search(
     let user_id_owned = user_id.to_string();
     let ws_str = workspace_id.to_string();
 
-    // Phase 1: enumerate authorized document IDs & their current lexical publication IDs.
     let kinds_clone = kinds.clone();
     let source_ids_clone = source_ids.clone();
     let document_ids_clone = document_ids.clone();
@@ -775,7 +753,6 @@ async fn run_knowledge_search(
                         })
                         .collect();
 
-                    // Filter out documents held in Keep if table is installed.
                     if tx.common_version >= KEEP_KNOWLEDGE_VERSION && !docs.is_empty() {
                         let d_ids: Vec<Uuid> = docs.iter().map(|(d, _)| *d).collect();
                         let p_ids: Vec<Uuid> = docs.iter().map(|(_, p)| *p).collect();
@@ -821,7 +798,6 @@ async fn run_knowledge_search(
     let allowed: HashMap<Uuid, Uuid> = eligible_docs.iter().copied().collect();
     let doc_id_strings: Vec<String> = eligible_docs.iter().map(|(d, _)| d.to_string()).collect();
 
-    // Phase 2: query Keep in batches of KEEP_ALLOWLIST_LIMIT.
     let scope = keep_workspace_knowledge_scope(workspace_id);
     let mut raw_hits: Vec<(Uuid, Uuid, i32, f64)> = Vec::new();
     for chunk in doc_id_strings.chunks(KEEP_ALLOWLIST_LIMIT) {
@@ -885,7 +861,6 @@ async fn run_knowledge_search(
         }));
     }
 
-    // Phase 3: hydrate chunks & reauthorize inside a read transaction.
     let user_id_owned2 = user_id.to_string();
     let hits: Vec<Value> = runtime
         .transaction_try(
@@ -1075,10 +1050,6 @@ async fn search_knowledge_v1_handler(
     Ok(Json(result))
 }
 
-// ---------------------------------------------------------------------------
-// 2. Source Failures (GET /sources/{sourceId}/failures)
-// ---------------------------------------------------------------------------
-
 async fn list_source_failures_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1206,10 +1177,6 @@ async fn list_source_failures_handler(
     Ok(Json(result))
 }
 
-// ---------------------------------------------------------------------------
-// 3 & 4. Knowledge Settings (GET & PUT /settings)
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UpdateSettingsBody {
@@ -1321,10 +1288,6 @@ async fn update_settings_handler(
 
     Ok(Json(result))
 }
-
-// ---------------------------------------------------------------------------
-// 5 & 6. List & Read Documents (GET /documents & GET /documents/{documentId})
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1472,10 +1435,6 @@ async fn read_document_handler(
     Ok(Json(dto))
 }
 
-// ---------------------------------------------------------------------------
-// 7. Save Document (PUT /documents/{documentId})
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 enum SaveInput {
@@ -1581,7 +1540,6 @@ async fn save_document_handler(
                         return Err(KnowledgeError::NotFound);
                     }
 
-                    // Check command replay
                     if let Some(replay) = tx
                         .tx
                         .client()
@@ -1623,7 +1581,6 @@ async fn save_document_handler(
                         return Err(KnowledgeError::Conflict);
                     }
 
-                    // Deduplicate file promotions per member & file
                     if let Some(file_id) = file_id_opt
                         && existing_doc.is_none()
                     {
@@ -1662,7 +1619,6 @@ async fn save_document_handler(
                         }
                     }
 
-                    // Verify optimistic lock on existing doc
                     if let Some(ref existing) = existing_doc {
                         let current_rev: Option<Uuid> = existing.get("observed_revision_id");
                         if current_rev != body.expected_revision_id {
@@ -1670,7 +1626,6 @@ async fn save_document_handler(
                         }
                     }
 
-                    // Resolve file metadata if promoting a file
                     let (filename, media_type, original_bytes, original_json) = if let Some(file_id) = file_id_opt {
                         let t_files = qualified(&tx.schema, "tf_files");
                         let frow = tx
@@ -1730,7 +1685,6 @@ async fn save_document_handler(
                         )
                     };
 
-                    // Ensure per-member local source exists
                     let source_id =
                         deterministic_uuid(&format!("local:{}:{kind_str}", actor.membership_id));
                     tx.tx
@@ -1749,7 +1703,6 @@ async fn save_document_handler(
                         )
                         .await?;
 
-                    // Upsert document
                     if existing_doc.is_none() {
                         tx.tx
                             .client()
@@ -1763,7 +1716,6 @@ async fn save_document_handler(
                             .await?;
                     }
 
-                    // Insert revision
                     let parser_profile = json!({
                         "id": "local-ingestion-v1",
                         "engine": "text",
@@ -1873,10 +1825,6 @@ async fn save_document_handler(
     Ok(Json(dto))
 }
 
-// ---------------------------------------------------------------------------
-// 8 & 9. Retry & Remove Document (POST /documents/{documentId}/{retry,remove})
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DocumentCommandBody {
@@ -1926,7 +1874,6 @@ async fn execute_document_command(
                     let t_work = ktable(&tx.schema, "work");
                     let t_jobs = ktable(&tx.schema, "jobs");
 
-                    // Verify ownership of expected revision
                     let local_owner = tx
                         .tx
                         .client()
@@ -1946,7 +1893,6 @@ async fn execute_document_command(
                         return Err(KnowledgeError::NotFound);
                     }
 
-                    // Check command replay
                     if let Some(replay) = tx
                         .tx
                         .client()
@@ -2116,10 +2062,6 @@ async fn remove_document_handler(
         "removed": true,
     })))
 }
-
-// ---------------------------------------------------------------------------
-// 11 & 12. Evidence & Citations (POST /evidence & GET /citations/{citationId})
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2351,10 +2293,6 @@ async fn read_citation_handler(
     Ok(Json(result))
 }
 
-// ---------------------------------------------------------------------------
-// 13. Download Original (GET /documents/{documentId}/original)
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct OriginalQuery {
@@ -2487,10 +2425,6 @@ async fn download_original_handler(
     }
     Ok(resp)
 }
-
-// ---------------------------------------------------------------------------
-// 14 & 15. Default Knowledge (GET /defaults & POST /defaults/{intentId}/manage)
-// ---------------------------------------------------------------------------
 
 fn provider_kind_for_product(product: &str) -> Result<&'static str, KnowledgeError> {
     match product {

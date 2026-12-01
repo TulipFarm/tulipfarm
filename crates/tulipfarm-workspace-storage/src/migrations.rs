@@ -12,7 +12,6 @@ use uuid::Uuid;
 use crate::error::{Result, StorageError};
 use crate::names::{WorkspaceNames, escape_identifier, qualified, workspace_names};
 
-/// A single SQL migration file in `packages/workspace-storage/common/`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommonMigration {
     pub version: i32,
@@ -33,14 +32,12 @@ fn migration_filename_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^(\d{4})_[a-z0-9_]+\.sql$").expect("valid migration regex"))
 }
 
-/// Computes SHA-256 hex digest of a SQL string.
 pub fn sql_checksum(sql: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(sql.as_bytes());
     hex::encode(hasher.finalize())
 }
 
-/// Reads and validates all common workspace migrations from `dir` (typically `packages/workspace-storage/common`).
 pub fn load_common_migrations(dir: &Path) -> Result<Vec<CommonMigration>> {
     let entries = fs::read_dir(dir).map_err(|e| {
         StorageError::Migration(format!(
@@ -96,10 +93,6 @@ pub fn load_common_migrations(dir: &Path) -> Result<Vec<CommonMigration>> {
     Ok(migrations)
 }
 
-/// Computes the deterministic rollout target hash for a migration stream.
-///
-/// Matches `migrationTarget` in `packages/workspace-storage/src/migrations.ts`:
-/// `sha256(JSON.stringify(migrations.map(({ name, checksum }) => [name, checksum])))`.
 pub fn migration_target(migrations: &[CommonMigration]) -> String {
     let pairs: Vec<[&str; 2]> = migrations
         .iter()
@@ -111,7 +104,6 @@ pub fn migration_target(migrations: &[CommonMigration]) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Renders template placeholders in a common migration SQL string using `escape_identifier`.
 pub fn render_migration(sql: &str, names: &WorkspaceNames) -> String {
     sql.replace("{{workspaceId}}", &escape_identifier(&names.workspace_id))
         .replace("{{schema}}", &escape_identifier(&names.schema))
@@ -121,7 +113,6 @@ pub fn render_migration(sql: &str, names: &WorkspaceNames) -> String {
         .replace("{{customOwner}}", &escape_identifier(&names.custom_owner))
 }
 
-/// Takes the per-workspace migration advisory lock for the current transaction.
 pub async fn lock_workspace_migration<C: GenericClient>(
     client: &C,
     workspace_id: &str,
@@ -136,7 +127,6 @@ pub async fn lock_workspace_migration<C: GenericClient>(
     Ok(())
 }
 
-/// Initializes `database_management.{common_target, common_rollouts}` if absent.
 pub async fn initialize_rollout_tables<C: GenericClient>(client: &C) -> Result<()> {
     client
         .batch_execute(
@@ -161,7 +151,6 @@ pub async fn initialize_rollout_tables<C: GenericClient>(client: &C) -> Result<(
     Ok(())
 }
 
-/// Locks the global rollout target row and verifies or publishes `migrations`.
 pub async fn lock_rollout_target<C: GenericClient>(
     client: &C,
     migrations: &[CommonMigration],
@@ -192,7 +181,6 @@ pub async fn lock_rollout_target<C: GenericClient>(
             }
             return Ok(target);
         }
-        // When publishing, verify every previously published migration still matches prefix.
         if published.len() > migrations.len() {
             return Err(StorageError::RolloutDrift(format!(
                 "published stream has {} migrations but local stream has {}",
@@ -231,7 +219,6 @@ pub async fn lock_rollout_target<C: GenericClient>(
     Ok(target)
 }
 
-/// Asserts that `workspace_id`'s installed `tf_common_migrations` matches the published rollout target.
 pub async fn assert_published_target<C: GenericClient>(
     client: &C,
     workspace_id: &str,
@@ -278,8 +265,6 @@ pub async fn assert_published_target<C: GenericClient>(
     Ok(())
 }
 
-/// Applies all unapplied common migrations to `workspace_id`, enforcing checksum parity,
-/// authorization lock ordering, and pending table work checks on upgrades.
 pub async fn apply_common_migrations<C: GenericClient>(
     client: &C,
     workspace_id: &str,
@@ -379,7 +364,6 @@ pub async fn apply_common_migrations<C: GenericClient>(
             .await?;
     }
 
-    // Record rollout status if rollout tables exist
     let _ = Uuid::parse_str(&names.workspace_id);
     Ok(migrations.len())
 }

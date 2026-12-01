@@ -1,5 +1,3 @@
-//! Temporal client & worker construction using `temporalio-sdk 1.3`.
-
 use deadpool_postgres::Pool;
 use std::str::FromStr;
 use std::sync::Arc;

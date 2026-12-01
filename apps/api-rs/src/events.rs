@@ -1,13 +1,3 @@
-//! Postgres `LISTEN`/`NOTIFY` hub for real-time conversation and recommendation SSE streams.
-//!
-//! Mirrors `apps/api/src/conversation-events.ts`:
-//! - Single dedicated Postgres connection listening on `tf_conversation_events` and
-//!   `tulipfarm_recommendations_v1`.
-//! - Startup `pg_notify` probe handshake.
-//! - Exponential backoff reconnect (`1s..30s`) with `resync` broadcast on connect/drop.
-//! - Bounded LRU preview buffer (`MAX_BUFFERS = 5_000`, `IDLE_TTL = 300s`).
-//! - `conceal_stream_details` redaction for restricted viewers.
-
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -60,7 +50,6 @@ struct HubInner {
     previews: IndexMap<(Uuid, Uuid, String), PreviewEntry>,
 }
 
-/// Shared Postgres `LISTEN`/`NOTIFY` event hub.
 #[derive(Debug, Clone)]
 pub struct ConversationEventHub {
     inner: Arc<Mutex<HubInner>>,
@@ -79,7 +68,6 @@ impl ConversationEventHub {
         }
     }
 
-    /// Subscribe to events for a `(workspace_id, conversation_id)` pair.
     pub fn subscribe_conversation(
         &self,
         workspace_id: Uuid,
@@ -93,7 +81,6 @@ impl ConversationEventHub {
         tx.subscribe()
     }
 
-    /// Subscribe to recommendation events for a workspace.
     pub fn subscribe_recommendations(
         &self,
         workspace_id: Uuid,
@@ -106,7 +93,6 @@ impl ConversationEventHub {
         tx.subscribe()
     }
 
-    /// Append a streaming preview delta into the bounded LRU preview buffer.
     pub fn append_preview(
         &self,
         workspace_id: Uuid,
@@ -135,7 +121,6 @@ impl ConversationEventHub {
         }
     }
 
-    /// Read the current buffered preview text for a turn, if still fresh.
     pub fn get_preview(
         &self,
         workspace_id: Uuid,
@@ -153,7 +138,6 @@ impl ConversationEventHub {
         Some(entry.text.clone())
     }
 
-    /// Remove idle preview buffers and closed subscriber channels.
     pub fn sweep(&self) {
         let now = Instant::now();
         let mut inner = self.inner.lock().expect("event hub mutex poisoned");
@@ -166,7 +150,6 @@ impl ConversationEventHub {
             .retain(|_, tx| tx.receiver_count() > 0);
     }
 
-    /// Broadcast a `resync` event to every active conversation subscriber.
     pub fn broadcast_resync_all(&self) {
         let inner = self.inner.lock().expect("event hub mutex poisoned");
         for (&(_, conversation_id), tx) in &inner.conversations {
@@ -174,7 +157,6 @@ impl ConversationEventHub {
         }
     }
 
-    /// Route a raw Postgres notification payload to subscribers.
     pub fn dispatch_notification(&self, channel: &str, payload: &str) {
         let Ok(value) = serde_json::from_str::<Value>(payload) else {
             return;
@@ -222,7 +204,6 @@ impl ConversationEventHub {
         }
     }
 
-    /// Spawn the background Postgres `LISTEN` loop with exponential backoff reconnect.
     pub fn spawn_listener(self, database_url: String) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             let mut backoff = Duration::from_secs(1);
@@ -255,7 +236,6 @@ impl ConversationEventHub {
             .await
             .map_err(|e| e.to_string())?;
 
-        // Startup self-probe verifying LISTEN is active.
         let probe = format!("probe:{}", Uuid::new_v4());
         let probe_str = probe.as_str();
         client
@@ -284,7 +264,6 @@ impl ConversationEventHub {
     }
 }
 
-/// Redact internal tool/reasoning fields for viewers without detail access.
 pub fn conceal_stream_details(mut payload: Value) -> Value {
     if let Some(obj) = payload.as_object_mut() {
         obj.remove("toolInput");

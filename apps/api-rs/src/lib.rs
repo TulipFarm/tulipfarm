@@ -1,5 +1,3 @@
-//! TulipFarm Rust API server library (`tulipfarm-api`).
-
 pub mod access_tokens;
 pub mod actors;
 pub mod agent_authoring;

@@ -1,5 +1,3 @@
-//! Top-level host router (port of `src/gateway.ts`).
-
 #![forbid(unsafe_code)]
 
 use crate::config::BuildIdentity;
@@ -64,7 +62,6 @@ async fn dispatch(
     let method = req.method().as_str().to_string();
     let path = req.uri().path().to_string();
 
-    // 1. Preview host routing
     let req = match state.preview.try_handle(req, peer).await {
         Ok(resp) => {
             record_gateway_http(&method, "preview", resp.status().as_u16(), started);
@@ -73,7 +70,6 @@ async fn dispatch(
         Err(req) => *req,
     };
 
-    // 2. Public app host routing
     let req = if let Some(public_apps) = &state.public_apps {
         match public_apps.try_handle(req, peer).await {
             Ok(resp) => {
@@ -86,7 +82,6 @@ async fn dispatch(
         req
     };
 
-    // 3. Default gateway host: GET/HEAD /health/live, else 404 JSON
     if path == "/health/live" {
         if *req.method() == Method::GET {
             return json_response(StatusCode::OK, state.health_body.clone());

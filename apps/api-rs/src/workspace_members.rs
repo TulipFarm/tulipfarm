@@ -1,7 +1,3 @@
-//! Workspace members state, external identities, profile sync retry, and member photos.
-//!
-//! Exact parity with `apps/api/src/workspace-members.ts` and `packages/workspaces/src/members.ts`.
-
 use std::sync::LazyLock;
 
 use axum::Json;
@@ -233,7 +229,6 @@ struct WorkspaceMembersStateResponse {
     next_cursor: Option<Uuid>,
 }
 
-/// `GET /v1/workspaces/{workspaceId}/workspace-members`
 pub async fn get_workspace_members_state_handler(
     State(state): State<AppState>,
     Path(workspace_id_raw): Path<String>,
@@ -481,7 +476,6 @@ struct IdentitySearchResponse {
     matches: Vec<IdentitySearchMatch>,
 }
 
-/// `GET /v1/workspaces/{workspaceId}/workspace-members/identities/search`
 pub async fn search_workspace_member_identities_handler(
     State(state): State<AppState>,
     Path(workspace_id_raw): Path<String>,
@@ -575,7 +569,6 @@ struct MemberIdentitiesResponse {
     identities: Vec<MemberIdentity>,
 }
 
-/// `GET /v1/workspaces/{workspaceId}/workspace-members/{memberId}/identities`
 pub async fn get_workspace_member_identities_handler(
     State(state): State<AppState>,
     Path((workspace_id_raw, member_id_raw)): Path<(String, String)>,
@@ -654,7 +647,6 @@ pub struct AddIdentityBody {
     pub display_name: Option<String>,
 }
 
-/// `POST /v1/workspaces/{workspaceId}/workspace-members/{memberId}/identities`
 pub async fn add_workspace_member_identity_handler(
     State(state): State<AppState>,
     Path((workspace_id_raw, member_id_raw)): Path<(String, String)>,
@@ -764,7 +756,6 @@ where
     Ok(Some(Option::deserialize(deserializer)?))
 }
 
-/// `PATCH /v1/workspaces/{workspaceId}/workspace-members/{memberId}/identities/{identityId}`
 pub async fn update_workspace_member_identity_handler(
     State(state): State<AppState>,
     Path((workspace_id_raw, member_id_raw, identity_id_raw)): Path<(String, String, String)>,
@@ -863,7 +854,6 @@ pub async fn update_workspace_member_identity_handler(
     }
 }
 
-/// `DELETE /v1/workspaces/{workspaceId}/workspace-members/{memberId}/identities/{identityId}`
 pub async fn remove_workspace_member_identity_handler(
     State(state): State<AppState>,
     Path((workspace_id_raw, member_id_raw, identity_id_raw)): Path<(String, String, String)>,
@@ -935,7 +925,6 @@ pub async fn remove_workspace_member_identity_handler(
     }
 }
 
-/// `POST /v1/workspaces/{workspaceId}/workspace-members/{memberId}/profile-sync/retry`
 pub async fn retry_workspace_member_profile_handler(
     State(state): State<AppState>,
     Path((workspace_id_raw, member_id_raw)): Path<(String, String)>,
@@ -1011,7 +1000,6 @@ pub async fn retry_workspace_member_profile_handler(
     }
 }
 
-/// `GET /v1/workspaces/{workspaceId}/workspace-members/{memberId}/photos/{digest}`
 pub async fn get_workspace_member_photo_handler(
     State(state): State<AppState>,
     Path((workspace_id_raw, member_id_raw, digest)): Path<(String, String, String)>,

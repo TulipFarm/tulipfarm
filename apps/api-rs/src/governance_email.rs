@@ -1,18 +1,7 @@
-//! Canonical email deduplication, invitation token validation, and envelope encryption
-//! for email delivery & invitation copy links.
-//!
-//! Mirrors:
-//! - `packages/workspaces/src/canonical-email.ts`
-//! - `packages/workspaces/src/email-delivery.ts`
-//! - `packages/workspaces/src/invitation-copy.ts`
-//! - `packages/workspaces/src/invitation-token.ts`
-
 use serde::{Deserialize, Serialize};
 use tulipfarm_keyring::{EncryptedEnvelope, Keyring, decrypt_with_aad, encrypt_with_aad};
 use uuid::Uuid;
 
-/// Dedupe key for an email address. Keep the typed address for delivery.
-/// Gmail ignores dots and `+tag` in the local part and treats `googlemail.com` as `gmail.com`.
 pub fn canonical_email(address: &str) -> String {
     let email = address.trim().to_ascii_lowercase();
     let Some((local, domain)) = email.split_once('@') else {
@@ -30,7 +19,6 @@ pub fn canonical_email(address: &str) -> String {
     }
 }
 
-/// SQL form of `canonical_email` for a column holding a trimmed, lowercased address.
 pub fn canonical_email_sql(column: &str) -> String {
     format!(
         "CASE WHEN split_part({column}, '@', 2) IN ('gmail.com', 'googlemail.com') \
@@ -40,7 +28,6 @@ pub fn canonical_email_sql(column: &str) -> String {
     )
 }
 
-/// Validates `<uuid>.<43-char-base64url>` invitation tokens.
 pub fn is_valid_invitation_token(token: &str) -> bool {
     let Some((ws_part, secret_part)) = token.split_once('.') else {
         return false;
@@ -48,7 +35,6 @@ pub fn is_valid_invitation_token(token: &str) -> bool {
     if ws_part.len() != 36 || secret_part.len() != 43 {
         return false;
     }
-    // Strict lowercase hex UUID check matching `/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43}$/`
     let ws_bytes = ws_part.as_bytes();
     for (i, &b) in ws_bytes.iter().enumerate() {
         if matches!(i, 8 | 13 | 18 | 23) {
@@ -64,7 +50,6 @@ pub fn is_valid_invitation_token(token: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// Basic RFC-practical email validation matching Zod `z.email().max(254)`.
 pub fn is_valid_email(raw: &str) -> bool {
     if raw.is_empty() || raw.len() > 254 {
         return false;

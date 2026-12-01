@@ -12,7 +12,6 @@ use crate::error::{Result, TableError};
 pub const MAX_FIELDS: usize = 64;
 pub const MAX_UNIQUE_KEYS: usize = 64;
 
-/// Cardinality for relationship fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RelationshipCardinality {
@@ -20,7 +19,6 @@ pub enum RelationshipCardinality {
     Many,
 }
 
-/// Reverse relationship metadata stored on the target table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RelationshipReverse {
@@ -28,7 +26,6 @@ pub struct RelationshipReverse {
     pub label: String,
 }
 
-/// Option for `single-select` and `multi-select` fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SelectOption {
@@ -38,7 +35,6 @@ pub struct SelectOption {
     pub retired: bool,
 }
 
-/// All 10 supported TulipFarm table field kinds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum FieldSpec {
@@ -84,7 +80,6 @@ pub enum FieldSpec {
     },
 }
 
-/// A single column/field in a `TableDefinition`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldDefinition {
@@ -96,7 +91,6 @@ pub struct FieldDefinition {
     pub spec: FieldSpec,
 }
 
-/// Unique key constraint over one or more fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UniqueKey {
@@ -104,7 +98,6 @@ pub struct UniqueKey {
     pub field_ids: Vec<String>,
 }
 
-/// Complete table schema definition (formatVersion 2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TableDefinition {
@@ -118,7 +111,6 @@ pub struct TableDefinition {
     pub unique_keys: Vec<UniqueKey>,
 }
 
-/// Normalized map of field ID -> JSON value representing a single table record.
 pub type TableValues = BTreeMap<String, Value>;
 
 fn field_id_regex() -> &'static Regex {
@@ -131,7 +123,6 @@ fn decimal_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^-?(?:0|[1-9]\d*)(?:\.\d+)?$").expect("valid decimal regex"))
 }
 
-/// Normalizes a decimal string by removing redundant trailing fractional zeros and `-0`.
 pub fn trim_decimal(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     if !decimal_regex().is_match(trimmed) {
@@ -157,7 +148,6 @@ pub fn trim_decimal(raw: &str) -> Result<String> {
     }
 }
 
-/// Validates a `TableDefinition` against structural invariants.
 pub fn validate_definition(def: &TableDefinition) -> Result<()> {
     if def.format_version != 2 {
         return Err(TableError::InvalidDefinition(format!(
@@ -273,7 +263,6 @@ pub fn validate_definition(def: &TableDefinition) -> Result<()> {
     Ok(())
 }
 
-/// Validates and normalizes a single field value against `field`.
 pub fn validate_value(field: &FieldDefinition, raw: &Value) -> Result<Value> {
     if raw.is_null() {
         if field.required {
@@ -501,10 +490,6 @@ pub fn validate_value(field: &FieldDefinition, raw: &Value) -> Result<Value> {
     }
 }
 
-/// Validates and normalizes an entire record object against `definition`.
-///
-/// Rejects unknown fields and enforces all field types, required constraints, retired options,
-/// and uniqueness inside multi-valued fields.
 pub fn validate_record(definition: &TableDefinition, raw: &Value) -> Result<TableValues> {
     let obj = raw
         .as_object()
@@ -616,13 +601,9 @@ mod tests {
         .expect("valid record");
         assert_eq!(record.get("amount"), Some(&json!("1250.5")));
 
-        // Retired option rejected
         assert!(validate_record(&def, &json!({ "title": "X", "stage": "legacy" })).is_err());
-        // Unknown field rejected
         assert!(validate_record(&def, &json!({ "title": "X", "extra": 1 })).is_err());
-        // Missing required field rejected
         assert!(validate_record(&def, &json!({ "amount": "10" })).is_err());
-        // Duplicate actor UUID rejected
         assert!(
             validate_record(
                 &def,

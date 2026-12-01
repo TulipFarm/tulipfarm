@@ -1,8 +1,3 @@
-//! Wave 2e-2: Agent Plans (6 routes).
-//!
-//! Mirrors `apps/api/src/agent-plans.ts`, `packages/agents/src/plans.ts`, and
-//! `packages/agents/src/plan-document-store.ts`.
-
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
@@ -299,10 +294,6 @@ async fn build_plan_view(
     }))
 }
 
-// ---------------------------------------------------------------------------
-// 1. GET /conversations/{chatId}/plans
-// ---------------------------------------------------------------------------
-
 async fn list_chat_plans_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -362,10 +353,6 @@ async fn list_chat_plans_handler(
     Ok(Json(json!({ "plans": plans })))
 }
 
-// ---------------------------------------------------------------------------
-// 2. GET /agent-plans/{planId}
-// ---------------------------------------------------------------------------
-
 async fn read_agent_plan_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -399,10 +386,6 @@ async fn read_agent_plan_handler(
 
     Ok(Json(view))
 }
-
-// ---------------------------------------------------------------------------
-// 3. POST /agent-plans/{planId}/control
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -542,10 +525,6 @@ async fn control_agent_plan_handler(
     Ok(Json(receipt))
 }
 
-// ---------------------------------------------------------------------------
-// 4. GET /agent-plans/{planId}/document/{revision}
-// ---------------------------------------------------------------------------
-
 async fn read_agent_plan_document_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -662,10 +641,6 @@ async fn read_agent_plan_document_handler(
     );
     Ok(resp)
 }
-
-// ---------------------------------------------------------------------------
-// 5 & 6. POST /document/retry and POST /document/recreate
-// ---------------------------------------------------------------------------
 
 async fn schedule_plan_document_render(
     state: AppState,

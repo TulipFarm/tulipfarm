@@ -1,5 +1,3 @@
-//! Lazy Postgres connection pool builder backed by `tokio-postgres` + `deadpool-postgres` + `rustls`.
-
 use deadpool_postgres::{Config, ManagerConfig, Pool, RecyclingMethod, Runtime};
 use futures_util::StreamExt as _;
 use rustls::ClientConfig;
@@ -35,16 +33,12 @@ fn tls_mode_from_url(database_url: &str) -> bool {
             return !v.eq_ignore_ascii_case("disable");
         }
     }
-    // Default to non-TLS for loopback addresses, TLS otherwise.
     !matches!(
         parsed.host_str(),
         Some("127.0.0.1" | "localhost" | "::1" | "host.docker.internal")
     )
 }
 
-/// tokio-postgres accepts only `disable`, `prefer` and `require` for `sslmode`. The rustls
-/// connector always verifies the certificate chain and host name, so libpq's `verify-ca` and
-/// `verify-full` are mapped to `require` without weakening the check.
 fn tokio_postgres_url(database_url: &str) -> String {
     let Some((base, query)) = database_url.split_once('?') else {
         return database_url.to_string();
@@ -66,7 +60,6 @@ fn tokio_postgres_url(database_url: &str) -> String {
     format!("{base}?{query}")
 }
 
-/// Parses PEM-encoded X.509 certificates from `pem_bytes` and adds them to `root_store`.
 pub fn load_extra_root_certs(
     root_store: &mut rustls::RootCertStore,
     pem_bytes: &[u8],
@@ -90,7 +83,6 @@ pub fn load_extra_root_certs(
     Ok(added)
 }
 
-/// Builds a `RootCertStore` seeded with `webpki_roots` plus optional extra PEM root certs.
 pub fn build_root_cert_store(
     extra_pem_path: Option<&Path>,
 ) -> Result<rustls::RootCertStore, DbError> {
@@ -134,7 +126,6 @@ fn rustls_connector() -> Result<MakeRustlsConnect, DbError> {
     Ok(MakeRustlsConnect::new(tls_config))
 }
 
-/// Opens a direct `tokio_postgres::Client` using the same TLS rules as `create_pool`.
 pub async fn connect_client(database_url: &str) -> Result<tokio_postgres::Client, DbError> {
     let database_url = &tokio_postgres_url(database_url);
     if tls_mode_from_url(database_url) {
@@ -157,11 +148,8 @@ pub async fn connect_client(database_url: &str) -> Result<tokio_postgres::Client
     }
 }
 
-/// Builds a lazy `deadpool_postgres::Pool` from a standard PostgreSQL URI.
-/// Does not open a socket until the first `.get().await`, matching Node `pg.Pool` behavior.
 pub fn create_pool(database_url: &str, max_size: usize) -> Result<Pool, DbError> {
     let database_url = &tokio_postgres_url(database_url);
-    // Validate syntax upfront via tokio-postgres URI parser.
     let _ = tokio_postgres::Config::from_str(database_url)
         .map_err(|e| DbError::InvalidUrl(e.to_string()))?;
 
@@ -182,9 +170,6 @@ pub fn create_pool(database_url: &str, max_size: usize) -> Result<Pool, DbError>
     }
 }
 
-/// Opens a dedicated Postgres connection suitable for `LISTEN`/`NOTIFY`.
-/// Returns the client, an unbounded channel of `(channel, payload)` notifications,
-/// and the connection driver task handle.
 pub async fn connect_notification_client(
     database_url: &str,
 ) -> Result<
@@ -246,7 +231,6 @@ pub async fn connect_notification_client(
 mod tests {
     use super::*;
 
-    // Minimal valid self-signed X.509 v3 CA certificate for unit testing PEM loading.
     const TEST_CA_PEM: &str = "\
 -----BEGIN CERTIFICATE-----
 MIIBdjCCARygAwIBAgIUF4iFp7LhgZGbVQE+G8stJSSggcgwCgYIKoZIzj0EAwIw

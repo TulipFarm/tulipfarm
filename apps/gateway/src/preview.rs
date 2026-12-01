@@ -1,5 +1,3 @@
-//! Preview host sub-router (port of `src/preview.ts`).
-
 #![forbid(unsafe_code)]
 
 use crate::app_host::AppHost;
@@ -43,8 +41,6 @@ impl PreviewGateway {
         }
     }
 
-    /// Returns `Ok(Response)` if the request's `Host` belongs to the preview gateway;
-    /// returns `Err(Box<Request>)` if it does not match the preview domain/prefix.
     pub async fn try_handle(
         &self,
         req: Request<Body>,
@@ -59,7 +55,6 @@ impl PreviewGateway {
         };
 
         let Some(preview_key) = key_opt else {
-            // Invalid preview key under preview domain: return 404 matching Node gateway.
             return Ok(json_response(
                 StatusCode::NOT_FOUND,
                 r#"{"error":"not-found"}"#.to_string(),
@@ -94,7 +89,6 @@ impl PreviewGateway {
             ));
         }
 
-        // Block service-worker registration on preview hosts.
         if req.headers().get("service-worker").is_some() {
             return Ok(json_response(
                 StatusCode::FORBIDDEN,
@@ -102,7 +96,6 @@ impl PreviewGateway {
             ));
         }
 
-        // CSRF origin check on unsafe methods.
         if !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
             && let Some(origin) = req
                 .headers()
@@ -118,7 +111,6 @@ impl PreviewGateway {
             }
         }
 
-        // Require preview cookie for draft access.
         if extract_cookie(req.headers(), PREVIEW_COOKIE_NAME).is_none() {
             let mut resp = answer(
                 req.headers(),

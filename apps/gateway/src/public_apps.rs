@@ -1,5 +1,3 @@
-//! Public app host sub-router (port of `src/public-apps.ts`).
-
 #![forbid(unsafe_code)]
 
 use crate::app_host::AppHost;
@@ -32,7 +30,6 @@ pub struct PublicAppsGateway {
     pub rate_limiter: RateLimiter,
     pub route_cache: TtlCache<Option<PublicAppRoute>>,
     pub live_requests: Option<Arc<dyn LiveRequestStore>>,
-    /// When set (e.g. local benchmarking), routes every valid app name directly to `app_host`.
     pub direct_bench_mode: bool,
 }
 

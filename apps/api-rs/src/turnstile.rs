@@ -1,5 +1,3 @@
-//! Cloudflare Turnstile verification matching `apps/api/src/turnstile.ts`.
-
 use reqwest::redirect::Policy;
 use serde::Deserialize;
 use std::time::Duration;

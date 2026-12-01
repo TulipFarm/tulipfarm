@@ -1,7 +1,3 @@
-//! Wave 2e-1: Agent Evals (10 routes).
-//!
-//! Mirrors `apps/api/src/agent-evals.ts` and `packages/evals/src/workspace.ts`.
-
 use std::collections::HashSet;
 
 use axum::Json;
@@ -315,10 +311,6 @@ fn eval_limits_json() -> Value {
     })
 }
 
-// ---------------------------------------------------------------------------
-// 1. GET /evals
-// ---------------------------------------------------------------------------
-
 async fn get_evals_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -389,10 +381,6 @@ async fn get_evals_handler(
 
     Ok(Json(result))
 }
-
-// ---------------------------------------------------------------------------
-// 2, 3, 4. POST /cases, PUT /cases/{caseId}, DELETE /cases/{caseId}
-// ---------------------------------------------------------------------------
 
 fn validate_case_input(mut body: Value) -> Result<(String, Value), EvalError> {
     let obj = body.as_object_mut().ok_or(EvalError::InvalidRequest)?;
@@ -570,10 +558,6 @@ async fn delete_eval_case_handler(
     Ok(Json(json!({ "deleted": true })))
 }
 
-// ---------------------------------------------------------------------------
-// 5. PUT /judge
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct JudgeBody {
@@ -633,10 +617,6 @@ async fn set_eval_judge_handler(
 
     Ok(Json(result))
 }
-
-// ---------------------------------------------------------------------------
-// 6 & 7. POST /estimate & POST /runs
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -730,7 +710,6 @@ async fn plan_eval_run(
         .and_then(|r| r.get("judge_model"))
         .unwrap_or(own_model);
 
-    // Conservative baseline estimate: ~20k pico-USD per reply (~0.02 USD).
     let estimate_pico_usd = (replies as i64) * 20_000_000_000;
     Ok(PlannedEvalRun {
         case_ids: selected,
@@ -864,10 +843,6 @@ async fn start_eval_run_handler(
 
     Ok(Json(result))
 }
-
-// ---------------------------------------------------------------------------
-// 8, 9, 10. GET /runs, GET /runs/{runId}, POST /runs/{runId}/cancel
-// ---------------------------------------------------------------------------
 
 async fn list_eval_runs_handler(
     State(state): State<AppState>,

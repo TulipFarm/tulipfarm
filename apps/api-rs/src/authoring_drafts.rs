@@ -1,7 +1,3 @@
-//! Wave 2e-2: Authoring Drafts (2 routes).
-//!
-//! Mirrors `apps/api/src/authoring-drafts.ts` and `packages/agents/src/drafts.ts`.
-
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};

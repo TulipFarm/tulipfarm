@@ -32,7 +32,6 @@ const STARTER_DIRECTORIES: &[&str] = &[
     "roles",
 ];
 
-/// Seed metadata written into `soul.json` inside a workspace's starter Soul git bundle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SoulSeed {
@@ -50,7 +49,6 @@ struct SoulManifest {
     created_at: String,
 }
 
-/// Generated starter git bundle bytes and its deterministic commit SHA and SHA-256 digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StarterBundle {
     pub commit: String,
@@ -58,7 +56,6 @@ pub struct StarterBundle {
     pub sha256: String,
 }
 
-/// Result of `initialize_soul` persisted onto `app.workspaces` and `tf_soul_head`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SoulHead {
     pub commit: String,
@@ -66,7 +63,6 @@ pub struct SoulHead {
     pub key: String,
 }
 
-/// Resolved AWS/S3 credentials ready for SigV4 signing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedAwsCredentials {
     pub access_key_id: String,
@@ -80,7 +76,6 @@ struct CachedEcsCredentials {
     expiration: DateTime<Utc>,
 }
 
-/// Shared cache for ECS task IAM role credentials.
 #[derive(Debug, Default, Clone)]
 pub struct EcsCredentialCache(Arc<RwLock<Option<CachedEcsCredentials>>>);
 
@@ -93,7 +88,6 @@ struct EcsCredentialsResponse {
     expiration: Option<String>,
 }
 
-/// Credential source for S3 / R2 Soul object storage.
 #[derive(Debug, Clone)]
 pub enum SoulCredentials {
     Static(ResolvedAwsCredentials),
@@ -125,7 +119,6 @@ impl SoulCredentials {
         }
     }
 
-    /// Resolves active credentials, fetching and caching from the ECS task metadata endpoint when needed.
     pub async fn resolve(&self, http: &reqwest::Client) -> Result<ResolvedAwsCredentials> {
         match self {
             Self::Static(creds) => Ok(creds.clone()),
@@ -191,7 +184,6 @@ impl SoulCredentials {
     }
 }
 
-/// S3-compatible / R2 object storage configuration for Soul bundles.
 #[derive(Debug, Clone)]
 pub struct SoulStorageConfig {
     pub endpoint: String,
@@ -281,16 +273,11 @@ fn resolve_credentials_from_map(env: &HashMap<String, String>) -> Result<(SoulCr
 }
 
 impl SoulStorageConfig {
-    /// Loads object storage configuration from process environment variables.
     pub fn from_env() -> Result<Self> {
         let map: HashMap<String, String> = env::vars().collect();
         Self::from_map(&map)
     }
 
-    /// Loads object storage configuration from a key-value map.
-    ///
-    /// Supports AWS S3 (`TULIPFARM_OBJECT_STORAGE_SOUL_BUCKET`, `AWS_REGION`, ECS task IAM roles),
-    /// MinIO / custom S3 endpoints (`TULIPFARM_OBJECT_STORAGE_ENDPOINT`), and Cloudflare R2 (`R2_*`).
     pub fn from_map(env: &HashMap<String, String>) -> Result<Self> {
         let s3_soul_bucket = non_empty(env, "TULIPFARM_OBJECT_STORAGE_SOUL_BUCKET");
         let s3_bucket = non_empty(env, "TULIPFARM_OBJECT_STORAGE_BUCKET");
@@ -353,7 +340,6 @@ impl SoulStorageConfig {
     }
 }
 
-/// Creates a deterministic git bundle containing the starter Soul repository for `seed`.
 pub fn create_starter_bundle(seed: &SoulSeed) -> Result<StarterBundle> {
     let tmp = tempfile::tempdir()?;
     let repo_dir = tmp.path().join("repo");
@@ -419,8 +405,6 @@ pub fn create_starter_bundle(seed: &SoulSeed) -> Result<StarterBundle> {
     })
 }
 
-/// Verifies a starter Soul git bundle by bare-cloning it, running `git fsck --full --strict`,
-/// and confirming `soul.json` matches `seed`. Returns the `refs/heads/main` commit SHA.
 pub fn verify_starter_bundle(bundle_bytes: &[u8], seed: &SoulSeed) -> Result<String> {
     let tmp = tempfile::tempdir()?;
     let bundle_path = tmp.path().join("starter.bundle");
@@ -469,12 +453,6 @@ pub fn verify_starter_bundle(bundle_bytes: &[u8], seed: &SoulSeed) -> Result<Str
     Ok(commit)
 }
 
-/// Idempotently initializes the workspace's starter Soul bundle in S3/R2 object storage.
-///
-/// Mirrors `initializeSoul` in `packages/workspaces/src/soul.ts`:
-/// 1. `GET` existing bundle; if found, verifies `x-amz-meta-sha256` and git bundle integrity.
-/// 2. If 404, creates starter bundle and `PUT`s with `If-None-Match: *` and `x-amz-meta-sha256`.
-/// 3. On 412 (concurrent creation), re-fetches and verifies the stored bundle.
 pub async fn initialize_soul(
     http: &reqwest::Client,
     config: &SoulStorageConfig,
@@ -561,7 +539,6 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(hasher.finalize())
 }
 
-// Lightweight AWS Signature Version 4 for S3/R2 GetObject and PutObject.
 const URI_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b' ')
     .add(b'"')
@@ -807,7 +784,6 @@ mod tests {
         let verified_commit = verify_starter_bundle(&bundle1.bytes, &seed).expect("verify bundle");
         assert_eq!(verified_commit, bundle1.commit);
 
-        // Mismatched seed must fail verification
         let wrong_seed = SoulSeed {
             created_by: "user_other".to_owned(),
             ..seed
@@ -918,7 +894,6 @@ mod tests {
         assert_eq!(first.secret_access_key, "sec456");
         assert_eq!(first.session_token.as_deref(), Some("tok789"));
 
-        // Second call must hit the cache (the mock server only accepts one connection).
         let second = creds.resolve(&http).await.expect("cached resolve");
         assert_eq!(second, first);
 

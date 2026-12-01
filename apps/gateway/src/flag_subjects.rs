@@ -1,5 +1,3 @@
-//! Workspace flag subject lookup (port of `src/flag-subjects.ts`).
-
 #![forbid(unsafe_code)]
 
 #[derive(Debug, Clone, PartialEq, Eq)]

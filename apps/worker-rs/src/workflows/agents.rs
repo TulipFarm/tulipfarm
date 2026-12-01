@@ -1,14 +1,3 @@
-//! Wave 5 Temporal workflows:
-//! - `conversationReply` (with `patched("title-after-reply")` & `patched("title-retry-later")`)
-//! - `boundedAgentTool` (with `resumeAgentTool` signal)
-//! - `businessWorkflowV1` (with `wakeBusinessWorkflow` signal)
-//! - `agentTaskStep` (with `patched(...)` & `wakeAgentTask` signal)
-//! - `agentTaskRecovery`
-//! - `agentPlanStep` (with `wakeAgentPlan` signal + concurrent specialists)
-//! - `agentPlanRecovery`
-//! - `planDocument` (prepare -> cross-queue render -> publish / fail)
-//! - `agentEvalRun`
-
 use std::time::Duration;
 
 use serde_json::Value;

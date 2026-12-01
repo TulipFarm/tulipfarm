@@ -1,10 +1,3 @@
-//! Wave 2g-2: Code sessions, browser live control, and browser logins.
-//!
-//! Covers:
-//! - `code-sessions.ts` (14 routes)
-//! - `browser-live.ts` (4 routes: chat & agent-task browser live/input)
-//! - `browser-logins.ts` (6 routes: list/save/patch/grants/delete/load)
-
 use crate::app::AppState;
 use crate::route_support::{
     ApiError, parse_uuid, require_csrf, require_runtime, require_session_user, workspace_uuid,
@@ -24,7 +17,6 @@ use uuid::Uuid;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        // Code mode & code sessions (14)
         .route(
             "/v1/workspaces/{workspaceId}/code-mode/availability",
             get(code_mode_availability),
@@ -69,7 +61,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/code-sessions/{sessionId}/terminal/stream",
             get(stream_code_terminal),
         )
-        // Browser live control (4)
         .route(
             "/v1/workspaces/{workspaceId}/conversations/{chatId}/browser/live",
             get(chat_browser_live),
@@ -86,7 +77,6 @@ pub fn router() -> Router<AppState> {
             "/v1/workspaces/{workspaceId}/agent-tasks/{taskId}/browser/input",
             post(task_browser_input),
         )
-        // Browser logins (6)
         .route(
             "/v1/workspaces/{workspaceId}/browser-logins",
             get(list_browser_logins),
@@ -817,8 +807,6 @@ async fn task_browser_input(
     let tid = parse_uuid(&task_id, "taskId")?;
     forward_browser_input(&state, &tid.to_string(), body).await
 }
-
-// --- Browser logins ---
 
 async fn list_browser_logins(
     State(state): State<AppState>,

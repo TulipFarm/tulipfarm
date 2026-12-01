@@ -1,7 +1,3 @@
-//! Typed feature flag registry and evaluator.
-//!
-//! Exact parity with `packages/config/src/feature-flags.ts`.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -28,7 +24,6 @@ pub struct FeatureFlagDefinition {
     pub env: &'static str,
 }
 
-/// Complete registry matching `packages/config/src/feature-flags.ts`.
 pub const FEATURE_FLAGS: &[FeatureFlagDefinition] = &[
     FeatureFlagDefinition {
         key: "external-access",
@@ -204,7 +199,6 @@ pub fn parse_flag_override(value: Option<&str>) -> Option<bool> {
     }
 }
 
-/// Evaluates a flag without an external provider: env override -> `FEATURE_FLAGS_OFF` -> default.
 pub fn configured_feature_flag(key: &str, env: &HashMap<String, String>) -> bool {
     let Some(def) = find_feature_flag(key) else {
         return false;
@@ -230,7 +224,6 @@ pub fn configured_feature_flags(env: &HashMap<String, String>) -> BTreeMap<Strin
         .collect()
 }
 
-/// Subject context passed to an external feature-flag provider (e.g., PostHog in `tulipfarm-private`).
 #[derive(Debug, Clone, Default)]
 pub struct FlagUserSubject {
     pub id: String,
@@ -245,7 +238,6 @@ pub struct FlagWorkspaceSubject {
     pub created_at: Option<String>,
 }
 
-/// Extension point for external feature flag evaluation (e.g., PostHog).
 #[async_trait]
 pub trait FeatureFlagProvider: Send + Sync {
     async fn evaluate(
@@ -255,7 +247,6 @@ pub trait FeatureFlagProvider: Send + Sync {
         workspace: Option<&FlagWorkspaceSubject>,
     ) -> Option<bool>;
 
-    /// Batch evaluation used for `snapshot`. Default falls back to per-flag `evaluate`.
     async fn evaluate_many(
         &self,
         flags: &[&str],
@@ -270,7 +261,6 @@ pub trait FeatureFlagProvider: Send + Sync {
     }
 }
 
-/// Evaluates flags using an optional external provider with env/default fallback.
 #[derive(Clone)]
 pub struct FeatureFlagEvaluator {
     env: Arc<HashMap<String, String>>,

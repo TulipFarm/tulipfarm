@@ -1,6 +1,3 @@
-//! Authentication primitives for TulipFarm: Better Auth session verification and
-//! personal access tokens (`tfp_...`).
-
 pub mod access_token;
 pub mod error;
 pub mod session;

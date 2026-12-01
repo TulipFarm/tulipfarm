@@ -1,9 +1,3 @@
-//! Encrypted email delivery queue store matching `packages/workspaces/src/email-delivery.ts`.
-//!
-//! Uses the exact same AES-256-GCM versioned envelope format and AAD binding
-//! `["email-delivery",1,"<uuid>","<keyId>"]` so Rust and TypeScript workers can
-//! read and write `app.email_deliveries` rows interchangeably.
-
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tulipfarm_db::PgPool;
@@ -76,8 +70,6 @@ pub fn decrypt_email_delivery(
     serde_json::from_str(&plaintext).map_err(|_| EmailDeliveryError::PayloadUnavailable)
 }
 
-/// Verifies the email delivery Postgres role cannot SELECT from `app.users`,
-/// `app.sessions`, `app.accounts`, or `app.verifications`.
 pub async fn verify_restricted_delivery_login(pool: &PgPool) -> Result<(), EmailDeliveryError> {
     let client = pool
         .get()
@@ -98,7 +90,6 @@ pub async fn verify_restricted_delivery_login(pool: &PgPool) -> Result<(), Email
     Ok(())
 }
 
-/// Cancels expired deliveries and returns up to 100 pending delivery IDs ready to lease.
 pub async fn list_pending_email_deliveries(pool: &PgPool) -> Result<Vec<Uuid>, EmailDeliveryError> {
     let client = pool
         .get()

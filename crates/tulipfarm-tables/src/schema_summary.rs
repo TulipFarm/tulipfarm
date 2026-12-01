@@ -1,5 +1,3 @@
-//! Plain-language schema diff descriptions, matching `packages/tables/src/schema-summary.ts`.
-
 use std::collections::{HashMap, HashSet};
 
 use crate::definition::{
@@ -253,7 +251,6 @@ fn key_label(definition: &TableDefinition, field_ids: &[String]) -> String {
         .join(", ")
 }
 
-/// Describes a schema change in plain language, one line per difference.
 pub fn summarize_schema_change(
     before: Option<&TableDefinition>,
     after: &TableDefinition,

@@ -1,6 +1,3 @@
-//! Header filtering, cookie stripping, and Spawnbox refusal parsing
-//! (idiomatic Rust port of `src/forward.ts`, matching the gate-passed `forward-rs` behavior).
-
 #![forbid(unsafe_code)]
 
 use http::HeaderMap;
@@ -92,7 +89,6 @@ fn connection_tokens(headers: &HeaderMap) -> HashSet<String> {
     set
 }
 
-/// Cookies without TulipFarm's own (`__Host-tf_*`), or `None` when none remain.
 pub fn app_cookies(cookie: Option<&str>) -> Option<String> {
     let raw = cookie?;
     let kept: Vec<&str> = raw
@@ -121,8 +117,6 @@ pub struct UpstreamHeaderOptions<'a> {
     pub request_handle: Option<&'a str>,
 }
 
-/// Headers to send upstream: client's own minus hop-by-hop/forged/TulipFarm headers,
-/// plus `X-Forwarded-*`, endpoint credentials, and optional `tulipfarm-request` handle.
 pub fn upstream_headers(
     headers: &HeaderMap,
     opts: UpstreamHeaderOptions<'_>,
@@ -184,7 +178,6 @@ pub fn upstream_headers(
     forwarded
 }
 
-/// Response headers to return to the client, minus hop-by-hop, `x-spawnbox-*`, and `tulipfarm-*`.
 pub fn client_headers(headers: &HeaderMap, upgrade: bool) -> Vec<(String, String)> {
     let named = connection_tokens(headers);
     let mut kept = Vec::with_capacity(headers.len());
@@ -204,7 +197,6 @@ pub fn client_headers(headers: &HeaderMap, upgrade: bool) -> Vec<(String, String
     kept
 }
 
-/// Parses a Spawnbox forwarding-layer refusal from upstream response headers.
 pub fn refusal_of(headers: &HeaderMap) -> Option<Refusal> {
     let code = headers.get("x-spawnbox-error")?.to_str().ok()?.to_string();
     let retry_after_seconds = headers

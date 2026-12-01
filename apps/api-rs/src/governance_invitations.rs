@@ -1,15 +1,3 @@
-//! Invitation endpoints (routes 19–26) for Wave 2b-2 Governance & Invitations.
-//!
-//! Full parity with `packages/workspaces/src/governance.ts` & `governance-contracts.ts`:
-//! - `GET  /v1/workspaces/{workspaceId}/governance/invitations`
-//! - `POST /v1/workspaces/{workspaceId}/governance/invitations`
-//! - `GET  /v1/workspaces/{workspaceId}/governance/invitations/{invitationId}/link`
-//! - `POST /v1/workspaces/{workspaceId}/governance/invitations/{invitationId}/resend`
-//! - `PUT  /v1/workspaces/{workspaceId}/governance/invitations/{invitationId}/choices`
-//! - `PUT  /v1/workspaces/{workspaceId}/governance/teams/{teamId}/invitations/{invitationId}`
-//! - `POST /v1/workspaces/{workspaceId}/governance/invitations/{invitationId}/revoke`
-//! - `POST /v1/invitations/redeem`
-
 use crate::app::AppState;
 use crate::auth::extract_user;
 use crate::governance::{
@@ -954,7 +942,6 @@ async fn issue_invitation<C: GenericClient>(
     })
 }
 
-/// `GET /v1/workspaces/{workspaceId}/governance/invitations`
 pub async fn list_invitations(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1068,7 +1055,6 @@ pub async fn list_invitations(
     Ok(Json(resp))
 }
 
-/// `POST /v1/workspaces/{workspaceId}/governance/invitations`
 pub async fn create_invitation(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1298,7 +1284,6 @@ pub async fn create_invitation(
     Ok(Json(resp))
 }
 
-/// `GET /v1/workspaces/{workspaceId}/governance/invitations/{invitationId}/link`
 pub async fn copy_invitation(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1357,7 +1342,6 @@ pub async fn copy_invitation(
     Ok(Json(InvitationLinkResponse { url }))
 }
 
-/// `POST /v1/workspaces/{workspaceId}/governance/invitations/{invitationId}/resend`
 pub async fn resend_invitation(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1547,7 +1531,6 @@ pub async fn resend_invitation(
     Ok(Json(resp))
 }
 
-/// `PUT /v1/workspaces/{workspaceId}/governance/invitations/{invitationId}/choices`
 pub async fn set_invitation_choices(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1596,7 +1579,6 @@ pub async fn set_invitation_choices(
     Ok(Json(view))
 }
 
-/// `PUT /v1/workspaces/{workspaceId}/governance/teams/{teamId}/invitations/{invitationId}`
 pub async fn set_invitation_team(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1682,7 +1664,6 @@ pub async fn set_invitation_team(
     Ok(Json(view))
 }
 
-/// `POST /v1/workspaces/{workspaceId}/governance/invitations/{invitationId}/revoke`
 pub async fn revoke_invitation(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1766,7 +1747,6 @@ pub async fn revoke_invitation(
     Ok(Json(GovernanceSuccess { ok: true }))
 }
 
-/// `POST /v1/invitations/redeem`
 pub async fn redeem_invitation(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1788,7 +1768,6 @@ pub async fn redeem_invitation(
     let runtime = state.runtime()?;
     let accept_unverified = state.config.accept_unverified_email;
 
-    // Fetch identity row from app.users before entering workspace tx.
     let (id_name, id_email, id_verified, id_image, id_rev): (
         String,
         String,
@@ -1867,7 +1846,6 @@ pub async fn redeem_invitation(
                     return Err(GovernanceError::NotFound);
                 }
 
-                // If already consumed by this user's active membership, return idempotently.
                 let existing = tx
                     .tx
                     .query_opt(
@@ -1890,7 +1868,6 @@ pub async fn redeem_invitation(
                     return Err(GovernanceError::NotFound);
                 }
 
-                // Block redemption if this user was removed after the invitation was created.
                 let removed_after = tx
                     .tx
                     .query_opt(
@@ -1960,7 +1937,6 @@ pub async fn redeem_invitation(
                 }
 
                 if is_new {
-                    // Apply invitation choices (role, teams, direct policies) & record any skipped.
                     if row.role == "admin" {
                         tx.tx
                             .execute(
@@ -2101,7 +2077,6 @@ pub async fn redeem_invitation(
         })
         .await?;
 
-    // Ensure workspace membership index in control plane is synced.
     if let Ok(cp) = pool.get().await {
         let _ = cp
             .execute(

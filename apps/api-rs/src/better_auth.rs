@@ -1,9 +1,3 @@
-//! Full Better Auth compatible authentication endpoints for `tulipfarm-api`.
-//!
-//! Byte-for-byte compatible with Better Auth (`app.users`, `app.sessions`, `app.accounts`,
-//! `app.verifications`, `app.email_deliveries`), scrypt password hashes (`N=16384, r=16, p=1,
-//! dkLen=64`), and HMAC-SHA256 signed session cookies (`better-auth.session_token`).
-
 use crate::app::AppState;
 use crate::governance_email::canonical_email;
 use crate::route_support::ApiError;
@@ -38,8 +32,6 @@ const SESSION_COOKIE_MAX_AGE: i64 = 60 * 60 * 24 * SESSION_LIFETIME_DAYS;
 const MAGIC_LINK_LIFETIME_MINUTES: i64 = 15;
 const PASSWORD_RESET_LIFETIME_MINUTES: i64 = 60;
 const OAUTH_STATE_LIFETIME_MINUTES: i64 = 10;
-
-// --- Config helpers matching `apps/api/src/better-auth.ts` ---
 
 fn email_transport_configured() -> bool {
     ["EMAIL_PROVIDER", "ACS_CONNECTION_STRING", "SMTP_HOST"]
@@ -135,8 +127,6 @@ pub fn safe_redirect_path(value: Option<&str>) -> String {
     }
 }
 
-// --- Crypto: Better Auth scrypt & signed session cookies ---
-
 fn require_pool(state: &AppState) -> Result<&deadpool_postgres::Pool, ApiError> {
     state.pool.as_ref().ok_or_else(|| {
         ApiError::service_unavailable("database-unavailable", "Database pool not initialized")
@@ -149,8 +139,6 @@ fn random_token(bytes_len: usize) -> String {
     B64_URL.encode(&buf)
 }
 
-/// Better Auth compatible scrypt password hash: `<16-byte-hex-salt>:<64-byte-hex-key>`
-/// using `N=16384 (log2=14), r=16, p=1, dkLen=64` on NFKC-normalized password.
 pub fn hash_password(password: &str) -> Result<String, ApiError> {
     let mut salt_bytes = [0u8; 16];
     rand::rng().fill_bytes(&mut salt_bytes);
@@ -251,8 +239,6 @@ fn with_cookies(mut res: Response, cookies: &[String]) -> Response {
 fn auth_error(status: StatusCode, code: &str, message: &str) -> Response {
     no_store_json(status, json!({ "code": code, "message": message }))
 }
-
-// --- DB helpers for Better Auth tables ---
 
 struct UserRow {
     id: Uuid,
@@ -447,9 +433,6 @@ async fn enqueue_email_delivery(
     Ok(())
 }
 
-// --- Public route handlers ---
-
-/// `GET /v1/auth/options` matching `apps/api/src/auth.ts`.
 pub async fn auth_options_handler(State(state): State<AppState>) -> Response {
     let google = google_oauth_creds().is_some();
     let magic_link = magic_link_enabled();
@@ -489,7 +472,6 @@ pub async fn auth_options_handler(State(state): State<AppState>) -> Response {
     no_store_json(StatusCode::OK, Value::Object(obj))
 }
 
-/// `GET /v1/dev/sign-in-link` matching `apps/api/src/auth.ts`.
 pub async fn dev_sign_in_link_handler(
     State(state): State<AppState>,
     Query(params): Query<HashMap<String, String>>,
@@ -511,7 +493,6 @@ pub async fn dev_sign_in_link_handler(
     }
 }
 
-/// `GET /v1/dev/session` matching `apps/api/src/auth.ts` & `dev-session.ts`.
 pub async fn dev_session_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -569,7 +550,6 @@ pub async fn dev_session_handler(
     Ok(with_cookies(res, &[cookie]))
 }
 
-/// Dispatcher for `/v1/auth/{*path}` handling all Better Auth endpoints.
 pub async fn auth_wildcard_handler(
     State(state): State<AppState>,
     method: Method,
@@ -1242,7 +1222,6 @@ async fn handle_google_callback(
         ));
     }
 
-    // Find linked Google account, or fall back to matching email user (trusted provider linking).
     let existing_acct = client
         .query_opt(
             "SELECT user_id FROM app.accounts WHERE provider_id = 'google' AND account_id = $1 LIMIT 1",
@@ -1693,7 +1672,6 @@ async fn handle_reset_password(
             .await
             .map_err(|e| ApiError::service_unavailable("auth-db-error", format!("{e:?}")))?;
     }
-    // Better Auth config sets revokeSessionsOnPasswordReset: true
     let _ = client
         .execute("DELETE FROM app.sessions WHERE user_id = $1", &[&uid])
         .await;

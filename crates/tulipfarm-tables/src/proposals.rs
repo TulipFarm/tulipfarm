@@ -6,14 +6,10 @@ use serde_json::Value;
 use crate::canonical::digest_json;
 use crate::error::Result;
 
-/// Computes the deterministic SHA-256 digest of a table proposal manifest.
-///
-/// Matches `tableProposalDigest` in `packages/tables/src/proposals.ts` (`digestJson(manifest)`).
 pub fn table_proposal_digest(manifest: &Value) -> Result<String> {
     digest_json(manifest)
 }
 
-/// Typed representation of a table proposal manifest stored in `tf_table_proposals.manifest`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProposalManifest {
@@ -24,7 +20,6 @@ pub struct ProposalManifest {
     pub extra: serde_json::Map<String, Value>,
 }
 
-/// A single reviewed plan entry inside `ProposalManifest.plans`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewedPlan {
@@ -39,7 +34,6 @@ pub struct ReviewedPlan {
     pub extra: serde_json::Map<String, Value>,
 }
 
-/// Discriminated plan input matching `packages/tables/src/proposal-contracts.ts`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum ProposalPlanInput {
@@ -121,7 +115,6 @@ impl ProposalPlanInput {
     }
 }
 
-/// Source provenance entry attached to a proposal (table, file, attachment, import result).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum ProposalSource {
@@ -143,9 +136,6 @@ pub enum ProposalSource {
     },
 }
 
-/// Collects the deduplicated set of effective sources referenced by a proposal manifest.
-///
-/// Mirrors `effectiveProposalSources` in `packages/tables/src/proposal-sources.ts`.
 pub fn effective_proposal_sources(manifest: &ProposalManifest) -> Vec<ProposalSource> {
     let mut set = BTreeSet::new();
     for src in &manifest.sources {
@@ -179,8 +169,6 @@ pub fn effective_proposal_sources(manifest: &ProposalManifest) -> Vec<ProposalSo
     set.into_iter().collect()
 }
 
-/// Returns `true` when `manifest` is a single new-table creation schema proposal
-/// (`plans.len() == 1`, `kind == "schema"`, `expectedRevision == null`, `before == null`).
 pub fn is_single_new_table_manifest(manifest: &ProposalManifest) -> bool {
     if manifest.plans.len() != 1 {
         return false;
@@ -227,7 +215,6 @@ mod tests {
         let d1 = table_proposal_digest(&m1).unwrap();
         let d2 = table_proposal_digest(&m2).unwrap();
         assert_eq!(d1, d2);
-        // Exact SHA-256 golden vector verified against Node/TypeScript canonicalJson.
         assert_eq!(
             d1,
             "00bed0f4bf7b036c296cf81203c47370c5496402a0e731d6b6ac68d7fbb1433f"

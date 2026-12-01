@@ -39,7 +39,6 @@ async fn main() {
         &build.commit,
     );
 
-    // Lazy pool matches Node pg.Pool semantics: does not fail startup if Postgres is unreachable.
     let live_requests: Option<Arc<dyn LiveRequestStore>> =
         tulipfarm_db::create_pool(&cfg.database_url, 10)
             .ok()
@@ -137,7 +136,6 @@ mod integration_tests {
 
     #[tokio::test]
     async fn gateway_health_404_and_reverse_proxy_relay_end_to_end() {
-        // Start a mock upstream HTTP server
         let upstream_app = Router::new().route(
             "/api/ping",
             get(|headers: axum::http::HeaderMap| async move {
@@ -203,7 +201,6 @@ mod integration_tests {
 
         let client = reqwest::Client::new();
 
-        // 1. /health/live
         let r = client
             .get(format!("http://{gw_addr}/health/live"))
             .send()
@@ -220,7 +217,6 @@ mod integration_tests {
             r#"{"status":"ok","version":"development","commit":"development"}"#
         );
 
-        // 2. 404 on unknown route
         let r = client
             .get(format!("http://{gw_addr}/unknown"))
             .send()
@@ -229,7 +225,6 @@ mod integration_tests {
         assert_eq!(r.status(), 404);
         assert_eq!(r.text().await.unwrap(), r#"{"error":"not-found"}"#);
 
-        // 3. Reverse-proxy relay strips __Host-tf_* cookies and forged x-spawnbox-* headers
         let r = client
             .get(format!("http://{gw_addr}/api/ping"))
             .header("host", "demo-app.apps.tulipfarm.local")

@@ -3,21 +3,12 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{Result, TableError};
 
-/// Produces deterministic canonical JSON with recursively sorted object keys and no whitespace.
-///
-/// Matches `canonicalJson` in `packages/tables/src/canonical.ts`:
-/// - `null`, `bool`, `string`: standard JSON serialization
-/// - `number`: rejects non-finite numbers; formats finite numbers identically to JSON
-/// - `array`: serializes elements in order
-/// - `object`: sorts keys in UTF-16 code unit order (matching JS `Array.prototype.sort()`)
-///   and recursively serializes values.
 pub fn canonical_json(value: &Value) -> Result<String> {
     let mut out = String::new();
     write_canonical(value, &mut out)?;
     Ok(out)
 }
 
-/// Computes the lowercase hex SHA-256 digest of `canonical_json(value)`.
 pub fn digest_json(value: &Value) -> Result<String> {
     let canonical = canonical_json(value)?;
     let mut hasher = Sha256::new();
@@ -55,7 +46,6 @@ fn write_canonical(value: &Value, out: &mut String) -> Result<()> {
         Value::Object(map) => {
             out.push('{');
             let mut entries: Vec<(&String, &Value)> = map.iter().collect();
-            // Sort by UTF-16 code units to match JavaScript's default Array.prototype.sort().
             entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
             for (idx, (k, v)) in entries.into_iter().enumerate() {
                 if idx > 0 {

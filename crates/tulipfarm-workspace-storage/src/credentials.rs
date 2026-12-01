@@ -8,7 +8,6 @@ use tulipfarm_keyring::{Keyring, parse_keyring};
 
 use crate::error::{Result, StorageError};
 
-/// Workspace database credential capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Capability {
@@ -35,7 +34,6 @@ impl Capability {
     }
 }
 
-/// Metadata cryptographically bound as AAD to an encrypted workspace DB credential.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialBinding {
     pub workspace_id: String,
@@ -43,7 +41,6 @@ pub struct CredentialBinding {
     pub generation: i32,
 }
 
-/// Keyrings for all three workspace credential capabilities.
 #[derive(Debug, Clone)]
 pub struct KeyringSet {
     pub runtime: Keyring,
@@ -60,8 +57,6 @@ impl KeyringSet {
         }
     }
 
-    /// Loads all three capability keyrings from standard environment variables:
-    /// `{PREFIX}_KEY_ID`, `{PREFIX}_KEY`, and optional `{PREFIX}_PREVIOUS_KEYS`.
     pub fn from_env() -> Result<Self> {
         Ok(Self {
             runtime: load_keyring_from_env(Capability::Runtime)?,
@@ -92,14 +87,12 @@ pub fn load_keyring_from_env(capability: Capability) -> Result<Keyring> {
     )?)
 }
 
-/// Generates a 32-byte cryptographically random password encoded as base64url without padding.
 pub fn generate_password() -> String {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// Encrypts a workspace database password with AAD `[1, workspaceId, capability, generation, keyId]`.
 pub fn encrypt_credential(
     keyring: &Keyring,
     binding: &CredentialBinding,
@@ -114,7 +107,6 @@ pub fn encrypt_credential(
     )?)
 }
 
-/// Decrypts a workspace database password, verifying the exact AAD binding.
 pub fn decrypt_credential(
     keyring: &Keyring,
     binding: &CredentialBinding,
@@ -153,21 +145,18 @@ mod tests {
         let opened = decrypt_credential(&kr, &binding, &sealed).expect("decrypt");
         assert_eq!(opened, password);
 
-        // Wrong workspace_id rejected
         let wrong_ws = CredentialBinding {
             workspace_id: "00000000-0000-4000-8000-000000000000".to_owned(),
             ..binding.clone()
         };
         assert!(decrypt_credential(&kr, &wrong_ws, &sealed).is_err());
 
-        // Wrong capability rejected
         let wrong_cap = CredentialBinding {
             capability: Capability::Migration,
             ..binding.clone()
         };
         assert!(decrypt_credential(&kr, &wrong_cap, &sealed).is_err());
 
-        // Wrong generation rejected
         let wrong_gen = CredentialBinding {
             generation: 2,
             ..binding

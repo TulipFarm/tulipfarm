@@ -1,7 +1,3 @@
-//! Wave 2e-1: Workspace Skills (9 routes).
-//!
-//! Mirrors `apps/api/src/skills.ts` and `packages/agents/src/workspace-skills.ts`.
-
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
@@ -283,10 +279,6 @@ async fn load_pins(
         .collect())
 }
 
-// ---------------------------------------------------------------------------
-// 1. GET /skills
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ListSkillsQuery {
@@ -428,10 +420,6 @@ async fn list_skills_handler(
     Ok(Json(result))
 }
 
-// ---------------------------------------------------------------------------
-// 2. GET /skills/{skillId}
-// ---------------------------------------------------------------------------
-
 async fn read_skill_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -508,10 +496,6 @@ async fn read_skill_handler(
 
     Ok(Json(result))
 }
-
-// ---------------------------------------------------------------------------
-// 3 & 4. GET & PUT /skills/{skillId}/sharing
-// ---------------------------------------------------------------------------
 
 async fn read_skill_sharing_handler(
     State(state): State<AppState>,
@@ -778,10 +762,6 @@ async fn update_skill_sharing_handler(
     Ok(Json(json!({ "saved": true })))
 }
 
-// ---------------------------------------------------------------------------
-// 5. PUT /skills/{skillId} (retired -> 410)
-// ---------------------------------------------------------------------------
-
 async fn retired_save_skill_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -796,10 +776,6 @@ async fn retired_save_skill_handler(
     )
         .into_response())
 }
-
-// ---------------------------------------------------------------------------
-// 6, 7, 8. Review, Enable, Lifecycle mutations (idempotent via tf_workspace_skill_commands)
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1180,10 +1156,6 @@ async fn set_skill_lifecycle_handler(
 
     Ok(Json(receipt))
 }
-
-// ---------------------------------------------------------------------------
-// 9. GET /skills/{skillId}/deletion
-// ---------------------------------------------------------------------------
 
 async fn preview_skill_deletion_handler(
     State(state): State<AppState>,

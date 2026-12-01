@@ -1,9 +1,3 @@
-//! Account & viewer routes:
-//! - `GET/HEAD/OPTIONS /v1/viewer`
-//! - `POST /v1/user/visit`
-//! - `GET /v1/account/sign-in-methods`
-//! - `GET /v1/feature-flags`
-
 use crate::app::AppState;
 use crate::auth::{AuthRejection, authenticate_session, try_session};
 use crate::workspaces::{get_last_workspace, get_workspace};

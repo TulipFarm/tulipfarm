@@ -97,7 +97,6 @@ impl CoreActivities {
 
 #[activities]
 impl CoreActivities {
-    /// Parity with `apps/worker/src/activities.ts#ping`.
     #[activity(name = "ping")]
     pub async fn ping(self: Arc<Self>, _ctx: ActivityContext) -> Result<String, ActivityError> {
         Ok("ok".to_string())
@@ -132,7 +131,6 @@ impl CoreActivities {
         .map_err(|e| ActivityError::from(std::io::Error::other(e)))
     }
 
-    /// Cross-queue activity executed by `storage-worker` (`advanceTableProposal`).
     #[activity(name = "advanceTableProposal")]
     pub async fn advance_table_proposal(
         self: Arc<Self>,
@@ -801,7 +799,6 @@ impl KnowledgeActivities {
 
 #[activities]
 impl KnowledgeActivities {
-    /// Parity with `apps/worker/src/knowledge-retention-activities.ts#purgeExpiredKnowledge`.
     #[activity(name = "purgeExpiredKnowledge")]
     pub async fn purge_expired_knowledge(
         self: Arc<Self>,

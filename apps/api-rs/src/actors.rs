@@ -1,8 +1,3 @@
-//! Workspace actor directory (`GET /v1/workspaces/{workspaceId}/actors`).
-//!
-//! Exact parity with `apps/api/src/actors.ts` + `packages/agents/src/actors.ts`
-//! + `packages/agents/src/members.ts`.
-
 use std::collections::HashMap;
 
 use axum::Json;
@@ -24,8 +19,6 @@ use crate::auth::authenticate_session;
 
 const UNNAMED_MEMBER: &str = "Unnamed member";
 
-// Physical column names for built-in workspace-members table fields:
-// `f_${fieldId.replaceAll('-', '')}`
 const COL_NAME: &str = "f_4de907c4859049f19c45694e9fc36101";
 const COL_PHOTO: &str = "f_4de907c4859049f19c45694e9fc36102";
 const COL_CONTACT_EMAIL: &str = "f_4de907c4859049f19c45694e9fc36103";

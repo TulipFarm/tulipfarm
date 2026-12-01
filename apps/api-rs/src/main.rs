@@ -73,8 +73,6 @@ fn load_cli_env_files() -> Result<(), Box<dyn std::error::Error>> {
             {
                 val = &val[1..val.len() - 1];
             }
-            // SAFETY: invoked at process startup before the Tokio runtime spawns worker threads
-            // (and before any concurrent env readers).
             unsafe {
                 std::env::set_var(key, val);
             }

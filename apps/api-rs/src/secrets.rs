@@ -1,12 +1,3 @@
-//! Wave 2d-1: Workspace Secrets & Secret Request routes (18 routes).
-//!
-//! Mirrors `apps/api/src/secrets.ts`, `packages/secrets/src/service.ts`,
-//! `packages/secrets/src/requests.ts`, and `packages/secrets/src/cipher.ts`.
-//!
-//! Every route sets `Cache-Control: no-store` and `Referrer-Policy: no-referrer`,
-//! enforces same-origin on mutating methods, and returns uniform `{"error":"invalid-secret"}`
-//! for input validation failures so secret values are never echoed.
-
 use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 
@@ -88,8 +79,6 @@ const RESERVED_HEADERS: &[&str] = &[
     "tracestate",
 ];
 
-// ── Errors ─────────────────────────────────────────────────────────────────
-
 #[derive(Debug)]
 enum SecretsApiError {
     Status(StatusCode, &'static str),
@@ -162,8 +151,6 @@ impl IntoResponse for SecretsApiError {
         (status, Json(json!({ "error": code }))).into_response()
     }
 }
-
-// ── Middleware & Router ────────────────────────────────────────────────────
 
 async fn secrets_headers_and_origin_guard(
     State(state): State<AppState>,
@@ -269,8 +256,6 @@ pub fn router(state: AppState) -> Router<AppState> {
             secrets_headers_and_origin_guard,
         ))
 }
-
-// ── Shared helpers ─────────────────────────────────────────────────────────
 
 #[allow(clippy::result_large_err)]
 async fn require_user_and_runtime(
@@ -400,8 +385,6 @@ fn encrypt_secret_value(
         .map_err(|_| SecretsApiError::credential_unavailable())?;
     serde_json::to_value(env).map_err(|_| SecretsApiError::credential_unavailable())
 }
-
-// ── Domain validation ──────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Destination {
@@ -547,7 +530,6 @@ fn validate_and_normalize_placement(kind: &str, raw: &Value) -> Result<Value, Se
         _ => return Err(SecretsApiError::invalid()),
     };
 
-    // placementFits check
     let fits = match p_kind {
         "browser" => kind == "password" || kind == "username-password",
         "body" => {
@@ -798,8 +780,6 @@ fn parse_future_expiry(raw: Option<&str>) -> Result<Option<DateTime<Utc>>, Secre
     }
     Ok(Some(dt))
 }
-
-// ── Database row & access helpers ──────────────────────────────────────────
 
 #[derive(Debug, Clone)]
 struct SecretRow {
@@ -1446,8 +1426,6 @@ async fn insert_secret(
     Ok(id)
 }
 
-// ── Route 1: GET /secrets/capabilities ─────────────────────────────────────
-
 async fn get_capabilities(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1463,8 +1441,6 @@ async fn get_capabilities(
     let enabled = load_secrets_keyring().is_ok();
     Json(json!({ "enabled": enabled })).into_response()
 }
-
-// ── Route 2: GET /secrets ──────────────────────────────────────────────────
 
 async fn list_secrets(
     State(state): State<AppState>,
@@ -1531,8 +1507,6 @@ async fn list_secrets(
     }
 }
 
-// ── Route 3: POST /secrets ─────────────────────────────────────────────────
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CreateSecretBody {
@@ -1587,7 +1561,6 @@ async fn create_secret(
     };
     let private_hosts = load_private_hosts();
 
-    // Digest never includes the secret value.
     let shape = json!({
         "requestId": request_id,
         "name": name,
@@ -1672,8 +1645,6 @@ async fn create_secret(
     }
 }
 
-// ── Route 4: GET /secrets/{secretId}/history ───────────────────────────────
-
 async fn get_secret_history(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1731,8 +1702,6 @@ async fn get_secret_history(
         Err(e) => e.into_response(),
     }
 }
-
-// ── Route 5 & 6: POST /replace and /take-ownership ─────────────────────────
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1932,8 +1901,6 @@ async fn replace_or_take_ownership(
     }
 }
 
-// ── Route 7: PUT /secrets/{secretId}/destinations ──────────────────────────
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SetDestinationsBody {
@@ -2040,8 +2007,6 @@ async fn set_secret_destinations(
         Err(e) => e.into_response(),
     }
 }
-
-// ── Route 8: PUT /secrets/{secretId}/grants ────────────────────────────────
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2171,8 +2136,6 @@ async fn set_secret_grants(
     }
 }
 
-// ── Route 9: PUT /secrets/{secretId}/expiry ────────────────────────────────
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SetExpiryBody {
@@ -2275,8 +2238,6 @@ async fn set_secret_expiry(
         Err(e) => e.into_response(),
     }
 }
-
-// ── Route 10: PUT /secrets/{secretId}/names ────────────────────────────────
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2390,8 +2351,6 @@ async fn rename_secret(
         Err(e) => e.into_response(),
     }
 }
-
-// ── Route 11 & 12: GET/PUT /secrets/{secretId}/reveals ─────────────────────
 
 async fn list_secret_reveals(
     State(state): State<AppState>,
@@ -2563,8 +2522,6 @@ async fn set_secret_reveal(
     }
 }
 
-// ── Route 13: POST /secrets/{secretId}/save ────────────────────────────────
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SaveSecretBody {
@@ -2684,8 +2641,6 @@ async fn save_secret(
     }
 }
 
-// ── Route 14: DELETE /secrets/{secretId} ───────────────────────────────────
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DeleteSecretBody {
@@ -2796,8 +2751,6 @@ async fn delete_secret(
     }
 }
 
-// ── Secret Requests helpers & Routes 15-18 ─────────────────────────────────
-
 struct SecretRequestRow {
     id: Uuid,
     membership_id: Uuid,
@@ -2877,7 +2830,6 @@ async fn finish_secret_request(
         return Ok(false);
     }
 
-    // If this request came from a chat turn, settle the matching tf_conversation_requests row.
     if row.origin["kind"] == "chat"
         && let (Some(conv_id_str), Some(conv_req_id_str)) = (
             row.origin["conversationId"].as_str(),
@@ -3113,8 +3065,6 @@ async fn describe_reference(
     }))
 }
 
-// ── Route 15: GET /agent-tasks/{taskId}/secret-requests ────────────────────
-
 async fn list_task_secret_requests(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -3207,8 +3157,6 @@ async fn list_task_secret_requests(
     }
 }
 
-// ── Route 16: GET /secret-requests/{requestId} ─────────────────────────────
-
 async fn get_secret_request(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -3290,8 +3238,6 @@ async fn get_secret_request(
         Err(e) => e.into_response(),
     }
 }
-
-// ── Route 17: POST /secret-requests/{requestId}/submit ─────────────────────
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -3543,8 +3489,6 @@ async fn submit_secret_request(
         Err(e) => e.into_response(),
     }
 }
-
-// ── Route 18: POST /secret-requests/{requestId}/decline ────────────────────
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -1,5 +1,3 @@
-//! Temporal workflows for `tulipfarm-worker`.
-
 pub mod agents;
 pub mod coding_apps;
 pub mod core_infra;
@@ -41,7 +39,6 @@ pub use knowledge::{
     SlackKnowledgeSyncWorkflow,
 };
 
-/// Parity with `apps/worker/src/workflows.ts#healthCheck`.
 #[workflow]
 #[derive(Default)]
 pub struct HealthCheckWorkflow;
