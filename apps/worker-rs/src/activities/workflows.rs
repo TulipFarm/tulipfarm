@@ -2408,6 +2408,76 @@ pub async fn advance_business_workflow(
             )
             .await
         }
+        "coding" => {
+            let sid_insert = step_id.clone();
+            let _ = rt
+                .transaction(
+                    &ws_str,
+                    COMMON_COMPATIBILITY,
+                    WorkspaceAccess::Shared,
+                    move |tx| {
+                        Box::pin(async move {
+                            let steps_tbl = qualified(&tx.schema, "tf_workflow_steps");
+                            let _ = tx
+                                .tx
+                                .execute(
+                                    &format!(
+                                        "INSERT INTO {steps_tbl} (run_id, step_id, ordinal, status)
+                                         VALUES ($1, $2, $3, 'running')
+                                         ON CONFLICT (run_id, step_id) DO NOTHING"
+                                    ),
+                                    &[&run_id, &sid_insert, &(ordinal as i32)],
+                                )
+                                .await;
+                            Ok(())
+                        })
+                    },
+                )
+                .await;
+            let coding_input = crate::activities::coding_apps::WorkflowCodingStepInput {
+                workspace_id: ws_str.clone(),
+                workflow_run_id: run_id.to_string(),
+                step_id: step_id.clone(),
+            };
+            match crate::activities::coding_apps::execute_workflow_coding_step(
+                Some(rt),
+                http,
+                &coding_input,
+            )
+            .await
+            {
+                Ok(()) => {
+                    let sid_read = step_id.clone();
+                    let out = rt
+                        .transaction(
+                            &ws_str,
+                            COMMON_COMPATIBILITY,
+                            WorkspaceAccess::Shared,
+                            move |tx| {
+                                Box::pin(async move {
+                                    let steps_tbl = qualified(&tx.schema, "tf_workflow_steps");
+                                    let row = tx
+                                        .tx
+                                        .query_opt(
+                                            &format!(
+                                                "SELECT output FROM {steps_tbl} WHERE run_id = $1 AND step_id = $2"
+                                            ),
+                                            &[&run_id, &sid_read],
+                                        )
+                                        .await?;
+                                    Ok(row
+                                        .and_then(|r| r.get::<_, Option<Value>>(0))
+                                        .unwrap_or_else(|| json!({ "ok": true })))
+                                })
+                            },
+                        )
+                        .await
+                        .unwrap_or_else(|_| json!({ "ok": true }));
+                    Ok(out)
+                }
+                Err(err) => Err(format!("coding-step-failed:{err}")),
+            }
+        }
         "slack-message" => {
             run_slack_message_step(
                 rt, http, &ws_str, run_id, &step_id, &step_def, &run_input, &outputs,

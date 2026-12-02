@@ -1512,6 +1512,8 @@ pub async fn dispatch_workspace_due_workflows(
                     let t_rev = qualified(&tx.schema, "tf_workflow_revisions");
                     let t_trig = qualified(&tx.schema, "tf_workflow_triggers");
                     let t_prov_events = qualified(&tx.schema, "tf_provider_events");
+                    let t_row_events = qualified(&tx.schema, "tf_workflow_row_events");
+                    let t_rec_occ = qualified(&tx.schema, "tf_workflow_record_occurrences");
                     let t_runs = qualified(&tx.schema, "tf_workflow_runs");
                     let t_steps = qualified(&tx.schema, "tf_workflow_steps");
                     let now = chrono::Utc::now();
@@ -1682,6 +1684,172 @@ pub async fn dispatch_workspace_due_workflows(
                                        AND event_key = $4"
                                 ),
                                 &[&wf_id, &revision, &trigger_id, &event_key],
+                            )
+                            .await?;
+                    }
+
+                    let pending_row_events = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT e.workflow_id, e.revision, e.history_id, e.table_id,
+                                        e.changed_at, e.trigger_ids, e.snapshot,
+                                        w.sponsor_membership_id, w.sponsorship_id
+                                 FROM {t_row_events} e
+                                 JOIN {t_wf} w ON w.id = e.workflow_id
+                                 WHERE e.settled_at IS NULL
+                                   AND w.enabled = true
+                                   AND w.active_revision = e.revision
+                                 ORDER BY e.attempted_at NULLS FIRST, e.changed_at ASC, e.history_id ASC
+                                 LIMIT 20
+                                 FOR UPDATE OF e SKIP LOCKED"
+                            ),
+                            &[],
+                        )
+                        .await?;
+
+                    for ev in pending_row_events {
+                        let wf_id: Uuid = ev.get("workflow_id");
+                        let revision: Uuid = ev.get("revision");
+                        let history_id: Uuid = ev.get("history_id");
+                        let table_id: Uuid = ev.get("table_id");
+                        let changed_at: chrono::DateTime<chrono::Utc> = ev.get("changed_at");
+                        let trigger_ids: Vec<String> = ev.get("trigger_ids");
+                        let snapshot: Option<serde_json::Value> = ev.get("snapshot");
+                        let sponsor: Option<Uuid> = ev.get("sponsor_membership_id");
+                        let sponsorship_id: Option<Uuid> = ev.get("sponsorship_id");
+                        let primary_trigger = trigger_ids
+                            .first()
+                            .cloned()
+                            .unwrap_or_else(|| "row".to_string());
+                        let req_key = format!("row:{revision}:{history_id}");
+                        let run_id = Uuid::new_v4();
+                        let input = snapshot.unwrap_or_else(|| {
+                            json!({
+                                "historyId": history_id.to_string(),
+                                "tableId": table_id.to_string(),
+                                "changedAt": changed_at.to_rfc3339(),
+                            })
+                        });
+                        let inserted = tx
+                            .tx
+                            .query_opt(
+                                &format!(
+                                    "INSERT INTO {t_runs}
+                                        (id, workflow_id, revision, request_key, membership_id, sponsorship_id, trigger_id, fired_trigger_ids, input, status)
+                                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'queued')
+                                     ON CONFLICT (workflow_id, request_key) DO NOTHING
+                                     RETURNING id"
+                                ),
+                                &[
+                                    &run_id,
+                                    &wf_id,
+                                    &revision,
+                                    &req_key,
+                                    &sponsor,
+                                    &sponsorship_id,
+                                    &primary_trigger,
+                                    &trigger_ids,
+                                    &input,
+                                ],
+                            )
+                            .await?;
+                        let settled_run_id: Option<Uuid> = inserted.map(|r| r.get("id"));
+                        tx.tx
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_row_events}
+                                     SET state = 'admitted',
+                                         reason = NULL,
+                                         settled_at = clock_timestamp(),
+                                         attempted_at = clock_timestamp(),
+                                         run_id = $4,
+                                         snapshot = NULL
+                                     WHERE workflow_id = $1
+                                       AND revision = $2
+                                       AND history_id = $3
+                                       AND settled_at IS NULL"
+                                ),
+                                &[&wf_id, &revision, &history_id, &settled_run_id],
+                            )
+                            .await?;
+                    }
+
+                    let due_record_occurrences = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT o.workflow_id, o.revision, o.record_id, o.due_at,
+                                        array_agg(o.trigger_id ORDER BY o.trigger_id) AS trigger_ids,
+                                        w.sponsor_membership_id, w.sponsorship_id
+                                 FROM {t_rec_occ} o
+                                 JOIN {t_wf} w ON w.id = o.workflow_id
+                                 JOIN {t_trig} t ON t.workflow_id = o.workflow_id AND t.trigger_id = o.trigger_id AND t.enabled = true
+                                 WHERE o.fired_at IS NULL
+                                   AND o.due_at <= clock_timestamp()
+                                   AND w.enabled = true
+                                   AND w.active_revision = o.revision
+                                 GROUP BY o.workflow_id, o.revision, o.record_id, o.due_at, w.sponsor_membership_id, w.sponsorship_id
+                                 ORDER BY o.due_at ASC, o.record_id ASC
+                                 LIMIT 20"
+                            ),
+                            &[],
+                        )
+                        .await?;
+
+                    for occ in due_record_occurrences {
+                        let wf_id: Uuid = occ.get("workflow_id");
+                        let revision: Uuid = occ.get("revision");
+                        let record_id: Uuid = occ.get("record_id");
+                        let due_at: chrono::DateTime<chrono::Utc> = occ.get("due_at");
+                        let trigger_ids: Vec<String> = occ.get("trigger_ids");
+                        let sponsor: Option<Uuid> = occ.get("sponsor_membership_id");
+                        let sponsorship_id: Option<Uuid> = occ.get("sponsorship_id");
+                        let primary_trigger = trigger_ids
+                            .first()
+                            .cloned()
+                            .unwrap_or_else(|| "record".to_string());
+                        let req_key =
+                            format!("record:{revision}:{record_id}:{}", due_at.to_rfc3339());
+                        let run_id = Uuid::new_v4();
+                        let input = json!({
+                            "recordId": record_id.to_string(),
+                            "dueAt": due_at.to_rfc3339(),
+                        });
+                        tx.tx
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {t_runs}
+                                        (id, workflow_id, revision, request_key, membership_id, sponsorship_id, trigger_id, fired_trigger_ids, input, status)
+                                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'queued')
+                                     ON CONFLICT (workflow_id, request_key) DO NOTHING"
+                                ),
+                                &[
+                                    &run_id,
+                                    &wf_id,
+                                    &revision,
+                                    &req_key,
+                                    &sponsor,
+                                    &sponsorship_id,
+                                    &primary_trigger,
+                                    &trigger_ids,
+                                    &input,
+                                ],
+                            )
+                            .await?;
+                        tx.tx
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_rec_occ}
+                                     SET fired_at = clock_timestamp()
+                                     WHERE workflow_id = $1
+                                       AND revision = $2
+                                       AND record_id = $3
+                                       AND due_at = $4
+                                       AND trigger_id = ANY($5::text[])
+                                       AND fired_at IS NULL"
+                                ),
+                                &[&wf_id, &revision, &record_id, &due_at, &trigger_ids],
                             )
                             .await?;
                     }

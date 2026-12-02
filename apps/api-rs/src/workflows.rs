@@ -2201,6 +2201,77 @@ struct ActivateWorkflowBody {
     revision: Option<Uuid>,
 }
 
+async fn sync_github_workflow_subscriptions(
+    pool: Option<&deadpool_postgres::Pool>,
+    workspace_id: Uuid,
+    workflow_id: Uuid,
+    revision: Option<Uuid>,
+    generation: i32,
+    enabled: bool,
+    github_triggers: &[Value],
+) {
+    let Some(pool) = pool else {
+        return;
+    };
+    let Ok(client) = pool.get().await else {
+        return;
+    };
+    if enabled
+        && let Some(rev) = revision
+        && !github_triggers.is_empty()
+    {
+        let payload = Value::Array(github_triggers.to_vec());
+        if let Err(err) = client
+            .execute(
+                "SELECT app.replace_github_workflow_subscriptions($1, $2, $3, $4, $5::jsonb)",
+                &[&workspace_id, &workflow_id, &rev, &generation, &payload],
+            )
+            .await
+        {
+            tracing::warn!(
+                workspace_id = %workspace_id,
+                workflow_id = %workflow_id,
+                error = %err,
+                "failed to replace github workflow subscriptions"
+            );
+        }
+    } else if let Err(err) = client
+        .execute(
+            "SELECT app.remove_github_workflow_subscriptions($1, $2, $3)",
+            &[&workspace_id, &workflow_id, &generation],
+        )
+        .await
+    {
+        tracing::warn!(
+            workspace_id = %workspace_id,
+            workflow_id = %workflow_id,
+            error = %err,
+            "failed to remove github workflow subscriptions"
+        );
+    }
+}
+
+fn collect_enabled_github_triggers(
+    definition: &Value,
+    enabled_ids: &std::collections::HashSet<String>,
+) -> Vec<Value> {
+    definition
+        .get("triggers")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter(|t| {
+                    t.get("kind").and_then(Value::as_str) == Some("github")
+                        && t.get("id")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| enabled_ids.contains(id))
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 async fn activate_workflow_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2214,7 +2285,7 @@ async fn activate_workflow_handler(
         .ok_or(WorkflowError::Unavailable)?;
     let user_id = user.id.clone();
 
-    let result = runtime
+    let (result, generation, active_revision, github_triggers) = runtime
         .transaction_try(
             &workspace_id.to_string(),
             COMMON_COMPATIBILITY,
@@ -2235,10 +2306,10 @@ async fn activate_workflow_handler(
                     let t_wf = qualified(&tx.schema, "tf_workflows");
                     let t_rev = qualified(&tx.schema, "tf_workflow_revisions");
                     let t_trig = qualified(&tx.schema, "tf_workflow_triggers");
-                    let n = tx
+                    let updated = tx
                         .tx
                         .client()
-                        .execute(
+                        .query_opt(
                             &format!(
                                 "UPDATE {t_wf}
                                  SET enabled = $2,
@@ -2251,14 +2322,16 @@ async fn activate_workflow_handler(
                                      END,
                                      next_run_at = CASE WHEN $2 THEN next_run_at ELSE NULL END,
                                      generation = generation + 1
-                                 WHERE id = $1 AND archived_at IS NULL"
+                                 WHERE id = $1 AND archived_at IS NULL
+                                 RETURNING generation, active_revision"
                             ),
                             &[&workflow_id, &body.enabled, &body.revision],
                         )
-                        .await?;
-                    if n == 0 {
-                        return Err(WorkflowError::NotFound);
-                    }
+                        .await?
+                        .ok_or(WorkflowError::NotFound)?;
+                    let generation: i32 = updated.get("generation");
+                    let active_revision: Option<Uuid> = updated.get("active_revision");
+                    let mut github_triggers: Vec<Value> = Vec::new();
                     if body.enabled {
                         let rev_row = tx
                             .tx
@@ -2340,6 +2413,21 @@ async fn activate_workflow_handler(
                                 &[&workflow_id, &earliest],
                             )
                             .await?;
+                        let enabled_rows = tx
+                            .tx
+                            .client()
+                            .query(
+                                &format!(
+                                    "SELECT trigger_id FROM {t_trig} WHERE workflow_id = $1 AND enabled = true"
+                                ),
+                                &[&workflow_id],
+                            )
+                            .await?;
+                        let enabled_ids: std::collections::HashSet<String> = enabled_rows
+                            .into_iter()
+                            .map(|r| r.get::<_, String>("trigger_id"))
+                            .collect();
+                        github_triggers = collect_enabled_github_triggers(&active_def, &enabled_ids);
                     } else {
                         tx.tx
                             .client()
@@ -2351,11 +2439,23 @@ async fn activate_workflow_handler(
                             )
                             .await?;
                     }
-                    load_workflow_summary(tx.tx.client(), &tx.schema, workflow_id).await
+                    let summary =
+                        load_workflow_summary(tx.tx.client(), &tx.schema, workflow_id).await?;
+                    Ok::<_, WorkflowError>((summary, generation, active_revision, github_triggers))
                 })
             },
         )
         .await?;
+    sync_github_workflow_subscriptions(
+        state.pool.as_ref(),
+        workspace_id,
+        workflow_id,
+        active_revision,
+        generation,
+        body.enabled,
+        &github_triggers,
+    )
+    .await;
     Ok(Json(result))
 }
 
@@ -2372,7 +2472,7 @@ async fn archive_workflow_handler(
         .ok_or(WorkflowError::Unavailable)?;
     let user_id = user.id.clone();
 
-    runtime
+    let generation = runtime
         .transaction_try(
             &workspace_id.to_string(),
             COMMON_COMPATIBILITY,
@@ -2392,23 +2492,23 @@ async fn archive_workflow_handler(
                     .await?;
                     let t_wf = qualified(&tx.schema, "tf_workflows");
                     let t_runs = qualified(&tx.schema, "tf_workflow_runs");
-                    let n = tx
+                    let row = tx
                         .tx
                         .client()
-                        .execute(
+                        .query_opt(
                             &format!(
                                 "UPDATE {t_wf}
                                  SET enabled = false,
                                      archived_at = COALESCE(archived_at, clock_timestamp()),
                                      generation = generation + 1
-                                 WHERE id = $1"
+                                 WHERE id = $1
+                                 RETURNING generation"
                             ),
                             &[&workflow_id],
                         )
-                        .await?;
-                    if n == 0 {
-                        return Err(WorkflowError::NotFound);
-                    }
+                        .await?
+                        .ok_or(WorkflowError::NotFound)?;
+                    let generation: i32 = row.get("generation");
                     tx.tx
                         .client()
                         .execute(
@@ -2419,11 +2519,21 @@ async fn archive_workflow_handler(
                             &[&workflow_id],
                         )
                         .await?;
-                    Ok::<_, WorkflowError>(())
+                    Ok::<_, WorkflowError>(generation)
                 })
             },
         )
         .await?;
+    sync_github_workflow_subscriptions(
+        state.pool.as_ref(),
+        workspace_id,
+        workflow_id,
+        None,
+        generation,
+        false,
+        &[],
+    )
+    .await;
     Ok(Json(json!({ "archived": true })))
 }
 
@@ -2627,21 +2737,74 @@ async fn switch_trigger_handler(
                         .client()
                         .query_one(
                             &format!(
-                                "SELECT w.id, w.revision, w.active_revision, w.enabled, w.generation,
-                                        w.next_run_at, w.archived_at, w.activated_at, w.sponsor_membership_id, r.definition
-                                 FROM {t_wf} w
-                                 JOIN {t_rev} r ON r.workflow_id = w.id AND r.id = w.revision
-                                 WHERE w.id = $1"
+                                "UPDATE {t_wf}
+                                 SET generation = generation + 1
+                                 WHERE id = $1
+                                 RETURNING enabled, active_revision, generation"
                             ),
                             &[&workflow_id],
                         )
                         .await?;
-                    Ok::<_, WorkflowError>(workflow_summary_json(&row))
+                    let wf_enabled: bool = row.get("enabled");
+                    let generation: i32 = row.get("generation");
+                    let active_rev: Option<Uuid> = row.get("active_revision");
+                    let active_def = if let Some(ar) = active_rev {
+                        tx.tx
+                            .client()
+                            .query_opt(
+                                &format!(
+                                    "SELECT definition FROM {t_rev} WHERE workflow_id = $1 AND id = $2"
+                                ),
+                                &[&workflow_id, &ar],
+                            )
+                            .await?
+                            .map(|r| r.get::<_, Value>("definition"))
+                    } else {
+                        None
+                    };
+                    let enabled_rows = tx
+                        .tx
+                        .client()
+                        .query(
+                            &format!(
+                                "SELECT trigger_id FROM {t_trig} WHERE workflow_id = $1 AND enabled = true"
+                            ),
+                            &[&workflow_id],
+                        )
+                        .await?;
+                    let enabled_ids: std::collections::HashSet<String> = enabled_rows
+                        .into_iter()
+                        .map(|r| r.get::<_, String>("trigger_id"))
+                        .collect();
+                    let github_triggers = active_def
+                        .as_ref()
+                        .map(|d| collect_enabled_github_triggers(d, &enabled_ids))
+                        .unwrap_or_default();
+                    let summary =
+                        load_workflow_summary(tx.tx.client(), &tx.schema, workflow_id).await?;
+                    Ok::<_, WorkflowError>((
+                        summary,
+                        wf_enabled,
+                        active_rev,
+                        generation,
+                        github_triggers,
+                    ))
                 })
             },
         )
         .await?;
-    Ok(Json(result))
+    let (summary, wf_enabled, active_rev, generation, github_triggers) = result;
+    sync_github_workflow_subscriptions(
+        state.pool.as_ref(),
+        workspace_id,
+        workflow_id,
+        active_rev,
+        generation,
+        wf_enabled,
+        &github_triggers,
+    )
+    .await;
+    Ok(Json(summary))
 }
 
 #[derive(Debug, Deserialize)]
