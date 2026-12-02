@@ -605,22 +605,80 @@ struct SpawnboxExecResp {
     stderr: String,
 }
 
-fn resolve_spawnbox_template() -> String {
+const MANAGED_COMPUTER_TEMPLATE: &str = "tulipfarm-computer-429724cd9fb0757b";
+
+fn resolve_spawnbox_template_candidates() -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push_unique = |name: String| {
+        if !name.is_empty() && !out.contains(&name) {
+            out.push(name);
+        }
+    };
     if let Ok(raw) = std::env::var("SPAWNBOX_PROFILES")
         && let Ok(profiles) = serde_json::from_str::<Vec<SpawnboxProfile>>(&raw)
-        && let Some(first) = profiles.first()
-        && !first.template.is_empty()
     {
-        return first.template.clone();
+        for profile in profiles {
+            if profile.template == "tulipfarm-computer" {
+                push_unique(MANAGED_COMPUTER_TEMPLATE.to_string());
+            }
+            push_unique(profile.template);
+        }
     }
     if let Ok(raw) = std::env::var("SPAWNBOX_TEMPLATES")
         && let Ok(templates) = serde_json::from_str::<Vec<String>>(&raw)
-        && let Some(first) = templates.first()
-        && !first.is_empty()
     {
-        return first.clone();
+        for name in templates {
+            push_unique(name);
+        }
     }
-    "tulipfarm-computer".to_string()
+    push_unique(MANAGED_COMPUTER_TEMPLATE.to_string());
+    push_unique("tulipfarm-computer".to_string());
+    push_unique("tulipfarm-runtime".to_string());
+    out
+}
+
+fn spawnbox_template_is_ready(item: &Value) -> bool {
+    if item
+        .get("current_build")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty())
+    {
+        return true;
+    }
+    item.get("latest_build")
+        .and_then(|b| b.get("state"))
+        .and_then(Value::as_str)
+        == Some("ready")
+}
+
+fn select_ready_spawnbox_templates(preferred: &[String], templates: &[Value]) -> Vec<String> {
+    let ready_names: Vec<String> = templates
+        .iter()
+        .filter(|item| spawnbox_template_is_ready(item))
+        .filter_map(|item| {
+            item.get("name")
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+        })
+        .collect();
+    let mut ordered = Vec::new();
+    let mut push_unique = |name: String| {
+        if !name.is_empty() && !ordered.contains(&name) {
+            ordered.push(name);
+        }
+    };
+    for cand in preferred {
+        let prefix = format!("{cand}-");
+        for name in &ready_names {
+            if name == cand || name.starts_with(&prefix) {
+                push_unique(name.clone());
+            }
+        }
+    }
+    for name in ready_names {
+        push_unique(name);
+    }
+    ordered
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -637,7 +695,8 @@ async fn execute_code_in_spawnbox(
     let api_base = format!("{}/v1", base_url.trim_end_matches('/'));
     let auth = format!("Bearer {api_key}");
 
-    let mut template = resolve_spawnbox_template();
+    let preferred = resolve_spawnbox_template_candidates();
+    let mut candidates = Vec::new();
     if let Ok(resp) = http
         .get(format!("{api_base}/templates"))
         .header("authorization", &auth)
@@ -651,46 +710,51 @@ async fn execute_code_in_spawnbox(
             .and_then(Value::as_array)
             .or_else(|| val.as_array())
     {
-        let prefix = format!("{template}-");
-        if let Some(found) = arr.iter().find_map(|item| {
-            let name = item.get("name").and_then(Value::as_str)?;
-            if name == template || name.starts_with(&prefix) {
-                Some(name.to_string())
-            } else {
-                None
-            }
-        }) {
-            template = found;
+        candidates = select_ready_spawnbox_templates(&preferred, arr);
+    }
+    for cand in preferred {
+        if !candidates.contains(&cand) {
+            candidates.push(cand);
         }
     }
 
-    let create_body = json!({
-        "template": template,
-        "timeout_s": CODE_STEP_TIMEOUT_SECS + 30,
-        "idle_pause_s": 0,
-        "labels": {
-            "tf_workspace": workspace_id,
-            "tf_workflow_run": run_id,
-        },
-    });
-
-    let created_resp = http
-        .post(format!("{api_base}/sandboxes"))
-        .header("authorization", &auth)
-        .json(&create_body)
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| format!("spawnbox-create-error: {e}"))?;
-    if !created_resp.status().is_success() {
+    let mut created_opt: Option<Value> = None;
+    let mut last_err = "spawnbox-no-template-available".to_string();
+    for template in candidates {
+        let create_body = json!({
+            "template": template,
+            "timeout_s": CODE_STEP_TIMEOUT_SECS + 30,
+            "idle_pause_s": 0,
+            "labels": {
+                "tf_workspace": workspace_id,
+                "tf_workflow_run": run_id,
+            },
+        });
+        let created_resp = http
+            .post(format!("{api_base}/sandboxes"))
+            .header("authorization", &auth)
+            .json(&create_body)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|e| format!("spawnbox-create-error: {e}"))?;
         let st = created_resp.status();
+        if st.is_success() {
+            let parsed: Value = created_resp
+                .json()
+                .await
+                .map_err(|e| format!("spawnbox-create-json: {e}"))?;
+            created_opt = Some(parsed);
+            break;
+        }
         let body = created_resp.text().await.unwrap_or_default();
-        return Err(format!("spawnbox-create-http-{st}: {body}"));
+        last_err = format!("spawnbox-create-http-{st}: {body}");
+        if st.as_u16() == 409 || st.as_u16() == 404 {
+            continue;
+        }
+        return Err(last_err);
     }
-    let created: Value = created_resp
-        .json()
-        .await
-        .map_err(|e| format!("spawnbox-create-json: {e}"))?;
+    let created = created_opt.ok_or(last_err)?;
     let sandbox_id = created
         .get("id")
         .and_then(Value::as_str)
@@ -2503,6 +2567,27 @@ pub async fn advance_business_workflow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn select_ready_spawnbox_templates_skips_unbuilt_and_prefers_ready_managed() {
+        let preferred = vec![
+            "tulipfarm-runtime".to_string(),
+            "tulipfarm-computer".to_string(),
+        ];
+        let templates = vec![
+            json!({ "name": "tulipfarm-runtime", "current_build": null }),
+            json!({ "name": "tulipfarm-computer-429724cd9fb0757b", "current_build": "bld_1" }),
+            json!({ "name": "other-ready", "current_build": "bld_2" }),
+        ];
+        let selected = select_ready_spawnbox_templates(&preferred, &templates);
+        assert_eq!(
+            selected,
+            vec![
+                "tulipfarm-computer-429724cd9fb0757b".to_string(),
+                "other-ready".to_string(),
+            ]
+        );
+    }
 
     #[test]
     fn resolve_value_handles_literal_input_step_and_trigger() {
