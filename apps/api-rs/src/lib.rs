@@ -19,6 +19,7 @@ pub mod config;
 pub mod conversations;
 pub mod events;
 pub mod files;
+pub mod github_events;
 pub mod github_integration;
 pub mod governance;
 pub mod governance_email;

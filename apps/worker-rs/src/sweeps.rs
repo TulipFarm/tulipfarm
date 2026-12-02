@@ -1511,6 +1511,7 @@ pub async fn dispatch_workspace_due_workflows(
                     let t_wf = qualified(&tx.schema, "tf_workflows");
                     let t_rev = qualified(&tx.schema, "tf_workflow_revisions");
                     let t_trig = qualified(&tx.schema, "tf_workflow_triggers");
+                    let t_prov_events = qualified(&tx.schema, "tf_provider_events");
                     let t_runs = qualified(&tx.schema, "tf_workflow_runs");
                     let t_steps = qualified(&tx.schema, "tf_workflow_steps");
                     let now = chrono::Utc::now();
@@ -1604,6 +1605,85 @@ pub async fn dispatch_workspace_due_workflows(
                                 )
                                 .await?;
                         }
+                    }
+
+                    let pending_provider_events = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT e.workflow_id, e.revision, e.trigger_id, e.fired_trigger_ids,
+                                        e.event_key, e.payload,
+                                        w.sponsor_membership_id, w.sponsorship_id,
+                                        COALESCE(
+                                            (SELECT t->>'kind'
+                                             FROM jsonb_array_elements(r.definition->'triggers') t
+                                             WHERE t->>'id' = e.trigger_id
+                                             LIMIT 1),
+                                            'provider'
+                                        ) AS trigger_kind
+                                 FROM {t_prov_events} e
+                                 JOIN {t_wf} w ON w.id = e.workflow_id
+                                 JOIN {t_rev} r ON r.workflow_id = w.id AND r.id = e.revision
+                                 WHERE NOT e.admitted
+                                   AND w.enabled = true
+                                   AND w.active_revision = e.revision
+                                 ORDER BY e.created_at ASC
+                                 LIMIT 20
+                                 FOR UPDATE OF e SKIP LOCKED"
+                            ),
+                            &[],
+                        )
+                        .await?;
+
+                    for ev in pending_provider_events {
+                        let wf_id: Uuid = ev.get("workflow_id");
+                        let revision: Uuid = ev.get("revision");
+                        let trigger_id: String = ev.get("trigger_id");
+                        let fired_trigger_ids: Vec<String> = ev.get("fired_trigger_ids");
+                        let event_key: String = ev.get("event_key");
+                        let payload: serde_json::Value = ev.get("payload");
+                        let sponsor: Option<Uuid> = ev.get("sponsor_membership_id");
+                        let sponsorship_id: Option<Uuid> = ev.get("sponsorship_id");
+                        let trigger_kind: String = ev.get("trigger_kind");
+
+                        let req_key =
+                            format!("{trigger_kind}:{revision}:{trigger_id}:{event_key}");
+                        let run_id = Uuid::new_v4();
+                        tx.tx
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {t_runs}
+                                        (id, workflow_id, revision, request_key, membership_id, sponsorship_id, trigger_id, fired_trigger_ids, input, status)
+                                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'queued')
+                                     ON CONFLICT (workflow_id, request_key) DO NOTHING"
+                                ),
+                                &[
+                                    &run_id,
+                                    &wf_id,
+                                    &revision,
+                                    &req_key,
+                                    &sponsor,
+                                    &sponsorship_id,
+                                    &trigger_id,
+                                    &fired_trigger_ids,
+                                    &payload,
+                                ],
+                            )
+                            .await?;
+
+                        tx.tx
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_prov_events}
+                                     SET admitted = true
+                                     WHERE workflow_id = $1
+                                       AND revision = $2
+                                       AND trigger_id = $3
+                                       AND event_key = $4"
+                                ),
+                                &[&wf_id, &revision, &trigger_id, &event_key],
+                            )
+                            .await?;
                     }
 
                     let pending = tx

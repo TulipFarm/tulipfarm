@@ -16,6 +16,7 @@ use crate::config::ApiConfig;
 use crate::conversations;
 use crate::events::ConversationEventHub;
 use crate::files;
+use crate::github_events;
 use crate::github_integration;
 use crate::governance;
 use crate::health;
@@ -234,6 +235,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(code_sessions_and_browser::router())
         .merge(model_plans::router())
         .merge(integrations_and_google::router())
+        .merge(github_events::router())
         .merge(github_integration::router())
         .merge(atlassian_integration::router())
         .merge(slack_integration::router())
