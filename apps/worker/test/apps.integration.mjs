@@ -398,8 +398,9 @@ test('app builds, publishes, reconciles and meters converge however often they r
       await hosted.projectAppEdge({ ...input, appId: app.id });
     };
 
-    await hosted.reconcileApps(signal());
-    await hosted.reconcileApps(signal());
+    const now = Date.parse('2026-11-13T18:05:00.000Z');
+    await hosted.reconcileApps(signal(), now);
+    await hosted.reconcileApps(signal(), now);
 
     const live = await transact(tx => readApp(tx, app.id));
     const { rows } = await db.platform.query(
