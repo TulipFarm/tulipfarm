@@ -113,6 +113,18 @@ pub const CORE_SWEEPS: &[SweepSpec] = &[
         name: "workflows-due",
         interval: Duration::from_secs(5),
     },
+    SweepSpec {
+        name: "github-delivery-retention",
+        interval: Duration::from_secs(300),
+    },
+    SweepSpec {
+        name: "member-profile-dispatch",
+        interval: Duration::from_secs(5),
+    },
+    SweepSpec {
+        name: "row-assignments",
+        interval: Duration::from_secs(5),
+    },
 ];
 
 pub fn validate_import_object_key(workspace_id: Uuid, key: &str) -> bool {
@@ -2407,6 +2419,94 @@ pub async fn run_sweep_once(spec: SweepSpec, ctx: &SweepContext) {
                 }
             }
         }
+        "github-delivery-retention" => {
+            if let Some(pool) = &ctx.authoring_pool {
+                match sweep_github_delivery_retention(
+                    pool,
+                    ctx.temporal_client.as_ref(),
+                    &ctx.core_task_queue,
+                )
+                .await
+                {
+                    Ok((pruned, dispatched)) if pruned > 0 || dispatched > 0 => {
+                        info!(
+                            sweep = spec.name,
+                            pruned, dispatched, "github delivery retention and dispatch completed"
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        warn!(
+                            sweep = spec.name,
+                            error = %err,
+                            "github delivery retention failed"
+                        );
+                    }
+                }
+            }
+        }
+        "member-profile-dispatch" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                match sweep_member_profile_dispatch(pool, rt).await {
+                    Ok(queued) if queued > 0 => {
+                        info!(
+                            sweep = spec.name,
+                            queued, "member profile events dispatched"
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        debug!(
+                            sweep = spec.name,
+                            error = %err,
+                            "member profile dispatch skipped"
+                        );
+                    }
+                }
+            }
+        }
+        "row-assignments" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            match sweep_workspace_row_assignments(
+                                rt,
+                                ctx.temporal_client.as_ref(),
+                                &ctx.core_task_queue,
+                                ws,
+                            )
+                            .await
+                            {
+                                Ok(started) if started > 0 => {
+                                    info!(
+                                        sweep = spec.name,
+                                        workspace_id = %ws,
+                                        started,
+                                        "row assignment tasks dispatched"
+                                    );
+                                }
+                                Ok(_) => {}
+                                Err(err) => {
+                                    debug!(
+                                        sweep = spec.name,
+                                        workspace_id = %ws,
+                                        error = %err,
+                                        "row assignment sweep skipped"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
         _ => {
             if let Some(pool) = &ctx.authoring_pool {
                 match list_ready_workspaces_page(pool, None, 100).await {
@@ -2422,6 +2522,387 @@ pub async fn run_sweep_once(spec: SweepSpec, ctx: &SweepContext) {
             }
         }
     }
+}
+
+pub async fn sweep_github_delivery_retention(
+    pool: &PgPool,
+    temporal_client: Option<&Client>,
+    core_task_queue: &str,
+) -> Result<(i32, usize), String> {
+    let client = pool.get().await.map_err(|e| format!("db pool: {e}"))?;
+    let pruned: i32 = client
+        .query_opt(
+            "SELECT app.prune_github_event_deliveries($1, $2)",
+            &[&168i32, &500i32],
+        )
+        .await
+        .ok()
+        .flatten()
+        .map(|r| r.get::<_, i32>(0))
+        .unwrap_or(0);
+
+    let mut dispatched = 0usize;
+    if let Some(tc) = temporal_client {
+        let pending = client
+            .query(
+                "SELECT workspace_id, source_id
+                 FROM app.github_event_dispatches
+                 WHERE status = 'pending'
+                   AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+                   AND next_attempt_at <= clock_timestamp()
+                 ORDER BY next_attempt_at ASC
+                 LIMIT 20",
+                &[],
+            )
+            .await
+            .unwrap_or_default();
+        let mut seen = HashSet::new();
+        for row in pending {
+            let ws_id: Uuid = row.get("workspace_id");
+            let src_id: Uuid = row.get("source_id");
+            if !seen.insert((ws_id, src_id)) {
+                continue;
+            }
+            let wf_id = format!("github-knowledge-sync:{ws_id}:{src_id}");
+            let args = json!({
+                "workspaceId": ws_id.to_string(),
+                "sourceId": src_id.to_string(),
+            });
+            if let Ok(true) = start_workflow_idempotent(
+                tc,
+                core_task_queue,
+                "githubKnowledgeSync",
+                wf_id,
+                vec![args],
+            )
+            .await
+            {
+                dispatched += 1;
+            }
+        }
+    }
+    Ok((pruned, dispatched))
+}
+
+pub async fn sweep_member_profile_dispatch(
+    pool: &PgPool,
+    runtime: &WorkspaceRuntime,
+) -> Result<u64, String> {
+    let client = pool.get().await.map_err(|e| format!("db pool: {e}"))?;
+    let events = client
+        .query(
+            "SELECT user_id, revision, workspace_cursor FROM app.pending_member_profile_events()",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("pending_member_profile_events: {e}"))?;
+    let mut queued = 0u64;
+    for ev in events {
+        let user_id: Uuid = ev.get("user_id");
+        let revision: i64 = ev.get("revision");
+        let cursor: Option<Uuid> = ev.get("workspace_cursor");
+        let workspaces = list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await?;
+        let user_id_str = user_id.to_string();
+        for ws in &workspaces {
+            let uid = user_id_str.clone();
+            let updated = runtime
+                .transaction(
+                    &ws.to_string(),
+                    COMMON_COMPATIBILITY,
+                    WorkspaceAccess::Shared,
+                    move |tx| {
+                        Box::pin(async move {
+                            let t_acc = qualified(&tx.schema, "tf_workspace_member_accounts");
+                            let t_mem = qualified(&tx.schema, "tf_memberships");
+                            let n = tx
+                                .tx
+                                .execute(
+                                    &format!(
+                                        "UPDATE {t_acc} a
+                                         SET requested_revision = GREATEST(a.requested_revision, $2),
+                                             profile_status = 'pending',
+                                             profile_error = NULL,
+                                             next_attempt_at = clock_timestamp()
+                                         WHERE a.user_id = $1
+                                           AND a.profile_revision < $2
+                                           AND EXISTS (
+                                             SELECT 1 FROM {t_mem} m
+                                             WHERE m.id = a.membership_id
+                                               AND m.user_id = a.user_id
+                                               AND m.removed_at IS NULL
+                                           )"
+                                    ),
+                                    &[&uid, &revision],
+                                )
+                                .await?;
+                            Ok(n)
+                        })
+                    },
+                )
+                .await
+                .unwrap_or(0);
+            queued += updated;
+        }
+        let next_cursor: Option<Uuid> = if workspaces.len() as i64 >= SWEEP_WORKSPACE_BATCH {
+            workspaces.last().copied()
+        } else {
+            None
+        };
+        let _ = client
+            .execute(
+                "SELECT app.advance_member_profile_event($1, $2, $3, $4)",
+                &[&user_id, &revision, &cursor, &next_cursor],
+            )
+            .await;
+    }
+    Ok(queued)
+}
+
+pub async fn sweep_workspace_row_assignments(
+    runtime: &WorkspaceRuntime,
+    temporal_client: Option<&Client>,
+    core_task_queue: &str,
+    workspace_id: Uuid,
+) -> Result<usize, String> {
+    let ws_str = workspace_id.to_string();
+    let started_tasks: Vec<Uuid> = runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let t_assign = qualified(&tx.schema, "tf_row_assignments");
+                    let t_runs = qualified(&tx.schema, "tf_row_assignment_runs");
+                    let t_tasks = qualified(&tx.schema, "tf_agent_tasks");
+                    let t_msgs = qualified(&tx.schema, "tf_agent_task_messages");
+                    let t_acts = qualified(&tx.schema, "tf_agent_activations");
+                    let t_mem = qualified(&tx.schema, "tf_memberships");
+
+                    let _ = tx
+                        .tx
+                        .execute(
+                            &format!(
+                                "UPDATE {t_assign}
+                                 SET run_state = 'queued',
+                                     queued_at = clock_timestamp(),
+                                     wake_at = NULL,
+                                     updated_at = clock_timestamp()
+                                 WHERE run_state = 'waiting'
+                                   AND wake_at IS NOT NULL
+                                   AND wake_at <= clock_timestamp()"
+                            ),
+                            &[],
+                        )
+                        .await;
+
+                    let finished = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT a.table_id, a.row_id, a.current_task_id, t.status
+                                 FROM {t_assign} a
+                                 JOIN {t_tasks} t ON t.id = a.current_task_id
+                                 WHERE a.run_state = 'working'
+                                   AND t.status IN ('completed', 'failed', 'cancelled', 'paused')
+                                 LIMIT 20"
+                            ),
+                            &[],
+                        )
+                        .await
+                        .unwrap_or_default();
+
+                    for f in finished {
+                        let table_id: Uuid = f.get("table_id");
+                        let row_id: Uuid = f.get("row_id");
+                        let task_id: Uuid = f.get("current_task_id");
+                        let status: String = f.get("status");
+                        let (next_state, outcome) = match status.as_str() {
+                            "completed" => ("done", "done"),
+                            "paused" => ("waiting", "waiting"),
+                            "cancelled" => ("stopped", "stopped"),
+                            _ => ("failed", "failed"),
+                        };
+                        let _ = tx
+                            .tx
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_runs}
+                                     SET ended_at = COALESCE(ended_at, clock_timestamp()),
+                                         outcome = COALESCE(outcome, $2)
+                                     WHERE task_id = $1"
+                                ),
+                                &[&task_id, &outcome],
+                            )
+                            .await;
+                        let _ = tx
+                            .tx
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_assign}
+                                     SET run_state = $3,
+                                         current_task_id = NULL,
+                                         updated_at = clock_timestamp()
+                                     WHERE table_id = $1 AND row_id = $2 AND current_task_id = $4"
+                                ),
+                                &[&table_id, &row_id, &next_state, &task_id],
+                            )
+                            .await;
+                    }
+
+                    let working_count: i64 = tx
+                        .tx
+                        .query_one(
+                            &format!(
+                                "SELECT COUNT(*)::bigint FROM {t_assign} WHERE run_state = 'working'"
+                            ),
+                            &[],
+                        )
+                        .await
+                        .map(|r| r.get(0))
+                        .unwrap_or(0);
+                    if working_count >= 10 {
+                        return Ok(Vec::new());
+                    }
+                    let slots = (10 - working_count).min(5);
+                    let queued = tx
+                        .tx
+                        .query(
+                            &format!(
+                                "SELECT a.table_id, a.row_id, a.agent_id, a.sponsor_membership_id, a.generation,
+                                        m.user_id AS sponsor_user_id
+                                 FROM {t_assign} a
+                                 JOIN {t_mem} m ON m.id = a.sponsor_membership_id AND m.removed_at IS NULL
+                                 WHERE a.run_state = 'queued'
+                                   AND (SELECT COUNT(*) FROM {t_assign} w WHERE w.agent_id = a.agent_id AND w.run_state = 'working') < 3
+                                 ORDER BY a.queued_at ASC NULLS FIRST, a.updated_at ASC
+                                 LIMIT $1
+                                 FOR UPDATE OF a SKIP LOCKED"
+                            ),
+                            &[&slots],
+                        )
+                        .await
+                        .unwrap_or_default();
+
+                    let mut started = Vec::new();
+                    for q in queued {
+                        let table_id: Uuid = q.get("table_id");
+                        let row_id: Uuid = q.get("row_id");
+                        let agent_id: Uuid = q.get("agent_id");
+                        let sponsor_membership_id: Uuid = q.get("sponsor_membership_id");
+                        let sponsor_user_id: String = q.get("sponsor_user_id");
+                        let generation: i64 = q.get("generation");
+
+                        let Some(act_row) = tx
+                            .tx
+                            .query_opt(
+                                &format!(
+                                    "SELECT id, definition_revision
+                                     FROM {t_acts}
+                                     WHERE agent_id = $1 AND revoked_at IS NULL
+                                     ORDER BY activated_at DESC
+                                     LIMIT 1"
+                                ),
+                                &[&agent_id],
+                            )
+                            .await?
+                        else {
+                            continue;
+                        };
+                        let activation_id: Uuid = act_row.get("id");
+                        let def_rev: String = act_row.get("definition_revision");
+                        let task_id = Uuid::new_v4();
+                        let flow_id = Uuid::new_v4();
+                        let skills = json!([]);
+                        let scope = json!([]);
+                        let limits = json!({
+                            "toolCalls": 100,
+                            "activeMilliseconds": 300000,
+                            "credits": 100
+                        });
+                        tx.tx
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {t_tasks}
+                                     (id, owner_user_id, owner_membership_id, agent_id, activation_id, definition_revision, skills, scope, limits, flow_id, generation, status)
+                                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, 'pending')"
+                                ),
+                                &[
+                                    &task_id,
+                                    &sponsor_user_id,
+                                    &sponsor_membership_id,
+                                    &agent_id,
+                                    &activation_id,
+                                    &def_rev,
+                                    &skills,
+                                    &scope,
+                                    &limits,
+                                    &flow_id,
+                                ],
+                            )
+                            .await?;
+                        let prompt = format!(
+                            "Work on assigned table row {row_id} in table {table_id}. Inspect the row, perform the requested work, and finish with STATUS: done or STATUS: waiting <reason>."
+                        );
+                        let msg_id = Uuid::new_v4();
+                        tx.tx
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {t_msgs} (id, task_id, ordinal, role, content)
+                                     VALUES ($1, $2, 1, 'user', $3)"
+                                ),
+                                &[&msg_id, &task_id, &prompt],
+                            )
+                            .await?;
+                        let _ = tx
+                            .tx
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {t_runs} (task_id, table_id, row_id, agent_id, generation)
+                                     VALUES ($1, $2, $3, $4, $5)"
+                                ),
+                                &[&task_id, &table_id, &row_id, &agent_id, &generation],
+                            )
+                            .await;
+                        tx.tx
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_assign}
+                                     SET run_state = 'working',
+                                         current_task_id = $3,
+                                         queued_at = NULL,
+                                         updated_at = clock_timestamp()
+                                     WHERE table_id = $1 AND row_id = $2"
+                                ),
+                                &[&table_id, &row_id, &task_id],
+                            )
+                            .await?;
+                        started.push(task_id);
+                    }
+                    Ok(started)
+                })
+            },
+        )
+        .await
+        .map_err(|e| format!("row assignment tx: {e}"))?;
+
+    let mut dispatched = 0usize;
+    if let Some(tc) = temporal_client {
+        for task_id in started_tasks {
+            let wf_id = format!("agent-task:{workspace_id}:{task_id}");
+            let args = json!({
+                "workspaceId": ws_str,
+                "taskId": task_id.to_string(),
+            });
+            if let Ok(true) =
+                start_workflow_idempotent(tc, core_task_queue, "agentTaskStep", wf_id, vec![args])
+                    .await
+            {
+                dispatched += 1;
+            }
+        }
+    }
+    Ok(dispatched)
 }
 
 pub fn spawn_core_sweeps(
@@ -2485,10 +2966,13 @@ mod tests {
             "table-proposals",
             "agent-saves",
             "workflows-due",
+            "github-delivery-retention",
+            "member-profile-dispatch",
+            "row-assignments",
         ] {
             assert!(names.contains(&expected), "missing sweep {expected}");
         }
-        assert_eq!(CORE_SWEEPS.len(), 20);
+        assert_eq!(CORE_SWEEPS.len(), 23);
     }
 
     #[test]
