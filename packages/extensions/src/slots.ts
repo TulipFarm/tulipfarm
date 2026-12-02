@@ -267,7 +267,13 @@ export type HookEvents = {
   /** A user account was created. */
   'user.signed-up': { readonly userId: string; readonly email: string; readonly name: string };
   /** A workspace finished setup and is ready. `userId` created it; `workspaceName` is its display name. */
-  'workspace.created': { readonly workspaceId: string; readonly workspaceName: string; readonly userId: string };
+  'workspace.created': {
+    readonly workspaceId: string;
+    readonly workspaceName: string;
+    readonly userId: string;
+    readonly userName?: string;
+    readonly userEmail?: string;
+  };
   /**
    * An email invitation was issued. `invitedByUserId` sent it; `replacesInvitationId` is the
    * revoked invitation when this is a resend.

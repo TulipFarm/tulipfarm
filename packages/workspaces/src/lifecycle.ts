@@ -186,12 +186,17 @@ export function createWorkspaceMaintenance(options: { migrations: readonly Migra
               [workspaceId, soul.commit, soul.bucket, soul.key],
             );
             const created = ready.rows[0] as { name: string; slug: string; created_at: Date } | undefined;
-            if (created !== undefined)
+            if (created !== undefined) {
+              const creatorResult = await transaction.query(`SELECT name, email FROM app.users WHERE id = $1`, [
+                seed.createdBy,
+              ]);
+              const creator = creatorResult.rows[0] as { name: string; email: string } | undefined;
               afterCommit(transaction, () => {
                 void emitHook('workspace.created', {
                   workspaceId,
                   workspaceName: created.name,
                   userId: seed.createdBy,
+                  ...(creator ? { userName: creator.name, userEmail: creator.email } : {}),
                 });
                 identifyWorkspace({
                   id: workspaceId,
@@ -201,6 +206,7 @@ export function createWorkspaceMaintenance(options: { migrations: readonly Migra
                 });
                 trackEvent('workspace_created', { userId: seed.createdBy, workspaceId });
               });
+            }
             await transaction.query(
               `UPDATE app.workspace_storage SET stage = 'ready', error_code = NULL, updated_at = CURRENT_TIMESTAMP
               WHERE workspace_id = $1 AND generation = $2`,
