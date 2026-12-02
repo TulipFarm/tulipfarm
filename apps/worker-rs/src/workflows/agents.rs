@@ -155,7 +155,7 @@ impl BusinessWorkflowV1 {
         ctx: &mut WorkflowContext<Self>,
         input: BusinessWorkflowInput,
     ) -> WorkflowResult<()> {
-        let mut opts = ActivityOptions::start_to_close_timeout(Duration::from_secs(30));
+        let mut opts = ActivityOptions::start_to_close_timeout(Duration::from_secs(120));
         opts.retry_policy = Some(RetryPolicy::builder().maximum_attempts(5).build());
 
         for _ in 0..BUSINESS_WORKFLOW_MAX_STEPS {

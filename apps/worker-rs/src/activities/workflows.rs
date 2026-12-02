@@ -636,25 +636,6 @@ async fn execute_code_in_spawnbox(
 ) -> Result<Value, String> {
     let api_base = format!("{}/v1", base_url.trim_end_matches('/'));
     let auth = format!("Bearer {api_key}");
-    let tenant = format!("ws-{}", workspace_id.to_ascii_lowercase());
-
-    let tenant_check = http
-        .get(format!("{api_base}/tenants/{tenant}"))
-        .header("authorization", &auth)
-        .timeout(Duration::from_secs(5))
-        .send()
-        .await;
-    if let Ok(resp) = tenant_check
-        && resp.status().as_u16() == 404
-    {
-        let _ = http
-            .post(format!("{api_base}/tenants"))
-            .header("authorization", &auth)
-            .json(&json!({ "id": tenant, "isolation": "any" }))
-            .timeout(Duration::from_secs(5))
-            .send()
-            .await;
-    }
 
     let mut template = resolve_spawnbox_template();
     if let Ok(resp) = http
@@ -685,13 +666,12 @@ async fn execute_code_in_spawnbox(
 
     let create_body = json!({
         "template": template,
-        "tenant": tenant,
-        "persistent": false,
+        "timeout_s": CODE_STEP_TIMEOUT_SECS + 30,
+        "idle_pause_s": 0,
         "labels": {
             "tf_workspace": workspace_id,
             "tf_workflow_run": run_id,
         },
-        "egress": { "mode": "allow_all" },
     });
 
     let created_resp = http
@@ -903,7 +883,7 @@ async fn run_slack_message_step(
                     let dests = qualified(&tx.schema, "tf_slack_destinations");
                     let installs = qualified(&tx.schema, "tf_slack_installations");
                     let sql = format!(
-                        "SELECT d.channel, d.enabled, i.id, i.generation, i.status, i.bot_credential \
+                        "SELECT d.channel, d.enabled, i.id, i.generation, i.state, i.bot_credential \
                          FROM {dests} d JOIN {installs} i ON i.id = d.installation_id \
                          WHERE d.id = $1"
                     );
