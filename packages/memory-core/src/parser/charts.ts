@@ -26,6 +26,7 @@ function clean(value: string): string {
     .trim();
 }
 
+/** Text of DrawingML paragraphs (`a:p`) under a node, one entry per non-empty paragraph. */
 export function drawingParagraphs(node: XmlElement): string[] {
   const result: string[] = [];
   for (const paragraph of walk(node)) {
@@ -52,11 +53,13 @@ function points(node: XmlElement | undefined): Map<number, string> {
     if (!local(point, chartNs, 'pt')) continue;
     const index = Number(point.attributes.get('|idx'));
     const value = child(point, chartNs, 'v')?.text ?? '';
+    // Multi-level categories keep the first level seen for an index.
     if (Number.isSafeInteger(index) && index >= 0 && index < 100_000 && !values.has(index)) values.set(index, value);
   }
   return values;
 }
 
+/** A chart's cached data as a bold title and a Markdown table, matching AnyDoc's rendering of native charts. */
 export function chartMarkdown(chart: XmlElement): string {
   const body = child(chart, chartNs, 'chart');
   const title = clean(drawingParagraphs(child(body, chartNs, 'title') ?? { ...chart, children: [] }).join(' '));
@@ -95,6 +98,7 @@ export function chartMarkdown(chart: XmlElement): string {
   return parts.join('\n\n');
 }
 
+/** SmartArt text from its data model, as a bulleted list in document order. */
 export function diagramMarkdown(data: XmlElement): string {
   const items: string[] = [];
   for (const point of walk(data)) {
@@ -107,6 +111,7 @@ export function diagramMarkdown(data: XmlElement): string {
   return items.join('\n');
 }
 
+/** Plain paragraphs of text, escaped for Markdown. */
 export function paragraphsMarkdown(paragraphs: string[]): string {
   return paragraphs.map(escapeMarkdown).join('\n\n');
 }

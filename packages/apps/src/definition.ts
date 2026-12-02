@@ -15,6 +15,7 @@ export type AppSourceId = z.infer<typeof sourceIdSchema>;
 export const actionIdSchema = identifier.brand<'AppActionId'>();
 export type AppActionId = z.infer<typeof actionIdSchema>;
 
+/** Address of a page: `/apps/<app slug>/<page slug>`. */
 export const pageSlugSchema = z
   .string()
   .regex(/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/)
@@ -22,6 +23,7 @@ export const pageSlugSchema = z
   .brand<'AppPageSlug'>();
 export type AppPageSlug = z.infer<typeof pageSlugSchema>;
 
+/** A value the clicked Button sends under this key of its event context. */
 export const bindingSchema = z.strictObject({ context: identifier });
 export type AppBinding = z.infer<typeof bindingSchema>;
 
@@ -80,16 +82,19 @@ export const appPageSchema = z.strictObject({
 });
 export type AppPage = z.infer<typeof appPageSchema>;
 
+/** A private app: its pages in order, the first being home. */
 export const appDefinitionSchema = z.strictObject({
   pages: z.array(appPageSchema).min(1).max(appDefinitionLimits.pages),
 });
 export type AppDefinition = z.infer<typeof appDefinitionSchema>;
 
+/** One problem, at a JSON Pointer into the definition. */
 export type AppDefinitionIssue = { readonly path: string; readonly message: string };
 export type AppDefinitionCheck =
   | { readonly ok: true; readonly definition: AppDefinition }
   | { readonly ok: false; readonly issues: AppDefinitionIssue[] };
 
+/** The context keys an action reads from its Button. */
 export function actionBindings(action: AppAction): AppBinding[] {
   switch (action.kind) {
     case 'open-page':
@@ -103,6 +108,7 @@ export function actionBindings(action: AppAction): AppBinding[] {
   }
 }
 
+/** Structural check plus catalog check. Pure, so the browser, API and worker run the same one. */
 export function checkAppDefinition(input: unknown): AppDefinitionCheck {
   const parsed = appDefinitionSchema.safeParse(input);
   if (!parsed.success)
@@ -179,6 +185,7 @@ type SurfaceComponent = NonNullable<
   Extract<AppPage['surface'][number], { createSurface: unknown }>['createSurface']['components']
 >[number];
 
+/** Each component as the surface ends up drawing it, with its path in the messages. A later update replaces an ID. */
 function lastComponents(messages: AppPage['surface']) {
   const found = new Map<string, { component: SurfaceComponent; path: PropertyKey[] }>();
   messages.forEach((message, index) => {

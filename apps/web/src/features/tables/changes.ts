@@ -61,6 +61,7 @@ export function useTableChanges() {
       if (!current() || scope.kind !== 'workspace') return;
       await change({ keys: [tableKeys.grants, tableKeys.proposals] });
     },
+    // Your own grants change your table authority. Conceal what it protects, as a team grant does.
     ownGrants: async () => {
       if (!current() || scope.kind !== 'workspace') return;
       await change({ kind: 'conceal', keys: [governanceKeys.tableAuthority, ...governanceTableDependents] });
@@ -68,6 +69,8 @@ export function useTableChanges() {
   };
 }
 
+// Share transition observations across duplicate readers and remounts in one client.
+// This stores fingerprints only; response data belongs exclusively to Query.
 const observations = new WeakMap<QueryClient, Map<string, string>>();
 export function useTableTransition(
   identity: readonly unknown[],

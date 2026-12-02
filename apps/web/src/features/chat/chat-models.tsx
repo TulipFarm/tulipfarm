@@ -43,6 +43,10 @@ function dismissedNotice(workspaceId: string) {
   }
 }
 
+/**
+ * Plan models (ChatGPT, Claude, Copilot) run only for members who can use a connected plan, so shared surfaces such as
+ * projects pass `{ plans: false }` to leave them out.
+ */
 export function useChatModels(
   workspaceId: string,
   user: Pick<typeof authClient.$Infer.Session.user, 'lastModelFamilyId'>,
@@ -52,6 +56,7 @@ export function useChatModels(
   const catalog = useModelCatalog(workspaceId);
   const [selected, setSelected] = useState<ComposerModel | null>(null);
   const [preferenceSave, setPreferenceSave] = useState<'idle' | 'saving'>('idle');
+  // The remembered model the member already acknowledged here, by dismissing the notice, choosing or sending.
   const [acknowledged, setAcknowledged] = useState(() => dismissedNotice(workspaceId));
   const saving = useRef(false);
   const defaultRequested = useRef(false);
@@ -85,6 +90,7 @@ export function useChatModels(
   const current = families.find(family => family.id === selected?.id);
   const model = state.kind === 'unavailable' ? null : current ? composerModel(current, defaultChatFamilyId) : selected;
   const ready = state.kind === 'ready';
+  // The member's own plan models come first, before the workspace's models that use credits.
   const choices = families
     .map(family => composerModel(family, defaultChatFamilyId))
     .sort(
@@ -93,6 +99,7 @@ export function useChatModels(
         Number(!a.plan) - Number(!b.plan) ||
         Number(!a.isDefault) - Number(!b.isDefault),
     );
+  // The member's remembered model can no longer be used here, so new messages use another one until they choose.
   const savedUnavailable =
     ready && !!saved && saved !== acknowledged && !families.some(family => family.id === saved && family.available);
   async function savePreference(id: string) {
@@ -102,6 +109,7 @@ export function useChatModels(
     try {
       await authClient.updateUser({ lastModelFamilyId: id }, { signal: AbortSignal.timeout(15_000) });
     } catch {
+      // The default is a convenience; the choice still applies to this chat, so a failed save stays silent.
     } finally {
       setPreferenceSave('idle');
       saving.current = false;
@@ -130,13 +138,20 @@ export function useChatModels(
       setAcknowledged(saved);
       try {
         window.localStorage.setItem(dismissedKey(workspaceId), saved);
-      } catch {}
+      } catch {
+        /* Storage can be disabled by the browser; the notice then stays hidden until reload. */
+      }
     },
   };
 }
 
+// quiet hides failures while a chat error is shown, so one backend outage shows one alert.
 type ChatModels = ReturnType<typeof useChatModels>;
 
+/**
+ * An open chat keeps the model of its latest reply. Picking another one also makes it the default for new chats. When
+ * the chat's model changes after a pick, such as a switch to the fallback model, the chat's model wins.
+ */
 export function useChatModelFor(models: ChatModels, chatModel: string | null, chatId: string): ChatModels {
   const [picked, setPicked] = useState<{ chatId: string; id: string; over: string | null } | null>(null);
   const families = models.state.kind === 'ready' ? models.state.data.families : [];

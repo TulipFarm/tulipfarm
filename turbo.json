@@ -61,6 +61,9 @@
         "TEMPORAL_NAMESPACE",
         "TEMPORAL_TASK_QUEUE",
         "TEMPORAL_UI_URL",
+        "SNIPPET_BROKER_URL",
+        "SNIPPET_BROKER_TOKEN",
+        "SNIPPET_ALLOW_LOCAL_HTTP",
         "VITE_API_URL",
         "VITE_TULIPFARM_WEB_EXTENSIONS",
         "VITE_WEBSITE_URL",
@@ -94,6 +97,11 @@
         "TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY",
         "TULIPFARM_OBJECT_STORAGE_SOUL_BUCKET"
       ]
+    },
+    "dev:storage": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "persistent": true
     },
     "build": {
       "env": [
@@ -149,6 +157,11 @@
     "test": {
       "dependsOn": ["build"],
       "outputs": []
+    },
+    "test:behind-workspace": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "passThroughEnv": ["TEST_ADMIN_DATABASE_URL"]
     }
   }
 }

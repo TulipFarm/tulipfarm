@@ -19,6 +19,7 @@ export type BuilderDraft = {
   access: BuilderAccessDraft;
   channels: BuilderChannel[];
   triggers: BuilderTrigger[];
+  /** What each trigger asks the agent; set in chat, kept as is here. */
   prompt: string | undefined;
   runLimits: AgentSetup['runLimits'];
   source: AgentAuthoringSource;

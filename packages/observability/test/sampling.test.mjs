@@ -29,6 +29,7 @@ const withParent = flags =>
   trace.setSpanContext(ROOT_CONTEXT, { traceId: traceId(), spanId: randomBytes(8).toString('hex'), traceFlags: flags });
 
 const spans = new InMemorySpanExporter();
+// Both ratios are zero, so only the always-sampled chat-reply roots are kept.
 const sdk = new NodeSDK({
   resource: telemetryIdentity({ app: 'api', version: '2026.10.23.1', commit: 'c'.repeat(40) }, true),
   autoDetectResources: false,

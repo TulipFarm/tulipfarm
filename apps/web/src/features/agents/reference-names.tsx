@@ -12,6 +12,7 @@ type Scope = AgentDetail['activations'][number]['scope'];
 const slackEntry = (entry: Scope[number]) => entry.permissions.some(permission => permission.startsWith('slack.'));
 const channelName = (name: string) => (name.startsWith('#') ? name : `#${name}`);
 
+/** Slack destination names by ID, read only when the scope has a Slack destination. */
 export function useSlackDestinationNames(workspaceId: string, scope: Scope) {
   const api = useAgentSlackApi(workspaceId);
   const ids = scope.filter(slackEntry).map(entry => entry.assetId);
@@ -27,6 +28,7 @@ export function useSlackDestinationNames(workspaceId: string, scope: Scope) {
   return {
     read,
     names: Object.fromEntries(known.map(item => [item.id, channelName(item.name)])) as Record<string, string>,
+    /** Names for a summary; a count when some names are unknown. */
     postsTo: list.length === ids.length ? list : [`${ids.length} Slack channel${ids.length === 1 ? '' : 's'}`],
   };
 }

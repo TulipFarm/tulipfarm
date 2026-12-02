@@ -25,6 +25,7 @@ const kindLabels: Record<string, string> = {
   actor: 'Person or agent',
 };
 
+/** Lists the task fields: the built-in ones, which are locked, and the workspace's own. */
 export function TaskFieldsMenu({ table }: { table: TableDefinition }) {
   const custom = customTaskFields(table);
   const builtIn = table.definition.fields.filter(field => !custom.includes(field));

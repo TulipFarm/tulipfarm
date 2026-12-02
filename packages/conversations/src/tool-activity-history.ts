@@ -111,6 +111,11 @@ export async function storedToolPresentation(
   return toolPresentation(tool, call, activity);
 }
 
+/**
+ * True for proposal `p` when a newer, unrejected proposal from the same person
+ * in the same chat replaces it: it names `p` in `revises`, or redesigns the
+ * same table, or proposes a new table with the same title.
+ */
 export const tableProposalSupersededCondition = (table: (name: string) => string) =>
   `EXISTS (SELECT 1 FROM ${table('tf_table_proposals')} n WHERE n.conversation_id=p.conversation_id AND n.membership_id=p.membership_id AND (n.created_at,n.id)>(p.created_at,p.id)
     AND NOT EXISTS (SELECT 1 FROM ${table('tf_table_proposal_decisions')} nd WHERE nd.proposal_id=n.id AND nd.decision='reject')
@@ -121,6 +126,7 @@ export const tableProposalSupersededCondition = (table: (name: string) => string
           OR (jsonb_typeof(np->'before')='null' AND jsonb_typeof(op->'before')='null'
             AND lower(btrim(np->'after'->>'label'))=lower(btrim(op->'after'->>'label')))))))`;
 
+/** A policy receipt authorizes just the single, exact new-table manifest, never a human decision. */
 export function tablePolicyReceipt(table: (name: string) => string, version: number, current = false) {
   if (version < 113) return 'false';
   return `EXISTS (SELECT 1 FROM ${table('tf_action_review_receipts')} receipt
@@ -184,6 +190,7 @@ async function tableProposalActivity(tx: AuthorizationTransaction, id: string): 
 }
 
 type StoredToolRow = { id: string; tool: string; status: string; call?: unknown; output?: unknown };
+// Expected answers that prepare no review: the reply explains each one, so the step itself did not fail.
 const proposalOutcomes = new Map(
   Object.entries({
     'invalid-arguments': 'Corrected and resubmitted.',
@@ -193,14 +200,17 @@ const proposalOutcomes = new Map(
     'import-not-prepared': 'No review prepared: the file wasn’t read first.',
   }),
 );
+// Import plans that don't fit the file or table explain every problem in their own `reason`.
 const importPlanOutcomes = new Set(['import-values-invalid', 'import-mapping-invalid']);
 const askTableAccess = 'Ask a workspace admin to grant';
+// Admins hold every table permission, so a denial means something the step used changed, never a missing grant.
 export const adminTableDenial =
   'Access denied. As a workspace admin you already have every table permission, so a table or file this step used changed or isn’t available to this chat. Ask again to retry.';
 const proposalPlans = z.object({
   plans: z.array(z.object({ kind: z.string(), expectedRevision: z.string().nullable().optional() })).min(1),
 });
 
+/** Names the permissions a denied `tables.propose` call needed, from the kinds of change it asked for. */
 export function deniedProposalDetail(call: unknown) {
   const input = z.object({ input: z.string() }).safeParse(call);
   if (!input.success) return undefined;
@@ -254,6 +264,7 @@ const rowReviewResult = (tool: string, output: unknown) => {
   return rowReviewOutput.safeParse(wrapped.success ? wrapped.data.result : output).data;
 };
 
+/** The undecided row card a chat row write was refused behind, so the reply can point to it. */
 export function waitingRowDraft(tool: string, output: unknown) {
   const result = rowReviewResult(tool, output);
   return result?.error === 'approval-pending' && result.waitingDraftId
@@ -261,6 +272,10 @@ export function waitingRowDraft(tool: string, output: unknown) {
     : undefined;
 }
 
+/**
+ * Why a chat row write was held for approval instead of written, so Tool activity names the rule rather than a
+ * generic failure. Undefined for writes that ran or failed for another reason.
+ */
 export function rowReviewDetail(tool: string, output: unknown) {
   const parsed = rowReviewResult(tool, output);
   if (!parsed) return undefined;
@@ -284,6 +299,10 @@ export function rowReviewDetail(tool: string, output: unknown) {
   return undefined;
 }
 
+/**
+ * `proposal` marks a `tables.propose` call that saved a proposal, so its review card stays valid even if the reply failed.
+ * `workflows` are the active workflows that blocked an archive, as the requester could read them when it ran.
+ */
 export type StoredToolActivity = {
   status: z.infer<typeof activityStatusSchema>;
   detail?: string;
@@ -293,6 +312,7 @@ export type StoredToolActivity = {
 type BlockingWorkflow = z.infer<typeof blockingWorkflowsSchema>[number];
 const blockingWorkflowsSchema = z.array(z.object({ id: z.uuid(), name: z.string().min(1).max(256) })).max(5);
 
+/** The step's current status, and a note when its saved result alone would mislead. */
 export async function storedToolActivity(
   tx: AuthorizationTransaction,
   row: StoredToolRow,
@@ -347,6 +367,7 @@ export async function storedToolActivity(
   return detail ? { status, detail } : { status };
 }
 
+/** Whether chat called `tables.propose` again later in the same reply, after this call's invalid arguments. */
 async function resubmitted(tx: AuthorizationTransaction, callId: string) {
   const table = qualified(tx.schema, 'tf_conversation_tool_calls');
   const result = await tx.client.query(

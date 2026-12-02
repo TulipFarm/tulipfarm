@@ -30,10 +30,15 @@ function prepareRequest(secrets: ToolSecrets, call: unknown) {
   return { ok: true as const, prompt: request.purpose, request };
 }
 
+/**
+ * The `secrets.request` and `secrets.list` chat tools for the conversation runtime. Neither reads or returns a
+ * value, and neither accepts a placement at use time (P16).
+ */
 export function chatSecretTools(secrets: ToolSecrets, requests: SecretRequests) {
   return {
     enabled: () => secrets.capabilities().enabled,
 
+    /** Checks a `secrets.request` call before the form is created, so a bad call is answered without pausing. */
     prepare: (call: unknown) => prepareRequest(secrets, call),
 
     async create(
@@ -49,6 +54,7 @@ export function chatSecretTools(secrets: ToolSecrets, requests: SecretRequests) 
         id: input.id,
         membershipId: input.membershipId,
         origin: input.origin,
+        // Parsed again by `requests.create`.
         request: input.request as SecretRequestInput,
       });
       return { status: 'awaiting-input' as const, secretRequestId: input.id };
@@ -67,6 +73,10 @@ export function chatSecretTools(secrets: ToolSecrets, requests: SecretRequests) 
 }
 export type ChatSecretTools = ReturnType<typeof chatSecretTools>;
 
+/**
+ * The `secrets.request` and `secrets.list` tools in a task run. The form goes only to the task's owner, the run waits
+ * for the answer, and a value kept for "only this chat" lasts for this run (P21).
+ */
 export function taskSecretTools(secrets: ToolSecrets, requests: SecretRequests) {
   return {
     enabled: () => secrets.capabilities().enabled,
@@ -90,6 +100,7 @@ export function taskSecretTools(secrets: ToolSecrets, requests: SecretRequests) 
       return { status: 'awaiting-input' as const, secretRequestId: input.id };
     },
 
+    /** The answer to a request this run made, or `waiting`; `undefined` when the run has not made it yet. */
     async outcome(tx: Parameters<SecretRequests['outcome']>[0], workspaceId: string, id: string) {
       const outcome = await requests.outcome(tx, workspaceId, id);
       if (!outcome || outcome.status === 'waiting') return outcome;
@@ -100,6 +111,7 @@ export function taskSecretTools(secrets: ToolSecrets, requests: SecretRequests) 
       };
     },
 
+    /** Cancels the run's open forms and deletes the secrets kept only for it, when the run ends. */
     endRun: (tx: SecretTransaction, origin: { kind: 'task'; taskId: string; runId: string }) =>
       requests.endOrigin(tx, origin),
 

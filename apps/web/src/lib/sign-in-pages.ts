@@ -1,5 +1,9 @@
+// The pages someone sees before signing in, and the modules that render each one. Shared by
+// vite.config.ts, which gives these pages early requests and a smaller stylesheet, and the
+// router, which loads the full stylesheet before leaving them.
 declare global {
   interface Window {
+    /** Loads the full stylesheet on sign-in pages; set by vite.config.ts. */
     __tfStyles?: () => Promise<void>;
   }
 }

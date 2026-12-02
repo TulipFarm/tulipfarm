@@ -4,6 +4,11 @@ import type { GitHubKnowledgeChanges } from '@tulipfarm/knowledge/github-contrac
 import { githubEventIdSchema } from './event-contracts.ts';
 import { readGitHubAppDelivery } from './event-signature.ts';
 
+/**
+ * GitHub webhooks only say which repositories changed. Knowledge never indexes webhook content: a delivery makes the
+ * Knowledge sources that select one of these repositories, matched by numeric repository ID, due for a pass that
+ * re-reads GitHub with the source owner's own account.
+ */
 export const githubKnowledgeEvents = [
   'push',
   'issues',
@@ -17,6 +22,7 @@ export const githubKnowledgeEvents = [
   'installation',
   'installation_repositories',
 ] as const;
+// Beyond this many repositories in one delivery, every source is treated as changed.
 const repositoryLimit = 1000;
 const repositoryId = z.union([z.number().int().positive().max(Number.MAX_SAFE_INTEGER), z.string()]).transform(String);
 const repositoryRef = z.object({ id: repositoryId });
@@ -46,6 +52,7 @@ function changed(ids: readonly string[]): GitHubKnowledgeTrigger {
     : { kind: 'changed', repositories, all: false };
 }
 
+/** Maps one verified delivery to the repositories whose Knowledge may now be stale. */
 export function githubKnowledgeTrigger(event: string, body: unknown): GitHubKnowledgeTrigger {
   if (event === 'ping') return { kind: 'ignored', reason: 'ping' };
   if (!(githubKnowledgeEvents as readonly string[]).includes(event))
@@ -54,6 +61,7 @@ export function githubKnowledgeTrigger(event: string, body: unknown): GitHubKnow
     const push = pushEvent.safeParse(body);
     if (!push.success) return { kind: 'rejected', reason: 'payload-invalid' };
     const branch = push.data.repository.default_branch;
+    // Knowledge indexes only the default branch, so pushes to other branches and tags change nothing it holds.
     if (!branch || push.data.ref !== `refs/heads/${branch}`) return { kind: 'ignored', reason: 'non-default-branch' };
     return changed([push.data.repository.id]);
   }
@@ -106,11 +114,16 @@ export type GitHubKnowledgeEventReceipt = {
   duplicate: boolean;
 };
 
+/**
+ * Records verified deliveries in the platform GitHub event inbox, deduplicated by delivery ID. A pending delivery holds
+ * only the changed repository IDs until the Knowledge dispatcher has made the matching sources due.
+ */
 export function createGitHubKnowledgeEvents(options: {
   pool: Pool;
   appId: string;
   signingSecret: string;
   maximumPending?: number;
+  // How long an undispatched delivery stays pending. Polling covers anything that expires.
   pendingHours?: number;
 }) {
   const appId = githubEventIdSchema.parse(options.appId);
@@ -155,6 +168,10 @@ export function createGitHubKnowledgeEvents(options: {
         ).rows[0],
       );
   }
+  /**
+   * `keepBody` also stores the full body of every accepted delivery, which a separate sweep deletes after a minute. Only
+   * deliveries that can become pending take the per-App lock, because only they read the pending count.
+   */
   async function accept(
     raw: Buffer,
     headers: Parameters<typeof readGitHubAppDelivery>[2],
@@ -203,6 +220,7 @@ export function createGitHubKnowledgeEvents(options: {
         )
       ).rows[0];
       if (!inserted) {
+        // A concurrent redelivery of the same ID won the insert.
         const winner = await find(client, delivery.deliveryId);
         if (!winner) throw new Error('github-delivery-vanished');
         return duplicate(winner);
@@ -223,6 +241,7 @@ export function createGitHubKnowledgeEvents(options: {
       return receipt(saved, false);
     });
   }
+  /** Pending deliveries, oldest first. Deliveries past their expiry are closed instead; polling covers them. */
   async function pending(limit = 500) {
     const count = z.number().int().min(1).max(1000).parse(limit);
     return transaction(async client => {
@@ -245,12 +264,14 @@ export function createGitHubKnowledgeEvents(options: {
           )
         ).rows,
       );
+      // Payloads written by other GitHub event consumers are not Knowledge changes and are left for them.
       return rows.flatMap(row => {
         const changes = changesSchema.safeParse(row.envelope);
         return changes.success ? [{ deliveryId: row.delivery_id, ...changes.data }] : [];
       });
     });
   }
+  /** Closes deliveries whose sources have been made due. */
   async function settle(deliveryIds: readonly string[]) {
     const ids = z.array(uuid).max(1000).parse(deliveryIds);
     if (!ids.length) return;
@@ -270,6 +291,7 @@ export function createGitHubKnowledgeEvents(options: {
 }
 export type GitHubKnowledgeEvents = ReturnType<typeof createGitHubKnowledgeEvents>;
 
+/** Merges pending deliveries into one set of changed repositories. */
 export function mergeGitHubKnowledgeChanges(changes: readonly GitHubKnowledgeChanges[]): GitHubKnowledgeChanges {
   const repositories = [...new Set(changes.flatMap(change => [...change.repositories]))];
   const all = changes.some(change => change.all) || repositories.length > 10 * repositoryLimit;

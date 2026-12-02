@@ -54,17 +54,22 @@ const turnFilePartSchema = z.union([
     kind: z.literal('attachment'),
     messageId: z.uuid(),
     attachmentId: z.uuid(),
+    /** The attachment's stored metadata, so a file left out of the budget is still named without downloading it. */
     filename: z.string().optional(),
     mediaType: z.string().optional(),
     size: z.number().int().optional(),
+    /** The link the file was fetched from, when it was shared as a link rather than uploaded. */
     sourceUrl: z.string().optional(),
   }),
   storedReferenceSchema,
 ]);
+/** A file part of a chat message: an attachment, a Files reference or a Google Drive reference. */
 export type TurnFilePart = z.infer<typeof turnFilePartSchema>;
 
+/** An image for the model, in the shape of the agents package's `ChatImagePart`. */
 export type ChatImage = { type: 'image'; mediaType: ModelImageMediaType; data: string };
 
+/** What the turn's family can read and what an image costs it. */
 export type ReadingFamily = {
   imageInput: boolean;
   maxInputTokens: number;
@@ -72,6 +77,7 @@ export type ReadingFamily = {
   maxImageBytes: number;
 };
 
+/** Who asked and which model reads images for them; the worker charges and attributes recognition from it. */
 export type RecognitionContext = {
   workspaceId: string;
   conversationId: string;
@@ -79,8 +85,16 @@ export type RecognitionContext = {
   requester: HumanActor;
   model: string;
 };
+/**
+ * The recognizer a read uses and the workspace cache that answers before it. The recognizer throws
+ * `MediaRecognitionUnavailable` when a unit cannot be paid for, and `MediaRecognitionFailed` when the call fails.
+ */
 export type FileRecognition = { recognizer: MediaRecognizer; cache?: MediaRecognitionCache; source?: string };
 
+/**
+ * `options` with the file being read named for recognition receipts: `attachment:<id>`, `file:<id>`,
+ * `google:<id>` or `link:<sha256>`. A link is named by its content hash so its address is never kept.
+ */
 export function readingSource(options: ReadOptions, source: string): ReadOptions {
   return options.recognition ? { ...options, recognition: { ...options.recognition, source } } : options;
 }
@@ -94,13 +108,22 @@ export type AttachmentReader = {
   ): Promise<{ filename: string; mediaType: string; size: number; bytes: Uint8Array }>;
 };
 
+/** Everything the images reader needs from outside this package. Absent, chat reads files as text. */
 export type TurnFiles = {
   family(familyId: string): ReadingFamily;
+  /**
+   * The turn's recognizer on its pinned recognition model, undefined when it is not served. Every recognizer of one
+   * turn shares one concurrency bound, so a turn's reads and its `files.read` calls together stay within it.
+   */
   recognition(context: RecognitionContext): FileRecognition | undefined;
   attachments: AttachmentReader;
+  /** Resolves the turn's recognition and image models; runs inside the admitting or first claiming transaction. */
   pin(tx: AuthorizationTransaction, familyId: string): Promise<TurnImageModels>;
+  /** Fetches and keeps files shared as links; absent, links in messages are left to `web.fetch`. */
   links?: LinkReader;
+  /** Keeps `api.request` response bodies for `files.read`; absent, large and binary bodies are left out of results. */
   apiFiles?: { keep: KeepCallFile };
+  /** Files on tasks and their comments, which `files.read` opens by id for anyone who can read the task. */
   rowFiles?: {
     read(
       workspaceId: string,
@@ -135,10 +158,12 @@ export type ReadFailure =
   | 'recognition-failed'
   | 'recognition-refused';
 
+/** One file's content in reading order, or the reason it could not be read. */
 export type FileReading =
   | { kind: 'read'; segments: FileSegment[]; complete: boolean; notes: string[] }
   | { kind: 'unreadable'; reason: ReadFailure };
 
+/** Part of a file: pages or slides (1-based, inclusive), one sheet by name, or characters of its text. */
 export type ReadSelection = {
   pages?: { from: number; to: number } | undefined;
   sheet?: string | undefined;
@@ -148,12 +173,14 @@ export type ReadSelection = {
 export type ReadOptions = {
   imageInput: boolean;
   maxImageBytes: number;
+  /** Absent when the workspace has no recognition model or recognition is off. */
   recognition?: FileRecognition | undefined;
   selection?: ReadSelection | undefined;
   signal?: AbortSignal | undefined;
 };
 
 const textMediaTypes = new Set(['application/json', 'application/xml', 'application/x-yaml', 'application/yaml']);
+// Private-use characters frame image markers; file text must not forge them.
 const markerCharacters = /[\uE000\uE001]/g;
 
 function decodeText(bytes: Uint8Array): string | null {
@@ -186,6 +213,7 @@ function selected(location: KnowledgeLocation, selection: ReadSelection | undefi
   return number !== null && number >= pages.from && number <= pages.to;
 }
 
+/** Keeps the characters of `range` across the text segments, leaving images in place when their text position is kept. */
 function sliceRange(segments: FileSegment[], range: NonNullable<ReadSelection['range']>): FileSegment[] {
   const out: FileSegment[] = [];
   let offset = 0;
@@ -212,6 +240,7 @@ const unreadWhy = {
   failed: 'recognition failed',
 } as const satisfies Record<CoverageGap['reason'] | 'failed', string>;
 
+/** One note per reason, naming how many images or pages in the file were not read and why. */
 function unreadNotes(gaps: readonly CoverageGap[], failed: number): string[] {
   const counts = new Map<keyof typeof unreadWhy, number>();
   for (const gap of gaps) counts.set(gap.reason, (counts.get(gap.reason) ?? 0) + 1);
@@ -222,6 +251,7 @@ function unreadNotes(gaps: readonly CoverageGap[], failed: number): string[] {
   );
 }
 
+/** The turn's recognition on its pinned recognition model; undefined when the turn has none. */
 export function turnRecognition(
   turnFiles: Pick<TurnFiles, 'recognition'>,
   model: string | null,
@@ -230,6 +260,7 @@ export function turnRecognition(
   return model ? turnFiles.recognition({ ...context, model }) : undefined;
 }
 
+/** Lists a ZIP archive's entries from its central directory without opening them. Null when the archive is malformed. */
 function zipEntries(bytes: Uint8Array): { name: string; size: number }[] | null {
   const view = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let end = view.length - 22;
@@ -268,6 +299,7 @@ async function readImage(
       image: { type: 'image', mediaType: prepared.mediaType, data: Buffer.from(prepared.data).toString('base64') },
     };
   if (!options.recognition) return { failure: 'recognition-unavailable' };
+  // Keyed by the file's own bytes, so Knowledge and chat share one recognition of the same image.
   const digest = sha256(bytes);
   const [result] = await recognise(
     [
@@ -310,6 +342,7 @@ async function readDocument(
   const input = { bytes: file.bytes, filename: file.name, mediaType: file.mediaType };
   let parsed;
   try {
+    // A failed recognition keeps the document's own text (item 13).
     parsed = await readKnowledgeSegments(input, {
       failedRecognition: 'count',
       images: true,
@@ -345,11 +378,17 @@ async function readDocument(
   };
 }
 
+/**
+ * Reads one file's bytes for a model by what the bytes are, not what they claim to be: text as text, documents per page,
+ * slide or sheet with embedded images recognised, images as images for families that read them and as recognised
+ * text otherwise, ZIP archives as a listing, and audio, video, encrypted and unknown files as a reason.
+ */
 const readableBytes = 10 * 1024 * 1024;
 export async function readFile(
   file: { name: string; mediaType: string; bytes: Uint8Array },
   options: ReadOptions,
 ): Promise<FileReading> {
+  // Larger files can be kept and handed to a program, but are not read into a reply.
   if (file.bytes.byteLength > readableBytes) return { kind: 'unreadable', reason: 'too-large' };
   const sniffed = sniffMediaType(file.bytes);
   switch (sniffed?.family) {
@@ -413,6 +452,7 @@ export async function readFile(
         };
       }
       if (plain && !(plain.kind === 'unreadable' && plain.reason === 'unsupported')) return plain;
+      // Unknown bytes that still decode as UTF-8 are text whatever their declared type.
       const fallback = decodeText(file.bytes);
       if (fallback !== null)
         return { kind: 'read', segments: [{ kind: 'text', label: null, text: fallback }], complete: true, notes: [] };
@@ -421,6 +461,7 @@ export async function readFile(
   }
 }
 
+/** Tokens a reading's segments cost the family, and the segments that fit in `budget`. */
 function fit(
   segments: readonly FileSegment[],
   budget: number,
@@ -469,6 +510,7 @@ const failures = {
   'recognition-refused': 'The image reader declined to read this image, so it was not read.',
 } as const satisfies Record<ReadFailure, string>;
 
+/** Why a file could not be read, as the model and the person are told. */
 export const readFailureText = (reason: ReadFailure): string => failures[reason];
 
 const attachmentNotices = {
@@ -482,13 +524,16 @@ const escapeContent = (text: string) =>
     .replace(markerCharacters, '')
     .replace(/<\/(chat-attachment|tulipfarm-file|google-drive-file|fetched-file|chat-links)/gi, '<\\/$1');
 
+/** One turn's file entry before rendering: what it is, where it came from, and what reading it produced. */
 type Entry = {
   messageId: string;
   origin: Origin;
+  /** The id the model passes to `files.read`. */
   id: string;
   name: string | null;
   mediaType: string | null;
   size: number | null;
+  /** The link an attachment was fetched from. */
   sourceUrl?: string | undefined;
   result:
     | { kind: 'reading'; reading: FileReading }
@@ -514,6 +559,11 @@ function head(entry: Entry) {
   ].join(' ');
 }
 
+/**
+ * The model input for one turn's files, within half of the family's input window: the current message's files first
+ * in the order attached, then earlier messages' files newest first. A file that does not fit whole is cut and labelled
+ * partial; files after the budget runs out are named with a `files.read` pointer.
+ */
 class TurnFileContext {
   readonly images = new Map<string, ChatImage>();
   private readonly nonce = randomBytes(8).toString('hex');
@@ -589,9 +639,11 @@ class TurnFileContext {
   }
 }
 
+/** A user message whose text holds image markers, split into text and image parts in order. */
 export type ReplyContent = readonly ({ type: 'text'; text: string } | ChatImage)[];
 const markerPattern = /\uE000image:[0-9a-f]{16}:[0-9]+\uE001/g;
 
+/** Replaces each image marker in user messages with its image, turning those messages into content messages. */
 export function withImages<T extends { role: 'user' | 'assistant'; text: string }>(
   messages: readonly T[],
   images: ReadonlyMap<string, ChatImage>,
@@ -619,10 +671,15 @@ export type TurnFileSource = {
   name: string | null;
   mediaType: string | null;
   size: number | null;
+  /** A Files or Google source for the reply's audience checks; attachments belong to the chat and need none. */
   source: FileSource | null;
   reading: FileReading | { kind: 'unavailable'; cause: 'busy' | 'access' | GoogleUnavailable };
 };
 
+/**
+ * Reads one file part under the requester's current access. `authorize` runs the caller's guard with the access check
+ * in one transaction, before the read and again after it, so access lost during the read withholds the content.
+ */
 export async function readTurnFile(input: {
   workspaceId: string;
   conversationId: string;
@@ -633,6 +690,7 @@ export async function readTurnFile(input: {
   attachments: AttachmentReader;
   authorize: Authorize;
   options: ReadOptions;
+  /** The file was named by its Files ID rather than referenced in this chat, so it cites a `library-file` source. */
   library?: boolean;
 }): Promise<TurnFileSource> {
   const { part, actor } = input;
@@ -788,6 +846,7 @@ const partId = (part: TurnFilePart) =>
   part.kind === 'attachment' ? part.attachmentId : part.kind === 'file' ? part.fileId : part.google.fileId;
 const partOrigin = (part: TurnFilePart): Origin =>
   part.kind === 'attachment' ? 'attachment' : part.kind === 'file' ? 'tulipfarm' : 'google';
+/** What a part says about its file before it is read: an attachment's stored metadata or a Google reference's. */
 const partEntry = (part: TurnFilePart): Omit<Entry, 'result'> => ({
   messageId: part.messageId,
   origin: partOrigin(part),
@@ -799,6 +858,7 @@ const partEntry = (part: TurnFilePart): Omit<Entry, 'result'> => ({
   ...(part.kind === 'attachment' && part.sourceUrl ? { sourceUrl: part.sourceUrl } : {}),
 });
 
+/** Name-only blocks for the files of a message compaction unloaded, each with its `files.read` pointer. */
 export function unloadedFileBlocks(messageId: string, parts: readonly TurnFilePart[]) {
   const context = new TurnFileContext();
   for (const part of parts)
@@ -806,6 +866,10 @@ export function unloadedFileBlocks(messageId: string, parts: readonly TurnFilePa
   return context.context(messageId);
 }
 
+/**
+ * The notice for a file past the budget, named by type and size. A Files reference is named only while the requester
+ * can still open it; otherwise it is unavailable, as it would be if it were read.
+ */
 async function notIncluded(
   base: Omit<Entry, 'result'>,
   part: TurnFilePart,
@@ -841,6 +905,11 @@ async function notIncluded(
   };
 }
 
+/**
+ * Reads every file part of a turn, newest message first, within half of the family's input window, and renders a
+ * labelled block per file for the message it belongs to. Each part yields content, recognised text or a named notice.
+ * Files after the budget runs out are not downloaded; they are named with a `files.read` pointer.
+ */
 export async function readTurnFiles(input: {
   workspaceId: string;
   conversationId: string;
@@ -852,7 +921,9 @@ export async function readTurnFiles(input: {
   family: ReadingFamily;
   recognition: FileRecognition | undefined;
   authorize: Authorize;
+  /** Aborts the reading; it ends with the signal's reason. */
   signal?: AbortSignal;
+  /** Ends the reading early: files not read by then are named with a `files.read` pointer. */
   deadline?: AbortSignal;
 }) {
   const context = new TurnFileContext();
@@ -900,6 +971,7 @@ export async function readTurnFiles(input: {
       if (!outOfTime()) throw error;
     }
     input.signal?.throwIfAborted();
+    // A file the deadline cut short is named, not shown with whatever its interrupted reading kept.
     if (!read || outOfTime()) {
       context.add({ ...base, result: { kind: 'out-of-time' } });
       continue;
@@ -933,12 +1005,17 @@ export async function readTurnFiles(input: {
   return { sources, context: (messageId: string) => context.context(messageId), images: context.images };
 }
 
+/**
+ * The file parts of `messageIds` that this turn may read, newest message first and in attached order within a message.
+ * Attachments belong to the chat; Files and Google references authorize reads only for the requester who sent them.
+ */
 export async function readableFileParts(
   tx: AuthorizationTransaction,
   conversationId: string,
   messageIds: readonly string[],
   membershipId: string,
 ): Promise<TurnFilePart[]> {
+  // Files shared as links follow the message's own parts, in link order.
   const links = (await linkReadsInstalled(tx))
     ? `UNION ALL SELECT 'attachment',l.message_id,l.attachment_id,NULL::uuid,NULL::jsonb,a.filename,a.media_type,a.size,a.source_url,m.sequence,100000+l.ordinal
       FROM ${qualified(tx.schema, 'tf_conversation_link_reads')} l
@@ -977,13 +1054,17 @@ export async function readableFileParts(
   );
 }
 
+/** What `files.read` asks for: a file of this chat by the id its file block shows, and optionally part of it. */
 export type ChatFileCall = { source: string } & ReadSelection;
 export type ChatFileTransaction = <T>(
   operation: (tx: AuthorizationTransaction & { commonVersion?: number }) => Promise<T>,
 ) => Promise<T>;
+/** The tool result's images, shown to image-reading families in a user message after the tool results. */
 export type ChatFileImages = { label: string; images: ChatImage[] };
+// One tool result holds at most 96,000 characters of JSON; this leaves room for escaping and the envelope.
 const toolReadTokens = 20_000;
 
+/** A Files item, not a folder, the reader can open now. It is read as the turn's own part, since no message references it. */
 async function libraryFile(tx: AuthorizationTransaction, actor: HumanActor, source: string, turnId: string) {
   if (!z.uuid().safeParse(source).success || !tx.requireTulipFarmFile) return undefined;
   const file = (
@@ -1011,6 +1092,14 @@ async function libraryFile(tx: AuthorizationTransaction, actor: HumanActor, sour
   return { kind: 'library', messageId: turnId, fileId: source };
 }
 
+/**
+ * `files.read`: reads one file attached to or referenced in this chat, or any Files item by its ID, under the requester's current access, with the
+ * turn's pinned models, in the same labelled block a turn would show. Images reach image-reading families as images.
+ */
+/**
+ * The chat part, link read, API response file or Files item a chat tool may name by `source`: an attachment of this
+ * chat, a file or Google file the requester referenced in it, or a Files item they can open.
+ */
 async function chatFilePart(
   tx: AuthorizationTransaction & { commonVersion?: number },
   input: { conversationId: string; turnId: string; actor: HumanActor; source: string },
@@ -1041,6 +1130,7 @@ async function chatFilePart(
     ).rows[0];
     if (link) return link;
   }
+  // An API call's response file, read only by the member who made the call.
   const api = (
     await tx.client.query(
       `SELECT 'attachment' AS kind,a.message_id AS "messageId",a.id AS "attachmentId",a.source_url AS "sourceUrl",true AS api
@@ -1063,6 +1153,7 @@ export async function readChatFile(input: {
   files: FileContent | undefined;
   google: GoogleFileReader | undefined;
   turnFiles: TurnFiles;
+  /** Whether the route answering this turn reads images; a paused family's replacement may not, though the pinned family does. */
   imageInput: boolean;
 }): Promise<{ result: unknown; sources: SourceDependency[]; images?: ChatFileImages }> {
   if (!input.call.source)
@@ -1212,6 +1303,7 @@ export async function readChatFile(input: {
   });
   return {
     result: { file: text },
+    // A response file carries its call's sources: the public URL, or this chat when the call sent a secret.
     sources: rowSource
       ? [rowSource]
       : api
@@ -1238,6 +1330,10 @@ export type ChatFileBytes =
   | { name: string; mediaType: string; bytes: Uint8Array; sources: SourceDependency[] }
   | { error: 'file-not-found' | 'file-trashed' | 'file-busy' | 'file-unsupported' };
 
+/**
+ * The exact bytes of a file a chat tool names by `source`, under the requester's current access, for tools that hand
+ * the file itself to a program. Access is checked before and after the download. Google files are read only as text.
+ */
 export async function readChatFileBytes(input: {
   workspaceId: string;
   conversationId: string;
@@ -1316,6 +1412,11 @@ export async function readChatFileBytes(input: {
   }
 }
 
+/**
+ * `web.fetch` on a file: reads bytes fetched from a public link with the turn's pinned models under the tool output
+ * budget, in a labelled untrusted block. Nothing is stored; images reach image-reading families as images. The block is
+ * cut until it serialises as JSON within `maxChars`, so escaping cannot push the tool result past its limit.
+ */
 export async function readFetchedFile(input: {
   workspaceId: string;
   conversationId: string;
@@ -1324,6 +1425,7 @@ export async function readFetchedFile(input: {
   file: { url: string; name: string; mediaType: string; bytes: Uint8Array };
   transaction: ChatFileTransaction;
   turnFiles: TurnFiles;
+  /** Whether the route answering this turn reads images. */
   imageInput: boolean;
   maxChars: number;
   signal?: AbortSignal | undefined;
@@ -1406,6 +1508,7 @@ export async function readFetchedFile(input: {
   };
 }
 
+/** A task's file source or instruction link read for one step, before it is fitted into the step's budget. */
 export type TaskFileRead = {
   origin: 'attachment' | 'tulipfarm' | 'google' | 'web';
   id: string;
@@ -1417,6 +1520,11 @@ export type TaskFileRead = {
 
 const taskPointer = () => 'A task reads only this much of a file; do not describe or guess what was not included.';
 
+/**
+ * A task step's files and linked files as one user message in chat's labelled untrusted blocks, in order, within half
+ * of the family's input window. A file cut to fit is labelled partial; `omitted` are the files that got no room, each
+ * kept as a block saying it was not read.
+ */
 export function taskFileContent(
   reads: readonly TaskFileRead[],
   family: Pick<ReadingFamily, 'maxInputTokens' | 'imageInputTokens'>,
@@ -1441,6 +1549,7 @@ export function taskFileContent(
     }
     const fitted = fit(reading.segments, budget, family);
     if (!fitted.kept.length && reading.segments.length) {
+      // Named as not read, so a link notice that points at this file's block finds it.
       context.add({ ...entry, result: { kind: 'not-included' } });
       omitted.push({ origin, id, name, mediaType, size, reading });
       continue;
@@ -1459,6 +1568,10 @@ export function taskFileContent(
   return { content: message && 'content' in message ? message.content : [{ type: 'text', text }], omitted };
 }
 
+/**
+ * One file a task step reads with `files.read`, as a labelled untrusted block cut until it serialises as JSON within
+ * `maxChars`. A task's tool result is text, so any image is left out.
+ */
 export function taskFileBlock(
   read: TaskFileRead,
   family: Pick<ReadingFamily, 'imageInputTokens'>,

@@ -6,8 +6,13 @@ import { formatDate } from './stamp.ts';
 import { sproutFont, sproutLight, sproutMonoFont, sproutRadius } from './theme.ts';
 
 export type PlanDocumentRenderOptions = {
+  /**
+   * Drawn diagrams by key, with `plan` for the plan graph. Each string is an SVG the caller has already sanitized; null
+   * or a missing key means the diagram couldn't be drawn.
+   */
   diagramSvgs: Readonly<Record<string, string | null | undefined>>;
   stamp: PlanStamp;
+  /** IANA zone for the generated date. Defaults to UTC. */
   timeZone?: string | undefined;
 };
 
@@ -217,6 +222,7 @@ ${group.dependsOn.length ? `<p class="waits">Waits for ${group.dependsOn.map(key
 </div>`);
     for (const nested of children(group.key)) if (nested.kind === 'group') groupBlock(nested);
   };
+  // Top-level tasks and groups keep the plan's order, so the list reads in the order the work runs.
   let loose: PlanDocumentTask[] = [];
   const flush = () => {
     if (loose.length) blocks.push(`<div class="group"><div class="tasks">${loose.map(card).join('\n')}</div></div>`);
@@ -239,6 +245,10 @@ function changeOrigin(origin: PlanChangeOrigin, starter: string): string {
     : '<span class="pill tone-changed">Added by the plan while running</span>';
 }
 
+/**
+ * The plan document as one self-contained HTML page for A4 print: inline CSS, no scripts and no external resources,
+ * enforced by its Content-Security-Policy. Empty sections are left out.
+ */
 export function renderPlanDocumentHtml(model: PlanDocumentModel, options: PlanDocumentRenderOptions): string {
   const timeZone = options.timeZone ?? 'UTC';
   const generated = formatDate(model.generatedAt, timeZone);

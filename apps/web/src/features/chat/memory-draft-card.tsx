@@ -9,6 +9,7 @@ import { TechnicalDetail } from './row-draft-card';
 
 type DiffLine = { change: 'kept' | 'added' | 'removed'; text: string };
 
+/** A line diff by longest common subsequence; memory is at most 10,000 characters, so this stays small. */
 export function memoryLineDiff(before: string, after: string): DiffLine[] {
   const a = before ? before.split('\n') : [];
   const b = after ? after.split('\n') : [];

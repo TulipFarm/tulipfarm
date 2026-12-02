@@ -14,6 +14,7 @@ import {
 import { log } from '@tulipfarm/observability';
 import type { PlanFailure } from './inference.ts';
 
+/** What a reply needs from a plan or BYOK connection: a current token/key, optional custom endpoint, and reconnect trigger. */
 export type PlanCredentials = {
   accessToken(workspaceId: string, connectionId: string): Promise<string>;
   accessCredential?(
@@ -23,6 +24,7 @@ export type PlanCredentials = {
   requireReconnect(workspaceId: string, connectionId: string, generation?: number): Promise<unknown>;
 };
 
+/** The connections for `provider`'s plan or BYOK API key provider. */
 export function planCredentialsFromEnvironment(
   runtime: ConversationRuntime,
   provider: PlanProvider,
@@ -52,6 +54,7 @@ export function planCredentialsFromEnvironment(
     ...(provider === 'copilot'
       ? {
           ...copilotGitHubClient(env),
+          // A Copilot connection can use the member's personal GitHub account, whose token is read from there.
           ...(github
             ? {
                 githubAccountToken: createGitHubAccounts({ runtime, configuration: github, keyring }).memberAccessToken,
@@ -59,6 +62,7 @@ export function planCredentialsFromEnvironment(
             : {}),
         }
       : {}),
+    // Replies only read tokens; members connect through the API, which checks them.
     verify: async () => {
       throw new TokenPlanError(provider, 'unavailable');
     },
@@ -72,6 +76,15 @@ export function subscriptionsFromEnvironment(runtime: ConversationRuntime) {
   return createSubscriptions({ runtime });
 }
 
+/**
+ * The plans of one provider a turn may run on, in the order they are tried: the plan the caller picked, then their other
+ * own plans on for chats, then those shared with them, their
+ * teams and the workspace. `current` is the plan answering now; `next` retires it for the reason given and moves to the
+ * next plan with a usable token, or returns null when none is left: a chat then answers on the workspace's fallback model,
+ * and an agent run stops. `own`
+ * tells whether the plan tried last is the caller's own; `answered` records that the current plan wrote the reply. Tokens
+ * are read here, inside the activity, so they never enter workflow history.
+ */
 function findCandidateModel(candidate: SubscriptionCandidate, targetModel: string): SubscriptionModel | null {
   const targetLower = targetModel.toLowerCase();
   if (candidate.modelDetails?.length) {
@@ -94,7 +107,9 @@ export async function memberPlans(input: {
   workspaceId: string;
   caller: string | null;
   model: string;
+  /** Optional family ID, used to scope custom OpenAI-compatible families to their exact connection. */
   familyId?: string | null;
+  /** The caller's plan connection to try first; ignored when it is not one they may use for chats. */
   preferredConnectionId?: string | null;
 }) {
   const { credentials, subscriptions, workspaceId } = input;
@@ -125,7 +140,9 @@ export async function memberPlans(input: {
     generation?: number | undefined;
     resolvedModel: SubscriptionModel | null;
   } | null = null;
+  // Whether the last plan that gave a token is the caller's own, so a fallback note can say "your plan".
   let lastOwn = false;
+  // The plan the turn moved off last and why, for the Usage page's fallback detail.
   let switched: { from: string; failure: PlanFailure } | null = null;
 
   async function advance(): Promise<{
@@ -162,6 +179,7 @@ export async function memberPlans(input: {
         };
       } catch (error) {
         if (!isUnusablePlan(error)) throw error;
+        // A plan that can't give a token now (signed out, needs sign-in, plan turned off, vendor down) is skipped.
       }
     }
     current = null;
@@ -199,18 +217,25 @@ export async function memberPlans(input: {
       if (!nextCred) return null;
       return { token: nextCred.token, endpoint: nextCred.endpoint, model: nextCred.model };
     },
+    /** The plan connection answering now, and the plan the turn moved off last with why, for usage records. */
     source: () => ({
       connectionId: (current as { candidate: SubscriptionCandidate } | null)?.candidate.connectionId ?? null,
       switched,
     }),
     retire,
+    /** Records that the plan answering now wrote the reply, which clears a usage limit it reported earlier. */
     async answered() {
       if (current) await subscriptions.answered(workspaceId, current.candidate.connectionId).catch(() => undefined);
     },
+    /** Whether the plan tried last belongs to the caller rather than a teammate, team or the workspace. */
     own: () => lastOwn,
   };
 }
 
+/**
+ * Plan access for saved-agent runs, resolved as for chats: the member's own plans first, then those shared with them.
+ * Credentials are built on first use, so deployments without a credential keyring still run agents on other models.
+ */
 export function memberPlanAccess(runtime: ConversationRuntime): MemberPlanAccess {
   const subscriptions = subscriptionsFromEnvironment(runtime);
   const credentials: Partial<Record<PlanProvider, PlanCredentials | null>> = {};
@@ -235,6 +260,7 @@ export function memberPlanAccess(runtime: ConversationRuntime): MemberPlanAccess
     });
 }
 
+/** The plans one member may run `model` on, in the order they are tried. */
 export type MemberPlanAccess = (input: {
   provider: PlanProvider;
   workspaceId: string;

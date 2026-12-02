@@ -16,11 +16,14 @@ import type { SourceDependency } from '@tulipfarm/access';
 type TextNotification = Extract<ConversationNotification, { kind: 'text' | 'layout' }>;
 type Address = { workspaceId: string; conversationId: string };
 
+/** First common version whose turns keep the streamed preview, so a stopped reply keeps its partial text. */
 export const stoppedReplyVersion = 47;
 
+/** PostgreSQL rejects NOTIFY payloads of 8000 bytes or more; this leaves headroom. */
 export const notificationPayloadLimit = 7000;
 const payloadBytes = (payload: unknown) => Buffer.byteLength(JSON.stringify(payload));
 
+/** Queues a `changed` notification that PostgreSQL delivers only if the surrounding transaction commits. */
 export async function notifyConversationChange(
   tx: Pick<AuthorizationTransaction, 'client'>,
   change: Address & { turnId?: string; settled?: boolean; planId?: string },
@@ -29,6 +32,7 @@ export async function notifyConversationChange(
   await tx.client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, JSON.stringify(payload)]);
 }
 
+/** Queues the reply's renderer calls; PostgreSQL delivers them only if the transaction that saves the reply commits. */
 export async function notifyLayoutCalls(
   tx: Pick<AuthorizationTransaction, 'client'>,
   update: Address & StreamLayoutCalls,
@@ -46,6 +50,10 @@ export async function notifyConversationTool(
   await tx.client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, JSON.stringify(payload)]);
 }
 
+/**
+ * Notifications that move listeners from `published` to `next`. `published` is null when listeners may hold anything else,
+ * which forces a reset. `seq` is the first sequence number to use; each payload takes the next one.
+ */
 export function streamTextPayloads(
   address: Address,
   identity: StreamIdentity,
@@ -70,6 +78,7 @@ export function streamTextPayloads(
   let offset = published !== null && next.startsWith(published) ? published.length : 0;
   while (offset < next.length) {
     const number = seq + payloads.length;
+    // JSON escapes each code point independently, so a chunk's size is the empty payload plus each character's escaped size.
     let room = notificationPayloadLimit - payloadBytes(payload(number, offset, ''));
     let end = offset;
     for (const character of next.slice(offset)) {
@@ -87,11 +96,19 @@ export type ReplyProgress = Pick<StreamProgress, 'step' | 'round' | 'status' | '
 export type ReplyTextPublisher = {
   update(step: number, text: string): void;
   progress(update: ReplyProgress): void;
+  /** Live sub-agent cards of the `agents.delegate` call `id`. Bursts coalesce into the latest cards. */
   subagents(id: string, cards: readonly SubagentCard[]): void;
+  /** The `reply.render` arguments streamed so far in `step`, as JSON text that may be incomplete. */
   layout(step: number, json: string): void;
   close(): Promise<void>;
 };
 
+/**
+ * Publishes preview text for one reply attempt. At most one publication is in flight, and publications start at least
+ * `interval` milliseconds apart, so bursts of updates coalesce into the latest text. Streaming is a preview: failures are
+ * swallowed and never reach the reply. Each publication also saves the text on the turn with `sources`, the sources the
+ * model could read, so stopping the reply keeps exactly the text members saw.
+ */
 export function createReplyTextPublisher(
   runtime: ConversationRuntime,
   fence: ReplyFence,
@@ -138,7 +155,9 @@ export function createReplyTextPublisher(
             await tx.client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, JSON.stringify(payload)]);
         }),
       )
-      .catch(() => {});
+      .catch(() => {
+        /* Sub-agent cards are a preview; the saved result is unaffected. */
+      });
   }
 
   const pending = () => latest !== null && (latest.step !== sent?.step || latest.text !== sent.text);
@@ -167,6 +186,7 @@ export function createReplyTextPublisher(
     layoutStartedAt = Date.now();
     try {
       await runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
+        // Readers check a preview against the sources saved with the turn's streamed text, so a layout keeps them current.
         if (tx.commonVersion < stoppedReplyVersion) return;
         await tx.client.query(
           `UPDATE ${qualified(tx.schema, 'tf_conversation_turns')} SET streamed=CASE
@@ -210,6 +230,7 @@ export function createReplyTextPublisher(
       text,
       current.seq,
     );
+    // An uncertain commit may still have delivered these, so their sequence numbers are spent and the next publication resets.
     sent = { step, text: null, seq: current.seq + payloads.length };
     startedAt = Date.now();
     try {
@@ -290,7 +311,9 @@ export function createReplyTextPublisher(
             await tx.client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, JSON.stringify(payload)]);
           }),
         )
-        .catch(() => {});
+        .catch(() => {
+          /* Progress is a preview; the saved reply is unaffected. */
+        });
     },
     async close() {
       if (closed) return;
@@ -319,6 +342,7 @@ export function createReplyTextPublisher(
           deadline,
         ]);
       } catch {
+        /* close never fails the reply. */
       } finally {
         clearTimeout(expire);
       }

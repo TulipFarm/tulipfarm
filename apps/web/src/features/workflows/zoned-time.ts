@@ -21,9 +21,11 @@ function zoneOffset(time: number, zone: string) {
   return wall.getTime() - Math.floor(time / 1000) * 1000;
 }
 
+/** The `datetime-local` value showing an instant as wall-clock time in a zone. */
 export const zonedInput = (time: number, zone: string) =>
   new Date(time + zoneOffset(time, zone)).toISOString().slice(0, 16);
 
+/** The instant for a `datetime-local` value read in a zone. A repeated time takes its earlier instant; a skipped time moves forward by the gap. */
 export function fromZonedInput(value: string, zone: string) {
   const wall = Date.parse(`${value}:00Z`);
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) || !Number.isFinite(wall)) return NaN;

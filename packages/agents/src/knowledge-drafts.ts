@@ -8,6 +8,7 @@ import type { AgentStorage } from './store.ts';
 const unavailableBytes = () => Promise.reject(new AgentError('knowledge-file-unavailable', 503));
 const noBytes: FileBytes = { putIfAbsent: unavailableBytes, read: unavailableBytes, remove: unavailableBytes };
 
+/** Errors meaning the entry or file changed or went away since the card was drafted. */
 function staleError(error: unknown) {
   return (
     error instanceof AccessDenied ||
@@ -16,6 +17,10 @@ function staleError(error: unknown) {
   );
 }
 
+/**
+ * Personal Knowledge (notes and Files the person added) for chat review cards. `bytes` reads file originals; only
+ * approving a card that adds or updates a Files entry needs them.
+ */
 export function createKnowledgeDrafts(storage: AgentStorage, workspaceId: string, bytes: FileBytes = noBytes) {
   const files = createFiles(storage, bytes);
   const knowledge = createLocalKnowledge({ runtime: storage, files });
@@ -26,6 +31,7 @@ export function createKnowledgeDrafts(storage: AgentStorage, workspaceId: string
     return item;
   }
 
+  /** The person's own entry, or undefined once it is removed or no longer theirs. */
   async function entry(actor: HumanActor, documentId: string) {
     try {
       return await knowledge.get(workspaceId, actor.userId, documentId);
@@ -58,6 +64,7 @@ export function createKnowledgeDrafts(storage: AgentStorage, workspaceId: string
       : current.kind !== (input.operation === 'update' ? input.content.kind : input.entry);
   }
 
+  /** The draft's ID is the Knowledge command, so approving the same card twice changes Knowledge once. */
   async function apply(actor: HumanActor, draftId: string, proposal: KnowledgeProposal): Promise<DraftOutcome> {
     const { input } = proposal;
     try {
@@ -79,6 +86,7 @@ export function createKnowledgeDrafts(storage: AgentStorage, workspaceId: string
             ? { kind: 'note', text: input.content.text }
             : { kind: 'file', fileId: input.content.fileId },
       });
+      // Adding a file already in Knowledge returns that entry rather than a second one.
       return { kind: 'knowledge', operation: input.operation, documentId: saved.documentId };
     } catch (error) {
       if (error instanceof KnowledgeError && error.code === 'quota') throw new AgentError('knowledge-quota', 400);

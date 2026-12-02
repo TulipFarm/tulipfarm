@@ -45,6 +45,7 @@ export class ProjectConflict extends Error {
     super('project-conflict');
   }
 }
+// A project keeps at least one current manager. The last manager hands off before leaving or stepping down.
 export class ProjectManagerRequired extends Error {
   constructor() {
     super('project-manager-required');
@@ -52,6 +53,7 @@ export class ProjectManagerRequired extends Error {
 }
 const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
 
+// Project access comes only from current project membership. Workspace admin status grants nothing here.
 export async function requireProjectAccess(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -74,6 +76,7 @@ export async function requireProjectAccess(
   return project;
 }
 
+/** Everyone who can read a project chat: its current project members. Admin status grants no project access. */
 export async function projectReaders(tx: AuthorizationTransaction, projectId: string): Promise<HumanActor[]> {
   return z
     .array(z.object({ userId: z.string(), membershipId: uuidSchema }))

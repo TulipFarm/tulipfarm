@@ -18,6 +18,7 @@ import { allocateTaskKey, taskKeysReady } from './task-keys.ts';
 type Tx = AuthorizationTransaction;
 const relation = (tx: Tx, name: string) => qualified(tx.schema, name);
 
+// The Tasks registration never changes inside a transaction, and every row write checks it, so each transaction reads it once.
 const registrations = new WeakMap<object, Promise<TasksRegistration | null>>();
 
 export function tasksTable(tx: Tx): Promise<TasksRegistration | null> {
@@ -41,6 +42,7 @@ async function readTasksTable(tx: Tx): Promise<TasksRegistration | null> {
   return row ? tasksRegistrationSchema.parse(row) : null;
 }
 
+/** The table's Assignee field, if it marks one. */
 export const assigneeField = (definition: TableDefinition) =>
   definition.fields.find(field => field.kind === 'actor' && field.assignee);
 
@@ -53,6 +55,7 @@ const actorValue = (
 };
 const sameActor = (a: Actor | null, b: Actor | null) => (a ? actorKey(a) : null) === (b ? actorKey(b) : null);
 
+/** Who made a row change: the member, or the agent run and the member it acts for. */
 type Writer = { membershipId: string; agentId: string | null; taskId: string | null };
 const writerSchema = z.union([
   z.object({ kind: z.literal('human'), membershipId: z.uuid() }).loose(),
@@ -88,6 +91,7 @@ export type TaskWrite = {
   values: TableValues | null;
   actor: unknown;
   operation: 'create' | 'update' | 'delete' | 'restore';
+  /** Set only by the assignment service, the one writer of Run state. */
   system?: boolean;
 };
 
@@ -118,6 +122,7 @@ async function requireNoCycle(tx: Tx, tableId: string, recordId: string, parentI
   if (cycle.rowCount) throw new TaskTableError('parent-cycle');
 }
 
+/** Checks a row change against the Tasks and Assignee rules and returns the values to store. Null when neither applies. */
 export async function prepareTaskWrite(tx: Tx, input: TaskWrite): Promise<TaskPlan | null> {
   const field = assigneeField(input.definition);
   const registration = await tasksTable(tx);
@@ -175,6 +180,7 @@ async function threadEvent(tx: Tx, input: TaskWrite, writer: Writer | null, even
   );
 }
 
+/** Records the assignment, thread event and Inbox items for a row change that `prepareTaskWrite` accepted. */
 export async function finishTaskWrite(tx: Tx, input: TaskWrite, plan: TaskPlan) {
   const { previous, next, writer } = plan;
   if (plan.values === null) {

@@ -58,6 +58,7 @@ test(
     const integrationId = randomUUID();
     const integration = { integrationId, accountId: 'google-account-1', generation: 1 };
     const google = { reads: [], files: new Map([['drive-terms', terms]]), failure: null, afterRead: null };
+    // Stands in for the Google operations service: it reads only through the integration the caller names, as `fileText` does.
     const reader = {
       async fileText(workspaceId, userId, input) {
         google.reads.push({ workspaceId, userId, input });

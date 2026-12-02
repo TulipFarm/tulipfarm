@@ -86,8 +86,10 @@ export const rowThreadSchema = z.object({
 });
 export type RowThread = z.infer<typeof rowThreadSchema>;
 
+/** The workspace's built-in Tasks table, or null before the workspace has one. */
 export const tasksTableSchema = z.object({ tableId: z.uuid().nullable() });
 
+/** What the Tasks page shows beside each row: who is working on it, how far the current run got, and the latest note. */
 export const taskActivitySchema = z.object({
   tableId: z.uuid().nullable(),
   tasks: z.array(
@@ -116,6 +118,7 @@ export const taskActivitySchema = z.object({
 });
 export type TaskActivity = z.infer<typeof taskActivitySchema>;
 
+/** A task, found by its key, with everything its page shows. */
 export const taskDetailSchema = z.object({
   key: z.string(),
   number: z.number().int().nonnegative(),
@@ -130,6 +133,7 @@ export const taskDetailSchema = z.object({
 });
 export type TaskDetail = z.infer<typeof taskDetailSchema>;
 
+/** Each task's key, so lists and boards can show it. */
 export const taskKeysSchema = z.object({
   tableId: z.uuid().nullable(),
   keys: z.array(z.object({ rowId: z.uuid(), key: z.string(), number: z.number().int().nonnegative() })),
@@ -160,8 +164,11 @@ export const inboxSchema = z.object({
       tableId: z.uuid(),
       tableName: z.string(),
       rowId: z.uuid(),
+      /** The agent run a waiting item is about. */
       taskId: z.uuid().optional(),
+      /** The reminder a reminder item is about. */
       reminderId: z.uuid().optional(),
+      /** The task's key, such as TUL-007, for items about a task. */
       taskKey: z.string().optional(),
       summary: z.string().nullable(),
       createdAt: z.string(),
@@ -197,10 +204,12 @@ export const inboxSlackSchema = z.object({
   ),
 });
 export type InboxSlack = z.infer<typeof inboxSlackSchema>;
+/** Kinds left out keep their saved setting, so an older web app that doesn't know about reminders can't reset them. */
 export const inboxSlackInputSchema = z.strictObject({
   kinds: inboxSlackSchema.shape.kinds.extend({ reminder: z.boolean().optional() }).strict(),
 });
 
+/** What admins send. Fields left out keep their saved values, so an older web app can't clear the newer caps. */
 export const assignmentLimitsInputSchema = z.strictObject({
   workspace: assignmentLimitsSchema.shape.workspace,
   timeZone: assignmentLimitsSchema.shape.timeZone.optional(),
@@ -312,6 +321,7 @@ async function readThread(tx: AgentTransaction, actor: HumanActor, tableId: stri
   });
 }
 
+/** Mentioned members who can read the row get an Inbox item; others are dropped silently. */
 async function notifyMentions(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -348,6 +358,7 @@ type Runtime = {
   ): Promise<T>;
 };
 
+/** Row threads, Run now, the Inbox and assignment limits: what people do around assigned rows. */
 export function createRowWork(
   runtime: Runtime,
   compatibility: unknown,
@@ -361,6 +372,7 @@ export function createRowWork(
     runtime.transaction(z.uuid().parse(workspaceId), compatibility, async tx => {
       return operation(tx, await lockAndResolveHuman(tx, userId));
     });
+  /** Runs a change that may take attachments off, then removes their objects once it has committed. */
   async function detaching<T>(
     workspaceId: string,
     userId: string,
@@ -457,6 +469,7 @@ export function createRowWork(
         return taskActivitySchema.parse({ tableId, tasks, comments, me: actor.membershipId });
       }),
 
+    /** Every task's key in the workspace's Tasks table. */
     taskKeys: (workspaceId: string, userId: string) =>
       as(workspaceId, userId, async (tx, actor) => {
         const tableId = await tasksTableId(tx);
@@ -465,6 +478,7 @@ export function createRowWork(
         return taskKeysSchema.parse({ tableId, keys: await allTaskKeys(tx, tableId) });
       }),
 
+    /** A task by its key, such as TUL-7 or tul-007. Unknown keys, deleted tasks and unreadable tasks are not found. */
     taskByKey: (workspaceId: string, userId: string, key: string) =>
       as(workspaceId, userId, async (tx, actor) => {
         const number = parseTaskKey(key);
@@ -553,6 +567,7 @@ export function createRowWork(
         return readThread(tx, actor, tableId, rowId);
       }),
 
+    /** Adds uploads to, or removes files from, the row's description; anyone who can edit the row may change them. */
     setAttachments: (workspaceId: string, userId: string, tableId: string, rowId: string, value: unknown) =>
       detaching(workspaceId, userId, async (tx, actor, removed) => {
         const input = rowAttachmentsInputSchema.parse(value);
@@ -591,6 +606,7 @@ export function createRowWork(
         return readThread(tx, actor, tableId, rowId);
       }),
 
+    /** Marks a task done by hand. A queued or waiting agent stops waiting for a turn; a working run must end first. */
     completeTask: (workspaceId: string, userId: string, tableId: string, rowId: string) =>
       as(workspaceId, userId, async (tx, actor) => {
         await requireRow(tx, actor, tableId, rowId);
@@ -617,6 +633,7 @@ export function createRowWork(
         return readThread(tx, actor, tableId, rowId);
       }),
 
+    /** Moves a finished task without an agent back to To do. An agent's task reopens by running it again. */
     reopenTask: (workspaceId: string, userId: string, tableId: string, rowId: string) =>
       as(workspaceId, userId, async (tx, actor) => {
         await requireRow(tx, actor, tableId, rowId);
@@ -654,6 +671,7 @@ export function createRowWork(
             keys.set(rowId, key);
         const items = [];
         for (const row of rows) {
+          // Behavior 60: never show an item for a row the member can no longer read.
           const readable = await requireRow(tx, actor, row.table_id, row.row_id).then(
             () => true,
             () => false,
@@ -746,6 +764,7 @@ export function createRowWork(
   };
 }
 
+/** A task's record, key, thread and reminders. The caller has checked that the actor can read the row. */
 export async function readTaskDetail(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -772,6 +791,7 @@ export async function readTaskDetail(
   });
 }
 
+/** Posts a comment as the actor. `id` lets an approved chat card post its comment exactly once. */
 export async function postComment(
   tx: AgentTransaction,
   actor: HumanActor,

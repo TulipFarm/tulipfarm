@@ -9,6 +9,7 @@ import { relation, type AgentTransaction } from './store.ts';
 
 type SlackAttachment = NonNullable<Parameters<typeof postBotMessage>[0]['attachments']>[number];
 type SlackBlock = SlackAttachment['blocks'][number];
+/** Builds the web link to one row, or nothing when the workspace's address is unknown. */
 export type SlackRowLink = (workspaceId: string, tableId: string, recordId: string) => Promise<string | undefined>;
 
 const shownRows = 5,
@@ -25,6 +26,7 @@ const writeSchema = z.object({
 
 type Written = { tableId: string; recordId: string; kind: 'created' | 'updated'; values: Record<string, unknown> };
 
+/** Rows the turn's completed writes committed, in call order, with the values each write set. */
 async function writtenRows(tx: AgentTransaction, conversationId: string, turnId: string) {
   const rows = z
     .array(z.object({ id: z.uuid(), tool: z.string(), status: z.string(), call: z.unknown(), output: z.unknown() }))
@@ -57,6 +59,7 @@ async function writtenRows(tx: AgentTransaction, conversationId: string, turnId:
   return written;
 }
 
+/** Labels the linked rows a write named, only from tables the requester can read. */
 async function linkedLabels(tx: AgentTransaction, actor: HumanActor, field: TableField, ids: string[]) {
   if (field.kind !== 'relationship' || !ids.length) return new Map<string, string>();
   if (!(await canAccessTable(tx, actor, field.targetTableId, 'table.row.read'))) return new Map<string, string>();
@@ -104,6 +107,10 @@ async function formatValue(tx: AgentTransaction, actor: HumanActor, field: Table
   }
 }
 
+/**
+ * Cards for the rows this turn created or updated, shown under the Slack answer like a linked issue. They show only the
+ * values the turn's own writes set, never the row's other current values, since the thread may be shared.
+ */
 export async function slackRowChangeCards(
   tx: AgentTransaction,
   workspaceId: string,

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import sharp from 'sharp';
 import { channelImageProblems, channelImageRules, imageChannels, imageDimensions, imagePresets } from '../src/index.ts';
 
+/** The pixel size of an image drawn at a `W:H` ratio, 1080 pixels on its short edge. */
 const atRatio = ratio => {
   const [w, h] = ratio.split(':').map(Number);
   return w >= h
@@ -10,6 +11,10 @@ const atRatio = ratio => {
     : { width: 1080, height: Math.round((1080 * h) / w) };
 };
 
+/**
+ * The pixels each kind of catalog image model returns for a shape. OpenAI takes a size; xAI and Gemini take a ratio,
+ * and Gemini answers it at its own sizes.
+ */
 const modelSizes = {
   openai: {
     square: { width: 1024, height: 1024 },
@@ -47,7 +52,9 @@ test('an image outside a channel’s rules says which rule it breaks', () => {
   assert.deepEqual(channelImageProblems('x', { mediaType: 'image/png', size: 5_000_001, width: 1, height: 1 }), [
     'image-too-large',
   ]);
+  // Social checks Files it has no dimensions for, so the ratio is checked only when they are known.
   assert.deepEqual(channelImageProblems('instagram', { mediaType: 'image/jpeg', size: 1_000 }), []);
+  // The edges of a range are allowed, with rounding: Instagram takes 1080x1350 and 1080x566.
   assert.deepEqual(
     channelImageProblems('instagram', { mediaType: 'image/jpeg', size: 1, width: 1080, height: 1350 }),
     [],

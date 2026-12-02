@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 const optional = z.string().max(4000).optional().catch(undefined);
 
+/** The explorer's view lives in the URL so a link reopens the same breakdown. Values are checked where they are read. */
 export const usageSearchSchema = z.object({
   view: optional,
   group: optional,

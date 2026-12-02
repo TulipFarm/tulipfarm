@@ -74,6 +74,10 @@ function keyLabel(definition: TableDefinition, fieldIds: readonly string[]) {
   return fieldIds.map(id => labels.get(id) ?? 'a removed field').join(', ');
 }
 
+/**
+ * Describes a schema change in plain language, one line per difference. Fields, options, reverse fields and
+ * unique keys are matched by identity, so a renamed field reads as a rename rather than a removal and an addition.
+ */
 export function summarizeSchemaChange(
   before: TableDefinition | null,
   after: TableDefinition,

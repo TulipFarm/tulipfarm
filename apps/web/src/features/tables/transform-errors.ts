@@ -1,5 +1,6 @@
 const exponent = /^\s*[+-]?(\d+\.?\d*|\.\d+)e[+-]?\d+\s*$/i;
 
+/** Says in plain words why a row failed a schema change and how to fix it. `value` is the row's current value, if known. */
 export function transformErrorHelp(code: string, value?: string | null): string {
   const shown = value && value !== 'Not set' ? `“${value}”` : 'This value';
   switch (code) {

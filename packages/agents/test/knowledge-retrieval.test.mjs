@@ -234,6 +234,7 @@ for (const kind of ['chat', 'task'])
     const first = await invokeBoundedKnowledge(fixture.runtime, tools, randomUUID(), actor, grouped, context);
     assert.equal(first.result.budget.initialRemaining, 0);
     assert.equal(fixture.state().operations[0].status, 'completed');
+    // Simulate process loss here: the wrapper returned, but the owning output receipt was never committed.
     const replay = await invokeBoundedKnowledge(fixture.runtime, tools, randomUUID(), actor, grouped, context);
     assert.equal(replay.result.error, 'knowledge-operation-spent');
     assert.deepEqual(replay.sources, []);

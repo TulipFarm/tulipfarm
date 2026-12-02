@@ -18,6 +18,7 @@ import { Label } from '@tulipfarm/sprout/label';
 import { webhookCurl, webhookInstructions, webhookPayload, webhookStatus, type WebhookMode } from './webhook-status';
 
 type Workflow = z.infer<typeof workflowSchema>;
+/** A key the server returned for this workflow. `key` is null when a retried request had already created it. */
 export type IssuedWebhookKey = { workflowId: string; triggerId: string; key: string | null };
 
 const modeLabel: Record<WebhookMode, string> = {

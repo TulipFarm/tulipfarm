@@ -18,6 +18,10 @@ import { workspaceIdFromSchema } from '@tulipfarm/workspace-storage/runtime';
 import { relation, type AgentTransaction } from './store.ts';
 import { modelAvailabilitySchema } from './model-policy-contracts.ts';
 
+/**
+ * The workspace's model availability. `familyIds` may name models a member's plan lists that the catalog does not, such
+ * as one an agent prefers; each is included while the catalog offers its plan.
+ */
 export async function modelAvailability(tx: AgentTransaction, familyIds: readonly string[] = []) {
   const rows = z
     .array(modelAvailabilitySchema.extend({ lastDisabledRevision: z.number().int().nonnegative() }))
@@ -28,6 +32,7 @@ export async function modelAvailability(tx: AgentTransaction, familyIds: readonl
         )
       ).rows,
     );
+  // Every catalog model and image model, served or not, so workspace choices survive a missing key.
   const { catalog } = readModelCatalog();
   const flaggedOff = await flaggedOffModels(tx);
   const plans = catalogPlans();
@@ -67,6 +72,10 @@ export async function modelAvailability(tx: AgentTransaction, familyIds: readonl
   ];
 }
 
+/**
+ * Catalog models and image models whose `featureFlag` is off for the transaction's workspace. They are left out of the
+ * workspace's model availability, so they are hidden, cannot be turned on and no work runs on them.
+ */
 export async function flaggedOffModels(tx: Pick<AgentTransaction, 'schema'>): Promise<Set<string>> {
   const { catalog } = readModelCatalog();
   const flagged = [...catalog.models, ...catalog.imageModels].filter(model => model.featureFlag);
@@ -81,6 +90,7 @@ export async function flaggedOffModels(tx: Pick<AgentTransaction, 'schema'>): Pr
   return new Set(flagged.filter(model => !on.has(model.featureFlag!)).map(model => model.id));
 }
 
+/** All member-connected model providers (subscription plans and BYOK API keys) are offered dynamically. */
 export function catalogPlans(): Set<PlanProvider> {
   return new Set(planProviderNames);
 }
@@ -212,6 +222,11 @@ async function memberConnectedPlanModels(tx: AgentTransaction, membershipId: str
   return { connections, models: [...byId.values()] };
 }
 
+/**
+ * Models a new agent may prefer: selectable, served, unpaused and on for the workspace, plus live models from the
+ * member's connected subscription plans and BYOK API keys. Chat recommends one from these to fit the agent's job;
+ * `default` marks the model new agents use when none is chosen.
+ */
 export async function agentModelContext(
   tx: AgentTransaction,
   catalog: ServedModelCatalog = loadModelCatalog(),
@@ -254,6 +269,10 @@ export async function agentModelChoices(
 
 const inventoryByokModelLimit = 80;
 
+/**
+ * Compact summary of available models and connected plans/API keys for general chat context (`workspaceInventory`).
+ * Caps BYOK models if a gateway (such as OpenRouter) lists hundreds, while always reporting the full connection count.
+ */
 export async function memberModelInventory(tx: AgentTransaction, membershipId: string | null) {
   let workspaceModels: {
     id: string;
@@ -317,16 +336,25 @@ export async function modelFamilyEnabled(tx: AgentTransaction, familyId: string)
   return (await modelAvailability(tx, [familyId])).some(row => row.familyId === familyId && row.enabled);
 }
 
+/**
+ * Whether a plan step can run on `familyId`: the catalog serves it unpaused and the workspace has not turned it off.
+ * A step that names a family never falls back to another.
+ */
 export async function stepFamilyAvailable(
   tx: AgentTransaction,
   familyId: string,
   catalog: Pick<ServedModelCatalog, 'model'> = loadModelCatalog(),
 ) {
   const served = catalog.model(familyId);
+  // A specialist step calls deployment routes and carries no member's plan token, so it cannot run on a plan model.
   if (served && isPlanProvider(served.route.type)) return false;
   return Boolean(served && !served.paused) && (await modelFamilyEnabled(tx, familyId));
 }
 
+/**
+ * The family that serves an existing agent or chat in place of the paused `familyId`: the workspace fallback rule's
+ * target, when the workspace enables it and the operator has not paused it too. Null keeps the paused family.
+ */
 export async function pausedFamilyReplacement(
   tx: AgentTransaction,
   familyId: string,

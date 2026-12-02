@@ -218,6 +218,7 @@ export function createSkillObjects(
     if (!objects.remove) throw new SkillPackageError('package-unavailable');
     const doomed = await runtime.transaction(workspaceId, skillPackageCompatibility, async tx => {
       await lockQuota(tx);
+      // The grace period outlasts every transfer admitted before a stage expired.
       const expired = (
         await tx.client.query(
           `SELECT p.id FROM ${relation(tx, 'tf_skill_packages')} p WHERE p.expires_at<now()-interval '1 minute'

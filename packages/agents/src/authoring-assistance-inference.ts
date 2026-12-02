@@ -59,6 +59,7 @@ function wire(config: Route, system: string, messages: readonly Message[]) {
     case 'byok-google':
     case 'byok-xai':
     case 'byok-openai-compatible':
+      // Authoring assistance runs as the workspace, never on a member's plan or API key.
       throw new Error(`${config.provider}-member-required`);
     case 'openai':
     case 'xai':
@@ -299,6 +300,7 @@ function providerError(status: number, body: unknown) {
           message: z.string().optional(),
         }),
       }),
+      // xAI reports `{ code, error: "<message>" }`.
       z
         .object({ error: z.string(), code: z.union([z.string(), z.number()]).optional() })
         .transform(({ error, code }) => ({ error: { code, message: error, type: undefined, status: undefined } })),
@@ -323,6 +325,8 @@ function providerError(status: number, body: unknown) {
   return new AgentAuthoringError('provider-unavailable');
 }
 
+// inferWithSystem cannot propagate caller cancellation or reject incomplete text; this transport shares its
+// route contract and provider formats, but deliberately has no tool, memory, or runtime adapter.
 export function prepareAgentAuthoringInference(
   route: InferenceRoute,
   system: string,

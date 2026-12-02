@@ -19,6 +19,8 @@ test('immutable attachments bind atomically, deny private reads, recover lost wr
 ${await readFile(new URL('../../../../apps/database/migrations/0001_baseline.sql', import.meta.url), 'utf8')}`);
     const w = await db.create(await workspaceTableMigrations());
     const table = name => qualified(w.names.schema, name);
+    // Files joined the default workspace stream in #267, and since #511 a sent attachment can lend its object to a published file.
+    // These checks cover attachments alone; no published file exists here, so attachment cleanup still owns every object.
     assert.equal(
       (await db.platform.query('SELECT to_regclass($1)::text AS relation', [table('tf_files')])).rows[0].relation,
       `${w.names.schema}.tf_files`,

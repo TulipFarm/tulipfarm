@@ -308,7 +308,9 @@ export const batchViewSchema = z.strictObject({
   snapshot: batchSnapshotSchema,
   digest: z.string(),
   decision: z.enum(['approve', 'reject']).nullable(),
+  /** Who posts the actions, set by the approval. */
   author: z.enum(['member', 'bot']).nullable(),
+  /** The member may approve the batch as the App bot. */
   bot: z.boolean(),
   expired: z.boolean(),
   actions: z.array(actionOutcomeSchema),
@@ -340,9 +342,11 @@ export const botRepositorySchema = z
   .trim()
   .toLowerCase()
   .regex(/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100}$/);
+/** `memberId` is the Workspace members table record of the member. */
 export const botGrantInputSchema = z.strictObject({ memberId: z.uuid(), repository: botRepositorySchema });
 export const botGrantListSchema = z.strictObject({
   configured: z.boolean(),
+  /** Workspace admins see and manage every grant; members see their own. */
   manage: z.boolean(),
   grants: z.array(z.strictObject({ memberId: z.uuid(), repository: z.string() })).max(10000),
 });

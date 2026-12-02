@@ -138,6 +138,10 @@ export {
 } from './model-errors.ts';
 
 const scope = 'tulipfarm';
+/**
+ * Outcomes of one recognised unit, one generated image, or one generated image a run delivered to Slack: `delivered` as
+ * a file, `withheld` because someone there cannot read it in Files, `unavailable` because the app cannot upload files.
+ */
 export const mediaOutcomes = [
   'recognized',
   'empty',
@@ -149,6 +153,10 @@ export const mediaOutcomes = [
   'withheld',
 ] as const;
 export type MediaOutcome = (typeof mediaOutcomes)[number];
+/**
+ * What a recognition or image call may record: the unit kind, its sniffed media type, sizes and counts, the quality
+ * tier and the outcome. Prompts, file names, URLs, recognised text and bytes never are.
+ */
 export type MediaAttributes = {
   'media.kind'?: 'image' | 'page';
   'media.type'?: string;
@@ -167,6 +175,7 @@ const mediaAttributeKeys = [
   'media.quality',
   'media.outcome',
 ] as const satisfies readonly (keyof MediaAttributes)[];
+// A sniffed media type such as image/png or application/pdf; parameters and anything longer are dropped.
 const mediaTypePattern = /^(image|application)\/[a-z0-9][a-z0-9.+-]{0,63}$/;
 
 function safeMediaAttribute(key: string, value: unknown) {
@@ -278,6 +287,7 @@ const spanAttributes = new Set([
   'plan.retry.delay_ms',
   ...mediaAttributeKeys,
 ]);
+// Provider error details help diagnose a failed model call but are free text, so they stay on log lines only.
 const logOnlyAttributes = new Set([
   'provider.error_code',
   'response.rejection',
@@ -315,7 +325,9 @@ const logOnlyAttributes = new Set([
   'table.catalog_xmin',
   'table.current_xid',
 ]);
+// Where an error was thrown: up to eight "function@file:line" frames from TulipFarm's own code, innermost first.
 const errorSitePattern = /^[\w$.<>-]{1,80}@[\w.-]{1,80}:\d{1,6}( < [\w$.<>-]{1,80}@[\w.-]{1,80}:\d{1,6}){0,7}$/;
+// A stored Slack event's own row id: it locates the event in the database and carries no Slack content.
 const rowIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const dependencyEndpoints = [
@@ -340,6 +352,7 @@ const titleGenerationOutcomeValues = ['generated', 'skipped', 'failed', 'timeout
 export type TitleGenerationOutcome = (typeof titleGenerationOutcomeValues)[number];
 const titleGenerationOutcomes = new Set<string>(titleGenerationOutcomeValues);
 
+// A stored task failure code such as `authority-revoked`; it becomes a metric label, so only short kebab-case words pass.
 function safeFailureCode(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z][a-z-]{0,39}$/.test(value);
 }
@@ -364,14 +377,19 @@ function safeAttribute(key: string, value: unknown, logLine = false): boolean {
     if (key === 'task.id') return typeof value === 'string' && rowIdPattern.test(value);
     if (key === 'github.ratelimit_resource') return typeof value === 'string' && /^[a-z_]{1,32}$/.test(value);
     if (key.startsWith('github.')) return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+    // The completion check's own model-written reason, at most 240 characters by its schema; it can quote the chat.
     if (key === 'completion.reason') return typeof value === 'string' && value.length > 0 && value.length <= 240;
+    // Why a reply layout was rejected: the validator's rule, with quoted values removed.
     if (key === 'layout.reason') return typeof value === 'string' && value.length > 0 && value.length <= 240;
     if (key === 'error.site') return typeof value === 'string' && errorSitePattern.test(value);
+    // A TulipFarm table's fixed name; customer tables are logged only as "custom".
     if (key === 'table') return typeof value === 'string' && /^(tf_[a-z0-9_]{1,60}|custom|other)$/.test(value);
     if (key === 'workspace.version') return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
     if (key.startsWith('table.')) return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+    // Distinct source kinds, comma-joined: a fixed vocabulary of kebab-case names.
     if (key === 'source.kinds')
       return typeof value === 'string' && /^[a-z][a-z-]{0,40}(,[a-z][a-z-]{0,40}){0,63}$/.test(value);
+    // A decision model's choices: fixed kebab-case group ids, comma-joined, and the object kind it judged.
     if (key === 'decision.groups')
       return typeof value === 'string' && /^[a-z][a-z-]{0,40}(,[a-z][a-z-]{0,40}){0,31}$/.test(value);
     if (key === 'decision.kind') return typeof value === 'string' && /^[a-z][a-z-]{0,40}$/.test(value);
@@ -422,6 +440,7 @@ export function sanitizeSpan(span: ReadableSpan): ReadableSpan {
     ended: span.ended,
     status: { code: span.status.code },
     attributes: Object.fromEntries(Object.entries(span.attributes).filter(([key, value]) => safeAttribute(key, value))),
+    // A link is only a span context; its attributes could carry anything, so they are dropped.
     links: span.links.map(link => ({ context: link.context })),
     events: [],
     resource: span.resource,
@@ -442,6 +461,7 @@ export function privateSpanExporter(exporter: SpanExporter): SpanExporter {
   };
 }
 
+/** Names only the setting at fault: telemetry values can hold credentials and are never echoed. */
 export class TelemetryConfigError extends Error {
   readonly setting: string;
   constructor(setting: string) {
@@ -461,6 +481,7 @@ export type TelemetryConfig = {
 };
 
 const headerToken = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+// Set by the exporter or by HTTP framing; an operator value would corrupt the request.
 const reservedHeaders = new Set([
   'connection',
   'content-encoding',
@@ -485,6 +506,7 @@ function telemetryFlag(value: string | undefined, name: string) {
   throw new TelemetryConfigError(name);
 }
 
+// Plain HTTP stays on loopback, private addresses, and names that public DNS never resolves.
 function privateHost(hostname: string) {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (isIPv4(host)) {
@@ -518,6 +540,7 @@ function otlpUrl(value: string, name: string, allowHttp: boolean) {
   return url.href;
 }
 
+// OTEL_EXPORTER_OTLP_HEADERS format: comma-separated key=value pairs with percent-encoded values.
 function otlpHeaders(value: string | undefined, authorization: string | undefined) {
   const name = 'CLOUD_TELEMETRY_OTLP_HEADERS';
   const headers: Record<string, string> = {};
@@ -551,6 +574,10 @@ function otlpHeaders(value: string | undefined, authorization: string | undefine
   return headers;
 }
 
+/**
+ * Reads the OTLP/HTTP export settings. Only the CLOUD_TELEMETRY_* names configure export:
+ * standard OTEL_* variables injected for other processes must not redirect or enable it.
+ */
 export function telemetryConfig(env: NodeJS.ProcessEnv): TelemetryConfig | undefined {
   if (env.NODE_ENV !== 'production' || env.CLOUD_TELEMETRY_ENABLED !== 'true') return undefined;
   const allowHttp = setting(env.CLOUD_TELEMETRY_OTLP_ALLOW_HTTP);
@@ -624,6 +651,7 @@ function sampleRatio(value: string | undefined, fallback: string, name: string) 
   return ratio;
 }
 
+// A bounded label: it becomes the deployment.environment resource attribute and the environment metric dimension.
 function telemetryEnvironment(env: NodeJS.ProcessEnv) {
   const value = setting(env.CLOUD_TELEMETRY_ENVIRONMENT);
   return value !== undefined && /^[a-z][a-z0-9-]{0,31}$/.test(value) ? value : undefined;
@@ -659,6 +687,7 @@ export function telemetryIdentity(
   });
 }
 
+/** `serviceName` overrides `tulipfarm-<app>` when one image runs as several services. */
 export function startTelemetry(build: BuildInfo, options: { serviceName?: string | undefined } = {}) {
   const resource = telemetryIdentity(build, undefined, options.serviceName);
   const service = options.serviceName ?? `tulipfarm-${build.app}`;
@@ -752,6 +781,7 @@ export function startTelemetry(build: BuildInfo, options: { serviceName?: string
         }),
       ]
     : [];
+  // Temporal workflow spans arrive through one sink processor, so they reach the exporter through this one.
   const spanProcessor: SpanProcessor = {
     onStart: (span, parent) => spanProcessors.forEach(processor => processor.onStart(span, parent)),
     onEnd: span => spanProcessors.forEach(processor => processor.onEnd(span)),
@@ -777,11 +807,13 @@ export function startTelemetry(build: BuildInfo, options: { serviceName?: string
     ? [
         new PeriodicExportingMetricReader({
           exporter: new MetricExporter(transport(config.metrics)),
+          // One point per series per minute: Grafana Cloud bills faster exports as extra series.
           exportIntervalMillis: 60000,
           exportTimeoutMillis: 3000,
         }),
       ]
     : [];
+  // Empty lists, not undefined: NodeSDK would otherwise build exporters from OTEL_* variables.
   const sdk = new NodeSDK({
     resource,
     autoDetectResources: false,
@@ -806,6 +838,7 @@ export function startTelemetry(build: BuildInfo, options: { serviceName?: string
         instrumentName,
         aggregation: {
           type: AggregationType.EXPLICIT_BUCKET_HISTOGRAM,
+          // Each bucket is a billed series per label set; keep the list short.
           options: { boundaries: [0.05, 0.25, 0.5, 1, 2.5, 10, 60] },
         },
       })),
@@ -890,6 +923,7 @@ const severity = {
 };
 const backgroundContext = new AsyncLocalStorage<{ job: string; entryPoint: 'scheduler'; run_id: string }>();
 
+/** The "function@file:line" frames of an error's stack from TulipFarm's own code, for the log-only `error.site`. */
 export function errorSite(error: unknown): string | undefined {
   if (!(error instanceof Error) || !error.stack) return undefined;
   const frames = [];
@@ -959,6 +993,10 @@ const knowledgeImportReasons = new Set([
   'unsupported-platform',
 ]);
 
+/**
+ * A workspace reaching its knowledge capacity is an expected limit the source shows as resource-limited, not a service
+ * fault, so it logs as a warning and stays out of error-log alerts. The import counter still records it as an error.
+ */
 const expectedKnowledgeImportFailures = new Set(['quota', 'resource-limited']);
 
 function importLogLevel(outcome: 'skipped' | 'error', errorCode: string) {
@@ -1008,8 +1046,13 @@ export function recordKnowledgeImport(
 }
 
 const agentSetupStatuses: readonly string[] = ['saved', 'active', 'blocked', 'conflict', 'failed'];
+// A stored setup error code such as `setup-access-denied`; it becomes a metric label, so only kebab-case words pass.
 const agentSetupErrorCode = /^[a-z][a-z0-9-]{0,63}$/;
 
+/**
+ * One agent setup that reached a result, with the setup's stored error code when it did not finish. The log line adds
+ * the original error's class and code location; neither the counter nor the log carries ids or content.
+ */
 export function recordAgentSetup(status: string, errorCode: string | null, error?: unknown) {
   try {
     const result = agentSetupStatuses.includes(status) ? status : 'unknown';
@@ -1025,9 +1068,16 @@ export function recordAgentSetup(status: string, errorCode: string | null, error
       ...(error === undefined ? {} : { ...errorAttributes(error), 'error.site': errorSite(error) }),
       ...(code ? { 'error.code': code } : {}),
     });
-  } catch {}
+  } catch {
+    /* Telemetry must not replace the setup result. */
+  }
 }
 
+/**
+ * What an app reconcile repaired: a route, an edge projection, a stale name claim, a name a deleted workspace held,
+ * an unreferenced release, a server endpoint left on the wrong host, a server host nothing uses or whose workspace
+ * was deleted, or a server build output nothing can run again.
+ */
 export const appReconcileRepairs = [
   'route-applied',
   'route-removed',
@@ -1041,6 +1091,7 @@ export const appReconcileRepairs = [
 ] as const;
 export type AppReconcileRepair = (typeof appReconcileRepairs)[number];
 
+/** Counts one repair of drift the app reconcile found. A reconcile that finds no drift adds nothing. */
 export function recordAppReconcileRepair(kind: AppReconcileRepair, count = 1) {
   metrics
     .getMeter(scope)
@@ -1048,6 +1099,10 @@ export function recordAppReconcileRepair(kind: AppReconcileRepair, count = 1) {
     .add(count, { ...dimensions, kind });
 }
 
+/**
+ * Counts a build that settled, with its failure code when it failed, and marks the active span with the same outcome.
+ * A failed build is the app's outcome, not a server error, so the span status stays unset.
+ */
 export function recordAppBuild(failureCode: string | null) {
   const outcome = failureCode === null ? 'succeeded' : 'failed';
   const code = failureCode === null ? 'none' : safeFailureCode(failureCode) ? failureCode : 'unknown';
@@ -1058,6 +1113,10 @@ export function recordAppBuild(failureCode: string | null) {
   trace.getActiveSpan()?.setAttributes({ outcome, ...(failureCode === null ? {} : { failure_code: code }) });
 }
 
+/**
+ * Counts an hour of app usage that could not be read: publisher traffic, which holds back that hour and later ones, or
+ * host compute, which a later run charges.
+ */
 export function recordAppUsageReadFailure(source: 'traffic' | 'compute') {
   metrics
     .getMeter(scope)
@@ -1070,6 +1129,10 @@ export function recordAppUsageReadFailure(source: 'traffic' | 'compute') {
 export const appKeyOutcomes = ['valid', 'invalid', 'missing-refused', 'unconfigured'] as const;
 export type AppKeyOutcome = (typeof appKeyOutcomes)[number];
 
+/**
+ * Counts each app data call by what its app key showed. `missing-refused` calls presented no key and were refused.
+ * `unconfigured` means this process has no root key.
+ */
 export function recordAppKeyCheck(outcome: AppKeyOutcome) {
   metrics
     .getMeter(scope)
@@ -1077,6 +1140,11 @@ export function recordAppKeyCheck(outcome: AppKeyOutcome) {
     .add(1, { ...dimensions, outcome });
 }
 
+/**
+ * Counts one workspace authorization lock acquisition by mode and outcome, and the lock waits it retried. `failed`
+ * means the wait still timed out once its retries were spent, so the request saw the lock error. A lock that needed
+ * retries is also marked on the active span, and a failure is logged.
+ */
 export function recordAuthorizationLock(
   mode: 'read' | 'write',
   outcome: AuthorizationLockOutcome,
@@ -1106,13 +1174,16 @@ export function recordAuthorizationLock(
     };
     trace.getActiveSpan()?.setAttributes(attributes);
     if (outcome === 'failed') log('warn', 'dependency', 'authorization_lock_failed', attributes);
-  } catch {}
+  } catch {
+    /* Telemetry must not replace the lock result. */
+  }
 }
 
 export interface KnowledgeSyncSnapshot {
   failedItems: number;
   failedSources: number;
   stalledSources: number;
+  // Sources whose owner must reconnect the account, and repositories that need permission or lost access.
   reconnectSources: number;
   permissionRepositories: number;
   lostRepositories: number;
@@ -1166,6 +1237,7 @@ export function createKnowledgeSyncMetrics() {
 type GlobalMeterProvider = ReturnType<typeof metrics.getMeterProvider>;
 type LogRecordCounter = ReturnType<ReturnType<GlobalMeterProvider['getMeter']>['createCounter']>;
 
+// Keyed by provider so a counter created before the SDK starts, or by a replaced provider, is not reused.
 const logRecordCounters = new WeakMap<GlobalMeterProvider, LogRecordCounter>();
 
 function logRecordCounter(): LogRecordCounter {
@@ -1181,6 +1253,7 @@ function logRecordCounter(): LogRecordCounter {
 export function log(level: Level, category: Category, event: Event, attributes: Attributes = {}) {
   const safe = Object.fromEntries(Object.entries(attributes).filter(([key, value]) => safeAttribute(key, value, true)));
   const active = trace.getSpan(context.active())?.spanContext();
+  // trace_sampled says whether trace_id can be found in the trace backend; unsampled ids were never exported.
   const sampled = active ? { trace_sampled: (active.traceFlags & TraceFlags.SAMPLED) === TraceFlags.SAMPLED } : {};
   const fields = { ...dimensions, ...backgroundContext.getStore(), ...safe, category, commit: buildCommit, ...sampled };
   process.stdout.write(
@@ -1206,6 +1279,7 @@ function callMetrics(
   const labels = { ...dimensions, category, operation, outcome, ...attributes };
   const meter = metrics.getMeter(scope);
   meter.createCounter('call_count', { description: 'Completed calls, including failures' }).add(1, labels);
+  // HTTP latency is already in cloud_http_request_duration; a second histogram would double its series.
   if (category === 'http') return;
   meter.createHistogram('call_time', { unit: 's', description: 'End-to-end call latency' }).record(seconds, labels);
 }
@@ -1218,7 +1292,9 @@ export async function observeWorkspaceConnection<T>(phase: 'wait' | 'hold', call
     span = trace.getTracer(scope).startSpan(`workspace.connection.${phase}`, {
       attributes: { category: 'dependency', operation: `workspace.connection.${phase}`, 'build.commit': buildCommit },
     });
-  } catch {}
+  } catch {
+    /* Diagnostics must not prevent checkout or release. */
+  }
   try {
     return await call();
   } catch (error) {
@@ -1241,19 +1317,28 @@ export async function observeWorkspaceConnection<T>(phase: 'wait' | 'hold', call
       span?.setAttribute('duration_ms', seconds * 1000);
       if (outcome !== 'success') span?.setStatus({ code: SpanStatusCode.ERROR });
     } catch {
+      /* Preserve the transaction result if telemetry fails. */
     } finally {
       try {
         span?.end();
-      } catch {}
+      } catch {
+        /* Export failures must not replace storage errors. */
+      }
     }
   }
 }
 
+/**
+ * Spans one step of a request so time spent there is not left unattributed. The span carries only its name, the build
+ * commit and an outcome: `success`, the error's string `code` when it has one, or `error`. No metrics, no logs.
+ */
 export async function observeStep<T>(name: string, call: () => Promise<T>): Promise<T> {
   let span: Span | undefined;
   try {
     span = trace.getTracer(scope).startSpan(name, { attributes: { 'build.commit': buildCommit } });
-  } catch {}
+  } catch {
+    /* Diagnostics must not prevent the step. */
+  }
   let outcome = 'success';
   try {
     return await call();
@@ -1266,10 +1351,16 @@ export async function observeStep<T>(name: string, call: () => Promise<T>): Prom
       span?.setAttribute('outcome', outcome);
       if (outcome !== 'success') span?.setStatus({ code: SpanStatusCode.ERROR });
       span?.end();
-    } catch {}
+    } catch {
+      /* Export failures must not replace the step's result. */
+    }
   }
 }
 
+/**
+ * Event-loop delay and utilisation, heap and CPU for this process: one series each, read at every export.
+ * Event-loop delay covers only the interval since the previous export.
+ */
 export function createRuntimeMetrics(resolutionMs = 20) {
   const meter = metrics.getMeter(scope);
   const delay = monitorEventLoopDelay({ resolution: resolutionMs });
@@ -1293,6 +1384,7 @@ export function createRuntimeMetrics(resolutionMs = 20) {
   });
   const observables = [p99, max, utilization, heap, cpu];
   const callback: BatchObservableCallback = result => {
+    // The histogram reports nanoseconds and is empty until the loop has run for one resolution period.
     if (delay.count > 0) {
       result.observe(p99, delay.percentile(99) / 1e9, dimensions);
       result.observe(max, delay.max / 1e9, dimensions);
@@ -1323,6 +1415,7 @@ export type TemporalSlotReading = {
 const temporalSlotReaders = new Set<() => Iterable<TemporalSlotReading>>();
 let temporalSlotsRegistered = false;
 
+/** Reports used and configured task slots of running Temporal workers; task queue names are fixed per deployment. */
 export function observeTemporalSlots(read: () => Iterable<TemporalSlotReading>): () => void {
   temporalSlotReaders.add(read);
   if (!temporalSlotsRegistered) {
@@ -1343,7 +1436,9 @@ export function observeTemporalSlots(read: () => Iterable<TemporalSlotReading>):
               result.observe(used, reading.used, labels);
               result.observe(limit, reading.limit, labels);
             }
-          } catch {}
+          } catch {
+            /* A stopped worker must not prevent the other readings. */
+          }
         }
       },
       [used, limit],
@@ -1352,6 +1447,7 @@ export function observeTemporalSlots(read: () => Iterable<TemporalSlotReading>):
   return () => temporalSlotReaders.delete(read);
 }
 
+/** Time a Temporal activity attempt waited between being scheduled and starting on this worker. */
 export function recordTemporalScheduleToStart(taskQueue: string, seconds: number) {
   try {
     metrics
@@ -1361,7 +1457,9 @@ export function recordTemporalScheduleToStart(taskQueue: string, seconds: number
         description: 'Delay between scheduling an activity attempt and a worker starting it',
       })
       .record(Math.max(0, seconds), { ...dimensions, task_queue: taskQueue, kind: 'activity' });
-  } catch {}
+  } catch {
+    /* Telemetry must not fail the activity. */
+  }
 }
 
 export type WorkspaceAdmissionReading = {
@@ -1374,6 +1472,7 @@ export type WorkspaceAdmissionReading = {
 const admissionReaders = new Set<() => WorkspaceAdmissionReading>();
 let admissionRegistered = false;
 
+/** Reports workspace-storage transaction admission: admitted, queued and the configured limit, summed over runtimes. */
 export function observeWorkspaceAdmission(read: () => WorkspaceAdmissionReading): () => void {
   admissionReaders.add(read);
   if (!admissionRegistered) {
@@ -1392,7 +1491,9 @@ export function observeWorkspaceAdmission(read: () => WorkspaceAdmissionReading)
           try {
             const reading = reader();
             for (const key of Object.keys(total) as (keyof typeof total)[]) total[key] += reading[key];
-          } catch {}
+          } catch {
+            /* A closed runtime must not prevent the other readings. */
+          }
         }
         for (const [state, work, value] of [
           ['active', 'request', total.active - total.activeBackground],
@@ -1409,6 +1510,7 @@ export function observeWorkspaceAdmission(read: () => WorkspaceAdmissionReading)
   return () => admissionReaders.delete(read);
 }
 
+/** Counts transactions refused admission or a connection; `reason` is a fixed storage error code. */
 export function recordWorkspaceAdmissionRejection(reason: string, background: boolean) {
   try {
     metrics
@@ -1417,7 +1519,9 @@ export function recordWorkspaceAdmissionRejection(reason: string, background: bo
         description: 'Workspace transactions refused before running',
       })
       .add(1, { ...dimensions, reason, work: background ? 'background' : 'request' });
-  } catch {}
+  } catch {
+    /* Telemetry must not replace the storage error. */
+  }
 }
 
 export const backgroundJobs = [
@@ -1473,6 +1577,7 @@ export const backgroundJobs = [
 ] as const;
 export type BackgroundJob = (typeof backgroundJobs)[number];
 
+/** True inside a scheduled background job run, so shared resources can serve requests ahead of it. */
 export function inBackgroundJob() {
   return backgroundContext.getStore() !== undefined;
 }
@@ -1509,6 +1614,8 @@ export function createBackgroundJob(job: BackgroundJob, intervalSeconds: number)
       attributes,
       parent: trace.setSpan(ROOT_CONTEXT, span),
       finish(result: 'success' | 'error', error?: unknown) {
+        // Lock and connection contention clears on the next run, so it is a skipped run rather than a fault. It
+        // does not count as a success, so the success age still shows contention that lasts.
         const outcome = result === 'error' && transientFailure(error) ? 'skipped' : result;
         lastCompletion = Date.now() / 1000;
         if (outcome === 'success') lastSuccess = lastCompletion;
@@ -1526,6 +1633,7 @@ export function createBackgroundJob(job: BackgroundJob, intervalSeconds: number)
             duration_ms: seconds * 1000,
             ...details,
           });
+          // Scheduled jobs run outside HTTP requests and Temporal activities, so nothing else reports them.
           captureException(error);
         } else if (outcome === 'skipped') {
           const details = errorAttributes(error);
@@ -1641,6 +1749,7 @@ export async function observeDependency<T>(
     });
 }
 
+/** Measures each HTTP attempt through response headers without reading or wrapping its body. */
 const dependencyFetchContext = new AsyncLocalStorage<boolean>();
 export function observeFetch(
   provider: DependencyProvider,
@@ -1662,8 +1771,10 @@ export function observeFetch(
         );
 }
 
+/** Fields a failed chat stage adds to its log line; they name what failed, never its content or identifiers. */
 export type ChatStageFailure = { tool?: string; 'source.kinds'?: string; 'error.type'?: string };
 
+/** The distinct source kinds, sorted and comma-joined, for a log line. Kinds are a fixed vocabulary and carry no ids. */
 export function sourceKinds(sources: readonly { kind: string }[]) {
   return [...new Set(sources.map(source => source.kind))].sort().join(',');
 }
@@ -1699,13 +1810,19 @@ export async function observeChatStage<T>(
   }
 }
 
+/** `send` starts a reply from the send request; `sweep` is the background recovery path. */
 export type ChatDispatchSource = 'send' | 'sweep';
+/** The active trace id and whether it was sampled, for storing beside the record it produced. */
 export function activeTrace(): { traceId: string; sampled: boolean } | undefined {
   const active = trace.getSpan(context.active())?.spanContext();
   if (!active || !isSpanContextValid(active)) return undefined;
   return { traceId: active.traceId, sampled: (active.traceFlags & TraceFlags.SAMPLED) === TraceFlags.SAMPLED };
 }
 
+/**
+ * Runs a reply dispatch under a trace that is always kept. A send already runs in a kept request trace and continues
+ * it; a sweep, or any unsampled caller, starts a `chat.turn` root linked to the span that dispatched it.
+ */
 export async function withChatTurnRoot<T>(source: ChatDispatchSource, call: () => Promise<T>): Promise<T> {
   const parent = trace.getSpan(context.active())?.spanContext();
   const valid = parent !== undefined && isSpanContextValid(parent);
@@ -1728,6 +1845,10 @@ export async function withChatTurnRoot<T>(source: ChatDispatchSource, call: () =
     span.end();
   }
 }
+/**
+ * Why a turn was due: `undispatched` never started; `unclaimed` started but no worker claimed it within the grace;
+ * `retry` waits out a failed attempt; `expired` lost its worker lease; `waiting` polls an external action.
+ */
 export const chatDispatchReasons = ['undispatched', 'unclaimed', 'retry', 'expired', 'waiting'] as const;
 export type ChatDispatchReason = (typeof chatDispatchReasons)[number];
 export function recordChatDispatch(
@@ -1750,6 +1871,10 @@ export type DispatchSkipper =
   | 'knowledge'
   | 'keep-knowledge'
   | 'knowledge-retention';
+/**
+ * A background dispatcher skipped a workspace because its storage schema is outside the running release's
+ * compatibility window. Work for that workspace stalls until it is migrated, so any sustained rate needs attention.
+ */
 export function recordDispatchSkip(
   dispatcher: DispatchSkipper,
   reason: 'incompatible_version' | 'updating' = 'incompatible_version',
@@ -1814,13 +1939,16 @@ export type ChatDetailPhase =
   | 'credit-usage-lock';
 type ChatReplyCategory = 'model' | 'tools' | 'db';
 type ChatReplySums = Record<ChatReplyCategory, number> & { tools_used: boolean };
+/** Final turn timing read from tf_conversation_turns after the transition that ended the reply. */
 export type ChatReplyFinal = {
   status: 'completed' | 'failed' | 'blocked' | 'cancelled';
   totalSeconds: number;
+  /** From the send request reaching the API until its message was saved; null when no send request was recorded. */
   sendSeconds: number | null;
   queueSeconds: number;
   firstTextSeconds: number | null;
   attempts: number;
+  /** The turn's stored error code, a fixed machine code; only its bounded class becomes a label. */
   errorCode?: string | null | undefined;
   runtime?: ChatReplyRuntime | undefined;
 };
@@ -1831,10 +1959,14 @@ type ChatReplyClock = {
   active: Record<ChatReplyCategory, number>;
   sums: ChatReplySums;
   final?: ChatReplyFinal | undefined;
+  /** Bounded code of this attempt's failure, used when the turn stores only a generic code. */
   cause?: string | undefined;
+  /** Route model of the first reply request that streamed output, else of the first reply request; labels `first_text`. */
   model?: string | undefined;
   requested?: string | undefined;
+  /** Who pays for `model`, else for `requested`. */
   billing?: BillingSource | undefined;
+  /** Route models of the chat call that failed and of the fallback that then answered the reply, with who pays for each. */
   fallback?:
     | {
         from: string;
@@ -1857,6 +1989,10 @@ const chatMeasurement = new AsyncLocalStorage<ChatMeasurement>();
 export const chatReplySegments = ['total', 'first_text', 'send', 'queue', 'model', 'tools', 'db', 'overhead'] as const;
 export const chatReplyBuckets = [0.1, 0.25, 0.5, 1, 1.5, 2, 3, 5, 8, 12, 20, 30, 60, 120, 300] as const;
 
+/**
+ * Sums are a union of intervals: nested or concurrent phases of one category count once, and tool time excludes model
+ * calls made inside a tool, so `model` and `tools` never overlap. Database time may overlap tools.
+ */
 function tickChatReply(clock: ChatReplyClock) {
   const now = performance.now();
   const seconds = (now - clock.since) / 1000;
@@ -1893,6 +2029,7 @@ function chatReplyCategory(phase: ChatDetailPhase): ChatReplyCategory | undefine
   return undefined;
 }
 
+// A retried attempt usually lands on the same worker; carry its sums so the final record covers every attempt.
 const chatReplyCarry = new Map<string, ChatReplySums & { at: number }>();
 const chatReplyCarryLimit = 1000;
 const chatReplyCarryMs = 60 * 60 * 1000;
@@ -1946,6 +2083,7 @@ function finishChatReply(clock: ChatReplyClock) {
   for (const segment of chatReplySegments) {
     const value = values[segment];
     if (value === undefined) continue;
+    // Only first_text is split by model, so its p95 can be compared per model without multiplying every segment.
     histogram.record(value, {
       ...dimensions,
       segment,
@@ -2019,10 +2157,15 @@ function stopReasonOf(code: string): ChatStopReason | undefined {
     (modelErrorClasses as readonly string[]).includes(code)
   )
     return 'provider-error';
+  // PostgreSQL SQLSTATE classes for connections, transaction rollback, resources, lock state and shutdown.
   if (databaseStopCodes.has(code) || /^(08|25|40|53|55|57)[0-9A-Z]{3}$/.test(code)) return 'database';
   return undefined;
 }
 
+/**
+ * Bounded reason a chat reply ended without an answer. The turn's stored code wins; a generic code such as
+ * `attempts-exhausted` falls back to the bounded code of the failure that ended the last attempt.
+ */
 export function chatStopReason(errorCode: string | null | undefined, cause?: string): ChatStopReason {
   const stored = typeof errorCode === 'string' ? stopReasonOf(errorCode) : undefined;
   if (stored) return stored;
@@ -2030,6 +2173,7 @@ export function chatStopReason(errorCode: string | null | undefined, cause?: str
   return 'other';
 }
 
+/** One chat reply that ended failed, without a final answer. Labels are the bounded reason and runtime only. */
 function recordChatReplyStopped(errorCode: string | null | undefined, runtime: ChatReplyRuntime, cause?: string) {
   const reason = chatStopReason(errorCode, cause);
   const code = telemetryErrorCode(errorCode) ?? telemetryErrorCode(cause);
@@ -2042,11 +2186,16 @@ function recordChatReplyStopped(errorCode: string | null | undefined, runtime: C
   });
 }
 
+/** Notes the bounded code of the failure that ended this reply attempt, for `chat.reply-stopped`. */
 export function noteChatReplyCause(code: string | undefined) {
   const clock = chatMeasurement.getStore()?.reply;
   if (clock && code) clock.cause = code;
 }
 
+/**
+ * Measures one reply attempt and records its database transaction count and time when it ends. `reply` is an in-process key, such as the turn ID, that joins retried attempts; it is
+ * never exported. The reply duration is recorded only after `noteChatReplyFinal`.
+ */
 export async function withChatMeasurements<T>(call: () => Promise<T>, reply?: string): Promise<T> {
   if (chatMeasurement.getStore()) return call();
   const clock: ChatReplyClock = {
@@ -2066,6 +2215,10 @@ export async function withChatMeasurements<T>(call: () => Promise<T>, reply?: st
   });
 }
 
+/**
+ * Measures one chat send request: records `send-request` for the `waitedMs` the request spent before its handler
+ * (authentication, session and body parsing), then the storage and write phases inside `call` with purpose `send`.
+ */
 export async function withChatSendMeasurements<T>(waitedMs: number, call: () => Promise<T>): Promise<T> {
   if (chatMeasurement.getStore()) return call();
   const state: ChatMeasurement = {
@@ -2088,13 +2241,16 @@ export function chatReplyMeasured() {
   return state !== undefined && state.purpose !== 'send';
 }
 
+/** Call inside the transaction that moved the turn to a final state; `guardChatReplyFinal` drops it on rollback. */
 export function noteChatReplyFinal(final: ChatReplyFinal) {
   const state = chatMeasurement.getStore();
   if (state) state.reply.final = final;
 }
 
+/** Timing columns of a finished tf_conversation_turns row, as written by its timing trigger. */
 export type ChatReplyTiming = {
   status: ChatReplyFinal['status'];
+  /** When the send request reached the API; null for turns saved without one or before it was recorded. */
   requestedAt: Date | null;
   startedAt: Date;
   claimedAt: Date | null;
@@ -2108,6 +2264,12 @@ export type ChatReplyTiming = {
   runtime?: ChatReplyRuntime | undefined;
 };
 
+/**
+ * Total runs from the send request reaching the API (or the saved user message when no request was recorded) to the
+ * final state, minus time waiting on a person (approvals, questions), on Slack or MCP, and while inactive, so `total`
+ * and `overhead` only hold time the reply could make progress. `send` is the request's time before the message was
+ * saved; `queue` starts at the save, so `send` counts toward `overhead`.
+ */
 export function chatReplyFinal(timing: ChatReplyTiming): ChatReplyFinal {
   const started = timing.startedAt.getTime();
   const sendSeconds = timing.requestedAt === null ? null : Math.max(0, (started - timing.requestedAt.getTime()) / 1000);
@@ -2140,6 +2302,7 @@ export async function guardChatReplyFinal<T>(call: () => Promise<T>): Promise<T>
   }
 }
 
+/** Real tool execution in a reply. UI-only steps such as `present.choice` do not use it. */
 export function observeChatTool<T>(call: () => Promise<T>): Promise<T> {
   const clock = chatMeasurement.getStore()?.reply;
   if (clock) clock.sums.tools_used = true;
@@ -2148,6 +2311,7 @@ export function observeChatTool<T>(call: () => Promise<T>): Promise<T> {
 
 type ChatInstruments = { detail: Histogram; dbTransactions: Histogram; dbDuration: Histogram };
 
+// Keyed by provider so instruments created before the SDK starts, or by a replaced provider, are not reused.
 const chatInstrumentCache = new WeakMap<MeterProvider, ChatInstruments>();
 const chatTracerCache = new WeakMap<TracerProvider, Tracer>();
 
@@ -2188,6 +2352,7 @@ function recordChatDatabase(database: ChatDatabase) {
   });
 }
 
+/** Counts one database transaction, including its wait for a connection, toward the current reply's totals. */
 export async function observeChatTransaction<T>(call: () => Promise<T>): Promise<T> {
   const state = chatMeasurement.getStore();
   if (!state) return call();
@@ -2218,6 +2383,7 @@ function finishChatDetail(
 ) {
   const seconds = (performance.now() - start) / 1000;
   chatInstruments().detail.record(seconds, { ...dimensions, phase, purpose: state.purpose, outcome });
+  // A reply runs many phases; the histogram and span cover routine ones, so only slow or failed phases are logged.
   if (outcome === 'success' && seconds * 1000 < chatDetailLogMs) return;
   log('info', 'activity', 'call_completed', {
     operation: `chat.detail.${phase}`,
@@ -2235,6 +2401,7 @@ function failChatDetail(span: Span, error: unknown) {
   return details;
 }
 
+// The sampler ignores attributes, so they are only built for spans that will be recorded.
 function startChatDetailSpan(phase: ChatDetailPhase, state: ChatMeasurement): Span {
   const name = `chat.detail.${phase}`;
   const span = chatTracer().startSpan(name);
@@ -2356,6 +2523,10 @@ export function recordChatRequestSizes(sizes: Partial<Record<(typeof chatRequest
 }
 
 export type ChatCompletionCheckOutcome = 'skipped_no_tools' | 'done' | 'continue' | 'error' | 'exhausted';
+/**
+ * One completion-check outcome of a chat reply. A reply records `skipped_no_tools` once, or each check it ran, and
+ * `exhausted` when the check still wanted more work after the last correction and the reply ended with its blocker.
+ */
 export function recordChatCompletionCheck(outcome: ChatCompletionCheckOutcome, reason?: string) {
   metrics
     .getMeter(scope)
@@ -2368,8 +2539,13 @@ export function recordChatCompletionCheck(outcome: ChatCompletionCheckOutcome, r
   });
 }
 
+/** What an app chat's reply did to its app: changed and built it, changed it, built it, only read it, or nothing. */
 const chatAppTurnTools = ['changed_built', 'changed', 'built', 'read', 'none'] as const;
 export type ChatAppTurnTools = (typeof chatAppTurnTools)[number];
+/**
+ * One finished reply of an app's chat. `stateRead` says whether the reply started by reading the app's state, and
+ * `claimReplaced` whether an edit or build the reply claimed, but no tool made, was replaced by a plain stop.
+ */
 export function recordChatAppTurn(turn: { tools: ChatAppTurnTools; stateRead: boolean; claimReplaced: boolean }) {
   const attributes = {
     'chat.app.tools': turn.tools,
@@ -2401,6 +2577,10 @@ export function recordChatDiscovery(counts: { offered: number; loaded: number; a
 }
 
 export type ChatContextCompactionOutcome = 'summarised' | 'stubbed';
+/**
+ * One mid-reply context compaction: estimated input tokens that triggered it and after it, the model window, and how
+ * many older tool results were summarised or stubbed and loaded tool definitions pruned. Counts only, never content.
+ */
 export function recordChatContextCompaction(compaction: {
   triggerTokens: number;
   window: number;
@@ -2469,6 +2649,7 @@ export type ChatLatencySnapshot = {
   attempts: number;
 };
 
+/** Each snapshot replaces the previous full scan; it is not a stream of new observations. */
 export function createChatLatencyMetrics() {
   let latest: { snapshot: ChatLatencySnapshot; at: number } | undefined;
   const meter = metrics.getMeter(scope);
@@ -2540,6 +2721,11 @@ export async function observeCall<T>(
     });
 }
 
+/**
+ * Observes one recognition of an image or page, or one delivery of a generated image to Slack: a span and call metrics
+ * with the unit kind, media type, size and outcome. A model call inside it is observed by `observeInference`; nothing
+ * about the content is recorded.
+ */
 export async function observeMedia<T>(
   operation: 'media.recognize' | 'media.deliver',
   attributes: MediaAttributes,
@@ -2580,9 +2766,15 @@ export async function observeMedia<T>(
 
 export type ToolRuntime = 'chat' | 'task' | 'slack' | 'agent';
 export type ToolOutcome = 'success' | 'error' | 'result_error' | 'waiting' | 'blocked';
+/**
+ * `error` is a call that threw or a dispatch that failed; `result_error` is a call that returned a structured failure,
+ * such as an unavailable source, which the chat shows as failed. `errorType` names a failure that the dispatcher caught
+ * and reported as a returned outcome.
+ */
 export type ToolObservation = { outcome: ToolOutcome; errorCode?: unknown; errorType?: string; issues?: unknown };
 
 const loggedToolFailures = new WeakSet<object>();
+/** True when `observeTool` already logged this thrown error, so a caller that catches it must not log it again. */
 export function toolFailureLogged(error: unknown) {
   return typeof error === 'object' && error !== null && loggedToolFailures.has(error);
 }
@@ -2592,6 +2784,7 @@ function issueCodes(error: unknown) {
   return issueList(error.issues);
 }
 
+// Paths and codes only: an issue's message can quote the rejected value.
 function issueList(issues: unknown) {
   if (!Array.isArray(issues)) return undefined;
   return issues
@@ -2642,6 +2835,7 @@ export async function observeTool<T>(
         const seconds = (performance.now() - start) / 1000;
         if (failed) {
           errorCode ??= 'unclassified';
+          // A returned failure has no exception type; its bounded code stands in so error_type stays low-cardinality.
           if (outcome === 'result_error') failure ??= errorCode;
           span.setStatus({ code: SpanStatusCode.ERROR });
           span.setAttribute('error.code', errorCode);
@@ -2666,6 +2860,7 @@ export async function observeTool<T>(
     });
 }
 
+/** Records a chat's post-reply title step. A failure or timeout logs one warning with a bounded error code. */
 export function recordTitleGeneration(outcome: TitleGenerationOutcome, seconds: number, errorCode?: string) {
   callMetrics('activity', 'chat.title', outcome, seconds);
   const failed = outcome === 'failed' || outcome === 'timeout';
@@ -2677,6 +2872,10 @@ export function recordTitleGeneration(outcome: TitleGenerationOutcome, seconds: 
   });
 }
 
+/**
+ * Records one chat sub-agent that ended. Only its kind, outcome, duration, and credits are kept; never its name, task,
+ * report, or any identifier.
+ */
 export function recordSubagent(
   kind: 'saved' | 'helper',
   outcome: 'done' | 'failed' | 'timed-out' | 'stopped',
@@ -2697,8 +2896,13 @@ export function recordSubagent(
   });
 }
 
+/** Why a task failed: its stored failure code, the error behind it and, for an access refusal, the check's name. */
 export type TaskFailure = { code: string; taskId: string; error?: unknown; check?: string };
 
+/**
+ * Records a task status change. A failure carries its `failure_code` on the metric, log line and active span, and the
+ * log line and span also carry the error's type, code and origin.
+ */
 export function recordTaskTransition(status: 'started' | 'paused' | 'failed' | 'completed', failure?: TaskFailure) {
   const failureCode =
     status === 'failed' ? (failure && safeFailureCode(failure.code) ? failure.code : 'unknown') : undefined;
@@ -2727,6 +2931,7 @@ export function recordTaskTransition(status: 'started' | 'paused' | 'failed' | '
   });
 }
 
+/** `alwaysSample` keeps the request's trace regardless of the ratio, for routes such as a chat send that start a reply. */
 export function startHttp(method: string, route: string, options: { alwaysSample?: boolean } = {}) {
   const safeMethod = /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT)$/.test(method) ? method : '_OTHER';
   const attributes = { 'http.request.method': safeMethod, 'http.route': route, 'build.commit': buildCommit };
@@ -2793,6 +2998,7 @@ export function startHttp(method: string, route: string, options: { alwaysSample
   };
 }
 
+// Error reporting, product analytics, and flags go to @tulipfarm/extensions slots; each is a no-op by default.
 export function captureException(error: unknown, distinctId?: string) {
   reportError(error, distinctId);
 }
@@ -2806,6 +3012,11 @@ export function captureEvent(
   captureAnalytics({ event, distinctId, properties, ...(groups ? { groups } : {}) });
 }
 
+/**
+ * Records a product event declared in @tulipfarm/config/analytics-events. Undeclared properties
+ * and values of the wrong type are dropped, so free text never leaves the process. A workspace
+ * event is attached to the `workspace` group. Without the user, the workspace is the actor.
+ */
 export function trackEvent<E extends AnalyticsEventName>(
   event: E,
   actor: { readonly userId?: string | null; readonly workspaceId?: string | null },
@@ -2824,6 +3035,7 @@ export function trackEvent<E extends AnalyticsEventName>(
   });
 }
 
+/** Stores a workspace's analytics group properties: its name, slug and creation time. */
 export function identifyWorkspace(workspace: {
   readonly id: string;
   readonly name?: string;
@@ -2842,6 +3054,7 @@ export function identifyWorkspace(workspace: {
   });
 }
 
+/** Stores a person's analytics properties. Only the email's domain is stored, never the email. */
 export function identifyUser(user: { readonly id: string; readonly email?: string | null }) {
   const domain = emailDomain(user.email ?? undefined);
   identifyAnalyticsPerson({ distinctId: user.id, properties: { ...(domain && { email_domain: domain }) } });
@@ -2850,6 +3063,7 @@ export function identifyUser(user: { readonly id: string; readonly email?: strin
 const flagFailure = (operation: string) => (error: unknown) =>
   log('warn', 'dependency', 'call_failed', { operation, outcome: 'fallback', ...errorAttributes(error) });
 
+// A workspace flag ignores the user, so its lookup and cache are shared by every member.
 function contextFor(
   scope: FeatureFlagScope,
   user: FlagUserInput | null,
@@ -2860,6 +3074,13 @@ function contextFor(
   return resolveFlagContext(scope === 'user' ? (user ?? undefined) : undefined, workspace, onError);
 }
 
+/**
+ * Resolves a flag: the registered flag provider when it returns a boolean, else the flag's env
+ * override, FEATURE_FLAGS_OFF, and its declared default (see @tulipfarm/config/feature-flags).
+ * The flag's scope decides who it is evaluated for: a `workspace` flag ignores `user`, a `global`
+ * flag ignores both. Missing attributes come from the registered flag subject resolver.
+ * A provider failure is logged and falls back. Unknown flags are off.
+ */
 export async function isFeatureEnabled(
   flag: FeatureFlag,
   user: FlagUserInput | null,
@@ -2869,6 +3090,11 @@ export async function isFeatureEnabled(
   return (await featureFlagAnswer(flag, user, workspace, env)).enabled;
 }
 
+/**
+ * {@link isFeatureEnabled} plus whether the registered provider answered for a fully resolved
+ * subject. Only such an answer is worth caching: an env answer costs nothing, and a fallback after
+ * a provider or subject failure should be retried.
+ */
 export async function featureFlagAnswer(
   flag: FeatureFlag,
   user: FlagUserInput | null,
@@ -2899,6 +3125,10 @@ export async function featureFlagAnswer(
   return { enabled: configuredFeatureFlag(flag, env), fromProvider: false };
 }
 
+/**
+ * Every registered flag for one subject, as a serializable snapshot for a client such as the web
+ * app. Each scope is one provider call when the provider supports `evaluateMany`.
+ */
 export async function featureFlagSnapshot(
   user: FlagUserInput,
   workspace?: FlagWorkspaceInput,
@@ -2948,10 +3178,12 @@ export async function featureFlagSnapshot(
   ) as FeatureFlagSnapshot;
 }
 
+/** Counts and logs what an optional fallback model did for one failed primary model call. */
 export function recordModelFallback(
   outcome: ModelFallbackOutcome,
   primary: { provider: string; model: string; errorClass: string },
   fallback?: { provider: string; model: string },
+  /** Why the chat model failed, in the words the chat shows; never provider text. */
   reason?: ModelFallbackReason,
 ) {
   const labels = {
@@ -2983,7 +3215,9 @@ export function recordModelFallback(
       .getMeter(scope)
       .createCounter('gen_ai_model_fallback', { description: 'Fallback decisions after a failed model call' })
       .add(1, labels);
-  } catch {}
+  } catch {
+    /* Telemetry must not change the reply. */
+  }
   log(outcome === 'used' ? 'warn' : outcome === 'failed' ? 'error' : 'info', 'inference', 'call_completed', {
     operation: 'chat.model-fallback',
     ...labels,
@@ -2998,10 +3232,16 @@ export function withTelemetryContext<T>(parent: Context, call: () => T): T {
 export async function observeInference<T>(
   model: { provider: string; model: string; operation: 'chat' | 'embeddings' | 'image_generation' },
   call: (report: {
+    /** Records counts, sizes, the media type and the outcome of an image call on its span and failure log. */
     media: (values: MediaAttributes) => void;
     firstToken: () => void;
     usage: (input: number, output: number) => void;
+    /**
+     * Records why a successful call's usage is unknown, with the usage object the provider sent, if any.
+     * A successful chat call that reports neither is counted as unknown with reason `missing`.
+     */
     usageUnknown: (reason: ModelUsageUnknownReason, providerUsage?: unknown) => void;
+    /** Marks the call failed; pass the failure so its classification and provider details are logged. */
     error: (error?: unknown) => void;
   }) => Promise<T>,
 ): Promise<T> {
@@ -3028,6 +3268,7 @@ export async function observeInference<T>(
         let usage: { input: number; output: number } | undefined;
         let unknownUsage: { reason: ModelUsageUnknownReason; shape: string | undefined } | undefined;
         const meter = metrics.getMeter(scope);
+        // A stream can report an error before the call throws its classified failure, so the failure is logged once, at the end.
         let failure: unknown;
         const fail = (error?: unknown) => {
           outcome = 'error';
@@ -3138,7 +3379,9 @@ export async function observeInference<T>(
                   description: 'Successful model calls by whether the provider reported readable token usage',
                 })
                 .add(1, { ...labels, model_usage: reported ? 'reported' : 'unknown' });
-            } catch {}
+            } catch {
+              /* Telemetry must not change the reply. */
+            }
             if (!reported)
               log('warn', 'inference', 'call_failed', {
                 ...attributes,
@@ -3151,6 +3394,7 @@ export async function observeInference<T>(
           }
           span.setAttribute('outcome', outcome);
           const { traceId, spanId } = span.spanContext();
+          // Prompt, completion, and tool text are never sent.
           captureAnalytics({
             event: model.operation === 'embeddings' ? '$ai_embedding' : '$ai_generation',
             distinctId: traceId,

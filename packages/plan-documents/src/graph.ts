@@ -8,6 +8,7 @@ export type PlanGraphTask = {
 
 export type PlanGraphLine = { depth: number; text: string };
 
+/** Above this many work tasks the graph shows groups only, so it stays legible on one page. */
 export const planGraphWorkTaskLimit = 40;
 
 export function mermaidNodeId(key: string): string {
@@ -24,6 +25,7 @@ const labelEntities: Record<string, string> = {
   '`': '#96;',
 };
 
+/** Escapes a label for a quoted Mermaid string with Mermaid's `#…;` entity codes. */
 export function mermaidLabel(text: string): string {
   const escaped = text
     .replace(/\s+/g, ' ')
@@ -62,6 +64,10 @@ function edgeLines(edges: Iterable<[string, string]>): string[] {
   return lines;
 }
 
+/**
+ * Mermaid `flowchart TD` source for a plan: groups become subgraphs, work tasks nodes, and each dependency an edge from
+ * the task waited for. With more than {@link planGraphWorkTaskLimit} work tasks it collapses to top-level groups.
+ */
 export function planGraphMermaid(tasks: readonly PlanGraphTask[]): string {
   const { byKey, children, ancestors } = index(tasks);
   const work = tasks.filter(task => task.kind === 'work');
@@ -98,6 +104,7 @@ export function planGraphMermaid(tasks: readonly PlanGraphTask[]): string {
   const edges: [string, string][] = [];
   for (const task of tasks)
     for (const dependency of task.dependsOn) {
+      // Mermaid cannot draw an edge between a subgraph and anything inside it.
       if (!byKey.has(dependency) || ancestors(task.key).has(dependency) || ancestors(dependency).has(task.key))
         continue;
       edges.push([dependency, task.key]);
@@ -105,6 +112,7 @@ export function planGraphMermaid(tasks: readonly PlanGraphTask[]): string {
   return [...lines, ...edgeLines(edges)].join('\n');
 }
 
+/** The plan graph as an indented outline, for readers who cannot see the drawing. */
 export function planGraphOutline(tasks: readonly PlanGraphTask[]): PlanGraphLine[] {
   const { byKey, children } = index(tasks);
   const lines: PlanGraphLine[] = [];

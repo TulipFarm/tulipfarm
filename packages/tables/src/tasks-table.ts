@@ -8,6 +8,7 @@ import {
 } from './definition.ts';
 type FieldId = z.infer<typeof fieldIdSchema>;
 
+/** The built-in Tasks table's locked fields. Their IDs are the same in every workspace. */
 export const taskFields = Object.freeze({
   title: fieldIdSchema.parse('5b1d3c2e-7f40-4a8e-9c61-2d0a7e4b5101'),
   description: fieldIdSchema.parse('5b1d3c2e-7f40-4a8e-9c61-2d0a7e4b5102'),
@@ -19,6 +20,7 @@ export const taskFields = Object.freeze({
 
 export const runStates = ['queued', 'working', 'waiting', 'done', 'failed'] as const;
 export type RunState = (typeof runStates)[number];
+/** Run state option IDs. Only the assignment service writes them. */
 export const runStateOptions: Readonly<Record<RunState, z.infer<typeof optionIdSchema>>> = Object.freeze({
   queued: optionIdSchema.parse('6c2e4d3f-8a51-4b9f-8d72-3e1b8f5c6201'),
   working: optionIdSchema.parse('6c2e4d3f-8a51-4b9f-8d72-3e1b8f5c6202'),
@@ -52,6 +54,7 @@ export class TaskTableError extends Error {
   }
 }
 
+/** People may add fields to Tasks, but its own fields, name and owner stay as shipped. */
 export function requireTasksDefinition(registration: TasksRegistration, input: TableDefinition) {
   const core = definitionSchema.parse(registration.coreDefinition);
   const next = definitionSchema.parse(input);
@@ -69,6 +72,7 @@ const optionOf = (values: TableValues | null, fieldId: FieldId) => {
   return value?.kind === 'single-select' ? value.optionId : undefined;
 };
 
+/** Run state belongs to the assignment service; every other writer must leave it as it was. */
 export function runStateChanged(before: TableValues | null, values: TableValues | null) {
   if (values === null) return false;
   return optionOf(before, taskFields.runState) !== optionOf(values, taskFields.runState);

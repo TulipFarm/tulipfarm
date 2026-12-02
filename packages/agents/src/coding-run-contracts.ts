@@ -8,6 +8,7 @@ export const codingAgentLabels: Record<CodingAgent, string> = {
   copilot: 'Copilot CLI',
 };
 
+/** Optional model ID passed via `--model` to Claude Code, Codex, or Copilot CLI. */
 export const codingModelSchema = z
   .string()
   .trim()
@@ -55,6 +56,7 @@ export const codingRunCallSchema = z.strictObject({
 });
 export type CodingRunCall = z.infer<typeof codingRunCallSchema>;
 
+/** A saved-agent task's `coding.run` result stored on `tf_agent_tool_calls.result`. */
 export const taskCodingRunResultSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('plan-required'), message: z.string() }),
   z.strictObject({ status: z.literal('github-account-required'), instruction: z.string() }),
@@ -71,6 +73,7 @@ export const taskCodingRunResultSchema = z.discriminatedUnion('status', [
 ]);
 export type TaskCodingRunResult = z.infer<typeof taskCodingRunResultSchema>;
 
+/** How long a run waits for its member's decision before it expires. */
 export const CODING_RUN_APPROVAL_MS = 24 * 60 * 60 * 1000;
 
 export const codingRunStatuses = [
@@ -84,6 +87,7 @@ export const codingRunStatuses = [
 ] as const;
 export type CodingRunStatus = (typeof codingRunStatuses)[number];
 
+/** A run as its member reviews it. Nobody else can read it. */
 export const codingRunViewSchema = z.strictObject({
   id: z.uuid(),
   conversationId: z.uuid(),
@@ -93,10 +97,13 @@ export const codingRunViewSchema = z.strictObject({
   branch: z.string().nullable(),
   task: z.string(),
   digest: z.string(),
+  /** Whether the run uses the member's own plan rather than one shared with them. */
   ownPlan: z.boolean(),
+  /** Login of the member's GitHub account the run clones with; null for runs proposed before it was stored. */
   githubLogin: z.string().nullable(),
   status: z.enum(codingRunStatuses),
   expiresAt: z.string(),
+  /** How a finished run ended, such as `completed` or `timed-out`. */
   outcome: z.string().nullable(),
 });
 export type CodingRunView = z.infer<typeof codingRunViewSchema>;

@@ -1,12 +1,9 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc"],
-  "jsPlugins": ["@shadcn/lint", "./tooling/design-system-lint.ts"],
+  "jsPlugins": ["@shadcn/lint", "./tooling/design-system-lint.mjs"],
   "categories": {
     "correctness": "error"
-  },
-  "rules": {
-    "tulipfarm/no-comments": "error"
   },
   "overrides": [
     {
@@ -16,7 +13,7 @@
       }
     },
     {
-      "files": ["apps/web/**/*.{js,jsx,ts,tsx,mjs}"],
+      "files": ["apps/api/**/*.{js,ts,mjs}", "apps/web/**/*.{js,jsx,ts,tsx,mjs}"],
       "rules": {
         "no-restricted-imports": [
           "error",

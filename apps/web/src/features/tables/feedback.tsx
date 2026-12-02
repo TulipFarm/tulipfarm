@@ -26,6 +26,7 @@ export function TableRead<T>({
   state: ReadState<T>;
   refresh: () => Promise<void>;
   loading?: ReactNode;
+  /** Replaces the generic unavailable panel when the read is refused for a reason other than sign-in. */
   notFound?: ReactNode;
   children: (data: T) => ReactNode;
 }) {
@@ -100,8 +101,10 @@ export function TableRead<T>({
 type BlockedLocation = { pathname: string; search: object };
 export type KeepsEdits = (current: BlockedLocation, next: BlockedLocation) => boolean;
 export const samePage: KeepsEdits = (current, next) => current.pathname === next.pathname;
+// A page whose views stay mounted across URL changes declares it once for every nested edit blocker.
 export const KeepsEditsContext = createContext<KeepsEdits | undefined>(undefined);
 
+/** An unknown, malformed or inaccessible table address. Offers only the way back to the table list. */
 export function TableNotFound({ workspaceSlug, refresh }: { workspaceSlug: string; refresh?: () => Promise<void> }) {
   return (
     <StatePanel

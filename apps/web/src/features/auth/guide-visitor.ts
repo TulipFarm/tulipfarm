@@ -1,3 +1,5 @@
+// The anonymous visitor token for the public guide. Signup step 1 gets it (for the website lookup) and the onboarding
+// chat reuses it, so the visitor passes one bot check. It lives in this tab only and lapses before the API's 24 hours.
 import { z } from 'zod';
 import { apiOrigin } from '@/lib/auth';
 
@@ -13,6 +15,7 @@ export function cachedVisitor() {
   return null;
 }
 
+/** The cached token, or a new one from a solved bot check. Concurrent callers share one request. */
 export function guideVisitor(challengeToken: string | null) {
   const cached = cachedVisitor();
   if (cached) return Promise.resolve(cached);
@@ -38,6 +41,7 @@ export function guideVisitor(challengeToken: string | null) {
   return pending;
 }
 
+/** Finds the business's website from its name; null when the search finds nothing that clearly matches. */
 export async function findWebsite(visitor: string, name: string, signal: AbortSignal) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const response = await fetch(`${apiOrigin}/v1/public/guide/website`, {

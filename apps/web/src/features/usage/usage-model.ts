@@ -76,6 +76,9 @@ const isFilterKey = (value: string): value is UsageFilterDimension => (filterKey
 const isMeasure = (value: string): value is UsageMeasure => (measureKeys as readonly string[]).includes(value);
 export const isTime = (dimension: UsageDimension | undefined) => dimension === 'day' || dimension === 'week';
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Views and URL state.
+
 export type Preset = 'models' | 'providers' | 'people' | 'custom';
 export const presets: Record<
   Exclude<Preset, 'custom'>,
@@ -122,6 +125,7 @@ function decodeFilters(raw: string | undefined): Filters {
 }
 
 export type Range = '7' | '30' | '90' | 'custom';
+/** A local calendar date, `YYYY-MM-DD`. */
 export const localDate = (value: Date) =>
   `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
 export const dateOf = (day: string) => new Date(`${day}T00:00:00`);
@@ -130,6 +134,7 @@ function addDays(day: string, days: number) {
   date.setDate(date.getDate() + days);
   return localDate(date);
 }
+/** Ranges stop a year back; the server allows a little more. */
 export const earliestDay = () => addDays(localDate(new Date()), -365);
 
 export function readExplorerState(search: UsageSearch) {
@@ -163,6 +168,7 @@ export function readExplorerState(search: UsageSearch) {
     ],
     filters: decodeFilters(search.filter),
     range,
+    /** First and last local day, inclusive. */
     from: from <= to ? from : to,
     to,
     query: search.q ?? '',
@@ -170,6 +176,7 @@ export function readExplorerState(search: UsageSearch) {
 }
 export type ExplorerState = ReturnType<typeof readExplorerState>;
 
+/** Every local day in the range, oldest first. */
 export function rangeDays(state: Pick<ExplorerState, 'from' | 'to'>) {
   const days: string[] = [];
   for (let day = state.from; day <= state.to && days.length < 400; day = addDays(day, 1)) days.push(day);
@@ -184,6 +191,7 @@ export function timeZone() {
   }
 }
 
+/** The report request for a view: the range runs from local midnight on the first day to local midnight after the last. */
 export function reportQuery(state: ExplorerState) {
   return {
     from: dateOf(state.from).toISOString(),
@@ -195,6 +203,9 @@ export function reportQuery(state: ExplorerState) {
 }
 export type ReportQuery = ReturnType<typeof reportQuery>;
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Rows.
+
 export type PivotRow = UsageMeasures & {
   id: string;
   label: string;
@@ -203,6 +214,7 @@ export type PivotRow = UsageMeasures & {
   subRows?: PivotRow[];
 };
 
+/** Nests the report's rows under their first group, totalling each parent. */
 export function pivot(
   report: UsageReport,
   groups: UsageDimension[],
@@ -262,6 +274,7 @@ export function totalOf(rows: PivotRow[]) {
 }
 
 const csvCell = (cell: string) => `"${(/^[=+\-@\t\r]/.test(cell) ? `'${cell}` : cell).replaceAll('"', '""')}"`;
+/** The leaf rows as CSV, one column per group level and measure. Cells that look like formulas are quoted as text. */
 export function usageCsv(rows: PivotRow[], state: ExplorerState, groupLabel: (dimension: UsageDimension) => string) {
   const header = [...state.groups.map(groupLabel), ...state.cols.map(key => measureInfo[key].label)];
   const lines = [header];

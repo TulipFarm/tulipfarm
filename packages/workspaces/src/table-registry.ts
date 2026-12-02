@@ -41,6 +41,7 @@ async function repairRegistryDefaults(client: SqlClient, role: string) {
 
 const authoringWorkspaceColumns = ['id', 'created_by', 'created_at', 'soul_commit', 'soul_bucket', 'soul_key'];
 
+/** The platform columns the worker's app reconcile, metering and built-in publisher read and write as the authoring login. */
 const appHostingAccess: readonly {
   readonly table: string;
   readonly select: readonly string[];
@@ -126,6 +127,7 @@ async function verifyRegistryPrivileges(
   if (violations.rowCount) throw new Error('Registry login has ambient privileges outside its capability boundary');
 }
 
+/** Server model bundle registration and lookup, for the API (`tulipfarm`) and worker (authoring registry) logins. */
 export const modelBundleRoutines = ['app.register_model_bundle(text,jsonb)', 'app.model_bundle(text)'] as const;
 
 export async function grantTableRegistryAccess(
@@ -144,6 +146,7 @@ export async function grantTableRegistryAccess(
       `GRANT SELECT (${authoringWorkspaceColumns.map(escapeIdentifier).join(', ')}) ON app.workspaces TO ${name}`,
     );
     for (const access of appHostingAccess) {
+      // A fresh install grants after each migration, before later ones create these tables and columns.
       const present = new Set(
         (
           await client.query(

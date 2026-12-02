@@ -6,8 +6,10 @@ import { errorType, log, observeMedia, type MediaOutcome } from '@tulipfarm/obse
 import { postSlackThreadNote, shareSlackFiles, slackCredentialCipher, slackFileUploadScope } from '@tulipfarm/slack';
 import { relation, type AgentTransaction } from './store.ts';
 
+/** Reads a generated image's bytes as the run's owner. */
 export type SlackImageFiles = Pick<ReturnType<typeof createFiles>, 'download'>;
 
+/** The Slack message a run just delivered, and who was in the destination when it went out. */
 export type DeliveredMessage = {
   workspaceId: string;
   actionId: string;
@@ -16,6 +18,7 @@ export type DeliveredMessage = {
   installationId: string;
   generation: number;
   channel: string;
+  /** The thread the images go under: the reply's thread, or the message itself. */
   threadTs: string;
   members: readonly string[];
   botUserId: string;
@@ -32,6 +35,11 @@ const imageSchema = z.object({
 type Image = z.infer<typeof imageSchema>;
 type Plan = { token: string; upload: boolean; images: (Image & { readable: boolean; overflow: boolean })[] };
 
+/**
+ * Claims, for a message the caller is recording as sent in the same transaction, the images its run saved before the
+ * message was asked for that no other message has. A draft that is never sent claims nothing, and two messages sent at
+ * once never claim the same image. Returns whether there is anything to deliver.
+ */
 export async function claimRunImages(tx: AgentTransaction, message: Pick<DeliveredMessage, 'runId' | 'actionId'>) {
   return !!(
     await tx.client.query(
@@ -46,6 +54,7 @@ export async function claimRunImages(tx: AgentTransaction, message: Pick<Deliver
   ).rowCount;
 }
 
+/** The images a message claimed, oldest first. */
 async function messageImages(tx: AgentTransaction, message: DeliveredMessage) {
   return z.array(imageSchema).parse(
     (
@@ -59,6 +68,10 @@ async function messageImages(tx: AgentTransaction, message: DeliveredMessage) {
   );
 }
 
+/**
+ * The workspace members behind everyone in the destination, or null when someone there is not a linked, current member
+ * (a guest, an unlinked person or another app), whose Files access TulipFarm cannot know.
+ */
 async function audienceReaders(tx: AgentTransaction, message: DeliveredMessage): Promise<HumanActor[] | null> {
   const people = message.members.filter(member => member !== message.botUserId);
   const rows = z.array(z.object({ slack_user_id: z.string(), user_id: z.string(), membership_id: z.uuid() })).parse(
@@ -84,6 +97,10 @@ async function audienceReaders(tx: AgentTransaction, message: DeliveredMessage):
   ];
 }
 
+/**
+ * Decides, in one transaction, which of the message's images may go to Slack: an image is uploaded only when every
+ * person in the destination can read it in Files now, and only while the app holds `files:write`.
+ */
 async function plan(
   tx: AgentTransaction,
   message: DeliveredMessage,
@@ -134,6 +151,10 @@ async function plan(
   };
 }
 
+/**
+ * The thread note for images left out. Only images everyone in the destination can read in Files are named: a
+ * generated image is named after its prompt, so a withheld one's name would leak the prompt.
+ */
 function note(count: number, names: readonly string[]) {
   const lead =
     count === 1
@@ -143,6 +164,12 @@ function note(count: number, names: readonly string[]) {
   return `${lead}${names.length < count ? ', including' : ''}: ${names.join(', ')}`;
 }
 
+/**
+ * Shares the images a message claimed (`claimRunImages`) in its thread, once: the caller runs this only after the send
+ * that claimed them committed, and a retried send finds the message already sent. Images someone in the destination
+ * cannot read in Files, every image while the app lacks `files:write`, and those past the first eight stay out; a note
+ * in the thread counts them, naming only those everyone there can read. Nothing here fails the delivery.
+ */
 export async function deliverRunImages(
   message: DeliveredMessage,
   options: {

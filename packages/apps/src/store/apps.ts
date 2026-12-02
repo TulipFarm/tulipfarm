@@ -85,6 +85,7 @@ export function appRecord(row: AppRow): AppRecord {
   };
 }
 
+/** Reads the app row; `lock` takes the row lock that serializes publishes, stops and renames of one app. */
 export async function readApp(tx: AppTransaction, id: AppId, lock = false): Promise<AppRecord | null> {
   const [row] = await rows<AppRow>(
     tx,
@@ -97,6 +98,10 @@ export async function readApp(tx: AppTransaction, id: AppId, lock = false): Prom
 const previewKeyAlphabet = 'abcdefghijklmnopqrstuvwxyz234567';
 const newPreviewKey = () => Array.from(randomBytes(26), byte => previewKeyAlphabet[byte % 32]).join('');
 
+/**
+ * Creates the app, its empty draft and the creator's edit grant together. Repeating a create with the same id returns
+ * the app it made.
+ */
 export async function createApp(
   tx: AppTransaction,
   input: {

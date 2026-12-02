@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
+/** True only when the browser knows it has no network; an online browser can still fail to reach the API. */
 export function browserOffline() {
   return typeof navigator !== 'undefined' && navigator.onLine === false;
 }

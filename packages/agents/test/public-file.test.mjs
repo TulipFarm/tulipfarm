@@ -13,6 +13,10 @@ const png = Buffer.from(
   'base64',
 );
 
+/**
+ * Serves `routes` on a local port and routes every public link there. DNS answers come from `dns`; each connection
+ * goes through the production pinned lookup, and the address it returned is recorded.
+ */
 async function localWeb(t, routes, dns = () => ['93.184.216.34']) {
   const requests = [];
   const server = createServer((request, response) => {
@@ -258,6 +262,7 @@ test('the production agent connects only through the pinned lookup', async t => 
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const { port } = server.address();
+  // The name does not exist in DNS, so reaching the server proves the connection used the pinned address.
   const dispatcher = publicNetwork.dispatcher(pinnedLookup('pinned.invalid', ['127.0.0.1']));
   t.after(() => dispatcher.destroy());
   const response = await request(`http://pinned.invalid:${port}/`, { dispatcher });
@@ -314,6 +319,7 @@ test('non-public links and web access off are refused without a request', async 
   for (const url of ['http://example.com/a', 'https://127.0.0.1/a', 'https://example.com:8443/a', 'https://x.local/a'])
     assert.equal((await fetchPublicFile(url, signal)).reason, 'not-public');
   delete process.env.HUNTSMAN_ENDPOINT;
+  // Search alone does not enable page or file reads.
   process.env.SEARXNG_ENDPOINT = 'https://search.example.com';
   assert.deepEqual(await fetchPublicFile('https://example.com/a', signal), {
     kind: 'failed',

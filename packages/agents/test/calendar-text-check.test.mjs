@@ -32,6 +32,7 @@ const proposal = (summary, description, kind = 'calendar.events.create') => ({
 });
 const answer = { kind: 'answer', text: 'Ready for review.' };
 const completion = { status: 'completed', reason: 'The proposal is ready for review.' };
+// Chat steps offer native tools with automatic choice; the independent text check forces select_action.
 const response = (decision, request) =>
   Response.json(
     request.tool_choice !== 'auto'

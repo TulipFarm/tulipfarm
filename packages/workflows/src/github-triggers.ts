@@ -16,6 +16,7 @@ type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
 type Json = Record<string, unknown>;
 
 export type GitHubSubscriptions = {
+  /** Replaces the subscriptions of a workflow with one for each GitHub trigger of the activated revision. */
   replace(subscription: {
     workspaceId: string;
     workflowId: string;
@@ -29,6 +30,7 @@ export type GitHubSubscriptions = {
 const fanOutLimit = 100;
 const pendingLimit = 1000;
 
+/** Keeps app.github_workflow_subscriptions in step with workflow activation. A lower generation never overwrites a higher one. */
 export function createGitHubSubscriptions(pool: Pool): GitHubSubscriptions {
   return {
     async replace({ workspaceId, workflowId, revision, generation, triggers }) {
@@ -90,6 +92,7 @@ export function createGitHubSubscriptions(pool: Pool): GitHubSubscriptions {
   };
 }
 
+/** Keeps app.github_workflow_subscriptions in step using the worker authoring login's security-definer routines. */
 export function createAuthoringGitHubSubscriptions(pool: Pool): GitHubSubscriptions {
   return {
     async replace({ workspaceId, workflowId, revision, generation, triggers }) {
@@ -124,6 +127,7 @@ const deliverySchema = z.looseObject({
     owner: z.looseObject({ id: z.number().int().positive() }).optional(),
   }),
 });
+/** Whether a trigger stored in a revision matches a delivery's repository, owner account, event and action. */
 const triggerMatches = (trigger: string, repository: string, owner: string, event: string, action: string) =>
   `${trigger}->>'kind'='github'
   AND (CASE WHEN jsonb_typeof(${trigger}->'repositories')='array' THEN ${trigger}->'repositories' ? ${repository}
@@ -131,6 +135,12 @@ const triggerMatches = (trigger: string, repository: string, owner: string, even
   AND EXISTS (SELECT 1 FROM jsonb_array_elements(${trigger}->'events') e
     WHERE e->>'event'=${event} AND (NOT e ? 'actions' OR e->'actions' ? ${action}))`;
 
+/**
+ * Queues one verified GitHub delivery for every workflow with a GitHub trigger on its repository, or on the account that
+ * owns it, and on its event and action. Each workspace gets the event in its own transaction, so one failing workspace
+ * does not stop the others; failures are thrown together after every workspace was tried. A subscription whose workflow
+ * has since stopped is deleted.
+ */
 export function createGitHubWorkflowFanOut(pool: Pool, runtime: Runtime) {
   return async (delivery: { event: string; deliveryId: string; body: unknown }) => {
     if (!Object.hasOwn(githubTriggerEvents, delivery.event)) return;
@@ -171,6 +181,7 @@ export function createGitHubWorkflowFanOut(pool: Pool, runtime: Runtime) {
           const events = qualified(tx.schema, 'tf_provider_events');
           const repositories = qualified(tx.schema, 'tf_knowledge_github_repositories');
           if (shouldObserve) await observeGitHubHandles(tx, body.data);
+          // A verified delivery names the repository's owner, so connected repositories stored without one learn it.
           if (ownerId)
             await tx.client.query(
               `UPDATE ${repositories} r SET owner_id=$2 FROM (
@@ -179,6 +190,7 @@ export function createGitHubWorkflowFanOut(pool: Pool, runtime: Runtime) {
               ) c WHERE r.source_id=c.source_id AND r.repository_id=$1`,
               [repositoryId, ownerId],
             );
+          // One delivery queues one event per workflow, listing every switched-on GitHub trigger it matches in definition order.
           await tx.client.query(
             `INSERT INTO ${events} (workflow_id,revision,trigger_id,fired_trigger_ids,event_key,payload,github_repository_id)
             SELECT w.id,w.active_revision,m.ids[1],m.ids,$3,$4,$6 FROM ${workflows} w
@@ -206,6 +218,7 @@ export function createGitHubWorkflowFanOut(pool: Pool, runtime: Runtime) {
               action,
             ],
           );
+          // The subscription is written before its activation commits, so only a workflow state at least as new as the subscription proves it stale.
           const workflow = z
             .object({ live: z.boolean(), generation: z.number().int() })
             .optional()
@@ -245,6 +258,7 @@ function text(value: unknown, max = 512) {
   return Array.from(clean).slice(0, max).join('');
 }
 
+/** The small part of a GitHub delivery a workflow run receives; long text is cut so the payload stays far below 32 KiB. */
 export function githubWorkflowPayload(event: GitHubTriggerEvent, body: Json) {
   const base = {
     event,

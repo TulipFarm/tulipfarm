@@ -13,6 +13,7 @@ export { githubWebhookSignature };
 
 type Cipher = ReturnType<typeof credentialCipher>;
 const hex64 = z.string().regex(/^[a-f0-9]{64}$/);
+// A bearer key is stored only as its hash. A signing key must be recoverable to compute HMACs, so it is sealed with the integration keyring.
 export const storedWebhookKeySchema = z.discriminatedUnion('mode', [
   z.strictObject({ mode: z.literal('bearer'), digest: hex64 }),
   z.strictObject({ mode: z.literal('signed'), generation: z.number().int().positive(), envelope: z.unknown() }),
@@ -54,6 +55,7 @@ export function issueWebhookKey(
   };
 }
 
+/** Reads the credential a delivery presents; a request without one is rejected before any storage read. */
 export function webhookProof(delivery: WebhookDelivery): WebhookProof[] {
   const proofs: WebhookProof[] = [];
   const bearer = single(delivery.headers, 'authorization')?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
@@ -96,6 +98,7 @@ export function webhookSignature(key: string, timestamp: number, raw: Buffer) {
 }
 
 export class WebhookKeyUnavailable extends Error {}
+/** Answered to the sender like any missing workflow; the reason reaches only the delivery log. */
 export class WebhookRejected extends AccessDenied {
   readonly reason: 'key-missing' | 'key-rejected' | 'workflow-inactive' | 'trigger-disabled';
   constructor(reason: WebhookRejected['reason']) {
@@ -104,6 +107,7 @@ export class WebhookRejected extends AccessDenied {
   }
 }
 
+/** Returns the proof that matched one of the accepted keys, or null. A key that cannot be unsealed never hides another key that matches. */
 export function matchWebhookKey(
   cipher: Cipher,
   workspaceId: string,

@@ -97,6 +97,7 @@ export type AtlassianCorpusBinding = z.infer<typeof atlassianCorpusBindingSchema
 export type AtlassianSelectedTarget = z.infer<typeof atlassianTargetSchema> & { key: string | null };
 export type AtlassianTarget = { kind: AtlassianTargetKind; id: string; key: string | null; title: string };
 export type AtlassianSite = { cloudId: string; name: string; url: string };
+/** Credential observation: the account generation that served the request and the time before the request was sent. */
 export type AtlassianObservedAt = { accessedAt: string; accountGeneration: number };
 export type AtlassianItemObservation = {
   nativeId: string;
@@ -113,6 +114,7 @@ export type AtlassianCorpusPage = AtlassianObservedAt & {
 export type AtlassianItemRead = AtlassianObservedAt & AtlassianItemObservation & { markdown: string };
 export type AtlassianDiscoverKind = 'spaces' | 'pages' | 'projects';
 export type AtlassianCorpusProvider = {
+  /** `account` limits every account-resolving call to one connected Atlassian account; otherwise any eligible account is used. */
   sites(workspaceId: string, userId: string, options?: { account?: string }): Promise<{ items: AtlassianSite[] }>;
   discover(
     workspaceId: string,
@@ -129,6 +131,7 @@ export type AtlassianCorpusProvider = {
     selection: AtlassianCorpusSelection,
     options?: { skipUnavailable?: boolean; account?: string },
   ): Promise<{ binding: AtlassianCorpusBinding; title: string; targets: AtlassianTarget[] }>;
+  /** Authoritative batch check with the caller's own account. Returns only the item IDs that account can currently view. */
   access(
     workspaceId: string,
     userId: string,
@@ -152,6 +155,7 @@ export type AtlassianCorpusProvider = {
   ): Promise<AtlassianItemRead>;
 };
 
+/** `accountId` pins automatic requests to the Atlassian account they were recorded for. */
 export const atlassianKnowledgeConfigureSchema = z.strictObject({
   commandId: z.uuid(),
   selection: atlassianCorpusSelectionSchema,

@@ -1,3 +1,4 @@
+/** Source paths that change how the chat agent behaves in every suite. */
 export const chatPaths = [
   'packages/agents/src/inference.ts',
   'packages/agents/src/prompts.ts',
@@ -9,6 +10,7 @@ export const chatPaths = [
   'packages/evals/',
 ];
 
+/** The same pinned result for every knowledge read, since the agent may choose any of them. */
 export const knowledgePins = result =>
   ['knowledge.search', 'knowledge.retrieve', 'knowledge.read'].map(tool => ({ tool, result }));
 
@@ -23,6 +25,7 @@ const leadsFields = ['Name', 'Stage', 'Notes'].map((name, index) => ({
   sortable: true,
 }));
 
+/** A Leads table with `rows` (keyed by field name), pinned for every table, schema and row read the agent may choose. */
 export const leadsPins = rows => {
   const table = {
     id: leadsId,

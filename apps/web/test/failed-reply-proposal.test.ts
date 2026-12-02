@@ -21,6 +21,7 @@ const { ReplyFooter } = (await server.ssrLoadModule('/src/features/chat/reply-fo
 const { toolActivityItems } = (await server.ssrLoadModule('/src/features/chat/tool-labels.tsx')) as typeof ToolLabels;
 
 const proposalId = randomUUID();
+// History for a reply whose model call failed after `tables.propose` saved a proposal, in the shape the server sends.
 const history = (turn: { status: string; errorCode: string | null }, tool: Record<string, unknown>) =>
   chatHistorySchema.shape.messages.element.parse({
     id: randomUUID(),
@@ -50,6 +51,7 @@ test('a reply that fails after saving a table proposal says only its text is mis
     toolActivityItems(message.tools).map(item => item.status),
     ['waiting'],
   );
+  // Once approved, history reports the proposal's own status; the reply still doesn't read as failed.
   for (const activityStatus of ['running', 'completed'] as const) {
     const approved = history(failed, { tableProposal: true, activityStatus });
     assert.deepEqual(

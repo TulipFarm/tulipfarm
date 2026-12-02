@@ -1,3 +1,4 @@
+// Joins apps/*.json into src/generated/catalog.json, sorted by id, and writes the JSON Schema.
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { appJsonSchema } from '../src/schema.ts';
 

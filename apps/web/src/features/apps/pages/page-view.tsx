@@ -25,6 +25,7 @@ import { confirming, initialPage, pageLocked, pageReducer, type ActionResult, ty
 
 const statusOf = (error: unknown) => (error instanceof TableRequestError ? error.status : 0);
 
+/** The time data loaded, with its date when that wasn't today. */
 function loadedTime(at: string) {
   const loaded = new Date(at);
   const time = loaded.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -32,6 +33,10 @@ function loadedTime(at: string) {
   return `${loaded.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
 }
 
+/**
+ * One page of a private app: its content, its sources, and its buttons. `draft` shows the editor's saved draft instead
+ * of the live version, and a new `revision` reloads it in place.
+ */
 export function AppPageView({
   app,
   slug,
@@ -47,6 +52,7 @@ export function AppPageView({
   draft: boolean;
   revision?: number | undefined;
   actions?: ReactNode;
+  /** Shown instead of the not-found message, such as the app's details when it has no published pages. */
   missing?: ReactNode;
 }) {
   const { workspace } = workspaceRoute.useRouteContext();

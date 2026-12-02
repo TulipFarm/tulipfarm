@@ -33,6 +33,7 @@ function tabs(values: Json[]): ObjectValue[] {
   });
 }
 
+// Google indexes and JavaScript string offsets both count UTF-16 code units.
 function clip(value: Json, range: TextRange): Json | undefined {
   if (Array.isArray(value))
     return value.flatMap(item => {

@@ -30,10 +30,12 @@ export function SlackAction({
   id: string;
   refresh: () => Promise<void>;
   variant?: 'card' | 'review';
+  /** The send is still in progress, so the action may not be saved yet. */
   running?: boolean;
 }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const read = useSlackAction(api, id);
+  // A read made while the send was running can miss the action, so read again once it finishes.
   const wasRunning = useRef(running);
   useEffect(() => {
     if (wasRunning.current && !running) void read.refresh();

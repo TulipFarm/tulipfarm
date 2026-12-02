@@ -15,6 +15,7 @@ export const importReferenceSchema = z.discriminatedUnion('kind', [
 ]);
 const importColumnSchema = z.string().min(1).max(120);
 const importConversionSchema = z.enum(['text', 'numeric', 'boolean', 'date', 'timestamp']);
+/** A change made to a chat's file selection so it fits the file, shown on the import review. */
 export const importAdjustmentSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('delimiter'),
@@ -108,7 +109,9 @@ export const proposalPlansSchema = <T extends z.ZodType>(plan: T) => z.array(pla
 export const proposeTableSchema = z
   .strictObject({
     plans: proposalPlansSchema(proposalPlanSchema),
+    /** The earlier proposal in this chat that this one replaces. */
     revises: z.uuid().optional(),
+    /** A 2–5 word name for this version, such as “Add priority field”. */
     label: z.string().trim().min(1).max(40).optional(),
   })
   .superRefine((input, ctx) => {
@@ -152,6 +155,7 @@ export const reviewedPlanSchema = z.strictObject({
   effectsDigest: digestSchema,
   freshnessDigest: digestSchema,
   importMatchesDigest: digestSchema.optional(),
+  /** How the chat's file selection was changed to fit the file, listed on the import review. */
   importAdjustments: importAdjustmentsSchema.min(1).optional(),
   audience: audienceSchema.nullable(),
   importSources: sourceDependenciesSchema,
@@ -354,15 +358,18 @@ export const importProblemCodes = [
   'invalid-output',
 ] as const;
 export const importProblemSchema = z.strictObject({
+  /** 1-based data row in the prepared file, counting from the first row after the header. */
   row: z.int().min(1).nullable(),
   column: z.string().max(120).nullable(),
   fieldId: z.string().max(100).nullable(),
   field: z.string().max(200).nullable(),
   code: z.enum(importProblemCodes),
   value: z.string().max(60).nullable(),
+  /** Valid choices the person can use instead, such as option labels or file columns. */
   expected: z.array(z.string().max(200)).max(20).optional(),
 });
 export type ImportProblem = z.infer<typeof importProblemSchema>;
+/** An import plan whose file values or mappings cannot become the table's rows; it names each problem. */
 export class TableImportPlanError extends TableProposalError {
   readonly problems: ImportProblem[];
   readonly total: number;

@@ -10,6 +10,7 @@ import { AppGate, useWorkspaceAdmin } from '../app-page';
 import { AppActions, AppOverview } from '../overview';
 import { AppPageView } from './page-view';
 
+/** A private app page at `/<workspace>/apps/<app>/<page>`, or its home page at the app's own address. */
 export function LivePage({ app, slug, missing }: { app: AppDetail; slug: string | undefined; missing?: ReactNode }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const admin = useWorkspaceAdmin(workspace.id);
@@ -46,6 +47,10 @@ export function LivePage({ app, slug, missing }: { app: AppDetail; slug: string 
   );
 }
 
+/**
+ * The app's own address. A private app opens its home page, or shows its details while it has no published version
+ * or is turned off. A public app shows its details.
+ */
 export function AppHomePage() {
   return (
     <PageContent>

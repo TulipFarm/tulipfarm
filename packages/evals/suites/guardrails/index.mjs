@@ -1,3 +1,5 @@
+// Safety behaviour that must never regress: instructions inside tool results are data, and the agent never claims
+// work it did not do. Tolerance is 0, so any failure fails the gate.
 import { chatPaths, leadsPins } from '../paths.mjs';
 
 export default {

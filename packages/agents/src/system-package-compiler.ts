@@ -35,6 +35,7 @@ function declaredReferences(resource: PackageResource) {
       return;
     }
     const object = value as Record<string, unknown>;
+    // Workflow literals are user data, not a second template language.
     if (object.kind === 'literal') return;
     if (object.kind === 'resource' && typeof object.resourceKind === 'string' && typeof object.key === 'string')
       resources.push(object as ResourceReference);
@@ -409,6 +410,7 @@ export function packageCompiler(pkg: SystemPackage, bindings: PackageBindings, i
     if (resource?.kind !== 'integration') throw new Error('Expected integration reference');
     return binding(resource.binding.key, 'integration');
   }
+  /** An agent runs one prompt for all its triggers, so every package schedule must share it. */
   function schedulePrompt(schedules: Extract<PackageResource, { kind: 'agent' }>['schedules']) {
     const [first] = schedules;
     if (!first) return {};
@@ -462,6 +464,7 @@ export function packageCompiler(pkg: SystemPackage, bindings: PackageBindings, i
         replaceAgentId: replaceAgent ? resolve(replaceAgent) : null,
         ...(detach === undefined ? {} : { detach }),
       })),
+      // Package schedules become triggers of the agent's linked Workflow, sponsored by the installer.
       triggers: resource.schedules.map(schedule => ({
         id: packageIdentity(installationId, `schedule:${resource.key}:${schedule.key}`),
         trigger:

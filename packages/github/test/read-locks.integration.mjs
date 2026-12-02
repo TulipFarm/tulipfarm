@@ -434,8 +434,10 @@ test('chat reads with a personal GitHub source neither queue behind a running re
         GITHUB_OAUTH_REDIRECT_URI: f.configuration.redirectUri,
       }),
     );
+    // A reply holds its chat row locked while it works, as the conversation worker does.
     await worker.query('BEGIN');
     await worker.query(`SELECT id FROM ${f.table('tf_conversations')} WHERE id=$1 FOR UPDATE`, [conversationId]);
+    // One page load reads the chat several times at once.
     const pending = Array.from({ length: 3 }, () => store.history(f.one.id, actor.userId, conversationId));
     await promptly(blocked.ready);
     await new Promise(resolve => setTimeout(resolve, 300));
@@ -445,6 +447,7 @@ test('chat reads with a personal GitHub source neither queue behind a running re
     assert.equal(rereads, 1, 'concurrent reads share one GitHub reread');
     await worker.query('COMMIT');
 
+    // Disconnecting the account still hides the answer from the next read.
     blocked = gate();
     blocked.release();
     await f.service.disconnect(f.one.id, actor.userId, accountId);

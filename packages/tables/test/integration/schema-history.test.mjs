@@ -8,7 +8,7 @@ import { workspaceTableMigrations } from '../../../workspaces/src/table-migratio
 import { createGeneration, activateGeneration, generationProposalData } from '../../../tables/dist/store.js';
 import { createTableProposals } from '../../../tables/dist/proposals.js';
 import { requireTableSources } from '../../../agents/src/table-sources.ts';
-import { createTableSchemaHistory } from '../../../tables/dist/table-schema-history.js';
+import { createTableSchemaHistory } from '../../../../apps/api/src/table-schema-history.ts';
 
 test('schema history shows published definitions to every table reader and says why others are withheld', async t => {
   const db = await fixture();

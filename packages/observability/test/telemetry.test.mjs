@@ -1508,6 +1508,7 @@ test('agent setup outcomes count status and error codes without ids or messages'
   recordAgentSetup('blocked', 'setup-type-error', failure);
   recordAgentSetup('blocked', 'PRIVATE CODE 11111111-1111-4111-8111-111111111111');
   recordAgentSetup('PRIVATE STATUS', 'definition-failed');
+  // The test runner also writes to stdout while the metrics flush.
   t.mock.restoreAll();
   await reader.forceFlush();
   const points = exporter

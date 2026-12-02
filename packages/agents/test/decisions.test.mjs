@@ -334,9 +334,11 @@ test('calendarTextFastPath falls back on long histories and new helpers fail saf
     calls += 1;
     return new Response('server error', { status: 500 });
   });
+  // More than 6 user messages must skip Jev and fall back to full check (false) without calling fetch.
   const manyMessages = Array.from({ length: 7 }, (_, i) => ({ role: 'user', text: `msg ${i}` }));
   assert.equal(await calendarTextFastPath({ kind: 'calendar.events.create' }, manyMessages), false);
   assert.equal(calls, 0);
+  // HTTP 500 fails safe across all helpers.
   assert.deepEqual(await preloadSkills({ request: 'triage', skills: [{ id: 's1', name: 'Triage' }] }), []);
   assert.equal(await rowReviewIntent('update rows'), undefined);
   assert.equal(await classifyTurnComplexity(workspaceId, 'Hi'), undefined);
@@ -427,6 +429,7 @@ test('security guardrails block secrets locally without fetch and fail closed on
     fetchCalls += 1;
     return response();
   });
+  // Local secret pattern must block without calling Jev.
   assert.equal(
     await checkOutputSecurity({
       workspaceId,
@@ -622,6 +625,7 @@ test('filterCompactionMessages drops filler middle turns while preserving first 
     filtered.map(m => m.text),
     ['Turn 0', 'Turn 1', 'Turn 3', 'Turn 5', 'Turn 6', 'Turn 7', 'Turn 8', 'Turn 9'],
   );
+  // Short transcripts bypass Jev completely.
   const short = messages.slice(0, 5);
   assert.equal(await filterCompactionMessages(workspaceId, short), short);
 });
@@ -674,6 +678,7 @@ test('filterTableQueryFields filters wide schemas, keeps pinned fields, and fail
     ['f-0', 'f-2', 'f-5'],
   );
 
+  // Too few kept (<2) fails open to all fields.
   reply = Object.fromEntries(fields.map((_, idx) => [`f${idx}`, { noul: 0.05 }]));
   const fallback = await filterTableQueryFields({ workspaceId, prompt: 'show all', fields });
   assert.equal(fallback.length, 10);
@@ -696,6 +701,7 @@ test('judgeEvalStatusWithJev and judgeEvalPassWithJev fast-path confident verdic
   reply = { pass: { noul: 0.5 } };
   assert.equal(await judgeEvalPassWithJev({ workspaceId, payload: '{}' }), undefined);
 
+  // Oversized payloads (>8000 chars) fall back to the full judge instead of truncating reply/toolCalls.
   const huge = 'x'.repeat(8001);
   assert.equal(await judgeEvalStatusWithJev({ workspaceId, payload: huge }), undefined);
   assert.equal(await judgeEvalPassWithJev({ workspaceId, payload: huge }), undefined);

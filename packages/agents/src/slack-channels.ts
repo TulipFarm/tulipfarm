@@ -69,6 +69,7 @@ export const attachmentInputSchema = z.strictObject({
 });
 export const maxSlackReactionRules = 5;
 export const maxSlackReactionPromptLength = 2000;
+/** A Slack emoji short name, standard or custom, optionally with a skin tone. */
 export const slackReactionNameSchema = z.string().regex(/^[a-z0-9_+'-]{1,100}(::skin-tone-[2-6])?$/);
 export const slackReplyRuleSchema = z.enum(['tag', 'every-message']);
 export const slackReactionRuleSchema = z.strictObject({
@@ -134,6 +135,8 @@ export function createSlackChannelAgents(options: {
       await lockAuthorization(tx, mode);
       return action(tx);
     });
+  // Polling runs every few seconds for every workspace, so it only shares the authorization lock; admission and
+  // delivery still take it exclusively.
   const poll = <T>(
     workspaceId: string,
     action: (tx: Parameters<Parameters<SlackRuntime['transaction']>[2]>[0]) => Promise<T>,
@@ -434,6 +437,7 @@ export function createSlackChannelAgents(options: {
   async function inspect(workspaceId: string, userId: string, channel: string) {
     return transaction(workspaceId, 'write', tx => inspectSetup(tx, workspaceId, userId, channel));
   }
+  // The rule an agent's saved definition asks for, used when a channel sets none.
   const agentRuleSql = (tx: AuthorizationTransaction, agent: string) =>
     `(SELECT d.definition->>'responseRule' FROM ${table(tx, 'tf_agents')} a JOIN ${table(tx, 'tf_agent_activations')} s ON s.agent_id=a.id AND s.revoked_at IS NULL AND ${currentActivation(tx, 's')} JOIN ${table(tx, 'tf_agent_definitions')} d ON d.agent_id=a.id AND d.revision=s.definition_revision WHERE a.id=${agent} AND a.enabled AND a.deleted_at IS NULL ORDER BY s.activated_at DESC NULLS LAST,s.id DESC LIMIT 1)`;
   const effectiveReplies = (row: z.infer<typeof settingRowSchema>) =>
@@ -447,6 +451,7 @@ export function createSlackChannelAgents(options: {
       throw error;
     }
   }
+  /** Every channel's saved settings, plus the agents this person may attach. Needs use of the installation. */
   async function settings(workspaceId: string, userId: string) {
     return transaction(workspaceId, 'write', async tx => {
       const actor = await resolveHuman(tx, userId),
@@ -488,6 +493,10 @@ export function createSlackChannelAgents(options: {
       };
     });
   }
+  /**
+   * Replaces one channel's agent, reply rule and reaction rules. Needs management of the installation; a newly
+   * chosen agent also needs invoke permission and the person's own membership of the channel, as attaching does.
+   */
   async function configure(workspaceId: string, userId: string, channel: string, value: unknown) {
     attachmentInputSchema.shape.channel.parse(channel);
     const input = channelSettingInputSchema.parse(value);
@@ -545,6 +554,10 @@ export function createSlackChannelAgents(options: {
       };
     });
   }
+  /**
+   * A reaction that matches one of its channel's rules becomes a held request from the person who reacted: a
+   * message in the reacted message's thread that carries the rule's prompt. Anything else is ignored.
+   */
   async function react(
     tx: AuthorizationTransaction,
     event: SlackReactionEvent,
@@ -567,6 +580,7 @@ export function createSlackChannelAgents(options: {
           ).rows[0],
         )?.reactions ?? [];
     const rule = rules.find(item => item.reaction === event.reaction || item.reaction === base);
+    // Without a channel rule of its own, ⏰ asks for a reminder about the message an hour later.
     if (!rule) {
       if (base === followUpReaction) await remindLater(tx, event, installationId, generation, workspaceId);
       return null;
@@ -613,6 +627,7 @@ export function createSlackChannelAgents(options: {
     generation: number,
     workspaceId: string,
   ) {
+    // Only a linked member can set a reminder, so nobody else's reaction costs a Slack call.
     const linked = await tx.client.query(
       `SELECT 1 FROM ${table(tx, 'tf_slack_identities')} WHERE installation_id=$1 AND generation=$2 AND slack_user_id=$3 AND state='authorized'`,
       [installationId, generation, event.user],
@@ -646,6 +661,7 @@ export function createSlackChannelAgents(options: {
         void confirmReactionFollowUp(token, workspaceId, created, event.user, options.fetcher);
       });
   }
+  /** Removing ⏰ before its reminder runs cancels the reminder. */
   async function unreact(tx: AuthorizationTransaction, event: SlackReactionEvent, installationId: string) {
     if (event.reaction.split('::')[0] !== followUpReaction) return;
     await cancelReactionFollowUp(tx, {
@@ -665,6 +681,7 @@ export function createSlackChannelAgents(options: {
   ) {
     const message = messageSchema.parse(payload);
     if (!/^[CG]/.test(message.channel)) return null;
+    // `react` already matched a channel rule, so a reaction request needs no tag or reply rule.
     const reacted = z.object({ tf_reaction: slackReactionRequestSchema }).safeParse(payload).success;
     const rootTs = message.thread_ts ?? message.ts;
     await tx.client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1,93575))`, [
@@ -721,6 +738,7 @@ export function createSlackChannelAgents(options: {
         );
         if (info.is_archived || !info.is_member) return null;
       }
+      // A channel's own reply rule wins; otherwise the attached agent's rule, and the default agent waits for a tag.
       const channelRule = attached && 'replies' in attached ? attached.replies : null;
       const rule = channelRule
         ? channelRule
@@ -1208,6 +1226,8 @@ export function createSlackChannelAgents(options: {
         await admit(workspaceId, candidate.id);
       } catch (error) {
         if (error instanceof AccessDenied && !(error instanceof SourceAuthorizationUnavailable)) {
+          // A rejection is permanent, so it is never silent: it is logged with its reason, and a requester who
+          // mentioned the bot gets a reply in the thread saying why.
           const target = await transaction(workspaceId, 'write', tx => recordSlackRejection(tx, candidate.id));
           await announceSlackRejection({
             surface: 'channel',

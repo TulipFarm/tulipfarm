@@ -65,6 +65,7 @@ export function bindCalendarText(value: unknown, messages: readonly ChatTextTurn
     if (!message || message.role !== 'user') return null;
     const start = message.text.indexOf(field.source.text);
     if (start < 0 || message.text.indexOf(field.source.text, start + 1) >= 0) return null;
+    // Resolve the reference from the original message, never from the proposal.
     const text = message.text.slice(start, start + field.source.text.length);
     return field.mode === 'literal' ? { mode: 'literal', text } : { mode: 'rewrite' };
   }

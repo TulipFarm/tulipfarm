@@ -16,6 +16,7 @@ export const cronDayChoices = [
 ] as const;
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+/** True when day and time controls can show the expression without losing anything. */
 export const ordinaryCron = (expression: string) =>
   /^\d+ \d+ \* \* (\*|1-5|[0-6])$/.test(normalizeCronExpression(expression));
 
@@ -56,6 +57,7 @@ export function validateCron(trigger: CronTrigger) {
   }
 }
 
+/** Mirrors the server's spacing check, which measures the first two runs after a fixed date. */
 export function cronGapMinutes(trigger: CronTrigger) {
   try {
     const [first, second] = nextCronOccurrences({ ...trigger, id: 'cron' }, new Date('2024-01-01T00:00:00.000Z'));

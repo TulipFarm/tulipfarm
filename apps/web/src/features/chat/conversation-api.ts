@@ -62,6 +62,7 @@ const turnSchema = z.object({
       traceId: z.string().optional(),
     })
     .optional(),
+  /** Mirrors `turnSummarySchema.planSwitch`: the reply moved off the picked plan account. Labels only for the sender. */
   planSwitch: z
     .object({
       fromConnectionId: z.uuid(),
@@ -85,6 +86,7 @@ const attachmentSchema = z.object({
 const skillReference = { skillId: z.string().min(1), revision: z.string().min(1), name: z.string().min(1) };
 const partSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: z.string(), content: chatDocumentSchema.optional() }),
+  // Checked when drawn, so one bad layout falls back to its text instead of failing the history.
   z.object({ kind: z.literal('layout'), text: z.string(), layout: z.unknown() }),
   z.object({
     kind: z.literal('layout-action'),
@@ -109,6 +111,7 @@ const partSchema = z.discriminatedUnion('kind', [
   compactCommandPartSchema,
   compactionPartSchema,
 ]);
+/** One card per image of an `images.generate` call. A saved image's id is its file's id. */
 const imageReceiptSchema = z.array(
   z.object({
     index: z.number().int().min(0).max(3),
@@ -117,6 +120,7 @@ const imageReceiptSchema = z.array(
   }),
 );
 export type ImageReceipt = z.infer<typeof imageReceiptSchema>[number];
+/** Mirrors `integrationCardSchema` in @tulipfarm/conversations/contracts. */
 const integrationCardSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('connect'), app: z.string() }),
   z.object({ action: z.literal('disconnect'), connectionId: z.string() }),
@@ -210,6 +214,7 @@ const historyPagesSchema = z.object({
 });
 export type { Chat, ChatListPage };
 export const chatListSchema = listSchema;
+/** A first history read: page one of messages with its chat. */
 export const chatHistorySchema = historySchema.extend({ chat: chatSchema, hasGitHubProposals: z.boolean() });
 export type ChatHistoryPage = z.infer<typeof historySchema>;
 const destinationSchema = z.object({
@@ -371,6 +376,7 @@ export function conversationApi(workspaceId: string, denied: (status: number) =>
         await request(`/${chatId}/compactions/${compactionId}`, 'GET', signal, undefined, true),
       );
     },
+    /** Asks a running reply to stop one sub-agent. Its card turns to stopped with partial output. */
     async stopSubagent(chatId: string, turnId: string, id: string, key: string, signal: AbortSignal) {
       return z
         .object({ requested: z.boolean() })
@@ -403,11 +409,13 @@ export function conversationApi(workspaceId: string, denied: (status: number) =>
       };
     },
     ...chatListReads(request),
+    /** Unarchived chats the requester can post in, most recent first. */
     async destinations(query: string, signal: AbortSignal) {
       return z
         .object({ chats: z.array(destinationSchema) })
         .parse(await request(`/destinations?${new URLSearchParams({ query })}`, 'GET', signal, undefined, true)).chats;
     },
+    /** Whether everyone who reads the chat can open each file. Names come back only for files the requester manages. */
     async fileAudience(chatId: string, fileIds: readonly string[], signal: AbortSignal) {
       return z
         .object({ projectId: z.uuid().nullable(), files: z.array(fileAudienceSchema) })
@@ -469,6 +477,10 @@ export function conversationApi(workspaceId: string, denied: (status: number) =>
         hasGitHubProposals,
       };
     },
+    /**
+     * How many history pages were read to find the message, `null` when it is not in them, or `'unsent'`
+     * when it was certainly never sent.
+     */
     async findMessage(chatId: string, messageId: string, signal: AbortSignal): Promise<number | null | 'unsent'> {
       let before: number | null = null;
       for (let pages = 1; pages <= 2; pages++) {
@@ -480,6 +492,7 @@ export function conversationApi(workspaceId: string, denied: (status: number) =>
       }
       return null;
     },
+    /** Runs a read-only lookup for a form in a reply's layout and returns the renderer's response message. */
     async layoutFunction(chatId: string, replyId: string, call: unknown, signal: AbortSignal) {
       return request(`/${chatId}/layouts/${replyId}/functions`, 'POST', signal, call, true);
     },
@@ -659,6 +672,7 @@ export function draftConversationApi(
       return api.command(command, signal);
     },
     async findMessage(id, messageId, signal) {
+      // A message is sent only after its chat is created.
       if (!created) return 'unsent';
       return api.findMessage(id, messageId, signal);
     },

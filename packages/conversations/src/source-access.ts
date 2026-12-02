@@ -28,6 +28,7 @@ const sourceDependenciesSchema = z.array(sourceDependencySchema);
 const slackRootSchema = z.object({ installation_id: z.uuid() }).optional();
 export const followUpSourcesVersion = 54;
 
+/** Legacy model instructions inherit their scheduling step; fixed reaction reminders consume no model context. */
 export async function retainedFollowUpSources(tx: AuthorizationTransaction, ids: readonly string[]) {
   const found = new Map<string, SourceDependency[]>();
   if (!ids.length) return found;
@@ -119,6 +120,7 @@ export async function requireResultSources(
         break;
       case 'public-web':
         break;
+      // Each reader must be eligible for the cited knowledge revision, not only the requester.
       case 'knowledge-document':
         await requireProtectedSource(tx, actor, source);
         break;
@@ -243,6 +245,11 @@ export async function requireWorkflowSources(tx: AuthorizationTransaction, actor
   await requireWorkflowDefinitionSources(tx, actor, workflows);
 }
 
+/**
+ * A tool receipt retains the whole reply context it ran in, not only the tool's own sources. Every concrete retained source must
+ * stay readable. Provenance markers are not revocable sources, so they never change the receipt's outcome; the viewer's own
+ * personal memory is readable, and opaque provenance only conceals the receipt's details. Returns whether to conceal them.
+ */
 export async function requireRetainedToolSources(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -290,6 +297,7 @@ export async function canReadToolDetails(
   }
 }
 
+/** Slack row drafts check their thread's audience when proposed, read and decided, not through the generic source reader. */
 export async function requireChatReviewSources(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -304,18 +312,21 @@ export async function requireChatReviewSources(
     else await requireProtectedSource(tx, actor, source, undefined, false, readOnly);
 }
 
+/** Files read for a turn stay readable by its requester through delivery. */
 export async function requireFileSources(tx: AuthorizationTransaction, actor: HumanActor, sources: unknown) {
   for (const source of sourceDependenciesSchema.parse(sources))
     if (source.kind === 'tulipfarm-file' || source.kind === 'library-file' || source.kind === 'google-file')
       await requireProtectedSource(tx, actor, source);
 }
 
+/** Whether the requester can still read every table in `sources`, at whatever revision it has now. */
 export async function canReadTableSources(tx: AuthorizationTransaction, actor: HumanActor, sources: unknown) {
   for (const source of sourceDependenciesSchema.parse(sources))
     if (!(await tableSourceReadable(tx, actor, source))) return false;
   return true;
 }
 
+/** An answer that used a Google Drive file stays usable only while the sender's integration is the one that read it. */
 export async function requireGoogleFileSources(tx: AuthorizationTransaction, actor: HumanActor, sources: unknown) {
   for (const source of sourceDependenciesSchema.parse(sources))
     if (source.kind === 'google-file') await requireProtectedSource(tx, actor, source);
@@ -337,6 +348,7 @@ export async function requireMcpSources(
   for (const source of retained) await requireMcpChatSource(tx, actor, source, readOnly);
 }
 
+/** An MCP chat is the requester's own private chat, so their own personal memory in its context is allowed. */
 async function requireMcpChatSource(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -349,6 +361,11 @@ async function requireMcpChatSource(
 
 const integrationKinds = new Set(['google-integration', 'google-file', 'github-personal', 'mcp-integration']);
 
+/**
+ * Checks a reply's sources like `requireMcpSources`, but skips an integration source the requester can no longer read
+ * when it is reached only through the chat's own earlier turns. The reply's context leaves out each earlier answer
+ * whose own sources are unreadable, so their data never reaches the model.
+ */
 export async function requireReplyMcpSources(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -402,6 +419,11 @@ export async function requireConversationMcpSources(
   );
 }
 
+/**
+ * Checks that the turn's requester may still use its chat. Earlier answers are not rechecked here: a reply's context
+ * leaves out each one whose sources the requester can no longer read, and the sources it keeps are rechecked before
+ * every model call. A Slack turn's earlier results stay readable by its audience.
+ */
 export async function requireCurrentConversationSources(
   tx: AuthorizationTransaction,
   conversationId: string,
@@ -409,6 +431,7 @@ export async function requireCurrentConversationSources(
 ) {
   const actor = await turnRequester(tx, conversationId, turnId);
   await currentMember(tx, actor);
+  // A standalone follow-up holds no earlier turn of its chat, so only that turn's own sources apply.
   const standalone = await standaloneTurn(tx, conversationId, turnId);
   if (await requireSlackTurn(tx, actor, conversationId, turnId)) {
     const rows = await tx.client.query(

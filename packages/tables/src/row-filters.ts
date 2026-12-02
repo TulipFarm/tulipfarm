@@ -4,6 +4,7 @@ export const scalarKinds: readonly string[] = ['text', 'numeric', 'boolean', 'da
 export const fieldColumn = (id: string) => `"f_${id.replaceAll('-', '')}"`;
 const operators = { eq: '=', ne: '<>', lt: '<', lte: '<=', gt: '>', gte: '>=' };
 
+/** Compiles filters over `fields` to SQL conditions, appending their values to `parameters`. */
 export function compileFilters(fields: readonly TableField[], filters: readonly RecordFilter[], parameters: unknown[]) {
   return filters.map(filter => {
     const field = fields.find(field => field.id === filter.fieldId);

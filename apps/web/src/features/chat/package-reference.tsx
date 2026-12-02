@@ -21,6 +21,7 @@ function PackageReference({ node }: NodeViewProps) {
   );
 }
 
+/** Splits text at marketplace package links, which show as package pills. */
 export function packageLinkParts(text: string): ({ text: string } | { url: string })[] {
   const parts: ({ text: string } | { url: string })[] = [];
   let offset = 0;
@@ -149,6 +150,7 @@ export const packageReferenceExtension = Node.create({
               if (!marketplacePackage(url)) continue;
               const from = pos + match.index;
               const to = from + url.length;
+              // Wait for a delimiter, paste, or blur instead of replacing a URL mid-keystroke.
               if (!complete && state.selection.empty && state.selection.from >= from && state.selection.from <= to)
                 continue;
               matches.push({ from, to, url });

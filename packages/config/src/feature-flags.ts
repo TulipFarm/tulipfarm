@@ -1,3 +1,18 @@
+// Every feature flag the code reads, in one typed registry. The key is the flag key that a
+// flag provider extension (such as PostHog in tulipfarm-private) evaluates.
+//
+// isFeatureEnabled in @tulipfarm/observability resolves a flag in this order:
+// 1. The registered flag provider, when it returns a boolean.
+// 2. The flag's `env` variable (`true` or `false`), then FEATURE_FLAGS_OFF.
+// 3. The declared `default`. `development` means on unless NODE_ENV=production.
+//
+// `scope` decides who a flag is evaluated for, so every caller gets the same answer:
+// - `user`: the signed-in person, in the workspace when there is one. Needs a real user.
+// - `workspace`: the workspace alone. The user is ignored, so API requests and background
+//   work in that workspace agree.
+// - `global`: one answer for everyone.
+// Flags restrict an already-authorized action; they never grant membership, roles or data access.
+
 export type FeatureFlagDefault = boolean | 'development';
 export type FeatureFlagScope = 'user' | 'workspace' | 'global';
 
@@ -5,6 +20,7 @@ export type FeatureFlagDefinition = {
   readonly description: string;
   readonly default: FeatureFlagDefault;
   readonly scope: FeatureFlagScope;
+  /** Overrides the flag for this process when set to `true` or `false`. */
   readonly env: `FEATURE_FLAG_${string}`;
 };
 
@@ -205,11 +221,13 @@ export function parseFlagsOff(value: string | undefined) {
   );
 }
 
+/** `true` or `false` (any case); anything else is no override. */
 export function parseFlagOverride(value: string | undefined): boolean | undefined {
   const normalized = value?.trim().toLowerCase();
   return normalized === 'true' ? true : normalized === 'false' ? false : undefined;
 }
 
+/** The flag without a provider answer: its env override, then FEATURE_FLAGS_OFF, then its default. Unknown flags are off. */
 export function configuredFeatureFlag(flag: string, env: Env): boolean {
   if (!isFeatureFlag(flag)) return false;
   const definition: FeatureFlagDefinition = featureFlags[flag];
@@ -219,6 +237,7 @@ export function configuredFeatureFlag(flag: string, env: Env): boolean {
   return definition.default === 'development' ? env.NODE_ENV !== 'production' : definition.default;
 }
 
+/** Every flag without a provider answer, as a serializable snapshot. */
 export function configuredFeatureFlags(env: Env): FeatureFlagSnapshot {
   return Object.fromEntries(
     featureFlagNames.map(flag => [flag, configuredFeatureFlag(flag, env)]),

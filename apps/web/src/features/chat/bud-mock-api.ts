@@ -105,6 +105,7 @@ function installBudMock() {
     brands: [],
     action: { kind: 'prompt', prompt: label },
   }));
+  // Kept in sessionStorage so a chat sent from the start screen survives a reload.
   const storageKey = 'bud-mock-chats';
   const newChats = new Map<string, { chat: typeof chat; messages: ConversationMessage[] }>(
     JSON.parse(sessionStorage.getItem(storageKey) ?? '[]'),
@@ -242,6 +243,7 @@ function installBudMock() {
       }
       return Response.json(state);
     }
+    // New chats live in memory so sending from the start screen opens a real chat page. No model replies.
     const created = /\/conversations\/([^/]+)(\/messages(?:\/([^/]+))?)?$/.exec(path);
     if (created && created[1] !== chatId) {
       const [, newId, messagesPath, messageId] = created;
@@ -336,6 +338,7 @@ function installBudMock() {
         onboarding: start !== 'empty',
         status: 'ready',
         version: 1,
+        // The saved list always holds five items; without setup steps it is general prompts only.
         items:
           start === 'empty'
             ? tasks

@@ -121,6 +121,7 @@ test('a message queued while the workspace updates stays on screen without a rep
 
 test('the composer keeps a sent draft hidden when saved history arrives before the send settles', () => {
   const saved = message({ id: outgoing.id });
+  // History refreshes first while list and credit refreshes still hold the command in sending.
   const persisted = reply({ messages: [saved], outgoing, command: sending });
   assert.equal(persisted.pending, null, 'the saved message replaces the optimistic bubble');
   assert.equal(persisted.draftSent, true, 'the composer does not show the sent text or attachments again');

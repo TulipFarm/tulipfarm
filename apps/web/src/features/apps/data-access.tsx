@@ -187,6 +187,7 @@ function ViewCard({
   const approved = view.approvedBy !== null;
   const broken = unresolvable(view);
 
+  /** Runs a change, refreshes the list either way, and names a refusal the dialog can show. */
   const attempt = async (work: () => Promise<unknown>, refusals: Record<string, string | (() => Promise<string>)>) => {
     try {
       await work();
@@ -210,6 +211,7 @@ function ViewCard({
       destructive: false,
       run: async () => {
         const reason = await attempt(() => api.shareDataView(app.id, view.id), {
+          // The API refuses a missing or broken view the same way as a sharer without rights, so look again.
           'not-found': async () => {
             const views = await api.dataViews(app.id, AbortSignal.timeout(15_000)).catch(() => []);
             const fresh = views.find(entry => entry.id === view.id);

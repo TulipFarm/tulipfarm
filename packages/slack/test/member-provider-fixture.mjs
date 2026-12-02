@@ -51,6 +51,7 @@ export async function memberProviderFixture(config) {
         return Response.json({ ok: true, id_token: next.badSignature ? jwt.slice(0, -10) + 'AAAAAAAAAA' : jwt });
       const token = next.token ?? 'xoxp-synthetic-user-token';
       issued.set(token, { user, team, scopes: next.scopes ?? config.memberLinking.scopeApproval.userScopes.join(',') });
+      // Production Slack returned no id_token or authed_user and a non-"user" token_type on 4 October 2026.
       return Response.json({
         ok: true,
         access_token: token,

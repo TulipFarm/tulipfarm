@@ -1,3 +1,4 @@
+// Temporal tracing shared by clients, activities and the workflow sandbox. Imports must stay sandbox-safe.
 import {
   context,
   defaultTextMapGetter,
@@ -19,6 +20,8 @@ import {
 } from '@temporalio/common';
 import type { WorkflowClientInterceptor } from '@temporalio/client';
 
+// Run IDs are omitted because `run_id` is an exportable attribute elsewhere.
+// Header, span names and attribute keys match @temporalio/interceptors-opentelemetry so traces and in-flight headers stay compatible.
 export const TRACE_HEADER = '_tracer-data';
 export const WORKFLOW_ID_ATTR_KEY = 'temporalWorkflowId';
 export const ACTIVITY_ID_ATTR_KEY = 'temporalActivityId';
@@ -134,6 +137,7 @@ function setExecution(span: Span, execution: { workflowId: string }) {
   span.setAttribute(WORKFLOW_ID_ATTR_KEY, execution.workflowId);
 }
 
+/** Starts client spans and passes their context to workflows through Temporal headers. */
 export function temporalClientInterceptor(
   tracer: Tracer = trace.getTracer('@temporalio/interceptor-client'),
 ): WorkflowClientInterceptor {

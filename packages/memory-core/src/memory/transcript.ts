@@ -18,6 +18,7 @@ export function transcriptSlices(text: string, bytes: number) {
   return parts;
 }
 
+/** Transcript chunks within a byte budget. Oversized messages split into numbered slices instead of being dropped. */
 export function transcriptChunks(messages: readonly ContextMessage[], budget: number): string[] {
   const chunks: string[] = [];
   let current = '';

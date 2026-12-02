@@ -1,6 +1,7 @@
 import { Button } from '@tulipfarm/sprout/button';
 import { ArrowUpRightIcon } from '@tulipfarm/icons';
 
+/** Operator guide for configuring model providers and the catalog. */
 const docsUrl = import.meta.env.VITE_DOCS_URL || 'https://tulipfarm.ai/docs/';
 export const modelSetupDocsUrl = new URL('self-hosting/models/', docsUrl.endsWith('/') ? docsUrl : `${docsUrl}/`).href;
 

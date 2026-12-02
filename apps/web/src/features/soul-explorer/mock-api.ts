@@ -73,6 +73,7 @@ if (import.meta.env.DEV && /^\/soul-explorer-mock(?:\/|$)/.test(window.location.
   const original = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
+    // Flags stay a network read so a browser test can answer them; without an API the build defaults apply.
     if (!url.pathname.startsWith('/v1/') || url.pathname === '/v1/feature-flags') return original(input, init);
     const path = url.pathname,
       method = init?.method ?? (input instanceof Request ? input.method : 'GET');
@@ -128,6 +129,7 @@ if (import.meta.env.DEV && /^\/soul-explorer-mock(?:\/|$)/.test(window.location.
       if (scenario === 'refresh-denied' && reads > 1)
         return Response.json({ error: 'soul-not-found' }, { status: 404 });
       if (scenario === 'oversized') return Response.json({ error: 'soul-snapshot-too-large' }, { status: 503 });
+      // The transport resends a read once after a 503, so the first read and its resend both fail.
       if (scenario === 'error' && reads <= 2) {
         return Response.json({ error: 'soul-unavailable' }, { status: 503 });
       }

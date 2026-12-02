@@ -1,6 +1,8 @@
 import { png } from './parser-media.mjs';
 import { zip } from './parser-documents.mjs';
 
+// Packages shaped like Word, PowerPoint, Excel and Google exports: styles, themes, settings, fonts, properties,
+// masters and layouts around the content. Every formatting part holds a LEAK marker that must never reach text.
 const packageRelationships = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const metadata = 'http://schemas.openxmlformats.org/package/2006/relationships/metadata';
@@ -54,6 +56,11 @@ const propertyTypes = [
 ];
 const theme = `<a:theme xmlns:a="${drawingMl}" name="THEME LEAK"><a:themeElements><a:clrScheme name="Office"><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1></a:clrScheme><a:fontScheme name="Office"><a:majorFont><a:latin typeface="FONT LEAK"/></a:majorFont></a:fontScheme></a:themeElements></a:theme>`;
 
+/**
+ * A Word document as Word saves it: styles, settings, web settings, font table with an embedded font, theme,
+ * numbering, separator footnotes, custom XML, properties and thumbnail around a heading, bullet list, picture,
+ * hyperlink, footnote and table. `variant` adds a macro project, an ActiveX control or text inside formatting properties.
+ */
 export async function realDocx(variant = '') {
   const run = (text, properties = '') =>
     `<w:r w:rsidRPr="00A1B2C3">${properties ? `<w:rPr>${properties}</w:rPr>` : ''}<w:t xml:space="preserve">${text}</w:t></w:r>`;
@@ -206,6 +213,10 @@ export async function realDocx(variant = '') {
   return zip(entries);
 }
 
+/**
+ * A deck as PowerPoint saves it: masters, layouts, notes master, theme, presentation, view and table-style
+ * properties, a slide-number field on the slide and in its notes, formatted runs, a click-through link and a picture.
+ */
 export async function realPptx() {
   const namespaces = `xmlns:a="${drawingMl}" xmlns:r="${office}" xmlns:p="${presentationMl}"`;
   const textBody = (paragraphs, body = '<a:bodyPr wrap="square" rtlCol="0" anchor="ctr"><a:normAutofit/></a:bodyPr>') =>
@@ -344,6 +355,11 @@ export async function realPptx() {
   ]);
 }
 
+/**
+ * A workbook as Excel saves it: theme, a stylesheet with unused bold and struck heading fonts, differential and table
+ * styles, shared strings, a calculation chain, printer settings, a print area, page setup, print header and a
+ * drawing with a picture.
+ */
 export async function realXlsx() {
   const sheet = `<worksheet xmlns="${sheetMl}" xmlns:r="${office}" xmlns:mc="${compatibility}" xmlns:x14ac="http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac" mc:Ignorable="x14ac"><sheetPr><tabColor rgb="FF00B050"/><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:B3"/><sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="B3" sqref="B3"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15" x14ac:dyDescent="0.25"/><cols><col min="1" max="1" width="18.7109375" customWidth="1"/></cols><sheetData><row r="1" spans="1:2" s="1" customFormat="1" x14ac:dyDescent="0.25"><c r="A1" s="1" t="s"><v>0</v></c><c r="B1" s="1" t="s"><v>1</v></c></row><row r="2" spans="1:2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>40</v></c></row><row r="3" spans="1:2"><c r="A3" t="s"><v>3</v></c><c r="B3"><f>SUM(B2:B2)</f><v>40</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="C1:D1"/></mergeCells><conditionalFormatting sqref="B2:B3"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>100</formula></cfRule></conditionalFormatting><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="portrait" r:id="rId1"/><headerFooter><oddHeader>&amp;CHEADER LEAK</oddHeader></headerFooter><drawing r:id="rId2"/></worksheet>`;
   return zip([

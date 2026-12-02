@@ -36,11 +36,3 @@ export function MagicLinkEmail({ email, url, expiresInMinutes }: MagicLinkEmailP
     </EmailShell>
   );
 }
-
-MagicLinkEmail.PreviewProps = {
-  email: 'alex@acme.example',
-  url: 'https://app.tulipfarm.ai/auth/magic-link?token=sample-magic-token',
-  expiresInMinutes: 15,
-} satisfies MagicLinkEmailProps;
-
-export default MagicLinkEmail;

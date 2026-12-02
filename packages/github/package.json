@@ -129,7 +129,6 @@
   },
   "devDependencies": {
     "@octokit/graphql-schema": "15.26.1",
-    "@tulipfarm/test-harness": "workspace:*",
     "@tulipfarm/typescript-config": "workspace:*",
     "@types/node": "26.6.3",
     "graphql": "16.14.2",

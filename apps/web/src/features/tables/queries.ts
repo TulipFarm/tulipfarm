@@ -64,6 +64,7 @@ export const tableKeys = {
   deleted: (id: string, after: Cursor) => [...tableKeys.detail(id), 'deleted', { after: after ?? null }] as const,
   receipt: (id: string, requestId: string) => [...tableKeys.detail(id), 'requests', requestId] as const,
   picker: ['tables', 'picker'] as const,
+  // Admin data, not table data: it stays visible while a table authority change conceals ['tables'].
   grants: ['governance', 'person-grants'] as const,
   proposals: ['tables', 'proposals'] as const,
   proposal: ({ chatId, proposalId }: ProposalIdentity) => ['tables', 'proposals', chatId, proposalId] as const,
@@ -125,6 +126,7 @@ export const proposalProgressing = (view: ProposalView) =>
   !view.expired &&
   !view.plans.some(plan => plan.receipt?.status === 'failed');
 
+// These inputs also work with featureReadOptions for scoped router prefetches.
 export const tableQueries = {
   personGrants: (workspaceId: string) => ({
     key: tableKeys.grants,
@@ -163,6 +165,7 @@ export const tableQueries = {
     key: tableKeys.members(id, query),
     load: (signal: AbortSignal) => api.state(query, signal),
   }),
+  /** The server refuses a filter value it cannot parse or a cursor from another query with 400; that read resolves to `'invalid-query'` so the reader can offer to clear them instead of a retry that repeats it. */
   recordPage: (api: TableApi, table: Pick<TableDefinition, 'id' | 'revision'>, query: RowQuery, after?: string) => ({
     key: tableKeys.recordPage(table.id, table.revision, query, after),
     load: async (signal: AbortSignal) => {
@@ -175,6 +178,7 @@ export const tableQueries = {
       }
     },
   }),
+  /** A rejected query or page cursor resolves to its issues so the page can offer Clear filters or Back to first rows instead of a retry that repeats it. */
   query: (api: TableApi, table: Pick<TableDefinition, 'id' | 'revision'>, request: TableQueryRequest) => ({
     key: tableKeys.query(table.id, table.revision, request),
     load: async (signal: AbortSignal): Promise<TableQueryResult | { mode: 'invalid'; issues: QueryIssue[] }> => {
@@ -192,6 +196,7 @@ export const tableQueries = {
     key: tableKeys.record(table.id, table.revision, recordId),
     load: async (signal: AbortSignal) => (await api.rowsById(table, [recordId], signal))[0] ?? null,
   }),
+  /** Rows that still exist and remain readable, in request order. */
   recordsById: (api: TableApi, table: Pick<TableDefinition, 'id' | 'revision'>, recordIds: readonly string[]) => ({
     key: tableKeys.recordsById(table.id, table.revision, recordIds),
     load: async (signal: AbortSignal) => {
@@ -228,6 +233,7 @@ export const tableQueries = {
     load: (signal: AbortSignal) => api.receipt(input, signal),
     staleTime: 0,
   }),
+  /** Labels of the linked rows the reader can see, by row id. A missing row, table, or permission leaves its id out. */
   linked: (api: TableApi, refs: LinkedRef[]) => ({
     key: [...tableKeys.linked, refs],
     load: (signal: AbortSignal) =>
@@ -235,6 +241,7 @@ export const tableQueries = {
         rowLabel(definition, record.values, systemKind),
       ),
   }),
+  /** V4 titles of one table's rows the reader can see, by row id. A missing row, table, or permission leaves its id out. */
   titles: (api: TableApi, tableId: string, recordIds: string[]) => ({
     key: [...tableKeys.linked, 'titles', tableId, recordIds],
     load: (signal: AbortSignal) => readableRows(api, [{ tableId, recordIds }], signal, rowTitle),

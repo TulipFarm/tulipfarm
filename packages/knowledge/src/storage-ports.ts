@@ -23,9 +23,11 @@ import type { KnowledgeAuthorization } from '@tulipfarm/memory-core/ports/knowle
 import type { ExternalSource } from '@tulipfarm/memory-core/documents/records';
 
 export type KnowledgeTransaction = AuthorizationTransaction & { workspaceId: string; commonVersion: number };
+/** The common migration that keeps Knowledge quota usage in `tf_knowledge_usage`. Before it, usage is summed. */
 export const knowledgeUsageVersion = 99;
 export const tracksKnowledgeUsage = (tx: { commonVersion?: number }) =>
   (tx.commonVersion ?? 0) >= knowledgeUsageVersion;
+/** The common migration that deletes a synced document's superseded revisions. */
 export const knowledgePruningVersion = 121;
 export const prunesKnowledgeRevisions = (tx: { commonVersion?: number }) =>
   (tx.commonVersion ?? 0) >= knowledgePruningVersion;

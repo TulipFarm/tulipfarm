@@ -637,6 +637,7 @@ function ProjectComposer({ project }: { project: Project }) {
     await Promise.all([read.refresh(), models.refresh()]);
     setRefreshed(true);
   }
+  // A rejected send unlocks only after the project refreshes, so lost access or an archive shows first.
   const [unlocking, setUnlocking] = useState(false);
   useEffect(() => {
     if (!unlocking || !refreshed || read.state.kind !== 'ready' || read.state.refreshing) return;
@@ -758,6 +759,7 @@ function ArchiveButton({ api, project, refresh }: { api: ProjectApi; project: Pr
         instructions: project.instructions,
         archived,
       };
+      // The open project switches views on archive, so only the lists move early and this button keeps its feedback.
       const undo = await optimism(project.id, edit, false);
       try {
         return await api.edit(project.id, edit);

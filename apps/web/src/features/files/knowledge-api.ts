@@ -5,6 +5,7 @@ import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
 import type { FeatureReadOptions } from '@/lib/query/options';
 
+/** Parts of a document that could not be read: the full count and the first few. */
 export const knowledgeGapsSchema = z.object({
   count: z.number().int().min(0),
   items: z.array(z.object({ kind: z.string(), reason: z.string(), label: z.string() })),

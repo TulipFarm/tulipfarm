@@ -24,12 +24,14 @@ function BrandLogo({ brand, size }: { brand: ModelBrand | null; size: LogoSize }
   );
 }
 
+/** A family's vendor logo, or a neutral chip for vendors without one (operator catalogs, OpenAI-compatible servers). */
 export function ModelLogo({ vendor, size = 'inline' }: { vendor: string | undefined; size?: LogoSize }) {
   return <BrandLogo brand={modelBrand(vendor)} size={size} />;
 }
 
 const logos = new Map<ModelBrand | null, ModelLogoComponent>();
 
+/** A stable logo component per brand, for pickers that take an icon component. */
 export function modelLogo(vendor: string | undefined): ModelLogoComponent {
   const brand = modelBrand(vendor);
   let Logo = logos.get(brand);

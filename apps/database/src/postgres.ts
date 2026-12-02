@@ -80,6 +80,7 @@ export async function grantApplicationAccess(
         await client.query(`GRANT EXECUTE ON FUNCTION ${routine} TO tulipfarm`);
       }
   }
+  // Registry logins outlive the app schema; a schema rebuild drops their grants, so every migrate run restores them.
   const registries = await client.query<{
     rolname: string;
     marker: string;
@@ -163,6 +164,7 @@ export async function grantApplicationAccess(
     if (exists.rows[0]?.relation)
       await client.query(`GRANT ${privileges} ON app.${escapeIdentifier(table)} TO tulipfarm`);
   }
+  // Fresh installs grant after each migration, before later migrations add these columns.
   if (
     capability !== 'disabled' &&
     (
@@ -252,6 +254,7 @@ export async function bootstrap(adminUrl: string, passwords: { owner: string; ap
     await admin.end();
   }
   const url = new URL(adminUrl);
+  // Azure makes azure_pg_admin, not the database owner, own each database's public schema.
   for (const database of ['temporal', 'temporal_visibility']) {
     url.pathname = `/${database}`;
     const temporal = await connect(url.href);
@@ -276,6 +279,7 @@ export async function bootstrap(adminUrl: string, passwords: { owner: string; ap
   }
 }
 
+/** Gives the Keep memory service its own login and database with pgvector. Safe to rerun. */
 export async function ensureKeepDatabase(adminUrl: string, password: string) {
   if (!password) throw new Error('Missing role configuration');
   const admin = await connect(adminUrl);
@@ -305,6 +309,7 @@ export async function ensureKeepDatabase(adminUrl: string, password: string) {
   url.pathname = '/keep';
   const keep = await connect(url.href);
   try {
+    // pgvector is not a trusted extension, so the administrator installs it for Keep.
     await keep.query('CREATE EXTENSION IF NOT EXISTS vector');
     await keep.query('GRANT USAGE, CREATE ON SCHEMA public TO keep');
   } finally {

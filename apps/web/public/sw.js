@@ -1,7 +1,10 @@
+// Serves the app shell (index.html) from cache so a return visit renders without waiting for the
+// network, then refreshes the cached copy for the next visit. Hashed assets stay with the HTTP cache.
 const shellCache = 'shell-v1';
 const shellUrl = '/';
 
 self.addEventListener('install', event => {
+  // Only navigations need this worker; everything else skips it (Chrome 123+ static routing).
   if (event.addRoutes)
     event.waitUntil(event.addRoutes({ condition: { not: { requestMode: 'navigate' } }, source: 'network' }));
   event.waitUntil(refreshShell());

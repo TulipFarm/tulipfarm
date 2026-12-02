@@ -37,6 +37,7 @@ export const triggerIcons: Record<TriggerKind, IconComponent> = {
   row: RowsIcon,
 };
 
+/** One trigger's icon, a play icon for a Workflow started only by hand, or a stack for several triggers. */
 export function TriggerIcon({
   trigger,
   triggers = trigger ? [trigger] : [],

@@ -1,7 +1,6 @@
 node_modules/
 .pnpm-store/
 .turbo/
-.react-email/
 dist/
 coverage/
 *.tsbuildinfo
@@ -36,6 +35,3 @@ apps/*/version.json
 # Local planning notes
 docs/plans/
 dist-test
-
-# Rust build artifacts
-/target/

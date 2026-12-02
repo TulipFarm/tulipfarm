@@ -86,7 +86,9 @@ export type {
   FileVersion,
   FileVersions,
 } from './contracts.ts';
+/** A membership and the identity user behind it. The HTTP layer resolves display names. */
 export type FileMember = { membershipId: string; userId: string };
+/** A reviewed share names each person or team once, up to 20 in one review. */
 const shareSubjectsSchema = z
   .array(fileSubjectSchema)
   .min(1)
@@ -97,12 +99,18 @@ const shareSubjectsSchema = z
   );
 type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
 type RecommendationAudience = Map<string, string[]>;
+/** `signal` is the caller going away; an adapter stops the transfer so the caller's transfer slot frees at once. */
 export type FileBytes = {
   putIfAbsent: (key: string, bytes: Uint8Array, signal?: AbortSignal) => Promise<void>;
   read: (key: string, maximumBytes: number, signal?: AbortSignal) => Promise<Uint8Array>;
   remove: (key: string) => Promise<void>;
 };
+/** A copy's read. `version` is the source revision when the provider reports one. */
 export type FileCopyRead = { mediaType: string; content: Uint8Array; version?: string | undefined };
+/**
+ * Bytes arriving as a new file. An import names its source, so a replay is recognized without loading the source again.
+ * An upload's `signal` is its sender going away: a cancelled upload stops before its row commits, so it holds no quota.
+ */
 export type FileArrival =
   | { kind: 'upload'; mediaType: string; content: Uint8Array; signal?: AbortSignal | undefined }
   | {
@@ -114,6 +122,14 @@ export type FileArrival =
   | { kind: 'import'; source: FileCopySource; load: () => Promise<FileCopyRead> };
 const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
 const installed = (tx: AuthorizationTransaction, name: string) => relationInstalled(tx.client, table(tx, name));
+/**
+ * Bytes charged to the workspace quota: every Files row, every earlier version of a file, every live chat attachment
+ * and every live row attachment.
+ * A sent attachment published into Files shares its id with that file and is charged once, through the file.
+ * Since 0110 the file borrows the attachment's object, so the charge matches storage. Files published earlier keep a
+ * second copy that is still charged once. Deleting the file forever charges the attachment again, because its object remains.
+ * Callers hold the advisory lock salted 209871 so concurrent checks see each other's writes.
+ */
 export async function chargedBytes(tx: AuthorizationTransaction) {
   const [files, attachments, packages, fileVersions, rowAttachments] = await pipelinedAll(tx.client, [
     () => installed(tx, 'tf_files'),
@@ -127,6 +143,8 @@ export async function chargedBytes(tx: AuthorizationTransaction) {
     z.object({ total: z.coerce.number() }).parse((await tx.client.query(sql)).rows[0]).total;
   const totals = await pipelinedAll(tx.client, [
     async () => (files ? total(`SELECT COALESCE(sum(size),0) AS total FROM ${table(tx, 'tf_files')}`) : 0),
+    // The current version is charged through its file row. A version that borrows an attachment's object is charged once,
+    // through the attachment, whenever the attachment term below charges it.
     async () =>
       versions
         ? total(`SELECT COALESCE(sum(v.size),0) AS total FROM ${table(tx, 'tf_file_versions')} v
@@ -156,6 +174,7 @@ export async function chargedBytes(tx: AuthorizationTransaction) {
   ]);
   return totals.reduce((sum, value) => sum + value, 0);
 }
+/** Where a file's bytes live. A borrowed object stays in the chat attachment namespace under the attachment's key. */
 const objectPath = (workspaceId: string, item: Pick<FileItem, 'object_key' | 'object_owner'>) =>
   item.object_owner === 'attachment' ? `${workspaceId}/${item.object_key}` : `${workspaceId}/files/${item.object_key}`;
 const lockStorage = (tx: AuthorizationTransaction) =>
@@ -163,7 +182,12 @@ const lockStorage = (tx: AuthorizationTransaction) =>
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const maximumFileBytes = 100 * 1024 * 1024;
 const compatibility = commonCompatibility;
+/** File versions, system folders, and grant origins arrive with common migration 33. */
 export const fileVersionCompatibility = Object.freeze({ minimum: 33, maximum: commonCompatibility.maximum });
+/**
+ * Copies made before provenance rows existed carry their command in the first 8 bytes of the object key.
+ * Replay still recognizes them; new copies record a `tf_file_copy_sources` row instead.
+ */
 function legacyCopyKeyMatches(objectKey: string | null, source: FileCopySource) {
   const hash = createHash('sha256')
     .update(JSON.stringify([source.provider, source.accountId, source.fileId, source.format]))
@@ -185,14 +209,20 @@ const metadata = (item: FileItem, role: FileRole): FileSummary => ({
   role,
   deletion: deletionState(item),
 });
+/** Library order. ICU root collation keeps accented and non-Latin names in reading order; the cursor compares under the same collation. */
 const nameOrder = (name: string) => `${name} COLLATE "und-x-icu"`;
 const literals = (values: readonly string[]) =>
   `ARRAY[${values.map(value => `'${value.replaceAll("'", "''")}'`).join(',')}]::text[]`;
+/** A row's file type for the type filter, generated from `fileTypeRules`. */
 function typeOf(alias: string) {
   const media = `lower(COALESCE(${alias}.media_type, ''))`,
     extension = `lower(COALESCE(substring(${alias}.name from '\\.([^.]+)$'), ''))`;
   return `CASE WHEN ${alias}.kind = 'folder' THEN 'folder'${fileTypeRules.map(rule => ` WHEN ${media} = ANY(${literals(rule.mediaTypes)})${rule.mediaPrefixes.map(prefix => ` OR starts_with(${media}, '${prefix}')`).join('')} OR ${extension} = ANY(${literals(rule.extensions)}) THEN '${rule.type}'`).join('')} ELSE 'other' END`;
 }
+/**
+ * Folders stay first in every order. A row whose modified time is unknown sorts after every known time in both directions.
+ * `after` compares a row with the cursor's keys in the same order, with the id breaking ties.
+ */
 function sortOrder(sort: LibrarySort) {
   const [direction, beyond] = sort.direction === 'asc' ? ['ASC', '>'] : ['DESC', '<'];
   const unknown = sort.direction === 'asc' ? 'infinity' : '-infinity';
@@ -243,6 +273,10 @@ async function lineage(tx: AuthorizationTransaction, id: string, traversal: Acce
   return z.array(itemSchema).parse((await tx.client.query(`${ancestors(tx)} SELECT * FROM ancestors`, [id])).rows);
 }
 
+/**
+ * `stranded` admits an item the actor owns whose folder another owner moved to Trash, so the owner can restore it elsewhere.
+ * Every other trashed lineage stays closed.
+ */
 async function access(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -310,6 +344,11 @@ async function activeMembers(tx: AuthorizationTransaction, ids: string[] | null)
   );
 }
 
+/**
+ * The file `actor` can read now, as its id, digest, and size. It leaves out the object key: since 0110 a key alone does
+ * not locate the bytes, so readers go through `download`, which resolves the path from the key and its owner.
+ * `includeTrash` admits metadata only; content reads still reject Trash.
+ */
 export async function requireReadableFile(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -324,6 +363,10 @@ export async function requireReadableFile(
   return Object.freeze({ id: item.id, sha256: item.sha256, size: item.size });
 }
 
+/**
+ * For each id that `requireReadableFile` would admit for some of `readers`, its digest and the readers it admits, in one query.
+ * Readers must be current members; this does not recheck membership.
+ */
 export async function fileReaders(
   tx: AuthorizationTransaction,
   readers: readonly HumanActor[],
@@ -331,6 +374,7 @@ export async function fileReaders(
 ) {
   const readable = new Map<string, { sha256: string; readers: Set<string> }>();
   if (!readers.length || !ids.length) return readable;
+  // deleting_at arrives with the lifecycle migration; reading it through to_jsonb keeps older schemas working, as `SELECT *` does in `access`.
   const rows = z.array(z.object({ file_id: uuidSchema, sha256: z.string(), membership_id: uuidSchema })).parse(
     (
       await tx.client.query(
@@ -415,16 +459,23 @@ async function recommendationChanges(tx: AuthorizationTransaction, id: string, b
   }
 }
 
+/** The actor's role on a readable item; throws `AccessDenied` when they cannot read it. */
 export async function fileRole(tx: AuthorizationTransaction, actor: HumanActor, id: string): Promise<FileRole> {
   await currentMember(tx, actor);
   return (await access(tx, actor, uuidSchema.parse(id))).role;
 }
 
+/** Throws `AccessDenied` unless the actor manages the item. The item itself may be in Trash, so a restore can be checked. */
 export async function requireFileManager(tx: AuthorizationTransaction, actor: HumanActor, id: string) {
   await currentMember(tx, actor);
   await access(tx, actor, uuidSchema.parse(id), 'manager', { trash: true });
 }
 
+/**
+ * Rechecks a library item a chat already cited: readable now, or in Trash, alone or inside a trashed folder, for someone
+ * who manages it there. Trashing a cited item must not lock its manager out of the chat that trashed it. `content`
+ * also requires a file with stored bytes.
+ */
 export async function requireCitedLibraryFile(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -441,6 +492,7 @@ export async function requireCitedLibraryFile(
     throw new AccessDenied();
 }
 
+/** Records an explicit successful use inside a caller-held authorization write transaction. */
 export async function recordFileUse(tx: AuthorizationTransaction, actor: HumanActor, id: string) {
   await currentMember(tx, actor);
   const { item } = await access(tx, actor, uuidSchema.parse(id));
@@ -456,6 +508,11 @@ export async function recordFileUse(tx: AuthorizationTransaction, actor: HumanAc
 
 export const systemFolderPurposeSchema = z.enum(['plans']);
 export type SystemFolderPurpose = z.infer<typeof systemFolderPurposeSchema>;
+/**
+ * The id of the member's folder for `purpose`, such as where plan documents are filed. The member may rename or move it;
+ * it stays theirs while it is not in Trash or being deleted. Otherwise a new folder named after the purpose is created at
+ * the member's top level and recorded. Call it in a write transaction that holds the authorization write lock.
+ */
 export async function ensureSystemFolder(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -499,6 +556,11 @@ export async function ensureSystemFolder(
 
 const grantOriginSchema = z.string().min(1).max(200);
 export type OriginGrant = { subject: FileSubject; role: FileRole };
+/**
+ * Makes the grants on `itemId` that `origin` made, such as `plan-project:<planId>`, exactly `grants`. Grants a person made
+ * by sharing, or another origin made, are left alone, and a subject that already holds one keeps it. The caller decides
+ * who may change these grants. Call it in a write transaction that holds the authorization write lock.
+ */
 export async function syncFileGrantsForOrigin(
   tx: AuthorizationTransaction,
   itemId: string,
@@ -543,6 +605,7 @@ export async function syncFileGrantsForOrigin(
     );
   await recommendationChanges(tx, itemId, before);
 }
+/** Removes every grant `origin` made on `itemId`, leaving grants from people and other origins. */
 export async function removeFileGrantsForOrigin(tx: AuthorizationTransaction, itemId: string, origin: string) {
   await syncFileGrantsForOrigin(tx, itemId, origin, []);
 }
@@ -557,6 +620,7 @@ const versionRows = async (tx: AuthorizationTransaction, fileId: string, version
       )
     ).rows,
   );
+/** A version as the service reports it. The HTTP layer resolves `createdByMembershipId` to a name. */
 export type FileVersionEntry = Omit<FileVersion, 'createdBy'> & { createdByMembershipId: string };
 const versionEntry = (row: FileVersionRow, current: number): FileVersionEntry => ({
   version: row.version,
@@ -569,8 +633,10 @@ const versionEntry = (row: FileVersionRow, current: number): FileVersionEntry =>
   current: row.version === current,
 });
 
+/** Who adds a version: a signed-in person, or the file's owner when the product adds one on their behalf. */
 export type FileVersionCaller = { kind: 'user'; userId: string } | { kind: 'file-owner' };
 
+/** Pino's `warn(fields, message)` shape, so the API passes its request logger. */
 export type FilesLog = { warn: (fields: Record<string, unknown>, message: string) => void };
 const consoleLog: FilesLog = {
   warn: (fields, message) => console.warn(JSON.stringify({ level: 'warn', msg: message, ...fields })),
@@ -582,6 +648,7 @@ export function createFiles(
   options: {
     quotaBytes?: number;
     log?: FilesLog;
+    /** Reads a file's generation details in the details transaction. Undefined leaves `generation` out of details. */
     generation?: (
       tx: AuthorizationTransaction,
       actor: HumanActor,
@@ -634,6 +701,7 @@ export function createFiles(
       return metadata(item, role);
     });
   }
+  /** Summaries of the listed items the reader can open, in request order. Unreadable or missing ids are left out. */
   async function summaries(workspaceId: string, userId: string, ids: readonly string[]) {
     const requested = [...new Set(z.array(uuidSchema).max(100).parse(ids))];
     return transaction(workspaceId, userId, false, async (tx, actor) => {
@@ -681,6 +749,7 @@ export function createFiles(
       return metadata(item, 'manager');
     });
   }
+  /** Removes an attempt's object unless a row references it, as after a commit whose response was lost. */
   async function discard(workspaceId: string, key: string) {
     try {
       const referenced = await runtime.transaction(
@@ -694,6 +763,7 @@ export function createFiles(
       );
       if (!referenced) await bytes.remove(`${workspaceId}/files/${key}`);
     } catch (error) {
+      // An unremoved object is unreferenced and holds no quota, but it is storage nobody will reclaim, so operators see it.
       log.warn(
         {
           event: 'files.discard_failed',
@@ -706,6 +776,7 @@ export function createFiles(
       );
     }
   }
+  /** Stores verified bytes first and then inserts one ready row, so a failed or abandoned transfer never holds quota. */
   async function publish(workspaceId: string, userId: string, id: string, value: unknown, arrival: FileArrival) {
     denyMcpEgress();
     workspaceId = uuidSchema.parse(workspaceId);
@@ -760,6 +831,8 @@ export function createFiles(
         .optional()
         .parse((await tx.client.query(`SELECT * FROM ${table(tx, 'tf_files')} WHERE id = $1`, [id])).rows[0]);
     return bounded(async () => {
+      // `used` is an unlocked reading taken before any transfer, so a file that cannot fit fails before it moves bytes.
+      // The locked check after the insert stays authoritative.
       const prior = await transaction(workspaceId, userId, false, async (tx, actor) => {
         const existing = await row(tx);
         if (existing && arrival.kind === 'derived') return { summary: await replay(tx, actor, existing) };
@@ -816,6 +889,7 @@ export function createFiles(
                 readAt,
               ],
             );
+          // Checked after the insert, under the lock, so concurrent writers cannot oversubscribe the quota.
           if ((await chargedBytes(tx)) > quota) throw new FileError('quota');
           const { item, role } = await access(tx, actor, id);
           cancelled();
@@ -848,6 +922,12 @@ export function createFiles(
       { kind: 'upload', mediaType: input.mediaType, content, signal },
     );
   }
+  /**
+   * Creates a file the system makes for a person, such as an agent output.
+   * A replay of the same id returns the stored file even after it was renamed or moved, as long as the bytes match.
+   * A trashed or deleting file is a conflict, so a replay never reports or revives a file the person removed.
+   * `guard` runs in the publishing transaction, so a revoked input blocks the file instead of following it.
+   */
   async function createDerived(
     workspaceId: string,
     userId: string,
@@ -865,6 +945,11 @@ export function createFiles(
       { kind: 'derived', mediaType: input.mediaType, content, guard },
     );
   }
+  /**
+   * Publishes the sender's bound chat attachment as a personal file under the attachment's id. The file borrows the
+   * attachment's object, so no bytes move and the pair is charged once. Replays follow `createDerived`; a file published
+   * before 0110 with its own copy replays the same way.
+   */
   async function publishAttachment(workspaceId: string, userId: string, attachmentId: string) {
     denyMcpEgress();
     const id = uuidSchema.parse(attachmentId);
@@ -942,6 +1027,7 @@ export function createFiles(
       load,
     });
   }
+  /** `signal` is the reader going away; the storage read stops so the transfer slot frees at once. */
   async function download(workspaceId: string, userId: string, id: string, signal?: AbortSignal) {
     workspaceId = uuidSchema.parse(workspaceId);
     id = uuidSchema.parse(id);
@@ -1017,7 +1103,9 @@ export function createFiles(
       return metadata(item, role);
     });
   }
+  /** The sort keys of a cursor item the reader can still reach by ownership or grant, trashed or not. Anything else is an invalid link. */
   async function cursorKey(tx: AuthorizationTransaction, actor: HumanActor, id: string) {
+    // modified_at travels as text so the comparison keeps PostgreSQL's microseconds instead of a millisecond Date.
     const row = z
       .object({ kind: z.enum(['file', 'folder']), name: z.string(), modified_at: z.string().nullable() })
       .optional()
@@ -1054,6 +1142,11 @@ export function createFiles(
       }
       const cursor = input.after === undefined ? null : await cursorKey(tx, actor, input.after);
       const { filters } = input;
+      // Section roots are decided here, before LIMIT, so pagination never drops or repeats an entry point.
+      // A stranded root is the topmost item the reader owns below a trashed folder; it belongs in the reader's Trash.
+      // `walk` descends from the roots and hands each child its ancestors' authority (`up_*`), so every item is visited once.
+      // An opened folder walks only its path and its children. Outside Trash, the walk stops below items whose descendants
+      // can never be listed: hidden ones, and in a section root, owned ones (and in Shared, readable ones).
       const candidates = `WITH RECURSIVE path AS (
         SELECT id, parent_id FROM ${table(tx, 'tf_files')} WHERE id = $3
         UNION SELECT p.id, p.parent_id FROM ${table(tx, 'tf_files')} p JOIN path c ON p.id = c.parent_id
@@ -1098,6 +1191,8 @@ export function createFiles(
           AND position(lower($4) in lower(f.name)) > 0
       )`;
       const order = sortOrder(input.sort);
+      // Owner choices come from the section before any filter, so narrowing by type, date, or owner never hides an owner from the menu.
+      // They share the statement with the page; an empty page still returns one row carrying them.
       const result = z
         .array(z.object({ owners: z.array(uuidSchema) }).loose())
         .min(1)
@@ -1238,6 +1333,7 @@ export function createFiles(
       [subject.id],
     );
     if (!exists.rowCount) throw new AccessDenied();
+    // A person's grant replaces one an origin made, so the origin's later sync leaves it alone.
     const origin = (await installed(tx, 'tf_file_versions')) ? ', origin = NULL' : '';
     await tx.client.query(
       `INSERT INTO ${table(tx, 'tf_file_grants')} (item_id,subject_kind,subject_id,role) VALUES ($1,$2,$3,$4)
@@ -1264,6 +1360,7 @@ export function createFiles(
         throw new AccessDenied();
     return sharePreview(graph, actor, workspaceId, id, subjects, role);
   }
+  /** Who could open an item before and after granting `role` to each subject, for a share the user reviews first. */
   async function previewShare(workspaceId: string, userId: string, id: string, value: unknown, role: FileRole) {
     workspaceId = uuidSchema.parse(workspaceId);
     id = uuidSchema.parse(id);
@@ -1273,6 +1370,10 @@ export function createFiles(
       sharePreviewIn(tx, actor, workspaceId, id, subjects, role),
     );
   }
+  /**
+   * Applies a reviewed share in one transaction, only while sharing still matches the preview's fingerprint. Grants
+   * already at or above `role` stay as they are.
+   */
   async function shareReviewed(
     workspaceId: string,
     userId: string,
@@ -1314,6 +1415,7 @@ export function createFiles(
       };
     });
   }
+  /** Members and teams a file manager may grant access to, or name in a restore review. Workspace admin status adds nothing here. */
   async function directory(workspaceId: string, userId: string, id: string) {
     id = uuidSchema.parse(id);
     return transaction(workspaceId, userId, false, async (tx, actor) => {
@@ -1358,6 +1460,7 @@ export function createFiles(
       const preview = movePreview(await loadSharingGraph(tx, id, parentId, true), actor, workspaceId, id, parentId);
       if (preview.fingerprint !== expectedFingerprint) throw new FileError('conflict');
       const before = await recommendationAudience(tx, id);
+      // Access admits a trashed source only when it is the item itself or stranded, so clearing trashed_at restores exactly those items.
       await tx.client.query(`UPDATE ${table(tx, 'tf_files')} SET parent_id = $2, trashed_at = NULL WHERE id = $1`, [
         id,
         parentId,
@@ -1366,6 +1469,7 @@ export function createFiles(
       return { id, parentId };
     });
   }
+  /** Restoring returns an item to its original folder only while the restorer can still add to it; otherwise the restorer chooses a destination through `move`. */
   async function trash(workspaceId: string, userId: string, id: string, trashed: boolean) {
     id = uuidSchema.parse(id);
     trashed = z.boolean().parse(trashed);
@@ -1423,6 +1527,7 @@ export function createFiles(
         invalidate: true,
       });
   }
+  /** Only the owner of a Trash item who also owns everything inside it may delete it forever. */
   async function deletable(tx: AuthorizationTransaction, actor: HumanActor, id: string) {
     const { item, role } = await access(tx, actor, id, 'manager', { trash: true });
     if (item.trashed_at === null) throw new FileError('not-trashed');
@@ -1509,12 +1614,21 @@ export function createFiles(
       };
     });
   }
+  /**
+   * Removes the objects of one tombstoned subtree, then deletes its rows, which releases their quota.
+   * Every step converges on retry: removing a missing object succeeds and the row delete matches only tombstones.
+   * Any failure records `deletion_failed_at`, so the item shows a retryable failure instead of staying in progress.
+   */
   async function purge(workspaceId: string, id: string): Promise<'deleted' | 'failed'> {
     try {
+      // A borrowed object stays while its attachment is live. Holding the storage lock orders this read against attachment
+      // cleanup, so neither side removes the object while the other still reads it. Both may remove it after that, which is
+      // harmless because removing a missing object succeeds.
       const doomed = await runtime.transaction(workspaceId, compatibility, async tx => {
         await lockAuthorization(tx, 'write');
         await retireFileKnowledge(tx, id);
         await lockStorage(tx);
+        // Every version's object goes with the file, the current one included.
         const objects = z.array(
           z.object({ id: uuidSchema, object_key: uuidSchema, object_owner: z.enum(['files', 'attachment']) }),
         );
@@ -1587,6 +1701,7 @@ export function createFiles(
       return 'failed';
     }
   }
+  /** Tombstones a Trash item so reads stop at once, then removes its bytes. A failed removal stays charged and is retried. */
   async function deleteForever(workspaceId: string, userId: string, id: string): Promise<DeletionOutcome> {
     denyMcpEgress();
     workspaceId = uuidSchema.parse(workspaceId);
@@ -1611,6 +1726,10 @@ export function createFiles(
       if ((await purge(workspaceId, id)) === 'deleted') return { id, state: 'deleted' };
     return { id, state: 'failed' };
   }
+  /**
+   * Resumes deletions left by a crash or a failed object removal. Call it from a periodic sweep.
+   * Untried items go first, then the oldest failure; each failure restamps its item, so failing items rotate behind the rest.
+   */
   async function sweepDeletions(workspaceId: string) {
     workspaceId = uuidSchema.parse(workspaceId);
     const roots = await runtime.transaction(workspaceId, compatibility, async tx => {
@@ -1626,6 +1745,7 @@ export function createFiles(
     for (const root of roots) if ((await purge(workspaceId, root.id)) === 'failed') failed++;
     return { attempted: roots.length, failed };
   }
+  /** A version operation's actor: a signed-in person, or the file's owner when the product adds a version for them. */
   async function versionTransaction<T>(
     workspaceId: string,
     caller: FileVersionCaller,
@@ -1653,6 +1773,7 @@ export function createFiles(
       return operation(tx, { kind: 'human', membershipId: owner.id, userId: owner.user_id });
     });
   }
+  /** The file a manager may add a version to, and its current version. A new version keeps the file's media type. */
   async function versionTarget(tx: AuthorizationTransaction, actor: HumanActor, id: string, mediaType: string) {
     const { item } = await access(tx, actor, id, 'manager');
     if (item.kind !== 'file' || !item.object_key || !item.sha256 || item.size === null) throw new AccessDenied();
@@ -1661,6 +1782,7 @@ export function createFiles(
     if (!current) throw new AccessDenied();
     return current;
   }
+  /** Stores verified bytes, then records them as the file's next version in one transaction. Same bytes add nothing. */
   async function storeVersion(
     workspaceId: string,
     caller: FileVersionCaller,
@@ -1714,6 +1836,11 @@ export function createFiles(
       throw error;
     }
   }
+  /**
+   * Adds new bytes as the file's current version. The actor must manage the file; `{ kind: 'file-owner' }` acts as the
+   * file's owner, for versions the product adds, such as a plan's updated document. The bytes count toward the quota and
+   * keep the file's media type. `source` is a short slug that records why the version was added.
+   */
   async function addVersion(
     workspaceId: string,
     caller: FileVersionCaller,
@@ -1728,6 +1855,7 @@ export function createFiles(
     if (caller.kind === 'user') caller = { kind: 'user', userId: z.string().min(1).parse(caller.userId) };
     return bounded(() => storeVersion(workspaceId, caller, id, arrival, source));
   }
+  /** Every version of a file the reader can open, newest first. */
   async function listVersions(workspaceId: string, userId: string, id: string) {
     id = uuidSchema.parse(id);
     return transaction(
@@ -1772,6 +1900,7 @@ export function createFiles(
       },
     };
   }
+  /** One version's bytes for a reader of the file. `signal` is the reader going away. */
   async function downloadVersion(
     workspaceId: string,
     userId: string,
@@ -1790,6 +1919,7 @@ export function createFiles(
       return { name: current.item.name, mediaType: row.media_type, version: row.version, bytes: content };
     });
   }
+  /** Copies an earlier version's bytes into a new current version. Restoring the current bytes adds nothing. */
   async function restoreVersion(workspaceId: string, userId: string, id: string, version: number) {
     denyMcpEgress();
     workspaceId = uuidSchema.parse(workspaceId);

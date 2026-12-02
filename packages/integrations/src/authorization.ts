@@ -58,6 +58,8 @@ export async function integrationManagers(tx: AuthorizationTransaction, domain: 
   };
 }
 
+// Members are discoverable collaborators. Teams stay private: an actor may add only
+// teams they belong to, while keeping teams that already hold a grant on the target.
 export async function validateIntegrationRecipients(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -117,6 +119,10 @@ export async function setIntegrationManagers(
 }
 
 export type DefaultKnowledgeProduct = 'google-drive' | 'gmail' | 'slack' | 'github' | 'jira' | 'confluence';
+/**
+ * Records durable automatic-Knowledge intent for a new eligible enablement. `record` runs inside the credential
+ * transaction so a crash after credential persistence cannot lose the intent.
+ */
 export type DefaultKnowledgeHook = {
   record(
     tx: AuthorizationTransaction,
@@ -128,5 +134,6 @@ export type DefaultKnowledgeHook = {
       githubUserId?: string;
     },
   ): Promise<{ intentId: string; created: boolean }>;
+  /** Best-effort start after commit; due-work dispatch recovers anything missed. */
   started?(workspaceId: string, intentIds: string[]): void;
 };

@@ -13,6 +13,7 @@ import {
 import type { NativeTool } from './native-tools.ts';
 
 export const replyRenderToolName = 'reply_render';
+/** Checks run on a placeholder surface ID; the runtime sets the reply's message ID when it saves the layout. */
 const checkSurfaceId = '00000000-0000-4000-8000-000000000000';
 const asciiIdentifierPattern = '^[A-Za-z_][A-Za-z0-9_]*$';
 const maxCanvasText = 300;
@@ -35,9 +36,13 @@ export const replyRenderTool: NativeTool = {
   name: replyRenderToolName,
   description:
     'Give your final answer as a layout of approved components, when it needs more than Markdown text. Call it alone, once all other work is done. It ends your reply.',
+  // Messages are loose here: the layout reference in the prompt describes them in fewer tokens than their schema, and
+  // parseReplyRender still checks every message and component.
   parameters: z.toJSONSchema(replyRenderInputSchema.extend({ messages: z.array(z.looseObject({})).min(1).max(64) }), {
     io: 'input',
     unrepresentable: 'any',
+    // Providers such as Grok reject Unicode property escapes in tool schemas. The ASCII form is a subset of the
+    // A2UI identifier rule, and the layout check still validates the full rule.
     override: ({ jsonSchema }) => {
       if (typeof jsonSchema.pattern === 'string' && jsonSchema.pattern.includes('\\p{'))
         jsonSchema.pattern = asciiIdentifierPattern;
@@ -45,6 +50,7 @@ export const replyRenderTool: NativeTool = {
   }) as Record<string, unknown>,
 };
 
+/** Components and functions every reply can use: layout, forms and references to existing cards. */
 const coreItems = new Set([
   'Text',
   'Heading',
@@ -65,6 +71,7 @@ const coreItems = new Set([
 const referenceLines = layoutPromptSnippet().split('\n');
 const itemName = (line: string) => /^- (\w+)[ {]/u.exec(line)?.[1];
 const seen = new Set<string>();
+/** The reference without the other catalog's repeated rules and without the components that only reports need. */
 const coreReference = referenceLines.filter(line => {
   const name = itemName(line);
   if (name) return coreItems.has(name);
@@ -96,6 +103,10 @@ const canvasReports = [
   '',
 ];
 
+/**
+ * The generative-UI rules every chat reply gets. The text is fixed, so provider prompt caches still hit. Charts,
+ * reports and the other visual components come with {@link layoutExtras} when the request asks for them.
+ */
 export const generativeUiPrompt = [
   '# Answer format',
   '- Write an answer that is only text, such as prose, a list, steps or code, as Markdown text without any tool call. The reader sees it while you write it.',
@@ -133,10 +144,12 @@ export const generativeUiPrompt = [
   ...coreReference,
 ].join('\n');
 
+/** The rest of the layout reference: the canvas report rules and the report components. */
 export const layoutExtras = [...canvasReports, '', 'More layout components and functions:', ...moreReference].join(
   '\n',
 );
 
+/** Words that ask for a visual answer: a chart, report, dashboard, comparison or metrics. */
 export const visualRequest = (text: string) =>
   /\b(charts?|graphs?|plot(s|ted)?|visuali[sz]e|visuals?|reports?|dashboards?|canvas|compar(e|es|ing|ison|isons)|versus|vs|metrics?|kpis?|trends?|breakdowns?|scorecards?|progress|timeline)\b/iu.test(
     text,
@@ -144,6 +157,7 @@ export const visualRequest = (text: string) =>
 
 export type ReplyRender = { ok: true; input: ReplyRenderInput; text: string } | { ok: false; error: string };
 
+/** Report design problems in a canvas layout: text walls, long lists and cells, Markdown headings and too few visual components. */
 export function canvasDesignErrors(input: ReplyRenderInput): string[] {
   if (input.placement !== 'canvas') return [];
   const components = layoutComponents(input.messages) as Record<string, unknown>[];
@@ -202,7 +216,12 @@ export function canvasDesignErrors(input: ReplyRenderInput): string[] {
   return errors;
 }
 
+/**
+ * Checks a `reply_render` call. On success `text` is the reply's plain text, used for previews and the completion check.
+ * With `design`, a canvas layout that reads as a text wall is rejected so the model rebuilds it once.
+ */
 export function parseReplyRender(input: unknown, options: { design?: boolean; extras?: boolean } = {}): ReplyRender {
+  // A failed layout gets the rest of the reference when the prompt did not carry it, so the retry can follow it.
   const extras = options.extras ? `\n\n${layoutExtras}` : '';
   const parsed = replyRenderInputSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: `Invalid layout: ${z.prettifyError(parsed.error)}${extras}` };

@@ -46,6 +46,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   };
 }
 
+// GitHub repositories and Slack channels the fake providers can discover; tests mutate them between passes.
 function fakes() {
   const repos = Array.from({ length: 45 }, (_, i) => ({
     repositoryId: String(9000 + i),
@@ -123,6 +124,7 @@ test(
       await t.test(
         'connecting creates one owner-only source following every repository, with all content and full history',
         async () => {
+          // A manual source for one repository is kept; the automatic source follows the whole account beside it.
           const manualSource = randomUUID();
           await db.platform.query(
             `INSERT INTO ${table('sources')} (id,provider,account_namespace,selection,owner_membership_id) VALUES ($1,'github','101','{"manual":true}',$2)`,

@@ -1,3 +1,4 @@
+// Browser-safe compaction shapes shared by the API, worker, and web client.
 import { z } from 'zod';
 
 export const compactionStateSchema = z.enum(['compacted', 'cleaned', 'unchanged', 'failed']);

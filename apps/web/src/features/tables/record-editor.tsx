@@ -59,6 +59,7 @@ export function RecordEditor({
   repair?: WorkspaceMemberState;
   disabled: boolean;
   close: () => void;
+  /** Receives the saved row's ID. */
   saved: (recordId: string) => void;
   refresh: () => Promise<void>;
   finalFocus?: DialogContentProps['finalFocus'];
@@ -102,6 +103,7 @@ export function RecordEditor({
     rejection => rejectionMessage(table.definition, rejection, values),
   );
   const uncertain = write.state.kind === 'uncertain';
+  // A new tab keeps this draft open while the person compares it with the row that has the same unique values.
   const conflictWhere =
     write.state.kind === 'rejected' && write.state.conflict && 'values' in write.state.conflict.input
       ? uniqueKeyWhere(queryDefinition(table.definition), write.state.conflict.fieldIds, {

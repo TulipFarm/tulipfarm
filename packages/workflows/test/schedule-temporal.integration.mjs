@@ -90,6 +90,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.equal((await service.history(w.id, w.userId, id).then(page => page.runs))[0].status, 'waiting');
       await elapse();
       const duringRun = await dispatch();
+      // History lists skipped runs only when asked for them.
       const suppressed = [
         ...(await service.history(w.id, w.userId, id).then(page => page.runs)),
         ...(await service.history(w.id, w.userId, id, { status: 'skipped' }).then(page => page.runs)),

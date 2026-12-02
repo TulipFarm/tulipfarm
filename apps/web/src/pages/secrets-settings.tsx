@@ -277,6 +277,7 @@ function SecretActions({ secret, you, open }: { secret: SecretSummary; you: stri
 
 type SecretEdit = (secret: Record<string, unknown>) => Record<string, unknown> | null;
 
+/** Runs one change. Keeps the request ID across retries of the same change and refreshes the list after. */
 function useChange(close: () => void) {
   const changes = useSecretsChanges();
   const optimistic = useOptimisticUpdate();
@@ -286,6 +287,10 @@ function useChange(close: () => void) {
     sending,
     error,
     clear: () => setError(null),
+    /**
+     * `handled` returns true when the dialog shows the failure itself, such as next to a field. `shown`
+     * applies `edit` to that secret in the list until the change settles.
+     */
     run: async (
       change: () => Promise<unknown>,
       handled?: (failure: unknown) => boolean,
@@ -402,6 +407,7 @@ function destinationsError(list: string[]) {
   return null;
 }
 
+/** Kinds offered for a single value. Agents match saved secrets to requests by kind. */
 const keyKinds = ['api-key', 'token', 'password', 'header'] as const satisfies readonly SecretKind[];
 
 function hasValue(value: SecretValue) {
@@ -424,6 +430,7 @@ function AddSecretDialog({ workspaceId, people, close }: { workspaceId: string; 
   const id = useId();
   const nameInput = useRef<HTMLInputElement>(null);
   const requestId = useRef(crypto.randomUUID());
+  // Fixed per request ID, so a retry sends the same deletion time and replays instead of conflicting.
   const frozenExpiry = useRef<{ requestId: string; at: string | null } | null>(null);
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState<Saving>('key');
@@ -1230,6 +1237,7 @@ function DetailsDialog({
   );
 }
 
+/** Hosted MCP packages this owner let read the value. Stopping one restarts its sandbox without the value. */
 function Reveals({ workspaceId, secretId }: { workspaceId: string; secretId: string }) {
   const api = useSecretsApi(workspaceId);
   const read = useSecretReveals(workspaceId, secretId);

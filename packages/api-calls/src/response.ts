@@ -22,6 +22,7 @@ const safeHeaders = new Set([
 ]);
 const rateLimitHeader = /^(?:x-)?rate-?limit-/;
 
+/** The headers an agent may see (P30). `location` is kept on a redirect, resolved and without query secrets. */
 export function keptHeaders(response: Pick<PinnedResponse, 'status' | 'headers'>, url: URL, placements: Placement[]) {
   const kept: Record<string, string> = {};
   for (const [name, value] of response.headers) {
@@ -68,6 +69,7 @@ function decode(bytes: Uint8Array, charset: string | null): string | null {
   }
 }
 
+/** Reads the whole body, or returns null once it passes `limit` bytes. */
 async function readBody(body: ReadableStream<Uint8Array>, limit: number): Promise<Uint8Array | null> {
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
@@ -91,6 +93,7 @@ async function readBody(body: ReadableStream<Uint8Array>, limit: number): Promis
 }
 
 const mediaTypePattern = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
+/** The type a saved body is read as: JSON, XML and text keep a type the file reader decodes as text. */
 function savedType(contentType: string | null, type: Media, text: boolean) {
   const essence = contentType?.split(';')[0]?.trim().toLowerCase() ?? '';
   if (type.kind === 'json') return 'application/json';
@@ -107,6 +110,7 @@ function savedType(contentType: string | null, type: Media, text: boolean) {
 const unsafeCharacters =
   // oxlint-disable-next-line no-control-regex
   /[\u0000-\u001f\u007f/\\]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/gu;
+/** The `content-disposition` file name, else the last path segment, else `response`, made safe for a file name. */
 export function responseFilename(url: URL, contentDisposition: string | null) {
   const declared = contentDisposition?.match(/filename\s*=\s*(?:"([^"]*)"|([^;]*))/i);
   let name = (declared?.[1] ?? declared?.[2] ?? '').trim();
@@ -114,7 +118,9 @@ export function responseFilename(url: URL, contentDisposition: string | null) {
     name = url.pathname.split('/').filter(Boolean).at(-1) ?? '';
     try {
       name = decodeURIComponent(name);
-    } catch {}
+    } catch {
+      // A malformed escape keeps the raw segment.
+    }
   }
   name = name.replace(unsafeCharacters, '').trim();
   let safe = '';
@@ -135,9 +141,15 @@ export type ReadResponse = {
   headers: Record<string, string>;
   body: ResponseBody;
   authentication?: AuthHint;
+  /** A body to save as a file, when `files` was set; `body` is then `omitted` until it is saved. */
   file?: { name: string; mediaType: string; bytes: Uint8Array };
 };
 
+/**
+ * Reads at most 64 KiB of a JSON or text body into the result. With `files`, a larger body up to 10 MiB, or a binary
+ * one, is returned as `file` to be saved; without it, those are omitted. Anything that echoes a value sent with the
+ * call, in the result or the saved bytes, fails with `secret-reflected` (P33).
+ */
 export async function readResponse(
   response: PinnedResponse,
   request: { url: URL; placements: Placement[]; sent: readonly string[]; files?: boolean },
@@ -175,7 +187,9 @@ export async function readResponse(
           if (type.kind !== 'text')
             try {
               body = { kind: 'json', value: JSON.parse(decoded) };
-            } catch {}
+            } catch {
+              // An invalid JSON body is returned as text.
+            }
         }
       }
     }

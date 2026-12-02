@@ -5,6 +5,7 @@ import { builtinSkillRevision, skillIdSchema, type skillSelectionsSchema } from 
 
 export { skillIdSchema, skillSelectionSchema, skillSelectionsSchema } from './skill-ids.ts';
 
+// Resolves from both src/ and dist/.
 const root = new URL('../skills/', import.meta.url);
 
 function loadSkill(id: z.infer<typeof skillIdSchema>) {

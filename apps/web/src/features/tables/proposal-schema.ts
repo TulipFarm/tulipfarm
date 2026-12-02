@@ -1,6 +1,7 @@
 import type { SchemaChange, SchemaField, SchemaLink, SchemaTable } from '@tulipfarm/sprout/schema-diagram';
 import type { ReviewedPlan, TableDefinition, TableField } from './review-contracts';
 
+// Exact optional fields keep the result assignable to callers still typed against the local schema diagram.
 type ProposalField = SchemaField & { unique?: boolean; detail?: string; change?: SchemaChange };
 type ProposalTable = SchemaTable & { fields: ProposalField[] };
 
@@ -65,6 +66,7 @@ function diff(before: TableDefinition | null, after: TableDefinition) {
 
 const side = (cardinality: 'one' | 'many') => (cardinality === 'one' ? '1' : 'N');
 
+/** Tables in the proposal, plus existing tables they link to. `known` resolves linked tables the reader can list. */
 export function proposalSchema(plans: readonly ReviewedPlan[], known: ReadonlyMap<string, TableDefinition>) {
   const definitions = new Map<string, TableDefinition>();
   const tables: ProposalTable[] = plans.map(plan => {

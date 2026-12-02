@@ -27,6 +27,7 @@ type WorkspaceDraft = Pick<ReturnType<typeof useOnboardingFields>, 'prepare' | '
 export const accountExistsMessage =
   'An account already exists for this address. Sign in with the address you used before.';
 
+// Better Auth's defaults: passwords of 8 to 128 characters.
 export const passwordLength = { min: 8, max: 128 };
 
 export function newPasswordError(password: string) {
@@ -70,6 +71,8 @@ function GoogleLogo() {
   );
 }
 
+// Sign-in pages start with a stylesheet that covers only the form (vite.config.ts), so the
+// showcase also waits for the full one.
 const AgentActivity = lazy(() =>
   Promise.all([import('./agent-activity'), globalThis.window?.__tfStyles?.()]).then(([module]) => ({
     default: module.AgentActivity,
@@ -77,6 +80,7 @@ const AgentActivity = lazy(() =>
 );
 const wideScreen = '(min-width: 64rem)';
 
+// The showcase only appears on wide screens, so narrow screens never download it.
 function useWideScreen() {
   return useSyncExternalStore(
     onChange => {
@@ -101,6 +105,7 @@ export function AuthLayout({
   children: ReactNode;
   footer: ReactNode;
   compact?: boolean;
+  /** Position in a multi-step flow, such as "Step 1 of 2". */
   step?: string;
 }) {
   const wide = useWideScreen();
@@ -157,6 +162,7 @@ async function loadDevSignInLink(email: string) {
   }
 }
 
+/** Picks the subtitle by the sign-in methods the server offers; render it inside AuthLayout. */
 export function AuthSubtitle({ password, link }: { password: string; link: string }) {
   const options = useAuthOptions().data;
   if (!options) return null;
@@ -177,6 +183,7 @@ function NoSignInMethod() {
   );
 }
 
+/** Shows the setup alert instead of `children` when the server offers no way to sign in. */
 export function SignInAvailable({ children }: { children: ReactNode }) {
   const options = useAuthOptions().data;
   if (options && !options.emailPassword && !options.magicLink && !options.google) return <NoSignInMethod />;
@@ -198,24 +205,32 @@ export function AuthForm({
   name,
 }: {
   withName?: boolean;
+  /** A name the person already gave, such as on signup step 1; the name field is then hidden. */
   name?: string | undefined;
   submitLabel: string;
+  /** The primary action when password sign-in is on; the email link becomes the secondary one. */
   passwordLabel?: string;
   googleLabel: string;
   pending: boolean;
   onPendingChange: (pending: boolean) => void;
   workspace?: WorkspaceDraft;
+  /** The email-link action when it sits under a password submit; defaults to `submitLabel`. */
   linkLabel?: string | undefined;
+  /** Puts Google above the email form, for flows where it is the fastest path. */
   providersFirst?: boolean;
+  /** A fixed address, such as the one an invitation was sent to; it is shown but cannot be changed. */
   email?: string;
+  /** Where to continue after sign-in, instead of the page's `redirect` query. */
   redirect?: string;
 }) {
   const options = useAuthOptions();
   const passwordSignIn = options.data?.emailPassword === true;
   const emailLink = options.data?.magicLink === true;
   const googleSignIn = options.data?.google === true;
+  // Keep the email form while options load so typed input survives; verification blocks submits until then.
   const emailForm = !options.data || passwordSignIn || emailLink;
   const [passwordInput, setPasswordInput] = useState('');
+  // The magic-link button submits the same form; this marks that submit as a link request.
   const linkRequested = useRef(false);
   const [submittedMode, setSubmittedMode] = useState<'password' | 'link'>('password');
   const [sentTo, setSentTo] = useState('');
@@ -223,6 +238,7 @@ export function AuthForm({
   const [typedName, setNameInput] = useState('');
   const nameInput = name?.trim() || typedName;
   const [emailInput, setEmailInput] = useState(email ?? '');
+  // Replaces the login page index.html painted, before the browser paints, keeping what was typed.
   useLayoutEffect(() => {
     const early = takeEarlySignIn();
     if (!early) return;

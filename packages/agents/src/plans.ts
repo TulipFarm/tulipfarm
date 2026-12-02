@@ -55,8 +55,14 @@ import {
   type PlanMutation,
 } from './plan-contracts.ts';
 
+/**
+ * Plans need the common migration that records when to recheck a saved task's sources (`*_plan_source_checks.sql`).
+ * Older workspaces report storage as incompatible for plan operations, and chat skips plan work there.
+ */
 export const planCompatibility = Object.freeze({ minimum: 19, maximum: commonCompatibility.maximum });
+/** Content revisions, document sections and approvals need `*_plan_approval.sql`; older storage keeps plans as before. */
 export const planApprovalVersion = 33;
+/** Rendered plan documents and their PDF in Files need `*_plan_documents.sql`. */
 export const planDocumentsVersion = 34;
 export type PlanTransaction = AgentTransaction & { commonVersion: number };
 
@@ -143,6 +149,7 @@ export async function loadTasks(tx: AgentTransaction, planId: string) {
     ).rows,
   );
 }
+/** Tells the plan's chat that the plan changed. PostgreSQL delivers it only if the transaction commits. */
 export async function notifyPlanChange(
   tx: AgentTransaction,
   workspaceId: string,
@@ -163,7 +170,13 @@ export async function wakePlanWait(tx: AgentTransaction, plan: { id: string; cha
     [plan.chatId, plan.id],
   );
 }
+/** The lifecycle change the runtime records when a planning plan's owning turns have all ended. */
 export const ownerEndedPause = { op: 'lifecycle', to: 'paused', reason: 'progress', cause: 'owner-ended' } as const;
+/**
+ * Reactivates the plans a retried turn owns that the runtime paused only because that turn had ended, so the retry
+ * can carry on with them. A pause by the starter, the budget or anything else stays in place. Call it in the retry's
+ * transaction after the conversation and turn rows are locked.
+ */
 export async function resumeOwnerEndedPlans(
   tx: AgentTransaction & { commonVersion: number },
   retry: { workspaceId: string; conversationId: string; turnId: string; actor: HumanActor },
@@ -216,6 +229,7 @@ export async function pausePlanWork(tx: AgentTransaction, planId: string, nodes:
       : null;
   }
 }
+/** Writes the difference between two outlines. Rows are never deleted, so the history of each task remains. */
 export async function persist(
   tx: AgentTransaction,
   planId: string,
@@ -299,6 +313,11 @@ export async function persist(
   }
   return changes;
 }
+/**
+ * Runtime changes carry on approved work without the starter's review: a worker's subtasks inside its own task, and
+ * the main agent's repair of failed work (retries, new tasks, their dependencies and their requirement coverage).
+ * Every other content change by the main agent is the starter's.
+ */
 function changeKind(
   actor: PlanActor,
   lifecycle: PlanRow['lifecycle'],
@@ -325,6 +344,10 @@ function changeKind(
     : 'starter';
 }
 
+/**
+ * Resolving a prerequisite (its status, reason or evidence) is progress. Requirements may only gain tasks this
+ * update adds; any other change to requirements, prerequisites or the verification task is the starter's.
+ */
 function planningChange(
   previous: PlanSpecification | undefined,
   next: PlanSpecification | undefined,
@@ -365,6 +388,10 @@ export async function loadSpecialists(tx: AgentTransaction, planId: string) {
     )
     .map(row => row.definition);
 }
+/**
+ * The reviewable content of a plan, read back from storage. It is an allowlist: never results, evidence, links or
+ * specialist instructions, so approving a revision approves exactly what the starter could read.
+ */
 export async function contentDigest(tx: PlanTransaction, planId: string) {
   const plan = planRowSchema.parse(
     (await tx.client.query(`SELECT ${planColumns(tx)} FROM ${relation(tx, 'tf_agent_plans')} WHERE id=$1`, [planId]))
@@ -410,6 +437,7 @@ export async function contentDigest(tx: PlanTransaction, planId: string) {
   };
   return { snapshot, digest: digest(snapshot), revision: plan.contentRevision };
 }
+/** The digest of the plan's current revision. A plan saved before revisions gets its snapshot row now. */
 export async function currentRevision(tx: PlanTransaction, planId: string, membershipId: string | null = null) {
   const content = await contentDigest(tx, planId);
   const stored = (
@@ -425,6 +453,10 @@ export async function currentRevision(tx: PlanTransaction, planId: string, membe
   );
   return content.digest;
 }
+/**
+ * The plan document of the plan's current revision and the newest revision with a page. Null before any rendering, or
+ * on storage without plan documents.
+ */
 export async function documentRenderState(tx: PlanTransaction, planId: string): Promise<PlanDocumentRender | null> {
   if (tx.commonVersion < planDocumentsVersion) return null;
   const row = z
@@ -470,6 +502,7 @@ export async function documentRenderState(tx: PlanTransaction, planId: string): 
 export function createAgentPlans(
   runtime: AgentStorage,
   options: {
+    /** Display names by user ID, which live outside workspace storage. Without it, approvers stay unnamed. */
     names?: (userIds: string[]) => Promise<ReadonlyMap<string, string>>;
   } = {},
 ) {
@@ -526,6 +559,7 @@ export function createAgentPlans(
     if (plan.starterUserId !== actor.userId || plan.starterMembershipId !== actor.membershipId)
       throw new AgentPlanError('not-starter');
   }
+  /** The starter must be allowed to invoke every saved agent a plan names; specialists are checked by schema. */
   async function requireAssignable(tx: AgentTransaction, actor: HumanActor, nodes: readonly PlanNode[]) {
     const agents = new Set(nodes.flatMap(node => (node.assignee?.kind === 'agent' ? [node.assignee.agentId] : [])));
     for (const agentId of agents) await requireTaskInvocation(tx, actor, agentId);
@@ -564,6 +598,7 @@ export function createAgentPlans(
       ],
     );
   }
+  /** The reason of the latest pause, read from the plan's history. */
   async function pauseReason(tx: AgentTransaction, plan: PlanRow) {
     if (plan.lifecycle !== 'paused') return null;
     const reason = (
@@ -575,6 +610,7 @@ export function createAgentPlans(
     ).rows[0]?.reason;
     return planPauseSchema.catch('starter').parse(reason);
   }
+  /** Saves a new content revision when the content differs from `previous`. Returns the new revision, if any. */
   async function recordRevision(
     tx: PlanTransaction,
     planId: string,
@@ -595,6 +631,7 @@ export function createAgentPlans(
     ]);
     return revision;
   }
+  /** The latest approval and the content revisions saved after it. */
   async function approvalState(tx: PlanTransaction, plan: PlanRow) {
     if (tx.commonVersion < planApprovalVersion) return { approval: null, changesSinceApproval: [] };
     const approval = z
@@ -632,8 +669,10 @@ export function createAgentPlans(
           )
         ).rows,
       );
+    // Names live outside workspace storage; the API or the reader's own session supplies them.
     return { approval: { ...approval, approvedBy: null }, changesSinceApproval };
   }
+  /** Saved tasks where the starter answers a waiting plan task, by task key. */
   async function waitingTasks(tx: AgentTransaction, plan: PlanRow, actor: HumanActor) {
     if (plan.starterUserId !== actor.userId || plan.starterMembershipId !== actor.membershipId)
       return new Map<string, string>();
@@ -661,6 +700,7 @@ export function createAgentPlans(
     const nodes = applyPlanningPrerequisites(tasks.map(toNode), plan.planning ?? undefined);
     const summary = summarizePlan(nodes, plan.planning ?? undefined);
     const names = new Map(specialists.map(item => [item.key, item.name]));
+    // Plans saved before blocked work always carried a reason still explain it.
     const blockReasons = new Map(nodes.map(node => [node.key, node.reason || null]));
     for (const [key, reason] of missingBlockReasons(nodes)) blockReasons.set(key, reason);
     return planViewSchema.parse({
@@ -715,6 +755,7 @@ export function createAgentPlans(
   }
 
   return {
+    /** Creates the chat's open plan for this starter from one atomic outline. Replaying the same request returns its receipt. */
     async create(
       workspaceId: string,
       user: string,
@@ -825,6 +866,7 @@ export function createAgentPlans(
         return planReceiptSchema.parse({ id, version: 0, added: built.added, yielded: false });
       });
     },
+    /** Applies one versioned batch for the starter's coordinator or a worker limited to its own subtree. */
     async update(
       workspaceId: string,
       user: string,
@@ -928,6 +970,7 @@ export function createAgentPlans(
         if (previous !== null) {
           const kind = changeKind(planActor, plan.lifecycle, before, command, plan.planning ?? undefined, planning);
           const revision = await recordRevision(tx, plan.id, previous, kind, actor.membershipId);
+          // A starter change to approved, unfinished work waits for approval of the new revision before more starts.
           if (
             revision !== null &&
             kind === 'starter' &&
@@ -963,6 +1006,11 @@ export function createAgentPlans(
         return receipt;
       });
     },
+    /**
+     * Pauses, resumes or stops the plan for its starter. Pause cancels running specialists, whose tasks start again on
+     * resume; saved tasks keep running within their allowance. Resume may raise, never lower, the budget. Stop cancels
+     * every unfinished task and pauses the saved tasks the plan started. Replaying a request returns its receipt.
+     */
     async control(workspaceId: string, user: string, planId: string, input: unknown, sourceTurnId?: string) {
       const { requestId, ...command } = planControlSchema.parse(input);
       return transaction(workspaceId, user, async (tx, actor) => {
@@ -989,6 +1037,7 @@ export function createAgentPlans(
         if (plan.version !== command.expectedVersion) throw new AgentPlanError('version-conflict');
         const revisions = tx.commonVersion >= planApprovalVersion;
         const pause = await pauseReason(tx, plan);
+        // Approval starts a draft, resumes a paused plan, or only records the approval of a running plan.
         const action =
           command.action !== 'approve'
             ? command.action
@@ -1022,12 +1071,14 @@ export function createAgentPlans(
         if (command.action === 'approve')
           lifecycleChanges.push({ op: 'approval', revision: plan.contentRevision, timeZone: command.timeZone });
         if (action === 'approve') {
+          // The plan is already running; approval only records the reviewed revision.
         } else if (action === 'pause') {
           lifecycle = 'paused';
           await pausePlanWork(tx, plan.id, after);
           lifecycleChanges.push({ op: 'lifecycle', to: 'paused', reason: 'starter' });
         } else if (action === 'resume' || action === 'start') {
           lifecycle = 'active';
+          // Resuming rereads saved agents' tasks at once, even those waiting for their sources to be checked again.
           await tx.client.query(
             `UPDATE ${relation(tx, 'tf_agent_plan_attempts')} SET source_check_after=NULL, sources_unavailable_since=NULL WHERE plan_id=$1 AND settled_at IS NULL AND source_check_after IS NOT NULL`,
             [plan.id],
@@ -1050,6 +1101,7 @@ export function createAgentPlans(
                 budget,
               ]);
               lifecycleChanges.push({ op: 'budget', from: plan.budget, to: budget });
+              // The starter raises the budget themselves, so this revision needs no further approval.
               if (previous !== null) await recordRevision(tx, plan.id, previous, 'starter', actor.membershipId);
             }
           }
@@ -1083,6 +1135,7 @@ export function createAgentPlans(
           }
         } else {
           lifecycle = 'stopped';
+          // A saved task created just before stop may not be linked yet; its start receipt is keyed by the attempt ID.
           const saved = z
             .array(z.object({ taskId: uuidSchema.nullable() }))
             .parse(
@@ -1138,8 +1191,10 @@ export function createAgentPlans(
         return receipt;
       });
     },
+    /** Returns the read-only projection to anyone who can read the chat; only the starter receives `canControl`. */
     async read(workspaceId: string, user: string, planId: string) {
       let approverUserId: string | undefined;
+      // Reading is repeatable, so remote source checks run between its transactions instead of holding them open.
       const projection = await deferRemoteSourceChecks(() =>
         transaction(workspaceId, user, async (tx, actor) => {
           const plan = await loadPlan(tx, actor, planId, false);
@@ -1195,6 +1250,10 @@ export function createAgentPlans(
           (await options.names([approverUserId]).catch(() => undefined))?.get(approverUserId) ?? null;
       return projection;
     },
+    /**
+     * Returns the latest completed result of each task, with the sources it depends on. Workers ran with the starter's
+     * access, so only the starter receives results; a saved agent's result also depends on its private task.
+     */
     async results(workspaceId: string, user: string, planId: string) {
       return transaction(workspaceId, user, async (tx, actor) => {
         const plan = await loadPlan(tx, actor, planId, false);
@@ -1227,6 +1286,7 @@ export function createAgentPlans(
         }));
       });
     },
+    /** Lists a chat's plans, newest first. A workspace not yet migrated for plans lists none, as if plans were off. */
     async list(workspaceId: string, user: string, chatId: string) {
       return transaction(
         workspaceId,

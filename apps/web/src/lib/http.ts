@@ -3,8 +3,12 @@ export function requestSignal(signal?: AbortSignal) {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
+// Gateway failures and dropped connections are usually momentary, e.g. a load balancer reusing a
+// connection the API just closed. Reads are idempotent, so one quick retry hides them from people.
 const transientStatuses = new Set([502, 503, 504]);
 const readRetryDelayMs = 300;
+// The API answers `temporarily-unavailable` when storage was briefly contended and the request changed nothing,
+// so reads and writes alike are sent again a few times after the delay it asks for.
 const contentionRetries = 3;
 
 function waitForRetry(signal: AbortSignal, delayMs: number) {
@@ -43,6 +47,10 @@ function contentionDelayMs(response: Response) {
 
 let writeHold: Promise<void> | null = null;
 
+/**
+ * While a workspace shown from disk waits for its session and membership to be confirmed, requests
+ * that change data wait too, and fail if the latest confirmation does. Reads never wait.
+ */
 export function holdWrites(confirmation: Promise<void>) {
   const hold = confirmation.finally(() => {
     if (writeHold === hold) writeHold = null;
@@ -57,6 +65,7 @@ export async function writesAllowed() {
       await hold;
       return;
     } catch {
+      // A newer check replaced the one that failed, so only the newer answer decides.
       if (writeHold && writeHold !== hold) hold = writeHold;
       else throw new Error('Could not confirm your workspace access. Reload the page and try again.');
     }

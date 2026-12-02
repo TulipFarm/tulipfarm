@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { githubReadSchema, type GitHubRead } from './read-contracts.ts';
 
+// Search and list pages can silently omit revoked objects. Retain the original targets, not a new result set.
 export function searchAccessTargets(operation: GitHubRead, data: unknown): GitHubRead[] | undefined {
   if (!['repository.list', 'repository.search', 'issue.search', 'pull.search', 'file.search'].includes(operation.kind))
     return undefined;

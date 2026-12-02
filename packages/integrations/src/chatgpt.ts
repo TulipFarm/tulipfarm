@@ -13,6 +13,7 @@ import type { IntegrationKeyring } from './credentials.ts';
 import { planTokenCipher } from './plan-cipher.ts';
 import { hasPlanAccounts, liveAccounts, maxPlanAccounts, nextGeneration } from './plan-accounts.ts';
 
+/** Sign in with ChatGPT: each member connects their own ChatGPT account so their own chats can run on their plan. */
 export const chatGptIssuer = 'https://auth.openai.com';
 export const chatGptUsageUrl = 'https://chatgpt.com/settings/usage';
 const authorizeEndpoint = `${chatGptIssuer}/api/accounts/authorize`;
@@ -26,6 +27,7 @@ const dynamicClient = 'dynamic_agent_client';
 const attemptMinutes = 10;
 const refreshMarginMs = 5 * 60_000;
 const modelsMaxAgeMs = 60 * 60_000;
+// A refresh that fails with one of these cannot succeed later: the member must sign in again.
 const terminalRefreshErrors = new Set([
   'invalid_grant',
   'invalid_refresh_token',
@@ -113,6 +115,7 @@ const attemptRow = z.object({
   status: z.enum(['pending', 'exchanging', 'completed', 'failed']),
   error_code: z.string().nullable(),
   expires_at: z.date(),
+  // Absent before the plan-accounts migration.
   connection_id: z.uuid().nullish(),
 });
 const storedModels = z.array(z.object({ slug: z.string(), label: z.string() })).max(200);
@@ -164,6 +167,7 @@ async function readJson(response: Response) {
   }
 }
 
+/** The callback query of a Sign in with ChatGPT redirect, from the loopback listener or a URL the member pasted. */
 export function parseChatGptCallback(input: string) {
   let url: URL;
   try {
@@ -189,6 +193,7 @@ export function parseChatGptCallback(input: string) {
 export function createChatGptPlan(options: {
   runtime: ChatGptPlanRuntime;
   keyring: IntegrationKeyring;
+  /** The deployment's stable `urn:uuid:` host id. Only the API, which starts sign-ins, needs it. */
   hostId?: () => Promise<string>;
   fetcher?: typeof fetch;
 }) {
@@ -284,6 +289,7 @@ export function createChatGptPlan(options: {
     });
   }
 
+  /** One connection by id, optionally only when `membershipId` owns it. */
   async function loadConnection(
     tx: AuthorizationTransaction,
     connectionId: string,
@@ -302,6 +308,7 @@ export function createChatGptPlan(options: {
       );
   }
 
+  /** The member's signed-in ChatGPT connections, oldest first. */
   async function loadConnections(tx: AuthorizationTransaction, membershipId: string) {
     return (
       await tx.client.query(
@@ -334,6 +341,10 @@ export function createChatGptPlan(options: {
     return new ChatGptPlanError(code);
   }
 
+  /**
+   * A connection's access token, refreshed when it expires within five minutes. The connection row stays locked during
+   * the refresh because refresh tokens rotate: a second concurrent refresh would reuse a spent token.
+   */
   async function accessToken(workspaceId: string, connectionId: string) {
     const outcome = await options.runtime.transaction(uuid.parse(workspaceId), commonCompatibility, async tx => {
       const row = await loadConnection(tx, connectionId, null, true);
@@ -396,6 +407,7 @@ export function createChatGptPlan(options: {
     return models;
   }
 
+  /** A connection's status, with its model list refreshed when it is older than an hour. */
   async function freshStatus(workspaceId: string, userId: string, row: ConnectionRow) {
     const status = statusOf(row);
     const stale =
@@ -417,12 +429,17 @@ export function createChatGptPlan(options: {
   }
 
   const service = {
+    /** The member's signed-in ChatGPT accounts, oldest first. */
     async status(workspaceId: string, userId: string): Promise<{ connections: ChatGptConnectionStatus[] }> {
       const rows = await authorized(workspaceId, userId, (tx, actor) => loadConnections(tx, actor.membershipId));
       const statuses = await Promise.all(rows.map(row => freshStatus(workspaceId, userId, row)));
       return { connections: statuses.filter(status => status !== null) };
     },
 
+    /**
+     * Starts a sign-in. `connect` adds an account, or replaces the sign-in of the same account; `reconnect` and
+     * `enable-plan` sign one connection in again. The authorize URL carries no tokens, so it may reach the browser.
+     */
     async begin(
       workspaceId: string,
       userId: string,
@@ -463,6 +480,7 @@ export function createChatGptPlan(options: {
           } else if (accounts && (await liveAccounts(tx, actor.membershipId, 'chatgpt')) >= maxPlanAccounts)
             throw new ChatGptPlanError('too-many-accounts');
           else if (!accounts) row = (await loadConnections(tx, actor.membershipId))[0];
+          // Each new account registers its own client; a reconnect reuses the connection's registration.
           const clientId = row?.client_id ?? dynamicClient;
           await tx.client.query(
             `INSERT INTO ${table(tx, 'connection_attempts')} (id,provider,membership_id,state_hash,mode,client_id,redirect_uri,secret,status,expires_at${accounts ? ',connection_id' : ''})
@@ -490,6 +508,7 @@ export function createChatGptPlan(options: {
       url.searchParams.set('client_id', clientId);
       if (clientId === dynamicClient) url.searchParams.set('agent_name_hint', 'TulipFarm');
       url.searchParams.set('ext_agent_host_id', hostId);
+      // The URL reaches the browser, so reauthorization hints with the email only, never the retained ID token.
       if (loginHint) url.searchParams.set('login_hint', loginHint);
       url.searchParams.set('response_type', 'code');
       url.searchParams.set('redirect_uri', redirectUri);
@@ -523,6 +542,10 @@ export function createChatGptPlan(options: {
       });
     },
 
+    /**
+     * Completes a sign-in from its redirect. The loopback listener passes no user: the unguessable state alone
+     * identifies the attempt, as in any OAuth callback. A pasted URL must belong to the signed-in member's attempt.
+     */
     async complete(callbackUrl: string, userId?: string) {
       const callback = parseChatGptCallback(callbackUrl);
       const { workspaceId } = callback;
@@ -566,6 +589,7 @@ export function createChatGptPlan(options: {
           clientId = issued.data;
         } else if (callback.clientId && callback.clientId !== attempt.client_id) return close('client-mismatch');
         const secret = cipher.decrypt(attemptBinding(workspaceId, attempt), attempt.secret, attemptSecretSchema);
+        // The issued client id is kept on the attempt; the connection records it once the account is known.
         await tx.client.query(
           `UPDATE ${table(tx, 'connection_attempts')} SET status='exchanging',secret=NULL,client_id=$2 WHERE id=$1`,
           [attempt.id, clientId],
@@ -611,8 +635,10 @@ export function createChatGptPlan(options: {
         if (attempt.connection_id) {
           row = await loadConnection(tx, attempt.connection_id, owner, true);
           if (!row) return { error: 'attempt-not-found' as const };
+          // Reauthorization must return the same ChatGPT account; another account is added with Add another account.
           if (row.subject !== null && row.subject !== identity.subject) return { error: 'account-mismatch' as const };
         } else {
+          // Signing in again with an account the member already connected replaces that connection's sign-in.
           row = connectionRow
             .optional()
             .parse(
@@ -696,6 +722,10 @@ export function createChatGptPlan(options: {
       );
     },
 
+    /**
+     * Revokes one connection's refresh token, then clears its tokens and shares. Its defaults move to the member's
+     * oldest other account. The client id and account stay for the next sign-in.
+     */
     async disconnect(workspaceId: string, userId: string, connectionId: string) {
       const found = await authorized(workspaceId, userId, async (tx, actor) => {
         const row = await loadConnection(tx, connectionId, actor.membershipId);
@@ -727,7 +757,9 @@ export function createChatGptPlan(options: {
             });
             if (response.ok) revoked = true;
             else if (response.status < 500) break;
-          } catch {}
+          } catch {
+            // A network failure is retried; the tokens are cleared locally either way.
+          }
         }
       }
       await authorized(
@@ -738,6 +770,7 @@ export function createChatGptPlan(options: {
             `UPDATE ${table(tx, 'connections')} SET state='signed-out',credential=NULL,expires_at=NULL,scopes='{}',models=NULL,models_fetched_at=NULL,updated_at=clock_timestamp() WHERE id=$1`,
             [found.id],
           );
+          // Signing out ends every share: a later sign-in starts private again.
           await tx.client.query(
             `DELETE FROM ${qualified(tx.schema, 'tf_subscription_grants')} WHERE connection_id=$1`,
             [found.id],
@@ -748,6 +781,7 @@ export function createChatGptPlan(options: {
       return { revoked };
     },
 
+    /** The live ChatGPT model slugs a member may pick from their own accounts, or an empty list. */
     async memberModels(workspaceId: string, userId: string) {
       try {
         const { connections } = await service.status(workspaceId, userId);
@@ -760,10 +794,12 @@ export function createChatGptPlan(options: {
       }
     },
 
+    /** For a reply worker: a connection's current access token, refreshed when needed. */
     async accessToken(workspaceId: string, connectionId: string) {
       return (await accessToken(workspaceId, uuid.parse(connectionId))).accessToken;
     },
 
+    /** Marks a connection whose token OpenAI rejected so its owner is asked to reconnect. */
     async requireReconnect(workspaceId: string, connectionId: string) {
       await options.runtime.transaction(uuid.parse(workspaceId), commonCompatibility, async tx => {
         await tx.client.query(

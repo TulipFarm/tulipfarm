@@ -39,7 +39,9 @@ export function createTeamGitHubSourceCheck(options: {
   workspaceId: string;
   keyring?: IntegrationKeyring;
   fetcher?: typeof fetch;
+  /** A runtime outside the caller's transaction, for checks that `deferRemoteSourceChecks` moves out of it. */
   outside?: AccountRuntime;
+  /** Told when a check was deferred, so the caller's transaction can end without committing. */
   deferred?: () => void;
 }) {
   const cipher = credentialCipher(options.keyring);
@@ -73,6 +75,7 @@ export function createTeamGitHubSourceCheck(options: {
     checked.add(key);
   };
 
+  /** Checks the actor's grants and the integration in the database, and returns what the provider check needs. */
   async function prepare(tx: AuthorizationTransaction, actor: HumanActor, source: TeamSource) {
     await lockAuthorization(tx);
     await currentMember(tx, actor);
@@ -126,6 +129,7 @@ export function createTeamGitHubSourceCheck(options: {
     return { accessToken, scopedTargets };
   }
 
+  /** Rereads the proof's targets from GitHub with the integration's credential. */
   async function probe(
     { accessToken, scopedTargets }: Awaited<ReturnType<typeof prepare>>,
     source: TeamSource,

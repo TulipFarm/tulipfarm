@@ -31,6 +31,7 @@ export const createFileCallSchema = z.strictObject({
   folderId: z.uuid().optional(),
 });
 export type CreateFileCall = z.infer<typeof createFileCallSchema>;
+/** The media type each format an agent may write is stored under. */
 export const fileOutputFormats: Record<CreateFileCall['format'], string> = {
   md: 'text/markdown',
   txt: 'text/plain',
@@ -44,6 +45,7 @@ export type FileOutputStore = Pick<ReturnType<typeof createFiles>, 'createDerive
 export type FileOutputContext = {
   workspaceId: string;
   actor: HumanActor;
+  /** Private chats requested by a person may default to that person's files; anything else must name a folder. */
   autonomous: boolean;
   origin: { turnId: string; files?: readonly FileSource[] | undefined };
 };
@@ -56,6 +58,7 @@ export type FileOutputResult =
     }
   | { error: 'destination-required' | 'invalid-content' | keyof typeof publishFailures; instruction: string };
 
+/** One id per turn and exact call, so a retried tool call replays the same file instead of creating another. */
 export function fileOutputId(turnId: string, call: CreateFileCall) {
   const hash = createHash('sha256')
     .update(JSON.stringify(['files.create', turnId, call.name, call.format, call.folderId ?? null, call.content]))
@@ -76,6 +79,7 @@ const isPublishFailure = (code: string): code is keyof typeof publishFailures =>
 
 export type ReadOfficeImage = OfficeImage & { fileId: string; sha256: string; readAt: string };
 
+/** Reads each image a spec places as its author, or says which one cannot be used. */
 export async function readOfficeImages(
   files: Pick<ReturnType<typeof createFiles>, 'download'>,
   context: { workspaceId: string; actor: HumanActor },
@@ -111,6 +115,11 @@ export async function readOfficeImages(
 const outputName = (call: CreateFileCall) =>
   call.name.trim().toLowerCase().endsWith(`.${call.format}`) ? call.name.trim() : `${call.name.trim()}.${call.format}`;
 
+/**
+ * Writes an agent output into Files. Storage is written and verified before the ready row commits,
+ * and the turn's referenced files and the images placed in an Office spec are checked again in that transaction,
+ * so a revoked or changed input blocks the output with AccessDenied.
+ */
 export async function createFileOutput(
   files: FileOutputStore,
   context: FileOutputContext,
@@ -196,6 +205,7 @@ export async function createFileOutput(
   }
 }
 
+/** Media types for the extensions a program usually writes; anything else is stored as plain bytes. */
 const programOutputTypes: Record<string, string> = {
   pdf: 'application/pdf',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -252,9 +262,14 @@ export function programOutputType(name: string) {
   return programOutputTypes[extension] ?? 'application/octet-stream';
 }
 
+/** One id per tool call and output path, so a retried call replays the same file instead of creating another. */
 const machineStepSchema = z.object({ result: z.unknown(), sources: sourceDependenciesSchema });
 const freshMachineSchema = z.object({ machine: z.literal('new') });
 
+/**
+ * The files this chat's earlier runs copied into its machine, which may still hold them: those of every
+ * `execution.run` within the machine's longest life, back to the run that last started a new machine.
+ */
 export async function machineFileSources(
   tx: AuthorizationTransaction,
   conversationId: string,
@@ -280,6 +295,7 @@ export async function machineFileSources(
   return [...result.values()];
 }
 
+/** Whether the requester can still read every file in `sources`. */
 export async function canReadFileSources(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -308,9 +324,14 @@ export type ProgramOutputResult =
   | { file: { id: string; name: string; mediaType: string; size: number } }
   | { error: 'destination-required' | 'invalid-content' | keyof typeof publishFailures; instruction: string };
 
+/**
+ * Saves a file a program wrote into Files, under the same destination rule as `files.create`. The turn's referenced
+ * files and the files the program read are checked again in the publishing transaction, so a revoked input blocks it.
+ */
 export async function createProgramOutput(
   files: FileOutputStore,
   context: Omit<FileOutputContext, 'origin'> & {
+    /** The chat files the turn referenced; a run has none. */
     origin?: Pick<FileOutputContext['origin'], 'files'> | undefined;
     callId: string;
     inputs: readonly FileSource[];

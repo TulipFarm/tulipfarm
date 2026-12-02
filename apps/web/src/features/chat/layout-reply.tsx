@@ -82,6 +82,7 @@ function embedId(ref: EmbedReference) {
     .join(':')}`;
 }
 
+/** Draws an existing TulipFarm card by reference. Each card loads under the viewer's own access. */
 function EmbedAdapter({ props, chatId }: A2uiAdapterProps<{ ref: EmbedReference }> & { chatId: string }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const canvas = useOptionalCanvas();
@@ -108,6 +109,7 @@ function SchemaEmbed({ workspaceId, chatId, id }: { workspaceId: string; chatId:
   const canvas = useOptionalCanvas();
   const api = useMemo(() => proposalApi(workspaceId, chatId, id), [workspaceId, chatId, id]);
   const read = useTableProposal(api, { chatId, proposalId: id });
+  // The assistant can reference a proposal that was never saved; there is nothing to show.
   if (read.state.kind === 'unavailable' && read.state.status === 404) return null;
   const loaded = read.state.kind === 'ready' ? read.state.data : null;
   const title = loaded?.content === 'available' ? proposalTitle(loaded.manifest.plans) : embedNames.schema.title;
@@ -130,6 +132,7 @@ export function layoutCanvasItem(layout: Layout, messageId: string, chatId: stri
 const catalogs = [...layoutCatalogs];
 const words = (value: unknown) => (typeof value === 'string' && value.trim() ? [value.trim()] : []);
 
+/** Scrolls to a component and focuses it. Components have no DOM IDs, so it is found by its label or text. */
 function focusComponent(root: HTMLElement | null, layout: Layout, componentId: string) {
   if (!root) return;
   const component = layoutComponentMap(layout).get(componentId) as Record<string, unknown> | undefined;
@@ -265,6 +268,7 @@ function LayoutSurface({
   );
 }
 
+/** An assistant reply drawn from its saved layout. A canvas reply shows its summary and a button that opens its layout in Canvas, which opens by itself while it is the chat's latest reply. */
 export function LayoutReply({
   chatId,
   messageId,
@@ -283,6 +287,7 @@ export function LayoutReply({
   const opened = useRef(false);
   const layout = checked.ok ? checked.layout : null;
   const live = useRendererCalls(messageId);
+  // A Canvas reply draws no surface in the chat, so its request to open Canvas runs here.
   useEffect(() => {
     if (!layout || layout.placement !== 'canvas' || !canvas) return;
     const call = live.find(call => call.callRendererFunction.callFunction['@call'] === 'openInCanvas');
@@ -293,6 +298,7 @@ export function LayoutReply({
   useEffect(() => {
     if (!latest || !layout || layout.placement !== 'canvas' || !canvas || opened.current) return;
     opened.current = true;
+    // On a narrow screen Canvas would cover the chat, so it waits for the user to open it.
     if (window.innerWidth >= canvasSplitMinWidth && !window.matchMedia('(max-width: 767px)').matches)
       canvas.show(layoutCanvasItem(layout, messageId, chatId));
   }, [latest, layout, canvas, messageId, chatId]);
@@ -335,6 +341,7 @@ export function LayoutReply({
   );
 }
 
+/** The full layout in a Canvas tab. */
 export function LayoutCanvas({ layout, messageId, chatId }: { layout: Layout; messageId: string; chatId: string }) {
   return (
     <div className="min-h-0 flex-1 overflow-auto p-6">
@@ -343,6 +350,7 @@ export function LayoutCanvas({ layout, messageId, chatId }: { layout: Layout; me
   );
 }
 
+/** The layout of a reply that is still streaming. A Canvas reply names its report until it is saved and opens in Canvas. */
 export function LayoutPreview({ chatId, turnId, json }: { chatId: string; turnId: string; json: string }) {
   const preview = useMemo(() => layoutPreview(json, `preview_${turnId}`), [json, turnId]);
   const adapters = useLayoutAdapters(chatId);
@@ -353,6 +361,7 @@ export function LayoutPreview({ chatId, turnId, json }: { chatId: string; turnId
         {preview.title ? `Preparing ${preview.title} for Canvas…` : 'Preparing a report for Canvas…'}
       </p>
     );
+  // The surface draws a grey placeholder bar until its root component arrives; show nothing until then.
   if (!layoutPreviewHasRoot(preview.messages)) return null;
   return (
     <div data-layout="chat" aria-busy="true" className="w-full min-w-0 px-3 py-2">

@@ -21,6 +21,7 @@ async function request(workspaceId: string, chatId: string, signal?: AbortSignal
   return slackChatSenderSchema.parse(await readJson(response));
 }
 
+/** Who posts a chat's Slack messages: the person's own account or the TulipFarm app. */
 export const slackSenderApi = {
   read: (workspaceId: string, chatId: string, signal?: AbortSignal) => request(workspaceId, chatId, signal),
   select: (workspaceId: string, chatId: string, sender: SlackChatSender['sender'], expectedVersion: number) =>

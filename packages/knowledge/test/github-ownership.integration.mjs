@@ -21,6 +21,7 @@ async function bounded(operation) {
   }
 }
 
+// One GitHub account; each repository holds a README and a commit history.
 function fakeGitHub(binding) {
   const repos = new Map();
   const lists = [];
@@ -121,6 +122,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         }
         assert.fail('bounded sync did not complete');
       };
+      // Published documents per source; search reads exactly these.
       const live = async sourceId =>
         (
           await db.platform.query(

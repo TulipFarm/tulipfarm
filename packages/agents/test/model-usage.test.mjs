@@ -10,6 +10,7 @@ import {
 import { inferChatTitle, inferWithTools, openAiUsage } from '../dist/inference.js';
 import { selectReply } from './native-fixture.mjs';
 
+// Synthetic streams in the Chat Completions chunk format each hosted catalog model returns through Azure AI Foundry.
 const encoder = new TextEncoder();
 const azure = model => ({
   provider: 'azure',
@@ -30,6 +31,7 @@ const known = (input, output, cacheRead = 0) => ({
 const chatCompletions = { api: 'chat-completions', reasoningTokensInOutput: false };
 const reasoningInOutput = { api: 'chat-completions', reasoningTokensInOutput: true };
 
+/** DeepSeek's documented usage object: details plus its own cache hit and miss counts. */
 const deepseekUsage = {
   prompt_tokens: 281,
   completion_tokens: 75,
@@ -147,6 +149,7 @@ const stream = chunks =>
   );
 const completionCheck = body => JSON.stringify(body.messages ?? []).includes('Check whether a proposed chat reply');
 
+/** Answers the reply's model call with `reply()` and the completion check as a separate, non-streamed call. */
 function provider(t, reply) {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
@@ -170,6 +173,7 @@ const sdk = new NodeSDK({
 sdk.start();
 after(() => sdk.shutdown());
 
+/** The process's telemetry, with this test's log lines. Tests use distinct deployment names to keep metrics apart. */
 function telemetry(t) {
   const logs = [];
   const write = process.stdout.write.bind(process.stdout);

@@ -46,6 +46,10 @@ type Observation = Awaited<ReturnType<Provider['observe']>>;
 type ChannelSource = Parameters<Provider['observe']>[3];
 const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
 
+// A knowledge citation pins the revision that was current when the answer was written. Re-indexing a document
+// supersedes that revision, which would otherwise make every follow-up in the thread fail forever. A prior answer is
+// therefore checked against the document's current revision; the source, its access epoch and the requester's
+// proof are still required, so revoked or removed access continues to deny.
 async function currentKnowledgeRevision(tx: AuthorizationTransaction, dependency: SourceDependency) {
   if (dependency.kind !== 'knowledge-document') return dependency;
   const documents = table(tx, 'tf_knowledge_documents');
@@ -77,6 +81,9 @@ export function createSlackDelivery(
     publicOnly: boolean,
   ) => Promise<void>,
 ) {
+  // Each prior turn in a thread re-checks the same thread and the turns before it, so without reuse one reply repeats
+  // the same Slack reads exponentially while it holds the workspace lock. Within one transaction an observation and a
+  // passed check stay valid, so both are reused; a failure is never cached.
   const checks = new WeakMap<
     AuthorizationTransaction,
     { observed: Map<string, Promise<Observation>>; verified: Set<string> }
@@ -158,6 +165,7 @@ export function createSlackDelivery(
         if (dependency.eventId !== eventId)
           await sources(tx, workspaceId, actor, dependency.eventId, new Set(visited), publicOnly);
       } else
+        // An earlier reply's saved workflow or skill stays readable only by the member whose memory it carries.
         await requireOwnDefinitionSources(
           tx,
           actor,
@@ -225,6 +233,8 @@ export function createSlackDelivery(
         ).rows,
       );
     for (const message of snapshot.filter(message => message.user === observed.botUserId)) {
+      // Only our bot can post or edit as its user, and edits are recorded as message changes above. Slack returns a
+      // reformatted copy of the text we posted, so the words, not Slack's whitespace or link markup, must match.
       const publication = publications.find(
         item => item.message_ts === message.ts && sameSlackPublicationText(item.text, message.text),
       );
@@ -258,6 +268,7 @@ export function createSlackDelivery(
     try {
       await sources(tx, workspaceId, actor, eventId);
     } catch (error) {
+      // Log only a fixed reason code or the error class, never the Slack content behind it.
       log('warn', 'activity', 'call_failed', {
         operation: 'slack.delivery.decide',
         outcome: 'undeliverable',

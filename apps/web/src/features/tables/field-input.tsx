@@ -294,6 +294,7 @@ export function FieldInput({
   );
 }
 
+/** Write and formatted modes for a Markdown text field. Pasted Markdown stays Markdown. */
 function MarkdownInput({
   label,
   text,

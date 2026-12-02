@@ -37,6 +37,7 @@ export const teams = {
 } as const;
 export type TeamId = keyof typeof teams;
 
+/** Products whose app or connector directory lists the app. */
 export const directories = {
   chatgpt: 'ChatGPT',
   claude: 'Claude',
@@ -80,6 +81,7 @@ const variable = z.strictObject({
 
 const header = z.strictObject({
   name: z.string().regex(/^[A-Za-z0-9_-]+$/),
+  /** Header value, with `{key}` where the person's key goes, or a `{variable}`. */
   value: z.string().regex(/\{[a-z][a-z0-9-]*\}/, 'has a {key} or {variable} placeholder'),
   description: line(120),
 });
@@ -90,10 +92,12 @@ const urlVariable = z.strictObject({
   example: z.string().min(1).optional(),
 });
 
+/** Names of the `{placeholders}` in a remote URL. */
 export const urlPlaceholders = (url: string) => [...url.matchAll(/\{([a-z][a-z0-9-]*)\}/g)].map(match => match[1]!);
 
 export const remoteSchema = z
   .strictObject({
+    /** Server URL. `{key}` is the person's key; other `{placeholders}` are listed in `variables`. */
     url: z
       .string()
       .refine(
@@ -101,10 +105,14 @@ export const remoteSchema = z
         'an https URL, with only {lowercase-name} placeholders',
       ),
     transport: z.enum(['streamable-http', 'sse']),
+    /** How someone signs in. `unknown` until the probe or a person has checked. */
     auth: z.enum(['oauth', 'api-key', 'none', 'unknown']),
     headers: z.array(header).min(1).optional(),
+    /** Values that differ per account, such as a subdomain, asked for before connecting. Used as `{name}` in the URL or headers. */
     variables: z.array(urlVariable).min(1).optional(),
+    /** Day the probe last reached the server, as YYYY-MM-DD. */
     checked: z.iso.date().optional(),
+    /** First day the probe couldn't reach it. Apps hide unreachable servers. */
     unreachableSince: z.iso.date().optional(),
   })
   .refine(remote => {
@@ -129,10 +137,12 @@ export const packageSchema = z.strictObject({
 });
 
 export const iconsSchema = z.strictObject({
+  /** Component name in @lobehub/icons, such as `Notion`. */
   lobehub: z
     .string()
     .regex(/^[A-Z][A-Za-z0-9]*$/)
     .optional(),
+  /** Slug in simple-icons, such as `notion`. */
   simpleIcons: z
     .string()
     .regex(/^[a-z0-9]+$/)
@@ -164,6 +174,7 @@ export const appSchema = z
       .optional(),
     icons: iconsSchema,
     supportedBy: z.array(z.enum(keys(directories))).optional(),
+    /** Shown before other apps in its category. */
     featured: z.boolean().optional(),
   })
   .refine(app => app.remote || app.packages, 'needs a remote server or a package');

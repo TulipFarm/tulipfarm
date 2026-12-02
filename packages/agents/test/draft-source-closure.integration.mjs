@@ -45,6 +45,7 @@ test('finite resource results retain every returned source and distinguish schem
       permission,
     ]);
   }
+  // Neither table has an applied definition yet, so listing omits both instead of failing.
   const { tables } = (
     await createChatTools(f.runtime).invokeWithSources(
       { workspaceId: w.id, actor, callId: randomUUID() },
@@ -176,6 +177,7 @@ test('a saved definition outlives edited tables and deleted agents and skills it
       await check(tx);
     });
   const pinned = () => inTransaction(tx => requireDraftSources(tx, actor, sources));
+  // A Slack send from a chat-drafted workflow, and a view of its definition or a run.
   const saved = async () => {
     await inTransaction(tx =>
       requireDraftSources(
@@ -201,7 +203,9 @@ test('a saved definition outlives edited tables and deleted agents and skills it
   await sql(`UPDATE ${f.table('tf_workspace_skills')} SET enabled=false WHERE id=$1`, [skillId]);
   await assert.rejects(pinned(), AccessDenied);
   await saved();
+  // A chat that used a deleted agent stays readable to whoever could read the agent.
   await inTransaction(tx => requireProtectedSource(tx, actor, sources[1]));
+  // An agent or skill that still exists, and every table, keeps needing current access.
   await sql(`DELETE FROM ${f.table('tf_skill_person_grants')} WHERE skill_id=$1`, [skillId]);
   await assert.rejects(saved(), AccessDenied);
   await sql(

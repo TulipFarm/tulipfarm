@@ -25,6 +25,7 @@ const call = (agents, timeLimitSeconds) => ({
   ...(timeLimitSeconds ? { timeLimitSeconds } : {}),
 });
 
+/** A manual clock: timers fire only when the test calls `fire`. */
 function manualTimers() {
   const timers = new Set();
   return {
@@ -44,6 +45,7 @@ function manualTimers() {
   };
 }
 
+/** Resolves once `signal` aborts, after recording interim text, like a runner cut off mid-work. */
 const untilAborted = (partial, step) => (_spec, live) => {
   if (step) live.progress.step(step);
   if (partial) live.progress.text(partial);

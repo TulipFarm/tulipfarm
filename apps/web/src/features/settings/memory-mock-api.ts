@@ -9,7 +9,9 @@ if (import.meta.env.DEV && /^\/memory-mock(?:\/|$)/.test(window.location.pathnam
     soulCommit: 'a'.repeat(40),
   };
   const scenario = new URLSearchParams(window.location.search).get('memoryScenario');
+  // `passwordScenario=credential|link` turns on self-hosted password sign-in for this demo account.
   const passwordScenario = new URLSearchParams(window.location.search).get('passwordScenario');
+  // `memoryScenario=empty|denied|keep-unavailable|error|slow|conflict|instruct-error` picks the memory files demo.
   type File = {
     path: string;
     name: string;
@@ -91,6 +93,7 @@ if (import.meta.env.DEV && /^\/memory-mock(?:\/|$)/.test(window.location.pathnam
       if (scenario === 'keep-unavailable')
         return Response.json({ error: 'personal-memory-unavailable' }, { status: 503 });
       if (path.endsWith('/files') && method === 'GET') {
+        // Reads resend a 503 once, so the first load fails only when both answers do.
         if (scenario === 'error' && readFailures < 2) {
           readFailures++;
           return Response.json({ error: 'personal-memory-unavailable' }, { status: 503 });

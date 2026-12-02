@@ -73,6 +73,7 @@ import {
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
+/** The streamed progress of the Slack reply running in this async context, which shows the reply's tool steps. */
 export const slackReplyProgress = new AsyncLocalStorage<SlackProgress>();
 const turnSchema = z.object({
   event_id: z.uuid(),
@@ -117,8 +118,11 @@ export function createSlackDefault(
     modelFamilyId?: string;
     reply: (guard: ExternalConversationContext, slack?: SlackActionsFactory) => ConversationReply;
     channels: ReturnType<typeof createSlackChannelAgents>;
+    /** Supplies the workspace compaction policy, so a long channel reply compacts its own tool results like a chat. */
     compactor?: ConversationCompactor | undefined;
+    /** Links each row card to the row in the web app. */
     rowLink?: SlackRowLink | undefined;
+    /** Stores files shared in a mention or reply as attachments of its chat; without it, files are only named. */
     fileBytes?: AttachmentBytes | undefined;
   },
 ) {
@@ -131,11 +135,14 @@ export function createSlackDefault(
       await lockAuthorization(tx, mode);
       return operation(tx);
     });
+  // Polling runs every few seconds for every workspace, so it only shares the authorization lock; admission and
+  // delivery still take it exclusively.
   const poll = <T>(workspaceId: string, operation: (tx: Transaction) => Promise<T>) =>
     runtime.transaction(workspaceId, commonCompatibility, async tx => {
       await lockAuthorization(tx, 'read');
       return operation(tx);
     });
+  // Only a failed model or tool run is announced; access and delivery blocks stay silent so they reveal nothing.
   type Blocked = { reason: string; target?: Awaited<ReturnType<typeof mentionTarget>> };
   const announceBlocked = async (workspaceId: string, eventId: string, blocked: Blocked) => {
     await announceSlackReplyFailure({
@@ -200,6 +207,7 @@ export function createSlackDefault(
     for (const dependency of dependencies)
       if (dependency.kind === 'shared-slack-turn' && !ownSource(dependency))
         await channels.delivery.sources(tx, work.workspaceId, actor, dependency.eventId);
+    // A saved workflow or skill read in this thread may carry only the requester's own memory.
     await requireOwnDefinitionSources(
       tx,
       actor,
@@ -255,6 +263,7 @@ export function createSlackDefault(
       const actor = await resolveHuman(tx, row.user_id);
       if (actor.userId !== context.actor.userId || actor.membershipId !== context.actor.membershipId)
         throw new AccessDenied();
+      // Only the shared channel thread: a private reply must not leave a visible mark in the channel.
       if (row.context_kind !== 'channel')
         return {
           error: 'slack-thread-private',
@@ -325,6 +334,7 @@ export function createSlackDefault(
       )
         return;
       const message = await currentSlackMessage(tx, eventId);
+      // A follow-up from a reply's button or form continues that reply's request, so it passes the same checks.
       const followUp = followUpSchema
         .nullable()
         .parse(
@@ -373,6 +383,7 @@ export function createSlackDefault(
         : observed;
       if (observed.identityId !== identity.id) throw new AccessDenied();
       const reaction = followUp ? null : await slackReactionRequest(tx, eventId);
+      // A saved follow-up that came due: the requester asked for this earlier and is not waiting live.
       const scheduled = await scheduledFollowUp(tx, eventId);
       if (!slackRequestInThread(request, message, reaction)) throw new SlackAdmissionDenied('request-not-in-thread');
       await channels.delivery.context(tx, workspaceId, actor, root, eventId, observed.messages, message);
@@ -527,7 +538,9 @@ export function createSlackDefault(
         ).rows,
       ),
     );
-    const admitEvent = async (event: { id: string }) => {
+    for (const event of pending) {
+      // ponytail: files download inline in the poll, so a slow Slack download delays this workspace's other mentions
+      // up to slackFileLimits.deadlineMs; move to its own activity, as direct messages do, if that shows up.
       let share: SlackFileShare | null = null;
       const adopted = new Set<string>();
       try {
@@ -544,6 +557,8 @@ export function createSlackDefault(
         await admit(workspaceId, event.id, share, adopted);
       } catch (error) {
         if (error instanceof AccessDenied && !(error instanceof SourceAuthorizationUnavailable)) {
+          // A rejection is permanent, so it is never silent: it is logged with its reason, and a requester who
+          // mentioned the bot gets a reply in the thread saying why.
           const target = await transaction(workspaceId, 'write', tx => recordSlackRejection(tx, event.id));
           await announceSlackRejection({
             surface: 'default',
@@ -572,17 +587,7 @@ export function createSlackDefault(
       } finally {
         if (shared && share) await discardSlackFiles(shared, workspaceId, share, adopted);
       }
-    };
-    const concurrency = Math.min(4, pending.length);
-    let cursor = 0;
-    await Promise.all(
-      Array.from({ length: concurrency }, async () => {
-        while (cursor < pending.length) {
-          const next = pending[cursor++];
-          if (next) await admitEvent(next);
-        }
-      }),
-    );
+    }
     return poll(workspaceId, async tx => {
       await tx.client.query(
         `UPDATE ${table(tx, 'tf_slack_default_turns')} SET state='unknown' WHERE state='sending' AND next_attempt_at<=clock_timestamp()`,
@@ -631,6 +636,7 @@ export function createSlackDefault(
       generation: selected.generation,
     };
     const token = decryptBot(workspaceId, selected);
+    // Progress shows where the answer will be seen: public channel threads, and the requester's own DM.
     const progressShown =
       selected.status !== 'completed' &&
       ((selected.context_kind === 'channel' && options.publicDelivery) || selected.root.channel.startsWith('D'));
@@ -644,6 +650,7 @@ export function createSlackDefault(
           ...(options.fetcher ? { fetcher: options.fetcher } : {}),
         })
       : undefined;
+    // The streamed plan is the one progress display; the thread status only stands in when Slack refuses the stream.
     if (!progress && selected.status !== 'completed' && selected.context_kind === 'channel' && options.publicDelivery)
       await setBotThreadStatus({
         token,
@@ -690,6 +697,7 @@ export function createSlackDefault(
     const result = await transaction(workspaceId, 'write', async (tx): Promise<string | Blocked> => {
       const row = await load(tx, eventId);
       if (row.state !== 'sending' || row.attempt_id !== attempt) return 'idle';
+      // A failed conversation has no result to deliver, so its real reason is reported instead of a delivery block.
       if (row.status !== 'completed') {
         await tx.client.query(`UPDATE ${table(tx, 'tf_slack_default_turns')} SET state='blocked' WHERE event_id=$1`, [
           eventId,
@@ -806,6 +814,10 @@ export function createSlackDefault(
     await announceBlocked(workspaceId, eventId, result);
     return 'blocked';
   }
+  /**
+   * Admits a failed reply's request again when its requester presses Retry on the failure notice. The original message
+   * is held again as a new event, so the retry passes every admission check a new mention would.
+   */
   async function retry(
     workspaceId: string,
     eventId: string,
@@ -864,6 +876,11 @@ export function createSlackDefault(
       return 'retrying';
     });
   }
+  /**
+   * Turns a press on a laid-out reply's button, choice or form into its requester's next turn. Only the person who
+   * asked can answer. The follow-up is held as a new event that continues the reply's request, so it passes every
+   * admission check a new message would.
+   */
   async function followUp(
     workspaceId: string,
     reply: { channel: string; messageTs: string },
@@ -923,6 +940,9 @@ export function createSlackDefault(
       return 'following-up';
     });
   }
+  /**
+   * The modal a laid-out reply's button opens, for its requester only, or `undefined` when the reply has no such modal.
+   */
   async function replyModal(
     workspaceId: string,
     reply: { channel: string; messageTs: string },
@@ -950,6 +970,10 @@ export function createSlackDefault(
       return modal && { modal, token: decryptBot(workspaceId, row) };
     });
   }
+  /**
+   * Approves or dismisses a row draft from its Slack review card. Only the Slack user linked to the member who asked
+   * may decide, and the decision runs through the chat draft path, so permissions, staleness and replays match a chat card.
+   */
   async function decideRowDraft(
     value: z.infer<typeof slackRowDraftValueSchema>,
     decision: 'save' | 'dismiss',

@@ -5,6 +5,7 @@ import { publicHttpsFetch } from './public-https.ts';
 
 const maximumRemotes = 64;
 const maximumPackages = 16;
+// The registry sets no limit on declared variables; a page's byte limit bounds the whole record.
 const maximumEnvironmentVariables = 1024;
 const environmentSchema = z.object({
   name: z.string().max(128),
@@ -54,15 +55,21 @@ const serverSchema = z.object({
   }),
   _meta: officialSchema,
 });
+/**
+ * A page whose envelope or record identities are malformed fails the refresh, since paging and latest-version
+ * checks depend on them. A record that is identifiable but otherwise outside our bounds is only left out.
+ */
 const pageSchema = z.object({
   servers: z.array(identitySchema).max(100),
   metadata: z.object({ nextCursor: z.string().max(4096).nullish(), count: z.number().int().nonnegative().optional() }),
 });
 const maximumPageBytes = 2 * 1024 * 1024;
+// Reserve space for the policy and timestamp envelope in the 64 MiB public cache.
 const maximumSnapshotBytes = 64 * 1024 * 1024 - 1024;
 const maximumEntries = 100000;
 const maximumRequests = 2000;
 
+/** An npm or PyPI package that runs a server over stdio, and the environment variables it declares. */
 export type RegistryPackage = {
   registry: 'npm' | 'pypi';
   name: string;
@@ -75,7 +82,9 @@ export type RegistryEntry = {
   version: string;
   title: string;
   description: string;
+  /** Empty for a package entry, which has no endpoint until it is hosted. */
   endpoint: string;
+  /** The transport a remote endpoint's listing declares. Absent for a package entry. */
   transport?: 'streamable-http' | 'sse';
   package?: RegistryPackage;
   status: 'active' | 'deprecated';
@@ -105,9 +114,11 @@ export type RegistrySnapshot = {
   failureDiagnostics?: RegistryFailureDiagnostics;
   refreshInProgress: boolean;
   completedPages: number;
+  /** Registry records the last complete refresh left out because they failed validation. */
   skippedRecords: number;
 };
 
+/** The Streamable HTTP and HTTP+SSE endpoints one registry record lists, without deleted servers or unusable URLs. */
 function remoteEntries(record: z.infer<typeof serverSchema>): RegistryEntry[] {
   const official = record._meta['io.modelcontextprotocol.registry/official'];
   if (official.status === 'deleted') return [];
@@ -137,6 +148,7 @@ function remoteEntries(record: z.infer<typeof serverSchema>): RegistryEntry[] {
   return entries;
 }
 
+/** The npm and PyPI stdio packages one registry record lists, each pinned to the version it names. */
 function packageEntries(record: z.infer<typeof serverSchema>): RegistryEntry[] {
   const official = record._meta['io.modelcontextprotocol.registry/official'];
   if (official.status === 'deleted') return [];
@@ -182,6 +194,7 @@ function registryEntries(record: z.infer<typeof pageSchema>['servers'][number]):
   return parsed.success ? [...remoteEntries(parsed.data), ...packageEntries(parsed.data)] : null;
 }
 
+/** One bounded request to the registry's own name search, for a chat turn that cannot wait for a full catalog sync. */
 export async function searchRegistry(
   query: string,
   { fetcher = publicHttpsFetch, signal }: { fetcher?: typeof fetch; signal?: AbortSignal } = {},

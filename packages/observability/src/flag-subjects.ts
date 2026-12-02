@@ -18,6 +18,11 @@ export type ResolvedFlagContext = {
   };
 };
 
+/**
+ * Reads trusted targeting attributes from the app's own stores. It receives the user only when
+ * the flag's scope uses one, and real (UUID) IDs only. A user's email is returned only when it may
+ * be read in that context; a missing record returns nothing.
+ */
 export type FlagSubjectResolver = (lookup: {
   readonly userId?: string;
   readonly workspaceId?: string;
@@ -30,16 +35,19 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Entry = { readonly expires: number; readonly value: Promise<ResolvedFlagContext> };
 type State = { resolver?: FlagSubjectResolver; cache: Map<string, Entry> };
+// Shared through globalThis so duplicate copies of this package still see one resolver.
 const key = Symbol.for('tulipfarm.flag-subjects');
 const holder = globalThis as { [key]?: State };
 const state = (): State => (holder[key] ??= { cache: new Map() });
 
+/** Registers the process's subject resolver. The api and worker call this at startup, before serving work. */
 export function registerFlagSubjectResolver(resolver: FlagSubjectResolver) {
   const current = state();
   current.resolver = resolver;
   current.cache.clear();
 }
 
+/** Removes the resolver and its cache. For shutdown and tests. */
 export function resetFlagSubjects() {
   holder[key] = { cache: new Map() };
 }
@@ -71,6 +79,7 @@ function lookup(userId: string | undefined, workspaceId: string | undefined, onE
   current.cache.set(cacheKey, entry);
   while (current.cache.size > maxEntries) current.cache.delete(current.cache.keys().next().value!);
   return value.catch((error): ResolvedFlagContext => {
+    // Only successful lookups stay cached.
     if (current.cache.get(cacheKey) === entry) current.cache.delete(cacheKey);
     onError(error);
     return {};
@@ -94,6 +103,10 @@ export function emailDomain(email: string | undefined) {
 
 export type FlagContext = { readonly user?: FlagUserContext; readonly workspace?: FlagWorkspaceContext };
 
+/**
+ * The caller's user and workspace with missing attributes filled from the resolver. Values the
+ * caller passes win; `emailDomain` follows the final email.
+ */
 export async function resolveFlagContext(
   user: FlagUserInput | undefined,
   workspace: FlagWorkspaceInput | undefined,
@@ -111,6 +124,7 @@ export async function resolveFlagContext(
   };
 }
 
+/** The provider subject for a scope, or undefined when the scope's required entity is missing. */
 export function flagSubject(scope: FeatureFlagScope, context: FlagContext): FlagSubject | undefined {
   if (scope === 'global') return { scope, distinctId: 'global' };
   if (scope === 'workspace')

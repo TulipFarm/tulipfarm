@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { compactEnvelopeSchema, decrypt, encryptCompact, type Keyring } from '@tulipfarm/keyring';
 import { SecretError, type Placement, type SecretKind, parseValue, type SecretValue } from './contracts.ts';
 
+/** The `INTEGRATION_CREDENTIAL` keyring in the shape the apps already load: hex keys by ID. */
 export const secretKeyringSchema = z.strictObject({
   activeKeyId: z.string().min(1),
   keys: z.record(z.string(), z.string().regex(/^[a-fA-F0-9]{64}$/)),
@@ -24,6 +25,7 @@ function canonical(value: unknown): string {
 export const placementDigest = (placement: Placement) =>
   createHash('sha256').update(canonical(placement)).digest('base64url');
 
+// Binding the placement means a stored value cannot be moved to another placement.
 const associatedData = (binding: Binding) =>
   Buffer.from(
     JSON.stringify([
@@ -58,6 +60,7 @@ export function secretCipher(input: SecretKeyring | (() => SecretKeyring)) {
     }
   }
   return {
+    /** Throws `credential-unavailable` when the keyring cannot load. */
     check() {
       keys();
     },

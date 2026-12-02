@@ -7,23 +7,28 @@ import type { SqlClient } from './transactions.ts';
 
 type Transaction = { client: SqlClient; schema: string; commonVersion?: number };
 
+/** The first common schema version with the storage and compute tables. */
 export const resourceCompatibility = Object.freeze({ minimum: 107, maximum: commonCompatibility.maximum });
 export const storageSources = ['database', 'objects', 'apps'] as const;
 export type StorageSource = (typeof storageSources)[number];
 
 const gib = 1n << 30n;
+// An average month, 30.4375 days, in seconds.
 const monthSeconds = 2_629_800n;
 const daySeconds = 86_400n;
 const hourMs = 3_600_000n;
 
+/** Credit units for keeping `bytes` stored for one day at a monthly price per GiB. */
 export function storageDayUnits(bytes: bigint, picoUsdPerGibMonth: bigint, unitsPerPicoUsd: bigint) {
   return (bytes * picoUsdPerGibMonth * unitsPerPicoUsd * daySeconds) / (gib * monthSeconds);
 }
 
+/** Credit units for `milliseconds` of a run step at an hourly price. */
 export function runUnits(milliseconds: bigint, picoUsdPerHour: bigint, unitsPerPicoUsd: bigint) {
   return (milliseconds * picoUsdPerHour * unitsPerPicoUsd) / hourMs;
 }
 
+/** Bytes the workspace schema's tables and materialized views use, with their indexes and TOAST. */
 export async function databaseBytes(tx: Transaction) {
   const { rows } = await tx.client.query(
     `SELECT COALESCE(sum(pg_total_relation_size(c.oid)), 0)::text AS bytes
@@ -34,6 +39,7 @@ export async function databaseBytes(tx: Transaction) {
   return BigInt(z.object({ bytes: z.string() }).parse(rows[0]).bytes);
 }
 
+/** Bytes of this workspace's app releases among `sizes`, a map of release id to bytes held for it. */
 export async function releaseBytes(tx: Transaction, sizes: ReadonlyMap<string, bigint>) {
   if (!sizes.size) return 0n;
   const { rows } = await tx.client.query(
@@ -43,6 +49,7 @@ export async function releaseBytes(tx: Transaction, sizes: ReadonlyMap<string, b
   return rows.reduce((sum, row) => sum + (sizes.get((row as { id: string }).id) ?? 0n), 0n);
 }
 
+/** Storage sources already measured and charged for `day` (YYYY-MM-DD, UTC). */
 export async function storageMeasured(tx: Transaction, day: string) {
   const { rows } = await tx.client.query(
     `SELECT source FROM ${qualified(tx.schema, 'tf_storage_usage')} WHERE day = $1::date`,
@@ -51,6 +58,10 @@ export async function storageMeasured(tx: Transaction, day: string) {
   return new Set(rows.map(row => (row as { source: StorageSource }).source));
 }
 
+/**
+ * Records one day's storage measurement for a source and charges it. Returns false when that day and source were
+ * already charged, so a second worker or a retry charges once.
+ */
 export async function chargeStorageDay(
   tx: Transaction,
   input: { day: string; source: StorageSource; bytes: bigint; units: bigint },
@@ -73,6 +84,7 @@ export async function chargeStorageDay(
   return true;
 }
 
+/** Records that a run step started. A retried call for the same attempt keeps the first start. */
 export async function startComputeStep(
   tx: Transaction,
   input: { id: string; kind: 'agent-task' | 'workflow'; subjectId: string; startedAt: Date; deadline: Date },
@@ -84,6 +96,7 @@ export async function startComputeStep(
   );
 }
 
+/** Records that a run step ended. Its time is charged later by `chargeComputeSteps`. */
 export async function finishComputeStep(tx: Transaction, id: string, endedAt: Date) {
   await tx.client.query(
     `UPDATE ${qualified(tx.schema, 'tf_compute_steps')} SET ended_at = GREATEST(started_at, LEAST(deadline, $2))
@@ -92,6 +105,10 @@ export async function finishComputeStep(tx: Transaction, id: string, endedAt: Da
   );
 }
 
+/**
+ * Charges every run step that ended, or whose deadline passed without an end, as one compute charge. A step that
+ * never recorded its end is charged up to its deadline. Returns the units charged.
+ */
 export async function chargeComputeSteps(tx: Transaction, now: Date, unitsFor: (milliseconds: bigint) => bigint) {
   await lockCredits(tx);
   const { rows } = await tx.client.query(
@@ -114,6 +131,7 @@ export async function chargeComputeSteps(tx: Transaction, now: Date, unitsFor: (
   return units;
 }
 
+/** Charges a workspace's sandbox compute for one hour. Returns false when that hour was already charged. */
 export async function chargeComputeWindow(tx: Transaction, input: { windowStart: string; units: bigint }) {
   await lockCredits(tx);
   const inserted = await tx.client.query(
@@ -133,11 +151,22 @@ export async function chargeComputeWindow(tx: Transaction, input: { windowStart:
   return true;
 }
 
+/** The first common schema version with browser usage. */
 export const browserUsageCompatibility = Object.freeze({ minimum: 112, maximum: commonCompatibility.maximum });
+// A workspace still on an older schema has no browser usage to record or charge.
 const lacksBrowserUsage = (tx: Transaction) => (tx.commonVersion ?? browserUsageCompatibility.minimum) < 112;
+// Recording and closing one session take turns, so a report never reopens a session closed while it was recorded.
 const lockBrowserSession = (tx: Transaction, sessionId: string) =>
   tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 761041))', [`${tx.schema}:browser:${sessionId}`]);
 
+/**
+ * Records that a browser session was used, with the times its host reported: `at` is when the host last saw it used.
+ * The first use of a session opened at `openedAt` needs the `flowId` it is charged to, and ends the stretch of any
+ * earlier opening of the same session; a use without a flow, such as a person watching, only extends a session already
+ * recorded. A use after the session's stretch was charged starts a new stretch in the same flow, unless the opening
+ * was closed or the report has no newer use and no later close than the charged stretch: a late report then changes
+ * nothing.
+ */
 export async function recordBrowserUsage(
   tx: Transaction,
   input: { sessionId: string; openedAt: Date; closesAt: Date; at: Date; flowId?: string | undefined },
@@ -164,6 +193,7 @@ export async function recordBrowserUsage(
   const flowId = previous?.flow_id ?? input.flowId;
   if (!flowId) return;
   const startedAt = previous?.ended_at ?? input.openedAt;
+  // The host closed any earlier opening of the session before opening it again.
   if (!previous) await closeBrowserOpenings(tx, input.sessionId, input.openedAt, '<');
   await tx.client.query(
     `INSERT INTO ${usage} (session_id, opened_at, started_at, flow_id, last_active_at, closes_at)
@@ -172,6 +202,10 @@ export async function recordBrowserUsage(
   );
 }
 
+/**
+ * Records that a browser session closed at `at`, or earlier if its host had already closed it unused. Each opening of
+ * it until then is closed for good: a later report of one changes nothing, and only a new opening is charged again.
+ */
 export async function endBrowserUsage(tx: Transaction, sessionId: string, at: Date) {
   if (lacksBrowserUsage(tx)) return;
   await lockBrowserSession(tx, sessionId);
@@ -186,6 +220,10 @@ const closeBrowserOpenings = (tx: Transaction, sessionId: string, at: Date, open
     [sessionId, at],
   );
 
+/**
+ * Charges every browser stretch that ended, or whose host closed it unused, in its own flow, rounded up to whole
+ * minutes. Each stretch is charged once. Returns the units charged.
+ */
 export async function chargeBrowserUsage(tx: Transaction, now: Date, unitsFor: (milliseconds: bigint) => bigint) {
   if (lacksBrowserUsage(tx)) return 0n;
   await lockCredits(tx);
@@ -208,6 +246,7 @@ export async function chargeBrowserUsage(tx: Transaction, now: Date, unitsFor: (
   });
   let total = 0n;
   for (const row of rows.map(value => stretch.parse(value))) {
+    // A stretch shorter than a minute is charged as one.
     const minutes = BigInt(row.minutes) > 0n ? BigInt(row.minutes) : 1n;
     const units = unitsFor(minutes * 60_000n);
     if (units <= 0n) continue;

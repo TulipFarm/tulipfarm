@@ -6,6 +6,8 @@ const table = (tx: AuthorizationTransaction, name: string) =>
   `${escapeIdentifier(tx.schema)}.${escapeIdentifier(name)}`;
 export type AgentPermission = 'read' | 'edit' | 'delete' | 'invoke' | 'manage';
 export type SkillPermission = 'read' | 'use' | 'manage';
+// Each permission is independent. Management also reveals the definition being managed.
+// Expressions are internal SQL. Request values must use query parameters.
 export function definitionGrantPredicate(
   tx: AuthorizationTransaction,
   kind: 'agent' | 'skill',
@@ -116,6 +118,7 @@ const runSchema = z.object({
   agent_id: z.uuid(),
 });
 
+// A delegated run belongs to its requester. A scheduled run, kept from removed agent schedules, is visible only to its recorded audience.
 export async function requireAgentRunHistory(tx: AuthorizationTransaction, actor: HumanActor, runId: string) {
   const member = await currentMember(tx, actor);
   const run = runSchema

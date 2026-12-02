@@ -54,9 +54,8 @@ export async function filesObjectFixture() {
     return response.writeHead(200, { 'content-length': content.length + (faults.oversized ? 1 : 0) }).end(content);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const endpoint = `http://127.0.0.1:${server.address().port}`;
   const client = new S3Client({
-    endpoint,
+    endpoint: `http://127.0.0.1:${server.address().port}`,
     region: 'auto',
     forcePathStyle: true,
     maxAttempts: 1,
@@ -66,7 +65,6 @@ export async function filesObjectFixture() {
   });
   const adapter = createChatObjectAdapter(client, 'private-files-fixture');
   return {
-    endpoint,
     adapter,
     objects,
     requests,

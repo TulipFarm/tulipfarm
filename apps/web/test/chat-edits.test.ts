@@ -29,6 +29,7 @@ test('archive and delete drop the chat only from lists whose state it leaves', (
 });
 
 test('a pin joins the pinned list; an unpin, archive or delete leaves the pinned list', () => {
+  // The pinned read caches the chats array itself rather than a page of chats.
   assert.deepEqual(editList([b], pinned, a, { kind: 'pin', pinned: true }), [{ ...a, pinned: true }, b]);
   assert.deepEqual(pinnedIds(editList([a, b], pinned, a, { kind: 'pin', pinned: false })), ['b']);
   assert.deepEqual(pinnedIds(editList([a, b], pinned, a, { kind: 'archive', archived: true })), ['b']);

@@ -4,7 +4,9 @@ import { canonical } from '@tulipfarm/workflow-snippets/canonical';
 import { providerTriggerSchema } from './provider-contracts.ts';
 import { outputPathIssues, stepValueEntries } from './output-fields.ts';
 
+/** A GitHub login, such as `octocat`. */
 const githubLoginSchema = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, 'Expected a GitHub login');
+/** Optional model ID passed via `--model` to Claude Code, Codex, or Copilot CLI. */
 export const codingModelSchema = z
   .string()
   .trim()
@@ -60,6 +62,7 @@ export const sharingCandidatesSchema = z.object({
   teams: z.array(z.object({ id: idSchema, name: z.string() })),
 });
 export const sponsorshipSchema = z.strictObject({
+  /** Optional and only ever the caller: unattended runs use the authority of whoever shares or activates them. */
   sponsorMembershipId: idSchema.optional(),
   historyAudience: z.array(idSchema).min(1).max(100),
 });
@@ -68,6 +71,7 @@ export const commandSchema = z.strictObject({
   expectedGeneration: z.number().int().positive().max(2147483646),
 });
 export const activationSchema = commandSchema.extend({ revision: idSchema, enabled: z.boolean() });
+/** Switches one trigger of the active revision on or off without saving a revision. */
 export const triggerSwitchSchema = commandSchema.extend({
   triggerId: z.string().regex(/^[a-z][a-z0-9_]{0,47}$/),
   enabled: z.boolean(),
@@ -91,6 +95,7 @@ export const webhookKeySchema = commandSchema
   });
 export const payloadSchema = snippetPayloadSchema;
 const name = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/);
+// A parked run still holds a slot under its workflow's parked cap, so waits stay bounded.
 export const maxWaitSeconds = 366 * 86400;
 const instantSchema = z.union([z.iso.datetime({ offset: true }), z.iso.date().transform(date => `${date}T00:00:00Z`)]);
 export const valueSchema = z.discriminatedUnion('kind', [
@@ -103,6 +108,7 @@ export const valueSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 const templatePlaceholder = /\{\{\s*([a-z][a-z0-9_]{0,47})\s*\}\}/g;
+/** Message text written when the workflow is drafted, with `{{name}}` placeholders filled from run values on each run. */
 export const slackTemplateSchema = z
   .strictObject({
     kind: z.literal('template'),
@@ -179,6 +185,7 @@ export const httpStepSchema = z
     if ((step.method === 'GET' || step.method === 'DELETE') && step.body)
       context.addIssue({ code: 'custom', message: 'GET and DELETE requests cannot include a body', path: ['body'] });
   });
+// Table field IDs are stored lowercase, so a mapping keyed by another spelling would name no field.
 const fieldIdSchema = z.uuid().refine(value => value === value.toLowerCase(), 'Use the lowercase field ID');
 const rowFieldsSchema = z
   .record(fieldIdSchema, valueSchema)
@@ -198,12 +205,14 @@ export const agentTaskLimitsSchema = z.strictObject({
   activeMilliseconds: z.number().int().min(1000).max(3600000).default(300000),
   credits: z.number().int().min(1).max(10000).default(100),
 });
+/** Vendor coding agents a coding step can run, each on the sponsor's own plan for it. */
 export const workflowCodingAgents = ['claude-code', 'codex', 'copilot'] as const;
 export const workflowRepositorySchema = z
   .string()
   .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/)
   .refine(value => !['.', '..'].includes(value.split('/')[1]!), 'Expected owner/name');
 export const stepSchema = z.discriminatedUnion('kind', [
+  // ifMet and otherwise name later steps. A listed step runs only when this condition ran and chose its branch; unlisted steps always run.
   z.strictObject({
     id: name,
     kind: z.literal('condition'),
@@ -236,8 +245,11 @@ export const stepSchema = z.discriminatedUnion('kind', [
     kind: z.literal('agent'),
     agentId: idSchema,
     prompt: valueSchema,
+    /** Trigger or step data appended to the prompt as JSON, marked as data rather than instructions. */
     context: valueSchema.optional(),
+    /** Appends the starting trigger, and for event-driven triggers the resolved `context` as its event, instead of `context` alone. */
     triggerContext: z.boolean().optional(),
+    /** Runs this exact activation instead of the agent's newest; a revoked one fails the step. */
     activationId: idSchema.optional(),
     limits: agentTaskLimitsSchema.default({ toolCalls: 100, activeMilliseconds: 300000, credits: 100 }),
   }),
@@ -245,15 +257,29 @@ export const stepSchema = z.discriminatedUnion('kind', [
     id: name,
     kind: z.literal('coding'),
     agent: z.enum(workflowCodingAgents),
+    /** Optional model ID passed to the coding agent CLI via `--model`. */
     model: codingModelSchema.optional(),
+    /** Resolves to a GitHub repository as owner/name, such as a GitHub trigger's `repository`. */
     repository: valueSchema,
+    /** What the coding agent should do; it sees nothing else from the workflow except `context`. */
     prompt: valueSchema,
     context: valueSchema.optional(),
     triggerContext: z.boolean().optional(),
+    /** Branch to start from; the repository's default branch when absent. */
     branch: valueSchema.optional(),
+    /** Pushes the change to a new branch and opens a pull request into the starting branch. */
     pullRequest: z.boolean().default(true),
+    /** Pull request title; the prompt's first line when absent. */
     title: valueSchema.optional(),
+    /**
+     * Login of the owner's own GitHub account to clone and push with, used only while it is on for coding. When absent
+     * or off, the owner's first account on for coding that can push to the repository.
+     */
     githubAccount: githubLoginSchema.optional(),
+    /**
+     * The owner's plan account (subscription connection) the agent runs on first. When absent, off for coding or out of
+     * usage, the owner's other plan accounts on for coding are tried in order.
+     */
     planConnectionId: idSchema.optional(),
   }),
   httpStepSchema,
@@ -280,6 +306,7 @@ export const stepSchema = z.discriminatedUnion('kind', [
     limit: z.number().int().min(1).max(maxFoundRows),
   }),
   z.strictObject({ id: name, kind: z.literal('create-row'), tableId: idSchema, fields: rowFieldsSchema }),
+  // The row value names a row and the token it was read at, so an update never overwrites a change it did not see.
   z.strictObject({
     id: name,
     kind: z.literal('update-row'),
@@ -309,15 +336,19 @@ export const codingBranchSchema = z
       !value.includes('//'),
     'Expected a branch name',
   );
+/** The resolved work of one coding step, fixed when the step starts so retries run the same job. */
 export const codingStepJobSchema = z.strictObject({
   agent: z.enum(workflowCodingAgents),
+  /** Optional model ID passed to the coding agent CLI via `--model`; null to use the CLI default. */
   model: codingModelSchema.nullable().default(null),
   repository: workflowRepositorySchema,
   branch: codingBranchSchema.nullable(),
   prompt: z.string().min(1).max(16000),
   pullRequest: z.boolean(),
   title: z.string().min(1).max(256).nullable(),
+  /** The GitHub login the step named; null to use the owner's first suitable account on for coding. */
   githubAccount: githubLoginSchema.nullable().default(null),
+  /** The plan connection the step named to try first; null to use the owner's plans on for coding in order. */
   planConnectionId: idSchema.nullable().default(null),
 });
 export type CodingStepJob = z.infer<typeof codingStepJobSchema>;
@@ -355,21 +386,25 @@ export const codingStepResultSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 export type CodingStepResult = z.infer<typeof codingStepResultSchema>;
+/** A waiting coding step's receipt: its job, whether the job was handed to the runner, and the runner's result. */
 export const codingReceiptSchema = z.object({
   jobId: z.string().regex(/^[a-f0-9-]{36}$/),
   state: z.enum(['starting', 'running']),
   job: codingStepJobSchema,
   result: codingStepResultSchema.optional(),
 });
+/** Every value a step reads from the run input or earlier steps. */
 export function stepValues(step: Step): z.infer<typeof valueSchema>[] {
   return stepValueEntries(step).map(entry => entry.value);
 }
 export type ConditionStep = Extract<Step, { kind: 'condition' }>;
+/** A condition step's receipt records whether it held and the steps it ran and skipped, so history explains a run without its definition. */
 export const conditionOutputSchema = z.object({
   matched: z.boolean(),
   ran: z.array(z.string()),
   skipped: z.array(z.string()),
 });
+/** Each condition, with the branch, that must have chosen a step for it to run, including the conditions that gate those conditions. */
 export function stepGates(steps: Step[]) {
   const gates = new Map<string, Set<string>>();
   for (const step of steps) {
@@ -385,6 +420,7 @@ export function stepGates(steps: Step[]) {
   }
   return gates;
 }
+/** The next step a run should take: the first without a completed receipt whose conditions all chose it. Null when the run is finished. */
 export function nextStep(steps: Step[], outputs: Map<string, z.infer<typeof payloadSchema>>) {
   const chosen = new Set<string>();
   for (const step of steps) {
@@ -398,6 +434,7 @@ export function nextStep(steps: Step[], outputs: Map<string, z.infer<typeof payl
   }
   return null;
 }
+/** A row a later step can update: find-rows rows, create-row and update-row outputs, and record trigger input all carry this shape. */
 export const rowReferenceSchema = z.object({ tableId: idSchema.optional(), recordId: idSchema, token: z.uuid() });
 export const foundRowsSchema = z.object({
   tableId: idSchema,
@@ -411,6 +448,8 @@ export const rowChangeSchema = z.object({
   token: z.uuid(),
   fieldIds: z.array(z.string()),
 });
+// The bearer key arrives in Authorization, and an app server's calls carry its app key and request handle, so
+// credential headers can never be copied into run input or kept as a delivery's identifier.
 const credentialHeaders = ['authorization', 'cookie', 'proxy-authorization', 'tulipfarm-app-key', 'tulipfarm-request'];
 const headerNameSchema = z
   .string()
@@ -421,6 +460,7 @@ export const webhookDedupeSchema = z.discriminatedUnion('source', [
   z.strictObject({ source: z.literal('body'), path: z.array(z.string().min(1).max(100)).min(1).max(16) }),
   z.strictObject({ source: z.literal('hash') }),
 ]);
+/** Signatures and secrets authenticate a delivery; readers of run history must not get a copy they could replay. */
 export const isSecretHeader = (header: string) => /signature|secret|token/.test(header);
 export const rawWebhookSchema = z.strictObject({
   mode: z.literal('raw'),
@@ -445,6 +485,7 @@ const numbered = (field: string, names: string[], first: number) =>
     const index = names.indexOf(word.toLowerCase());
     return index !== -1 ? String(index + first) : word.toLowerCase() === 'l' ? 'L' : word;
   });
+/** Rewrites macros and month and day names to the numeric five-field form the editor and stored revisions use. */
 export function normalizeCronExpression(expression: string) {
   const trimmed = expression.trim();
   const fields = (cronMacros[trimmed.toLowerCase()] ?? trimmed).split(/\s+/);
@@ -469,6 +510,8 @@ export const cronTriggerSchema = z.strictObject({
 });
 const directionSchema = z.enum(['before', 'after']);
 const recordOffsetSeconds = { minutes: 60, hours: 3600, days: 86400, weeks: 604800 } as const;
+// A date field names a calendar day, so its offset moves whole days and the run starts at a wall-clock time in a zone.
+// A timestamp field names an instant, so its offset is an exact duration.
 export const recordFieldScheduleSchema = z
   .discriminatedUnion('kind', [
     z.strictObject({
@@ -497,6 +540,7 @@ export const recordFieldScheduleSchema = z
     path: ['offset', 'amount'],
   });
 export type RecordFieldSchedule = z.infer<typeof recordFieldScheduleSchema>;
+/** Signed offset from the field value: whole days for a date field, seconds for a timestamp field. */
 export function recordOffset(field: RecordFieldSchedule) {
   const sign = field.offset.direction === 'before' ? -1 : 1;
   return field.kind === 'date'
@@ -508,6 +552,7 @@ const orderedFilterValues = [
   z.strictObject({ kind: z.literal('date'), value: z.iso.date() }),
   z.strictObject({ kind: z.literal('timestamp'), value: z.iso.datetime({ offset: true }) }),
 ] as const;
+// The value kind names the field kind it compares against, as table values do, so a filter on a changed field is detectable.
 export const recordFilterSchema = z.union([
   z.strictObject({
     fieldId: idSchema,
@@ -545,6 +590,7 @@ export const recordTriggerSchema = z.strictObject({
 });
 export const rowEventSchema = z.enum(['created', 'updated', 'deleted']);
 export type RowEvent = z.infer<typeof rowEventSchema>;
+// fieldIds narrows an update trigger to changes of those fields; created and deleted rows have no changed-field subset to narrow by.
 export const rowTriggerSchema = z
   .strictObject({
     kind: z.literal('row'),
@@ -557,7 +603,9 @@ export const rowTriggerSchema = z
     message: 'Only an update trigger can name fields',
     path: ['fieldIds'],
   });
+/** Bound scheduler work per transaction, never the number of retained row events. */
 export const rowEventBatchSize = 100;
+// Each GitHub webhook event a workflow can start from, with the `action` values it may narrow to. Push has no action.
 export const githubTriggerEvents = {
   star: ['created', 'deleted'],
   watch: ['started'],
@@ -581,6 +629,7 @@ export const githubTriggerEvents = {
   release: ['published', 'unpublished', 'created', 'edited', 'deleted', 'prereleased', 'released'],
 } as const satisfies Record<string, readonly string[]>;
 export type GitHubTriggerEvent = keyof typeof githubTriggerEvents;
+/** A GitHub repository, account or organization ID as GitHub numbers it. */
 export const githubIdSchema = z.string().regex(/^[1-9][0-9]{0,19}$/);
 export const githubEventFilterSchema = z
   .strictObject({
@@ -595,6 +644,7 @@ export const githubEventFilterSchema = z
     { message: 'Name each action once, and only actions this event has', path: ['actions'] },
   );
 export type GitHubEventFilter = z.infer<typeof githubEventFilterSchema>;
+/** Listed repositories, or every repository of one account including ones it creates later. */
 export const githubRepositoriesSchema = z.union([
   z
     .array(githubIdSchema)
@@ -627,6 +677,7 @@ export const gmailTriggerSchema = z.strictObject({
   minutes: z.number().int().min(1).max(1440).default(5),
 });
 export type GmailTrigger = z.infer<typeof gmailTriggerSchema>;
+/** A trigger's identity across revisions; a namespace separate from step IDs. */
 export const triggerIdSchema = name;
 export const maxTriggers = 20;
 const triggerIdentity = { id: triggerIdSchema, label: z.string().trim().min(1).max(100).optional() };
@@ -650,6 +701,7 @@ export const triggerSchema = z.discriminatedUnion('kind', [
   cronTriggerSchema.extend(triggerIdentity),
 ]);
 export type Trigger = z.infer<typeof triggerSchema>;
+/** A trigger's settings without its ID and label, for callers that assign identity themselves. */
 export const triggerVariantSchema = z.discriminatedUnion('kind', [
   recordTriggerSchema,
   rowTriggerSchema,
@@ -677,7 +729,9 @@ export const triggerKinds = [
   'cron',
 ] as const satisfies readonly TriggerKind[];
 export const triggerKindSchema = z.enum(triggerKinds);
+/** Kinds the scheduler fires at a time; due ones coalesce into one run per Workflow. */
 export const scheduleTriggerKinds = ['once', 'interval', 'cron'] as const satisfies readonly TriggerKind[];
+/** Kinds whose run input is the payload of the event that started the run. */
 export const eventDrivenTriggerKinds = [
   'record',
   'row',
@@ -691,10 +745,14 @@ export const isScheduleTrigger = (
   trigger: Trigger,
 ): trigger is Extract<Trigger, { kind: 'once' | 'interval' | 'cron' }> =>
   (scheduleTriggerKinds as readonly string[]).includes(trigger.kind);
+/** Kinds that start runs without a member, so they run as the sponsor. A named event is started by a member. */
 export const isUnattendedTrigger = (trigger: Trigger) => trigger.kind !== 'event';
+/** The trigger that started a run as the `trigger` expression sees it; a manual start has no trigger. */
 export type RunTrigger = { id: string | null; kind: TriggerKind | 'manual' };
 export const manualRunTrigger: RunTrigger = { id: null, kind: 'manual' };
+/** Run values hold the starting trigger under a key no step ID can take. */
 export const runTriggerKey = '$trigger';
+/** A once trigger's name, such as "Once on 6 Nov 2026 at 21:00 (Asia/Kolkata)"; without a time zone it is UTC. */
 export function onceTriggerName(at: string, timezone = 'UTC') {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat('en-GB', {
@@ -711,6 +769,7 @@ export function onceTriggerName(at: string, timezone = 'UTC') {
   );
   return `Once on ${parts.day} ${parts.month} ${parts.year} at ${parts.hour}:${parts.minute} (${timezone.replaceAll('_', ' ')})`;
 }
+/** A short readable description of a trigger's settings, used where it has no label. */
 export function triggerSummary(trigger: Trigger): string {
   switch (trigger.kind) {
     case 'once':
@@ -748,6 +807,7 @@ export function triggerSummary(trigger: Trigger): string {
     }
   }
 }
+/** A direct loop: the step makes the row change that starts the next run. */
 function rowLoop(trigger: Trigger, step: Step) {
   return (
     trigger.kind === 'row' &&
@@ -782,6 +842,7 @@ export const definitionSchema = z
       for (const value of stepValues(step)) {
         if (value.kind === 'step' && !known.has(value.step))
           context.addIssue({ code: 'custom', message: 'Reference must name an earlier step', path: ['steps', index] });
+        // A step a condition can skip leaves no output, so only steps that run whenever this one runs can be read.
         else if (
           value.kind === 'step' &&
           ![...(gates.get(value.step) ?? [])].every(gate => gates.get(step.id)?.has(gate))
@@ -827,6 +888,7 @@ export const definitionSchema = z
             });
         }
       }
+      // Each run would make the change that starts the next one.
       if (definition.triggers.some(trigger => rowLoop(trigger, step)))
         context.addIssue({
           code: 'custom',
@@ -904,6 +966,7 @@ export const triggerWebhookSchema = z.object({
   rotation: z.boolean().default(false),
   previous: z.object({ mode: webhookModeSchema, expiresAt: z.string() }).nullable().default(null),
 });
+/** One trigger of the active revision with the state kept outside revisions. */
 export const workflowTriggerSchema = z.object({
   id: triggerIdSchema,
   kind: triggerKindSchema,
@@ -919,6 +982,7 @@ export const workflowSchema = z.object({
   activeRevision: idSchema.nullable(),
   enabled: z.boolean(),
   generation: z.number().int().positive(),
+  /** The earliest due time across switched-on schedule triggers. */
   nextRunAt: z.string().nullable(),
   definition: definitionSchema,
   activeTriggers: z.array(triggerSchema).nullable(),
@@ -927,6 +991,7 @@ export const workflowSchema = z.object({
   capabilities: z
     .object({ read: z.boolean(), invoke: z.boolean(), manage: z.boolean() })
     .default({ read: false, invoke: false, manage: false }),
+  /** Whether this server can run code steps, so editors offer them only where a save would succeed. */
   codeStepsAvailable: z.boolean().default(false),
   sponsorMembershipId: idSchema.nullable().default(null),
   sponsor: workflowPersonSchema.nullable().default(null),
@@ -938,11 +1003,14 @@ export const workflowSchema = z.object({
     .default(null),
   archivedAt: z.string().nullable().default(null),
   rowQueue: rowQueueSchema.nullable().default(null),
+  /** The agent this workflow was created for; archiving or restoring that agent carries it. */
   agentId: idSchema.nullable().default(null),
 });
+// The server returns a generated key once; a replayed command cannot show it again.
 export const webhookKeyIssuedSchema = z.object({ workflow: workflowSchema, key: webhookKeyValueSchema.nullable() });
 export const webhookDeliveryRetention = { count: 50, days: 30 } as const;
 export const webhookOutcomeSchema = z.string().regex(/^[a-z0-9-]{1,64}$/);
+// runId is present only when the reader can open that run; runStarted still reports that the delivery started or replayed one.
 export const webhookDeliverySchema = z.object({
   id: idSchema,
   receivedAt: z.string(),
@@ -954,6 +1022,7 @@ export const webhookDeliverySchema = z.object({
   runId: idSchema.nullable(),
   test: z.boolean(),
 });
+// Workspaces below common version 6 keep no log until their storage update finishes.
 export const webhookDeliveryLogSchema = z.object({
   available: z.boolean(),
   deliveries: z.array(webhookDeliverySchema),
@@ -976,7 +1045,9 @@ export const runSchema = z.object({
   revision: idSchema,
   status: statusSchema,
   source: runSourceSchema,
+  /** The trigger that started the run; null for a manual start. */
   triggerId: triggerIdSchema.nullable().default(null),
+  /** Every trigger that started this run together, in definition order. */
   firedTriggerIds: z.array(triggerIdSchema).default([]),
   input: payloadSchema,
   createdAt: z.string(),
@@ -985,6 +1056,7 @@ export const runSchema = z.object({
   finishedAt: z.string().nullable().default(null),
   error: z.string().nullable(),
 });
+/** Replaces a step output in history when it may carry content from sources the reader cannot open. */
 export const withheldOutputSchema = z.strictObject({ withheld: z.literal('source-access') });
 export const withheldOutput: z.infer<typeof withheldOutputSchema> = { withheld: 'source-access' };
 export const receiptSchema = z.object({
@@ -1004,6 +1076,7 @@ export const runHistoryCursorSchema = z
     const [createdAt, id, extra] = value.split('~');
     return extra === undefined && z.iso.datetime().safeParse(createdAt).success && idSchema.safeParse(id).success;
   });
+// Without a status filter the first page also lists every unfinished run, newest first, ahead of the finished runs.
 export const runHistoryQuerySchema = z.strictObject({
   status: statusSchema.optional(),
   before: runHistoryCursorSchema.optional(),
@@ -1077,6 +1150,11 @@ export function resolveValue(
   return payloadSchema.parse(value);
 }
 export type SlackTextOrigin = 'input' | 'reviewed' | 'generated';
+/**
+ * Where a Slack step's text comes from. Fixed text, and the code or request that fetches text, were shown on the
+ * reviewed draft; an agent's reply was not. Code and requests can echo the values they are given, so an agent's
+ * reply among them stays generated. Returns null when the text names a step the definition lacks.
+ */
 export function slackTextOrigin(definition: Definition, text: SlackText): SlackTextOrigin | null {
   const combined = (values: SlackTextOrigin[]): SlackTextOrigin =>
     values.includes('generated') ? 'generated' : values.includes('reviewed') ? 'reviewed' : 'input';
@@ -1097,6 +1175,7 @@ export function slackTextOrigin(definition: Definition, text: SlackText): SlackT
     return null;
   }
 }
+/** The text a Slack step sends: its value, or its template with each placeholder replaced by a resolved text, number or boolean. */
 export function resolveSlackText(
   text: SlackText,
   input: z.infer<typeof payloadSchema>,
@@ -1126,6 +1205,7 @@ const typedValueSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('multi-select'), optionIds: z.array(z.string()) }),
   z.object({ kind: z.enum(['text', 'boolean', 'date', 'timestamp']), value: z.unknown() }),
 ]);
+/** Table values arrive typed, as in row trigger input and found rows, so a condition compares the value inside. A missing value is empty. */
 function operand(expression: z.infer<typeof valueSchema>, input: Payload, outputs: Map<string, Payload>): unknown {
   let value: Payload;
   try {
@@ -1170,6 +1250,7 @@ function decimal(value: unknown) {
   if (isNumericOperand(value)) return value[numericOperand];
   return typeof value === 'number' && Number.isFinite(value) ? numberDecimal(value) : null;
 }
+/** Compares two decimal strings exactly, so 40-digit table numbers keep their precision. */
 function compareDecimals(left: string, right: string) {
   const parse = (text: string) => {
     const [whole = '', fraction = ''] = text.replace('-', '').split('.');
@@ -1194,6 +1275,7 @@ function compareDecimals(left: string, right: string) {
             : 0;
   return a.negative ? -magnitude : magnitude;
 }
+/** Orders typed or JSON numbers by value, or two ISO dates or times as instants. Null when the pair is neither. */
 function measured(left: unknown, right: unknown) {
   const leftDecimal = decimal(left),
     rightDecimal = decimal(right);
@@ -1214,6 +1296,7 @@ const equal = (left: unknown, right: unknown) => {
   const difference = measured(left, right);
   return difference === null ? canonical(left) === canonical(right) : difference === 0;
 };
+/** Evaluates a condition step. Typed and JSON numbers compare by value and dates or times as instants. Ordering otherwise compares two strings as text or refuses the pair rather than guessing a branch. */
 export function evaluateCondition(when: Comparison, input: Payload, outputs: Map<string, Payload>) {
   const left = operand(when.left, input, outputs);
   if (!('right' in when)) return when.op === 'is-empty' ? empty(left) : !empty(left);
@@ -1233,6 +1316,7 @@ export function evaluateCondition(when: Comparison, input: Payload, outputs: Map
       return order(left, right) >= 0;
   }
 }
+/** Runs a condition step, recording the branch it chose and the steps that branch runs and skips. */
 export function runCondition(
   step: ConditionStep,
   input: Payload,

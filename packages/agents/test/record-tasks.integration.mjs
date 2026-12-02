@@ -1115,6 +1115,7 @@ test('named-agent task records preserve exact protected approval with typed reco
     const pending = await start([update({ [fieldId]: { kind: 'text', value: 'Stale' } })]);
     const approved = await start([update({ [fieldId]: { kind: 'text', value: 'Stale' } })]);
     await approved.approve();
+    // The new generation must carry every live row, including ones earlier subtests created.
     const live = await db.platform.query(
       `SELECT row_id FROM ${table('tf_table_identities')} WHERE table_id=$1 AND live`,
       [tableId],

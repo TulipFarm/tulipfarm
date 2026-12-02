@@ -2,6 +2,7 @@ import type { AppServerSize } from '@tulipfarm/extensions';
 import { z } from 'zod';
 import type { AppBuildId, AppGeneration, AppReleaseId, GitCommit, MembershipId } from './ids.ts';
 
+/** Fixed at creation. A private app never gets a public name, approval or hosted release. */
 export type AppKind = 'public' | 'private';
 
 export type AppApproval =
@@ -19,24 +20,28 @@ export type EdgeStatus = 'active' | 'paused' | 'disabled';
 
 export type PauseReason = 'editor' | 'budget';
 
+/** The stop controls on an app. Publish never writes them, so a publish cannot undo a stop. */
 export type AppStops = {
   readonly disabledAt: string | null;
   readonly editorPausedAt: string | null;
   readonly budgetPausedAt: string | null;
 };
 
+/** Disabled wins over any pause, and any pause wins over active. */
 export function edgeStatus(stops: AppStops): EdgeStatus {
   if (stops.disabledAt !== null) return 'disabled';
   if (stops.editorPausedAt !== null || stops.budgetPausedAt !== null) return 'paused';
   return 'active';
 }
 
+/** What the editor sees. Derived from the draft, its lease, its latest build and the live release; never stored. */
 export type AppDraftState =
   | { readonly state: 'empty' }
   | { readonly state: 'editing'; readonly leaseId: string; readonly conversationId: string }
   | { readonly state: 'building'; readonly buildId: AppBuildId }
   // eslint-disable-next-line tulipfarm/product-copy -- A stored state identifier, not user-facing copy.
   | { readonly state: 'preview-ready'; readonly buildId: AppBuildId; readonly commit: GitCommit }
+  /** The draft's newest build is the live release, so there is nothing new to publish. */
   | { readonly state: 'live'; readonly buildId: AppBuildId; readonly commit: GitCommit }
   | { readonly state: 'failed'; readonly failure: AppFailure }
   | { readonly state: 'saved'; readonly commit: GitCommit };
@@ -79,10 +84,16 @@ export type AppFailure = { readonly code: AppFailureCode; readonly message: stri
 
 export type { AppServerSize };
 
+/** Every server app runs at this size unless a workspace admin raises it. */
 export const defaultServerSize: AppServerSize = Object.freeze({ vcpu: 1, memMiB: 1024 });
 
+/** A size a caller asks for. Whether the workspace allows it is checked when the resize is admitted. */
 export const appServerSizeSchema = z.strictObject({ vcpu: z.int32().positive(), memMiB: z.int32().positive() });
 
+/**
+ * Where a server app's runtime is. `starting` brings up the first host and `replacing` brings up a host beside the
+ * live one; both name it as the candidate. Idle apps stop and start cold, so there is no paused state.
+ */
 export type AppRuntimeState = 'none' | 'starting' | 'serving' | 'replacing' | 'failed';
 
 export const appLimits = Object.freeze({

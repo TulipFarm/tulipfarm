@@ -47,6 +47,7 @@ import { ActorMenu, ChipMenu, ParentMenu, type MenuChoice } from './task-chips';
 import { customTaskFields, TaskComposer } from './task-composer';
 import { keysByRow, taskOptions, useRefreshOnReturn, useTaskActivity, useTaskRows, useTasksTable } from './task-data';
 
+/** A task's own page: its words and conversation on the left, everything about it on the right. */
 export function TaskView({
   workspace,
   taskKey,
@@ -54,6 +55,7 @@ export function TaskView({
 }: {
   workspace: TableWorkspace;
   taskKey: string;
+  /** The board's filters, kept for the way back. */
   back: Omit<TaskBoardSearch, 'task'>;
 }) {
   const read = useFeatureRead({
@@ -136,6 +138,7 @@ function TaskLoaded({
     void activity.refresh();
     void keys.refresh();
   });
+  // The polled task carries its thread; when someone comments or a run moves, reread the thread panel's own copy.
   const lastItem = task.thread.items.at(-1);
   const threadSignature = `${task.thread.items.length}:${lastItem?.id ?? ''}:${task.thread.assignment?.runState ?? ''}`;
   const threadSeen = useRef(threadSignature);
@@ -144,6 +147,7 @@ function TaskLoaded({
     threadSeen.current = threadSignature;
     void changed({ keys: [['tables', 'row-thread', workspace.id, task.tableId, task.rowId]] });
   }, [threadSignature, changed, workspace.id, task.tableId, task.rowId]);
+  // Agent progress moves the row and its thread, so reread both when the activity feed sees this task change.
   const signature = card.activity ? `${card.activity.runState}:${card.activity.updatedAt}` : null;
   const seen = useRef(signature);
   useEffect(() => {
@@ -418,6 +422,7 @@ function Property({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** One Linear-style property: a muted label beside a value that opens its menu. */
 function PropertyRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-h-8 items-center gap-2">
@@ -432,6 +437,10 @@ function parentOf(task: TaskDetail): string | null {
   return value?.kind === 'relationship' ? (value.recordIds[0] ?? null) : null;
 }
 
+/**
+ * A title edited where it is shown; it saves when focus leaves or on Enter, and Escape puts it back.
+ * A newer saved title shows when it arrives, except while the person is typing or their own save is in flight.
+ */
 function InlineText({
   value,
   save,
@@ -487,10 +496,12 @@ function InlineText({
   );
 }
 
+/** The Markdown description, written in place by people who can edit the task. */
 function Description({ value, disabled, save }: { value: string; disabled: boolean; save: (value: string) => void }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const [shown, setShown] = useState(value);
+  // A newer saved description replaces the draft only while the person isn't writing one.
   if (value !== shown && !editing && !disabled) {
     setShown(value);
     setDraft(value);
@@ -643,6 +654,7 @@ function SubtaskLink({
   );
 }
 
+/** The workspace's own task fields, saved together. */
 function CustomFields({
   table,
   api,
@@ -664,6 +676,7 @@ function CustomFields({
   const [validated, setValidated] = useState(false);
   const changes = changedValues(draft, base);
   const dirty = Object.keys(changes).length > 0;
+  // Newer saved values replace the fields while nothing here is being changed, or once they include the change.
   if (values !== base && (!dirty || Object.keys(changedValues(draft, values)).length === 0)) {
     setBase(values);
     setDraft(values);

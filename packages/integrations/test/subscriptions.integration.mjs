@@ -108,6 +108,7 @@ test(
       });
 
       await subscriptions.coolDown(db.workspaceId, own, undefined, true);
+      // Runs skip the plan while it cools down; the picker still offers its models, on a plan that is not limited.
       assert.deepEqual(
         (await subscriptions.eligible(db.workspaceId, 'chatgpt', db.member.membershipId)).map(
           plan => plan.connectionId,
@@ -123,12 +124,14 @@ test(
         'gpt-sol': { id: own, own: true, limited: true },
         'gpt-luna': { id: shared, own: false, limited: true },
       });
+      // A refusal for another reason cools the plan down without calling it limited.
       await subscriptions.answered(db.workspaceId, shared);
       await subscriptions.coolDown(db.workspaceId, shared);
       assert.equal((await plans())['gpt-luna'].limited, false);
       await subscriptions.answered(db.workspaceId, own);
       assert.equal((await plans())['gpt-sol'].limited, false);
 
+      // A workspace still below the usage-limit migration neither records nor reports the limit.
       const older = createSubscriptions({
         runtime: {
           ...db.runtime,
@@ -193,6 +196,7 @@ test(
 
       assert.deepEqual(await eligible('chat'), [first, second, shared]);
       assert.deepEqual(await eligible('chat', second), [second, first, shared]);
+      // A picked account that is off for the use, or not one the member may use, changes nothing.
       assert.deepEqual(await eligible('chat', off), [first, second, shared]);
       assert.deepEqual(await eligible('coding', shared), [first, second]);
 

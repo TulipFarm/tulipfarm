@@ -5,7 +5,7 @@ import type { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtim
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
 export const mcpLimits = {
-  integrations: 50,
+  integrations: 20,
   discoveredTools: 200,
   discoveryPages: 20,
   argumentBytes: 128 * 1024,
@@ -24,6 +24,7 @@ export const mcpCompatibilityProfile = {
   protocolVersions: ['2025-03-26', '2025-06-18', '2025-11-25'],
   legacyProtocolVersions: ['2024-11-05'],
   schemaDialect: 'http://json-schema.org/draft-07/schema#',
+  // MCP's default dialect. The allowed keywords mean the same in both, since array-form `items` is refused.
   rootSchemaDialects: ['http://json-schema.org/draft-07/schema#', 'https://json-schema.org/draft/2020-12/schema'],
   unsupportedSchemaKeywords: [
     '$ref',
@@ -104,8 +105,10 @@ const pypiName = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 const semver =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const pep440 = /^(?:\d+!)?\d+(?:\.\d+)*(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?$/;
+/** PyPI compares names after lowercasing and folding runs of `-`, `_` and `.` into one `-`. */
 export const normalizePackageName = (registry: 'npm' | 'pypi', name: string) =>
   registry === 'pypi' ? name.toLowerCase().replace(/[-_.]+/g, '-') : name;
+/** An npm or PyPI MCP server package at one exact version. Arguments are not secret. */
 export const mcpPackageSchema = z
   .strictObject({
     registry: z.enum(['npm', 'pypi']),
@@ -127,6 +130,7 @@ export const mcpPackageSchema = z
       : pypiName.test(normalizePackageName('pypi', value.name)) && pep440.test(value.version),
   );
 export type McpPackage = z.infer<typeof mcpPackageSchema>;
+/** The stable key of a package, without its version. A hosted integration's server identity is its digest. */
 export const packageKey = (value: Pick<McpPackage, 'registry' | 'name'>) => `${value.registry}:${value.name}`;
 const reservedEnv =
   /^(PATH|HOME|PORT|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONHOME|NODE_EXTRA_CA_CERTS|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|LD_.*|SSL_.*|.*_PROXY|NPM_CONFIG_.*|PIP_.*|UV_.*|SUPERGATEWAY_.*|MCP_BRIDGE_.*)$/;
@@ -151,6 +155,7 @@ export const mcpHostedEnvSchema = z
   .refine(env => new Set(env.map(entry => entry.name)).size === env.length)
   .refine(env => env.filter(entry => 'secretId' in entry).length <= 20);
 export type McpHostedEnv = z.infer<typeof mcpHostedEnvSchema>;
+/** Hosts a hosted integration may reach besides its secrets' own hosts. */
 export const mcpEgressSchema = z
   .array(
     z
@@ -223,11 +228,17 @@ export const isSecretCredential = (credential: McpCredential): credential is Mcp
   credential.kind === 'secret-bearer' || credential.kind === 'secret-headers';
 export const secretIdsOf = (credential: McpSecretCredential) =>
   credential.kind === 'secret-bearer' ? [credential.secretId] : credential.secretIds;
+/** What the transport sends: a stored credential, or the bearer token or headers resolved from saved secrets. */
 export type McpSendCredential =
   | Exclude<McpCredential, McpSecretCredential | McpHostedCredential>
   | { kind: 'headers'; headers: Record<string, string>; cookie?: string };
 export type McpSecretVersion = { secretId: string; version: number; policyVersion: number };
+/** Who can use an integration. `workspace` means every current and future member. */
 export type McpSecretUsers = { membershipIds: string[]; teamIds: string[]; workspace?: boolean };
+/**
+ * Saved secrets an integration authenticates with. `bind` reads policy only and may run in the API; `resolve` and
+ * `recordUse` decrypt or record sends and are given only in the worker.
+ */
 export type McpSecretsPort = {
   bind(
     tx: AuthorizationTransaction,
@@ -248,17 +259,27 @@ export type McpSecretsPort = {
     input: { secretIds: string[]; membershipId: string; endpoint: string; tool: string },
   ) => Promise<void>;
 };
+/** Where a host writes a protected secret into the package's requests to the secret's own hosts. */
 export type McpHostPlacement = { kind: 'bearer' } | { kind: 'basic' } | { kind: 'header'; name: string };
+/** A saved secret a hosted integration names, read for one member. `value` is present only in the worker. */
 export type McpHostedSecret = McpSecretVersion & {
   secretId: string;
+  /** The secret's host destinations. */
   hosts: string[];
+  /** Null for a revealed secret, whose placement does not matter. */
   placement: McpHostPlacement | null;
 };
 export type McpHostedSecretsPort = {
+  /**
+   * Checks, without decrypting, that every member and team in `users` may send each secret, that each protected
+   * secret has a bearer, basic or header placement and a host destination, and that each revealed secret's owner
+   * allowed `serverIdentity` to read it.
+   */
   bind(
     tx: AuthorizationTransaction,
     input: { bindings: McpHostedBinding[]; serverIdentity: string; users: McpSecretUsers },
   ): Promise<McpHostedSecret[]>;
+  /** Decrypts the secrets for one member, failing when any was replaced since `expected`. Worker only. */
   resolve?: (
     tx: AuthorizationTransaction,
     input: {
@@ -276,16 +297,21 @@ export type McpHostLaunch = {
   generation: number;
   fingerprint: string;
   package: McpPackage;
+  /** Plain settings and revealed values. Present only in the worker. */
   env: Record<string, string>;
   protectedSecrets: Array<{ variable: string; value: string; hosts: string[]; placement: McpHostPlacement }>;
   egress: string[];
 };
+/** Runs hosted MCP packages, one sandbox per integration. Supplied by an extension; absent means hosting is off. */
 export type McpHostPort = {
+  /** Builds if needed, then creates or wakes the sandbox for this generation and waits until healthy. */
   provision(input: McpHostLaunch, signal: AbortSignal): Promise<{ sandboxId: string }>;
+  /** A URL and headers that reach the running sandbox's MCP port for a short time. */
   connect(
     input: { sandboxId: string },
     signal: AbortSignal,
   ): Promise<{ endpoint: string; headers: Record<string, string> }>;
+  /** Deletes the sandbox only if it still has this id and generation. */
   remove(
     input: { workspaceId: string; integrationId: string; sandboxId: string; generation: number },
     signal: AbortSignal,
@@ -294,7 +320,9 @@ export type McpHostPort = {
     signal: AbortSignal,
   ): AsyncIterable<{ workspaceId: string; integrationId: string; sandboxId: string; generation: number }>;
 };
+/** The running sandbox a hosted integration's requests go to, instead of its synthetic endpoint. */
 export type McpHostTarget = { endpoint: string; headers: Record<string, string> };
+/** How a remote integration's server is reached; the older HTTP+SSE transport is detected when discovery falls back. */
 export const mcpTransportSchema = z.enum(['streamable-http', 'sse']);
 export type McpTransport = z.infer<typeof mcpTransportSchema>;
 export const secretVersionsSchema = z
@@ -325,7 +353,9 @@ export type ProtocolContext = {
   endpoint: string;
   credential: McpSendCredential;
   signal: AbortSignal;
+  /** Set only for a hosted integration: the sandbox URL and headers that replace `endpoint`. */
   hostTarget?: McpHostTarget;
+  /** The transport the last discovery detected; discovery itself always detects it again. */
   transport?: McpTransport;
 };
 export type McpProtocolPort = {
@@ -376,7 +406,9 @@ export type WorkspaceMcpOptions = {
   resolveConfirmationCredential?: (workspaceId: string) => Promise<string>;
   secrets?: McpSecretsPort;
   hostedSecrets?: McpHostedSecretsPort;
+  /** The sandbox host. Only the worker has one; without it hosted integrations cannot be discovered or called. */
   host?: McpHostPort;
+  /** Whether new hosted integrations may be set up in a workspace. Defaults to false. */
   hostedEnabled?: (workspaceId: string) => boolean | Promise<boolean>;
   admissionEnabled?: boolean;
   dispatchEnabled?: boolean;

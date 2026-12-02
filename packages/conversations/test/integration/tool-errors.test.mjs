@@ -174,6 +174,7 @@ test('generic tool failures do not instruct the model to infer missing permissio
       messageId: randomUUID(),
       parts: [{ kind: 'text', text: 'Prepare a resource proposal' }],
     });
+    // A member's failures; an Admin's are covered below.
     await f.db.platform.query(`UPDATE ${f.table('tf_memberships')} SET role='member' WHERE id=$1`, [w.membershipId]);
     const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
       const generic = await executeTool('tables.propose', false, async () => {
@@ -312,6 +313,7 @@ test('a tool denial that also denies its receipt guard returns to the model inst
       messageId: randomUUID(),
       parts: [{ kind: 'text', text: 'Read my GitHub issues' }],
     });
+    // Stands in for a retained source that fails its recheck during the tool and stays denied for the receipt guard.
     let denied = false;
     const runtime = {
       transaction: (id, range, action) =>

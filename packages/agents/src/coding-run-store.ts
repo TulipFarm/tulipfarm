@@ -19,6 +19,7 @@ export type CodingRunStorage = {
   ): Promise<T>;
 };
 
+/** The exact run a member approves, as it is stored. */
 export type CodingRunRecord = {
   id: string;
   actor: HumanActor;
@@ -26,20 +27,25 @@ export type CodingRunRecord = {
   turnId: string;
   generation: number;
   agent: CodingAgent;
+  /** Optional model ID passed to the coding agent CLI; null to use the CLI default. */
   model?: string | null;
   repository: string;
   branch: string | null;
   task: string;
   planOwnerMembershipId: string;
+  /** Login of the GitHub account the run clones with; null for runs proposed before it was stored. */
   githubLogin: string | null;
   digest: string;
 };
 export type CodingRunOrigin = { conversationId: string; turnId: string; generation: number };
 
+/** Time past the run's own limit before a run whose worker vanished is called interrupted. */
 const runningGraceMs = 5 * 60 * 1000;
 
 const runTable = (tx: CodingRunTransaction) => qualified(tx.schema, 'tf_coding_runs');
+/** The common migration that stores the GitHub login a run clones with. */
 const githubLoginVersion = 88;
+/** The common migration that stores the optional model ID for a coding run. */
 const modelVersion = 127;
 
 const rowSchema = z.object({
@@ -130,6 +136,7 @@ function viewOf(row: Row): CodingRunView {
   };
 }
 
+/** Records a run for its member's decision. Proposing the same call again changes nothing. */
 export async function proposeCodingRun(storage: CodingRunStorage, workspaceId: string, run: CodingRunRecord) {
   await storage.transaction(workspaceId, commonCompatibility, tx => {
     const version = (tx as { commonVersion?: number }).commonVersion ?? 0;
@@ -181,6 +188,7 @@ export async function proposeCodingRun(storage: CodingRunStorage, workspaceId: s
   });
 }
 
+/** The member's own run. Anyone else reads `undefined`. */
 export async function viewCodingRun(tx: CodingRunTransaction, actor: HumanActor, runId: string) {
   const row = await loadRow(tx, z.uuid().parse(runId));
   return row && row.membership_id === actor.membershipId ? viewOf(row) : undefined;
@@ -193,6 +201,11 @@ export class CodingRunDecisionConflict extends Error {
   }
 }
 
+/**
+ * Records the member's decision on their own waiting run, in a transaction of the confirmation role. A retry of the
+ * same command returns the run again; any other second decision, a stale digest, an expired run or a chat turn that
+ * stopped waiting is a conflict.
+ */
 export async function decideCodingRun(
   tx: CodingRunTransaction,
   actor: HumanActor,
@@ -245,6 +258,10 @@ const ended = (status: keyof typeof endings) => ({
   result: { status, message: endings[status] },
 });
 
+/**
+ * Continues a run after its member's decision. An approved run is started once through `start`, which must be
+ * idempotent; `waiting` means it is undecided or still running.
+ */
 export async function resumeCodingRun(
   storage: CodingRunStorage,
   workspaceId: string,
@@ -277,6 +294,10 @@ export async function resumeCodingRun(
   return { state: 'waiting' };
 }
 
+/**
+ * Runs an approved run once: claims it, runs `execute` and stores its result, then wakes the chat waiting on it.
+ * A run claimed before, or not approved, is left alone.
+ */
 export async function runApprovedCodingRun(
   storage: CodingRunStorage,
   workspaceId: string,
@@ -310,6 +331,7 @@ export async function runApprovedCodingRun(
   return true;
 }
 
+/** Marks a run whose worker stopped as interrupted, so its chat continues without waiting for the deadline. */
 export async function interruptCodingRun(storage: CodingRunStorage, workspaceId: string, runId: string) {
   await storage.transaction(workspaceId, commonCompatibility, async tx => {
     const row = await loadRow(tx, runId);

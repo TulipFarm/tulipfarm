@@ -4,6 +4,9 @@ import { takeEarlyComposer } from '@/lib/early-composer';
 
 type Chat = typeof import('@/features/chat/private-conversations');
 
+// The chat code is most of the first download; the workspace sidebar should not wait for it.
+// It loads through state, not React.lazy: React holds content that resolves after a Suspense
+// fallback for 300 ms, which delayed the composer on every cached load.
 let chat: Chat | undefined;
 let loading: Promise<Chat> | undefined;
 const loadChat = () => (loading ??= import('@/features/chat/private-conversations').then(module => (chat = module)));

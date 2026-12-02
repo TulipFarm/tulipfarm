@@ -152,6 +152,7 @@ test('repository list and search return compact pages that fit the result limit'
     updated_at: '2026-01-02T00:00:00Z',
     pushed_at: '2026-01-02T00:00:00Z',
     permissions: { admin: false, push: true, pull: true },
+    // GitHub returns dozens of URL templates per repository; together they push a 30-item page past the limit.
     ...Object.fromEntries(Array.from({ length: 40 }, (_, field) => [`url_${field}`, 'u'.repeat(120)])),
   });
   const items = Array.from({ length: 30 }, (_, index) => item(index + 1));

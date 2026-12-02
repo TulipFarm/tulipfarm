@@ -114,6 +114,7 @@ const identifier = (id: string) => {
   return isIdentifier(clean) ? clean : `c_${clean}`;
 };
 
+/** Names this catalog on its own components and turns readable IDs such as `write-status` into identifiers. */
 function surfaceComponents(components: A2uiComponent[]): A2uiComponent[] {
   const ids = new Map(components.map(component => [component.id, identifier(component.id)]));
   const rename = (value: unknown): unknown =>

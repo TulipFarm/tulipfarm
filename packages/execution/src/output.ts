@@ -10,6 +10,7 @@ import { requireGeneration } from './allocations.ts';
 import { readJob, type ExecutionJobRecord } from './jobs.ts';
 import { ExecutionConflict, table, type ExecutionArea, type ExecutionTransaction } from './state.ts';
 
+/** Caller checks current job authority before publishing a runner's output. */
 export async function appendOutput(
   tx: ExecutionTransaction,
   area: ExecutionArea,

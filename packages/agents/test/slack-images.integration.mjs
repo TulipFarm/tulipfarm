@@ -4,6 +4,10 @@ import { test } from 'node:test';
 import { png } from '../../memory-core/test/fixtures/parser-media.mjs';
 import { outboundFixture } from './slack-actions-fixture.mjs';
 
+/**
+ * Alice's delegated run on the HR agent, which saved one generated image per entry of `shares` in Files before it asked
+ * to post to #hr. Each image is alice's file; `shares[i]` says whether bob may read image i, `names[i]` names it.
+ */
 async function imageRun(f, { shares, names = [], scopes = ['chat:write', 'im:write', 'files:read', 'files:write'] }) {
   await f.db.platform.query(`UPDATE ${f.table('tf_slack_installations')} SET scopes=$1 WHERE id=$2`, [
     scopes,
@@ -30,9 +34,11 @@ async function imageRun(f, { shares, names = [], scopes = ['chat:write', 'im:wri
         { kind: 'individual', id: f.bob.membershipId },
         'viewer',
       );
+    // Saved a minute ago, so before the Slack message was asked for.
     await f.db.platform.query(
       `INSERT INTO ${f.table('tf_image_generations')} (id,origin_kind,origin_id,call_hash,ordinal,creator_membership_id,state,prompt,image_model_id,created_at,updated_at)
       VALUES ($1,'run',$2,$3,$4,$5,'saved','A PRIVATE poster prompt','gpt-image',clock_timestamp()-interval '1 minute',clock_timestamp()-interval '1 minute')`,
+      // One images.generate call makes at most four images.
       [
         id,
         queued.ids.runId,
@@ -50,6 +56,10 @@ async function imageRun(f, { shares, names = [], scopes = ['chat:write', 'im:wri
 
 const bot = 'Bearer xoxb-fixture';
 
+/**
+ * Marks a call of the run completed. A delegated run refuses a Slack action while an earlier call of the run is not
+ * completed, so this stands in for a run that may post again after a draft failed, or post twice at once.
+ */
 const completeCall = (f, callId) =>
   f.db.platform.query(`UPDATE ${f.table('tf_agent_tool_calls')} SET status='completed' WHERE id=$1`, [callId]);
 
@@ -74,6 +84,7 @@ test('a run that saved two images delivers both as files in the thread of its me
       f.files.slice(0, 2).map(call => call.params),
       images.map(image => ({ filename: image.name, length: String(image.bytes.byteLength) })),
     );
+    // Both files are shared in one message under the delivered message (the fake Slack answers ts 6.000001).
     assert.deepEqual(f.files[2].params, {
       files: JSON.stringify([
         { id: 'F0001', title: 'poster-1.png' },
@@ -104,6 +115,7 @@ test('an image someone in the destination cannot read in Files is withheld and o
   const f = await outboundFixture({ images: true });
   try {
     f.setAudience(['UALICE', 'UBOB', 'UBOT']);
+    // Generated images are named after their prompt, so the withheld one's name must not reach Slack.
     const { ids, images } = await imageRun(f, {
       shares: [true, false],
       names: ['poster-1.png', 'Salary bands for the CONFIDENTIAL reorg.png'],
@@ -116,6 +128,7 @@ test('an image someone in the destination cannot read in Files is withheld and o
     });
     assert.equal(await f.executor.execute(ids), 'completed');
     t.mock.restoreAll();
+    // Logs carry no file names or prompts.
     assert.doesNotMatch(lines.join(''), /poster-|PRIVATE|CONFIDENTIAL/);
     assert.deepEqual(
       f.files.map(call => call.method),
@@ -197,6 +210,7 @@ test('a delivery retried after Slack throttled it uploads each image once', asyn
     );
     assert.equal(await f.executor.execute(ids), 'completed');
     assert.equal(f.uploads.length, 2);
+    // Running the same delivery again finds the message sent and shares nothing more.
     assert.equal((await f.service.execute(f.workspace.id, ids.runId, ids.callId, call)).status, 'sent');
     assert.equal(await f.executor.execute(ids), 'completed');
     assert.equal(f.uploads.length, 2);

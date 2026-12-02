@@ -746,6 +746,8 @@ test('multi-step task resumes a legacy pending Slack approval using its original
 test('slow actual Slack task effect charges outbound duration once and cannot resume inference after exhaustion', async () => {
   const f = await outboundFixture();
   try {
+    // The send outlasts the remaining active time. The margin is wide because the reservation lease equals the
+    // remaining time, so a loaded host must still dispatch the send before the lease expires.
     const remaining = 5000,
       slow = remaining + 300;
     let selections = 0;
@@ -827,6 +829,7 @@ test('Slack task Retry-After polls do not reserve more time or dispatch before t
       limits: { toolCalls: 10, credits: 100, activeMilliseconds: 60000 },
     });
     await engine.process(f.workspace.id, task.id);
+    // A long Retry-After keeps the action waiting however slow the machine is; the test then makes it due.
     f.setMode('retry', '600');
     await engine.process(f.workspace.id, task.id);
     const before = await tasks.read(f.workspace.id, f.bob.userId, task.id);
@@ -1275,6 +1278,7 @@ test('default conversation revocation after legacy approval blocks effects and n
     ).rows[0].id;
     const proposal = await f.service.read(f.workspace.id, f.bob.userId, id);
     await f.decide(f.workspace.id, f.bob.userId, id, { digest: proposal.digest, decision: 'approve' });
+    // Chat Slack actions are not gated by destination grants since #547, so revoke the requester's installation use instead.
     await f.db.platform.query(`DELETE FROM ${f.table('tf_slack_installation_grants')} WHERE membership_id=$1`, [
       f.bob.membershipId,
     ]);

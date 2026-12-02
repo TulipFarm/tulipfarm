@@ -74,6 +74,7 @@ const summary = (channel: Channel) =>
         ? `${channel.progress.messages.toLocaleString()} messages · synced ${channel.progress.synced}`
         : 'Queued for import';
 
+// Prototype only: the API stores whole conversations, without per-channel content types.
 export function SlackChannelContentPrototype() {
   const [channels, setChannels] = useState(seed);
   const [saved, setSaved] = useState(seed);

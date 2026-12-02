@@ -17,6 +17,7 @@ type Preview =
   | { kind: 'expired' }
   | { kind: 'failed'; message: string };
 
+/** Signs the browser into the preview host by posting a one-time ticket into the window named `target`. */
 async function enter(api: AppApi, appId: string, target: string) {
   const { ticket, entryUrl } = await api.previewTicket(appId);
   const form = document.createElement('form');
@@ -35,8 +36,10 @@ async function enter(api: AppApi, appId: string, target: string) {
   return new URL(entryUrl).origin;
 }
 
+/** Opens the draft in its own tab, where the preview cookie is first-party. */
 async function openInTab(api: AppApi, appId: string) {
   const name = `tulipfarm-draft-${appId}`;
+  // The tab opens before the ticket arrives so the browser still treats it as a response to the click.
   const tab = window.open('', name);
   if (!tab) return 'Your browser blocked the new tab. Allow pop-ups for TulipFarm and try again.';
   tab.opener = null;
@@ -59,7 +62,9 @@ export function DraftPreview({
   api: AppApi;
   appId: string;
   appTitle: string;
+  /** The build to show, or null when the draft has never been built. */
   buildId: string | null;
+  /** A server app's draft runs on its own host, which gets no workspace data until the app is published. */
   server?: boolean;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);

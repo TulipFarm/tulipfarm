@@ -50,6 +50,7 @@ const customer = {
 };
 const definition = { fields: [subject, status, priority, assignee, created, due, customer] };
 const capabilities = { tableId: randomUUID(), revision: 'a'.repeat(40), ...queryCapabilities(definition) };
+// Thursday 2026-10-08 21:30 in Kolkata.
 const now = new Date('2026-10-08T16:00:00Z');
 const context = (prompt, current = null) =>
   translationContext({ prompt, timezone: 'Asia/Kolkata', now, capabilities, current });

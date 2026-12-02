@@ -197,6 +197,7 @@ for (const recovery of ['approve', 'resume'])
     const waiting = structuredClone(view);
     const approval = { packageDigest: view.packageDigest, inputDigest: view.inputDigest };
 
+    // The protected approval commits independently of the installation's node-state transaction.
     await withMaintenanceTransaction({
       connectionString: f.db.login(f.w, 'confirmation'),
       workspaceId: f.w.id,
@@ -302,6 +303,7 @@ test('expired and confirmed-stale unapplied proposals require new reviews withou
   view = await f.resume(view);
   assert.equal(view.nodes[0].state, 'running');
 
+  // Persist the native worker's confirmed-unapplied stale outcome; no publication or generation exists.
   const failedExecution = randomUUID();
   await f.db.platform.query(
     `INSERT INTO ${f.schema}.tf_table_executions(proposal_id,table_id,id,publication_id,phase,error_code) VALUES($1,$2,$3,$4,'blocked','proposal-stale')`,
@@ -341,6 +343,7 @@ test('expired and confirmed-stale unapplied proposals require new reviews withou
     2,
   );
 
+  // An expired dispatch with no terminal receipt is unknown, not permission to refresh.
   view = await f.approve(view);
   view = await f.resume(view);
   await f.db.platform.query(
@@ -490,6 +493,7 @@ test('a reconciled SCC shell stays saved and blocks administrator row writes unt
 
   const migration = await connect(f.db.login(f.w, 'migration'));
   try {
+    // Use the native DDL/cutover functions, then persist the worker receipt for installer reconciliation.
     await inTransaction(migration, async client => {
       await client.query(`SET LOCAL ROLE "${f.w.names.customOwner}"`);
       const tx = { client, schema: f.w.names.schema };

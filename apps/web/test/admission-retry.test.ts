@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
+// Vite resolves extensionless source imports; mirror that resolution for Node's TS runner.
 registerHooks({
   resolve(specifier, context, next) {
     return next(

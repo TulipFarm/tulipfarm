@@ -77,6 +77,7 @@ async function ensureSkills(context: SeedContext, target: Target, count: number)
       expectedVersion: 0,
       definition: { name, description: template.description, instructions: template.instructions },
     });
+    // The first skill stays a reviewed, enabled skill; later ones stay saved drafts awaiting review.
     if (index === 0)
       await skills.review(workspace.id, owner.id, id, {
         requestId: stableId(id, 'review'),
@@ -117,6 +118,7 @@ async function ensureAgents(context: SeedContext, target: Target, count: number)
         owningTeamId: teamId,
         definition,
       });
+      // The worker normally prepares the Soul revision through Temporal; seeding prepares it in-process with the same writer.
       let status = command.status;
       for (let attempt = 0; status === 'preparing' && attempt < 5; attempt++)
         status = await prepare.prepare(workspace.id, command.commandId).then(result => result.status);
@@ -287,6 +289,7 @@ async function ensureKnowledge(context: SeedContext, target: Target, count: numb
     }
     recordEntity(workspace, 'knowledge', { id: documentId, label: title });
   }
+  // Parse the notes in-process so they show as ready instead of waiting for the knowledge worker.
   for (const work of await knowledge.due(workspace.id)) await knowledge.process(work);
 }
 

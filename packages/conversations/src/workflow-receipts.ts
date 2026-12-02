@@ -43,6 +43,7 @@ export async function workflowReferences(
   return allowed;
 }
 
+/** The workflows a saved tool result named that the viewer can read now; the rest stay unnamed. */
 export async function readableWorkflows(
   tx: AuthorizationTransaction,
   actor: HumanActor,

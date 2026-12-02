@@ -403,7 +403,9 @@ export function parseCodeStageMarker(output: string): CodeSessionStageOutcome | 
     try {
       const parsed = codeSessionStageOutcomeSchema.safeParse(JSON.parse(raw));
       if (parsed.success) return parsed.data;
-    } catch {}
+    } catch {
+      // Ignore malformed marker lines and continue scanning earlier lines.
+    }
   }
   return null;
 }

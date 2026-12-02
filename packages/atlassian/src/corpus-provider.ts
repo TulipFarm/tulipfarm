@@ -30,6 +30,7 @@ type Accounts = Pick<ReturnType<typeof createAtlassianAccounts>, 'list' | 'withA
 type Account = Awaited<ReturnType<Accounts['list']>>['accounts'][number];
 type Credential = { binding: AtlassianCorpusBinding; site: string; scopes: string[] };
 type Request = (path: string, init?: { method?: 'GET' | 'POST'; body?: unknown }) => Promise<unknown>;
+/** Minimum read scope per product. Absent scopes block the selection with `insufficient-scope`. */
 export const atlassianCorpusScopes: Record<AtlassianProduct, readonly string[]> = {
   confluence: ['read:page:confluence'],
   jira: ['read:jira-work'],
@@ -233,6 +234,7 @@ export function createAtlassianCorpusProvider(options: {
     if (!atlassianCorpusScopes[product].every(scope => current.scopes.includes(scope)))
       throw new AtlassianCorpusError('insufficient-scope');
   }
+  // Runs one request sequence with the account's current access token. The account generation is the token incarnation.
   async function withToken<T>(
     workspaceId: string,
     userId: string,
@@ -671,6 +673,7 @@ export const unconfiguredAtlassianCorpusProvider: AtlassianCorpusProvider = {
   read: unconfigured,
 };
 
+// Reuses the existing Atlassian REST account configuration and integration credential keys. Missing configuration reports not-configured.
 export function atlassianCorpusFromEnvironment(options: {
   runtime: AccountRuntime;
   env?: NodeJS.ProcessEnv;

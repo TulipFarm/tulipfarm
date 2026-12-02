@@ -19,6 +19,7 @@ export function TableDetailPage() {
   const navigate = tableDetailRoute.useNavigate();
   const tasks = useTasksTableId(workspace.id);
   if (tasks.kind === 'loading') return null;
+  // Tasks never show as a table; its rows open as tasks.
   if (tasks.kind === 'ready' && tasks.data === tableId)
     return (
       <Navigate
@@ -41,11 +42,13 @@ export function TableDetailPage() {
   );
 }
 
+/** The Tasks table ID, or `missing` when it can't be read, so table pages still open. */
 function useTasksTableId(workspaceId: string) {
   const state = useTasksRead(workspaceId).state;
   return state.kind === 'error' ? ({ kind: 'missing' } as const) : state;
 }
 
+/** The workspace's built-in Tasks as a live board of who is doing what. */
 export function TasksPage() {
   const { workspace, sessionId } = workspaceRoute.useRouteContext();
   const search = tasksRoute.useSearch();
@@ -92,6 +95,7 @@ export function TasksPage() {
   );
 }
 
+/** One task on its own page, addressed by its key, such as TUL-123. */
 export function TaskPage() {
   const { key } = taskRoute.useParams();
   const { workspace, sessionId } = workspaceRoute.useRouteContext();
@@ -129,6 +133,7 @@ export function EditTablePage() {
   if (tasks.kind === 'loading' || members.kind === 'loading') return null;
   if (tasks.kind === 'ready' && tasks.data === tableId)
     return <Navigate to="/$workspaceSlug/tasks" params={{ workspaceSlug: workspace.slug }} replace />;
+  // Members fields are changed from the Members page, not as a table.
   if (members.kind === 'ready' && members.data.tableId === tableId)
     return <Navigate to="/$workspaceSlug/members" params={{ workspaceSlug: workspace.slug }} replace />;
   return <SchemaInChat tableId={tableId} />;

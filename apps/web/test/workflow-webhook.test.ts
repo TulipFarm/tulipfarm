@@ -25,6 +25,7 @@ const definition = triggers => ({
   steps: [{ id: 'copy', kind: 'transform', fields: {} }],
 });
 const hook = (id: string, extra = {}) => ({ id, kind: 'webhook', ...extra });
+// Trigger state exists only for the active revision; `off` lists triggers switched off and `unkeyed` those without a key.
 const workflow = (saved, active, { enabled = true, off = [] as string[], unkeyed = [] as string[] } = {}) => ({
   id,
   revision: id,

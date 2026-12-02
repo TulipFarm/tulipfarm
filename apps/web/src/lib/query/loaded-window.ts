@@ -4,6 +4,7 @@ import type { ReadState } from '../../features/tables/request-state';
 import { useFeatureContext, useFeatureScope } from './provider';
 import { featureKey } from './scope';
 
+/** Keeps a prior result on screen while the same collection refreshes, loads another page, or changes filters. */
 export function useLoadedWindow<T>(state: ReadState<T>, identity: string, pages: number, key: QueryKey): ReadState<T> {
   const scope = useFeatureScope();
   const { runtime } = useFeatureContext();

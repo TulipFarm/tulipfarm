@@ -79,6 +79,7 @@ export function AgentSetupDraftCard({
   const unattended = setup.triggers.some(item => unattendedTrigger(item.trigger));
   const ready = replacements.every(channel => consent.replaceChannels.includes(channel.channel));
   const updating = proposal.input.expectedSavedRevision !== null;
+  // A new agent exists only once its definition is saved, so a failed first save has no agent page.
   const agentPage = receipt?.status === 'blocked' || (receipt?.status === 'failed' && updating);
   const handoff = {
     setupAgentId: proposal.targetId,

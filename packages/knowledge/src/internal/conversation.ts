@@ -98,6 +98,8 @@ export function createConversationKnowledge({
       );
       await store.source(tx, actor, sourceId, true);
       await requireConversationReader(tx, actor, sourceId, input.conversationId);
+      // The chat audience is checked by its provider, not the private-only legacy
+      // source variant. Only this root is removed; all external dependencies remain.
       const sources = await protectedSourceClosure(
         tx,
         input.sources.filter(

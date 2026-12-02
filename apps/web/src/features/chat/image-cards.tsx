@@ -13,6 +13,7 @@ const settled: Record<Exclude<ImageReceipt['state'], 'pending' | 'saved'>, strin
   cancelled: 'Image cancelled',
 };
 
+/** One card per image of an `images.generate` call, each resolving on its own. */
 export function ImageCards({
   workspaceId,
   slug,

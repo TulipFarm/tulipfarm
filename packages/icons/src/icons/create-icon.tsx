@@ -1,6 +1,7 @@
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
 import type { ReactElement, Ref, SVGProps } from 'react';
 
+/** Named icon sizes in pixels. Change one here to resize every icon that uses it. */
 export const iconSizes = {
   xs: 12,
   sm: 14,
@@ -12,6 +13,7 @@ export const iconSizes = {
 
 export type IconSize = keyof typeof iconSizes;
 
+/** Stroke width shared by every icon. */
 export const iconStrokeWidth = 1.5;
 
 export type IconProps = Omit<SVGProps<SVGSVGElement>, 'ref'> & {

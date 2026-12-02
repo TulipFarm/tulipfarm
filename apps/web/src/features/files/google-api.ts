@@ -57,6 +57,7 @@ export function driveAccess(state: ReadState<{ configured: boolean; status: Goog
   };
 }
 
+/** The integration status read owns account identity; its authority helper conceals every key below `content('google')` when the binding changes. */
 export function useDriveAccess(workspaceId: string, enabled = true) {
   const integration = useGoogleIntegration(workspaceId, enabled);
   const access = driveAccess(integration.state);
@@ -72,6 +73,7 @@ export function useDriveAccess(workspaceId: string, enabled = true) {
   return { access, refresh: integration.refresh, connect };
 }
 
+/** Reads that end in one of these codes clear any cached Google content. Other failures are transient and keep it. */
 const blocks = {
   'integration-required': 'reconnect',
   'reconnect-required': 'reconnect',
@@ -161,6 +163,7 @@ export function googleFilesApi(workspaceId: string, binding: GoogleBinding, scop
       googleFileMetadataSchema.parse(await readJson(await post('metadata', { fileId }, signal))),
     binary: async (fileId: string, kind: 'pdf' | 'download', signal: AbortSignal) =>
       (await post('content', { fileId, kind }, signal)).arrayBuffer(),
+    /** Saves an independent Files copy. `commandId` becomes the new file's id, so a retry with it never creates a second copy. */
     async copy(
       commandId: string,
       input: { fileId: string; name: string; parentId: string | null; format: 'original' | GoogleExportFormat },
@@ -225,6 +228,7 @@ export function useGoogleFilesApi(workspaceId: string, binding: GoogleBinding, s
   );
 }
 
+/** Refetches every read below a prefix in this tab only. A refresh is not a confirmed change, so it never broadcasts. */
 export function useRefetch() {
   const { runtime, scope } = useFeatureContext();
   return useCallback(
@@ -233,6 +237,7 @@ export function useRefetch() {
   );
 }
 
+/** A fresh read through the shared cache, for actions such as download that must re-authorize before delivering bytes. */
 export function useGoogleFetch() {
   const { runtime, scope, current } = useFeatureContext();
   return useCallback(
@@ -272,6 +277,7 @@ export function googleType(file: Pick<GoogleFileMetadata, 'name' | 'mimeType'>):
   );
 }
 
+/** Provider links become hrefs. Only plain https links on Google-owned hosts qualify. */
 export function googleWebLink(value: string | undefined): string | null {
   if (!value) return null;
   let url: URL;

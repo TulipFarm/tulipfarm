@@ -5,6 +5,7 @@ import { modelHttpError } from '../dist/inference.js';
 const response = (status, headers = {}) => ({ status, headers: new Headers(headers) });
 const azure = (code, message) => ({ error: { code, message } });
 
+// [case, provider, status, body, headers, stored reason, class]
 const cases = [
   [
     'Azure deployment not found',

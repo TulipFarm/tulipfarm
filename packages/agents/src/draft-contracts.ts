@@ -19,6 +19,7 @@ export const agentDraftInputSchema = saveAgentSchema.omit({ requestId: true }).e
   setup: agentSetupDetailsSchema.optional(),
   expectedPolicyVersion: z.number().int().nonnegative().optional(),
   expectedActivationIds: z.array(uuidSchema).optional(),
+  /** The agent's linked Workflow as reviewed: null when it has none, absent on drafts from before that binding. */
   expectedWorkflowRevision: uuidSchema
     .nullable()
     .optional()
@@ -32,6 +33,7 @@ export const agentDraftInputSchema = saveAgentSchema.omit({ requestId: true }).e
     .describe(
       'Required with setup. Copy expectedWorkflowGeneration from agents.context for this agent, including null.',
     ),
+  /** Starter test cases shown on the card; an editor adds them to the agent's Evals after saving. */
   evalCases: z
     .array(draftEvalCaseSchema)
     .max(evalLimits.draftCases)
@@ -79,9 +81,12 @@ const fileDraftItem = z.strictObject({
   kind: z.enum(['file', 'folder']),
   name: z.string(),
   parentId: uuidSchema.nullable(),
+  /** The folder's name when the reader can open it; null for the top level or a folder they cannot see. */
   parentName: z.string().nullable(),
   trashed: z.boolean(),
+  /** A move's preview fingerprint: the move is refused if who can open the item would change differently. */
   fingerprint: moveFingerprintSchema.optional(),
+  /** Whether moving changes who can open the item or anything inside it. */
   accessChanges: z.boolean().optional(),
 });
 const fileDraftInput = z
@@ -122,6 +127,11 @@ const knowledgeDraftInput = z.discriminatedUnion('operation', [
 ]);
 const memoryContent = savePersonalMemorySchema.shape.content;
 const memoryRevision = savePersonalMemorySchema.shape.expectedRevision;
+/**
+ * The requester's own personal memory. A forget card asks first and erases `forgotten` only once confirmed. It holds
+ * no copy of the memory, and `forgotten` is blanked once the card is confirmed or dismissed. Restore cards undid a
+ * forget in the earlier memory store; new ones are no longer created, but saved cards still read.
+ */
 const memoryDraftInput = z.discriminatedUnion('operation', [
   z.strictObject({
     operation: z.literal('edit'),
@@ -143,23 +153,35 @@ const memoryDraftInput = z.discriminatedUnion('operation', [
   }),
 ]);
 const shareSubject = { kind: z.enum(['individual', 'team']), id: uuidSchema, name: z.string() };
+/** Names shown for one side of who can open the item, capped so a large audience stays readable. */
 const shareAudience = z.strictObject({ names: z.array(z.string()).max(100), count: z.number().int().nonnegative() });
 const fileShareDraftInput = z.strictObject({
   file: z.strictObject({ id: uuidSchema, name: z.string(), kind: z.enum(['file', 'folder']) }),
+  /** The plan whose document this file is; its sources decide who may be shared with. */
   planId: uuidSchema.nullable(),
   role: z.enum(['viewer', 'editor']),
+  /** Who gets the grant, with the direct role each has now. */
   subjects: z
     .array(z.strictObject({ ...shareSubject, current: z.enum(['viewer', 'editor', 'manager']).nullable() }))
     .min(1)
     .max(20)
     .refine(distinct, 'People and teams must be distinct'),
+  /** Who was left off because they cannot read every source of the plan. */
   excluded: z.array(z.strictObject(shareSubject)).max(20),
   before: shareAudience,
+  /** People who can open the item only once the grants are added. */
   added: shareAudience,
+  /** The share is refused if the item's sharing changed since this preview. */
   fingerprint: shareFingerprintSchema,
 });
+/** The most rows one chat reply may write without an approval card. */
 export const directChatRowLimit = 5;
+/** Why a trusted chat row write still needs approval: see chat-row-guard.ts. */
 export const rowReviewReasonSchema = z.enum(['table-change-pending', 'table-not-named', 'too-many-rows']);
+/**
+ * Rows the same reply had already written directly before this card was made. They stay written; the card holds
+ * only the rest. `rows` lists the ones added to the card's table, `count` every row the reply changed.
+ */
 export const rowsAlreadyWrittenSchema = z.strictObject({
   count: z.int().min(1).max(directChatRowLimit),
   rows: z
@@ -196,8 +218,10 @@ export const authoringProposalSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('project'), targetId: uuidSchema, input: projectDraftInput }),
   z.strictObject({ kind: z.literal('files'), targetId: uuidSchema, input: fileDraftInput }),
   z.strictObject({ kind: z.literal('file-share'), targetId: uuidSchema, input: fileShareDraftInput }),
+  /** targetId is the Knowledge document: a new ID when adding. */
   z.strictObject({ kind: z.literal('knowledge'), targetId: uuidSchema, input: knowledgeDraftInput }),
   z.strictObject({ kind: z.literal('memory'), input: memoryDraftInput }),
+  /** A comment the person reviews before it posts: it carries chat files, or the chat used outside content. */
   z.strictObject({
     kind: z.literal('task-comment'),
     input: z.strictObject({
@@ -216,15 +240,19 @@ export const authoringProposalSchema = z.discriminatedUnion('kind', [
       createRecordBatchSchema,
       updateRecordBatchSchema,
     ]),
+    /** Why chat could not write directly. Absent on drafts made because the chat used untrusted content. */
     reason: rowReviewReasonSchema.optional(),
     written: rowsAlreadyWrittenSchema.optional(),
+    /** Server-read values retained with the reviewed patches, including after approval. */
     before: z.record(uuidSchema, z.record(z.string(), agentRecordValueSchema)).optional(),
+    /** Chat attachment IDs a task create or update adds to the task's description when approved. */
     attachments: z.array(uuidSchema).min(1).max(10).optional(),
   }),
 ]);
 export const draftDecisionSchema = z.strictObject({
   commandId: uuidSchema,
   digest: z.string().regex(/^[a-f0-9]{64}$/),
+  /** `continue` records that the requester saved this agent setup draft in the agent builder instead. */
   decision: z.enum(['save', 'activate', 'dismiss', 'continue']),
   consent: agentSetupConsentSchema.optional(),
 });
@@ -243,6 +271,7 @@ export const draftOutcomeSchema = z.discriminatedUnion('kind', [
     receipt: agentCommandStatusSchema,
     setupReceipt: agentSetupReceiptSchema.optional(),
   }),
+  /** Continued in the agent builder; `setupReceipt` is its latest save or activation since then. */
   z.object({ kind: z.literal('builder'), agentId: z.uuid(), setupReceipt: agentSetupReceiptSchema.optional() }),
   z.object({ kind: z.literal('skill'), receipt: workspaceSkillReceiptSchema }),
   z.object({
@@ -257,6 +286,7 @@ export const draftOutcomeSchema = z.discriminatedUnion('kind', [
     kind: z.literal('row'),
     operation: z.enum(['create', 'update', 'delete']),
     recordId: z.uuid(),
+    /** Every row an approved batch created; recordId is the first. */
     recordIds: z.array(z.uuid()).optional(),
   }),
   z.object({ kind: z.literal('workflow-archive'), workflowIds: z.array(z.uuid()) }),
@@ -327,6 +357,7 @@ export const draftViewSchema = z.object({
   ]),
   status: z.enum(['pending', 'stale', 'preparing', 'saved', 'failed', 'dismissed', 'continued']),
   outcome: draftOutcomeSchema.nullable(),
+  /** An undecided workflow draft that a later draft in the same chat replaced. Its status is `stale`. */
   replaced: z.boolean().default(false),
   agentChange: agentDraftChangeSchema.nullable().default(null),
   workflowNextRunAt: z.string().nullable().default(null),

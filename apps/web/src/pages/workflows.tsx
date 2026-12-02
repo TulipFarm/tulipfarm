@@ -252,6 +252,7 @@ function WorkflowPage({
     setPending(command);
     try {
       const result = await request(command.path, command.method, command.body);
+      // The refreshed list drops an archived workflow and returns to the list before this request settles.
       leaving.current = command.path.endsWith('/archive');
       await changes.saved(command.path.slice(base.length + 1).split('/')[0]!);
       if (access !== accessVersion.current) return;

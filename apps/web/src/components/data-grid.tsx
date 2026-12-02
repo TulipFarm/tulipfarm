@@ -1,3 +1,4 @@
+/** Hand-assembled table parts for the records grid, which needs page-scoped selection, disabled sorting and fixed loading rows that sprout's config-driven Table does not offer yet. */
 import * as React from 'react';
 import { cn } from 'cn';
 import { ArrowDownIcon, ArrowUpIcon, SortIcon } from '@tulipfarm/icons';

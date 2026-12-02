@@ -45,6 +45,7 @@ export function useWorkspaceAdmin(workspaceId: string) {
   return membership.state.kind === 'ready' && membership.state.data.role === 'admin';
 }
 
+/** Finds the app at this address, then loads its details, showing each state on the way. */
 export function AppGate({ children }: { children: (app: AppDetail) => ReactNode }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const appSlug = useParams({ strict: false }).appSlug;

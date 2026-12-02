@@ -89,6 +89,7 @@ export const uniqueKeyIdSchema = z
   .toLowerCase()
   .brand<'UniqueKeyId'>()
   .meta({ description: 'Stable UUID identifying a unique key; input is normalized to lowercase.' });
+/** Plain text fields hold at most this many characters; Markdown text fields hold up to {@link markdownTextLimit}. */
 export const plainTextLimit = 10000;
 export const markdownTextLimit = 100000;
 export const textSchema = z
@@ -389,6 +390,7 @@ export const actorSchema = z
   .strictObject({ type: z.enum(['member', 'agent']), id: z.uuid().toLowerCase() })
   .meta({ description: 'A membership ID (member) or saved agent ID (agent).' });
 export type Actor = z.infer<typeof actorSchema>;
+/** The stored and query form of an actor, such as `member:<uuid>` or `agent:<uuid>`. */
 export const actorKey = (actor: Actor) => `${actor.type}:${actor.id}`;
 export function parseActorKey(key: unknown): Actor {
   const [type, id] = z.string().parse(key).split(':');
@@ -424,6 +426,8 @@ export type TableField = z.infer<typeof fieldSchema>;
 export type TableValue = z.infer<typeof valueSchema>;
 export type TableValues = z.infer<typeof valuesSchema>;
 
+// This validates logical values only. Link existence, inverse uniqueness, file access,
+// and cross-record unique keys must be checked by the permission-aware storage path.
 export function validateValue(field: TableField, input: unknown): TableValue {
   const value = valueSchema.parse(input);
   if (value === null) {
@@ -436,6 +440,7 @@ export function validateValue(field: TableField, input: unknown): TableValue {
   if (field.kind === 'numeric' && value.kind === 'numeric') {
     const [integer = '', fraction = ''] = value.value.replace(/^-/, '').split('.');
     const integerDigits = integer === '0' ? 0 : integer.length;
+    // Zeros beyond the scale are dropped; any other excess digit would need rounding and is refused.
     if (integerDigits > field.precision - field.scale || /[1-9]/.test(fraction.slice(field.scale)))
       throw new TableValidationError('Decimal exceeds field precision or scale');
     if (fraction.length > field.scale) {
@@ -497,6 +502,8 @@ const filterSchema = z.discriminatedUnion('op', [
     .strict(),
   z.object({ fieldId: fieldIdSchema, op: z.enum(['is-null', 'not-null']) }).strict(),
 ]);
+// A record id or an opaque sort cursor; listPage validates which. It has no pattern because the agent tool schema has a size budget.
+// The bound fits the longest sort key: 10000 text characters JSON-escaped to at most 6 bytes each, then base64url.
 export const cursorSchema = z.string().max(81000);
 export const sortDirectionSchema = z.enum(['asc', 'desc']);
 export const recordQuerySchema = z

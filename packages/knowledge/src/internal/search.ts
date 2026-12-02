@@ -18,6 +18,7 @@ import type { GitHubKnowledge } from './github.ts';
 import type { AtlassianKnowledge } from './atlassian.ts';
 import { externalAuthority } from './external-authority.ts';
 import type { SourceDependency } from '../authorization/contracts.ts';
+import { createKnowledgeKeepIndex } from './keep.ts';
 type Transaction = Parameters<ReturnType<typeof createKnowledgeStore>['bind']>[0];
 export function createKnowledgeSearch({
   runtime,
@@ -27,7 +28,7 @@ export function createKnowledgeSearch({
   atlassian,
   clock = systemClock,
   callTimeoutMs = knowledgeHostPolicy.callTimeoutMs,
-  index,
+  index = createKnowledgeKeepIndex(),
 }: {
   runtime: KnowledgeOptions['runtime'];
   google?: GoogleKnowledge;
@@ -36,6 +37,7 @@ export function createKnowledgeSearch({
   atlassian?: AtlassianKnowledge;
   clock?: Clock;
   callTimeoutMs?: number;
+  /** Answers every Knowledge search. Defaults to Keep. */
   index?: KnowledgeIndexSearch<Transaction>;
 }) {
   const store = createKnowledgeStore({
@@ -84,6 +86,6 @@ export function createKnowledgeSearch({
     errors: knowledgeAccessErrors,
     clock,
     callTimeoutMs,
-    ...(index ? { index } : {}),
+    index,
   });
 }

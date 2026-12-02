@@ -27,6 +27,7 @@ import { loadPublicPackage } from './public-catalog';
 import type { CanvasItem } from '@/features/chat/canvas-state';
 import { lazyCard } from '@/components/lazy-card';
 
+// The install panel brings charts and tables; chats without a package offer should not download them.
 const Installation = lazyCard(() => import('./installation-panel').then(module => module.Installation));
 const PackageOffer = lazyCard(() => import('./installation-panel').then(module => module.PackageOffer));
 const PackageCanvasButton = lazyCard(() => import('./package-canvas').then(module => module.PackageCanvasButton));
@@ -71,6 +72,8 @@ export type PackageChatContextValue = {
 
 type PackageChatStore = { value: PackageChatContextValue; listeners: Set<() => void> };
 
+// The provider wraps the whole message list and its value changes every render; a store keeps
+// React from walking every message to find the few package replies that read it.
 const PackageChatContext = createContext<PackageChatStore | null>(null);
 
 export function PackageChatProvider({ value, children }: { value: PackageChatContextValue; children: ReactNode }) {

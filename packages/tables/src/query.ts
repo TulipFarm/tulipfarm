@@ -25,6 +25,7 @@ import {
 import { queryLimits } from './query-limits.ts';
 import { workspaceMemberLabel } from './workspace-members.ts';
 
+/** Browser-safe table query contract. SQL compilation lives in the server-only table service. */
 export { queryLimits };
 
 export const queryOps = [
@@ -61,6 +62,7 @@ const ordered = [
 ] as const satisfies readonly QueryOp[];
 const equality = ['eq', 'ne', 'in', 'out', 'empty', 'not-empty'] as const satisfies readonly QueryOp[];
 const membership = ['in', 'out', 'empty', 'not-empty'] as const satisfies readonly QueryOp[];
+/** The published operator profile. Anything else, including syntactically valid custom RSQL operators, is rejected. */
 export const kindQueryOps: Record<TableField['kind'], readonly QueryOp[]> = {
   text: ['eq', 'ne', 'in', 'out', 'contains', 'empty', 'not-empty'],
   numeric: ordered,
@@ -91,6 +93,7 @@ const metricKinds: Record<Exclude<MetricFunction, 'count'>, readonly TableField[
 };
 
 const literalSchema = z.string().max(queryLimits.literalCharacters);
+/** Query field IDs stay unbranded so browsers and tools can build queries; every ID is checked against the definition before use. */
 const queryFieldIdSchema = z.uuid().toLowerCase();
 export const queryRuleSchema = z.strictObject({
   kind: z.literal('rule'),
@@ -155,6 +158,7 @@ export type TableQuery = z.infer<typeof tableQuerySchema>;
 export type TableRowsQuery = z.infer<typeof tableRowsQuerySchema>;
 export type TableSummaryQuery = z.infer<typeof tableSummaryQuerySchema>;
 
+/** A request carries typed RSQL or a structured filter tree, never both. Options are identical either way. */
 export const tableQueryRequestSchema = z.union([
   z.strictObject({ query: tableQuerySchema }),
   z.strictObject({
@@ -257,6 +261,7 @@ const slug = (label: string) =>
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
 
+/** Readable aliases are offered only when unique, safe in RSQL, and not mistakable for a stable selector. */
 export function queryCapabilities(
   definition: Pick<TableDefinition, 'fields'>,
   memberTableId?: string,
@@ -325,6 +330,8 @@ function resolveSelector(
   return field;
 }
 
+/** Converts one authored literal to its stored representation. Option labels resolve to IDs; links must already be IDs. */
+/** Field ID -> lower-cased linked-row name -> record ID, produced by the server's authorized name lookup. */
 export type ReferenceNames = Record<string, Record<string, string>>;
 export function normalizeLiteral(
   field: TableField,
@@ -420,6 +427,7 @@ function fromAst(
   if (isLogicNode(node)) {
     const kind = node.operator === 'and' || node.operator === ';' ? 'all' : 'any';
     const nodes: QueryNode[] = [];
+    // Iterative left-spine flattening keeps long `a;b;c;...` chains shallow and avoids recursion depth on the parser's binary tree.
     const pending: ExpressionNode[] = [node];
     while (pending.length) {
       const current = pending.pop()!;
@@ -512,6 +520,7 @@ function measure(node: QueryNode, depth = 1): { depth: number; comparisons: numb
     );
 }
 
+/** Removes empty groups and collapses one-child groups so equivalent filters print and digest identically. */
 export function simplifyWhere(node: QueryNode | null): QueryNode | null {
   if (!node || node.kind === 'rule') return node;
   const nodes = node.nodes
@@ -522,6 +531,7 @@ export function simplifyWhere(node: QueryNode | null): QueryNode | null {
   return nodes.length === 1 ? nodes[0]! : { kind: node.kind, nodes };
 }
 
+/** Validates a structured filter tree against a table: fields, operators, value types, list sizes, and limits. */
 export function validateWhere(
   definition: Pick<TableDefinition, 'fields'>,
   where: QueryNode | null,
@@ -586,6 +596,7 @@ export function validateWhere(
   return result;
 }
 
+/** Parses the published RSQL profile into a validated filter tree. Never evaluates or forwards the text. */
 export function parseRsql(
   definition: Pick<TableDefinition, 'fields'>,
   text: string,
@@ -632,6 +643,7 @@ const labelFor = (field: TableField, value: string) =>
     ? field.options.find(option => option.id === value)
     : undefined;
 
+/** Prints readable RSQL that parses back to the same tree. Option labels are used only when they round-trip unambiguously. */
 export function printRsql(definition: Pick<TableDefinition, 'fields'>, where: QueryNode | null): string {
   if (!where) return '';
   const capabilities = queryCapabilities(definition);
@@ -674,6 +686,7 @@ export function printRsql(definition: Pick<TableDefinition, 'fields'>, where: Qu
   return emit(toAst(where), { preferredQuote: '"', optimizeQuotes: true });
 }
 
+/** Plain-language rendering for active-query summaries and tool explanations. */
 export const opLabels: Record<QueryOp, string> = {
   eq: 'is',
   ne: 'is not',
@@ -697,6 +710,7 @@ const timeLabels: Partial<Record<QueryOp, string>> = {
   gte: 'is on or after',
 };
 const memberLabels: Partial<Record<QueryOp, string>> = { in: 'includes any of', out: 'includes none of' };
+/** The operator wording for one field, such as "is before" for dates and "includes any of" for fields holding several values. */
 export function opLabel(field: TableField, op: QueryOp): string {
   if (field.kind === 'date' || field.kind === 'timestamp') return timeLabels[op] ?? opLabels[op];
   const many =
@@ -723,6 +737,7 @@ export function describeWhere(
   return visit(where, false);
 }
 
+/** Normalizes either request form against one table definition. Returns the canonical query and its RSQL text. */
 export function normalizeQueryRequest(
   definition: Pick<TableDefinition, 'fields'>,
   input: unknown,
@@ -787,6 +802,7 @@ function validateOptions(definition: Pick<TableDefinition, 'fields'>, query: Tab
   if (issues.length) throw new TableQueryError(issues);
 }
 
+/** Converts the legacy flat AND filter list into a v2 tree with the same meaning. */
 export function legacyWhere(
   filters: readonly { fieldId: string; op: string; value?: string | boolean | null }[],
 ): QueryNode | null {
@@ -809,6 +825,7 @@ export function legacyWhere(
   return nodes.length ? { kind: 'all', nodes } : null;
 }
 
+/** Collects relationship IDs in a tree so names can be resolved for display. */
 export function referencedRecordIds(
   definition: Pick<TableDefinition, 'fields'>,
   where: QueryNode | null,
@@ -829,6 +846,7 @@ const labelKinds: readonly TableField['kind'][] = [
   'single-select',
   'multi-select',
 ];
+/** Ordinary tables have no display field, so use their first two set non-reference values. */
 export function recordLabel(
   definition: Pick<TableDefinition, 'fields'>,
   values: Record<string, TableValue | undefined>,
@@ -860,6 +878,7 @@ export function recordLabel(
       .join(' · ') || 'Untitled row'
   );
 }
+/** The field whose exact value names a linked row during reference resolution: the first text field. */
 export const nameField = (definition: Pick<TableDefinition, 'fields'>) =>
   definition.fields.find(field => field.kind === 'text');
 

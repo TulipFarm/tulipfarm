@@ -1,3 +1,10 @@
+/**
+ * Send latency in one workspace while another transaction holds the workspace lock:
+ *   TEST_ADMIN_DATABASE_URL=postgresql://postgres:PASSWORD@127.0.0.1:5432/postgres \
+ *     HOLD=read BENCH_CONNECTIONS=3 node --test packages/conversations/test/bench/lock-contention.bench.mjs
+ * HOLD is the mode the slow transaction takes: `read` or `write`.
+ * BUD=<n> also sends n Bud `sync` commands during the burst, as open browser windows do.
+ */
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';

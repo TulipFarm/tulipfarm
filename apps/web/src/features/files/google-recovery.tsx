@@ -12,6 +12,7 @@ export type GoogleRecovery =
   | { kind: 'reconnect'; email?: string }
   | { kind: 'grant'; app: 'drive' | 'sheets'; email?: string };
 
+/** A capacity refusal: the read was valid, and the same request succeeds once earlier reads for this integration finish. */
 export function GoogleBusyPanel({ heading = 'h2', children }: { heading?: 'h1' | 'h2' | 'h3'; children: ReactNode }) {
   return (
     <StatePanel

@@ -28,6 +28,7 @@ const modes = [
 
 export const sproutDefines = (token: string) => token in modes[0] || new RegExp(`${token}:`).test(sproutCss);
 
+/** An app token's [light, dark] values, read through Sprout's tulipfarm theme. */
 export const themeColor = (name: string): [string, string] => {
   const value = appTokens[`--${name}`];
   const sprout = value?.match(/^var\((--sprout-[\w-]+)\)$/)?.[1];

@@ -124,6 +124,7 @@ const LayoutReply = lazyCard(() => import('./layout-reply').then(module => modul
 const LayoutPreview = lazyCard(() => import('./layout-reply').then(module => module.LayoutPreview));
 const RecordChangesCard = lazyCard(() => import('./records-canvas').then(module => module.RecordChangesCard));
 const RowViewCard = lazyCard(() => import('./records-canvas').then(module => module.RowViewCard));
+// An answer never shows blank while its renderer downloads.
 const GitHubChatResponse = lazyCard(
   () => import('./github-download').then(module => module.GitHubChatResponse),
   ({ children }) => <p className="whitespace-pre-wrap break-words">{children}</p>,
@@ -238,6 +239,7 @@ const textDocument = (text: string): ChatDocument => ({
   version: 1,
   doc: { type: 'doc', content: [{ type: 'paragraph', ...(text ? { content: [{ type: 'text', text }] } : {}) }] },
 });
+/** Asks Bud to turn a suggestion from the Lessons tab into an agent draft. Nothing changes until the person approves it. */
 const improveAgentPrompt = (agentId: string, suggestion: string) =>
   `Help me improve agent ${agentId}. Its earlier tasks suggest this change: "${suggestion.replace(/\s+/g, ' ').trim()}". Read the agent first, then prepare a draft with this change for my review. Keep everything else the same.`;
 const createTablePrompt =
@@ -246,6 +248,7 @@ type NewChatPrefill = {
   prompt: string;
   placeholder?: string;
   autoSend?: boolean;
+  /** Typed by the person before the app loaded, so it keeps the caret instead of being selected. */
   typed?: boolean;
   skill?: { id: string; revision: string };
   workflow?: WorkflowReference;
@@ -256,6 +259,7 @@ function Greeting() {
   return <HomeWelcome key={`${user.id}:${sessionId}`} name={user.name} />;
 }
 
+// The mobile canvas is a modal sheet: it keeps focus until it has closed, then returns focus to its opener.
 function afterCanvasSheetCloses(run: () => void) {
   const deadline = performance.now() + 1000;
   const check = () => {
@@ -266,6 +270,7 @@ function afterCanvasSheetCloses(run: () => void) {
   requestAnimationFrame(check);
 }
 
+/** Morphs the start screen into the new conversation where the browser supports view transitions. */
 function startScreenTransition(update: () => void) {
   if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) update();
   else document.startViewTransition(() => flushSync(update));
@@ -344,6 +349,7 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
                           ? { prompt: early.text, autoSend: early.send, typed: true }
                           : null;
   const consumePrefill = () => {
+    // Dropping the handled request from the link keeps this draft mounted, so the draft's leave guard does not apply.
     void navigate({
       to: '/$workspaceSlug',
       params: { workspaceSlug },
@@ -464,6 +470,7 @@ function ConversationDetail({
   headerElement: HTMLDivElement | null;
   models: ReturnType<typeof useChatModels>;
   draft?: boolean;
+  /** A new chat whose first send has not created it on the server yet, so it has nothing else to read. */
   unsaved?: boolean;
   draftProjectId?: string | null;
   scope?: ((disabled: boolean) => ReactNode) | undefined;
@@ -531,7 +538,9 @@ function ConversationDetail({
     try {
       const saved = window.sessionStorage.getItem(`tulipfarm.chat-turn-mode.${workspace.id}.${chatId}`);
       if (saved === 'plan' || saved === 'code') return saved;
-    } catch {}
+    } catch {
+      // Ignore storage access failures.
+    }
     return 'normal';
   });
   const manualModeForChat = useRef<string | null>(null);
@@ -554,7 +563,9 @@ function ConversationDetail({
     try {
       const saved = window.sessionStorage.getItem(`tulipfarm.chat-turn-mode.${workspace.id}.${chatId}`);
       if (saved === 'plan' || saved === 'code') next = saved;
-    } catch {}
+    } catch {
+      // Ignore storage access failures.
+    }
     setMode(next);
   }, [codeApi, codeSessionsEnabled, workspace.id, chatId, draft, sharedChat, compact]);
   useEffect(() => {
@@ -579,7 +590,9 @@ function ConversationDetail({
       setMode(next);
       try {
         window.sessionStorage.setItem(`tulipfarm.chat-turn-mode.${workspace.id}.${chatId}`, next);
-      } catch {}
+      } catch {
+        // Ignore storage access failures.
+      }
       if (codeSessionsEnabled && !draft && !sharedChat) {
         void codeApi.setTurnMode(chatId, next).catch(() => undefined);
       }
@@ -598,12 +611,15 @@ function ConversationDetail({
   useEffect(() => {
     const opening = canvas.open && !canvasWasOpen.current;
     canvasWasOpen.current = canvas.open;
+    // The first time Canvas opens in a chat, the navigation makes room for it; the user can reopen it.
     if (!opening || compact || !visible || navigationCollapsedFor.current === chatId) return;
     navigationCollapsedFor.current = chatId;
     setNavigationOpen(false);
   }, [canvas.open, chatId, compact, visible, setNavigationOpen]);
   const appliedComposer = useRef<string | null>(null);
   const appliedPrefill = useRef(false);
+  // A link can open a new chat before its editor shows the prompt, so wait for it. Selecting the prompt lets the
+  // person send it as is, or type their own message over it instead of after it.
   const selectPrefill = (prompt: string, typed = false, frames = 10) =>
     requestAnimationFrame(() => {
       const editor = composerInput.current?.editor();
@@ -621,6 +637,7 @@ function ConversationDetail({
     }
     if (!appliedPrefill.current) {
       appliedPrefill.current = true;
+      // A link's request that arrives after the person started typing, such as a slow table handoff, never joins their text.
       if (!text.trim()) {
         setContent(textDocument(prefill.prompt));
         selectPrefill(prefill.prompt, prefill.typed);
@@ -672,7 +689,9 @@ function ConversationDetail({
     if (window.matchMedia('(max-width: 767px)').matches) {
       canvas.setOpen(false);
       afterCanvasSheetCloses(focus);
-    } else if (request.caretAtPrompt) requestAnimationFrame(focus);
+    }
+    // The editor takes the new draft on its next render; place the caret after that.
+    else if (request.caretAtPrompt) requestAnimationFrame(focus);
     else focus();
     canvas.consumeComposer(request.id);
   }, [canvas.composerRequest, canvas.consumeComposer]);
@@ -736,6 +755,7 @@ function ConversationDetail({
   const [editing, setEditing] = useState<Pick<Chat, 'title' | 'titleRevision'> | null>(null);
   const [refreshed, setRefreshed] = useState(false);
   const [outgoing, setOutgoing] = useState<OutgoingMessage | null>(null);
+  // Once saved history has the message, the server copy replaces the optimistic one for good.
   if (outgoing && data?.messages.some(message => message.id === outgoing.id)) setOutgoing(null);
   const posting = useRef(false);
   const sentPrefill = useRef(false);
@@ -747,6 +767,7 @@ function ConversationDetail({
   const olderScrollHeight = useRef<number | null>(null);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const [unseenUpdates, setUnseenUpdates] = useState(false);
+  // The start screen reads from the top, so it never follows the latest message.
   const startScreen = useRef(false);
   const pinnedTop = useRef<number | null>(null);
   const pinLatest = (element: HTMLElement) => {
@@ -754,6 +775,7 @@ function ConversationDetail({
     element.scrollTop = element.scrollHeight;
     pinnedTop.current = element.scrollTop;
   };
+  // Toggling activity holds the view in place, except opening the live activity at latest, which keeps following.
   const inspectActivity = (live: boolean) => {
     const element = timeline.current;
     if (!live || !element || !nearLatest(element)) followLatest.current = 'inspecting';
@@ -812,6 +834,7 @@ function ConversationDetail({
     void write.submit(...args);
   };
   const ready = read.state.kind === 'ready' && !read.state.error && !read.state.refreshing;
+  // Background polls set refreshing; locking on them would flicker every control.
   const commandFailed = write.state.kind === 'rejected' || write.state.kind === 'uncertain';
   const locked = write.locked || read.state.kind !== 'ready' || !!read.state.error;
   const validation = validContent
@@ -821,6 +844,7 @@ function ConversationDetail({
     : 'This message has unsupported formatting. Remove it or use supported formatting before sending.';
   const staged = uploads.files.length > 0 || mentions.references.length > 0 || skills.staged !== null;
   const hasText = !!text.trim();
+  // Google decides who can open a Drive file, so a chat other people can read can't use one (the server refuses it too).
   const googleBlocked = sharedChat && mentions.references.some(reference => reference.source === 'google');
   const canSend =
     !!validContent &&
@@ -1078,6 +1102,7 @@ function ConversationDetail({
     command: write.state,
     stream,
   });
+  // The saved copy of a just-sent message keeps the optimistic row's key, so the Thinking row is not remounted.
   const sentId = useRef<string | null>(null);
   if (pending) sentId.current = pending.id;
   const stopReply = turn
@@ -1098,12 +1123,15 @@ function ConversationDetail({
         ? activity.label
         : null;
   const activityLabel = useRotatingLabel(baseActivityLabel);
+  // A reply resumed by an answer continues below the question, so its progress shows there, not above it.
   const continuesBelow = !!turn && replyContinuesBelow(data?.messages ?? [], turn.id);
+  // The answer first renders when the reply ends, so its lazy parts load while the live text streams.
   const live = !!narration;
   useEffect(() => {
     if (live) void GitHubChatResponse.preload();
   }, [live]);
   const empty = data?.messages.length === 0 && !pending && incomingTurns.length === 0 && !packages.active;
+  // Typing re-renders this component, so saved entries get stable props and skip rendering again.
   const commands: { retryHandoff: (compactionId: string) => void; control: ControlTurn } = {
     retryHandoff: compactionId => {
       if (!locked && models.usable) post(textDocument('Retry handoff'), [{ kind: 'compact', compactionId }], null, []);
@@ -1147,6 +1175,7 @@ function ConversationDetail({
     const element = timeline.current;
     const content = timelineContent.current;
     if (!element || !content) return;
+    // The timeline also resizes when the keyboard opens or the footer grows, without firing a scroll.
     const observer = new ResizeObserver(() => {
       if (olderScrollHeight.current !== null) return;
       if (followLatest.current === 'following') pinLatest(element);
@@ -1156,6 +1185,7 @@ function ConversationDetail({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  // The live reply renders after the replying turn's saved messages, so a message sent meanwhile stays below it.
   const liveReply = (messages: ConversationMessage[], at: number) =>
     layoutJson && turn ? (
       <li key="live-reply" aria-busy={!read.uncertain}>
@@ -1334,6 +1364,7 @@ function ConversationDetail({
         }
         onScroll={event => {
           const element = event.currentTarget;
+          // Pinning fires its scroll event a frame later, after the content may have grown again.
           if (followLatest.current === 'following' && element.scrollTop === pinnedTop.current) pinLatest(element);
           else if (followLatest.current !== 'inspecting' && !startScreen.current)
             followLatest.current = nearLatest(element) ? 'following' : 'scrolled';
@@ -1441,6 +1472,8 @@ function ConversationDetail({
                         ...history.messages.flatMap((message, index) => {
                           const live = index === replyAfter ? liveReply(history.messages, index) : null;
                           const next = history.messages[index + 1];
+                          // A turn's activity and its reply read as one block, so they sit as close as the
+                          // activity lines do; separate exchanges keep the list's wider gap.
                           const answered =
                             message.author === 'human' &&
                             !!message.turn &&
@@ -2001,6 +2034,8 @@ function GooglePrivateOnly({
   );
 }
 
+// The answer already shows on its request card, so a message holding only that answer adds nothing.
+/** Whether a question the reply asked is shown after the message that owns the reply. */
 export function replyContinuesBelow(messages: ConversationMessage[], turnId: string) {
   const index = messages.findIndex(message => message.turn?.id === turnId);
   return index >= 0 && messages.slice(index + 1).some(message => message.parts.some(part => part.kind === 'request'));
@@ -2021,6 +2056,7 @@ const noModelFamilies: never[] = [];
 type ControlTurn = (message: ConversationMessage, kind: 'retry' | 'cancel') => void;
 type FallbackControls = Pick<Parameters<typeof FallbackChip>[0], 'currentModel' | 'canSwitchTo' | 'switchModel'>;
 
+// Each entry's row views and reply stats stay the same objects while the history does, so entries can skip rendering.
 const entryDetailsCache = new WeakMap<
   ConversationMessage[],
   {
@@ -2082,6 +2118,7 @@ function AssistantText({
   );
 }
 
+// Sprout's MessageActions formats its timestamps on every render; typing in the composer re-renders the whole history.
 const EntryActions = memo(function EntryActions({
   text,
   author,
@@ -2119,6 +2156,7 @@ function layoutValue(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** The values a person sent with a button in a reply's layout, listed under the words the button sent. */
 function SentLayoutValues({
   context,
   labels = {},

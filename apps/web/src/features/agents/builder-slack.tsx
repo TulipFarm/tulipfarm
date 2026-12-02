@@ -24,6 +24,7 @@ export type BuilderChannel = {
   channelResponses: boolean | null;
   replaceConsent: boolean;
   detach?: boolean | undefined;
+  /** Known only for channels picked from the list in this session; saved drafts don't record it. */
   private?: boolean | undefined;
 };
 

@@ -5,10 +5,13 @@ const boolean = /^(?:0|1|true|false)$/;
 const cell = /^[A-Z]{1,3}[1-9]\d{0,6}$/;
 const string = /^\S(?:[^\r\n]*\S)?$/;
 const anyValue = /^[^\r\n]*$/;
+/** Custom formats (164 and above), which the styles part defines. */
 const customFormat = /^(?:16[4-9]|1[7-9]\d|[2-9]\d{2}|\d{4,5})$/;
+/** Built-in formats AnyDoc renders faithfully, and custom formats. */
 const numberFormat = /^(?:0|1|2|3|4|9|10|14|16[4-9]|1[7-9]\d|[2-9]\d{2}|\d{4,5})$/;
 const unprefixed = /^[A-Za-z0-9]+$/;
 const decimal = /^\d+(?:\.\d+)?$/;
+/** Worksheet settings that AnyDoc does not render and that cannot carry cell text. */
 const sheetSettings =
   's:sheetPr s:sheetCalcPr s:sheetProtection s:protectedRanges s:autoFilter s:sortState s:customSheetViews s:mergeCells s:phoneticPr s:hyperlinks s:printOptions s:pageSetup s:rowBreaks s:colBreaks s:ignoredErrors s:picture s:tableParts s:extLst mc:AlternateContent';
 
@@ -19,10 +22,12 @@ export const spreadsheetGrammar: OfficeGrammar = {
     ignored:
       's:fileVersion s:fileSharing s:fileRecoveryPr s:workbookProtection s:smartTagPr s:extLst mc:AlternateContent',
   },
+  // AnyDoc converts date serials in the 1904 date system too.
   's:workbookPr': { children: '', ignoredAttributes: unprefixed },
   's:bookViews': { children: 's:workbookView', repeated: 's:workbookView' },
   's:workbookView': { children: '', ignored: 's:extLst', ignoredAttributes: unprefixed },
   's:calcPr': { children: '', ignoredAttributes: unprefixed },
+  // Named ranges and constants are not cell values and are ignored; macro-bound names still reject.
   's:definedNames': { children: 's:definedName', repeated: 's:definedName' },
   's:definedName': {
     children: '',
@@ -44,6 +49,7 @@ export const spreadsheetGrammar: OfficeGrammar = {
     required: 's:sheetData',
     ignored: sheetSettings,
   },
+  // Print headers and footers, highlight rules and input rules hold formulas and page furniture, not cell values.
   's:headerFooter': { children: '', opaque: true },
   's:conditionalFormatting': { children: '', opaque: true },
   's:dataValidations': { children: '', opaque: true },
@@ -59,6 +65,7 @@ export const spreadsheetGrammar: OfficeGrammar = {
   's:selection': { children: '', ignoredAttributes: unprefixed },
   's:sheetFormatPr': { children: '', ignoredAttributes: unprefixed },
   's:cols': { children: 's:col', repeated: 's:col' },
+  // AnyDoc skips hidden columns, rows and sheets; extraction records each sheet with hidden content as a gap.
   's:col': {
     children: '',
     attributes: { min: integer, max: integer, width: decimal, hidden: boolean },
@@ -72,6 +79,7 @@ export const spreadsheetGrammar: OfficeGrammar = {
     ignoredAttributes: /^(?:s|customFormat|outlineLevel|collapsed|thickTop|thickBot|ph)$/,
   },
   's:c': { children: 's:f s:v s:is', attributes: { r: cell, s: integer, t: /^(?:n|b|s|str|inlineStr)$/ } },
+  // A formula, including a shared or array formula, reads as its cell's saved value.
   's:f': {
     children: '',
     text: true,
@@ -88,6 +96,7 @@ export const spreadsheetGrammar: OfficeGrammar = {
   's:sst': { children: 's:si', repeated: 's:si', attributes: { count: integer, uniqueCount: integer } },
   's:si': { children: 's:t s:r', repeated: 's:r' },
   's:r': { children: 's:rPr s:t', required: 's:t' },
+  // Rich-text runs read as plain text; raised and lowered runs keep a `^` or `_` mark.
   's:rPr': {
     children:
       's:rFont s:charset s:family s:b s:i s:strike s:outline s:shadow s:condense s:extend s:color s:sz s:u s:vertAlign s:scheme',
@@ -102,11 +111,13 @@ export const spreadsheetGrammar: OfficeGrammar = {
     children: '',
     attributes: Object.fromEntries(['left', 'right', 'top', 'bottom', 'header', 'footer'].map(name => [name, decimal])),
   },
+  // Fonts are checked only where a cell uses them; differential, table and slicer styles are never applied to text.
   's:styleSheet': {
     children: 's:numFmts s:fonts s:fills s:borders s:cellStyleXfs s:cellXfs s:cellStyles',
     ignored: 's:dxfs s:tableStyles s:colors s:extLst mc:AlternateContent',
   },
   's:numFmts': { children: 's:numFmt', repeated: 's:numFmt', attributes: { count: integer } },
+  // Extraction replaces custom formats AnyDoc cannot render faithfully with General, so the saved value shows.
   's:numFmt': {
     children: '',
     attributes: { numFmtId: customFormat, formatCode: anyValue },
@@ -114,6 +125,7 @@ export const spreadsheetGrammar: OfficeGrammar = {
   },
   's:fonts': { children: 's:font', repeated: 's:font', attributes: { count: integer } },
   's:font': { children: '', opaque: true },
+  // AnyDoc prints cells as plain text, whatever the emphasis, strike, underline or raised text of their font.
   's:usedFont': {
     children: 's:sz s:name s:family s:charset s:scheme s:color s:b s:i s:strike s:u s:vertAlign',
     ignored: 's:condense s:extend s:outline s:shadow',

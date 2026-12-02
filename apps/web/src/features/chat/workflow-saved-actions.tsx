@@ -15,6 +15,7 @@ export function WorkflowSavedActions({
 }: {
   outcome: Extract<DraftOutcome, { kind: 'workflow' }>;
   activateOnSave: boolean;
+  /** Reports whether the saved revision is active and, once this card activates it, its next run. */
   onActive: (active: boolean, nextRunAt?: string | null) => void;
 }) {
   const { workspace } = workspaceRoute.useRouteContext();

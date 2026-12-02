@@ -10,8 +10,14 @@ import { chatSendFailedEvent, chatSendFailureProperties } from './send-failure-r
 
 export type CommandState =
   | { kind: 'idle' }
+  /** `waiting` means the workspace is taking a release's update, and the command sends by itself once it finishes. */
   | { kind: 'sending'; command: ConversationCommand; waiting?: boolean }
   | { kind: 'checking'; command: Extract<ConversationCommand, { kind: 'send' }> }
+  /**
+   * `offline` means the browser had no network, so the command can wait for the connection to return.
+   * `updating` means the workspace was still updating when automatic retries ran out.
+   * `unsent` means the message was certainly never sent, so sending it again is the only recovery.
+   */
   | { kind: 'uncertain'; command: ConversationCommand; offline: boolean; updating?: boolean; unsent?: boolean }
   | { kind: 'rejected'; message: string; status: number; command?: ConversationCommand }
   | { kind: 'accepted'; operation: ConversationCommand['kind'] };
@@ -32,6 +38,7 @@ export function useConversationCommand(
       active.current?.abort();
     };
   }, []);
+  /** Shows a command that did not go through, and reports a message left not sent without its content. */
   function failed(next: Extract<CommandState, { kind: 'uncertain' | 'rejected' }>, error?: unknown) {
     setState(next);
     if (next.command?.kind === 'send') analytics.capture(chatSendFailedEvent, chatSendFailureProperties(next, error));
@@ -57,6 +64,7 @@ export function useConversationCommand(
     await changes.command(command);
     return pages === 'unsent' ? 'unsent' : 'missing';
   }
+  /** With `chat`, a rename, archive, or pin shows at once and is undone if the server does not confirm it. */
   async function submit(command: ConversationCommand, chat?: Chat) {
     if (active.current) return;
     if (browserOffline()) {
@@ -69,6 +77,7 @@ export function useConversationCommand(
     const edit = chat && chatEdit(command);
     const undo = edit ? await optimism(chat, edit) : null;
     try {
+      // The command ID makes each retry safe: the server applies the command once.
       for (let attempt = 1; ; attempt++) {
         try {
           await api.command(command, controller.signal);

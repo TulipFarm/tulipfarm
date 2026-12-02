@@ -53,6 +53,7 @@ function SessionQueries({
     runtime.start();
     return () => {
       runtime.stop();
+      // StrictMode's setup/cleanup probe must not publish a real logout.
       queueMicrotask(() => runtime.retire());
     };
   }, [runtime, value, identity.userId]);
@@ -80,6 +81,7 @@ export function WorkspaceQueryProvider({
     () => ({ runtime, scope, current: () => runtime.isCurrent(scope) && admitted() }),
     [runtime, scope.userId, scope.workspaceId, scope.membershipId, admitted],
   );
+  // Before the children render, so their first frame shows what was persisted.
   useMemo(() => {
     if (admitted()) runtime.restorePersisted(scope);
   }, [runtime, scope.userId, scope.workspaceId, scope.membershipId, admitted]);

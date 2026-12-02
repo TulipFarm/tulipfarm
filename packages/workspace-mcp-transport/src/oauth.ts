@@ -4,14 +4,20 @@ import { boundedJson, rejectReflectedSecrets } from '@tulipfarm/provider-mcp';
 import { McpNetworkError, normalizeEndpoint } from './policy.ts';
 import { publicHttpsFetch } from './public-https.ts';
 
+// The API (BETTER_AUTH_URL) serves the OAuth callback and the client metadata document.
 const apiOrigin = new URL(process.env.BETTER_AUTH_URL ?? 'http://localhost:3001').origin;
 const webOrigin = new URL(process.env.WEB_ORIGIN ?? 'http://localhost:5173').origin;
 export const MCP_OAUTH_REDIRECT_URI = `${apiOrigin}/v1/workspace-mcp/oauth/callback`;
 export const MCP_OAUTH_CLIENT_ID = `${apiOrigin}/.well-known/mcp-client.json`;
+/**
+ * Some servers refuse to register a hosted redirect but accept a loopback one. Nothing listens there: the provider's
+ * redirect fails in the member's browser and they paste that address back into TulipFarm.
+ */
 export const MCP_OAUTH_LOOPBACK_PORT = 53817;
 export const MCP_OAUTH_LOOPBACK_REDIRECT_URI = `http://127.0.0.1:${MCP_OAUTH_LOOPBACK_PORT}/callback`;
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
+/** An `http:` redirect on this machine, with no credentials, query or fragment. */
 export function isLoopbackRedirectUri(value: string): boolean {
   if (value.length > 2048 || !URL.canParse(value)) return false;
   const url = new URL(value);
@@ -26,6 +32,7 @@ export function isLoopbackRedirectUri(value: string): boolean {
   );
 }
 
+/** The hosted callback, or a loopback redirect a server registered for the paste-the-address sign-in. */
 export const isMcpOAuthRedirectUri = (value: string) =>
   value === MCP_OAUTH_REDIRECT_URI || isLoopbackRedirectUri(value);
 export const MCP_OAUTH_CLIENT_METADATA = Object.freeze({
@@ -38,6 +45,7 @@ export const MCP_OAUTH_CLIENT_METADATA = Object.freeze({
   token_endpoint_auth_method: 'none',
 });
 
+// Real servers advertise hundreds of scopes; PostHog lists more than 150.
 const maxScopes = 512;
 const tableSchema = z.object({
   resource: z.string(),
@@ -86,6 +94,7 @@ export type OAuthClient = {
   clientSecret?: string;
   authMethod: 'none' | 'client_secret_post' | 'client_secret_basic';
   issuer: string;
+  /** Set only for a loopback registration; absent means `MCP_OAUTH_REDIRECT_URI`. */
   redirectUri?: string;
 };
 export type OAuthTokens = {
@@ -102,6 +111,7 @@ function issuerUrl(input: string): string {
   if (url.search) throw new McpNetworkError('oauth-binding-denied');
   return input;
 }
+// `https://id.example` and `https://id.example/` name the same issuer; some providers mix the two forms.
 const sameIssuer = (a: string, b: string) => new URL(a).href === new URL(b).href;
 function validatedBinding(binding: OAuthBinding): OAuthBinding {
   return {
@@ -233,6 +243,7 @@ export function createOAuthOperations({
         throw new McpNetworkError('oauth-binding-denied');
       return validatedBinding({
         resource: endpoint,
+        // The `iss` an authorization response carries is the server's own spelling.
         issuer: metadata.issuer,
         authorizationEndpoint: metadata.authorization_endpoint,
         tokenEndpoint: metadata.token_endpoint,
@@ -258,6 +269,7 @@ export function createOAuthOperations({
         return { clientId: MCP_OAUTH_CLIENT_ID, authMethod: 'none', issuer: binding.issuer };
       const registrationEndpoint = binding.registrationEndpoint;
       if (!registrationEndpoint) throw new McpNetworkError('oauth-registration-required');
+      // A 4xx or non-JSON answer means the server refused this redirect; rate limits and outages stay retryable failures.
       const register = async (redirectUri: string) => {
         let status = 0;
         try {
@@ -295,6 +307,7 @@ export function createOAuthOperations({
       let redirectUri: string | undefined;
       if (!hosted || hosted.redirect_uris?.length !== 1 || hosted.redirect_uris[0] !== MCP_OAUTH_REDIRECT_URI) {
         const loopback = await register(MCP_OAUTH_LOOPBACK_REDIRECT_URI);
+        // Some servers swap in their own loopback redirect; any loopback address still works for pasting.
         const returned = loopback?.redirect_uris;
         if (!loopback || returned?.length !== 1 || !isLoopbackRedirectUri(returned[0]!))
           throw new McpNetworkError('oauth-registration-rejected');

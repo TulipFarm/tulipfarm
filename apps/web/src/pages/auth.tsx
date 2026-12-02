@@ -50,6 +50,7 @@ export function RegisterPage() {
 }
 
 export function WorkspaceSignupPage() {
+  // Step 1 reads the sign-up options too (the chat-onboarding flag shapes its fields), so the whole page shares them.
   return (
     <PublicAuthQueryProvider>
       <WorkspaceSignup />
@@ -193,6 +194,7 @@ function WorkspaceSignup() {
           </AuthLayout>
         }
         onForm={() => {
+          // With the chat off, no answers ride along with the draft.
           workspace.setProfile(undefined);
           clearOnboardingChat();
         }}
@@ -201,6 +203,7 @@ function WorkspaceSignup() {
   );
 }
 
+/** Step 2: the onboarding chat when chat-onboarding is on, else the account form. */
 function AccountStep({ chat, form, onForm }: { chat: ReactNode; form: ReactNode; onForm: () => void }) {
   const options = useAuthOptions();
   const chatOn = options.data?.chatOnboarding === true;
@@ -274,6 +277,8 @@ export function VerifyEmailPage() {
   );
 }
 
+// Signing in always loads a new page, so one sign-out per page is enough. The logout route can mount again while the
+// session ends; signing out again would ask to leave a second time, or leave after the person chose to stay.
 let signedOut = false;
 
 export function LogoutPage() {
@@ -293,6 +298,7 @@ export function LogoutPage() {
         signedOut = true;
         pauseDevAutoSignIn();
         clearDraftFiles();
+        // Cached chats must not outlive the session on this device; a stuck database must not hold up logout.
         await Promise.race([
           Promise.all([persistedReads.clear(), forgetSession()]).catch(() => {}),
           new Promise(resolve => setTimeout(resolve, 1000)),

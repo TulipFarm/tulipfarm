@@ -58,6 +58,7 @@ export async function changeGrant(
   const actor = await workflowMember(tx, user);
   await requireGrant(tx, actor.membershipId, id, 'manage', domain);
   const principal = input.principal;
+  // Revocation needs only manage authority. Granting needs a current person or a team the manager belongs to.
   if (input.permissions.length) {
     const recipient =
       principal.kind === 'person'

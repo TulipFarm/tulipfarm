@@ -45,6 +45,7 @@ import type { ConversationMessage } from './conversation-api';
 import { toolPresentation } from '@tulipfarm/conversations/tool-activity';
 import { resultActivityApps } from './result-activity';
 
+// The task tree draws with @xyflow, which is only needed once a plan is shown.
 const TaskTree = lazyCard(() => import('@tulipfarm/sprout/task-tree').then(module => module.TaskTree));
 
 export type PlanSummary = z.infer<typeof planListItemSchema>;
@@ -102,6 +103,7 @@ export function planApi(workspaceId: string) {
         .plans,
     read: async (planId: string, signal: AbortSignal) =>
       planViewSchema.parse(await request(`/agent-plans/${planId}`, signal)),
+    /** One revision's document page. Revisions never change, so the HTML can be kept. */
     document: async (planId: string, revision: number, signal: AbortSignal) => {
       const response = await jsonResponse(`${base}${plan(planId)}/document/${revision}`, { signal });
       if (!response.ok) {
@@ -131,6 +133,7 @@ export type PlanApi = ReturnType<typeof planApi>;
 const open = (plan: Pick<PlanView, 'lifecycle'>) =>
   plan.lifecycle === 'draft' || plan.lifecycle === 'active' || plan.lifecycle === 'paused';
 
+/** A document still being produced for the plan's latest content revision. */
 export const documentPending = (plan: Pick<PlanDetail, 'contentRevision' | 'documentRender'>) =>
   !!plan.documentRender &&
   (plan.documentRender.status === 'pending' ||
@@ -141,6 +144,7 @@ export function usePlans(api: PlanApi, chatId: string, enabled: boolean) {
   return useFeatureRead({ key: conversationKeys.planList(chatId), load: signal => api.list(chatId, signal), enabled });
 }
 
+/** The chat stream announces plan changes; polling slowly backs it up while work can still change. */
 export function usePlan(api: PlanApi, chatId: string, planId: string) {
   return useFeatureRead({
     key: conversationKeys.plan(chatId, planId),
@@ -195,6 +199,7 @@ const groupMarks: Record<NonNullable<PlanTask['summary']>['outcome'], PlanOutlin
   failed: 'failed',
 };
 
+// Waiting and blocked work isn't finished, so it reads as paused rather than as a warning, which the tree counts as done.
 const taskStates: Record<PlanTask['state'], StatusState> = {
   pending: 'pending',
   ready: 'pending',
@@ -208,6 +213,7 @@ const taskStates: Record<PlanTask['state'], StatusState> = {
   cancelled: 'stopped',
 };
 
+/** The plan as a live tree; groups have no state of their own, so their marks follow their tasks. */
 function planTree(view: PlanView): TaskTreeTask[] {
   const children = new Map<string | null, PlanTask[]>();
   for (const task of view.tasks) children.set(task.parent, [...(children.get(task.parent) ?? []), task]);
@@ -237,6 +243,7 @@ function assignee(task: PlanTask) {
     : `${task.assignee.name} · created for this plan`;
 }
 
+/** Turns the server's flat projection into nested rows ordered by position. */
 export function planOutline(view: PlanView, slug: string): PlanOutlineTask[] {
   const byKey = new Map(view.tasks.map(task => [task.key, task]));
   const children = new Map<string | null, PlanTask[]>();
@@ -440,6 +447,7 @@ function PlanNotice({ view }: { view: PlanView }) {
   );
 }
 
+/** The plan as it appears in the right-side canvas. */
 export function PlanCanvas({
   workspaceId,
   chatId,
@@ -613,6 +621,7 @@ export function planCanvasItem(
   return { id: `plan:${plan.id}`, title: plan.title, content: { kind: 'plan', workspaceId, chatId, planId: plan.id } };
 }
 
+/** Refresh on saved-turn changes even when the live stream is unavailable. */
 export function ChatPlans({
   workspaceId,
   chatId,
@@ -699,10 +708,13 @@ function PlanReference({
   const canvas = useCanvas();
   const read = usePlan(api, chatId, plan.id);
   const view = read.state.kind === 'ready' ? read.state.data : null;
+  // A refetch that fails keeps the last details, which may be older than the plan list.
   const retryable = read.state.kind === 'error' || (read.state.kind === 'ready' && read.state.error !== null);
   const failed = retryable || read.state.kind === 'unavailable';
   const latest = view && view.version >= plan.version ? view : null;
   const current = latest ?? plan;
+  // The summary's version is enough to pause or stop, so a failed or stale detail read never strands a running plan
+  // or acts on an old version.
   const controlled = latest ?? (view || failed ? plan : null);
   const { status, tone } = planStatus({ ...current, pause: latest?.pause ?? null });
   useResultAttention(`plan:${plan.id}`, tone === 'attention', 'A plan needs your attention');
@@ -767,12 +779,14 @@ function raised(budget: PlanView['budget']): PlanView['budget'] {
   };
 }
 
+/** The approval time as the plan document shows it, in the zone the starter approved from. */
 function formatApproval(approval: NonNullable<PlanView['approval']>) {
   return Number.isNaN(new Date(approval.approvedAt).getTime())
     ? null
     : formatDateTime(approval.approvedAt, approval.timeZone);
 }
 
+/** Starter-only controls. They live beside the reference in chat, never inside the read-only outline. */
 function PlanControls({
   api,
   chatId,

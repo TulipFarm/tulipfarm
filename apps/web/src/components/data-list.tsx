@@ -6,6 +6,7 @@ import { cn } from 'cn';
 import { InfoIcon } from '@tulipfarm/icons';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@tulipfarm/sprout/tooltip';
 
+/** A heading with a `hint` shows an info icon whose tooltip explains the column. */
 type DataListHeading = string | { label: string; hint: string };
 
 const dataListVariants = cva('w-full text-sm', {
@@ -26,6 +27,7 @@ const dataListVariants = cva('w-full text-sm', {
       ].join(' '),
       settings: '[--data-list-columns:minmax(0,1fr)_7rem_minmax(0,14rem)_4rem]',
     },
+    /** `container` shows columns once the list itself is 36rem wide, for column sets that crowd the name beside a sidebar. */
     stack: { viewport: '', container: '@container/data-list' },
   },
   defaultVariants: { columns: 'two', stack: 'viewport' },
@@ -86,6 +88,7 @@ function DataList({
   );
 }
 
+/** `dropTarget` marks the row that receives files dragged onto it. */
 function DataListRow({
   className,
   dropTarget = false,
@@ -111,7 +114,9 @@ function DataListRow({
 const dataListCellVariants = cva('flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere', {
   variants: {
     weight: { normal: '', strong: 'font-medium' },
+    /** `line` keeps leading controls and a truncating name on one line once columns appear. */
     flow: { wrap: '', line: 'list-wide:flex-nowrap' },
+    /** `full` spans every column, for row-level messages below the cells. */
     span: { cell: '', full: 'col-span-full' },
   },
   defaultVariants: { weight: 'normal', flow: 'wrap', span: 'cell' },
@@ -136,6 +141,7 @@ function DataListCell({
 
 const dataListSecondaryVariants = cva('line-clamp-2 text-muted-foreground', {
   variants: {
+    /** `wide` hides the cell in the stacked layout, for rows that already summarize it under the name. */
     visibility: { always: '', wide: 'list-stacked:hidden' },
   },
   defaultVariants: { visibility: 'always' },

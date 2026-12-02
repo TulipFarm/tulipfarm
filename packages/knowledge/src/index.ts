@@ -30,6 +30,22 @@ export * from './settings-contracts.ts';
 export * from './retrieval-contracts.ts';
 export { createKnowledgeSearch } from './internal/search.ts';
 export {
+  createKnowledgeKeepFeed,
+  createKnowledgeKeepIndex,
+  keepKnowledgeVersion,
+  KnowledgeKeepUnavailable,
+  type KnowledgeKeepDependencies,
+  keepKnowledgeMaxAttempts,
+  keepKnowledgeMaxTimeouts,
+  keepKnowledgeResumeVersion,
+  type KnowledgeKeepFailureKind,
+  type KnowledgeKeepRecordedFailure,
+  type KnowledgeKeepFeed,
+  type KnowledgeKeepBatchOutcome,
+  type KnowledgeKeepOutcome,
+  type KnowledgeKeepWork,
+} from './internal/keep.ts';
+export {
   createKnowledgeRetention,
   knowledgePurgeBatch,
   knowledgePurgeVersion,

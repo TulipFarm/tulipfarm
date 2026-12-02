@@ -124,6 +124,7 @@ test('image generation rules travel with the image tool, not the platform prompt
   for (const mode of ['tools', 'agent']) assert.doesNotMatch(getSystemPrompt(mode), /image/i);
 });
 
+/** The second reply round's conversation after the runtime reminder: earlier image turn, call, result, tool images. */
 const expected = {
   anthropic: [
     {
@@ -205,6 +206,7 @@ const expected = {
   ],
 };
 
+/** Calls web.fetch once, then answers. Returns the reply rounds' bodies, the completion check's, and the meter's attempts. */
 function provider(t, format) {
   const rounds = [];
   const checks = [];
@@ -275,6 +277,7 @@ test('each image reserves the image token bound instead of its base64 bytes', as
       { step: 2, imageInputTokens: 0 },
     ],
   );
+  // The completion check (step 2) names each image's size in text, so only the reply rounds compare equal.
   assert.deepEqual(large.slice(0, 2), small.slice(0, 2), 'image size changes neither counted bytes nor token bound');
 });
 

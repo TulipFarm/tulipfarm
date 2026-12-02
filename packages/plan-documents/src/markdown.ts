@@ -10,6 +10,7 @@ function emphasis(text: string): string {
   return text.replace(/\*\*(?=\S)(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(?=\S)([^*]+?)\*/g, '<em>$1</em>');
 }
 
+/** Inline markup on already-escaped text: code spans, http(s) links, bold and italic. */
 function inline(escaped: string): string {
   const held: string[] = [];
   let text = escaped.replace(/`([^`]+)`/g, (_, code: string) => hold(held, `<code>${code}</code>`));
@@ -21,10 +22,15 @@ function inline(escaped: string): string {
 
 type Block = { kind: 'p' | 'ul' | 'ol' | 'h'; lines: string[] };
 
+/**
+ * Renders the small Markdown subset section text may use. All input is escaped before any markup is added, so the
+ * output never contains HTML from the text itself.
+ */
 export function renderMarkdown(source: string): string {
   const blocks: Block[] = [];
   for (const raw of escapeHtml(source.replace(/\uE000/g, '')).split(/\r?\n/)) {
     const line = raw.trim();
+    // Headings would compete with the document's own sections, so they become a bold lead-in line.
     const heading = /^#{1,6}\s+(.*)$/.exec(line);
     if (heading) {
       blocks.push({ kind: 'h', lines: [heading[1] ?? ''] }, { kind: 'p', lines: [] });

@@ -15,6 +15,7 @@ const attachmentSource = z.strictObject({
   conversationId: uuidSchema,
   attachmentId: uuidSchema,
 });
+/** A file on a task's description or comment, read under the owner's read access to that row. */
 const rowAttachmentSource = z.strictObject({
   kind: z.literal('row-attachment'),
   tableId: uuidSchema,
@@ -25,7 +26,12 @@ const taskHistorySource = z.strictObject({
   taskId: uuidSchema,
   throughSequence: z.number().int().nonnegative(),
 });
+/** A TulipFarm file the owner chose as input. */
 const ownerFileSource = z.strictObject({ kind: z.literal('file'), fileId: uuidSchema });
+/**
+ * A Google Drive file the owner chose as input. The server binds it to the owner's current Google integration and stores it as
+ * `google-drive-file`. Named apart from the chat `google-file` part, which carries its own integration binding.
+ */
 const ownerGoogleFileSource = z.strictObject({
   kind: z.literal('drive-file'),
   fileId: taskGoogleFileSourceSchema.shape.fileId,
@@ -35,10 +41,12 @@ export const taskSourceSchema = z.discriminatedUnion('kind', [
   attachmentSource,
   rowAttachmentSource,
   taskHistorySource,
+  /** Only the runtime writes `read`, the receipt of the content an agent step was given. */
   ownerFileSource.extend({ read: fileReadReceiptSchema.optional() }),
   taskGoogleFileSourceSchema,
 ]);
 export const taskSourcesSchema = z.array(taskSourceSchema).max(1000);
+/** Sources that carry a `read` receipt record content a chat turn or step was given, so a person cannot supply one. */
 type ReceiptBearing = { shape: { read: unknown } };
 type Without<T extends readonly unknown[], X> = T extends readonly [infer Head, ...infer Rest]
   ? Head extends X
@@ -47,6 +55,7 @@ type Without<T extends readonly unknown[], X> = T extends readonly [infer Head, 
   : [];
 const bearsReceipt = (option: object) =>
   'shape' in option && typeof option.shape === 'object' && option.shape !== null && 'read' in option.shape;
+// The type and the runtime filter test the same `read` key, so a new receipt-bearing kind is excluded by both.
 const ownerDependencies = sourceDependencySchema.options.filter(option => !bearsReceipt(option)) as Without<
   typeof sourceDependencySchema.options,
   ReceiptBearing
@@ -112,11 +121,13 @@ export const taskPauseReasonSchema = z.enum([
   'decision',
 ]);
 export type TaskPauseReason = z.infer<typeof taskPauseReasonSchema>;
+/** Why a task failed: an access check refused it, or an unexpected error stopped it. */
 export const taskFailureReasonSchema = z.enum(['authority-revoked', 'internal']);
 export type TaskFailureReason = z.infer<typeof taskFailureReasonSchema>;
 export const taskSummarySchema = taskReceiptSchema.extend({
   pauseReason: taskPauseReasonSchema.nullish(),
   failureReason: taskFailureReasonSchema.nullish(),
+  /** What a task waiting for a person waits on, when it is not a review: `browser` while the agent's browser is handed off. */
   waitingOn: z.enum(['browser']).nullish(),
   agentId: uuidSchema,
   agentLifecycle: z.enum(['active', 'deleted', 'archived']).default('active'),
@@ -168,6 +179,7 @@ export const taskHistoryQuerySchema = z.strictObject({
   after: z.number().int().min(-1).default(-1),
   limit: z.number().int().min(1).max(100).default(25),
 });
+/** The runtime reads at most this many messages from each referenced task. */
 export const taskReferenceMessageLimit = 100;
 
 export class AgentTaskError extends Error {
