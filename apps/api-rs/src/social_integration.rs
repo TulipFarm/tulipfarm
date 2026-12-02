@@ -3,11 +3,15 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, Utc};
+use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tulipfarm_access::{LockMode, current_member, lock_authorization, resolve_human};
+use tulipfarm_keyring::{Keyring, decrypt_compact, encrypt_compact, parse_keyring_from_env};
 use tulipfarm_workspace_storage::{COMMON_COMPATIBILITY, WorkspaceAccess, qualified};
 use uuid::Uuid;
 
@@ -15,6 +19,124 @@ use crate::app::AppState;
 use crate::route_support::{
     ApiError, parse_uuid, require_csrf, require_runtime, require_session_user, workspace_uuid,
 };
+
+fn social_keyring() -> Result<Keyring, ApiError> {
+    parse_keyring_from_env("INTEGRATION_CREDENTIAL")
+        .map_err(|e| ApiError::internal(format!("social credential keyring unavailable: {e}")))
+}
+
+fn social_pkce_aad(wid: Uuid, account_id: Uuid, platform: &str, generation: i32) -> String {
+    json!([
+        "social-credential",
+        {
+            "accountId": account_id.to_string(),
+            "generation": generation,
+            "platform": platform,
+            "purpose": "pkce",
+            "workspaceId": wid.to_string(),
+        }
+    ])
+    .to_string()
+}
+
+fn social_tokens_aad(
+    wid: Uuid,
+    account_id: Uuid,
+    platform: &str,
+    generation: i32,
+    credential_version: i32,
+) -> String {
+    json!([
+        "social-credential",
+        {
+            "accountId": account_id.to_string(),
+            "credentialVersion": credential_version,
+            "generation": generation,
+            "platform": platform,
+            "purpose": "tokens",
+            "workspaceId": wid.to_string(),
+        }
+    ])
+    .to_string()
+}
+
+fn social_app_secret_aad(
+    wid: Uuid,
+    platform_app_id: Uuid,
+    platform: &str,
+    generation: i32,
+) -> String {
+    json!([
+        "social-credential",
+        {
+            "generation": generation,
+            "platform": platform,
+            "platformAppId": platform_app_id.to_string(),
+            "purpose": "app-secret",
+            "workspaceId": wid.to_string(),
+        }
+    ])
+    .to_string()
+}
+
+fn social_oauth_endpoints(platform: &str) -> (&'static str, &'static str, &'static str) {
+    match platform {
+        "linkedin" => (
+            "https://www.linkedin.com/oauth/v2/authorization",
+            "https://www.linkedin.com/oauth/v2/accessToken",
+            "openid profile w_member_social",
+        ),
+        "youtube" => (
+            "https://accounts.google.com/o/oauth2/v2/auth",
+            "https://oauth2.googleapis.com/token",
+            "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly",
+        ),
+        "facebook" => (
+            "https://www.facebook.com/v21.0/dialog/oauth",
+            "https://graph.facebook.com/v21.0/oauth/access_token",
+            "pages_manage_posts pages_read_engagement",
+        ),
+        "instagram" => (
+            "https://www.facebook.com/v21.0/dialog/oauth",
+            "https://graph.facebook.com/v21.0/oauth/access_token",
+            "instagram_basic instagram_content_publish",
+        ),
+        "threads" => (
+            "https://threads.net/oauth/authorize",
+            "https://graph.threads.net/oauth/access_token",
+            "threads_basic threads_content_publish",
+        ),
+        "pinterest" => (
+            "https://www.pinterest.com/oauth/",
+            "https://api.pinterest.com/v5/oauth/token",
+            "boards:read pins:read pins:write",
+        ),
+        "tiktok" => (
+            "https://www.tiktok.com/v2/auth/authorize/",
+            "https://open.tiktokapis.com/v2/oauth/token/",
+            "user.info.basic video.publish",
+        ),
+        "x" => (
+            "https://twitter.com/i/oauth2/authorize",
+            "https://api.x.com/2/oauth2/token",
+            "tweet.read tweet.write users.read offline.access",
+        ),
+        "reddit" => (
+            "https://www.reddit.com/api/v1/authorize",
+            "https://www.reddit.com/api/v1/access_token",
+            "identity submit read",
+        ),
+        _ => ("", "", ""),
+    }
+}
+
+fn social_pkce_pair() -> (String, String) {
+    let mut raw = [0u8; 32];
+    rand::rng().fill_bytes(&mut raw);
+    let verifier = URL_SAFE_NO_PAD.encode(raw);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    (verifier, challenge)
+}
 
 const ALL_PLATFORMS: &[&str] = &[
     "linkedin",
@@ -103,6 +225,8 @@ pub fn router() -> Router<AppState> {
 
 #[derive(Debug, Deserialize, Default)]
 struct CallbackQuery {
+    #[serde(default)]
+    code: Option<String>,
     #[serde(default)]
     state: Option<String>,
     #[serde(default)]
@@ -296,16 +420,20 @@ async fn create_social_platform_app(
         .filter(|s| !s.is_empty() && s.len() <= 512)
         .ok_or_else(|| ApiError::bad_request("invalid-request", "clientId is required"))?
         .to_string();
-    let client_secret = body
+    let client_secret_raw = body
         .get("clientSecret")
-        .cloned()
-        .unwrap_or_else(|| json!({ "redacted": true }));
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::bad_request("invalid-request", "clientSecret is required"))?
+        .to_string();
     let access_tier = body
         .get("accessTier")
         .and_then(Value::as_str)
         .unwrap_or_else(|| default_access_tier(&platform))
         .to_string();
     validate_access_tier(&platform, &access_tier)?;
+    let ring = social_keyring()?;
 
     let runtime = require_runtime(&state)?;
     let payload = runtime
@@ -318,8 +446,9 @@ async fn create_social_platform_app(
                 let platform = platform.clone();
                 let name = name.clone();
                 let client_id = client_id.clone();
-                let client_secret = client_secret.clone();
+                let client_secret_raw = client_secret_raw.clone();
                 let access_tier = access_tier.clone();
+                let ring = ring.clone();
                 Box::pin(async move {
                     let client = tx.tx.client();
                     lock_authorization(client, &tx.schema, LockMode::Write, true, None).await?;
@@ -328,6 +457,11 @@ async fn create_social_platform_app(
 
                     let tbl = qualified(&tx.schema, "tf_social_platform_apps");
                     let id = Uuid::new_v4();
+                    let aad = social_app_secret_aad(wid, id, &platform, 1);
+                    let enc_secret = encrypt_compact(&ring, &client_secret_raw, aad.as_bytes())
+                        .map_err(|e| ApiError::internal(format!("encrypt social app secret: {e}")))?;
+                    let client_secret = serde_json::to_value(enc_secret)
+                        .map_err(|e| ApiError::internal(e.to_string()))?;
                     let row = client
                         .query_one(
                             &format!(
@@ -369,10 +503,14 @@ async fn replace_social_platform_app_secret(
     let user_id = require_session_user(&state, &headers).await?;
     let wid = workspace_uuid(&workspace_id)?;
     let pid = parse_uuid(&platform_app_id, "platformAppId")?;
-    let client_secret = body
+    let client_secret_raw = body
         .get("clientSecret")
-        .cloned()
-        .unwrap_or_else(|| json!({ "rotated": true }));
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::bad_request("invalid-request", "clientSecret is required"))?
+        .to_string();
+    let ring = social_keyring()?;
     let runtime = require_runtime(&state)?;
     let payload = runtime
         .transaction_try(
@@ -381,7 +519,8 @@ async fn replace_social_platform_app_secret(
             WorkspaceAccess::Shared,
             move |tx| {
                 let user_id = user_id.clone();
-                let client_secret = client_secret.clone();
+                let client_secret_raw = client_secret_raw.clone();
+                let ring = ring.clone();
                 Box::pin(async move {
                     let client = tx.tx.client();
                     lock_authorization(client, &tx.schema, LockMode::Write, true, None).await?;
@@ -389,13 +528,10 @@ async fn replace_social_platform_app_secret(
                     let _member = current_member(client, &tx.schema, &auth).await?;
 
                     let tbl = qualified(&tx.schema, "tf_social_platform_apps");
-                    let row = client
+                    let existing = client
                         .query_opt(
-                            &format!(
-                                "UPDATE {tbl} SET client_secret = $2, generation = generation + 1 \
-                                 WHERE id = $1 RETURNING id, platform, name, client_id, access_tier, generation"
-                            ),
-                            &[&pid, &client_secret],
+                            &format!("SELECT platform, generation FROM {tbl} WHERE id = $1 FOR UPDATE"),
+                            &[&pid],
                         )
                         .await
                         .map_err(ApiError::from)?
@@ -405,6 +541,23 @@ async fn replace_social_platform_app_secret(
                                 format!("social platform app {pid} not found"),
                             )
                         })?;
+                    let platform: String = existing.get("platform");
+                    let next_gen: i32 = existing.get::<_, i32>("generation") + 1;
+                    let aad = social_app_secret_aad(wid, pid, &platform, next_gen);
+                    let enc_secret = encrypt_compact(&ring, &client_secret_raw, aad.as_bytes())
+                        .map_err(|e| ApiError::internal(format!("encrypt social app secret: {e}")))?;
+                    let client_secret = serde_json::to_value(enc_secret)
+                        .map_err(|e| ApiError::internal(e.to_string()))?;
+                    let row = client
+                        .query_one(
+                            &format!(
+                                "UPDATE {tbl} SET client_secret = $2, generation = $3 \
+                                 WHERE id = $1 RETURNING id, platform, name, client_id, access_tier, generation"
+                            ),
+                            &[&pid, &client_secret, &next_gen],
+                        )
+                        .await
+                        .map_err(ApiError::from)?;
                     Ok::<_, ApiError>(json!({
                         "platformApp": {
                             "id": row.get::<_, Uuid>("id").to_string(),
@@ -560,6 +713,7 @@ async fn begin_social_account(
                     };
                     let app_id: Uuid = app.get("id");
                     let app_gen: i32 = app.get("generation");
+                    let client_id: String = app.get("client_id");
                     let owner_mid = if ownership == "personal" {
                         Some(member.id)
                     } else {
@@ -572,7 +726,10 @@ async fn begin_social_account(
                         ));
                     }
 
+                    let ring = social_keyring()?;
+                    let (verifier, challenge) = social_pkce_pair();
                     let acc_tbl = qualified(&tx.schema, "tf_social_accounts");
+                    let attempts_tbl = qualified(&tx.schema, "tf_social_account_attempts");
                     let account_id = Uuid::new_v4();
                     let scopes: Vec<String> = Vec::new();
                     client
@@ -588,10 +745,51 @@ async fn begin_social_account(
                         )
                         .await
                         .map_err(ApiError::from)?;
-                    let state_tok = Uuid::new_v4().to_string();
+                    let state_tok = format!("{wid}:{}", Uuid::new_v4().simple());
+                    let state_hash = sha256_hex(&state_tok);
+                    let session_hash = sha256_hex(&user_id);
+                    let pkce_aad = social_pkce_aad(wid, account_id, &platform, 1);
+                    let enc_verifier = encrypt_compact(&ring, &verifier, pkce_aad.as_bytes())
+                        .map_err(|e| ApiError::internal(format!("encrypt social pkce: {e}")))?;
+                    let verifier_json = serde_json::to_value(enc_verifier)
+                        .map_err(|e| ApiError::internal(e.to_string()))?;
+                    let expires_at = Utc::now() + Duration::minutes(15);
+                    client
+                        .execute(
+                            &format!(
+                                "INSERT INTO {attempts_tbl} \
+                                 (account_id, generation, state_hash, session_hash, membership_id, state, verifier, expires_at) \
+                                 VALUES ($1, 1, $2, $3, $4, 'reserved', $5, $6)"
+                            ),
+                            &[&account_id, &state_hash, &session_hash, &member.id, &verifier_json, &expires_at],
+                        )
+                        .await
+                        .map_err(ApiError::from)?;
+
+                    let (auth_base, _, default_scope) = social_oauth_endpoints(&platform);
+                    let api_origin = std::env::var("API_ORIGIN")
+                        .or_else(|_| std::env::var("PUBLIC_API_ORIGIN"))
+                        .unwrap_or_else(|_| "https://api.tulipfarm.ai".to_string());
+                    let redirect_uri = format!(
+                        "{}/v1/social/oauth/callback",
+                        api_origin.trim_end_matches('/')
+                    );
+                    let mut auth_url = url::Url::parse(auth_base)
+                        .map_err(|e| ApiError::internal(format!("invalid social auth url: {e}")))?;
+                    auth_url
+                        .query_pairs_mut()
+                        .append_pair("response_type", "code")
+                        .append_pair("client_id", &client_id)
+                        .append_pair("redirect_uri", &redirect_uri)
+                        .append_pair("scope", default_scope)
+                        .append_pair("state", &state_tok)
+                        .append_pair("code_challenge", &challenge)
+                        .append_pair("code_challenge_method", "S256");
+
                     Ok::<_, ApiError>(json!({
                         "accountId": account_id.to_string(),
                         "state": state_tok,
+                        "authorizationUrl": auth_url.to_string(),
                         "status": "authorizing",
                     }))
                 })
@@ -1622,20 +1820,304 @@ async fn decide_social_post(
 
 async fn social_oauth_callback(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(query): Query<CallbackQuery>,
 ) -> Response {
-    let target = if let Some(err) = query.error {
-        format!(
-            "{}/settings/integrations/social?error={}",
-            state.config.web_origin.trim_end_matches('/'),
-            err
-        )
-    } else {
-        format!(
-            "{}/settings/integrations/social?connected=1&state={}",
-            state.config.web_origin.trim_end_matches('/'),
-            query.state.unwrap_or_default()
-        )
+    let base_web = state.config.web_origin.trim_end_matches('/').to_string();
+    let redirect_err = |code: &str| {
+        Redirect::temporary(&format!(
+            "{base_web}/settings/integrations/social?error={code}"
+        ))
+        .into_response()
     };
-    Redirect::temporary(&target).into_response()
+
+    let Some(state_tok) = query.state.as_deref().filter(|s| s.len() >= 36) else {
+        return redirect_err("missing-state");
+    };
+    let Ok(wid) = Uuid::parse_str(&state_tok[..36]) else {
+        return redirect_err("invalid-state");
+    };
+    let Ok(user_id) = require_session_user(&state, &headers).await else {
+        return redirect_err("unauthorized");
+    };
+    let Ok(runtime) = require_runtime(&state) else {
+        return redirect_err("service-unavailable");
+    };
+    let Ok(ring) = social_keyring() else {
+        return redirect_err("keyring-unavailable");
+    };
+
+    let state_hash = sha256_hex(state_tok);
+    let session_hash = sha256_hex(&user_id);
+    let denied = query.error.is_some() || query.code.as_deref().unwrap_or("").trim().is_empty();
+
+    let prepared = runtime
+        .transaction_try(
+            &wid.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            move |tx| {
+                let user_id = user_id.clone();
+                let state_hash = state_hash.clone();
+                let session_hash = session_hash.clone();
+                let ring = ring.clone();
+                Box::pin(async move {
+                    let client = tx.tx.client();
+                    lock_authorization(client, &tx.schema, LockMode::Write, true, None).await?;
+                    let auth = resolve_human(client, &tx.schema, &user_id).await?;
+                    let member = current_member(client, &tx.schema, &auth).await?;
+
+                    let attempts_t = qualified(&tx.schema, "tf_social_account_attempts");
+                    let acc_t = qualified(&tx.schema, "tf_social_accounts");
+                    let apps_t = qualified(&tx.schema, "tf_social_platform_apps");
+
+                    let attempt = client
+                        .query_opt(
+                            &format!(
+                                "SELECT account_id, generation, verifier \
+                                 FROM {attempts_t} \
+                                 WHERE state_hash = $1 AND session_hash = $2 AND membership_id = $3 \
+                                   AND state = 'reserved' AND expires_at > clock_timestamp() \
+                                 FOR UPDATE"
+                            ),
+                            &[&state_hash, &session_hash, &member.id],
+                        )
+                        .await
+                        .map_err(ApiError::from)?
+                        .ok_or_else(|| ApiError::not_found("not-found", "OAuth attempt not found"))?;
+                    let account_id: Uuid = attempt.get("account_id");
+                    let attempt_gen: i32 = attempt.get("generation");
+                    let verifier_val: Option<Value> = attempt.get("verifier");
+
+                    if denied {
+                        client
+                            .execute(
+                                &format!(
+                                    "UPDATE {attempts_t} SET state = 'consumed', verifier = NULL \
+                                     WHERE account_id = $1"
+                                ),
+                                &[&account_id],
+                            )
+                            .await
+                            .map_err(ApiError::from)?;
+                        client
+                            .execute(
+                                &format!(
+                                    "UPDATE {acc_t} SET state = 'reconnect-required' \
+                                     WHERE id = $1 AND state = 'authorizing'"
+                                ),
+                                &[&account_id],
+                            )
+                            .await
+                            .map_err(ApiError::from)?;
+                        return Ok::<_, ApiError>(None);
+                    }
+
+                    let acc_row = client
+                        .query_opt(
+                            &format!(
+                                "SELECT platform, platform_app_id, app_generation, generation, credential_version \
+                                 FROM {acc_t} WHERE id = $1 AND state = 'authorizing' FOR UPDATE"
+                            ),
+                            &[&account_id],
+                        )
+                        .await
+                        .map_err(ApiError::from)?
+                        .ok_or_else(|| ApiError::conflict("account-conflict", "Account not authorizing"))?;
+                    let platform: String = acc_row.get("platform");
+                    let platform_app_id: Option<Uuid> = acc_row.get("platform_app_id");
+                    let acc_gen: i32 = acc_row.get("generation");
+                    let cred_ver: i32 = acc_row.get("credential_version");
+                    if acc_gen != attempt_gen {
+                        return Err(ApiError::conflict("account-conflict", "Generation mismatch"));
+                    }
+                    let Some(app_id) = platform_app_id else {
+                        return Err(ApiError::conflict("account-conflict", "Missing platform app"));
+                    };
+                    let app_row = client
+                        .query_opt(
+                            &format!(
+                                "SELECT client_id, client_secret, generation FROM {apps_t} WHERE id = $1"
+                            ),
+                            &[&app_id],
+                        )
+                        .await
+                        .map_err(ApiError::from)?
+                        .ok_or_else(|| ApiError::conflict("account-conflict", "Platform app not found"))?;
+                    let client_id: String = app_row.get("client_id");
+                    let app_gen: i32 = app_row.get("generation");
+                    let secret_val: Value = app_row.get("client_secret");
+                    let secret_env: tulipfarm_keyring::CompactEnvelope =
+                        serde_json::from_value(secret_val)
+                            .map_err(|e| ApiError::internal(format!("decode app secret: {e}")))?;
+                    let secret_aad = social_app_secret_aad(wid, app_id, &platform, app_gen);
+                    let client_secret = decrypt_compact(&ring, &secret_env, secret_aad.as_bytes())
+                        .map_err(|e| ApiError::internal(format!("decrypt app secret: {e}")))?;
+
+                    let verifier_env: tulipfarm_keyring::CompactEnvelope =
+                        serde_json::from_value(verifier_val.unwrap_or(Value::Null))
+                            .map_err(|e| ApiError::internal(format!("decode social pkce: {e}")))?;
+                    let pkce_aad = social_pkce_aad(wid, account_id, &platform, acc_gen);
+                    let verifier = decrypt_compact(&ring, &verifier_env, pkce_aad.as_bytes())
+                        .map_err(|e| ApiError::internal(format!("decrypt social pkce: {e}")))?;
+
+                    client
+                        .execute(
+                            &format!(
+                                "UPDATE {attempts_t} SET state = 'exchanging', verifier = NULL \
+                                 WHERE account_id = $1 AND generation = $2"
+                            ),
+                            &[&account_id, &acc_gen],
+                        )
+                        .await
+                        .map_err(ApiError::from)?;
+
+                    Ok::<_, ApiError>(Some((
+                        account_id,
+                        platform,
+                        acc_gen,
+                        cred_ver,
+                        client_id,
+                        client_secret,
+                        verifier,
+                    )))
+                })
+            },
+        )
+        .await;
+
+    let Ok(Some((account_id, platform, acc_gen, cred_ver, client_id, client_secret, verifier))) =
+        prepared
+    else {
+        return redirect_err(query.error.as_deref().unwrap_or("authorization-denied"));
+    };
+
+    let code = query.code.unwrap_or_default();
+    let (_, token_url, _) = social_oauth_endpoints(&platform);
+    let api_origin = std::env::var("API_ORIGIN")
+        .or_else(|_| std::env::var("PUBLIC_API_ORIGIN"))
+        .unwrap_or_else(|_| "https://api.tulipfarm.ai".to_string());
+    let redirect_uri = format!(
+        "{}/v1/social/oauth/callback",
+        api_origin.trim_end_matches('/')
+    );
+
+    let http = reqwest::Client::new();
+    let token_res = http
+        .post(token_url)
+        .header("Accept", "application/json")
+        .form(&[
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", redirect_uri.as_str()),
+            ("client_id", client_id.as_str()),
+            ("client_secret", client_secret.as_str()),
+            ("code_verifier", verifier.as_str()),
+        ])
+        .send()
+        .await;
+
+    let token_body: Value = match token_res {
+        Ok(resp) if resp.status().is_success() => match resp.json().await {
+            Ok(v) => v,
+            Err(_) => return redirect_err("token-exchange-failed"),
+        },
+        _ => return redirect_err("token-exchange-failed"),
+    };
+    let Some(access_token) = token_body.get("access_token").and_then(Value::as_str) else {
+        return redirect_err("token-exchange-failed");
+    };
+    let refresh_token = token_body
+        .get("refresh_token")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let expires_in = token_body
+        .get("expires_in")
+        .and_then(Value::as_i64)
+        .unwrap_or(3600);
+    let expires_at = Utc::now() + Duration::seconds(expires_in);
+    let scopes: Vec<String> = token_body
+        .get("scope")
+        .and_then(Value::as_str)
+        .map(|s| {
+            s.split([' ', ','])
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let Ok(ring) = social_keyring() else {
+        return redirect_err("keyring-unavailable");
+    };
+    let token_payload = json!({
+        "accessToken": access_token,
+        "refreshToken": refresh_token,
+    })
+    .to_string();
+    let tok_aad = social_tokens_aad(wid, account_id, &platform, acc_gen, cred_ver);
+    let Ok(enc_tok) = encrypt_compact(&ring, &token_payload, tok_aad.as_bytes()) else {
+        return redirect_err("encrypt-failed");
+    };
+    let Ok(cred_json) = serde_json::to_value(enc_tok) else {
+        return redirect_err("encrypt-failed");
+    };
+    let identity = json!({
+        "platformUserId": token_body
+            .get("sub")
+            .or_else(|| token_body.get("user_id"))
+            .or_else(|| token_body.get("open_id"))
+            .and_then(Value::as_str)
+            .unwrap_or("connected"),
+        "displayName": platform,
+    });
+
+    let save = runtime
+        .transaction_try(
+            &wid.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            move |tx| {
+                let scopes = scopes.clone();
+                let cred_json = cred_json.clone();
+                let identity = identity.clone();
+                Box::pin(async move {
+                    let client = tx.tx.client();
+                    let acc_t = qualified(&tx.schema, "tf_social_accounts");
+                    let attempts_t = qualified(&tx.schema, "tf_social_account_attempts");
+                    client
+                        .execute(
+                            &format!(
+                                "UPDATE {acc_t} \
+                                 SET state = 'active', identity = $2, scopes = $3, credential = $4, expires_at = $5 \
+                                 WHERE id = $1 AND generation = $6"
+                            ),
+                            &[&account_id, &identity, &scopes, &cred_json, &expires_at, &acc_gen],
+                        )
+                        .await
+                        .map_err(ApiError::from)?;
+                    client
+                        .execute(
+                            &format!(
+                                "UPDATE {attempts_t} SET state = 'consumed', verifier = NULL \
+                                 WHERE account_id = $1 AND generation = $2"
+                            ),
+                            &[&account_id, &acc_gen],
+                        )
+                        .await
+                        .map_err(ApiError::from)?;
+                    Ok::<_, ApiError>(())
+                })
+            },
+        )
+        .await;
+
+    if save.is_err() {
+        return redirect_err("save-failed");
+    }
+    Redirect::temporary(&format!(
+        "{base_web}/settings/integrations/social?connected=1"
+    ))
+    .into_response()
 }

@@ -864,25 +864,57 @@ async fn conversation_file_audience_handler(
     if !body.is_object() {
         return Err(ConvError::BadRequest("invalid-request"));
     }
+    let file_ids: Vec<Uuid> = body
+        .get("fileIds")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .filter_map(|s| Uuid::parse_str(s).ok())
+                .collect()
+        })
+        .unwrap_or_default();
 
-    runtime
+    let result = runtime
         .transaction_try(
             &workspace_id.to_string(),
             COMMON_COMPATIBILITY,
             WorkspaceAccess::Shared,
-            |tx| {
+            move |tx| {
+                let file_ids = file_ids.clone();
                 Box::pin(async move {
+                    let client = tx.tx.client();
                     let actor =
-                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
-                            .await?;
-                    let _ =
-                        require_chat_access(tx.tx.client(), &tx.schema, &actor, chat_id).await?;
-                    Ok::<_, ConvError>(())
+                        lock_and_resolve(client, &tx.schema, &user_id, LockMode::Read).await?;
+                    let chat = require_chat_access(client, &tx.schema, &actor, chat_id).await?;
+                    let files_t = qualified(&tx.schema, "tf_files");
+                    let mut out = Vec::with_capacity(file_ids.len());
+                    for fid in file_ids {
+                        let exists = client
+                            .query_opt(
+                                &format!(
+                                    "SELECT 1 FROM {files_t} WHERE id = $1 AND deleted_at IS NULL"
+                                ),
+                                &[&fid],
+                            )
+                            .await
+                            .ok()
+                            .flatten()
+                            .is_some();
+                        out.push(json!({
+                            "fileId": fid,
+                            "status": if exists { "ready" } else { "unavailable" },
+                        }));
+                    }
+                    Ok::<_, ConvError>(json!({
+                        "projectId": chat.get("projectId").cloned().unwrap_or(Value::Null),
+                        "files": out,
+                    }))
                 })
             },
         )
         .await?;
-    Ok(Json(json!({ "files": [] })))
+    Ok(Json(result))
 }
 
 async fn stream_conversation_events_handler(

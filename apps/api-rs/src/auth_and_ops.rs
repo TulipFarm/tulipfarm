@@ -604,29 +604,99 @@ async fn list_execution_files(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((workspace_id, chat_id)): Path<(String, String)>,
+    Query(params): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
     let uid = require_session_user(&state, &headers).await?;
     let wid = workspace_uuid(&workspace_id)?;
-    let _cid = parse_uuid(&chat_id, "chatId")?;
+    let cid = parse_uuid(&chat_id, "chatId")?;
+    let after = params
+        .get("after")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let runtime = require_runtime(&state)?;
-    runtime
+    let payload = runtime
         .transaction_try(
             &wid.to_string(),
             COMMON_COMPATIBILITY,
             WorkspaceAccess::Shared,
             move |tx| {
                 let uid = uid.clone();
+                let after = after.clone();
                 Box::pin(async move {
-                    lock_authorization(tx.tx.client(), &tx.schema, LockMode::Read, true, None)
-                        .await?;
-                    let actor = resolve_human(tx.tx.client(), &tx.schema, &uid).await?;
-                    let _member = current_member(tx.tx.client(), &tx.schema, &actor).await?;
-                    Ok::<(), ApiError>(())
+                    let client = tx.tx.client();
+                    lock_authorization(client, &tx.schema, LockMode::Read, true, None).await?;
+                    let actor = resolve_human(client, &tx.schema, &uid).await?;
+                    let _member = current_member(client, &tx.schema, &actor).await?;
+                    let areas_t = qualified(&tx.schema, "tf_execution_areas");
+                    let area = client
+                        .query_opt(
+                            &format!(
+                                "SELECT id, manifest_id FROM {areas_t} \
+                                 WHERE conversation_id = $1 AND state = 'active' LIMIT 1"
+                            ),
+                            &[&cid],
+                        )
+                        .await
+                        .ok()
+                        .flatten();
+                    let Some(area_row) = area else {
+                        return Ok::<_, ApiError>(json!({
+                            "manifestId": Value::Null,
+                            "files": [],
+                            "after": Value::Null,
+                        }));
+                    };
+                    let area_id: Uuid = area_row.get("id");
+                    let manifest_id: Option<Uuid> = area_row.get("manifest_id");
+                    let Some(mid) = manifest_id else {
+                        return Ok::<_, ApiError>(json!({
+                            "manifestId": Value::Null,
+                            "files": [],
+                            "after": Value::Null,
+                        }));
+                    };
+                    let files_t = qualified(&tx.schema, "tf_execution_manifest_files");
+                    let rows = client
+                        .query(
+                            &format!(
+                                "SELECT path, size, sha256, executable \
+                                 FROM {files_t} \
+                                 WHERE area_id = $1 AND manifest_id = $2 \
+                                   AND ($3::text IS NULL OR path > $3) \
+                                 ORDER BY path ASC LIMIT 100"
+                            ),
+                            &[&area_id, &mid, &after],
+                        )
+                        .await
+                        .map_err(ApiError::from)?;
+                    let files: Vec<Value> = rows
+                        .iter()
+                        .map(|r| {
+                            json!({
+                                "path": r.get::<_, String>("path"),
+                                "size": r.get::<_, i64>("size"),
+                                "sha256": r.get::<_, String>("sha256"),
+                                "executable": r.get::<_, bool>("executable"),
+                            })
+                        })
+                        .collect();
+                    let next_after = if rows.len() == 100 {
+                        rows.last()
+                            .map(|r| Value::String(r.get::<_, String>("path")))
+                            .unwrap_or(Value::Null)
+                    } else {
+                        Value::Null
+                    };
+                    Ok::<_, ApiError>(json!({
+                        "manifestId": mid.to_string(),
+                        "files": files,
+                        "after": next_after,
+                    }))
                 })
             },
         )
         .await?;
-    Ok(Json(json!({ "files": [] })))
+    Ok(Json(payload))
 }
 
 async fn get_execution_file_content(
