@@ -57,6 +57,10 @@ pub fn router() -> Router<AppState> {
             get(get_credits_handler),
         )
         .route(
+            "/v1/workspaces/{workspaceId}/coding-runs/{runId}",
+            get(get_coding_run_handler),
+        )
+        .route(
             "/v1/workspaces/{workspaceId}/coding-runs/{runId}/decision",
             post(coding_run_decision_handler),
         )
@@ -923,6 +927,100 @@ struct CodingRunDecisionBody {
     command_id: Option<Uuid>,
 }
 
+fn coding_run_view_json(row: &tokio_postgres::Row) -> Value {
+    let id: Uuid = row.get("id");
+    let membership_id: Uuid = row.get("membership_id");
+    let conversation_id: Uuid = row.get("conversation_id");
+    let agent: String = row.get("agent");
+    let model: Option<String> = row.get("model");
+    let repository: String = row.get("repository");
+    let branch: Option<String> = row.get("branch");
+    let task: String = row.get("task");
+    let plan_owner_membership_id: Uuid = row.get("plan_owner_membership_id");
+    let github_login: Option<String> = row.get("github_login");
+    let digest: String = row.get("digest");
+    let decision: String = row.get("decision");
+    let raw_status: String = row.get("status");
+    let expires_at: DateTime<Utc> = row.get("expires_at");
+    let expired: bool = row.get("expired");
+    let result: Option<Value> = row.get("result");
+    let status = if raw_status != "waiting" {
+        raw_status
+    } else if decision == "denied" {
+        "denied".to_string()
+    } else if decision == "approved" {
+        "approved".to_string()
+    } else if expired {
+        "expired".to_string()
+    } else {
+        "awaiting-approval".to_string()
+    };
+    let outcome = result
+        .as_ref()
+        .and_then(|v| v.get("status"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    json!({
+        "id": id,
+        "conversationId": conversation_id,
+        "agent": agent,
+        "model": model,
+        "repository": repository,
+        "branch": branch,
+        "task": task,
+        "digest": digest,
+        "ownPlan": plan_owner_membership_id == membership_id,
+        "githubLogin": github_login,
+        "status": status,
+        "expiresAt": expires_at.to_rfc3339(),
+        "outcome": outcome,
+    })
+}
+
+async fn get_coding_run_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, run_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>, ActivityError> {
+    let user = extract_user(&state, &headers).await?;
+    let runtime = require_runtime(&state)?;
+    let user_id = user.id.clone();
+
+    let res = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let (actor, _) =
+                        lock_and_resolve(tx.tx.client(), &tx.schema, &user_id, LockMode::Read)
+                            .await?;
+                    let t_cr = qualified(&tx.schema, "tf_coding_runs");
+                    let row = tx
+                        .tx
+                        .client()
+                        .query_opt(
+                            &format!(
+                                "SELECT id, membership_id, conversation_id, agent, \
+                                 to_jsonb(r)->>'model' AS model, repository, branch, task, \
+                                 plan_owner_membership_id, to_jsonb(r)->>'github_login' AS github_login, \
+                                 digest, decision, status, expires_at, result, \
+                                 expires_at <= clock_timestamp() AS expired \
+                                 FROM {t_cr} r WHERE id = $1 AND membership_id = $2"
+                            ),
+                            &[&run_id, &actor.membership_id],
+                        )
+                        .await?
+                        .ok_or(ActivityError::NotFound("coding-run-not-found"))?;
+                    Ok::<_, ActivityError>(coding_run_view_json(&row))
+                })
+            },
+        )
+        .await?;
+    Ok(Json(res))
+}
+
 async fn coding_run_decision_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -932,9 +1030,11 @@ async fn coding_run_decision_handler(
     let user = extract_user(&state, &headers).await?;
     let runtime = require_runtime(&state)?;
     let user_id = user.id.clone();
-    if !matches!(body.decision.as_str(), "approve" | "decline" | "cancel") {
-        return Err(ActivityError::BadRequest("invalid-request"));
-    }
+    let normalized_decision = match body.decision.as_str() {
+        "approve" | "approved" => "approved",
+        "decline" | "deny" | "denied" | "cancel" => "denied",
+        _ => return Err(ActivityError::BadRequest("invalid-request")),
+    };
 
     let res = runtime
         .transaction_try(
@@ -954,17 +1054,21 @@ async fn coding_run_decision_handler(
                         .client()
                         .query_opt(
                             &format!(
-                                "UPDATE {t_cr} \
+                                "UPDATE {t_cr} r \
                                  SET decision = $3, decision_command_id = $4, decided_at = clock_timestamp() \
                                  WHERE id = $1 AND membership_id = $2 \
-                                 RETURNING id, turn_id, generation, status, decision"
+                                 RETURNING id, membership_id, conversation_id, turn_id, generation, agent, \
+                                 to_jsonb(r)->>'model' AS model, repository, branch, task, \
+                                 plan_owner_membership_id, to_jsonb(r)->>'github_login' AS github_login, \
+                                 digest, decision, status, expires_at, result, \
+                                 expires_at <= clock_timestamp() AS expired"
                             ),
-                            &[&run_id, &actor.membership_id, &body.decision, &cmd_id],
+                            &[&run_id, &actor.membership_id, &normalized_decision, &cmd_id],
                         )
                         .await?
                         .ok_or(ActivityError::NotFound("coding-run-not-found"))?;
-                    let turn_id: Uuid = row.get(1);
-                    let generation: i32 = row.get(2);
+                    let turn_id: Uuid = row.get("turn_id");
+                    let generation: i32 = row.get("generation");
                     tx.tx
                         .client()
                         .execute(
@@ -974,11 +1078,7 @@ async fn coding_run_decision_handler(
                             &[&turn_id, &generation],
                         )
                         .await?;
-                    Ok::<_, ActivityError>(json!({
-                        "id": row.get::<_, Uuid>(0),
-                        "status": row.get::<_, String>(3),
-                        "decision": row.get::<_, String>(4),
-                    }))
+                    Ok::<_, ActivityError>(coding_run_view_json(&row))
                 })
             },
         )
