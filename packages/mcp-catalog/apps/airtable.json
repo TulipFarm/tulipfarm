@@ -16,7 +16,7 @@
     "url": "https://mcp.airtable.com/mcp",
     "transport": "streamable-http",
     "auth": "oauth",
-    "checked": "2026-11-23"
+    "checked": "2026-11-30"
   },
   "registryName": "com.airtable/mcp",
   "icons": {
