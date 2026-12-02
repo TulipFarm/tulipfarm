@@ -33,7 +33,9 @@ pub fn parse_slack_keyring_json(raw: &str) -> Result<Keyring, String> {
         .as_object()
         .ok_or_else(|| "slack keyring must be a JSON object".to_string())?;
     if let (Some(current), Some(keys_val)) = (
-        obj.get("current").and_then(Value::as_str),
+        obj.get("activeKeyId")
+            .or_else(|| obj.get("current"))
+            .and_then(Value::as_str),
         obj.get("keys").and_then(Value::as_object),
     ) {
         let current_hex = keys_val
@@ -361,6 +363,11 @@ mod tests {
     fn parses_slack_keyring_nested_and_flat_formats() {
         let k1 = "1111111111111111111111111111111111111111111111111111111111111111";
         let k2 = "2222222222222222222222222222222222222222222222222222222222222222";
+        let active_nested =
+            json!({ "activeKeyId": "v1", "keys": { "v1": k1, "v2": k2 } }).to_string();
+        let kr_active = parse_slack_keyring_json(&active_nested).unwrap();
+        assert_eq!(kr_active.current_id(), "v1");
+
         let nested = json!({ "current": "v2", "keys": { "v1": k1, "v2": k2 } }).to_string();
         let kr = parse_slack_keyring_json(&nested).unwrap();
         assert_eq!(kr.current_id(), "v2");

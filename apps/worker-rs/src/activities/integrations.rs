@@ -588,9 +588,29 @@ pub(crate) fn decrypt_slack_bot_token(
     generation: i32,
     stored: &Value,
 ) -> Result<String, String> {
-    let aad = integration_aad("connection", ws_str, &install_id.to_string(), generation);
-    let cred = decrypt_credential_json(slack_keyring.or(integration_keyring), stored, &aad)
-        .or_else(|_| decrypt_credential_json(integration_keyring, stored, &aad))?;
+    let slack_aad = json!(["slack", ws_str, install_id.to_string(), generation, "bot"])
+        .to_string()
+        .into_bytes();
+    if let Ok(envelope) =
+        serde_json::from_value::<tulipfarm_keyring::CompactEnvelope>(stored.clone())
+    {
+        for kr in [slack_keyring, integration_keyring].into_iter().flatten() {
+            if let Ok(plaintext) = tulipfarm_keyring::decrypt_compact(kr, &envelope, &slack_aad) {
+                if let Ok(parsed) = serde_json::from_str::<Value>(&plaintext)
+                    && let Some(token) = extract_access_token(&parsed)
+                {
+                    return Ok(token);
+                }
+                let trimmed = plaintext.trim();
+                if !trimmed.is_empty() {
+                    return Ok(trimmed.to_string());
+                }
+            }
+        }
+    }
+    let legacy_aad = integration_aad("connection", ws_str, &install_id.to_string(), generation);
+    let cred = decrypt_credential_json(slack_keyring.or(integration_keyring), stored, &legacy_aad)
+        .or_else(|_| decrypt_credential_json(integration_keyring, stored, &legacy_aad))?;
     extract_access_token(&cred).ok_or_else(|| "slack-bot-token-missing".to_string())
 }
 
@@ -2394,6 +2414,21 @@ pub async fn process_conversation_maintenance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decrypt_slack_bot_token_uses_slack_aad_and_raw_token() {
+        let hex_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let kr = tulipfarm_keyring::parse_keyring("k1", hex_key, None).unwrap();
+        let ws = "9f36e942-e410-41d2-b521-bc1f7382598e";
+        let install_id = Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap();
+        let aad = json!(["slack", ws, install_id.to_string(), 1, "bot"])
+            .to_string()
+            .into_bytes();
+        let envelope = tulipfarm_keyring::encrypt_compact(&kr, "xoxb-live-token", &aad).unwrap();
+        let stored = serde_json::to_value(&envelope).unwrap();
+        let token = decrypt_slack_bot_token(None, Some(&kr), ws, install_id, 1, &stored).unwrap();
+        assert_eq!(token, "xoxb-live-token");
+    }
 
     #[test]
     fn integration_inputs_roundtrip_camel_case() {
