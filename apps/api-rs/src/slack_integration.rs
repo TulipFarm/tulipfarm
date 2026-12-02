@@ -98,6 +98,7 @@ pub fn router() -> Router<AppState> {
             get(get_slack_action).put(put_slack_action),
         )
         .route("/v1/slack/actions", post(receive_slack_action_webhook))
+        .route("/v1/slack/events", post(receive_slack_event_webhook))
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -1611,4 +1612,536 @@ async fn receive_slack_action_webhook(
             .into_response());
     }
     Ok((StatusCode::OK, Json(json!({ "ok": true }))).into_response())
+}
+
+fn verify_slack_signature(
+    secret: &str,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<(), (StatusCode, &'static str)> {
+    let ts_str = headers
+        .get("x-slack-request-timestamp")
+        .and_then(|v| v.to_str().ok())
+        .ok_or((StatusCode::UNAUTHORIZED, "slack-signature-invalid"))?;
+    let ts: i64 = ts_str
+        .parse()
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "slack-signature-invalid"))?;
+    let now = Utc::now().timestamp();
+    if (now - ts).abs() > 300 {
+        return Err((StatusCode::UNAUTHORIZED, "slack-signature-invalid"));
+    }
+    let sig = headers
+        .get("x-slack-signature")
+        .and_then(|v| v.to_str().ok())
+        .ok_or((StatusCode::UNAUTHORIZED, "slack-signature-invalid"))?;
+    let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
+        .map_err(|_| (StatusCode::UNAUTHORIZED, "slack-signature-invalid"))?;
+    mac.update(b"v0:");
+    mac.update(ts_str.as_bytes());
+    mac.update(b":");
+    mac.update(body);
+    let expected = format!("v0={}", hex::encode(mac.finalize().into_bytes()));
+    let a = expected.as_bytes();
+    let b = sig.as_bytes();
+    if a.len() != b.len() {
+        return Err((StatusCode::UNAUTHORIZED, "slack-signature-invalid"));
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    if diff != 0 {
+        return Err((StatusCode::UNAUTHORIZED, "slack-signature-invalid"));
+    }
+    Ok(())
+}
+
+async fn receive_slack_event_webhook(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some(secret) = std::env::var("SLACK_SIGNING_SECRET")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "slack-release-disabled" })),
+        )
+            .into_response();
+    };
+    let configured_app_id = std::env::var("SLACK_APP_ID")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if let Err((status, code)) = verify_slack_signature(&secret, &headers, &body) {
+        return (status, Json(json!({ "error": code }))).into_response();
+    }
+
+    let Ok(envelope) = serde_json::from_slice::<Value>(&body) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid-request" })),
+        )
+            .into_response();
+    };
+
+    let env_type = envelope.get("type").and_then(Value::as_str).unwrap_or("");
+    if env_type == "url_verification" {
+        let Some(challenge) = envelope
+            .get("challenge")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && s.len() <= 1024)
+        else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid-request" })),
+            )
+                .into_response();
+        };
+        return (StatusCode::OK, Json(json!({ "challenge": challenge }))).into_response();
+    }
+
+    if env_type != "event_callback" {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid-request" })),
+        )
+            .into_response();
+    }
+
+    let Some(api_app_id) = envelope.get("api_app_id").and_then(Value::as_str) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid-request" })),
+        )
+            .into_response();
+    };
+    let Some(team_id) = envelope.get("team_id").and_then(Value::as_str) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid-request" })),
+        )
+            .into_response();
+    };
+    let Some(event_id) = envelope.get("event_id").and_then(Value::as_str) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid-request" })),
+        )
+            .into_response();
+    };
+    let Some(event_time) = envelope.get("event_time").and_then(Value::as_i64) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid-request" })),
+        )
+            .into_response();
+    };
+    let Some(event) = envelope.get("event").filter(|v| v.is_object()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid-request" })),
+        )
+            .into_response();
+    };
+
+    if let Some(expected_app_id) = configured_app_id.as_deref()
+        && api_app_id != expected_app_id
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "slack-app-mismatch" })),
+        )
+            .into_response();
+    }
+
+    let (Some(pool), Some(runtime)) = (state.pool.as_ref(), state.workspace_runtime.as_ref())
+    else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "slack-event-unavailable" })),
+        )
+            .into_response();
+    };
+
+    let Ok(client) = pool.get().await else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "slack-event-unavailable" })),
+        )
+            .into_response();
+    };
+
+    let route_row = match client
+        .query_opt(
+            "SELECT workspace_id, installation_id, generation \
+             FROM app.slack_workspace_links \
+             WHERE app_id = $1 AND team_id = $2 AND state = 'active'",
+            &[&api_app_id, &team_id],
+        )
+        .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "slack-installation-unavailable" })),
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "error": "slack-event-unavailable" })),
+            )
+                .into_response();
+        }
+    };
+
+    let workspace_id: Uuid = route_row.get("workspace_id");
+    let installation_id: Uuid = route_row.get("installation_id");
+    let route_generation: i32 = route_row.get("generation");
+
+    let api_app_id = api_app_id.to_string();
+    let team_id = team_id.to_string();
+    let event_id = event_id.to_string();
+    let event = event.clone();
+
+    enum SlackEventTxError {
+        NotFound,
+        Unavailable,
+    }
+    impl From<tulipfarm_workspace_storage::StorageError> for SlackEventTxError {
+        fn from(_: tulipfarm_workspace_storage::StorageError) -> Self {
+            Self::Unavailable
+        }
+    }
+
+    let result = runtime
+        .transaction_try(
+            &workspace_id.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                let api_app_id = api_app_id.clone();
+                let team_id = team_id.clone();
+                let event_id = event_id.clone();
+                let event = event.clone();
+                Box::pin(async move {
+                    let c = tx.tx.client();
+                    lock_authorization(c, &tx.schema, LockMode::Write, true, None)
+                        .await
+                        .map_err(|_| SlackEventTxError::Unavailable)?;
+                    let t_inst = qualified(&tx.schema, "tf_slack_installations");
+                    let t_events = qualified(&tx.schema, "tf_slack_events");
+                    let t_changes = qualified(&tx.schema, "tf_slack_message_changes");
+                    let t_revocations = qualified(&tx.schema, "tf_slack_user_revocations");
+                    let t_identities = qualified(&tx.schema, "tf_slack_identities");
+                    let t_continuations = qualified(&tx.schema, "tf_slack_continuations");
+
+                    let inst = c
+                        .query_opt(
+                            &format!(
+                                "SELECT bot_user_id, state, generation, accepts_events_after \
+                                 FROM {t_inst} \
+                                 WHERE id = $1 AND app_id = $2 AND team_id = $3 \
+                                 FOR UPDATE"
+                            ),
+                            &[&installation_id, &api_app_id, &team_id],
+                        )
+                        .await
+                        .map_err(|_| SlackEventTxError::Unavailable)?
+                        .ok_or(SlackEventTxError::NotFound)?;
+
+                    let existing = c
+                        .query_opt(
+                            &format!("SELECT id FROM {t_events} WHERE event_id = $1"),
+                            &[&event_id],
+                        )
+                        .await
+                        .map_err(|_| SlackEventTxError::Unavailable)?;
+                    if existing.is_some() {
+                        return Ok(json!({
+                            "accepted": true,
+                            "duplicate": true,
+                            "execution": "disabled"
+                        }));
+                    }
+
+                    let bot_user_id: String = inst.get("bot_user_id");
+                    let inst_state: String = inst.get("state");
+                    let inst_generation: i32 = inst.get("generation");
+                    let accepts_after: i64 = inst.get("accepts_events_after");
+                    if inst_generation != route_generation
+                        || !matches!(inst_state.as_str(), "active" | "scope-missing")
+                        || event_time < accepts_after
+                    {
+                        return Err(SlackEventTxError::NotFound);
+                    }
+
+                    let ev_type = event.get("type").and_then(Value::as_str).unwrap_or("");
+                    let ev_subtype = event.get("subtype").and_then(Value::as_str);
+                    let ev_user = event.get("user").and_then(Value::as_str);
+
+                    let is_message_change = ev_type == "message"
+                        && matches!(ev_subtype, Some("message_changed" | "message_deleted"));
+                    let is_uninstall = ev_type == "app_uninstalled";
+                    let is_revocation = ev_type == "tokens_revoked";
+                    let is_message = matches!(ev_type, "message" | "app_mention")
+                        && !is_message_change
+                        && ev_user.is_some_and(|u| u != bot_user_id)
+                        && event.get("channel").and_then(Value::as_str).is_some()
+                        && event.get("ts").and_then(Value::as_str).is_some();
+
+                    let semantic_key = if is_message {
+                        let ch = event.get("channel").and_then(Value::as_str).unwrap_or("");
+                        let ts = event.get("ts").and_then(Value::as_str).unwrap_or("");
+                        format!("message:{ch}:{ts}")
+                    } else {
+                        format!("event:{event_id}")
+                    };
+                    let disposition = if is_message {
+                        "held"
+                    } else if is_uninstall || is_revocation {
+                        "lifecycle"
+                    } else {
+                        "ignored"
+                    };
+                    let stored_payload = if is_message || is_revocation || is_message_change {
+                        event.clone()
+                    } else {
+                        json!({ "type": ev_type })
+                    };
+
+                    let row_id = Uuid::new_v4();
+                    let inserted = c
+                        .query_opt(
+                            &format!(
+                                "INSERT INTO {t_events} \
+                                 (id, installation_id, generation, event_id, semantic_key, event_time, payload, disposition) \
+                                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+                                 ON CONFLICT DO NOTHING RETURNING id"
+                            ),
+                            &[
+                                &row_id,
+                                &installation_id,
+                                &route_generation,
+                                &event_id,
+                                &semantic_key,
+                                &event_time,
+                                &stored_payload,
+                                &disposition,
+                            ],
+                        )
+                        .await
+                        .map_err(|_| SlackEventTxError::Unavailable)?;
+                    if inserted.is_none() {
+                        return Ok(json!({
+                            "accepted": true,
+                            "duplicate": true,
+                            "execution": "disabled"
+                        }));
+                    }
+
+                    if is_message_change {
+                        let deleted = ev_subtype == Some("message_deleted");
+                        if let Some(channel) = event.get("channel").and_then(Value::as_str) {
+                            let ts = if deleted {
+                                event.get("deleted_ts").and_then(Value::as_str)
+                            } else {
+                                event
+                                    .get("message")
+                                    .and_then(|m| m.get("ts"))
+                                    .and_then(Value::as_str)
+                            };
+                            let changed_at = if deleted {
+                                event.get("event_ts").and_then(Value::as_str)
+                            } else {
+                                event
+                                    .get("message")
+                                    .and_then(|m| m.get("edited"))
+                                    .and_then(|e| e.get("ts"))
+                                    .and_then(Value::as_str)
+                                    .or_else(|| event.get("event_ts").and_then(Value::as_str))
+                            };
+                            if let (Some(ts), Some(changed_at)) = (ts, changed_at) {
+                                let msg_val: Option<Value> = if deleted {
+                                    None
+                                } else {
+                                    event.get("message").cloned().map(|mut m| {
+                                        if let Some(obj) = m.as_object_mut() {
+                                            obj.insert("type".to_string(), json!("message"));
+                                            obj.insert("channel".to_string(), json!(channel));
+                                        }
+                                        m
+                                    })
+                                };
+                                let _ = c
+                                    .execute(
+                                        &format!(
+                                            "INSERT INTO {t_changes} \
+                                             (installation_id, generation, channel, message_ts, changed_at, message) \
+                                             VALUES ($1, $2, $3, $4, $5, $6) \
+                                             ON CONFLICT (installation_id, generation, channel, message_ts) \
+                                             DO UPDATE SET changed_at = EXCLUDED.changed_at, message = EXCLUDED.message \
+                                             WHERE {t_changes}.message IS NOT NULL \
+                                               AND (EXCLUDED.message IS NULL OR EXCLUDED.changed_at > {t_changes}.changed_at)"
+                                        ),
+                                        &[
+                                            &installation_id,
+                                            &route_generation,
+                                            &channel,
+                                            &ts,
+                                            &changed_at,
+                                            &msg_val,
+                                        ],
+                                    )
+                                    .await;
+                            }
+                        }
+                    }
+
+                    if is_revocation
+                        && let Some(oauth_users) = event
+                            .get("tokens")
+                            .and_then(|t| t.get("oauth"))
+                            .and_then(Value::as_array)
+                    {
+                        for u in oauth_users.iter().filter_map(Value::as_str) {
+                            let _ = c
+                                .execute(
+                                    &format!(
+                                        "INSERT INTO {t_revocations} \
+                                         (installation_id, generation, slack_user_id, event_id) \
+                                         VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING"
+                                    ),
+                                    &[&installation_id, &route_generation, &u, &event_id],
+                                )
+                                .await;
+                            let _ = c
+                                .execute(
+                                    &format!(
+                                        "UPDATE {t_identities} SET state = 'revoked', credential = NULL \
+                                         WHERE installation_id = $1 AND generation = $2 AND slack_user_id = $3"
+                                    ),
+                                    &[&installation_id, &route_generation, &u],
+                                )
+                                .await;
+                            let _ = c
+                                .execute(
+                                    &format!(
+                                        "UPDATE {t_continuations} SET state = 'cancelled' \
+                                         WHERE identity_id IN ( \
+                                             SELECT id FROM {t_identities} \
+                                             WHERE installation_id = $1 AND generation = $2 AND slack_user_id = $3 \
+                                         )"
+                                    ),
+                                    &[&installation_id, &route_generation, &u],
+                                )
+                                .await;
+                        }
+                    }
+
+                    let bot_revoked = is_revocation
+                        && event
+                            .get("tokens")
+                            .and_then(|t| t.get("bot"))
+                            .and_then(Value::as_array)
+                            .is_some_and(|arr| {
+                                arr.iter().any(|v| v.as_str() == Some(bot_user_id.as_str()))
+                            });
+                    if is_uninstall || bot_revoked {
+                        let _ = c
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_inst} SET state = 'revoked', generation = generation + 1, bot_credential = NULL \
+                                     WHERE id = $1 AND generation = $2"
+                                ),
+                                &[&installation_id, &route_generation],
+                            )
+                            .await;
+                        let _ = c
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_identities} SET state = 'revoked', credential = NULL \
+                                     WHERE installation_id = $1"
+                                ),
+                                &[&installation_id],
+                            )
+                            .await;
+                        let _ = c
+                            .execute(
+                                &format!(
+                                    "UPDATE {t_continuations} SET state = 'cancelled' \
+                                     WHERE identity_id IN (SELECT id FROM {t_identities} WHERE installation_id = $1)"
+                                ),
+                                &[&installation_id],
+                            )
+                            .await;
+                    }
+
+                    Ok(json!({
+                        "accepted": true,
+                        "duplicate": false,
+                        "execution": "disabled"
+                    }))
+                })
+            },
+        )
+        .await;
+
+    match result {
+        Ok(payload) => (StatusCode::OK, Json(payload)).into_response(),
+        Err(SlackEventTxError::NotFound) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "slack-installation-unavailable" })),
+        )
+            .into_response(),
+        Err(SlackEventTxError::Unavailable) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "slack-event-unavailable" })),
+        )
+            .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod slack_events_tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    #[test]
+    fn slack_signature_valid_and_invalid() {
+        let secret = "test-signing-secret";
+        let ts = Utc::now().timestamp().to_string();
+        let body = br#"{"type":"url_verification","challenge":"abc"}"#;
+        let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(b"v0:");
+        mac.update(ts.as_bytes());
+        mac.update(b":");
+        mac.update(body);
+        let sig = format!("v0={}", hex::encode(mac.finalize().into_bytes()));
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-slack-request-timestamp",
+            HeaderValue::from_str(&ts).unwrap(),
+        );
+        headers.insert("x-slack-signature", HeaderValue::from_str(&sig).unwrap());
+        assert!(verify_slack_signature(secret, &headers, body).is_ok());
+
+        headers.insert("x-slack-signature", HeaderValue::from_static("v0=deadbeef"));
+        assert!(verify_slack_signature(secret, &headers, body).is_err());
+
+        let stale_ts = (Utc::now().timestamp() - 600).to_string();
+        headers.insert(
+            "x-slack-request-timestamp",
+            HeaderValue::from_str(&stale_ts).unwrap(),
+        );
+        assert!(verify_slack_signature(secret, &headers, body).is_err());
+    }
 }
