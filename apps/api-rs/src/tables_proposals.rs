@@ -28,6 +28,34 @@ const PROPOSAL_TTL_MINUTES: i64 = 60;
 pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
         .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/table-changes",
+            get(list_proposals),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/table-changes/{proposalId}",
+            put(propose_table_changes).get(read_proposal),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/table-changes/{proposalId}/status",
+            get(proposal_status),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/table-changes/{proposalId}/outcome",
+            get(proposal_outcome),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/table-changes/{proposalId}/tables/{tableId}/effects",
+            get(proposal_effects),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/table-changes/{proposalId}/decision",
+            put(decide_proposal),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/conversations/{chatId}/table-changes/{proposalId}/control",
+            put(control_proposal),
+        )
+        .route(
             "/v1/workspaces/{workspaceId}/chats/{chatId}/table-proposals",
             get(list_proposals),
         )

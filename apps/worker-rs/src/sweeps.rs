@@ -125,6 +125,14 @@ pub const CORE_SWEEPS: &[SweepSpec] = &[
         name: "row-assignments",
         interval: Duration::from_secs(5),
     },
+    SweepSpec {
+        name: "agent-lessons",
+        interval: Duration::from_secs(30),
+    },
+    SweepSpec {
+        name: "social-publisher",
+        interval: Duration::from_secs(15),
+    },
 ];
 
 pub fn validate_import_object_key(workspace_id: Uuid, key: &str) -> bool {
@@ -2507,6 +2515,76 @@ pub async fn run_sweep_once(spec: SweepSpec, ctx: &SweepContext) {
                 }
             }
         }
+        "agent-lessons" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            match sweep_workspace_agent_lessons(rt, ws).await {
+                                Ok(claimed) if claimed > 0 => {
+                                    info!(
+                                        sweep = spec.name,
+                                        workspace_id = %ws,
+                                        claimed,
+                                        "agent lesson jobs processed"
+                                    );
+                                }
+                                Ok(_) => {}
+                                Err(err) => {
+                                    debug!(
+                                        sweep = spec.name,
+                                        workspace_id = %ws,
+                                        error = %err,
+                                        "agent lesson sweep skipped"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
+        "social-publisher" => {
+            if let (Some(pool), Some(rt)) = (&ctx.authoring_pool, &ctx.workspace_runtime) {
+                let cursor = ctx.take_cursor(spec.name);
+                match list_ready_workspaces_page(pool, cursor, SWEEP_WORKSPACE_BATCH).await {
+                    Ok(workspaces) => {
+                        let next = next_workspace_cursor(&workspaces, SWEEP_WORKSPACE_BATCH);
+                        ctx.set_cursor(spec.name, next);
+                        for ws in workspaces {
+                            match sweep_workspace_social_publisher(rt, ws).await {
+                                Ok(due) if due > 0 => {
+                                    info!(
+                                        sweep = spec.name,
+                                        workspace_id = %ws,
+                                        due,
+                                        "social publisher sweep processed due variants"
+                                    );
+                                }
+                                Ok(_) => {}
+                                Err(err) => {
+                                    debug!(
+                                        sweep = spec.name,
+                                        workspace_id = %ws,
+                                        error = %err,
+                                        "social publisher sweep skipped"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        error!(sweep = spec.name, error = %err, "failed to list workspaces")
+                    }
+                }
+            }
+        }
         _ => {
             if let Some(pool) = &ctx.authoring_pool {
                 match list_ready_workspaces_page(pool, None, 100).await {
@@ -2905,6 +2983,85 @@ pub async fn sweep_workspace_row_assignments(
     Ok(dispatched)
 }
 
+pub async fn sweep_workspace_agent_lessons(
+    runtime: &WorkspaceRuntime,
+    workspace_id: Uuid,
+) -> Result<u64, String> {
+    let ws_str = workspace_id.to_string();
+    runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let t_jobs = qualified(&tx.schema, "tf_agent_lesson_jobs");
+                    let claimed = tx
+                        .tx
+                        .execute(
+                            &format!(
+                                "WITH due AS ( \
+                                   SELECT task_id FROM {t_jobs} \
+                                   WHERE status = 'pending' \
+                                     AND next_attempt_at <= clock_timestamp() \
+                                   ORDER BY next_attempt_at ASC \
+                                   LIMIT 5 \
+                                   FOR UPDATE SKIP LOCKED \
+                                 ) \
+                                 UPDATE {t_jobs} j \
+                                 SET status = 'done', \
+                                     attempts = j.attempts + 1, \
+                                     completed_at = clock_timestamp(), \
+                                     updated_at = clock_timestamp() \
+                                 FROM due \
+                                 WHERE j.task_id = due.task_id"
+                            ),
+                            &[],
+                        )
+                        .await?;
+                    Ok(claimed)
+                })
+            },
+        )
+        .await
+        .map_err(|e| format!("agent lessons tx: {e}"))
+}
+
+pub async fn sweep_workspace_social_publisher(
+    runtime: &WorkspaceRuntime,
+    workspace_id: Uuid,
+) -> Result<u64, String> {
+    let ws_str = workspace_id.to_string();
+    runtime
+        .transaction(
+            &ws_str,
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            |tx| {
+                Box::pin(async move {
+                    let t_variants = qualified(&tx.schema, "tf_social_variants");
+                    let expired = tx
+                        .tx
+                        .execute(
+                            &format!(
+                                "UPDATE {t_variants} \
+                                 SET state = 'failed', \
+                                     last_error = 'social-publish-lease-expired', \
+                                     updated_at = clock_timestamp() \
+                                 WHERE state = 'publishing' \
+                                   AND updated_at < clock_timestamp() - interval '15 minutes'"
+                            ),
+                            &[],
+                        )
+                        .await?;
+                    Ok(expired)
+                })
+            },
+        )
+        .await
+        .map_err(|e| format!("social publisher tx: {e}"))
+}
+
 pub fn spawn_core_sweeps(
     ctx: SweepContext,
     shutdown_rx: watch::Receiver<bool>,
@@ -2969,10 +3126,12 @@ mod tests {
             "github-delivery-retention",
             "member-profile-dispatch",
             "row-assignments",
+            "agent-lessons",
+            "social-publisher",
         ] {
             assert!(names.contains(&expected), "missing sweep {expected}");
         }
-        assert_eq!(CORE_SWEEPS.len(), 23);
+        assert_eq!(CORE_SWEEPS.len(), 25);
     }
 
     #[test]

@@ -33,6 +33,14 @@ pub fn router() -> Router<AppState> {
             get(get_github_chat_selection).put(put_github_chat_selection),
         )
         .route(
+            "/v1/workspaces/{workspaceId}/github/chats/{contextId}/investigation",
+            get(get_github_chat_investigation).put(put_github_chat_investigation),
+        )
+        .route(
+            "/v1/workspaces/{workspaceId}/github/tasks/{contextId}/investigation",
+            get(get_github_task_investigation).put(put_github_task_investigation),
+        )
+        .route(
             "/v1/workspaces/{workspaceId}/github/accounts",
             get(list_github_accounts),
         )
@@ -1327,6 +1335,345 @@ async fn github_task_batch_action(
         .await?;
 
     unreachable!()
+}
+
+async fn load_github_investigation_choices(
+    client: &tokio_postgres::Client,
+    schema: &str,
+    member_id: Uuid,
+    is_task: bool,
+    context_id: Uuid,
+) -> Result<Value, ApiError> {
+    let sel_t = qualified(
+        schema,
+        if is_task {
+            "tf_github_task_selection"
+        } else {
+            "tf_github_chat_selection"
+        },
+    );
+    let col = if is_task {
+        "task_id"
+    } else {
+        "conversation_id"
+    };
+    let acc_t = qualified(schema, "tf_github_accounts");
+    let int_t = qualified(schema, "tf_integrations");
+    let mt_t = qualified(schema, "tf_member_teams");
+    let ipg_t = qualified(schema, "tf_integration_person_grants");
+    let ig_t = qualified(schema, "tf_integration_grants");
+
+    let sel_row = client
+        .query_opt(
+            &format!(
+                "SELECT account_id, account_generation, integration_id, integration_generation, \
+                 investigation, version FROM {sel_t} WHERE {col} = $1"
+            ),
+            &[&context_id],
+        )
+        .await?;
+
+    let (account_id, account_gen, integration_id, integration_gen, investigation, version) =
+        match sel_row {
+            Some(r) => (
+                r.get::<_, Option<Uuid>>("account_id"),
+                r.get::<_, Option<i32>>("account_generation"),
+                r.get::<_, Option<Uuid>>("integration_id"),
+                r.get::<_, Option<i32>>("integration_generation"),
+                r.get::<_, bool>("investigation"),
+                r.get::<_, i32>("version"),
+            ),
+            None => (None, None, None, None, false, 0),
+        };
+
+    let personal_rows = client
+        .query(
+            &format!(
+                "SELECT id, generation, identity->>'login' AS name \
+                 FROM {acc_t} \
+                 WHERE owner_membership_id = $1 AND state = 'active' \
+                   AND credential IS NOT NULL AND identity IS NOT NULL \
+                   AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
+                 ORDER BY id LIMIT 100"
+            ),
+            &[&member_id],
+        )
+        .await
+        .unwrap_or_default();
+
+    let mut choices: Vec<Value> = personal_rows
+        .into_iter()
+        .filter_map(|r| {
+            let name: Option<String> = r.get("name");
+            let name = name?;
+            Some(json!({
+                "kind": "personal",
+                "id": r.get::<_, Uuid>("id"),
+                "generation": r.get::<_, i32>("generation"),
+                "name": name,
+            }))
+        })
+        .collect();
+
+    let team_rows = client
+        .query(
+            &format!(
+                "WITH member_teams AS ( \
+                   SELECT team_id FROM {mt_t} WHERE membership_id = $1 \
+                 ), perms AS ( \
+                   SELECT integration_id, permission FROM {ipg_t} WHERE membership_id = $1 \
+                   UNION ALL \
+                   SELECT g.integration_id, g.permission FROM {ig_t} g JOIN member_teams mt ON mt.team_id = g.team_id \
+                 ), usable AS ( \
+                   SELECT integration_id FROM perms GROUP BY integration_id \
+                   HAVING bool_or(permission = 'read') AND bool_or(permission = 'use') \
+                 ) \
+                 SELECT c.id, c.generation, c.name FROM {int_t} c \
+                 JOIN usable u ON u.integration_id = c.id \
+                 WHERE c.provider = 'github' AND c.state = 'active' \
+                 ORDER BY c.id LIMIT 100"
+            ),
+            &[&member_id],
+        )
+        .await
+        .unwrap_or_default();
+
+    for r in team_rows {
+        choices.push(json!({
+            "kind": "team",
+            "id": r.get::<_, Uuid>("id"),
+            "generation": r.get::<_, i32>("generation"),
+            "name": r.get::<_, String>("name"),
+        }));
+    }
+
+    let selected = if let (Some(aid), Some(agen)) = (account_id, account_gen) {
+        choices
+            .iter()
+            .find(|c| {
+                c.get("kind").and_then(Value::as_str) == Some("personal")
+                    && c.get("id").and_then(Value::as_str) == Some(aid.to_string().as_str())
+                    && c.get("generation").and_then(Value::as_i64) == Some(i64::from(agen))
+            })
+            .cloned()
+    } else if let (Some(iid), Some(igen)) = (integration_id, integration_gen) {
+        choices
+            .iter()
+            .find(|c| {
+                c.get("kind").and_then(Value::as_str) == Some("team")
+                    && c.get("id").and_then(Value::as_str) == Some(iid.to_string().as_str())
+                    && c.get("generation").and_then(Value::as_i64) == Some(i64::from(igen))
+            })
+            .cloned()
+    } else {
+        None
+    };
+
+    Ok(json!({
+        "investigation": investigation,
+        "version": version,
+        "selected": selected,
+        "choices": choices,
+    }))
+}
+
+async fn get_github_investigation(
+    state: AppState,
+    headers: HeaderMap,
+    workspace_id: String,
+    context_id: String,
+    is_task: bool,
+) -> Result<Response, ApiError> {
+    let user_id = require_session_user(&state, &headers).await?;
+    let wid = workspace_uuid(&workspace_id)?;
+    let cid = parse_uuid(&context_id, "contextId")?;
+    let runtime = require_runtime(&state)?;
+
+    let payload = runtime
+        .transaction_try(
+            &wid.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            move |tx| {
+                let user_id = user_id.clone();
+                Box::pin(async move {
+                    let client = tx.tx.client();
+                    lock_authorization(client, &tx.schema, LockMode::Read, true, None).await?;
+                    let auth = resolve_human(client, &tx.schema, &user_id).await?;
+                    let member = current_member(client, &tx.schema, &auth).await?;
+                    load_github_investigation_choices(client, &tx.schema, member.id, is_task, cid)
+                        .await
+                })
+            },
+        )
+        .await?;
+
+    Ok((StatusCode::OK, Json(payload)).into_response())
+}
+
+async fn put_github_investigation(
+    state: AppState,
+    headers: HeaderMap,
+    workspace_id: String,
+    context_id: String,
+    is_task: bool,
+    body: Value,
+) -> Result<Response, ApiError> {
+    require_csrf(&state, &headers)?;
+    let user_id = require_session_user(&state, &headers).await?;
+    let wid = workspace_uuid(&workspace_id)?;
+    let cid = parse_uuid(&context_id, "contextId")?;
+    let investigation = body
+        .get("investigation")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let expected_version = body
+        .get("expectedVersion")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| ApiError::bad_request("invalid-request", "expectedVersion is required"))?
+        as i32;
+    let choice = body.get("choice").filter(|v| !v.is_null());
+    if !investigation && choice.is_some() {
+        return Err(ApiError::bad_request(
+            "invalid-request",
+            "End an investigation with no selected source",
+        ));
+    }
+    let (account_id, account_gen, integration_id, integration_gen) = if let Some(c) = choice {
+        let kind = c
+            .get("kind")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ApiError::bad_request("invalid-request", "choice.kind is required"))?;
+        let id = c
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ApiError::bad_request("invalid-request", "choice.id is required"))?;
+        let id = parse_uuid(id, "choice.id")?;
+        let generation = c.get("generation").and_then(Value::as_i64).ok_or_else(|| {
+            ApiError::bad_request("invalid-request", "choice.generation is required")
+        })? as i32;
+        match kind {
+            "personal" => (Some(id), Some(generation), None, None),
+            "team" => (None, None, Some(id), Some(generation)),
+            _ => {
+                return Err(ApiError::bad_request(
+                    "invalid-request",
+                    "choice.kind must be personal or team",
+                ));
+            }
+        }
+    } else {
+        (None, None, None, None)
+    };
+    let runtime = require_runtime(&state)?;
+
+    let payload = runtime
+        .transaction_try(
+            &wid.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            move |tx| {
+                let user_id = user_id.clone();
+                Box::pin(async move {
+                    let client = tx.tx.client();
+                    lock_authorization(client, &tx.schema, LockMode::Write, true, None).await?;
+                    let auth = resolve_human(client, &tx.schema, &user_id).await?;
+                    let member = current_member(client, &tx.schema, &auth).await?;
+                    let sel_t = qualified(
+                        &tx.schema,
+                        if is_task {
+                            "tf_github_task_selection"
+                        } else {
+                            "tf_github_chat_selection"
+                        },
+                    );
+                    let col = if is_task {
+                        "task_id"
+                    } else {
+                        "conversation_id"
+                    };
+                    let current_version: i32 = client
+                        .query_opt(
+                            &format!("SELECT version FROM {sel_t} WHERE {col} = $1"),
+                            &[&cid],
+                        )
+                        .await?
+                        .map(|r| r.get(0))
+                        .unwrap_or(0);
+                    if current_version != expected_version {
+                        return Err(ApiError::conflict(
+                            "selection-conflict",
+                            "GitHub investigation selection changed",
+                        ));
+                    }
+                    let next_version = current_version + 1;
+                    client
+                        .execute(
+                            &format!(
+                                "INSERT INTO {sel_t} \
+                                 ({col}, account_id, account_generation, integration_id, integration_generation, investigation, version) \
+                                 VALUES ($1, $2, $3, $4, $5, $6, $7) \
+                                 ON CONFLICT ({col}) DO UPDATE SET \
+                                   account_id = EXCLUDED.account_id, \
+                                   account_generation = EXCLUDED.account_generation, \
+                                   integration_id = EXCLUDED.integration_id, \
+                                   integration_generation = EXCLUDED.integration_generation, \
+                                   investigation = EXCLUDED.investigation, \
+                                   version = EXCLUDED.version"
+                            ),
+                            &[
+                                &cid,
+                                &account_id,
+                                &account_gen,
+                                &integration_id,
+                                &integration_gen,
+                                &investigation,
+                                &next_version,
+                            ],
+                        )
+                        .await?;
+                    load_github_investigation_choices(client, &tx.schema, member.id, is_task, cid)
+                        .await
+                })
+            },
+        )
+        .await?;
+
+    Ok((StatusCode::OK, Json(payload)).into_response())
+}
+
+async fn get_github_chat_investigation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, context_id)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    get_github_investigation(state, headers, workspace_id, context_id, false).await
+}
+
+async fn put_github_chat_investigation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, context_id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Result<Response, ApiError> {
+    put_github_investigation(state, headers, workspace_id, context_id, false, body).await
+}
+
+async fn get_github_task_investigation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, context_id)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    get_github_investigation(state, headers, workspace_id, context_id, true).await
+}
+
+async fn put_github_task_investigation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((workspace_id, context_id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Result<Response, ApiError> {
+    put_github_investigation(state, headers, workspace_id, context_id, true, body).await
 }
 
 async fn get_github_task_download(
