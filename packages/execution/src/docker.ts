@@ -121,6 +121,7 @@ async function docker(args: string[], signal: AbortSignal, input?: unknown, miss
   });
 }
 
+/** Immutable images and operating limits come from the operator, never a chat or a model. */
 export function createDockerExecutionBackend(
   policyInput: ExecutionPolicy,
   optionsInput: DockerExecutionOptions,

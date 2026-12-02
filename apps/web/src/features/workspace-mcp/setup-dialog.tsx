@@ -9,6 +9,8 @@ import {
   DialogTitle,
 } from '@tulipfarm/sprout/dialog';
 
+/** The frame every MCP setup form opens in, so adding a server never pushes content down the page. It opens
+ * from the top, so fields that appear grow it downwards and nothing above them moves. */
 export function SetupDialog({
   title,
   description,

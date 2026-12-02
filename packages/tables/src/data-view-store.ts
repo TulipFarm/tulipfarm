@@ -43,6 +43,7 @@ const viewRowSchema = z
 
 const grantRequestSchema = z.strictObject({ appId: uuidSchema, viewId: uuidSchema });
 
+/** Why a view serves no requests now. A view with none serves whichever release of its app is live. */
 export type DataViewBlocker = 'app-not-serving' | 'not-approved' | 'view-unresolvable';
 
 export type DataViewEntry = DataView & {
@@ -53,9 +54,11 @@ export type DataViewEntry = DataView & {
   approvedBy: string | null;
   approvedAt: Date | null;
   blockers: DataViewBlocker[];
+  /** The table's title and the fields the view lists or tests, for people deciding about the view; null when it is gone. */
   table: { label: string; fields: TableField[] } | null;
 };
 
+/** Sharing a view needs authority over its table: schema management plus every row permission the view uses. */
 async function maySharePermissions(
   tx: TableTransaction,
   sharer: HumanActor,
@@ -69,6 +72,7 @@ async function maySharePermissions(
   return true;
 }
 
+/** The table's current definition, or null when no view may be made of it. */
 async function shareableDefinition(tx: TableTransaction, tableId: string): Promise<TableDefinition | null> {
   if ((await store.workspaceMembersTable(tx))?.coreDefinition.id === tableId) return null;
   const generation = await store.activeGeneration(tx, tableId).catch(error => {
@@ -104,6 +108,7 @@ async function readView(tx: TableTransaction, appId: string, viewId: string) {
   return viewRowSchema.parse(row);
 }
 
+/** The live release of `appId` while the app serves public requests, otherwise null. */
 async function servingRelease(tx: TableTransaction, appId: string) {
   const row = (
     await tx.client.query(
@@ -115,6 +120,7 @@ async function servingRelease(tx: TableTransaction, appId: string) {
   return row?.live_release_id ?? null;
 }
 
+/** The release serving the app now when an admin has approved at least one of its views, otherwise null. */
 export async function dataViewRelease(tx: TableTransaction, appId: string): Promise<string | null> {
   const release = await servingRelease(tx, uuidSchema.parse(appId));
   if (release === null) return null;
@@ -126,6 +132,10 @@ export async function dataViewRelease(tx: TableTransaction, appId: string): Prom
   return rowCount ? release : null;
 }
 
+/**
+ * Everything that stops `view` serving now, in the order a member would fix them. An approval is a recorded decision: it
+ * keeps serving after the people who shared and approved it leave or lose rights, until it is revoked.
+ */
 async function viewBlockers(tx: TableTransaction, view: DataView, approved: boolean) {
   const blockers: DataViewBlocker[] = [];
   if ((await servingRelease(tx, view.appId)) === null) blockers.push('app-not-serving');
@@ -134,6 +144,10 @@ async function viewBlockers(tx: TableTransaction, view: DataView, approved: bool
   return blockers;
 }
 
+/**
+ * Saves a view for a public app under `id`. Only a member who could share the table may describe a view of it. Saving
+ * an id again returns the view saved first.
+ */
 export async function createDataView(
   tx: TableTransaction,
   creator: HumanActor,
@@ -174,6 +188,7 @@ export async function createDataView(
   return readView(tx, view.appId, view.id);
 }
 
+/** Shares a view with its app, for every release. The share serves nothing until an admin approves it. */
 export async function shareDataView(tx: TableTransaction, sharer: HumanActor, input: unknown) {
   const { appId, viewId } = grantRequestSchema.parse(input);
   await currentMember(tx, sharer);
@@ -193,6 +208,7 @@ export async function shareDataView(tx: TableTransaction, sharer: HumanActor, in
   );
 }
 
+/** An admin approves a shared view. Approving twice keeps the first decision. */
 export async function approveDataView(tx: TableTransaction, admin: HumanActor, input: unknown) {
   const { appId, viewId } = grantRequestSchema.parse(input);
   if ((await currentMember(tx, admin)).role !== 'admin') throw new AccessDenied();
@@ -209,6 +225,10 @@ export async function approveDataView(tx: TableTransaction, admin: HumanActor, i
   );
 }
 
+/**
+ * Removes a view's share and approval for every release. It takes the authorization lock for writing, so it waits for
+ * app requests already running and every later request sees the grant gone. Revoking a missing grant does nothing.
+ */
 export async function revokeDataView(tx: TableTransaction, member: HumanActor, input: unknown) {
   const { appId, viewId } = grantRequestSchema.parse(input);
   await lockAuthorization(tx, 'write');
@@ -226,6 +246,7 @@ const entryRowSchema = z.object({
   approved_at: z.date().nullable(),
 });
 
+/** The app's views, oldest first, each with who shared and approved it and what stops it serving. */
 export async function listDataViews(tx: TableTransaction, appId: string, viewId?: string): Promise<DataViewEntry[]> {
   const { rows } = await tx.client.query(
     `SELECT v.id,v.app_id,v.table_id,v.field_ids,v.predicate,v.actions,v.created_by,v.created_at,
@@ -253,6 +274,10 @@ export async function listDataViews(tx: TableTransaction, appId: string, viewId?
   return entries;
 }
 
+/**
+ * The view `actor` may use now: an approved view of the actor's app, which is public and serving, from the release that
+ * is live now. A host still running an older release is refused. A viewer adds nothing.
+ */
 export async function approvedDataView(tx: TableTransaction, actor: AppActor, viewId: string) {
   const view = await readView(tx, actor.appId, uuidSchema.parse(viewId));
   if ((await servingRelease(tx, view.appId)) !== actor.releaseId) throw new AccessDenied();

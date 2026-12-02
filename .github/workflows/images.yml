@@ -43,20 +43,23 @@ jobs:
       matrix:
         include:
           - image: api
-            dockerfile: apps/api-rs/Dockerfile
+            dockerfile: apps/api/Dockerfile
             target: production
           - image: worker
-            dockerfile: apps/worker-rs/Dockerfile
+            dockerfile: apps/worker/Dockerfile
             target: worker
           - image: storage-maintenance
-            dockerfile: apps/storage-worker/Dockerfile.rust
-            target: ''
+            dockerfile: apps/worker/Dockerfile
+            target: storage-maintenance
           - image: render-worker
             dockerfile: apps/render-worker/Dockerfile
             target: render-worker
           - image: browser-host
             dockerfile: apps/browser-host/Dockerfile
             target: browser-host
+          - image: snippet-broker
+            dockerfile: apps/snippet-broker/Dockerfile
+            target: production
           - image: database
             dockerfile: apps/database/Dockerfile
             target: ''

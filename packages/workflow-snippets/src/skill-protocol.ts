@@ -82,5 +82,3 @@ export const skillResultSchema = z
 export type SkillJob = z.infer<typeof skillJobSchema>;
 export type SkillResult = z.infer<typeof skillResultSchema>;
 export type SkillClient = { submit(job: SkillJob): Promise<SkillResult>; available?: () => Promise<boolean> };
-export const skillRuntimeEnabled = (env: NodeJS.ProcessEnv = process.env) =>
-  (env.TULIPFARM_EXECUTION_BACKEND ?? 'off') !== 'off';

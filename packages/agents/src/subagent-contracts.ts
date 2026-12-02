@@ -1,16 +1,26 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
+/** Limits for sub-agents a chat reply starts with `agents.delegate` (specs/agents/PRODUCT.md #16, #55–58). */
 export const subagentLimits = {
+  /** Sub-agents one call may start, and sub-agents one reply may run at once. */
   children: 5,
+  /** The chat is depth 0. Its sub-agents are depth 1, and saved agents they start may delegate down to this depth. */
   depth: 3,
   defaultSeconds: 180,
   minimumSeconds: 30,
+  /** The reply activity has nine minutes, so a sub-agent's limit leaves room for the chat to answer. */
   maximumSeconds: 300,
+  /** Tool calls one helper may make. */
   helperToolCalls: 16,
+  /** Credits a saved-agent child may spend when the chat does not name a smaller budget. */
   savedAgentCredits: 25,
 } as const;
 
+/**
+ * Read-only chat tools a temporary helper may be given. A helper never writes, drafts, or delegates, so the tools it
+ * gets are the intersection of this list, the tools the chat asked for, and the tools the chat itself is offered.
+ */
 export const helperToolNames = [
   'web.search',
   'web.fetch',
@@ -74,9 +84,14 @@ export const delegateCallSchema = z.strictObject({
 });
 export type DelegateCall = z.infer<typeof delegateCallSchema>;
 
+/** `timed-out` and `stopped` sub-agents return partial output as their report. */
 export const subagentOutcomeSchema = z.enum(['done', 'failed', 'timed-out', 'stopped']);
 export type SubagentOutcome = z.infer<typeof subagentOutcomeSchema>;
 
+/**
+ * The idempotency key of the task a saved-agent sub-agent starts: derived from the `agents.delegate` call and the
+ * sub-agent's position, so a retried call reuses the same task.
+ */
 export function delegatedRequestId(callId: string, index: number) {
   if (!Number.isInteger(index) || index < 0 || index >= subagentLimits.children) throw new RangeError('subagent-index');
   const hex = createHash('sha256').update(`agents.delegate:${callId}:${index}`).digest('hex');

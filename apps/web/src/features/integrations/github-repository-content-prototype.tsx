@@ -9,6 +9,7 @@ import { Table, type TableColumn } from '@tulipfarm/sprout/table';
 import { type GitHubKind } from './github-knowledge-api';
 import { PrivateMark } from '@/components/private-mark';
 
+// Prototype only: the API stores content types per source, not per repository.
 export const githubRepositoryPrototypeEnabled =
   import.meta.env.DEV &&
   ['localhost', '127.0.0.1'].includes(window.location.hostname) &&

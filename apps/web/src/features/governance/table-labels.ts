@@ -2,6 +2,7 @@ import { teamLabel, workspaceAdminsLabel } from './team-labels.ts';
 
 type Table = { id: string; name: string; owningTeamId: string };
 
+// Tables can share a name, so collisions read as "Name · Owning team · short id", like the agent table picker.
 export function tableLabels(
   tables: readonly Table[],
   teams: readonly { id: string; name: string }[],

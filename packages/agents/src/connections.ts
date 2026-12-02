@@ -10,6 +10,7 @@ import {
 type Provider = 'google' | 'github' | 'atlassian' | 'trello';
 type App = { name: string; provider: Provider; googleApp?: GoogleApp };
 
+/** The integrations a person can connect from chat, by their Integrations page ID. */
 export const connectableApps = {
   gmail: { name: 'Gmail', provider: 'google', googleApp: 'gmail' },
   'google-calendar': { name: 'Google Calendar', provider: 'google', googleApp: 'calendar' },
@@ -25,6 +26,7 @@ export const connectableApps = {
 export type ConnectableApp = keyof typeof connectableApps;
 export const connectableAppSchema = z.enum(Object.keys(connectableApps) as [ConnectableApp, ...ConnectableApp[]]);
 
+/** `google`, `google:<id>`, `github:<id>`, or `atlassian:<id>`. Trello accounts are Atlassian accounts. */
 export const connectionIdSchema = z.union([
   z.literal('google'),
   z.templateLiteral(['google:', z.uuid()]),
@@ -34,10 +36,13 @@ export const connectionIdSchema = z.union([
 export type ConnectionId = z.infer<typeof connectionIdSchema>;
 
 type AccountState = 'authorizing' | 'active' | 'refreshing' | 'reconnect-required' | 'disconnected';
+/** The account reads chat lists connections with. Each acts for the person and returns no credentials. */
 export type ConnectionServices = {
+  /** Present only when custom MCP connections are enabled. Searches the public MCP registry. */
   mcp?:
     | {
         search(query: string, signal?: AbortSignal): Promise<RegistryEntry[]>;
+        /** Whether this workspace may run npm and PyPI server packages in a hosted sandbox. */
         hosted?(workspaceId: string): Promise<boolean>;
       }
     | undefined;
@@ -88,7 +93,9 @@ export type Connection = {
   email?: string | null;
   state: 'connected' | 'reconnect-required' | 'sign-in-incomplete';
   ownership: 'personal' | 'business' | 'shared';
+  /** Google apps this connection was granted. */
   apps?: ConnectableApp[];
+  /** Atlassian sites or Trello workspaces the account reaches. */
   sites?: string[];
   canDisconnect: boolean;
 };
@@ -106,6 +113,7 @@ const grantedGoogleApps = (scopes: readonly string[]): ConnectableApp[] =>
     return target.googleApp && googleAppScopes[target.googleApp].every(scope => scopes.includes(scope));
   });
 
+/** The person's connections, and which integrations this server can connect. Disconnected accounts are left out. */
 export async function listConnections(services: ConnectionServices, workspaceId: string, userId: string) {
   const googleConfigured = services.google?.availability().configured === true;
   const [googleAccounts, googleLegacy, github, atlassian] = await Promise.all([

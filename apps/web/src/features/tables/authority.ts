@@ -16,6 +16,7 @@ export function concealTableQueries(client: QueryClient, keys: readonly QueryKey
 
 const subscriptions = new WeakMap<QueryClient, Map<string, { users: number; unsubscribe: () => void }>>();
 
+// A denied definition also denies its retained pages, histories and relationship readers.
 export function useTableAuthority() {
   const { runtime, scope } = useFeatureContext();
   const prefix = featureKey(scope, tableKeys.all);

@@ -1,6 +1,11 @@
+export {
+  createEmailSender,
+  emailSenderConfigFromEnv,
+  emailSenderConfigured,
+  type EmailSender,
+  type EmailSenderConfig,
+} from './sender.ts';
+export { createAcsEmailSender, type AcsEmailSenderConfig } from './acs.ts';
+export { createSmtpEmailSender, type SmtpEmailSenderConfig } from './smtp.ts';
 export { renderEmail, type EmailMessage, type RenderedEmail } from './emails.tsx';
 export type { CreditAlertEmailProps, CreditAlertLevel } from './templates/credit-alert-email.tsx';
-export type { InvitationEmailProps } from './templates/invitation-email.tsx';
-export type { MagicLinkEmailProps } from './templates/magic-link-email.tsx';
-export type { PasswordResetEmailProps } from './templates/password-reset-email.tsx';
-export type { TestEmailProps } from './templates/test-email.tsx';

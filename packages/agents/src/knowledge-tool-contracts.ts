@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { knowledgeSourceDependencySchema } from '@tulipfarm/access/source-dependencies';
 
 const kinds = z.enum(['note', 'file', 'google', 'slack', 'github', 'confluence', 'jira', 'conversation']);
+// The knowledge domain validates the exact format; the model schema stays small for provider quotas.
 export const knowledgeCitationIdSchema = z.string();
 const scope = {
   kind: kinds.optional(),
@@ -53,6 +54,7 @@ export const knowledgeToolCallSchema = z.discriminatedUnion('tool', [
         });
     }),
 ]);
+// When the cited revision was indexed and when its source last finished a sync, so answers can say "indexed as of".
 const freshness = {
   indexedAt: z.string().optional(),
   sourceRevision: z.string().nullable().optional(),
@@ -68,6 +70,7 @@ const hitSchema = z.strictObject({
   location: z.string().optional(),
   note: z.string().optional(),
 });
+// Mirrors the Knowledge passage location: the page, slide or sheet a retrieved passage came from.
 const passageLocation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('page'), page: z.number().int().min(1) }),
   z.strictObject({ kind: z.literal('slide'), slide: z.number().int().min(1) }),
@@ -192,6 +195,7 @@ export type KnowledgeToolOutput = {
   result: Record<string, unknown>;
   sources: z.infer<typeof knowledgeSourceDependencySchema>[];
 };
+// Composed by the application with the knowledge domain. Calls use the server-resolved actor.
 export type KnowledgeTools = {
   retrieve: (
     workspaceId: string,

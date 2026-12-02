@@ -11,9 +11,12 @@ import { jsonResponse, readJson, requestSignal } from '@/lib/http';
 import { useFeatureRead } from '@/lib/query';
 
 export type RecentSection = 'chat' | 'projects' | 'agents' | 'agent-tasks' | 'workflows' | 'tables' | 'files';
+/** `pinned` chats lead the chat section, ahead of its fifteen most recent chats. */
 export type RecentItem = { id: string; name: string; pinned?: boolean };
 const recentSchema = z.array(z.object({ id: z.uuid(), name: z.string() })).max(3);
+/** What a section's sidebar read keeps on disk, so a reload lists it before the network answers. */
 export const recentItemsSchema = z.array(z.strictObject({ id: z.string(), name: z.string() })).max(3);
+/** Sections read through their own sidebar endpoint; chats and projects reuse their page's list reads. */
 export const ownRecentSections = ['agents', 'agent-tasks', 'workflows', 'tables', 'files'] as const;
 type OwnRecentSection = (typeof ownRecentSections)[number];
 const domains: Record<RecentSection, string> = {
@@ -65,6 +68,10 @@ export async function loadRecentItems(
   throw new Error('Recent files exceeded the supported read window.');
 }
 
+/**
+ * Chat and project recents read the same first page the Chats and Projects pages show, so the sidebar
+ * shares their request and their copy on disk instead of asking again under its own key.
+ */
 export function useRecentItems(workspaceId: string, section: RecentSection, enabled: boolean) {
   const own = (ownRecentSections as readonly string[]).includes(section) ? (section as OwnRecentSection) : null;
   const chats = useMemo(

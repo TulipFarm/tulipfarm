@@ -4,17 +4,22 @@ import { EmailLinkFallback } from '../components/ui/email-link-fallback.tsx';
 import { EmailSection } from '../components/ui/email-section.tsx';
 import { EmailShell } from '../components/ui/email-shell.tsx';
 import { EmailStrong, EmailText } from '../components/ui/email-text.tsx';
-import { TemplateIf, TemplateIfElse } from '../template-markers.tsx';
 
+/** `low`: 90% of granted credits used. `grace`: the balance reached zero and grace credits are in use. `stopped`: nothing left. */
 export type CreditAlertLevel = 'low' | 'grace' | 'stopped';
 
 export interface CreditAlertEmailProps {
   level: CreditAlertLevel;
   workspaceName: string;
+  /** The true balance in credits; below zero while grace credits are in use. */
   available: number;
+  /** Credits granted so far, or null when not tracked. */
   granted: number | null;
+  /** How far below zero the workspace may spend, in credits, or null without grace. */
   grace: number | null;
+  /** Settings → Usage for the workspace. */
   url: string;
+  /** Where admins write to add credits; without one the button opens Settings → Usage. */
   supportEmail?: string | null;
 }
 
@@ -68,40 +73,28 @@ export function CreditAlertEmail({
       <EmailSection>
         <EmailText>
           Balance: <EmailStrong>{credits(available)}</EmailStrong>
-          <TemplateIf flag="has_granted" when={granted !== null}>
-            {granted !== null ? <> of {credits(granted)} granted so far</> : null}
-          </TemplateIf>
-          .
+          {granted !== null && <> of {credits(granted)} granted so far</>}.
         </EmailText>
-        <TemplateIf flag="has_grace" when={grace !== null}>
-          {grace !== null ? (
+        {grace !== null && (
+          <EmailText>
+            Grace credits: <EmailStrong>{amount(graceLeft)}</EmailStrong> of {credits(grace)} left. Work stops when they
+            run out.
+          </EmailText>
+        )}
+        {level !== 'low' && <EmailText>Storage is still charged each day, so the balance can keep falling.</EmailText>}
+        {supportEmail ? (
+          <>
             <EmailText>
-              Grace credits: <EmailStrong>{amount(graceLeft)}</EmailStrong> of {credits(grace)} left. Work stops when
-              they run out.
+              To add credits, email <EmailStrong>{supportEmail}</EmailStrong>. See usage in Settings → Usage.
             </EmailText>
-          ) : null}
-        </TemplateIf>
-        <TemplateIf flag="not_low" when={level !== 'low'}>
-          <EmailText>Storage is still charged each day, so the balance can keep falling.</EmailText>
-        </TemplateIf>
-        <TemplateIfElse
-          flag="has_support_email"
-          when={Boolean(supportEmail)}
-          then={
-            <>
-              <EmailText>
-                To add credits, email <EmailStrong>{supportEmail}</EmailStrong>. See usage in Settings → Usage.
-              </EmailText>
-              <EmailLinkFallback label="Usage:" href={url} />
-            </>
-          }
-          otherwise={
-            <>
-              <EmailText>See usage and add credits in Settings → Usage.</EmailText>
-              <EmailLinkFallback label="Button not working? Paste this link into your browser:" href={url} />
-            </>
-          }
-        />
+            <EmailLinkFallback label="Usage:" href={url} />
+          </>
+        ) : (
+          <>
+            <EmailText>See usage and add credits in Settings → Usage.</EmailText>
+            <EmailLinkFallback label="Button not working? Paste this link into your browser:" href={url} />
+          </>
+        )}
         <EmailText variant="muted">
           You get this email because you are an admin of {workspaceName}. We send it once each time the balance crosses
           this level.
@@ -110,15 +103,3 @@ export function CreditAlertEmail({
     </EmailShell>
   );
 }
-
-CreditAlertEmail.PreviewProps = {
-  level: 'low',
-  workspaceName: 'Acme Operations',
-  available: 120,
-  granted: 1200,
-  grace: 200,
-  url: 'https://app.tulipfarm.ai/acme/settings/usage',
-  supportEmail: null,
-} satisfies CreditAlertEmailProps;
-
-export default CreditAlertEmail;

@@ -256,6 +256,7 @@ test('a document image is embedded, fitted to the text width, and renders the sa
   const zip = await JSZip.loadAsync(first);
   assert.equal(Object.keys(zip.files).filter(name => name.startsWith('word/media/')).length, 1);
   const xml = await entry(first, 'word/document.xml');
+  // 602 × 301 px and 151 × 75 px, in EMUs (9525 per pixel at 96 dpi).
   assert.match(xml, /<wp:extent cx="5734050" cy="2867025"\/>/);
   assert.match(xml, /<wp:extent cx="1438275" cy="714375"\/>/);
   assert.match(xml, /descr="Revenue by quarter"/);
@@ -272,6 +273,7 @@ test('a slide image keeps its shape inside its block and is never enlarged', asy
   assert.equal(Object.keys(zip.files).filter(name => name.startsWith('ppt/media/')).length, 1);
   const slide = await entry(first, 'ppt/slides/slide1.xml');
   assert.match(slide, /descr="Team photo"/);
+  // 200 × 100 px at 96 dpi is 1905000 × 952500 EMU.
   assert.match(slide, /<a:ext cx="1905000" cy="952500"\/>/);
   assert.deepEqual(await renderOfficeDocument('pptx', spec, images(200, 100)), first);
 });

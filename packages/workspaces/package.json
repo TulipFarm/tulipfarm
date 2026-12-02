@@ -51,10 +51,6 @@
       "types": "./dist/chat-objects.d.ts",
       "default": "./dist/chat-objects.js"
     },
-    "./credentials": {
-      "types": "./dist/credentials.d.ts",
-      "default": "./dist/credentials.js"
-    },
     "./object-storage": {
       "types": "./dist/object-storage.d.ts",
       "default": "./dist/object-storage.js"

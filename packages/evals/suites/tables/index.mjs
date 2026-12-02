@@ -1,3 +1,5 @@
+// Moved from packages/agents/test/table-proposal.eval.mjs: how well the chat agent writes a valid tables.propose
+// payload. A case passes when the agent produces a pending schema proposal, which is its approval request.
 import { randomUUID } from 'node:crypto';
 import { chatPaths } from '../paths.mjs';
 

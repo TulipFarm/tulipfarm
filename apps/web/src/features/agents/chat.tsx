@@ -27,6 +27,7 @@ export function AgentChat({
   workspaceId: string;
   detail: AgentDetail;
   concealed: boolean;
+  /** Offer "Save as eval" for a request this member sent from this page. */
   canSaveEval: boolean;
 }) {
   const [prompt, setPrompt] = useState('');

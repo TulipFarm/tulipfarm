@@ -21,6 +21,7 @@ async function environment(t) {
   t.after(() => f.close());
   const { db, runtime, workspace: w, table } = f;
   const admin = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+  // Any workspace table the requester can see enters the chat's inventory sources.
   const team = randomUUID();
   await db.platform.query(`INSERT INTO ${table('tf_teams')} (id,name) VALUES ($1,'Operations')`, [team]);
   await db.platform.query(`INSERT INTO ${table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2)`, [
@@ -71,6 +72,7 @@ async function environment(t) {
     ...(triggers.length ? { prompt: 'Check in.' } : {}),
     triggers,
   });
+  /** One chat turn as the worker runs it: inventory sources, then each tool's sources feed the next call. */
   async function chatDraft(calls, draftCall) {
     const chatId = randomUUID();
     await f.store.create(w.id, admin.userId, { chatId, commandId: randomUUID() });
@@ -124,6 +126,7 @@ async function environment(t) {
     const read = await tasks.read(w.id, admin.userId, task.id);
     return read.status;
   }
+  /** The manual builder path: save a setup draft, publish it with activation, and let Soul accept it. */
   async function builderAgent(name) {
     const agentId = randomUUID();
     const draft = await setup.saveDraft(w.id, admin.userId, agentId, {

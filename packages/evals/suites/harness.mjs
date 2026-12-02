@@ -1,3 +1,5 @@
+// Drives the real chat path for internal eval suites: a disposable workspace, the conversation executor and
+// `inferWithTools`, with every tool call routed through the eval effects layer.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { calculateModelCost } from '@tulipfarm/config';
@@ -8,6 +10,7 @@ import { modelEnvironment } from '../../agents/src/model-environment.ts';
 import { createChatTools, isExternalTool, readOnlyCall } from '../../agents/src/tools.ts';
 import { createEffects } from '../src/effects.ts';
 
+// Chat tools whose call asks the person to review or approve a change rather than making it.
 const approvalTools = new Set([
   'rows.create',
   'rows.create.batch',
@@ -25,12 +28,14 @@ function planToken() {
   return copilotToken;
 }
 
+/** The inference route for a catalog model. Copilot and other plan models use EVALS_COPILOT_TOKEN or `gh auth token`. */
 export function routeFor(model) {
   const route = modelEnvironment().route(model);
   if (!route) throw new Error(`Model ${model} is not in the catalog or its server credentials are not set`);
   return isPlanRoute(route) ? { ...route, accessToken: planToken() } : route;
 }
 
+/** Provider cost of one request in picodollars; 0 when the model has no price, such as a plan model. */
 export function priceFor(model, usage) {
   if (usage.kind !== 'known') return 0;
   const env = modelEnvironment();
@@ -63,6 +68,7 @@ function meterFor(model, meter) {
   };
 }
 
+/** A judge on `model` through the same chat path, with no tools. */
 export function chatJudge(model) {
   return async ({ system, user }) => {
     const spent = { requests: 0, inputTokens: 0, outputTokens: 0, picoUsd: 0 };
@@ -84,6 +90,13 @@ export function chatJudge(model) {
   };
 }
 
+/**
+ * Opens a disposable workspace and returns a driver for `runEvals`.
+ *
+ * - `setup(fixture)` prepares the workspace, such as teams.
+ * - `allowedTools`, when set, refuses every other tool the way the original table eval did.
+ * - `liveWrites` lists write tools that may run for real in this disposable workspace.
+ */
 export async function chatHarness({ setup, allowedTools, liveWrites } = {}) {
   const f = await conversationFixture();
   try {

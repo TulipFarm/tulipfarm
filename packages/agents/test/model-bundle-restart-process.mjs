@@ -1,3 +1,4 @@
+// One worker lifetime under the model catalog in MODEL_CATALOG_FILE: registers its bundle, then processes a task.
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 const input = JSON.parse(process.env.MODEL_BUNDLE_RESTART_INPUT);

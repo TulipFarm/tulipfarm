@@ -66,6 +66,7 @@ type GenerationErrorCode =
   | 'recovery-expired';
 export class GenerationError extends Error {
   readonly code: GenerationErrorCode;
+  /** The unique key's fields when a write collides with another row's values. */
   readonly fieldIds: string[] | undefined;
   constructor(code: GenerationErrorCode, fieldIds?: string[]) {
     super(code);
@@ -80,6 +81,10 @@ export { tasksTable };
 const idsSchema = z.array(z.uuid());
 
 let lastHistoryOrder = 0n;
+/**
+ * A UUIDv7 whose millisecond time and 12-bit sequence never decrease within this process. One transaction, such as an
+ * import page, gives all its history entries the same created_at, so the ID is what keeps them in write order.
+ */
 export function historyId() {
   const now = BigInt(Date.now()) << 12n;
   const order = (lastHistoryOrder = now > lastHistoryOrder ? now : lastHistoryOrder + 1n);
@@ -117,6 +122,7 @@ export async function activeGeneration(tx: GenerationTransaction, tableId: strin
   return currentTableGeneration(tx, tableId, false);
 }
 
+/** The table's current fields, archived or not. Only reads may use it: an archived table's rows can't change. */
 export async function readableGeneration(tx: GenerationTransaction, tableId: string): Promise<Generation> {
   return currentTableGeneration(tx, tableId, true);
 }
@@ -303,6 +309,7 @@ function fieldSql(field: TableField) {
   return `${name} ${sqlType(field)}${field.required ? ' NOT NULL' : ''}${checks.map(check => ` CHECK (${check})`).join('')}`;
 }
 
+// Maintenance credentials only. Approval and schema authority belong to the caller.
 export async function createGeneration(
   tx: GenerationTransaction,
   input: { id?: string; definition: unknown; revision: string },
@@ -641,6 +648,7 @@ export async function writePhysicalRecord(
   await writePhysicalRecordUnchecked(tx, generation, record);
 }
 
+/** A newly set Person or agent value must name a current member or a saved, undeleted agent. Unchanged values may point at former ones. */
 export async function requireActorValues(
   tx: GenerationTransaction,
   generation: Generation,
@@ -734,6 +742,7 @@ export async function prepareRecordDeletion(tx: GenerationTransaction, tableId: 
     ).rowCount
   )
     throw new GenerationError('linked-record');
+  // Snapshots retain relationship values; inactive indexes must not keep live-identity FKs.
   await tx.client.query(
     `DELETE FROM ${table(tx, 'tf_table_generation_links')} WHERE source_table=$1 AND source_row=$2`,
     [tableId, recordId],
@@ -754,6 +763,7 @@ type MutationInput = {
   writtenFieldIds?: string[];
   imported?: boolean;
   restoration?: Restoration;
+  /** Set only by the assignment service, the one writer of a task's Run state. */
   system?: boolean;
 };
 
@@ -783,6 +793,7 @@ export async function persistMutation(tx: GenerationTransaction, input: Mutation
   return result;
 }
 
+/** A deleted task's subtasks stay, with an empty Parent task. */
 async function detachSubtasks(tx: GenerationTransaction, input: MutationInput) {
   const children = idsSchema.parse(
     (
@@ -811,6 +822,7 @@ async function detachSubtasks(tx: GenerationTransaction, input: MutationInput) {
   }
 }
 
+/** Writes a row's Run state on behalf of the assignment service. Does nothing outside Tasks or when unchanged. */
 export async function writeRunState(
   tx: GenerationTransaction,
   input: { tableId: string; recordId: string; state: RunState | null },
@@ -836,6 +848,7 @@ export async function writeRunState(
   });
 }
 
+/** The welcome task's placeholder text, shown as TUL-000. */
 export const welcomeTask = Object.freeze({
   title: 'Welcome to Tasks',
   description: [
@@ -847,6 +860,10 @@ export const welcomeTask = Object.freeze({
   ].join('\n'),
 });
 
+/**
+ * Creates the workspace's welcome task, TUL-000, once. Does nothing before task keys are installed or after the
+ * welcome task was created, even if someone deleted it since. Returns the new row's ID, or null.
+ */
 export async function ensureWelcomeTask(tx: GenerationTransaction) {
   if (!(await taskKeysReady(tx))) return null;
   const registration = await tasksTable(tx);
@@ -873,6 +890,7 @@ export async function ensureWelcomeTask(tx: GenerationTransaction) {
     tableId,
     welcomeTaskNumber,
   ]);
+  // A field someone added and made required has no value to give, so such a workspace goes without the welcome task.
   if (taken.rowCount || generation.definition.fields.some(field => field.required && field.id !== taskFields.title))
     return null;
   await persistMutationUnchecked(tx, {
@@ -908,6 +926,8 @@ async function persistMutationUnchecked(tx: GenerationTransaction, input: Mutati
       ? input.writtenFieldIds
       : generation.definition.fields.map(field => field.id);
   const versions = Object.fromEntries(written.map(id => [fieldIdSchema.parse(id), token]));
+  // Fold the active generation's staged versions into the first subsequent write.
+  // Later writes use the identity row because its token no longer matches base_token.
   await tx.client.query(
     `INSERT INTO ${table(tx, 'tf_table_identities')} AS i(table_id,row_id,token,live,incarnation,field_versions) VALUES($1,$2,$3,$4,$3,$5) ON CONFLICT(table_id,row_id) DO UPDATE SET token=EXCLUDED.token,live=EXCLUDED.live,incarnation=CASE WHEN i.live AND EXCLUDED.live THEN i.incarnation ELSE EXCLUDED.incarnation END,field_versions=COALESCE((SELECT v.field_versions FROM ${table(tx, 'tf_table_generation_versions')} v WHERE v.generation_id=$6 AND v.row_id=i.row_id AND v.base_token=i.token),i.field_versions) || EXCLUDED.field_versions,updated_at=clock_timestamp()`,
     [generation.table_id, recordId, token, values !== null, versions, generation.id],
@@ -1177,6 +1197,7 @@ export async function refreshWorkspaceMemberAccess(
   return 'applied';
 }
 
+// The online executor supplies already transformed values and the source identity token.
 export async function writeGenerationRecord(
   tx: GenerationTransaction,
   input: { generationId: string; recordId: string; token: string; values: unknown },

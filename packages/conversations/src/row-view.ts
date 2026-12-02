@@ -46,6 +46,7 @@ const getCallSchema = z.object({
 });
 const recordIdentity = z.object({ id: z.uuid() });
 
+/** Saved execution output supplies the normalized filter, never a model-authored display snapshot. */
 export function rowViewForReceipt(row: {
   id: string;
   tool: string;
@@ -113,6 +114,7 @@ const writeOutputSchema = z.object({
   result: z.union([writtenRecord, z.object({ records: z.array(writtenRecord).min(1).max(100) })]),
 });
 
+/** Identifies the rows a completed write committed. Only IDs leave the receipt; the canvas rereads current values. */
 export function rowChangeForReceipt(row: {
   id: string;
   tool: string;

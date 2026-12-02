@@ -81,6 +81,7 @@ export function valueDescription(value: z.infer<typeof valueSchema>, steps: Defi
 export { comparisonWords, filterPhrase, recordScheduleDescription } from './definition-description';
 import { comparisonWords, filterPhrase, recordScheduleDescription } from './definition-description';
 
+/** Describes a condition and its two branches. An empty branch skips the other branch's steps, so it names those. */
 export function conditionDescription(step: ConditionStep, steps: Definition['steps']) {
   const { when } = step;
   const condition = `If ${valueDescription(when.left, steps)} ${comparisonWords[when.op]}${'right' in when ? ` ${valueDescription(when.right, steps)}` : ''}`;
@@ -102,6 +103,7 @@ export function conditionDescription(step: ConditionStep, steps: Definition['ste
 }
 
 type Body<K extends Trigger['kind']> = Omit<Extract<Trigger, { kind: K }>, 'id' | 'label'>;
+/** Settings of a new trigger of each kind. Record and row triggers have none until a table is chosen. */
 export function defaultTriggerBody(kind: Trigger['kind']): TriggerBody | null {
   switch (kind) {
     case 'once':
@@ -123,6 +125,7 @@ export function defaultTriggerBody(kind: Trigger['kind']): TriggerBody | null {
   }
 }
 
+/** Edits one trigger's settings. Its kind is fixed; a different kind is a different trigger. */
 export function TriggerSettings({
   workspaceId,
   kind,
@@ -836,6 +839,7 @@ function RecordDate({
     const kept = next?.find(item => item.kind === field?.kind) ?? next?.[0];
     setPendingTable(id);
     setAmountText(null);
+    // Once saved as a record trigger, the draft stays complete by moving to a matching field of the new table.
     if (trigger && kept) {
       report(undefined);
       onChange({

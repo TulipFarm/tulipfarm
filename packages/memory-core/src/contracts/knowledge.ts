@@ -62,12 +62,14 @@ export const knowledgeCitationSchema = z.strictObject({
   accessEpoch: z.number().int().positive(),
   ordinal: z.number().int().min(0).max(4095),
 });
+/** Where a passage or an unread part sits in its original. Absent for documents without pages, slides or sheets. */
 export const knowledgeLocationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('page'), page: z.number().int().min(1) }),
   z.strictObject({ kind: z.literal('slide'), slide: z.number().int().min(1) }),
   z.strictObject({ kind: z.literal('sheet'), sheet: z.number().int().min(1), name: z.string().max(256) }),
 ]);
 export type KnowledgeLocation = z.infer<typeof knowledgeLocationSchema>;
+/** The page, slide or sheet of a stored chunk offset; a whole-passage offset has none. */
 export function knowledgeLocationOf(offset: unknown): KnowledgeLocation | undefined {
   const parsed = knowledgeLocationSchema.safeParse(offset);
   return parsed.success ? parsed.data : undefined;
@@ -79,6 +81,7 @@ export const knowledgeGapSchema = z.object({
   location: knowledgeLocationSchema.optional(),
   label: z.string(),
 });
+/** Parts of the latest publication Knowledge could not read: the full count and the first few. */
 export const knowledgeGapsSchema = z.object({
   count: z.number().int().min(0),
   items: z.array(knowledgeGapSchema).max(knowledgeGapLimit),
@@ -94,6 +97,7 @@ const documentBase = z.object({
   canRetry: z.boolean(),
   gaps: knowledgeGapsSchema.optional(),
 });
+/** Where Bud learned a note from, for notes it saved on its own from the member's chat or task. */
 export const knowledgeLearnedSchema = z.strictObject({
   from: z.enum(['chat', 'task']),
   sourceId: uuid,
@@ -109,6 +113,8 @@ export const knowledgeDocumentSchema = z.discriminatedUnion('kind', [
   }),
   documentBase.extend({ kind: z.literal('file'), fileId: uuid }),
 ]);
+// When the cited revision was indexed. sourceRevision is the provider's own version marker (absent for notes and Files);
+// sourceSyncedAt is the source's last completed sync (absent before the first one and for sources that never sync).
 export const knowledgeFreshnessSchema = z.object({
   indexedAt: z.iso.datetime(),
   observedAt: z.iso.datetime(),
@@ -122,6 +128,7 @@ export const knowledgeHitSchema = z.object({
   citation: knowledgeCitationSchema,
   freshness: knowledgeFreshnessSchema.optional(),
   location: knowledgeLocationSchema.optional(),
+  /** True when the cited revision has parts Knowledge could not read. */
   coverageGaps: z.boolean().optional(),
 });
 export const knowledgeSearchResultSchema = z.object({

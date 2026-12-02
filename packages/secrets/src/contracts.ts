@@ -78,6 +78,7 @@ export function parseValue(kind: SecretKind, input: unknown): SecretValue {
   return value;
 }
 
+/** The parts of a value, for reflection checks. */
 export function valueParts(value: SecretValue): string[] {
   return 'value' in value ? [value.value] : [value.username, value.password];
 }
@@ -87,6 +88,7 @@ export type Destination = { kind: 'host'; value: string } | { kind: 'endpoint'; 
 const addressesOf = (privateHosts: readonly PrivateHost[]): DestinationAddresses =>
   privateHosts.length ? { privateHosts } : 'public';
 
+/** A destination may name a host on the operator's private host list while it is listed (API calls P13). */
 export function normalizeDestination(input: DestinationInput, privateHosts: readonly PrivateHost[] = []): Destination {
   try {
     if (input.kind === 'endpoint')
@@ -114,6 +116,10 @@ export function normalizeDestinations(
   return [...unique.values()].sort((a, b) => `${a.kind}:${a.value}`.localeCompare(`${b.kind}:${b.value}`));
 }
 
+/**
+ * True when a secret with these destinations may be sent to `url`. A private host must be on the current list, so
+ * one the operator removed is denied while its secrets stay saved.
+ */
 export function destinationAllows(
   destinations: readonly Destination[],
   url: string,
@@ -130,6 +136,7 @@ export function destinationAllows(
   try {
     endpoint = normalizeEndpoint(url, addresses);
   } catch {
+    // A request may carry query keys, such as `code`, that an endpoint destination cannot name.
     endpoint = null;
   }
   return destinations.some(destination =>
@@ -164,6 +171,7 @@ export type SecretGrant = z.infer<typeof grantSchema>;
 export const secretNameSchema = z.string().trim().min(1).max(80);
 
 export const MAX_VARIABLE_NAME_LENGTH = 64;
+/** The environment-variable style name a secret is handed to code under, such as `STRIPE_KEY`. */
 export const variableNameSchema = z
   .string()
   .trim()
@@ -178,6 +186,7 @@ const variableNameSuffixes: Record<SecretKind, string> = {
   header: '_HEADER',
 };
 
+/** Suggests a variable name from a secret's name and kind: "Stripe" and `api-key` give `STRIPE_KEY`. */
 export function suggestVariableName(name: string, kind: SecretKind): string {
   let slug = name
     .normalize('NFKD')
@@ -190,6 +199,7 @@ export function suggestVariableName(name: string, kind: SecretKind): string {
   return slug.slice(0, MAX_VARIABLE_NAME_LENGTH - suffix.length).replace(/_+$/, '') + suffix;
 }
 
+/** `base` for 1, else `base_2`, `base_3` and so on, shortened to fit. */
 export function numberedVariableName(base: string, number: number): string {
   const suffix = number > 1 ? `_${number}` : '';
   return base.slice(0, MAX_VARIABLE_NAME_LENGTH - suffix.length).replace(/_+$/, '') + suffix;
@@ -210,6 +220,7 @@ export const createSecretInputSchema = z.strictObject({
 });
 export type CreateSecretInput = z.input<typeof createSecretInputSchema>;
 
+/** Renames a secret, its friendly name, its variable name or both. */
 export const secretNamesInputSchema = z
   .strictObject({ name: secretNameSchema.optional(), variableName: variableNameSchema.optional() })
   .refine(input => input.name !== undefined || input.variableName !== undefined, 'Give a name or a variable name');
@@ -245,6 +256,7 @@ export type SecretEvent = {
   createdAt: string;
 };
 
+/** What an agent asks for (P1-P3, P41). */
 export const secretRequestInputSchema = z
   .strictObject({
     purpose: z.string().trim().min(1).max(500),

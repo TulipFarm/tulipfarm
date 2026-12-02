@@ -268,9 +268,11 @@ function BuilderTableScope({
   );
 }
 
+/** A table picked in the data scope but not yet added with "Add table access". */
 export type PendingTable = { assetId: string; permissions: RecordPermission[] };
 export const noPendingTable: PendingTable = { assetId: '', permissions: ['table.row.read'] };
 
+/** Business tables and other assets an agent may use, as offered in the builder's "What data it can use" step. */
 export function AgentDataScope({
   workspaceId,
   teams,
@@ -289,6 +291,7 @@ export function AgentDataScope({
   disabled: boolean;
   onAdd: (assetId: string, permissions: Policy['limits'][number]['permissions']) => void;
   onRemove: (assetId: string) => void;
+  /** Lets the parent save a picked table without "Add table access". */
   pending?: PendingTable;
   onPendingChange?: (pending: PendingTable) => void;
 }) {
@@ -361,6 +364,7 @@ export function AgentDataScope({
   );
 }
 
+/** Adds an asset's permissions to a scope, merging with any it already has. */
 export function withScopeEntry(
   entries: Policy['limits'],
   assetId: string,

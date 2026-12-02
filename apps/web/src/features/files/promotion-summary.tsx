@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+/** The destination and audience shown before a file's text is added anywhere. */
 export function PromotionSummary({ destination, audience }: { destination: ReactNode; audience: ReactNode }) {
   return (
     <dl className="space-y-2 rounded-lg border px-3 py-3 text-sm">

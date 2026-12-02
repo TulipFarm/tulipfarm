@@ -76,6 +76,7 @@ test('a first reply is delivered before its title, which then saves once and nev
     const firstWork = await send(titled);
     assert.deepEqual(await executor.processReply(firstWork), { outcome: 'completed', title: { titleRevision: 1 } });
     assert.ok(inputs.every(input => !('generateTitle' in input)));
+    // The reply is complete and visible while the chat still has its placeholder title.
     assert.equal(await delivered(titled, firstWork.turnId), 'completed');
     assert.equal((await store.read(w.id, w.userId, titled)).title, placeholder);
     const titleWork = { ...firstWork, titleRevision: 1 };
@@ -158,6 +159,7 @@ test('a first turn that fails for good still gets its generated title once, and 
     assert.deepEqual(failed, { outcome: 'failed', title: { titleRevision: 1, generation: 1 } });
     const titleWork = { ...work, ...failed.title };
     assert.equal((await titles.request(titleWork)).text, placeholder);
+    // The reply's own generation no longer names the turn, so stale title work finds nothing.
     assert.equal(await titles.request({ ...work, titleRevision: 1 }), null);
     assert.equal(await titles.save(titleWork, 'Customer follow-ups'), 'generated');
     assert.equal(await titles.request(titleWork), null);

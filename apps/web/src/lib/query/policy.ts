@@ -11,6 +11,7 @@ export function errorStatus(error: unknown): number | undefined {
     : undefined;
 }
 
+/** The status of a failed read that means its resource or access is gone, which clears its cached data. */
 export function deniedStatus(error: unknown) {
   const status = errorStatus(error);
   if (typeof error === 'object' && error !== null && 'accessLost' in error && error.accessLost === false)
@@ -18,9 +19,11 @@ export function deniedStatus(error: unknown) {
   return status === 401 || status === 403 || status === 404 ? status : undefined;
 }
 
+// While a release updates a workspace, requests keep retrying for about as long as the update usually takes.
 export const updatingRetryMs = 5000;
 export const updatingRetries = 60;
 
+/** Whether the API said the workspace is still taking a release's update, which clears up by itself. */
 export function workspaceUpdating(error: unknown) {
   return (
     errorStatus(error) === 503 &&
@@ -31,6 +34,7 @@ export function workspaceUpdating(error: unknown) {
   );
 }
 
+// A rate-limited read says when to come back, so it waits out the limit window instead of failing the page.
 export const rateLimitedRetries = 5;
 
 export function retryRead(failures: number, error: unknown) {
@@ -65,6 +69,7 @@ export function readState<T>(result: {
 }): ReadState<T> {
   const status = deniedStatus(result.error);
   if (status !== undefined) return { kind: 'unavailable', status };
+  // A retry in progress clears `error`; the last failure says whether the workspace is still updating.
   if (workspaceUpdating(result.error ?? (result.isFetching ? result.failureReason : null))) {
     if (result.data !== undefined && result.isFetching)
       return { kind: 'ready', data: result.data, refreshing: true, error: null };

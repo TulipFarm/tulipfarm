@@ -38,6 +38,7 @@ const taskOnlyTools = [
   'knowledge.read',
   'knowledge.retrieve',
   'images.generate',
+  // Grants browser.handoff, browser.signIn and browser.upload with it.
   'browser.act',
   'coding.run',
 ] as const;
@@ -84,6 +85,7 @@ export function agentToolRuntimeDescription(tool: string) {
   return labels.length ? `Available to ${labels.join(', ')}.` : 'Unavailable to saved-agent runtimes.';
 }
 
+/** Granting `browser.act` grants the other browser tools with it. */
 export function withBrowserGrant<T extends string>(
   tools: readonly T[],
 ): (T | 'browser.handoff' | 'browser.signIn' | 'browser.upload')[] {

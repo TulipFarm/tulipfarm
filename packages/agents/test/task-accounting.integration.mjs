@@ -24,6 +24,7 @@ import { latestGeneration, settleAttempt } from '../src/continuity.ts';
 import { registerExtension } from '@tulipfarm/extensions';
 import { hostedCreditPricingExtension } from '../../workspace-storage/test/hosted-credit-pricing.mjs';
 
+// Budget and balance assertions here count whole credits, so they use the hosted price.
 await registerExtension(hostedCreditPricingExtension, { app: 'worker', env: {} });
 
 test('task accounting preserves work, authority and crash reservations', { timeout: 600000 }, async t => {
@@ -177,6 +178,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.fail('boundary not reached');
   };
   const engine = createTaskRuntime(runtime, model);
+  // One attempt's hold: its request bytes, including the rows.get and rows.update tool schemas, priced as input tokens.
   const heldReservation = '25000000000000';
 
   await t.test('failed admitted reads consume the limit once across replay', async () => {
@@ -280,6 +282,11 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     );
   });
   await t.test('API discovery settles paused late usage after rollback without business work', async () => {
+    const { createRequire } = await import('node:module');
+    const require = createRequire(new URL('../../../apps/api/package.json', import.meta.url));
+    const Fastify = require('fastify'),
+      { Pool } = require('pg');
+    const { registerTableDispatch } = await import('../../../apps/api/dist/table-dispatch.js');
     const task = await start();
     const response = Promise.withResolvers();
     let rollback = false,
@@ -324,28 +331,38 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     await delay(50);
     assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: heldReservation });
     await markWorkspaceReady(db.platform, w.id);
+    const pool = new Pool({ connectionString: db.connectionString, options: '-c search_path=app' });
+    const app = Fastify({ logger: false });
     let dispatches = 0;
-    let stopped = false;
-    const sweep = async () => {
-      const pending = await recovery.pending(w.id);
-      if (pending.includes(task.id)) {
-        dispatches++;
-        await recovery.process(w.id, task.id);
-      }
-    };
-    const timer = setInterval(() => {
-      if (!stopped) void sweep();
-    }, 250);
-    void sweep();
+    registerTableDispatch(app, {
+      pool,
+      runtime,
+      temporal: {
+        connection: { withDeadline: (_deadline, action) => action() },
+        client: {
+          workflow: {
+            start: async (name, options) => {
+              if (name === 'agentTaskStep' && options.args[1] === task.id) {
+                dispatches++;
+                await recovery.process(...options.args);
+              }
+            },
+          },
+        },
+      },
+    });
     try {
+      await app.ready();
+      // Discovery runs on an interval; poll for the settlement rather than guessing how long a loaded host needs.
       for (const deadline = Date.now() + 120000; (await state(task.id)).cost.heldCreditUnits !== '0';) {
         assert.ok(Date.now() < deadline, 'discovery did not settle the late usage');
         await delay(250);
       }
-      await delay(1000);
+      // Keep discovery running so a repeated dispatch would show up in the count below.
+      await delay(4500);
     } finally {
-      stopped = true;
-      clearInterval(timer);
+      await app.close();
+      await pool.end();
     }
     const settled = await state(task.id);
     assert.deepEqual(settled.cost, { chargedCreditUnits: '1000000000000', heldCreditUnits: '0' });
@@ -429,6 +446,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         ).rows[0].pending,
         true,
       );
+      // Expire the lease directly, so a slow test host cannot let it lapse before the live checks above.
       await db.platform.query(
         `UPDATE ${table('tf_model_attempts')} SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`,
         [attempt],

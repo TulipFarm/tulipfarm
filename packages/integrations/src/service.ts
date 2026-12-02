@@ -65,6 +65,7 @@ function auditActorId(actor: Actor) {
   }
 }
 
+/** The member who receives a new integration's grants: the person, or the member who delegated the agent run. */
 async function creatorMembership(tx: AuthorizationTransaction, actor: Actor) {
   switch (actor.kind) {
     case 'human':

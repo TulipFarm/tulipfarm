@@ -97,6 +97,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         const projects = createProjectMembership(runtime);
         const projectId = randomUUID();
         await projects.create(one.id, owner.userId, { id: projectId, name: 'Knowledge integration' });
+        // Admin status grants no project access; the owner appoints the admin as a manager explicitly.
         await assert.rejects(projects.read(one.id, other.userId, projectId), AccessDenied);
         await projects.member(one.id, owner.userId, projectId, {
           membershipId: other.membershipId,
@@ -616,6 +617,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       await service.manageSource(one.id, owner, sourceId, 'remove');
       await matches('delete');
 
+      // Moves a total to `gap` below its limit and returns how to move it back.
       const near = async (column, limit, gap) => {
         const offset = limit - gap - Number((await counted())[column]);
         await shift(column, offset);

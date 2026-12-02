@@ -26,6 +26,7 @@ export function parseCatalogSnapshot(value: unknown, scope: WorkspaceScope, now 
     : null;
 }
 
+/** IDB transactions serialize writes and deletion; current() also fences delayed opens. */
 export function createCatalogPersistence(factory: IDBFactory | undefined = globalThis.indexedDB) {
   const open = indexedDatabase(factory, 'tulipfarm-model-catalog', 1, db => {
     db.createObjectStore('catalogs');
@@ -75,7 +76,9 @@ export function createCatalogPersistence(factory: IDBFactory | undefined = globa
         const transaction = db.transaction('catalogs', 'readwrite');
         transaction.objectStore('catalogs').put(value, snapshotKey(scope));
         await transactionDone(transaction);
-      } catch {}
+      } catch {
+        /* Persistence must not prevent memory-only reads. */
+      }
     },
     async clear(userId: string, workspaceId?: string) {
       try {
@@ -86,7 +89,9 @@ export function createCatalogPersistence(factory: IDBFactory | undefined = globa
           value => value.userId === userId && (workspaceId === undefined || value.workspaceId === workspaceId),
         );
         await transactionDone(transaction);
-      } catch {}
+      } catch {
+        /* Storage can be blocked or unavailable. */
+      }
     },
   };
 }

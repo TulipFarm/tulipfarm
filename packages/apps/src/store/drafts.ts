@@ -8,6 +8,7 @@ import { failed, rows, table, type AppResult, type AppTransaction } from './sql.
 
 export const appLeaseMinutes = 15;
 
+/** A path inside the app tree. It can never name a file outside the tree or inside Git's own directory. */
 export const appFilePathSchema = z
   .string()
   .min(1)
@@ -78,6 +79,7 @@ export async function readDraft(tx: AppTransaction, appId: AppId, lock = false):
   return row ? draftOf(row) : null;
 }
 
+/** A private app's draft pages as last written, unchecked, with the revision a replace must name. */
 export async function readDraftDefinition(
   tx: AppTransaction,
   appId: AppId,
@@ -100,6 +102,11 @@ export async function readStagedChanges(tx: AppTransaction, appId: AppId, leaseI
   );
 }
 
+/**
+ * Takes or renews the editing lease for a chat, keeping the chat's own lease and staged changes even after it expired.
+ * Another chat's live lease makes the draft busy. Taking over another chat's expired lease drops the changes its holder
+ * staged and never saved.
+ */
 export async function takeLease(
   tx: AppTransaction,
   input: { readonly appId: AppId; readonly conversationId: string; readonly membershipId: MembershipId },
@@ -128,6 +135,10 @@ export async function takeLease(
   return { ok: true, leaseId: taken.lease_id, revision: Number(taken.revision) };
 }
 
+/**
+ * Stages one file write or delete (`content: null`) for the chat holding the lease, taking the lease if it is free.
+ * `headTree` maps each path at the draft head commit to its size, so the limits apply to the tree a save would commit.
+ */
 export async function stageDraftChange(
   tx: AppTransaction,
   input: {
@@ -154,6 +165,7 @@ export async function stageDraftChange(
   else tree.set(path.data, input.content.byteLength);
   const limit = treeLimitFailure(tree);
   if (limit) return { ok: false, failure: limit };
+  // The runtime role cannot update staged rows, so a rewrite of the same path replaces the row.
   await tx.client.query(
     `DELETE FROM ${table(tx, 'tf_app_draft_changes')} WHERE app_id = $1 AND lease_id = $2 AND path = $3`,
     [input.appId, lease.leaseId, path.data],
@@ -192,8 +204,13 @@ export function treeLimitFailure(tree: ReadonlyMap<string, number>): AppFailure 
   return null;
 }
 
+/** Most bytes a private app's draft pages may take as JSON. */
 export const appDefinitionBytes = 1024 * 1024;
 
+/**
+ * Writes a private app's draft pages for a chat, taking the lease if it is free. The pages are kept even when they do
+ * not pass the check yet, so an editor can build them up across calls; publishing checks them again.
+ */
 export async function writeDraftDefinition(
   tx: AppTransaction,
   input: {
@@ -221,6 +238,7 @@ export async function writeDraftDefinition(
   return { ok: true, revision: Number(written!.revision) };
 }
 
+/** Drops what a cancelled or failed turn staged and frees the lease. The saved draft and the live app are untouched. */
 export async function discardDraftChanges(tx: AppTransaction, appId: AppId, leaseId: string) {
   await tx.client.query(`DELETE FROM ${table(tx, 'tf_app_draft_changes')} WHERE app_id = $1 AND lease_id = $2`, [
     appId,
@@ -234,6 +252,7 @@ export async function discardDraftChanges(tx: AppTransaction, appId: AppId, leas
   );
 }
 
+/** What the editor sees, derived from the lease, the saved head, the newest build of that head and the live release. */
 export function draftState(draft: AppDraft, headBuild: AppBuild | null, liveRelease: AppRelease | null): AppDraftState {
   if (draft.lease && !draft.lease.expired)
     return { state: 'editing', leaseId: draft.lease.id, conversationId: draft.lease.conversationId };

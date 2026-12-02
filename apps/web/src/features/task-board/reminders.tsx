@@ -24,9 +24,11 @@ const kindLabels: Record<ScheduleDraft['kind'], string> = {
 };
 
 const pad = (value: number) => String(value).padStart(2, '0');
+/** A date as a `datetime-local` input value, in the browser's time zone. */
 const localInput = (date: Date) =>
   `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 
+/** Tomorrow at 9:00, every weekday at 9:00, or Mondays at 9:00, depending on the kind chosen. */
 export function scheduleDraft(): ScheduleDraft {
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
@@ -34,6 +36,7 @@ export function scheduleDraft(): ScheduleDraft {
   return { kind: 'once', at: localInput(tomorrow), time: '09:00', weekday: 1 };
 }
 
+/** The schedule to send, or null when the date or time is incomplete. A one-off time is sent as an exact instant. */
 export function draftSchedule(draft: ScheduleDraft): ReminderSchedule | null {
   if (draft.kind === 'once') {
     const at = new Date(draft.at);
@@ -53,6 +56,7 @@ export const draftText = (draft: ScheduleDraft) => {
 export const reminderFailure = (failure: unknown) =>
   failure instanceof TableRequestError ? failure.message : 'The reminder could not be saved. Try again.';
 
+/** How often a reminder fires, and when. Times are in the browser's time zone. */
 export function ScheduleFields({
   draft,
   change,
@@ -131,6 +135,7 @@ export function ScheduleFields({
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
+/** A task's active reminders, who they nudge and when, with a form to set another. */
 export function TaskReminders({
   workspaceId,
   tableId,
@@ -143,6 +148,7 @@ export function TaskReminders({
   tableId: string;
   rowId: string;
   reminders: Reminders;
+  /** The assignee's membership ID when a person has the task; they are offered first. */
   assignee: string | null;
   changed: () => Promise<unknown>;
 }) {

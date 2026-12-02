@@ -91,6 +91,7 @@ async function setup(t) {
   };
   const resume = (callId, extra = {}) =>
     resumeApiCall(f.runtime, ws, callId, { secrets, dependencies: api.options().dependencies, ...extra });
+  // Moves a row past a time without the transition trigger, as the clock would.
   const bypass = sql =>
     f.db.platform.query(
       `BEGIN; ALTER TABLE ${f.table('tf_api_calls')} DISABLE TRIGGER tf_api_call_transition; ${sql}; ALTER TABLE ${f.table('tf_api_calls')} ENABLE TRIGGER tf_api_call_transition; COMMIT`,

@@ -9,12 +9,14 @@ export function Welcome({ name }: { name: string | undefined }) {
 
 export function HomeWelcome({ name }: { name: string | undefined }) {
   const firstSession = useFirstSession();
+  // One random draw per visit, so the greeting changes each time the home opens but not on re-render.
   const [draws] = useState(() => [Math.random(), Math.random()]);
   const [now] = useState(() => new Date());
   const greeting = useMemo(() => {
     let index = 0;
     return pickHomeGreeting(name, firstSession, now, () => draws[index++ % draws.length]!);
   }, [name, firstSession, now, draws]);
+  // Starting empty lets the subtitle type itself in once the page opens.
   const [subtitle, setSubtitle] = useState('');
   useEffect(() => setSubtitle(greeting.subtitle), [greeting.subtitle]);
   return (

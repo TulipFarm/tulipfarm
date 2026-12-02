@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
-const envFiles = ['apps/api-rs/.env.local', 'apps/storage-worker/.env.local', 'apps/worker-rs/.env.local'];
+const envFiles = ['apps/api/.env.local', 'apps/worker/.env.storage.local', 'apps/worker/.env.local'];
 const loopback = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 export class SeedRefused extends Error {}
@@ -12,6 +12,7 @@ export function assertLoopback(key: string, value: string) {
     throw new SeedRefused(`Refusing to seed: ${key} does not point at a loopback host.`);
 }
 
+// Seeding writes real identities and workspaces, so it only ever targets the local `pnpm dev` stack.
 export function assertLocalTarget(env: NodeJS.ProcessEnv = process.env, root = repositoryRoot) {
   if (env.NODE_ENV === 'production') throw new SeedRefused('Refusing to seed with NODE_ENV=production.');
   if (!existsSync(`${root}.env.dev-setup.json`))

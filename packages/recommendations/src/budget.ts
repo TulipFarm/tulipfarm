@@ -37,8 +37,11 @@ const counterRow = z.object({
   spent_pico_usd: z.string().regex(/^\d+$/),
 });
 
+/** Required operator limits. Periods are fixed UTC epoch windows, not sliding windows. */
 export type RecommendationBudgetLimits = z.infer<typeof limitsSchema>;
+/** One stable ID per logical provider attempt; maximumPicoUsd is its caller-proven worst case. */
 export type RecommendationBudgetReservation = z.infer<typeof reservationSchema>;
+/** Null means unknown usage, never free usage. A later known amount may reconcile it. */
 export type RecommendationBudgetSettlement = z.infer<typeof settlementSchema>;
 export type RecommendationBudgetAdmission = 'admitted' | 'existing' | 'capped';
 export type RecommendationBudgetAttempt = RecommendationBudgetReservation & {
@@ -50,6 +53,7 @@ export type RecommendationBudgetAttempt = RecommendationBudgetReservation & {
   settledAt: Date | null;
   projectedAt: Date | null;
 };
+/** Known spend only; use spendId in tf_platform_recommendation_spend, then acknowledge. */
 export type RecommendationBudgetProjection = {
   id: string;
   spendId: string;
@@ -61,11 +65,13 @@ export type RecommendationBudgetProjection = {
 };
 export type RecommendationBudget = {
   reserve(input: RecommendationBudgetReservation): Promise<RecommendationBudgetAdmission>;
+  /** Only true authorizes this caller's provider call. A retry must never redispatch the ID. */
   markDispatched(id: string): Promise<boolean>;
   settle(input: RecommendationBudgetSettlement): Promise<void>;
   getAttempt(id: string): Promise<RecommendationBudgetAttempt | null>;
   listPendingProjections(limit?: number): Promise<RecommendationBudgetProjection[]>;
   deferProjection(id: string): Promise<void>;
+  /** Call only after the workspace insert commits, checking all fields on duplicate spendId. */
   markProjected(input: { id: string; providerPicoUsd: string }): Promise<void>;
 };
 
@@ -104,6 +110,13 @@ async function readAttempt(client: PoolClient, id: string) {
     .parse((await client.query('SELECT * FROM app.platform_recommendation_attempts WHERE id=$1', [id])).rows[0]);
 }
 
+/**
+ * The first admission pins operator limits in the application schema. All instances must
+ * agree; changing that policy requires an explicit operator migration, not a process restart.
+ * Settlements stay in their admission period, including unknown holds across period rollover.
+ * The application ledger is authoritative. Workspace spend is an idempotent projection only.
+ * Generated output belongs in a private workspace receipt, not this ledger or Temporal history.
+ */
 export function createRecommendationBudget(
   pool: Pick<Pool, 'connect'>,
   input: RecommendationBudgetLimits,
@@ -164,6 +177,7 @@ export function createRecommendationBudget(
 
   async function lockCounters(client: PoolClient, period: Date, workspaceId: string, create: boolean) {
     const counters: z.infer<typeof counterRow>[] = [];
+    // Every writer locks policy, then platform, then workspace. No workspace login is used.
     for (const scope of ['platform', `workspace:${workspaceId}`]) {
       if (create)
         await client.query(
@@ -282,6 +296,7 @@ export function createRecommendationBudget(
           return;
         }
         await lockCounters(client, attempt.period_started_at, attempt.workspace_id, false);
+        // Preserve actual spend even if a caller supplied an incorrect upper bound.
         await client.query(
           `UPDATE app.platform_recommendation_budget_counters
           SET reserved_pico_usd=reserved_pico_usd-$3::numeric,spent_pico_usd=spent_pico_usd+$4::numeric

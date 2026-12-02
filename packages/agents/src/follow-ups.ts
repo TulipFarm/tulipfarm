@@ -34,11 +34,14 @@ import {
 import { withHuman } from './saved-policy.ts';
 import { relation, type AgentStorage } from './store.ts';
 
+/** The first common migration with `tf_follow_ups`. */
 export const followUpsVersion = 27;
+/** The first common migration that saves a chat follow-up's Slack sender. */
 const followUpSenderVersion = 39;
 const pendingLimit = 25;
 const claimBatch = 20;
 const reclaimAfterMinutes = 2;
+// A follow-up whose turn could not be started for this long after it was due is given up rather than run late.
 const abandonAfterMinutes = 60;
 
 type Transaction = AuthorizationTransaction & { commonVersion?: number };
@@ -86,6 +89,7 @@ export function followUpView(row: FollowUpRow): FollowUpView {
   };
 }
 
+/** The same tool call always names the same follow-up, so a replayed call never schedules twice. */
 function deterministicId(seed: string) {
   const hex = createHash('sha256').update(seed).digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${((parseInt(hex[16] ?? '0', 16) & 3) | 8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
@@ -113,6 +117,7 @@ function localTime(row: Pick<FollowUpRow, 'due_at' | 'timezone'>) {
   });
 }
 
+/** The first line a fired follow-up's turn reads, so the model knows nobody is waiting live for questions. */
 export function followUpPrompt(
   row: Pick<FollowUpRow, 'instruction' | 'created_at' | 'chain_depth'>,
   standalone = false,
@@ -174,6 +179,7 @@ type Binding =
   | { surface: 'chat'; conversationId: string; parent: FollowUpRow | undefined }
   | {
       surface: 'slack';
+      /** The default agent's request in a channel thread; null in a direct message thread. */
       eventId: string | null;
       installationId: string;
       generation: number;
@@ -182,6 +188,7 @@ type Binding =
       parent: FollowUpRow | undefined;
     };
 
+/** Where a turn's follow-ups run: its own chat, or the Slack thread the default agent answered. */
 async function bind(
   tx: Transaction,
   actor: HumanActor,
@@ -223,6 +230,7 @@ async function bind(
       parent: parent ? rowSchema.parse(parent) : undefined,
     };
   }
+  // A direct message thread with the app is one chat whose replies go back to that Slack thread.
   const dm = z
     .object({
       installation_id: z.uuid(),
@@ -278,6 +286,7 @@ async function bind(
   };
 }
 
+// A chained follow-up keeps the sender of the follow-up that scheduled it; otherwise the chat's current choice.
 async function chatSlackSender(tx: Transaction, conversationId: string, parent: FollowUpRow | undefined) {
   if (parent?.slack_sender) return parent.slack_sender;
   const row = (
@@ -356,6 +365,7 @@ export function createFollowUps(runtime: AgentStorage, capture?: (sources: reado
       const now = z.date().parse((await tx.client.query('SELECT clock_timestamp() AS now')).rows[0]?.now);
       let due = call.at ? new Date(call.at) : new Date(now.getTime() + (call.delayMinutes ?? 0) * 60_000);
       const minutes = (due.getTime() - now.getTime()) / 60_000;
+      // A model-computed time a few seconds short of a minute still means "in a minute".
       if (minutes < 0.9)
         return refused(
           'too-soon',
@@ -471,6 +481,7 @@ export function createFollowUps(runtime: AgentStorage, capture?: (sources: reado
     return row;
   }
 
+  /** The agent's cancel: only the requester's own follow-ups of this chat or thread. */
   async function cancel(workspaceId: string, actor: HumanActor, origin: FollowUpOrigin, followUpId: string) {
     return withHuman(runtime, workspaceId, actor, 'read', async (tx, actor) => {
       if (!installed(tx)) return { status: 'not-found' as const };
@@ -490,6 +501,7 @@ export function createFollowUps(runtime: AgentStorage, capture?: (sources: reado
     });
   }
 
+  /** A chat's follow-up card, for its requester only. */
   async function readInChat(workspaceId: string, userId: string, chatId: string, followUpId: string) {
     return withHuman(runtime, workspaceId, userId, 'read', async (tx, actor) => {
       if (!installed(tx)) throw new AccessDenied();
@@ -506,6 +518,7 @@ export function createFollowUps(runtime: AgentStorage, capture?: (sources: reado
     });
   }
 
+  /** The Cancel button under a Slack confirmation; only the requester's own linked Slack account may press it. */
   async function cancelFromSlack(
     workspaceId: string,
     followUpId: string,
@@ -535,6 +548,12 @@ export function createFollowUps(runtime: AgentStorage, capture?: (sources: reado
     });
   }
 
+  /**
+   * Starts every due follow-up once. Slack follow-ups are held as new Slack requests in the same transaction, so the
+   * Slack worker admits them with every check a new mention passes. Chat follow-ups are sent as the requester through
+   * `send`, idempotent on the follow-up's id, so a crash between claim and send retries without a second message.
+   * Returns the chats that got a new turn.
+   */
   async function due(workspaceId: string, send: ChatFollowUpSend) {
     const claimed = await runtime.transaction(workspaceId, commonCompatibility, async tx => {
       if (!installed(tx)) return [];
@@ -603,6 +622,7 @@ export function createFollowUps(runtime: AgentStorage, capture?: (sources: reado
         else if (error instanceof ConversationConflict)
           await finish(workspaceId, row.id, { status: 'failed', reason: error.code });
         else {
+          // Left claimed: the next sweep after a short wait sends it again under the same command.
           log('warn', 'dependency', 'call_failed', { operation: 'agent.follow-up.fire', outcome: 'retry' });
         }
       }
@@ -641,6 +661,7 @@ export function createFollowUps(runtime: AgentStorage, capture?: (sources: reado
     const eventId = deterministicId(`follow-up-event:${row.id}`);
     let payload: Record<string, unknown>, rootId: string, installationId: string, generation: number;
     if (row.slack_channel?.startsWith('D')) {
+      // Held like a new direct message in the same thread, so the app's direct message intake admits it as a turn.
       installationId = z.uuid().parse(row.slack_installation_id);
       generation = z.number().int().parse(row.slack_generation);
       const slackUserId = await linkedSlackUser(tx, installationId, generation, row.membership_id);
@@ -743,6 +764,7 @@ async function linkedSlackUser(tx: Transaction, installationId: string, generati
     );
 }
 
+/** The default agent's root for a reacted thread, created like a reaction request's; null when another agent owns it. */
 async function reactionRoot(tx: Transaction, row: FollowUpRow) {
   const installationId = z.uuid().parse(row.slack_installation_id),
     generation = z.number().int().parse(row.slack_generation),
@@ -788,6 +810,10 @@ async function attachedAgent(tx: Transaction, installationId: string, generation
 const reactionKey = (installationId: string, channel: string, itemTs: string, user: string) =>
   `${installationId}:${channel}:${itemTs}:${user}`;
 
+/**
+ * An ⏰ reaction from a linked member reminds them about that message in its thread an hour later. Unknown or unlinked
+ * reactors, and channels that another agent answers, are ignored silently. Returns the new follow-up, if any.
+ */
 export async function createReactionFollowUp(
   tx: Transaction,
   input: {
@@ -860,6 +886,7 @@ export async function createReactionFollowUp(
   return rowSchema.parse(row);
 }
 
+/** Removing the ⏰ reaction before its reminder runs cancels that reminder. */
 export async function cancelReactionFollowUp(
   tx: Transaction,
   input: { installationId: string; user: string; channel: string; itemTs: string },
@@ -872,6 +899,7 @@ export async function cancelReactionFollowUp(
   for (const row of cancelled.rows) await audit(tx, row.membership_id, 'agent.follow-up.cancel', row.id);
 }
 
+/** The follow-up a held Slack request was started by, if it was one. */
 export async function scheduledFollowUp(tx: Transaction, eventId: string) {
   if (!installed(tx)) return null;
   const row = (
@@ -886,6 +914,7 @@ export async function scheduledFollowUp(tx: Transaction, eventId: string) {
   return parsed;
 }
 
+/** The pending follow-ups a Slack turn scheduled, as short confirmations with a Cancel button under its answer. */
 export async function slackFollowUpCards(
   tx: Transaction,
   workspaceId: string,
@@ -942,6 +971,7 @@ export function followUpCard(workspaceId: string, row: FollowUpRow): SlackBlock[
   ];
 }
 
+/** Best effort: tells only the person who reacted that a reminder is set, with a Cancel button. */
 export async function confirmReactionFollowUp(
   token: string,
   workspaceId: string,
@@ -972,5 +1002,7 @@ export async function confirmReactionFollowUp(
         ],
       }),
     });
-  } catch {}
+  } catch {
+    // The reminder is saved either way; a missed confirmation only hides it from the person until it runs.
+  }
 }

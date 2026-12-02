@@ -8,6 +8,7 @@ import { metricLabels } from './table-view';
 type Definition = TableDefinition['definition'];
 type Group = { keys: (string | null)[]; values: (string | null)[] };
 
+/** Group keys arrive as text. Options show their labels and empty values read as "Empty" rather than blank cells. */
 export function groupKeyLabel(definition: Definition, fieldId: string, key: string | null) {
   if (key === null) return 'Empty';
   const field = definition.fields.find(item => item.id === fieldId);

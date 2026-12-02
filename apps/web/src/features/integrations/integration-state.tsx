@@ -30,6 +30,7 @@ export function actionFor(app: Integration, status: Status | null, admin: boolea
     case 'off':
     case 'attention': {
       const label = status.kind === 'attention' ? 'Reconnect' : status.granted ? 'Grant access' : 'Connect';
+      // Plan apps connect on their own page, where the member also picks which account serves each use.
       if (app.provider === 'chatgpt' || app.provider === 'claude') return { kind: 'settings', label };
       if (app.provider === 'github')
         return admin ? { kind: 'settings', label } : { kind: 'none', hint: 'Ask a workspace admin to connect GitHub.' };
@@ -40,6 +41,7 @@ export function actionFor(app: Integration, status: Status | null, admin: boolea
   }
 }
 
+/** The other Google app a permission still needs, when its own scope is granted. */
 export function dependency(item: Permission, granted: readonly string[] | undefined): Integration | undefined {
   if (
     !item.alsoNeeds ||
@@ -63,6 +65,7 @@ export const defaultKnowledgeProducts: Partial<Record<string, DefaultKnowledgePr
 const personal = new Set<Integration['provider']>(['google', 'slack', 'github-personal', 'atlassian', 'trello']);
 const administered = new Set<Integration['provider']>(['slack', 'github']);
 
+/** The tabs an integration page shows, in order. */
 export function tabsFor(app: Integration, admin: boolean): IntegrationTab[] {
   if (app.provider === 'soon') return ['overview'];
   if (app.provider === 'chatgpt' || app.provider === 'claude') return ['overview', 'advanced'];

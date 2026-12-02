@@ -7,6 +7,10 @@ const tileShape: Record<Size, string> = { md: 'rounded-lg', lg: 'rounded-xl text
 const logoSize: Record<Size, string> = { md: 'size-4', lg: 'size-6', xl: 'size-8' };
 const plugSize: Record<Size, number> = { md: 16, lg: 20, xl: 24 };
 
+/**
+ * An app's logo. Apps without a Sprout glyph get their catalog logo in white on their brand colour, or the first
+ * letter when there's no logo or it doesn't load. Unknown servers get a plug.
+ */
 export function AppIcon({
   brand,
   tile,

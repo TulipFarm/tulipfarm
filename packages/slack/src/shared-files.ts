@@ -13,15 +13,19 @@ import type { SlackRuntime } from './installations.ts';
 import { currentSlackMessage } from './message-source.ts';
 import type { SlackSharedFile } from './message-content.ts';
 
+/** How a Slack direct message reads the files shared in it. */
 export type SlackFileReading = {
   bytes: AttachmentBytes;
 };
 
 type SharedAttachments = Pick<ReturnType<typeof createAttachments>, 'stageShared' | 'discardShared'>;
 
+/** At most five files of one message are read, each at most 100 MiB, within 25 seconds: the chat attachment limits. */
 export const slackFileLimits = { files: 5, maxBytes: attachmentLimit, deadlineMs: 25_000, maxRedirects: 3 };
 
+/** A shared file whose bytes are stored, waiting to become an attachment of the message. */
 export type StagedSlackFile = { file: SlackSharedFile; staged: SharedAttachment };
+/** What one direct message's shared files became before it is admitted. */
 export type SlackFileShare = { staged: StagedSlackFile[]; unread: { file: SlackSharedFile; reason: string }[] };
 
 const reasons = {
@@ -36,10 +40,12 @@ const reasons = {
 } as const;
 export type SlackFileFailure = keyof typeof reasons;
 
+/** The line that takes a shared file's metadata line when the file could not be read. */
 export function unreadSlackFileLine(file: SlackSharedFile, reason: SlackFileFailure) {
   return `[File not read: ${file.name || 'unnamed file'}; ${reasons[reason]}]`;
 }
 
+/** A name a chat attachment accepts: no path separators or control characters, at most 200 characters. */
 function attachmentName(file: SlackSharedFile) {
   const safe = [...file.name]
     .filter(char => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127 && char !== '/' && char !== '\\')
@@ -68,6 +74,11 @@ const slackFileHost = (url: URL) =>
   !url.password &&
   (url.hostname === 'slack.com' || url.hostname.endsWith('.slack.com') || url.hostname.endsWith('.slack-edge.com'));
 
+/**
+ * Downloads one shared file with the bot token. The token goes only to `files.slack.com`; a redirect is followed only
+ * to another Slack host, without the token. The body is streamed under the 100 MiB cap, and an HTML page in place of a
+ * non-HTML file is Slack's sign-in page, not the file.
+ */
 async function download(file: SlackSharedFile, token: string, fetcher: typeof fetch, signal: AbortSignal) {
   if (!file.url) throw new DownloadFailure('unavailable');
   if (file.size !== undefined && file.size > slackFileLimits.maxBytes) throw new DownloadFailure('too-large');
@@ -106,6 +117,11 @@ async function download(file: SlackSharedFile, token: string, fetcher: typeof fe
   }
 }
 
+/**
+ * Downloads the files shared in one held direct message and stores their bytes, outside any transaction. Files past
+ * the fifth, larger than 100 MiB, or that Slack does not return are named with the reason; without `files:read` none
+ * are downloaded. The caller adopts the stored bytes as attachments when it admits the message, or discards them.
+ */
 export async function stageSlackFiles(input: {
   runtime: SlackRuntime;
   cipher: ReturnType<typeof slackCredentialCipher>;
@@ -192,6 +208,7 @@ export async function stageSlackFiles(input: {
   return share;
 }
 
+/** Removes the stored bytes of every staged file that did not become one of the `adopted` attachments. */
 export async function discardSlackFiles(
   attachments: SharedAttachments,
   workspaceId: string,

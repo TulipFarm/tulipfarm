@@ -118,7 +118,9 @@ export function createGoogleKnowledge({
 }: {
   runtime: Runtime;
   provider: GoogleCorpusProvider;
+  /** Supplies the document-vision recognizer; without it, images in documents become coverage gaps. */
   recognition?: KnowledgeRecognitionPort;
+  /** Whether recognition could run now; when it can, unchanged items with unread images are parsed again. */
   recognitionAvailable?: KnowledgeRecognitionAvailability;
 } & EngineClock) {
   const corpus = createGoogleCorpusAdapter(provider);
@@ -164,6 +166,7 @@ export function createGoogleKnowledge({
       return operation(tx, actor);
     });
   }
+  /** Read-only callbacks take the workspace authorization lock shared, so they never queue behind or block other reads. */
   function memberRead<T>(workspaceId: string, userId: string, operation: (tx: Tx, actor: HumanActor) => Promise<T>) {
     return memberTransaction(workspaceId, userId, operation, false);
   }
@@ -695,6 +698,7 @@ export function createGoogleKnowledge({
         ),
     );
     const actor: HumanActor = { kind: 'human', userId: s.owner_user_id, membershipId: s.owner_membership_id };
+    // An unchanged item whose images could not be read is parsed again once recognition is available.
     const reparse =
       previous?.source_revision === item.sourceRevision &&
       recognition !== undefined &&
@@ -823,6 +827,7 @@ export function createGoogleKnowledge({
       await recordFailure(work, token, s, documentId, item.nativeId, error);
     }
   }
+  /** Parses the stored original of a Google revision and publishes it. */
   async function publishStored(
     work: GoogleKnowledgeWork,
     token: string,
@@ -889,6 +894,7 @@ export function createGoogleKnowledge({
       );
     });
   }
+  /** Records why an item could not be published; rethrows errors that should fail the whole sync step. */
   async function recordFailure(
     work: GoogleKnowledgeWork,
     token: string,
@@ -954,6 +960,10 @@ export function createGoogleKnowledge({
     )
       throw error;
   }
+  /**
+   * Re-parses one stored revision of this source that waits for recognition, once recognition is available. A sync
+   * lease handles one, so recognition time stays within the lease; the retry backoff spaces out repeated attempts.
+   */
   async function recognizeWaiting(work: GoogleKnowledgeWork, token: string, s: Source) {
     if (!recognition || (recognitionAvailable && !(await recognitionAvailable(work.workspaceId)))) return;
     const waiting = await fenced(work, token, tx => googleRecognitionDue(tx, s.source_id));

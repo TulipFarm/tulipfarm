@@ -1,3 +1,20 @@
+// Runs the internal eval suites against live models and gates them on their committed baselines.
+//
+//   pnpm exec turbo run build --filter=@tulipfarm/evals^...
+//   TEST_ADMIN_DATABASE_URL=postgres://postgres:local-postgres@127.0.0.1:5432/postgres ANTHROPIC_API_KEY=test-placeholder \
+//     pnpm --filter @tulipfarm/evals eval [--update-baselines]
+//
+// Environment:
+//   EVALS_SUITES         comma-separated suites (default: all)
+//   EVALS_CHANGED_FILES  newline-separated changed paths; runs only the suites they affect
+//   EVALS_MODELS         comma-separated catalog model IDs (default: copilot-claude-sonnet)
+//   EVALS_JUDGE_MODEL    judge model (default: the first model)
+//   EVALS_REPEATS        repeats per case, 1 to 3 (default: 3)
+//   EVALS_MAX_REQUESTS   request cap for the whole job (default: 500)
+//   EVALS_MAX_COST       provider cost cap for the whole job, in US dollars (default: 5)
+//   EVALS_COPILOT_TOKEN  GitHub token for Copilot models (default: `gh auth token`)
+//   EVALS_REPORT_DIR     report directory (default: reports/evals at the repository root)
+//   EVALS_VERBOSE=1      keep the runtime's info logs, which are hidden otherwise
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { createCaps, internalCaps } from '../src/caps.ts';
@@ -18,6 +35,7 @@ async function readBaseline(suite, model) {
   }
 }
 
+// The chat runtime logs every step at info level to stdout; the eval's own progress is easier to read without them.
 function quietRuntimeLogs() {
   const write = process.stdout.write.bind(process.stdout);
   process.stdout.write = (chunk, ...rest) =>

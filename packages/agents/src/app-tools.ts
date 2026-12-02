@@ -36,6 +36,7 @@ import type { AgentStorage, AgentTransaction } from './store.ts';
 
 const readChars = 32_000;
 const listedFiles = 500;
+/** How many files the status lists; apps.files.list pages through the rest. */
 const statusFiles = 100;
 
 export const appToolCallSchemas = [
@@ -63,6 +64,7 @@ const appToolCallSchema = z.discriminatedUnion('tool', appToolCallSchemas);
 export type AppToolCall = z.infer<typeof appToolCallSchema>;
 export type AppToolName = AppToolCall['tool'];
 
+/** One valid `app.json` per recipe kind, shown to the model where it writes files. */
 export const appRecipeExamples = [
   ['Serve a folder as it is', { kind: 'copy', root: 'site' }],
   [
@@ -75,6 +77,7 @@ export const appRecipeExamples = [
   ],
 ] as const satisfies readonly (readonly [string, z.input<typeof appRecipeSchema>])[];
 
+/** A data view as the app's code calls it: the fields it may send and receive by id, and the parameters it passes. */
 function codeView(view: DataViewEntry) {
   const fields = new Map(view.table?.fields.map(field => [field.id, field]));
   const parameters = view.predicate.all.flatMap(test =>
@@ -114,6 +117,7 @@ export const appToolDescriptions: Record<AppToolName, string> = {
     'Save the draft and build a private copy of the app the editor can open beside this chat. Waits up to two minutes and returns the build status. It never publishes; only the editor publishes.',
 };
 
+/** The chat a tool call or turn belongs to. */
 export type AppChat = {
   readonly workspaceId: string;
   readonly actor: HumanActor;
@@ -121,10 +125,12 @@ export type AppChat = {
   readonly signal?: AbortSignal | undefined;
 };
 
+/** How the turn that used app tools ended. A completed turn saves its staged changes; any other end drops them. */
 export type AppTurnOutcome = 'completed' | 'cancelled' | 'failed';
 
 export type AppEditingOptions = {
   readonly repositories: AppRepositories;
+  /** Records a build of a saved draft commit and starts it, returning the build to wait for. */
   readonly requestBuild: (input: {
     readonly workspaceId: string;
     readonly appId: AppId;
@@ -141,6 +147,7 @@ const failure = ({ code, message, retryable }: AppFailure): Failure => ({ error:
 const appTx = (tx: AgentTransaction): AppTransaction => ({ client: tx.client, schema: tx.schema });
 const table = (tx: AppTransaction, name: string) => `${escapeIdentifier(tx.schema)}.${escapeIdentifier(name)}`;
 const membership = (actor: HumanActor) => actor.membershipId as MembershipId;
+// An expired lease still holds its chat's staged changes until another chat takes the draft.
 const chatLease = (draft: AppDraft, chat: AppChat) =>
   draft.lease?.conversationId === chat.conversationId ? draft.lease : null;
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -154,11 +161,16 @@ function text(bytes: Uint8Array) {
   }
 }
 
+/**
+ * The file tools of an app's own chat. Every call checks again that the chat edits a public app and that the person
+ * still holds `edit` on it, so a revoked grant stops the next call.
+ */
 export function createAppEditing(runtime: AgentStorage, options: AppEditingOptions) {
   const { repositories } = options;
   const buildWaitMs = options.buildWaitMs ?? 120_000;
   const buildPollMs = options.buildPollMs ?? 2_000;
 
+  /** The public app this chat edits, while the person still holds `edit` on it. */
   async function editedApp(tx: AppTransaction, chat: AppChat): Promise<AppId | null> {
     const appId = await chatApp(tx, chat.conversationId);
     if (!appId) return null;
@@ -167,6 +179,7 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     return (await appRole(tx, appId, membership(chat.actor))) === 'edit' ? appId : null;
   }
 
+  /** Runs `action` for the app this chat edits, or refuses when the chat may not edit one. */
   async function withApp<T>(
     chat: AppChat,
     action: (tx: AppTransaction, appId: AppId, raw: AgentTransaction & { commonVersion: number }) => Promise<T>,
@@ -184,6 +197,7 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     <T>(action: (tx: AppTransaction) => Promise<T>) =>
       withHuman(runtime, chat.workspaceId, chat.actor, 'read', raw => action(appTx(raw)));
 
+  /** The draft head's files with this chat's staged changes applied, as path to size or staged bytes. */
   async function workingTree(chat: AppChat, tx: AppTransaction, appId: AppId, draft: AppDraft) {
     const repository = await repositories.open(
       chat.workspaceId,
@@ -239,6 +253,7 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     };
   }
 
+  /** Saves this chat's staged changes into a commit. Nothing to save, or no lease of this chat, keeps the head. */
   async function save(chat: AppChat, appId: AppId, draft: AppDraft, endLease: boolean) {
     const lease = chatLease(draft, chat);
     if (!lease) return { ok: true as const, commit: draft.headCommit };
@@ -338,6 +353,7 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
   }
 
   return {
+    /** Whether this chat is offered the app tools. The worker asks once per turn; each call checks again. */
     async admitted(chat: AppChat) {
       return !('error' in (await withApp(chat, async () => ({ admitted: true }))));
     },
@@ -360,12 +376,17 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
       }
     },
 
+    /**
+     * Ends this chat's edit at the end of a turn. A completed turn saves what it staged and frees the lease; a cancelled
+     * or failed turn drops what it staged and frees the lease, so the saved draft and the live app stay as they were.
+     */
     async finishTurn(chat: AppChat, outcome: AppTurnOutcome): Promise<{ saved: GitCommit | null } | Failure> {
       const held = await withHuman(runtime, chat.workspaceId, chat.actor, 'read', async raw => {
         const tx = appTx(raw);
         const appId = await chatApp(tx, chat.conversationId);
         const draft = appId && (await readDraft(tx, appId));
         if (!appId || !draft?.lease || draft.lease.conversationId !== chat.conversationId) return null;
+        // Changes of a person who lost edit during the turn are dropped, not saved under their name.
         if (outcome === 'completed' && (await editedApp(tx, chat)) === appId) return { appId, draft };
         await discardDraftChanges(tx, appId, draft.lease.id);
         return null;
@@ -378,6 +399,7 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
 }
 export type AppEditing = ReturnType<typeof createAppEditing>;
 
+/** The app a chat belongs to, or null for any other chat. */
 export async function chatApp(tx: AppTransaction, conversationId: string) {
   const found = await tx.client.query(`SELECT app_id FROM ${table(tx, 'tf_conversations')} WHERE id = $1`, [
     conversationId,

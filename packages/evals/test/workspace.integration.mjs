@@ -1,3 +1,4 @@
+// Workspace Evals against a real workspace database, with the model provider faked at the HTTP boundary.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
@@ -13,6 +14,7 @@ process.env.ANTHROPIC_API_KEY ??= 'test-placeholder';
 const judgeMarker = 'Answer with one JSON object and nothing else';
 const reply = 'Hello from the agent.';
 
+/** Answers every provider request: judge prompts with a passing verdict, everything else with `reply`. */
 function fakeProvider(t) {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
@@ -66,6 +68,7 @@ test(
       memberUser,
     ]);
     const agent = await savedTaskAgent(db, w, runtime, memberUser, member, [], ['tables.list']);
+    // Whoever creates an agent receives every permission on it; the fixture grants only management.
     await db.platform.query(
       `INSERT INTO ${table('tf_agent_person_grants')}(agent_id,membership_id,permission) VALUES($1,$2,'edit')`,
       [agent.agentId, w.membershipId],
@@ -89,6 +92,7 @@ test(
       checks: [{ kind: 'tool-not-called', tool: 'tables.list' }],
     });
 
+    // A member who can only use the agent sees its cases but cannot change or run them.
     const seen = await evals.read(w.id, memberUser, agent.agentId);
     assert.equal(seen.canEdit, false);
     assert.deepEqual(
@@ -153,6 +157,7 @@ test(
     );
     await rejects(evals.cancel(w.id, editor, agent.agentId, run.id), 'run-finished');
 
+    // Saving the agent marks older runs, and a run queued before the change fails instead of testing the new agent.
     const stale = await evals.start(w.id, editor, agent.agentId, {});
     await agent.activate();
     assert.equal((await evals.runs(w.id, editor, agent.agentId)).find(item => item.id === run.id).agentChanged, true);
@@ -161,6 +166,7 @@ test(
     assert.equal(failed.status, 'failed');
     assert.equal(failed.stopReason, 'agent-changed');
 
+    // A cancelled run is never picked up.
     const cancelled = await evals.start(w.id, editor, agent.agentId, {});
     assert.equal((await evals.cancel(w.id, editor, agent.agentId, cancelled.id)).status, 'stopped');
     assert.deepEqual(await evals.pending(w.id), []);

@@ -69,14 +69,18 @@ export function ModelReceipt({
   function forget() {
     try {
       sessionStorage.removeItem(key);
-    } catch {}
+    } catch {
+      /* Storage may be disabled. The in-memory command remains authoritative. */
+    }
   }
   async function send(command: Command) {
     if (busy.current) return;
     busy.current = true;
     try {
       sessionStorage.setItem(key, JSON.stringify(command));
-    } catch {}
+    } catch {
+      /* Retry still retains its command for this mounted turn. */
+    }
     setRetry({ kind: 'sending', command });
     try {
       const receipt = await api.retryModel(agentId, turn.id, command);

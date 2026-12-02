@@ -18,6 +18,7 @@ export type ExecutionObject = {
 export interface ExecutionObjectBytes {
   putIfAbsent(key: string, bytes: Uint8Array, signal: AbortSignal): Promise<void>;
   read(key: string, maximumBytes: number, signal: AbortSignal): Promise<Uint8Array>;
+  /** Atomically overwrite with a permanent empty object; later conditional writes must not replace it. */
   retireExecutionChunk(key: string, signal: AbortSignal): Promise<void>;
 }
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -29,6 +30,7 @@ function prefix(object: ExecutionObject) {
   return `execution/v1/${z.uuid().parse(object.workspaceId)}/${z.uuid().parse(object.areaId)}/${z.uuid().parse(object.objectId)}`;
 }
 
+/** The caller reserves this object and its cleanup intent before sending bytes. */
 export async function writeExecutionObject(
   store: ExecutionObjectBytes,
   object: ExecutionObject,
@@ -70,6 +72,7 @@ export async function writeExecutionObject(
   return chunks;
 }
 
+/** Reauthorize each chunk; verify its stored digest before releasing any of that chunk to the reader. */
 export async function* readExecutionObject(
   store: ExecutionObjectBytes,
   object: ExecutionObject,

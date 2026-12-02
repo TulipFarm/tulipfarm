@@ -6,6 +6,7 @@ const edge = 128;
 
 export class AvatarImageError extends Error {}
 
+// Crops to a centered square, shrinks to 128px, and saves as WebP so the stored value stays under the API limit.
 export async function shrinkAvatar(file: File): Promise<string> {
   if (!accepted.includes(file.type)) throw new AvatarImageError('Choose a PNG, JPEG, or WebP image.');
   if (file.size > maxPickBytes) throw new AvatarImageError('Choose an image smaller than 2 MB.');

@@ -68,6 +68,7 @@ const dateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyl
 const errorText = (error: unknown) =>
   error instanceof TableRequestError ? error.message : 'Evals could not be updated. Your input is retained. Try again.';
 
+/** The Evals tab: an agent's eval cases, its runs, and the AI judge model. */
 export function AgentEvals({
   workspaceId,
   agentId,
@@ -824,6 +825,7 @@ function CaseEditor({
   );
 }
 
+/** Opens the case editor prefilled from a chat, for "Save as eval". */
 export function SaveEvalDialog({
   workspaceId,
   agentId,

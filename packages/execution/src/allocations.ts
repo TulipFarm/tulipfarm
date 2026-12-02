@@ -36,6 +36,7 @@ export async function requireGeneration(tx: ExecutionTransaction, areaId: string
   if (result.rowCount !== 1) throw new ExecutionConflict('stale');
 }
 
+/** Persist launch intent before contacting a runner; retrying returns the same logical allocation. */
 export async function reserveAllocation(
   tx: ExecutionTransaction,
   area: ExecutionArea,
@@ -78,6 +79,7 @@ export async function transitionAllocation(
     stopped: [],
   };
   if (!transitions[allocation.state].includes(next)) throw new ExecutionConflict('request-conflict');
+  // Cleanup must remain possible after deletion or consent revocation.
   const area = await tx.client.query(
     `SELECT 1 FROM ${table(tx, 'tf_execution_areas')} WHERE id=$1 AND generation=$2
       AND ($3<>'ready' OR state='active') FOR UPDATE`,

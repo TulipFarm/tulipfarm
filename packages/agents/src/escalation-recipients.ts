@@ -5,6 +5,10 @@ import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-read
 import { agentDefinitionSchema, type AgentEscalationPolicy } from './contracts.ts';
 import { relation, type AgentTransaction } from './store.ts';
 
+/**
+ * Resolves active workspace membership IDs that should receive an escalation or clarification.
+ * Falls back to `[sponsorMembershipId]` when no targets are configured or none are active.
+ */
 export async function resolveEscalationRecipients(
   tx: AgentTransaction,
   sponsorMembershipId: string,

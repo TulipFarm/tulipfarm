@@ -72,6 +72,10 @@ export function createWorkspaceTableAuthoring() {
         }),
     }),
     memberProfiles: memberProfileSource(pool),
+    /**
+     * Feature flag targeting attributes: the workspace's slug, name and creation time, and the user's
+     * email only while they are a current member. A workspace that is not ready yields no email.
+     */
     async flagContext({ userId, workspaceId }: { userId?: string; workspaceId?: string }) {
       if (!workspaceId) return {};
       const id = z.uuid().parse(workspaceId);

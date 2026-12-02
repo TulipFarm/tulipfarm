@@ -70,6 +70,7 @@ const attemptSchema = z.object({
   verifier: z.unknown(),
 });
 
+// Automatic Knowledge reads only through personal REST consent; these match the corpus provider's required read scopes.
 const knowledgeScopes = { jira: 'read:jira-work', confluence: 'read:page:confluence' } as const;
 
 export function createAtlassianAccounts(options: {

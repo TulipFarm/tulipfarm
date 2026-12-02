@@ -57,6 +57,7 @@ function Feedback({ command, refresh }: { command: ReturnType<typeof useMcpComma
   );
 }
 
+/** Who can use a connection. Personal connections are private; shared ones list people, teams and managers. */
 export function McpAccessTab({
   api,
   detail,
@@ -177,6 +178,7 @@ export function McpAccessTab({
 const typeLabel = (detail: IntegrationDetail) =>
   detail.integration.package ? 'MCP package run by TulipFarm' : 'Remote MCP server';
 
+/** Connection details, sign-in, turning off and removing, saved-agent use and the action history. */
 export function McpAdvancedTab({
   api,
   capabilities,

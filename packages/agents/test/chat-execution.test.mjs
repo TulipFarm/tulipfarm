@@ -50,6 +50,7 @@ const computer = {
 const chatConfiguration = { ...configuration, policy: { ...configuration.policy, profiles: [profile, computer] } };
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 
+/** A backend whose jobs finish at once; `respond` gives each command's stdout and final state. */
 function machine(respond = () => ({})) {
   const calls = [];
   const jobs = new Map();
@@ -135,6 +136,7 @@ test('Only outputs this run wrote, with matching bytes, are saved; other outputs
   ]);
   const [, main] = fake.calls.find(([name]) => name === 'startJob');
   const [, check] = fake.calls.findLast(([name]) => name === 'startJob');
+  // The marker the run touches is the one the check compares against.
   assert.equal(main.command.args[2], check.command.args[3]);
 });
 

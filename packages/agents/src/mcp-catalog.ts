@@ -44,6 +44,7 @@ function boundedJson(value: unknown, depth = 0, budget = { nodes: 0 }): void {
   }
 }
 
+// MCP's default dialect is 2020-12. The allowed keywords mean the same in both, since array-form `items` is refused.
 const rootDialects: unknown[] = [
   'http://json-schema.org/draft-07/schema#',
   'https://json-schema.org/draft/2020-12/schema',
@@ -149,6 +150,8 @@ export function createMcpCatalog(input: readonly McpCatalogEntry[]): {
     return mcpModelCatalogSchema.parse({ discovery, tools });
   }
   function search(query: string, offset = 0) {
+    // Models search in their own words ("grafana alerts"), so rank tools by how many terms they contain instead of
+    // requiring all of them, and let a plural match its singular ("alerts" finds "alert_rules").
     const terms = [
       ...new Set(
         query

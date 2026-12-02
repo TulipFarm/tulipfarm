@@ -148,6 +148,7 @@ for (const interruption of ['cancel', 'reclaim', 'membership'])
           { tool: 'skills.list', status: 'completed' },
           { tool: 'web.fetch', status: 'failed' },
         ]);
+        // The reclaimed attempt cannot resume after a tool call, so it stops with the crash cause instead of answering.
         assert.equal(await executor.complete(reclaimed), 'stale');
         assert.equal(
           (
@@ -157,6 +158,7 @@ for (const interruption of ['cancel', 'reclaim', 'membership'])
           ).rows[0].error_code,
           'reply-interrupted',
         );
+        // A reply that stops without throwing still logs its cause and stage.
         assert.deepEqual(
           lines.map(line => [line['error.type'], line['error.code'], line['error.stage']]),
           [['ReplyStopped', 'reply-interrupted', 'context']],
@@ -233,6 +235,7 @@ test('chat executes authorized tools, persists safe receipts, and never replays 
       history.messages[0].tools.map(({ activity }) => activity),
       ['Listing business tables', 'Reading a procedure'],
     );
+    // The stop carries the failed attempt's cause instead of a canned tool dump.
     assert.equal(history.messages.length, 1);
     assert.equal(history.messages[0].turn.status, 'failed');
     assert.equal(history.messages[0].turn.errorCode, 'transient-failure');
@@ -314,6 +317,7 @@ test('competing deliveries of one reply execute its tool once', async () => {
       });
       return 'Done';
     });
+    // Tool receipts take the turn's next free sequence, so the claim lease, not the sequence, admits one delivery.
     const work = { workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 };
     const results = await Promise.all([executor.process(work), executor.process(work)]);
     assert.equal(operations, 1);

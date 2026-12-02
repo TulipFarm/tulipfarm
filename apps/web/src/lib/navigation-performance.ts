@@ -14,7 +14,9 @@ export function startNavigationMeasure(journey: Journey): (outcome: Outcome) => 
   let local = false;
   try {
     local = sessionStorage.getItem('tulipfarm:performance') === '1';
-  } catch {}
+  } catch {
+    /* Local diagnostics are optional when browser storage is blocked. */
+  }
   const subscribers = [...listeners];
   if (!local && !subscribers.length) return () => {};
   const start = performance.now();

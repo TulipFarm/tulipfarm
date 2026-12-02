@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { AppFailure } from './app.ts';
 import { buildIdSchema, type AppBuildId, type AppId, type GitCommit } from './ids.ts';
 
+// A recipe path names a directory inside the app's own tree, so a build can never read or write outside it.
 const treePathSchema = z
   .string()
   .min(1)
@@ -43,12 +44,18 @@ export type AppRecipe = z.infer<typeof appRecipeSchema>;
 
 export const defaultAppRecipe: AppRecipe = Object.freeze({ kind: 'copy', root: '.' });
 
+/** The builder ids this server builds with: `command` for command recipes, `server` for server recipes. */
 export type AppBuilders = { readonly command: string | undefined; readonly server: string | undefined };
 
+/**
+ * Which recipes the registered builder and host can build. A server recipe builds only when a host can run it and the
+ * builder can package a server.
+ */
 export function appBuilders(builder: AppBuilder | undefined, host: AppHost): AppBuilders {
   return { command: builder?.id, server: builder?.buildServer && host !== unavailableAppHost ? builder.id : undefined };
 }
 
+/** The builder folded into a build's id, or why this server cannot build the recipe. */
 export function recipeBuilder(
   recipe: AppRecipe,
   builders: AppBuilders,
@@ -70,8 +77,10 @@ export function recipeBuilder(
 const refused = (code: AppFailure['code'], message: string) =>
   ({ ok: false, failure: { code, message, retryable: false } }) as const;
 
+/** The one workflow that builds a build, whichever service starts it. */
 export const appBuildWorkflowId = (buildId: string) => `app-build-${buildId}`;
 
+/** Reads the optional `app.json` at the commit root. A tree without one is copied as is. */
 export function readAppRecipe(
   appJson: string | null,
 ): { readonly ok: true; readonly recipe: AppRecipe } | { readonly ok: false; readonly failure: AppFailure } {
@@ -93,6 +102,10 @@ function recipeInvalid(message: string): AppFailure {
   return { code: 'recipe-invalid', message, retryable: false };
 }
 
+/**
+ * The same app, commit and recipe on the same builder is the same build, so requesting a build is idempotent by
+ * construction.
+ */
 export async function appBuildId(
   appId: AppId,
   commit: GitCommit,

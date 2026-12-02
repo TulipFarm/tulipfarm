@@ -387,6 +387,18 @@
       "types": "./dist/code-session-store.d.ts",
       "default": "./dist/code-session-store.js"
     },
+    "./agent-lessons": {
+      "types": "./dist/agent-lessons.d.ts",
+      "default": "./dist/agent-lessons.js"
+    },
+    "./agent-lesson-learning": {
+      "types": "./dist/agent-lesson-learning.d.ts",
+      "default": "./dist/agent-lesson-learning.js"
+    },
+    "./agent-lessons-service": {
+      "types": "./dist/agent-lessons-service.d.ts",
+      "default": "./dist/agent-lessons-service.js"
+    },
     "./agent-lesson-contracts": {
       "types": "./dist/agent-lesson-contracts.d.ts",
       "default": "./dist/agent-lesson-contracts.js"
@@ -422,6 +434,7 @@
     "@tulipfarm/knowledge": "workspace:*",
     "@tulipfarm/mcp-catalog": "workspace:*",
     "@tulipfarm/media": "workspace:*",
+    "@tulipfarm/memory-keep": "workspace:*",
     "@tulipfarm/observability": "workspace:*",
     "@tulipfarm/plan-documents": "workspace:*",
     "@tulipfarm/secrets": "workspace:*",
@@ -450,7 +463,6 @@
     "@opentelemetry/sdk-trace-base": "2.9.0",
     "@temporalio/client": "1.24.0",
     "@temporalio/worker": "1.24.0",
-    "@tulipfarm/test-harness": "workspace:*",
     "@tulipfarm/typescript-config": "workspace:*",
     "@types/node": "26.6.3",
     "@types/pg": "8.23.1",

@@ -52,6 +52,7 @@ export function chatObjectStore(env: NodeJS.ProcessEnv = process.env): ChatObjec
   return createChatObjectAdapter(client, config.CHAT_R2_BUCKET);
 }
 
+/** Every transfer stops after 20 seconds, or sooner when its caller goes away. */
 const deadline = (signal?: AbortSignal) =>
   signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000);
 

@@ -39,6 +39,7 @@ export function describeValue(value: WorkflowValue) {
 export function describeSlackText(text: SlackText) {
   return text.kind === 'template' ? JSON.stringify(text.template) : describeValue(text);
 }
+/** Where each placeholder of a Slack message template gets its value, or null for plain message text. */
 export function describeSlackFills(text: SlackText) {
   if (text.kind !== 'template') return null;
   return Object.entries(text.values)
@@ -86,6 +87,7 @@ const githubEventPhrase = (filter: GitHubEventFilter) => {
   const actions = filter.actions?.map(action => action.replaceAll('_', ' ')).join(', ');
   return `${githubEventNames[filter.event]}${actions ? ` (${actions})` : ''}`;
 };
+/** GitHub repository names by ID and account names by owner ID; IDs are never shown to people. */
 export type GitHubNames = { repositories?: Record<string, string>; accounts?: Record<string, string> };
 export function describeGitHubRepositories(repositories: GitHubRepositories, names: GitHubNames = {}) {
   if (!Array.isArray(repositories)) {
@@ -113,6 +115,7 @@ export function describeGitHubTrigger(
       : `On GitHub ${trigger.events.map(githubEventPhrase).join(', ')}`;
   return `${events} in ${describeGitHubRepositories(trigger.repositories, names)}`;
 }
+/** "GitHub push, pull request" */
 export const githubShortSummary = (trigger: Pick<Extract<Trigger, { kind: 'github' }>, 'events'>) =>
   `GitHub ${trigger.events.map(item => githubEventNames[item.event]).join(', ')}`;
 export function recordScheduleDescription(

@@ -17,6 +17,10 @@ import {
 
 const avatar: FanoutMarks['avatar'] = agentId => <AgentMark agentId={agentId} size={24} />;
 
+/**
+ * The sub-agents of one `agents.delegate` call, live while they run. AgentFanout draws the agents; the list under it
+ * holds what AgentFanout has no place for: each agent's credits, Stop, and final report.
+ */
 export function SubagentFanout({
   tool,
   live,
@@ -25,7 +29,9 @@ export function SubagentFanout({
 }: {
   tool: DelegationTool;
   live?: LiveSubagents | undefined;
+  /** The workspace's model catalog, to show which model each helper runs on. */
   families: FanoutMarks['families'];
+  /** Stops one running sub-agent. Absent once the reply no longer runs. */
   stop?: ((key: string) => Promise<unknown>) | undefined;
 }) {
   const view = delegationView(tool, live);

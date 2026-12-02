@@ -39,6 +39,7 @@ export const taskReads = {
   }),
 };
 
+/** A task takes a new message once it stops working: an answer, a continuation, or a follow-up. */
 export const taskAcceptsMessage = (status: TaskSummary['status']) =>
   ['waiting-clarification', 'paused', 'failed', 'completed'].includes(status);
 const requestTitle = (messages: readonly { role: string; text: string }[]) => {
@@ -50,6 +51,7 @@ const requestTitle = (messages: readonly { role: string; text: string }[]) => {
   return request.length > 160 ? `${request.slice(0, 157)}…` : request;
 };
 
+/** The person's own tasks that take a message now, named by the request that started each. A task whose history became unreadable is left out. */
 export function useTaskDestinations(api: Api, search: string) {
   return useFeatureRead({
     key: [...taskKeys.lists, 'destinations', { search }],

@@ -110,6 +110,10 @@ export function fileReferenceExtension(resolve: (source: string, id: string) => 
   });
 }
 
+/**
+ * The composer is read-only while a message sends. A read-only editor is no longer focusable, so the
+ * browser would move focus to the page; staying focusable keeps the writer's place for the next message.
+ */
 export const keepFocusExtension = Extension.create({
   name: 'keepFocus',
   addProseMirrorPlugins() {
@@ -122,7 +126,9 @@ export function suggestionExtension(options: {
   char: string;
   label: string;
   allowSpaces?: boolean;
+  /** Waits this many milliseconds after the last keystroke before loading items. */
   debounce?: number;
+  /** Whether the text typed after the trigger character still counts as a query. */
   allow?: (query: string) => boolean;
   items: (query: string, signal: AbortSignal, editor: Editor) => Promise<EditorSuggestionItem[]>;
   onState: (state: EditorSuggestionState) => void;

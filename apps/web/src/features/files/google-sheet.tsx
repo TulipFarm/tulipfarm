@@ -29,6 +29,7 @@ const blockedCells: Record<Exclude<GoogleBlock, 'grant' | 'reconnect'>, [string,
   unsupported: ['Google couldn’t return these cells', 'Open the spreadsheet in Google to read this tab.'],
 };
 
+/** Formatted values for one bounded window of one tab. The limits are stated, never applied silently. */
 export function GoogleSheet({
   api,
   binding,
@@ -44,6 +45,7 @@ export function GoogleSheet({
   connect: (app: 'drive' | 'sheets') => Promise<void>;
   refreshIntegration: () => Promise<unknown>;
 }) {
+  // A tab is chosen by title, so a refresh that removes or reorders tabs falls back to the first tab at row 1.
   const [position, setPosition] = useState({ title: tabs[0]?.title, start: 1 });
   const chosen = tabs.find(item => item.title === position.title);
   const tab = chosen ?? tabs[0];

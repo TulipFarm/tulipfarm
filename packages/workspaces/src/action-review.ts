@@ -53,6 +53,7 @@ function actionList(text: string) {
   return [...list];
 }
 
+/** A closed grammar: every clause must identify complete actions, never guessed predicates. */
 function compileRule(rule: string) {
   const text = rule.toLowerCase().replace(/\s+/g, ' ').replace(/\.$/, '');
   const clauses = text

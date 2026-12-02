@@ -20,6 +20,7 @@ import { errorMessage, fileKeys, useFilesChanges, type FilesApi, type FileSummar
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 type Pending = { version: number; action: 'open' | 'download' | 'restore' };
 
+/** Earlier versions of a file. Anyone who can open the file can open them; managers can restore one as the newest version. */
 export function VersionsDialog({
   api,
   item,
@@ -49,6 +50,7 @@ export function VersionsDialog({
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
+    // Opened before the transfer, so the browser treats it as part of the click instead of blocking a pop-up.
     const tab = action === 'open' ? window.open('', '_blank') : null;
     setPending({ version: version.version, action });
     setFailure(null);

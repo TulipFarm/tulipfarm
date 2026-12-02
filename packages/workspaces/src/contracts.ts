@@ -57,6 +57,7 @@ export function suggestWorkspaceSlug(name: string): string {
     .replace(/^-|-$/g, '');
 }
 
+// Browser shrinks to 128px WebP (about 32 KB). Base64 of 32 KB is under 45,000 characters.
 export const avatarImageSchema = z
   .string()
   .max(45_000)

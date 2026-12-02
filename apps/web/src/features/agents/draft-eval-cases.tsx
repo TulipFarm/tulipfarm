@@ -8,6 +8,10 @@ import { TableRequestError } from '@/features/tables/request-state';
 import { describeCheck } from './eval-labels';
 import { useEvalSet, useEvalsApi } from './evals-api';
 
+/**
+ * Starter test cases the chat wrote with an agent draft. They are listed for review and, once the agent is saved, an
+ * editor adds the ones not yet in its Evals. Matching by name keeps a second click from adding them twice.
+ */
 export function DraftEvalCases({
   workspaceId,
   workspaceSlug,
@@ -19,6 +23,7 @@ export function DraftEvalCases({
   workspaceSlug: string;
   agentId: string;
   cases: DraftEvalCase[] | undefined;
+  /** The agent's definition is saved, so its Evals exist. */
   saved: boolean;
 }) {
   if (!cases?.length) return null;

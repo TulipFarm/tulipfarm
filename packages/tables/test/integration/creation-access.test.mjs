@@ -175,6 +175,7 @@ test(
       await finish(proposal);
       assert.equal(await permitted(creator, definition.id), false, 'Retries must not restore revoked policies');
       assert.equal(await permitted(teammate, definition.id), false);
+      // Let the approved edit complete after revoking the team policy.
       for (const permission of permissions)
         await governance.setPersonGrant(workspace.id, workspace.userId, {
           membershipId: creator.membershipId,

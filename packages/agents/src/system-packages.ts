@@ -120,6 +120,7 @@ const seedValues = (values: TableValues) =>
         : value,
     ]),
   );
+// Storage keeps multi-value ids sorted, so seed verification compares them without package order.
 const storedOrder = (values: Record<string, unknown>) =>
   Object.fromEntries(
     Object.entries(values).map(([field, value]) => {
@@ -670,6 +671,7 @@ export function createSystemPackages(options: Options) {
         row.nodes.filter(node => node.revision).map(node => [node.key, node.revision!]),
       );
       const previous = await operation(tx, row, node.key, 'prepare');
+      // A new agent has no linked Workflow yet; inputs prepared before that binding read the same way.
       input = previous?.input
         ? { expectedWorkflowRevision: null, expectedWorkflowGeneration: null, ...(previous.input as object) }
         : {

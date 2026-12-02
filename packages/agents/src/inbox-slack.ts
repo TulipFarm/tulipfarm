@@ -33,11 +33,16 @@ const plain = (value: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/**
+ * Sends each new Inbox item to its member as a Slack direct message, once. Items older than an hour, items for
+ * members without a Slack identity, and kinds the member turned off are marked without a message.
+ */
 export function createInboxSlackNotifier(options: {
   runtime: AgentStorage;
   appId: string;
   cipher: ReturnType<typeof slackCredentialCipher>;
   rowLink: (workspaceId: string, tableId: string, rowId: string) => Promise<string | undefined>;
+  /** The web address of a task's page, such as /acme/tasks/TUL-007. */
   taskLink?: (workspaceId: string, key: string) => Promise<string | undefined>;
   fetcher?: typeof fetch;
 }) {
@@ -61,6 +66,7 @@ export function createInboxSlackNotifier(options: {
             )
           ).rows[0],
         );
+      // Without Slack, or for items nobody was told about within the hour, there is nothing left to send.
       await tx.client.query(
         `UPDATE ${relation(tx, 'tf_inbox_items')} SET notified_at=clock_timestamp()
         WHERE notified_at IS NULL AND (done_at IS NOT NULL OR resolved_at IS NOT NULL OR created_at<clock_timestamp()-interval '1 hour' OR $1)`,
@@ -94,6 +100,7 @@ export function createInboxSlackNotifier(options: {
       const hasClarifications = await relationInstalled(tx.client, relation(tx, 'tf_row_clarifications'));
       for (const item of items) {
         const actor: HumanActor = { kind: 'human', userId: item.user_id, membershipId: item.membership_id };
+        // Behavior 60: a message names only a row the member can still read.
         const readable = await requireTablePermission(tx, actor, item.table_id, 'table.row.read').then(
           () => true,
           error => {
@@ -142,9 +149,11 @@ export function createInboxSlackNotifier(options: {
     );
   }
 
+  /** Sends what is due in one workspace and returns how many messages went out. */
   async function notify(workspaceId: string) {
     const claimed = await claim(workspaceId, Boolean(options.taskLink));
     if (!claimed?.messages.length) return 0;
+    // A credential that no longer decrypts drops this batch, which was already marked, instead of retrying forever.
     const token = options.cipher.decrypt(
       { workspaceId, installationId: claimed.installed.id, generation: claimed.installed.generation, kind: 'bot' },
       claimed.installed.bot_credential,
@@ -198,7 +207,9 @@ export function createInboxSlackNotifier(options: {
         });
         if (outcome.kind === 'sent') sent += 1;
         else if (outcome.kind === 'retry') await retry(workspaceId, item.id);
-      } catch {}
+      } catch {
+        // One member's closed DMs or an unrenderable title must not hold back the others.
+      }
     }
     return sent;
   }

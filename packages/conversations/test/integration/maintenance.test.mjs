@@ -9,6 +9,7 @@ import { requestFixture } from '../request-fixture.mjs';
 import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 
+// These tests exhaust workspace balances, so they fund work from the credit account as a billing extension would.
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 function compactor(onCall = async () => {}) {

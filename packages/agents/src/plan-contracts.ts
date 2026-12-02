@@ -8,6 +8,7 @@ import {
 } from '@tulipfarm/plan-documents';
 import { maximumTaskLimits } from './contracts.ts';
 
+/** Structural ceilings shared by tools, storage and the canvas. Inputs over a ceiling are refused, never truncated. */
 export const planLimits = {
   tasks: 100,
   depth: 4,
@@ -43,6 +44,7 @@ export type PlanTaskState = z.infer<typeof planTaskStateSchema>;
 export const planLifecycleSchema = z.enum(['draft', 'active', 'paused', 'stopped', 'completed', 'failed']);
 export type PlanLifecycle = z.infer<typeof planLifecycleSchema>;
 
+/** Model-chosen identifiers keep graphs readable in tool calls; the service binds each key to a stored UUID. */
 export const planKeySchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,47}$/, 'Use 1-48 lowercase letters, digits or hyphens.');
@@ -182,6 +184,10 @@ export const coordinatorOriginSchema = z.strictObject({
 });
 export type CoordinatorOrigin = z.infer<typeof coordinatorOriginSchema>;
 
+/**
+ * Chat tools a plan specialist may hold, with the starter's permissions. All but `images.generate` change nothing;
+ * that one saves new images into a folder the step names, billed to the attempt.
+ */
 export const specialistToolSchema = z.enum([
   'schema.inspect',
   'schema.status',
@@ -202,6 +208,7 @@ export const specialistInputSchema = z.strictObject({
   name: z.string().trim().min(1).max(planLimits.specialistName),
   role: z.string().trim().min(1).max(planLimits.specialistRole),
   instructions: z.string().trim().min(1).max(planLimits.specialistInstructions),
+  /** The family this step runs on, and so the image model its work resolves to. Without it, the plan role's model. */
   modelFamilyId: z
     .string()
     .regex(/^[a-z][a-z0-9-]{0,99}$/)
@@ -258,8 +265,10 @@ export const planBudgetSchema = z.strictObject({
 });
 export type PlanBudget = z.infer<typeof planBudgetSchema>;
 
+/** The written sections of a plan document; the plan-documents package owns their limits and Mermaid checks. */
 export const planDocumentSchema = planDocumentSectionsSchema;
 export type PlanDocument = PlanDocumentSections;
+/** A document change on update: each given section replaces the saved one. */
 export const planDocumentPatchSchema = planDocumentSectionsUpdateSchema;
 export type PlanDocumentPatch = PlanDocumentSectionsUpdate;
 
@@ -292,6 +301,10 @@ export const updatePlanSchema = z
     input => input.mutations.length > 0 || input.planning !== undefined || input.document !== undefined,
     'Provide mutations, updated planning checks or document sections.',
   );
+/**
+ * A person's control of their plan. Pause stops new work and cancels running specialists, which start again on resume.
+ * Resume may raise the budget; only a person can do that. Stop cancels all unfinished work and cannot be undone.
+ */
 export const planControlSchema = z.discriminatedUnion('action', [
   z.strictObject({
     requestId: uuidSchema,
@@ -310,6 +323,7 @@ export const planControlSchema = z.discriminatedUnion('action', [
     budget: planBudgetSchema.optional(),
   }),
   z.strictObject({ requestId: uuidSchema, action: z.literal('stop'), expectedVersion: z.number().int().nonnegative() }),
+  /** Approves one exact content revision, then starts a draft or resumes a plan paused awaiting approval. */
   z.strictObject({
     requestId: uuidSchema,
     action: z.literal('approve'),
@@ -327,6 +341,11 @@ function isTimeZone(value: string) {
     return false;
   }
 }
+/**
+ * Why a plan is paused: its starter paused it, it used its budget, its starter lost access to the chat, work stopped
+ * before it was verified, a saved agent's sources couldn't be checked for too long, or its content changed after the
+ * starter approved it.
+ */
 export const planPauseSchema = z.enum([
   'starter',
   'budget',
@@ -411,6 +430,7 @@ export class PlanGraphError extends Error {
   }
 }
 
+/** The graph facts the scheduler needs. Group `state` is ignored; groups summarize their descendants. */
 export type PlanNode = {
   key: string;
   parent: string | null;
@@ -479,6 +499,7 @@ function ancestors(index: Index, key: string) {
   }
   return chain;
 }
+/** A work task stands for itself because it already waits for its subtasks; a group stands for all of its work. */
 function expand(index: Index, key: string): string[] {
   const node = index.nodes.get(key);
   if (!node) throw new PlanGraphError('missing-task', key);
@@ -491,6 +512,10 @@ function workUnder(index: Index, key: string): string[] {
   return node.kind === 'work' ? [key, ...below] : below;
 }
 
+/**
+ * Compiles the outline into execution prerequisites for each work task: its own and inherited dependencies, serial
+ * barriers between earlier and later siblings, and the subtasks a work task waits for. Throws on any invalid graph.
+ */
 export function compilePlan(nodes: readonly PlanNode[]) {
   if (nodes.length > planLimits.tasks) throw new PlanGraphError('too-many-tasks');
   const idx = index(nodes);
@@ -542,7 +567,9 @@ export function compilePlan(nodes: readonly PlanNode[]) {
   return { prerequisites, children: idx.children, lineage };
 }
 
+/** `reason` explains a blocked task and is null for every other state. */
 export type PlanTransition = { key: string; from: PlanTaskState; to: PlanTaskState; reason: string | null };
+/** Names the first failed, cancelled or blocked prerequisite that holds a task back, with that task's own reason. */
 function dependencyBlock(
   nodes: ReadonlyMap<string, PlanNode>,
   needs: Iterable<string>,
@@ -561,6 +588,14 @@ function dependencyBlock(
   }
   return null;
 }
+/**
+ * Derives readiness: only completed prerequisites release work; a failed, cancelled or blocked prerequisite blocks it.
+ * A blocked task always carries a reason. For waiting work this pass decides, the reason is rebuilt on every pass from
+ * the unresolved prerequisite checks (`prerequisiteBlock`) or the dependency now holding it back, never read back from
+ * the stored reason, so it cannot keep naming a dependency that has since completed. A stored reason changes only
+ * through a reason-only transition. Reasons a task owns, such as a failure or a waiting question, belong to states
+ * this pass never changes.
+ */
 export function advancePlan(nodes: readonly PlanNode[]): PlanTransition[] {
   const { prerequisites } = compilePlan(nodes);
   const byKey = new Map(nodes.map(node => [node.key, node]));
@@ -590,6 +625,7 @@ export function advancePlan(nodes: readonly PlanNode[]): PlanTransition[] {
     change => change.from !== change.to || change.reason !== (byKey.get(change.key)?.reason || null),
   );
 }
+/** Reasons for blocked work stored without one, derived from its prerequisite checks and the work it waits for. */
 export function missingBlockReasons(nodes: readonly PlanNode[]) {
   const { prerequisites } = compilePlan(nodes);
   const byKey = new Map(nodes.map(node => [node.key, node]));
@@ -626,6 +662,7 @@ function outcomeOf(counts: PlanCounts): PlanOutcome {
   if (counts.verifying + counts['waiting-input'] + counts['waiting-approval'] > 0) return 'waiting';
   return counts.failed + counts.blocked > 0 ? 'failed' : 'completed';
 }
+/** Counts work tasks once; each group reports the states of the work beneath it, never its own copy. */
 export function summarizePlan(nodes: readonly PlanNode[], specification?: PlanSpecification) {
   const idx = index(nodes);
   const all = count(nodes.filter(node => node.kind === 'work').map(node => node.state));
@@ -655,6 +692,10 @@ export function summarizePlan(nodes: readonly PlanNode[], specification?: PlanSp
 export type PlanActor = { kind: 'coordinator' } | { kind: 'worker'; task: string };
 export type MutationContext = { actor: PlanActor; specialists: ReadonlySet<string> };
 
+/**
+ * Applies a batch atomically and returns the new outline. Started or finished work never gains prerequisites, so a
+ * worker that adds subtasks under its own running task yields it back to pending until those subtasks finish.
+ */
 export function applyPlanMutations(
   nodes: readonly PlanNode[],
   mutations: readonly PlanMutation[],
@@ -784,6 +825,7 @@ function isBelow(nodes: ReadonlyMap<string, PlanNode>, key: string, ancestor: st
   return false;
 }
 
+/** Validates a new plan, including that specialist and task keys are distinct and every assignment resolves. */
 export function buildInitialPlan(input: z.infer<typeof createPlanSchema>) {
   const specialists = new Set<string>();
   for (const specialist of input.specialists) {
@@ -903,6 +945,7 @@ export function validatePlanning(
   }
   for (const original of previous?.prerequisites ?? []) {
     const current = specification.prerequisites.find(check => check.key === original.key);
+    // A check the tasks needed cannot later become optional to release them.
     if (
       !current ||
       current.title !== original.title ||
@@ -1053,12 +1096,19 @@ const countsSchema = z.object({
   verifying: z.number().int().nonnegative().default(0),
 });
 const outcomeSchema = z.enum(['empty', 'active', 'waiting', 'completed', 'failed']);
+/** The read-only projection shown in chat and the canvas. It never carries specialist instructions. */
 export const planDocumentStatusSchema = z.enum(['pending', 'rendering', 'ready', 'failed']);
+/**
+ * `quota` and `too-large` failures still have a page; `render` and `files` failures leave the previous one. A detached
+ * file was moved to Trash or deleted by the starter, so later versions are not saved until they recreate it.
+ */
 export const planDocumentErrorSchema = z.enum(['render', 'too-large', 'quota', 'files']);
 export const planDocumentRenderSchema = z.object({
+  /** The content revision the latest rendering is for. */
   revision: z.number().int().positive(),
   status: planDocumentStatusSchema,
   error: planDocumentErrorSchema.nullable(),
+  /** The newest revision whose page `GET .../document/:revision` serves, which may be older than `revision`. */
   pageRevision: z.number().int().positive().nullable(),
   fileId: uuidSchema.nullable(),
   fileVersion: z.number().int().positive().nullable(),
@@ -1081,6 +1131,7 @@ export const planViewSchema = z.object({
   pause: planPauseSchema.nullable(),
   budget: planBudgetSchema,
   planning: planSpecificationSchema.nullable().default(null),
+  /** Increases only when reviewable content changes; `version` also moves with progress. */
   contentRevision: z.number().int().positive().default(1),
   document: z
     .object({
@@ -1093,6 +1144,7 @@ export const planViewSchema = z.object({
     })
     .nullable()
     .default(null),
+  /** The latest approval, which may be for an earlier revision. */
   approval: z
     .object({
       revision: z.number().int().positive(),
@@ -1104,6 +1156,7 @@ export const planViewSchema = z.object({
     .nullable()
     .default(null),
   awaitingApproval: z.boolean().default(false),
+  /** Content revisions saved after the latest approval, oldest first. */
   changesSinceApproval: z
     .array(
       z.object({
@@ -1113,6 +1166,7 @@ export const planViewSchema = z.object({
       }),
     )
     .default([]),
+  /** The plan document of the current content revision, and the newest one with a page to show. Null without documents. */
   documentRender: planDocumentRenderSchema.nullable().default(null),
   specialists: z.array(z.object({ key: planKeySchema, name: z.string(), role: z.string() })),
   tasks: z.array(
@@ -1138,6 +1192,7 @@ export const planViewSchema = z.object({
         ])
         .nullable(),
       summary: z.object({ counts: countsSchema, outcome: outcomeSchema }).nullable(),
+      /** The saved task where the starter answers this task's question or approval. Null for everyone else. */
       waitingTaskId: uuidSchema.nullable(),
     }),
   ),
@@ -1152,6 +1207,7 @@ export const planListItemSchema = planViewSchema.pick({
   updatedAt: true,
   counts: true,
   outcome: true,
+  // Lets the starter pause or stop a plan whose full view can't be read right now.
   canControl: true,
   contentRevision: true,
 });

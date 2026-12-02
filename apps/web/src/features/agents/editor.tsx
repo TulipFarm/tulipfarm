@@ -72,6 +72,7 @@ type DefinitionDraft = {
   skills: SkillSelections;
   responseRule: 'tag' | 'every-message';
   modelFamilyId: string | undefined;
+  /** Allowed sites, one per line, while the browser is a permitted action. */
   browserSites: string;
   browserLogins: string[];
   defaultContext: string;
@@ -143,6 +144,7 @@ export function AgentEditor({
   concealed: boolean;
   refresh: () => Promise<void>;
   onAccepted?: ((receipt: AgentCommand) => void) | undefined;
+  /** A model family chosen elsewhere, such as from an eval comparison. It changes the draft but is not saved. */
   suggestedModel?: { id: string; at: number } | null | undefined;
 }) {
   const [draft, setDraft] = useState(() => savedDraft(detail));
@@ -330,7 +332,9 @@ export function AgentEditor({
           setLive({ name: current.name, savedRevision: current.savedRevision, revision: current.definitionRevision });
           activation.reset();
         }
-      } catch {}
+      } catch {
+        // Keep the uncertain operation available for an exact-request retry.
+      }
     }
     await refresh();
   }
@@ -879,7 +883,9 @@ function AgentDefaultsSection({
           .map(item => ({ id: item.id!, name: item.name! }));
         setTeamConnections(github);
       })
-      .catch(() => {});
+      .catch(() => {
+        // Optional helper list; users can still configure default context and repository.
+      });
     return () => {
       active = false;
     };
@@ -895,7 +901,9 @@ function AgentDefaultsSection({
         setGoogleAccounts(result.accounts);
         setGoogleLoaded(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        // Optional helper list; users can still configure other defaults.
+      });
     return () => {
       active = false;
     };

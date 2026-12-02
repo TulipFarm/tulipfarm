@@ -86,6 +86,7 @@ const runErrors: Record<string, string> = {
     "Slack message not sent: this channel is no longer a Slack destination. Add it again in Agents, on an agent's Execution tab under Slack destinations, then run the workflow again.",
 };
 
+/** Explains a failed run's error code when the fix is known; the code itself stays visible for support. */
 export function runErrorNote(error: string) {
   return Object.hasOwn(runErrors, error) ? runErrors[error] : null;
 }
@@ -140,10 +141,12 @@ function conditionNote({ matched, ran, skipped }: z.infer<typeof conditionOutput
     ran.length ? `ran ${stepNames(ran)}` : '',
     skipped.length ? `skipped ${stepNames(skipped)}` : '',
   ].filter(Boolean);
+  // A comma keeps "ran a and b and skipped c" from reading as one list.
   const joined = actions.join(ran.length > 1 || skipped.length > 1 ? ', and ' : ' and ');
   return `Condition ${matched ? 'met' : 'not met'}${joined ? `, so it ${joined}` : ''}.`;
 }
 
+/** Explains a completed step: the branch a condition chose, the rows a table step found or changed, or why its output is withheld. */
 export function stepNote(output: unknown) {
   if (withheldOutputSchema.safeParse(output).success)
     return 'This step’s output is hidden because it uses information you cannot access.';
@@ -163,6 +166,7 @@ type RunStatus = z.infer<typeof runSchema>['status'];
 
 export const runIsLive = (status: RunStatus) => unfinishedStatuses.some(live => live === status);
 
+// Steps only record waiting or completed; a step still waiting when its run ended stopped there.
 export function stepStatusLabel(runStatus: RunStatus, stepStatus: 'waiting' | 'completed') {
   if (stepStatus === 'completed') return 'Completed';
   if (runIsLive(runStatus)) return 'Waiting';

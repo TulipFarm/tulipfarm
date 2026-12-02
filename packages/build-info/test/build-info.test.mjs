@@ -31,7 +31,7 @@ test('container identity generator has an explicit local path and a strict relea
   const env = { ...process.env };
   delete env.RELEASE_VERSION;
   delete env.RELEASE_COMMIT;
-  for (const app of ['api', 'worker', 'storage-maintenance']) {
+  for (const app of ['api', 'worker', 'storage-maintenance', 'snippet-broker']) {
     const run = (args = [], releaseEnv = {}) =>
       spawnSync(process.execPath, [generator, app, output, ...args], {
         env: { ...env, ...releaseEnv },

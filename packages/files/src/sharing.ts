@@ -209,6 +209,7 @@ export function requireFileAccess(
 }
 
 const readable = (item: FileItem): ReadableFileReference => ({ kind: 'readable', id: item.id, name: item.name });
+/** A move preview passes the moved lineage too: restoring a stranded item makes it and its contents readable again. */
 function reference(graph: SharingGraph, actor: HumanActor, item: FileItem, moved?: FileItem[]): FileReference {
   const lineage = chain(graph, item.id);
   const reachable = (path: FileItem[]) => available(path) && effectiveRole(graph, path, actor.membershipId) !== null;
@@ -294,6 +295,7 @@ export function movePreview(
     before: state(before),
     after: state(after),
   }));
+  // Row versions detect committed update/revert cycles, not permanent history or transient absent rows.
   const fingerprint =
     'files-move-v1:' +
     createHash('sha256')
@@ -316,6 +318,10 @@ export function movePreview(
   return { source: readable(item), destination, subtree, fingerprint };
 }
 
+/**
+ * Previews direct grants of `role` to each subject. A subject whose direct grant is already at least `role` keeps it, so
+ * a reviewed share never lowers anyone's access. The fingerprint covers every row the audience depends on.
+ */
 export function sharePreview(
   graph: SharingGraph,
   actor: HumanActor,

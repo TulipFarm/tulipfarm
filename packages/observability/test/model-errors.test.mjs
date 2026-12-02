@@ -28,6 +28,7 @@ test('every model-<reason> message maps to a bounded class instead of a generic 
   for (const [reason, errorClass] of Object.entries(modelFailureClasses)) {
     assert.ok(modelErrorClasses.includes(errorClass));
     assert.equal(modelErrorClass(`model-${reason}`), errorClass);
+    // Codes the contract already lists keep their name; every other reason becomes its class.
     const existing = ['invalid-response', 'request-failed'].includes(reason);
     assert.equal(telemetryErrorCode(`model-${reason}`), existing ? `model-${reason}` : errorClass);
   }
@@ -36,6 +37,7 @@ test('every model-<reason> message maps to a bounded class instead of a generic 
   assert.equal(telemetryErrorCode('model-incomplete-response'), 'incomplete_response');
   assert.equal(errorType(new Error('model-rate-limit')), 'rate_limited');
   assert.equal(errorType(new Error('model-timeout')), 'timeout');
+  // Existing codes keep their meaning.
   assert.equal(errorType(new Error('model-request-failed')), 'model-request-failed');
   assert.equal(modelErrorClass('model-not-a-reason'), undefined);
   assert.equal(modelErrorClass('PRIVATE model-quota'), undefined);
@@ -165,6 +167,7 @@ test('a failed model call sets the bounded class on its span, metric and log lin
     });
     await assert.rejects(
       observeInference({ provider: 'azure', model: 'gpt-6-luna', operation: 'chat' }, async report => {
+        // An early bare report must not hide the detailed failure that follows.
         report.error();
         throw failure;
       }),

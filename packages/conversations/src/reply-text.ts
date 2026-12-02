@@ -2,6 +2,7 @@ const marker = 'TULIPMEM';
 const trailingMarker = /(?:^|\r?\n)TULIPMEM\s*$/u;
 
 export function withoutTrailingControlMarker(text: string, streaming = false): string {
+  // Defensive strip for a model-emitted marker with no known producer.
   const cleaned = text.replace(trailingMarker, '');
   if (cleaned !== text) return cleaned;
   if (!streaming) return text;

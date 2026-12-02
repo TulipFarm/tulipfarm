@@ -25,6 +25,7 @@ export type Mode = {
   tone: 'text-info' | 'text-warning' | 'text-success' | 'text-chart-4';
 };
 export type Agent = { id: string; label: string; description: string; icon: Icon };
+/** `cost` is a raw number where higher costs more; the model picker rates it against the other models. */
 export type Model = {
   id: string;
   label: string;

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { RendererCall } from '@tulipfarm/conversations/events';
 
+/** Renderer calls that arrive later than this are stale, such as after the person left the chat. */
 const lifetimeMs = 60_000;
 const none: readonly RendererCall[] = [];
 
@@ -11,6 +12,7 @@ const notify = () => {
   for (const listener of listeners) listener();
 };
 
+/** Holds the renderer calls of a just-saved reply until its surface runs them. They are never stored, so a reload skips them. */
 export function queueRendererCalls(messageId: string, next: readonly RendererCall[]) {
   const known = new Set(calls.get(messageId)?.calls.map(call => call.callRendererFunction.functionCallId));
   const added = next.filter(
@@ -22,6 +24,7 @@ export function queueRendererCalls(messageId: string, next: readonly RendererCal
   notify();
 }
 
+/** Drops a call once it ran, so a surface drawn again, such as in Canvas, does not repeat it. */
 export function settleRendererCall(messageId: string, functionCallId: string) {
   settled.add(functionCallId);
   const entry = calls.get(messageId);

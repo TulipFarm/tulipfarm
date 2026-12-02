@@ -7,13 +7,17 @@ import { idSchema, payloadSchema, recordOffset, type RecordFilter, type Trigger 
 import { WorkflowConflict } from './commands.ts';
 
 export type RecordTrigger = Extract<Trigger, { kind: 'record' }>;
+/** A trigger that reads one table's rows. */
 export type TableTrigger = Extract<Trigger, { kind: 'record' | 'row' }>;
+/** The common migration that adds occurrence storage; workspaces below it cannot hold record triggers until the rollout reaches them. */
 export const recordTriggerCommonVersion = 1;
 const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
 export const utcInstant = (expression: string) =>
   `to_char(${expression} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+// Edits saved after the sweep last read the table still fire late within this window; older first sightings are history, not reminders.
 export const lateness = '1 hour';
 export const sweepInterval = '1 minute';
+// Run limits or an outage can hold occurrences back; past this they are reported as missed instead of running days late.
 const catchUp = '24 hours';
 const occurrenceSchema = z.object({ recordId: idSchema, dueAt: z.iso.datetime() });
 const missedSchema = z.object({
@@ -22,6 +26,7 @@ const missedSchema = z.object({
   missedCount: z.number().int().positive(),
 });
 
+/** Record runs carry record values, so every member who starts, sees, or sponsors them must be able to read the table. */
 export async function canReadRecords(tx: AuthorizationTransaction, membershipId: string, tableId: string) {
   const member = (
     await tx.client.query(`SELECT user_id FROM ${table(tx, 'tf_memberships')} WHERE id=$1 AND removed_at IS NULL`, [
@@ -46,6 +51,7 @@ export async function requireRecordReader(tx: AuthorizationTransaction, membersh
   if (!(await canReadRecords(tx, membershipId, trigger.tableId))) throw new AccessDenied();
 }
 
+/** A caller may lack the table outright, but naming a sponsor or audience member who cannot read it is a fixable choice. */
 export async function requireRecordAudience(
   tx: AuthorizationTransaction,
   trigger: TableTrigger,
@@ -55,6 +61,7 @@ export async function requireRecordAudience(
     if (!(await canReadRecords(tx, membershipId, trigger.tableId))) throw new WorkflowConflict('record-source-denied');
 }
 
+/** Postgres computes local due times, so the zone must be one it knows, not only one the API host's Intl knows. */
 export async function requireRecordZone(tx: AuthorizationTransaction, trigger: RecordTrigger) {
   if (
     trigger.field.kind === 'date' &&
@@ -69,12 +76,14 @@ export function filterApplies(generation: Generation, filter: RecordFilter) {
   if (!('value' in filter)) return true;
   if (field.kind !== filter.value.kind) return false;
   const { value } = filter;
+  // Records cannot hold a retired option, so a filter on one would silently match nothing or everything.
   return (
     value.kind !== 'single-select' ||
     (field.kind === 'single-select' && field.options.some(option => option.id === value.optionId && !option.retired))
   );
 }
 
+/** The filter as a reader sees it: field label, match, and the value's display text, or null for an empty check. */
 export function recordFilterLabels(fields: Generation['definition']['fields'], filter: RecordFilter) {
   const field = fields.find(item => item.id === filter.fieldId);
   if (!field) throw new WorkflowConflict('record-field-unavailable');
@@ -94,6 +103,7 @@ export function recordFilterLabels(fields: Generation['definition']['fields'], f
   return { field: field.label, match: filter.match, value: shown };
 }
 
+/** The table's active generation, once the member may read it and the fields the trigger reads still have the kinds it expects. */
 export async function recordSource(
   tx: AuthorizationTransaction,
   trigger: RecordTrigger,
@@ -117,6 +127,7 @@ export async function readableGeneration(tx: AuthorizationTransaction, trigger: 
   }
 }
 
+/** SQL for one field's value: typed for comparison, and a test for no value. */
 export type FilterOperand = { value: string; empty: string };
 const operandCast: Partial<Record<TableField['kind'], string>> = {
   text: 'text',
@@ -140,6 +151,7 @@ export function columnOperand(field: TableField): FilterOperand {
   return { value: column, empty: listed(field) ? `COALESCE(cardinality(${column}),0)=0` : `${column} IS NULL` };
 }
 
+/** Reads a field from a stored values object. A value of another kind, written before the field changed, reads as no value. */
 export function jsonOperand(values: string, field: TableField): FilterOperand {
   const value = `${values}->'${idSchema.parse(field.id)}'`,
     list = listKey[field.kind],
@@ -155,6 +167,7 @@ export function jsonOperand(values: string, field: TableField): FilterOperand {
 }
 
 const comparison = { is: '=', 'is-not': 'IS DISTINCT FROM', lt: '<', lte: '<=', gt: '>', gte: '>=' } as const;
+// "Is not" keeps records with no value, so a status filter of "is not closed" still reaches records without a status.
 export function filterPredicate(
   filter: RecordFilter | undefined,
   operand: (field: string) => FilterOperand,
@@ -179,6 +192,12 @@ export function fieldOperand(generation: Generation, toOperand: (field: TableFie
   };
 }
 
+/**
+ * Converges the unfired occurrences on the table's current values. Deleted records, changed fields, and other
+ * revisions lose their unfired occurrences. Fired occurrences stay, so a restored record or a reverted date never refires.
+ * `sweepDue` is the time this sweep fell due. The previous sweep read the table no earlier than a sweep interval before it,
+ * so lateness counts from then: a sweep held back by run limits or an outage still fires what fell due in the meantime.
+ */
 export async function reconcileRecordOccurrences(
   tx: AuthorizationTransaction,
   workflowId: string,
@@ -223,6 +242,7 @@ export async function reconcileRecordOccurrences(
   );
 }
 
+/** Settles unfired occurrences more than a day overdue without running them, and returns their span for one missed-run record. */
 export async function settleMissedRecordOccurrences(
   tx: AuthorizationTransaction,
   workflowId: string,
@@ -241,6 +261,7 @@ export async function settleMissedRecordOccurrences(
   return row.missedCount ? missedSchema.parse(row) : null;
 }
 
+/** Due occurrences of the given record triggers, one entry per record and due time with every trigger that has it. */
 export async function dueRecordOccurrences(
   tx: AuthorizationTransaction,
   workflowId: string,
@@ -292,6 +313,7 @@ export async function markRecordOccurrenceFired(
   );
 }
 
+/** The sweep returns at the earliest unfired occurrence, and at least every minute to pick up record edits. It never schedules before this sweep, which is when it last read the table. */
 export async function nextRecordSweep(
   tx: AuthorizationTransaction,
   workflowId: string,
@@ -308,6 +330,10 @@ export async function nextRecordSweep(
   return z.iso.datetime().parse(row.next);
 }
 
+/**
+ * Run input: the record's identity and row token, the occurrence it fired for, and its values, narrowed to the trigger and filter fields
+ * when all values exceed the payload limit. When even those exceed it, the occurrence is too large to run and keeps only its identity.
+ */
 export async function recordRunInput(
   tx: AuthorizationTransaction,
   generation: Generation,

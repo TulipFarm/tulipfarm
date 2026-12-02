@@ -1,3 +1,8 @@
+/**
+ * Sprout's light theme (`--sprout-*` in sprout/packages/sprout/src/styles/index.css) as sRGB hex. Sprout defines the
+ * colours in OKLCH; Mermaid's `base` theme derives shades from hex, so these are the converted values. Update both
+ * together when Sprout's palette changes.
+ */
 export const sproutLight = {
   canvas: '#f8f8f8',
   surface: '#fdfdfd',
@@ -34,6 +39,7 @@ export type MermaidConfig = {
   sequence: { useMaxWidth: true; mirrorActors: false };
 };
 
+/** The `mermaid.initialize` config the render worker uses for every diagram in a plan document. */
 export function planDocumentMermaidConfig(): MermaidConfig {
   const c = sproutLight;
   return {

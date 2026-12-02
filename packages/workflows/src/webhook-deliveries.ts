@@ -14,6 +14,7 @@ export const sentHeader = (headers: WebhookHeaders, name: string) => {
   return Array.isArray(sent) ? sent.join(', ') : sent;
 };
 
+/** The identifier a sender attached to a delivery, as the trigger defines it. A body hash identifies nothing a person would recognize. */
 export function deliveryRequestId(trigger: Trigger | null, body: unknown, headers: WebhookHeaders) {
   const dedupe = trigger?.kind === 'webhook' ? trigger.payload?.dedupe : undefined;
   const value = !dedupe
@@ -27,6 +28,7 @@ export function deliveryRequestId(trigger: Trigger | null, body: unknown, header
   return text ? text.slice(0, 200) : null;
 }
 
+/** A sample delivery that the trigger accepts, identified by requestId wherever the trigger reads a sender's identifier. */
 export function webhookSample(trigger: WebhookTrigger, requestId: string): { body: unknown; headers: WebhookHeaders } {
   const payload = trigger.payload;
   if (!payload) return { body: { requestId, input: { test: true } }, headers: {} };

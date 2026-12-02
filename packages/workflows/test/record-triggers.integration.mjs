@@ -196,6 +196,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       return Object.fromEntries((await workflow(who, id)).upcomingRecords.map(item => [item.recordId, item.dueAt]));
     };
 
+    // America/New_York enters daylight time on March's second Sunday and leaves it on November's first, so 09:00 local moves between 14:00Z and 13:00Z.
     const year = new Date().getUTCFullYear() + 1;
     const sunday = (month, nth) => {
       const first = new Date(Date.UTC(year, month, 1));
@@ -413,6 +414,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       message: 'record-field-unavailable',
     });
 
+    // JSON escapes each control character as six bytes, so 10,000 of them outgrow the 32 KiB run input even after narrowing to the filter field.
     const noted = await launch(w, {
       ...meetingTrigger,
       filter: { fieldId: fields.notes.id, match: 'is-not', value: { kind: 'text', value: 'none' } },
@@ -482,6 +484,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         `INSERT INTO ${table('tf_workflow_runs')} (id,workflow_id,revision,request_key,membership_id,input,sponsorship_id) SELECT $1,id,active_revision,$2,$3,'null',$4 FROM ${table('tf_workflows')} WHERE id=$5`,
         [id, `manual:${id}`, w.membershipId, sponsorship, capped],
       );
+    // The workflow last read the table three hours ago and has sat at its run cap since.
     await db.databaseAdmin.query(
       `UPDATE ${table('tf_workflows')} SET activated_at=activated_at - interval '5 hours' WHERE id=$1`,
       [capped],
@@ -543,6 +546,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         `INSERT INTO ${table('tf_workflow_runs')} (id,workflow_id,revision,request_key,membership_id,input,sponsorship_id) SELECT $1,id,active_revision,$2,$3,'null',$4 FROM ${table('tf_workflows')} WHERE id=$5`,
         [id, `manual:${id}`, w.membershipId, stalledSponsorship, stalled],
       );
+    // The workflow last read the table a week ago and has sat at its run cap since.
     await db.databaseAdmin.query(
       `UPDATE ${table('tf_workflows')} SET activated_at=activated_at - interval '8 days' WHERE id=$1`,
       [stalled],

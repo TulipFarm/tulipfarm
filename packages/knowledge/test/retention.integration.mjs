@@ -6,7 +6,8 @@ import { fixture } from '../../workspace-storage/test/integration/fixture.mjs';
 import { createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { createFiles } from '@tulipfarm/files';
 import { workspaceTableMigrations } from '../../workspaces/dist/table-migrations.js';
-import { createKnowledgeRetention, createLocalKnowledge } from '../dist/index.js';
+import { createKnowledgeKeepFeed, createKnowledgeRetention, createLocalKnowledge } from '../dist/index.js';
+import { fakeKnowledgeKeep } from './fake-keep.mjs';
 
 test('Knowledge retention purge', async t => {
   const db = await fixture();
@@ -39,7 +40,9 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         read: async key => bytes.get(key),
       });
       const local = createLocalKnowledge({ runtime, files });
+      const keep = fakeKnowledgeKeep();
       const live = { on: true };
+      const feed = createKnowledgeKeepFeed({ runtime, client: () => keep.client });
       const retention = createKnowledgeRetention({ runtime, keepLive: () => live.on });
       const query = async (sql, values = []) => (await db.platform.query(sql, values)).rows;
       async function note(text) {
@@ -61,23 +64,16 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         });
       }
       async function drainKeep() {
-        await query(
-          `INSERT INTO ${table('tf_keep_knowledge')} (document_id, publication_id, held)
-           SELECT id, current_publication_id, true FROM ${table('documents')}
-            WHERE tombstoned_at IS NULL AND current_publication_id IS NOT NULL
-           ON CONFLICT (document_id) DO UPDATE SET publication_id=EXCLUDED.publication_id, held=true`,
-        );
-        await query(
-          `UPDATE ${table('tf_keep_knowledge')} k SET held=false
-           FROM ${table('documents')} d WHERE d.id=k.document_id AND d.tombstoned_at IS NOT NULL`,
-        );
+        for (const work of await feed.due(ws.id, null, 100)) await feed.sync(ws.id, work.document_id);
       }
+      // Moves a tombstone back in time, as if its 30 days of retention had passed.
       const expire = documentId =>
         query(
           `UPDATE ${table('documents')} SET tombstoned_at=now()-interval '31 days', retain_until=now()-interval '1 day'
            WHERE id=$1 AND tombstoned_at IS NOT NULL`,
           [documentId],
         );
+      // Counts every row stored for a document, so a purge that leaves any behind is caught.
       async function stored(documentId) {
         const [row] = await query(
           `SELECT (SELECT count(*) FROM ${table('documents')} WHERE id=$1)::int AS documents,
@@ -139,6 +135,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.ok((await w.stored(expired.documentId)).chunks > 0);
       await w.expire(expired.documentId);
 
+      // Keep still holds the document until the feed forgets it.
       assert.equal(await w.retention.pending(w.ws.id), false);
       assert.equal(await w.purgeAll(), 0);
       assert.equal((await w.stored(expired.documentId)).documents, 1);
@@ -216,6 +213,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       const doc = await w.note('supplier payment deadline');
       await w.remove(doc);
       await w.expire(doc.documentId);
+      // A second session that locks the row and revives it, as a sync's revival does.
       const reviver = db.databaseAdmin;
       await reviver.query('BEGIN');
       await reviver.query(`SELECT 1 FROM ${w.table('documents')} WHERE id=$1 FOR UPDATE`, [doc.documentId]);

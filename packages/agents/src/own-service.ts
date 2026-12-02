@@ -1,3 +1,4 @@
+/** This deployment's own domains: each public origin's host and, below a domain, its parent (app.example.com → example.com). */
 export function ownServiceDomains(
   origins: readonly (string | undefined)[] = [
     process.env.WEB_ORIGIN,

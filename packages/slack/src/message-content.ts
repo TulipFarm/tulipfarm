@@ -54,6 +54,10 @@ const controls = new Set([
   'feedback_buttons',
 ]);
 
+/**
+ * A file shared in a Slack message, kept from the event so it can be downloaded with the bot token. `line` is how the
+ * message content names it, so a file that is read can drop its metadata line. Only Slack's own file host is kept.
+ */
 export const slackSharedFileSchema = z.object({
   id: z.string().min(1).max(64),
   name: z.string().max(255),
@@ -89,6 +93,7 @@ type ContentInput = {
   shared_files?: SlackSharedFile[] | undefined;
 };
 
+// Keep only visible content. Action values, metadata, private download URLs and arbitrary JSON are not model input.
 export function normalizeSlackContent<T extends ContentInput>(input: T) {
   let nodes = 0;
   let characters = 0;
@@ -322,6 +327,10 @@ export function normalizeSlackContent<T extends ContentInput>(input: T) {
   };
 }
 
+/**
+ * The message text with each shared file's metadata line replaced: by nothing when the file is read as an attachment,
+ * or by a line naming why it could not be read.
+ */
 export function slackMessageTextWithFiles(
   message: { text: string; content?: string | undefined },
   files: readonly { line: string; replacement: string }[],
@@ -330,6 +339,7 @@ export function slackMessageTextWithFiles(
   for (const file of files) {
     const index = result.lastIndexOf(file.line);
     if (index < 0) continue;
+    // Sections are joined by newlines, so a removed line takes the newline before it, or after it when it comes first.
     const start = !file.replacement && index > 0 ? index - 1 : index;
     const end = !file.replacement && index === 0 ? index + file.line.length + 1 : index + file.line.length;
     result = result.slice(0, start) + file.replacement + result.slice(end);
@@ -353,6 +363,9 @@ export function matchesSlackSnapshot(current: ThreadMessage | undefined, snapsho
   );
 }
 
+// Slack rewrites the `text` it stores for a bot message: blocks-backed posts come back with newlines flattened to spaces,
+// and plain text can come back with escaped entities and auto-linked URLs. Comparing our stored copy with Slack's must
+// ignore that presentation, while any change to the words still fails the match.
 function publicationText(value: string) {
   return value
     .replace(/<((?:https?|mailto):[^|>\s]+)(?:\|([^>]*))?>/g, (_, url: string, label?: string) => label || url)

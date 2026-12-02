@@ -17,6 +17,8 @@ import { createTaskRuntime } from '../src/task-runtime.ts';
 import { syntheticContinuity } from './continuity-fixture.mjs';
 import { memorySkillBytes, reviewSkillDraft, skillDraftImports } from './skill-draft-fixture.mjs';
 
+// Chat skill drafts now install through package imports. The import and staged package keep their sources, but the
+// installed revision does not: workspace-skill closures read only revision sources and legacy authoring drafts.
 const lostPackageProvenance = 'installed chat-drafted skill packages drop non-personal source provenance';
 
 test('draft review rechecks sources, current creation permission, immutable grants and concurrent exact decisions', async t => {
@@ -420,6 +422,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     return captured;
   };
 
+  // Turn 1: Draft an agent (card shown), and verify same-turn drafts.decide is refused.
   const { draftId, sameTurn } = await sendAndRun('Draft an agent for PR code review.', async runTool => {
     const proposed = await runTool({
       tool: 'agents.draft',
@@ -444,11 +447,13 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   assert.ok(draftId);
   assert.equal(sameTurn.error, 'same-turn');
 
+  // Turn 2: Unconfirmed question cannot apply the card.
   const unconfirmed = await sendAndRun('What tools does it have?', async runTool =>
     runTool({ tool: 'drafts.decide', draftId, decision: 'save' }),
   );
   assert.equal(unconfirmed.error, 'not-confirmed');
 
+  // Turn 3: Direct human confirmation ("create it") applies the card and updates card status.
   const { applied, replay } = await sendAndRun('create it', async runTool => {
     const first = await runTool({ tool: 'drafts.decide', draftId, decision: 'save' });
     const second = await runTool({ tool: 'drafts.decide', draftId, decision: 'save' });
@@ -465,6 +470,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   ).rows[0]?.decision;
   assert.equal(savedDecision, 'save');
 
+  // Turn 4 & 5: Dismissing a pending card from chat marks it dismissed.
   const secondDraftId = await sendAndRun('Draft another agent for triage.', async runTool => {
     const proposed = await runTool({
       tool: 'agents.draft',
@@ -493,6 +499,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   ).rows[0]?.decision;
   assert.equal(dismissedDecision, 'dismiss');
 
+  // Turn 6 & 7: A single singular reply ("Create it.") can confirm at most one pending card in a turn.
   const { pairFirst, pairSecond } = await sendAndRun('Draft two helper agents.', async runTool => {
     const a = await runTool({
       tool: 'agents.draft',
@@ -522,6 +529,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   assert.equal(firstConfirm.status, 'applied');
   assert.equal(secondConfirm.error, 'not-confirmed');
 
+  // Cross-conversation draft cannot be confirmed from another chat.
   const otherChatId = randomUUID();
   await chats.create(w.id, user, { chatId: otherChatId, commandId: randomUUID() });
   const otherTurn = await chats.send(w.id, user, otherChatId, {

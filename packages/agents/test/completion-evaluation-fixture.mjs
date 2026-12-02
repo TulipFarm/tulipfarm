@@ -1,3 +1,4 @@
+// Synthetic cases and human-readable expectations, not recorded model judgments.
 export const completionEvaluation = [
   {
     name: 'finished search answer',

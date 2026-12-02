@@ -2,10 +2,15 @@ import { apiOrigin } from './auth';
 
 const pausedKey = 'tulipfarm.devAutoSignIn';
 
+/** Keeps this tab on the login page after a local logout, so sign-in stays testable. */
 export function pauseDevAutoSignIn() {
   if (import.meta.env.DEV) sessionStorage.setItem(pausedKey, 'paused');
 }
 
+/**
+ * Local `pnpm dev` only: when the API offers it (see DEV_AUTO_SIGN_IN), signs in as the mock dev user
+ * through /v1/dev/session instead of showing the login page. Never resolves once it navigates away.
+ */
 export async function devAutoSignIn(destination: string) {
   if (!import.meta.env.DEV || sessionStorage.getItem(pausedKey)) return;
   try {

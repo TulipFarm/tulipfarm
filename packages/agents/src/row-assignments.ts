@@ -12,12 +12,15 @@ import { loadAgentEscalationPolicy, resolveEscalationRecipients } from './escala
 import { listRowAttachments, type RowAttachment } from './row-attachments.ts';
 import { createRowClarification, parseClarificationBlock } from './task-clarifications.ts';
 
+/** Run limits for one wake: the agent's usual defaults. */
 const runLimits = { toolCalls: 100, activeMilliseconds: 300000, credits: 100 };
 const creditUnit = '1000000000000';
 const defaultAgentConcurrency = 3;
 const defaultWorkspaceConcurrency = 10;
+/** A claim whose run never got recorded, such as after a worker crash, is retried after this long. */
 const claimTimeoutSeconds = 120;
 const maxWakeDays = 30;
+/** Short Inbox reasons for each way an agent task pauses. */
 const pauseReasons: Record<string, string> = {
   user: 'Paused by a person',
   'limit.toolCalls': 'Run limit reached',
@@ -62,6 +65,7 @@ const requestId = (seed: string) => {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${((parseInt(hex[16]!, 16) & 3) | 8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 };
 
+/** Reads the agent's closing directive: `STATUS: done|waiting <reason>|continue` and an optional `WAKE: <ISO time>`. */
 export function readRunReply(text: string, now = new Date()) {
   type Outcome = 'done' | 'waiting' | 'continue';
   let outcome = 'continue' as Outcome;
@@ -120,6 +124,7 @@ export async function rowExists(tx: AgentTransaction, tableId: string, rowId: st
   return Boolean(generation && (await readRecord(tx, generation, rowId)));
 }
 
+/** A row's title, from Tasks' Title or the table's first text field, and its table's name. */
 export async function rowTitle(tx: AgentTransaction, tableId: string, rowId: string) {
   const generation = await activeGeneration(tx, tableId);
   const row = await readRecord(tx, generation, rowId);
@@ -152,6 +157,7 @@ async function loadAgentDefaults(tx: AgentTransaction, agentId: string) {
 }
 
 type RowFileSource = { kind: 'row-attachment'; tableId: string; attachmentId: string };
+/** The most files a run is handed to read; the brief names the rest, which the agent reads with files.read by id. */
 const briefFiles = 8;
 const fileNames = (files: readonly RowAttachment[] | undefined) =>
   files?.length ? ` [files: ${files.map(file => `${file.filename} (${file.mediaType}, ${file.id})`).join('; ')}]` : '';
@@ -203,6 +209,7 @@ async function runBrief(tx: AgentTransaction, tableId: string, rowId: string, ag
       ? `- event: ${JSON.stringify(item.event)}`
       : `- ${item.kind} by ${item.author ?? 'a member'}: ${(item.body ?? '').slice(0, 600)}${fileNames(files.comments.get(item.id))}`,
   );
+  // The description's files first, then the newest comments' files.
   const sources = rowFileSources(tableId, [
     ...files.description,
     ...[...items].reverse().flatMap(item => files.comments.get(item.id) ?? []),
@@ -290,6 +297,14 @@ async function notifySponsor(
   }
 }
 
+/**
+ * Turns row assignments into agent runs. One `step` per workspace settles finished runs, stops runs whose assignment
+ * changed, and starts queued rows within the agent and workspace limits.
+ */
+/**
+ * Why a row's agent can't work for its sponsor any more: the agent is off or deleted, or the sponsor left, lost edit
+ * access to the row or can no longer invoke the agent. Null when the run may go on.
+ */
 async function blocker(
   tx: AgentTransaction,
   row: { table_id: string; agent_id: string; sponsor_membership_id: string },
@@ -509,6 +524,7 @@ export function createRowAssignments(options: {
             : [parsed.note, clarificationDraft.summary].filter(Boolean).join('\n\n');
         if (visibleNote) await postNote(tx, row, taskId, 'progress', visibleNote);
         await close(outcome, state, reason);
+        // A comment delivered after the run's last model call never reached the model, so one more run reads it.
         const unseen = (
           await tx.client.query(
             `SELECT 1 FROM ${relation(tx, 'tf_agent_task_messages')} m WHERE m.task_id=$1 AND m.role='owner' AND m.sequence>0
@@ -549,6 +565,8 @@ export function createRowAssignments(options: {
             )
           ).rows[0],
         );
+      // Credits each agent's row runs used today, in whole credits. A working run counts everything its budget still
+      // allows, so runs started in later rounds can't push the day past its cap.
       const spent = z.array(z.object({ agent_id: z.uuid(), credits: z.coerce.number() })).parse(
         (
           await tx.client.query(
@@ -675,6 +693,7 @@ export function createRowAssignments(options: {
         perAgent.set(row.agent_id, (perAgent.get(row.agent_id) ?? 0) + 1);
         total += 1;
         startedToday.set(row.agent_id, (startedToday.get(row.agent_id) ?? 0) + 1);
+        // A run may spend no more than what is left of today's caps.
         const credits = Math.floor(Math.min(runLimits.credits, agentLeft, workspaceLeft));
         creditsToday.set(row.agent_id, (creditsToday.get(row.agent_id) ?? 0) + credits);
         workspaceCredits += credits;
@@ -721,6 +740,7 @@ export function createRowAssignments(options: {
           `INSERT INTO ${relation(tx, 'tf_row_assignment_runs')}(task_id,table_id,row_id,agent_id,generation) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
           [taskId, claimed.tableId, claimed.rowId, claimed.agentId, claimed.generation],
         );
+        // A reassignment during the start leaves the run for `settle` to stop.
         await tx.client.query(
           `UPDATE ${relation(tx, 'tf_row_assignments')} SET current_task_id=$3,updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2 AND current_task_id IS NULL`,
           [claimed.tableId, claimed.rowId, taskId],
@@ -773,6 +793,7 @@ export function createRowAssignments(options: {
   return { step };
 }
 
+/** Queues a wake for a row's agent, as a comment or Run now does. Returns false when the row has no agent assignee. */
 export async function wakeRow(tx: AgentTransaction, tableId: string, rowId: string, sponsorMembershipId?: string) {
   const changed = await tx.client.query(
     `UPDATE ${relation(tx, 'tf_row_assignments')} SET pending_wakes=pending_wakes+1,
@@ -787,6 +808,10 @@ export async function wakeRow(tx: AgentTransaction, tableId: string, rowId: stri
   return Boolean(changed.rowCount);
 }
 
+/**
+ * Gives a new comment to the row's working run, which reads it before its next step. Without a working run, the
+ * comment wakes the agent instead.
+ */
 export async function deliverComment(
   tx: AgentTransaction,
   tableId: string,
@@ -800,6 +825,7 @@ export async function deliverComment(
   return wakeRow(tx, tableId, rowId);
 }
 
+/** Hands files newly added to a row's description or a comment to the run working on it, if any. */
 export async function deliverRowFiles(
   tx: AgentTransaction,
   tableId: string,

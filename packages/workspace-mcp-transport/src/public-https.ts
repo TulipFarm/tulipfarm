@@ -24,13 +24,23 @@ export type PinnedRequestInit = {
   signal?: AbortSignal | null;
 };
 export type PinnedRequestPolicy = {
+  /** Response body limit in bytes, 1 byte to 32 MiB. Defaults to 2 MiB. */
   maximumBytes?: number;
+  /** `deny` rejects every 3xx response; `manual` returns it with a null body. Defaults to `deny`. */
   redirects?: 'deny' | 'manual';
+  /** Covers DNS, connection, response head and body. 1 ms to 10 minutes, 60 seconds by default. */
   timeoutMs?: number;
+  /** Listed private hosts may use their listed port, `http:` and non-public addresses. Defaults to `public`. */
   addresses?: DestinationAddresses;
+  /** Epoch milliseconds after which no lookup or connection is started. */
   deadline?: number;
   dependencies?: PinnedRequestDependencies;
 };
+/**
+ * The response head, available before any body byte is read. `body` is null for HEAD requests,
+ * 204, 205 and 304 responses and manual redirects. Reading past `maximumBytes` destroys the socket and
+ * errors the body with `response-limit`; an encoded body errors with detail `encoded-response`.
+ */
 export type PinnedResponse = {
   status: number;
   headers: Headers;

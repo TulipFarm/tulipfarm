@@ -67,6 +67,7 @@ export const approvalSchema = z.object({
   resolution: approvalOutcomeSchema.nullable(),
 });
 export type InformationRequest = z.infer<typeof informationSchema>;
+/** A question the member answers in the chat itself, as opposed to a secrets request with its own form. */
 export type QuestionRequest = Omit<InformationRequest, 'answerSchema'> & {
   answerSchema: Exclude<InformationRequest['answerSchema'], { kind: 'secrets' }>;
 };

@@ -233,6 +233,7 @@ test('canonical answers map into immutable provenance without dropping private, 
     assert.deepEqual(await visible(f, other, [mixedPrivate.artifact, emptyAnswer.artifact]), [false, false]);
     assert.deepEqual(await visible(f, f.workspace, [mixedPrivate.artifact, emptyAnswer.artifact]), [false, true]);
     assert.deepEqual(await visible(f, other, artifacts), [false, false, false, false]);
+    // Admin status does not reveal integration results; the owner needs explicit integration and source grants.
     assert.deepEqual(await visible(f, f.workspace, artifacts), [true, true, true, false]);
     await f.db.platform.query(
       `INSERT INTO ${f.table('tf_integration_person_grants')} (integration_id,membership_id,permission) VALUES ($1,$2,'read'),($1,$2,'use')`,
@@ -664,6 +665,7 @@ test('project revision identity retains inherited restrictions and requester-onl
     assert.deepEqual(await visible(f, person, [mixed]), [false]);
     assert.deepEqual(await visible(f, f.workspace, [mixed]), [false]);
     assert.deepEqual(await visible(f, person, [a, b, c]), [true, true, true]);
+    // The admin is not a project member, so project-derived content stays hidden.
     assert.deepEqual(await visible(f, f.workspace, [a, b, c]), [false, false, false]);
     const replacement = await record(f, known());
     await assert.rejects(

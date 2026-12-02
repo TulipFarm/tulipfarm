@@ -50,6 +50,7 @@ export const packageSchema = z.object({
   arguments: z.array(text).optional(),
 });
 export type McpPackage = z.infer<typeof packageSchema>;
+/** A hosted package as people read it, such as `npm · @scope/server@1.2.3`. */
 export const packageLabel = (pkg: McpPackage) =>
   `${pkg.registry === 'npm' ? 'npm' : 'PyPI'} · ${pkg.name}@${pkg.version}`;
 export const integrationSchema = z.object({

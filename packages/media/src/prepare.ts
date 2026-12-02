@@ -39,6 +39,7 @@ const shrinkFactor = 0.75;
 const maxPasses = 64;
 const lossyQuality = 85;
 
+// sharp loads on first use; importing its native binding costs a new process tens of milliseconds of CPU.
 const loadSharp = async () => (await import('sharp')).default;
 type SharpModule = Awaited<ReturnType<typeof loadSharp>>;
 
@@ -47,9 +48,11 @@ type DecodedImage = {
   width: number;
   height: number;
   hasAlpha: boolean;
+  // Animated or EXIF-rotated inputs cannot be sent as they are, whatever their size.
   needsReencode: boolean;
 };
 
+/** The displayed width and height of an image, after its EXIF orientation; null when sharp cannot read it. */
 export async function imageDimensions(bytes: Uint8Array): Promise<{ width: number; height: number } | null> {
   try {
     const sharp = await loadSharp();
@@ -132,6 +135,7 @@ async function encode(
 }
 
 async function decodeWithSharp(bytes: Uint8Array): Promise<DecodedImage> {
+  // librsvg only resolves external references relative to a base file; buffer input has none, so SVG cannot fetch.
   const options = { limitInputPixels: maxInputPixels, autoOrient: true } as const;
   const sharp = await loadSharp();
   const metadata = await sharp(bytes, options).metadata();
@@ -175,6 +179,7 @@ async function decodeHeif(bytes: Uint8Array, deadline: number): Promise<RgbaImag
         else reject(new ImagePreparationError('decode-failed', 'libheif could not decode the image'));
       });
     });
+    // WebAssembly decoding is synchronous and cannot be interrupted; the pixel limit above bounds its cost.
     if (Date.now() > deadline) {
       throw new ImagePreparationError('timed-out', `Image preparation exceeded ${timeoutMs / 1000}s`);
     }

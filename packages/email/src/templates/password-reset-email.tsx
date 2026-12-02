@@ -39,11 +39,3 @@ export function PasswordResetEmail({ email, url, expiresInMinutes }: PasswordRes
     </EmailShell>
   );
 }
-
-PasswordResetEmail.PreviewProps = {
-  email: 'alex@acme.example',
-  url: 'https://app.tulipfarm.ai/auth/reset-password?token=sample-reset-token',
-  expiresInMinutes: 60,
-} satisfies PasswordResetEmailProps;
-
-export default PasswordResetEmail;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID, createHash, createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { test } from 'node:test';
@@ -27,6 +27,7 @@ import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { nativeReply, useCall } from './native-fixture.mjs';
 import { existsSync } from 'node:fs';
 
+// Every scenario runs the real Slack workflow through a local Temporal server and the built worker.
 const workflowSkip = !process.env.TEST_TEMPORAL_CLI
   ? 'Set TEST_TEMPORAL_CLI to a local Temporal CLI binary for the real workflow proof'
   : !existsSync(new URL('../../../apps/worker/dist/slack-composition.js', import.meta.url))
@@ -209,26 +210,28 @@ for (const scenario of [
       publicDelivery: scenario === 'public',
     });
     const inbox = createSlackInbox(f.runtime, channels.freeze, channels.react);
-    const config = {
-      appId: 'ATEST',
-      signingSecret: 'synthetic-signing-secret',
-      clientId: 'fixture',
-      clientSecret: 'fixture',
-      redirectUri: 'https://api.example.test/callback',
-      scopeApproval: { reference: 'fixture', botScopes: ['chat:write', 'im:write'] },
-      memberLinking: {
-        identityRedirectUri: 'https://api.example.test/identity',
-        operationalRedirectUri: 'https://api.example.test/operational',
-        distribution: 'internal',
-        scopeApproval: {
-          reference: 'fixture',
-          userScopes: ['channels:history', 'groups:history', 'im:history', 'mpim:history'],
+    const { default: Fastify } = await import('../../../apps/api/node_modules/fastify/fastify.js');
+    const { registerSlack } = await import('../../../apps/api/dist/slack.js');
+    const api = Fastify(),
+      config = {
+        appId: 'ATEST',
+        signingSecret: 'synthetic-signing-secret',
+        clientId: 'fixture',
+        clientSecret: 'fixture',
+        redirectUri: 'https://api.example.test/callback',
+        scopeApproval: { reference: 'fixture', botScopes: ['chat:write', 'im:write'] },
+        memberLinking: {
+          identityRedirectUri: 'https://api.example.test/identity',
+          operationalRedirectUri: 'https://api.example.test/operational',
+          distribution: 'internal',
+          scopeApproval: {
+            reference: 'fixture',
+            userScopes: ['channels:history', 'groups:history', 'im:history', 'mpim:history'],
+          },
         },
-      },
-    };
+      };
     const oauth = await memberProviderFixture(config);
-    const route = { workspaceId: f.workspace.id, installationId, generation: 1 };
-    const installations = { route: async () => route };
+    const installations = { route: async () => ({ workspaceId: f.workspace.id, installationId, generation: 1 }) };
     const linking = createSlackMemberLinking({
       runtime: f.runtime,
       config,
@@ -239,6 +242,16 @@ for (const scenario of [
     let sessionUser = 'bob';
     process.env.WEB_ORIGIN = 'https://app.example.test';
     process.env.BETTER_AUTH_URL = 'https://api.example.test';
+    api.register(
+      async routes =>
+        registerSlack(
+          routes,
+          { api: { getSession: async () => ({ user: { id: sessionUser }, session: { id: 'fixture' } }) } },
+          { config, inbox, channels, installations, memberLinking: linking },
+        ),
+      { prefix: '/v1' },
+    );
+    const address = await api.listen({ host: '127.0.0.1', port: 0 });
     let temporal, connection, clientConnection, worker, running, composition;
     const originalFetch = globalThis.fetch,
       originalEnv = { ...process.env };
@@ -353,6 +366,7 @@ for (const scenario of [
         bobMember,
         teamId,
       ]);
+      // Alice invokes through the same explicit team grant as Bob. Admin status grants no agent access.
       await f.db.platform.query(`INSERT INTO ${f.table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2)`, [
         f.workspace.membershipId,
         teamId,
@@ -378,6 +392,7 @@ for (const scenario of [
           `INSERT INTO ${f.table('tf_slack_identities')} (id,installation_id,generation,slack_user_id,user_id,membership_id,state,credential,scopes) VALUES ($1,$2,1,$3,$4,$5,'authorized',$6,ARRAY['channels:history','im:history'])`,
           [id, installationId, slackUserId, userId, membershipId, credential],
         );
+        // Slack use now needs an explicit installation grant, as 0107 backfills for linked identities.
         if (
           (await f.db.platform.query(`SELECT to_regclass($1) AS t`, [f.table('tf_slack_installation_grants')])).rows[0]
             .t
@@ -456,18 +471,20 @@ for (const scenario of [
           JSON.stringify(scope),
         ]);
       }
-      const attachment = await channels.configure(f.workspace.id, sessionUser, 'CHR', {
-        agentId,
-        expectedVersion: 0,
+      const attachment = await fetch(`${address}/v1/workspaces/${f.workspace.id}/slack/channels/CHR`, {
+        method: 'PUT',
+        headers: { origin: 'https://app.example.test', 'content-type': 'application/json' },
+        body: JSON.stringify({ agentId, expectedVersion: 0 }),
       });
-      assert.deepEqual(attachment, { version: 1, channelResponses: scenario === 'public' });
+      assert.equal(attachment.status, 200);
+      assert.deepEqual(await attachment.json(), { version: 1, channelResponses: scenario === 'public' });
       let sequence = 0;
       async function event(user, text, ts, thread_ts, channel = 'CHR', raw = undefined) {
         if (channel.startsWith('D') && thread_ts)
           privateThreads.get(`${channel}/${thread_ts}`)?.push({ user, text, ts });
         const event_id = `E${++sequence}`;
         const timestamp = String(Math.floor(Date.now() / 1000));
-        await inbox.accept(route, {
+        const body = JSON.stringify({
           type: 'event_callback',
           api_app_id: 'ATEST',
           team_id: 'TTEST',
@@ -475,6 +492,16 @@ for (const scenario of [
           event_time: Number(timestamp),
           event: raw ?? { type: 'message', user, channel, ts, text, ...(thread_ts ? { thread_ts } : {}) },
         });
+        const response = await fetch(`${address}/v1/slack/events`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-slack-request-timestamp': timestamp,
+            'x-slack-signature': `v0=${createHmac('sha256', config.signingSecret).update(`v0:${timestamp}:${body}`).digest('hex')}`,
+          },
+          body,
+        });
+        assert.equal(response.status, 200);
         return (await f.db.platform.query(`SELECT id FROM ${f.table('tf_slack_events')} WHERE event_id=$1`, [event_id]))
           .rows[0].id;
       }
@@ -484,6 +511,7 @@ for (const scenario of [
           `INSERT INTO ${f.table('tf_slack_installation_managers')} (installation_id,membership_id) VALUES ($1,$2)`,
           [installationId, f.workspace.membershipId],
         );
+        // A channel's own reply rule overrides the agent's `tag` rule.
         assert.deepEqual(
           await channels.configure(f.workspace.id, f.workspace.userId, 'CHR', {
             agentId,
@@ -653,7 +681,7 @@ for (const scenario of [
                   message: { ...before, text, thread_ts: '101.000001', edited: { ts: '998.000001' } },
                   previous_message: before,
                 };
-          await inbox.accept(route, {
+          const body = JSON.stringify({
             type: 'event_callback',
             api_app_id: 'ATEST',
             team_id: 'TTEST',
@@ -661,6 +689,20 @@ for (const scenario of [
             event_time: Number(timestamp),
             event,
           });
+          assert.equal(
+            (
+              await fetch(`${address}/v1/slack/events`, {
+                method: 'POST',
+                headers: {
+                  'content-type': 'application/json',
+                  'x-slack-request-timestamp': timestamp,
+                  'x-slack-signature': `v0=${createHmac('sha256', config.signingSecret).update(`v0:${timestamp}:${body}`).digest('hex')}`,
+                },
+                body,
+              })
+            ).status,
+            200,
+          );
           if (updateProvider) {
             if (text === null) thread.splice(thread.indexOf(before), 1);
             else before.text = text;
@@ -880,6 +922,7 @@ for (const scenario of [
         `INSERT INTO ${f.table('tf_table_catalog')} (id,owning_team_id,physical_table,display_name,target_revision) VALUES ($1,$2,'hr_records','Private HR salaries',$3)`,
         [tableId, tableTeam, 'c'.repeat(40)],
       );
+      // Record tools read the active generation since #267, so the restricted resource needs a real applied definition.
       const hrDefinition = {
         formatVersion: 2,
         id: tableId,
@@ -911,6 +954,7 @@ for (const scenario of [
         `INSERT INTO ${f.table('tf_grants')} (team_id,asset_id,permission) VALUES ($1,$2,'table.row.read')`,
         [tableTeam, tableId],
       );
+      // #478 removed admins' automatic team access, so Alice reads the restricted resource as a team member.
       await f.db.platform.query(`INSERT INTO ${f.table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2)`, [
         f.workspace.membershipId,
         tableTeam,
@@ -947,6 +991,7 @@ for (const scenario of [
         `INSERT INTO ${f.table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2),($1,$3)`,
         [carolMember, teamId, tableTeam],
       );
+      // Linking a Slack identity requires an explicit installation use grant.
       await f.db.platform.query(
         `INSERT INTO ${f.table('tf_slack_installation_grants')} (installation_id,membership_id) VALUES ($1,$2)`,
         [installationId, carolMember],
@@ -983,15 +1028,42 @@ for (const scenario of [
       assert.equal(delivered.at(-1).user, 'UCAROL');
       assert.equal(delivered.at(-1).text.includes('Original Carol request'), false);
       sessionUser = 'carol';
-      const startedLink = await linking.begin(f.workspace.id, sessionUser, { eventId: held });
-      const url = new URL(startedLink.url),
+      const begin = await fetch(`${address}/v1/workspaces/${f.workspace.id}/slack/link`, {
+        method: 'POST',
+        headers: { origin: 'https://app.example.test', 'content-type': 'application/json' },
+        body: JSON.stringify({ eventId: held }),
+      });
+      assert.equal(begin.status, 200);
+      const url = new URL((await begin.json()).url),
         state = url.searchParams.get('state'),
-        browser = startedLink.browser;
+        cookie = begin.headers.get('set-cookie').split(';')[0];
       oauth.set({ user: 'UCAROL', team: 'TTEST', nonce: url.searchParams.get('nonce') });
-      await linking.proveIdentity(state, 'fixture', browser);
-      await linking.consent(state, browser);
+      assert.equal(
+        (
+          await fetch(`${address}/v1/slack/link/identity`, {
+            method: 'POST',
+            redirect: 'manual',
+            headers: { cookie, origin: 'https://slack.com', 'content-type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ state, code: 'fixture' }),
+          })
+        ).status,
+        303,
+      );
+      assert.equal(
+        (await fetch(`${address}/v1/slack/link/consent?state=${state}`, { headers: { cookie }, redirect: 'manual' }))
+          .status,
+        302,
+      );
       oauth.set({ user: 'UCAROL', team: 'TTEST' });
-      await linking.complete(state, 'fixture', browser);
+      assert.equal(
+        (
+          await fetch(`${address}/v1/slack/link/complete?state=${state}&code=fixture`, {
+            headers: { cookie },
+            redirect: 'manual',
+          })
+        ).status,
+        200,
+      );
       assert.equal(await execute(held), 'sent');
       assert.equal(delivered.at(-1).channel, 'DCAROL');
       assert.match(JSON.stringify(modelInputs.at(-1)), /You are the saved HR specialist/);
@@ -1156,6 +1228,7 @@ for (const scenario of [
       globalThis.fetch = originalFetch;
       for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
       Object.assign(process.env, originalEnv);
+      await api.close();
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
       await f.close();

@@ -8,7 +8,6 @@ import {
 } from '@tulipfarm/access';
 import {
   McpError,
-  mcpLimits,
   mcpSelectionSubjectSchema,
   mcpToolSchema,
   type WorkspaceMcpOptions,
@@ -114,7 +113,7 @@ export function selectionMethods(options: WorkspaceMcpOptions, store: McpStore) 
           expectedVersion: z.number().int().nonnegative(),
           bindings: z
             .array(z.strictObject({ integrationId: z.uuid(), slotId: z.string().max(200).nullable() }))
-            .max(mcpLimits.integrations),
+            .max(20),
         })
         .parse(input);
       return store.authorized(

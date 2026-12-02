@@ -6,6 +6,7 @@ import { ArrowUpRightIcon } from '@tulipfarm/icons';
 import { McpRequestError, type McpApi } from './api';
 import { endMcpPasteSignIn, markMcpConnected } from './sign-in';
 
+/** A loopback address carrying the provider's answer, so a paste can finish without another click. */
 function signInAddress(text: string) {
   const value = text.trim();
   if (!URL.canParse(value)) return false;
@@ -18,6 +19,10 @@ function signInAddress(text: string) {
   );
 }
 
+/**
+ * Sign-in for servers that only send people back to a local address. The steps show before the member opens the
+ * provider in a new tab, so this page stays open for the address they paste back.
+ */
 export function McpPasteSignIn({
   api,
   name,
@@ -28,7 +33,9 @@ export function McpPasteSignIn({
   api: McpApi;
   name: string;
   signIn: { integrationId: string; authorizationUrl: string };
+  /** Called once the server confirms the connection. */
   finished: (integrationId: string) => void | Promise<void>;
+  /** Starts sign-in again with a fresh link. */
   restart: () => void;
 }) {
   const [address, setAddress] = useState('');

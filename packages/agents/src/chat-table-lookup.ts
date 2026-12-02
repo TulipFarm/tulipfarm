@@ -3,6 +3,7 @@ import { withHuman } from './saved-policy.ts';
 import { relation, type AgentStorage } from './store.ts';
 import type { createAgentRecordTools } from './record-tools.ts';
 
+/** Lowercase words of a title or message, ignoring case and punctuation. */
 export const tableWords = (text: string) =>
   text
     .normalize('NFKC')
@@ -10,6 +11,7 @@ export const tableWords = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 
+/** Whether a table title appears in one of the texts, ignoring case, punctuation and a plural "s". */
 export function namesTable(texts: readonly string[], label: string) {
   const name = tableWords(label);
   if (!name) return false;
@@ -20,6 +22,7 @@ export function namesTable(texts: readonly string[], label: string) {
   });
 }
 
+/** Whether a tables.list name filter matches a title: either one contains the other, word for word. */
 export function matchesTableName(filter: string, label: string) {
   return namesTable([label], filter) || namesTable([filter], label);
 }
@@ -56,6 +59,7 @@ function importDestinations(texts: readonly string[], tables: readonly CatalogTa
   });
 }
 
+/** Of the tables named in a message, the most specific: "Meadow Stock" is dropped when "Forest Meadow Stock" is named too. */
 function mostSpecific(tables: readonly VisibleTable[]) {
   return tables.filter(
     table =>
@@ -68,6 +72,10 @@ function mostSpecific(tables: readonly VisibleTable[]) {
   );
 }
 
+/**
+ * Tables whose titles share words with the message, for a reply that names no existing table. A shared word counts
+ * more the fewer titles use it, so "Island Stock" ranks "Island Supplies" above the many other "... Stock" tables.
+ */
 function closeTables<T extends { name: string }>(tables: readonly T[], message: string, limit = 5) {
   const said = new Set(tableWords(message).split(' '));
   const titles = tables.map(table => new Set(tableWords(table.name).split(' ')));
@@ -87,6 +95,7 @@ function closeTables<T extends { name: string }>(tables: readonly T[], message: 
 type Tx = Parameters<Parameters<typeof withHuman>[4]>[0];
 type CatalogTable = { id: string; name: string };
 
+// Names of every active table, read in one query; which of them the person can see is checked only for candidates.
 const catalogTables = async (tx: Tx) =>
   (
     await tx.client.query<CatalogTable>(
@@ -94,6 +103,7 @@ const catalogTables = async (tx: Tx) =>
     )
   ).rows;
 
+/** The tables with these IDs that the person can see, in the order given. */
 async function visibleTables(records: Records, workspaceId: string, actor: HumanActor, ids: readonly string[]) {
   if (!ids.length) return [];
   const visible: VisibleTable[] = [];
@@ -108,6 +118,7 @@ async function visibleTables(records: Records, workspaceId: string, actor: Human
   return ids.flatMap(id => byId.get(id) ?? []);
 }
 
+/** Close names the person can see, for a name no visible table has. */
 async function closeVisibleTables(
   records: Records,
   workspaceId: string,
@@ -126,6 +137,7 @@ async function closeVisibleTables(
   ).slice(0, 5);
 }
 
+// Team names are not secret: every table the person can see is labelled with its owning team.
 const ownerTeams = async (runtime: AgentStorage, workspaceId: string, actor: HumanActor, teamIds: readonly string[]) =>
   teamIds.length
     ? await withHuman(
@@ -147,6 +159,11 @@ const ownerTeams = async (runtime: AgentStorage, workspaceId: string, actor: Hum
 
 type Definitions = { tables: { id: string; definition: { label: string; owningTeamId: string } }[] };
 
+/**
+ * A chat tables.definitions result with each table's team, so tables that share a name can be told apart. For a name
+ * the person used, it says when several tables share it, or lists close names when none has it, and it never offers
+ * an ID to ask about.
+ */
 export async function chatTableDefinitions<T extends Definitions>(
   runtime: AgentStorage,
   records: Records,
@@ -186,6 +203,16 @@ export async function chatTableDefinitions<T extends Definitions>(
   return { ...result, tables };
 }
 
+/**
+ * When a chat table tool names a table ID that is not an active table, the model guessed it. Instead of a bare
+ * failure, which models answer by asking the person for an ID, resolve the table by the name the person used:
+ * return the one table they named, ask which one when several share that name, or say none matches and suggest
+ * close names. People never know table IDs, so the result forbids asking for one. A write to a real table is
+ * also held when the person's latest message names a title several tables share without naming the team of the
+ * chosen one, or names other tables but not the chosen one. Import reviews require an exact destination; a nameless
+ * follow-up can reuse the conversation's last approved destination, but never override a newly named one.
+ * Returns null when the call can go ahead.
+ */
 export async function guessedChatTable(
   runtime: AgentStorage,
   records: Records,
@@ -226,6 +253,7 @@ export async function guessedChatTable(
   const lastSequence = messages.at(-1)?.sequence;
   const latest = messages.filter(message => message.sequence === lastSequence).map(message => message.text);
   const destinations = requireNamed ? importDestinations(latest, catalog) : [];
+  // Only the tables the person named, the chosen table and those sharing its name are checked for access.
   const texts = messages.map(message => message.text);
   const chosen = catalog.find(table => table.id === tableId);
   const visible = await visibleTables(
@@ -270,6 +298,7 @@ export async function guessedChatTable(
       ? latestNamed
       : named(messages.map(message => message.text));
   if (found && !target && !requireNamed) return null;
+  // A write to a table the person did not name goes ahead, on its review card, unless they named other tables.
   if (!requireNamed && target && !namesTable(latest, target.name) && !latestNamed.length) return null;
   if (target && (requireNamed ? matches.some(table => table.id === target.id) : namesTable(latest, target.name))) {
     const nameKey = requireNamed ? exactName : tableWords;

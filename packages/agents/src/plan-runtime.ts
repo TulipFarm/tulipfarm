@@ -59,9 +59,17 @@ import { requireDraftSources } from './draft-sources.ts';
 
 const creditUnit = 1000000000000n;
 class AttemptClosed extends Error {}
+/** A specialist renews its lease on every model step. A lapsed lease frees the slot and retries the task. */
 export const specialistLeaseMilliseconds = 120000;
+/** Ceilings for one specialist attempt. The plan budget may narrow each one further. */
 export const specialistAttemptLimits = { toolCalls: 16, activeMilliseconds: 600000 } as const;
+/** A task gets this many attempts before it fails; a failed task blocks only the work that depends on it. */
 export const planTaskAttempts = 3;
+/**
+ * How long the step waits before rereading a saved agent's task whose sources couldn't be checked: as long as they
+ * have been unavailable, between `minimumSeconds` and `maximumSeconds`. Once that is `pauseSeconds` or more, the plan
+ * pauses for attention instead of checking again.
+ */
 export const sourceCheckBackoff = { minimumSeconds: 30, maximumSeconds: 1800, pauseSeconds: 3600 } as const;
 const minimumAllowance = { toolCalls: 1, activeMilliseconds: 1000, credits: 1 } as const;
 
@@ -108,10 +116,19 @@ const attemptColumns = `id, task_key AS "taskKey", generation, coordinator, agen
   tool_calls AS "toolCalls", active_milliseconds AS "activeMilliseconds",
   CASE WHEN source_check_after > clock_timestamp() THEN ceil(extract(epoch FROM source_check_after - clock_timestamp()) * 1000)::integer END AS "checkAfterMs"`;
 
+/**
+ * What a saved agent's task reported when the step last read it. Reads happen as the starter, outside the plan lock.
+ * `unavailable` means its sources couldn't be checked right now, which revokes nothing.
+ */
 export type SavedTaskObservation =
   | { attemptId: string; status: string; result?: string }
   | { attemptId: string; failure: string }
   | { attemptId: string; unavailable: true };
+/**
+ * `waiting` means open attempts remain, so the step should run again later: after `retryAfterMs` when every open
+ * attempt is waiting for its sources to be checked again, otherwise soon. `terminal` means nothing will change until a
+ * new wake.
+ */
 export type PlanProgress = { kind: 'waiting' | 'terminal'; specialists: string[]; retryAfterMs?: number };
 export type SpecialistAssignment = {
   attemptId: string;
@@ -123,6 +140,7 @@ export type SpecialistAssignment = {
   name: string;
   role: string;
   instructions: string;
+  /** The family the step runs on. Without it, the plan role's model. */
   modelFamilyId?: string | undefined;
   tools: readonly string[];
   title: string;
@@ -169,6 +187,11 @@ export async function coordinatorAdmission(
   return (await admitCoordinator(tx, fence, input))?.id ?? null;
 }
 
+/**
+ * Admits a coordinator reply's next model call, as {@link reserveCoordinatorModel} does, and returns what remains
+ * of its attempt's allowance, so the reply can enforce the budget in memory until its next database touch. Null
+ * when the turn coordinates no open attempt.
+ */
 export async function coordinatorReplyBudget(
   tx: AgentTransaction & { commonVersion: number },
   fence: ReplyFence,
@@ -183,6 +206,7 @@ export async function coordinatorReplyBudget(
   };
 }
 
+/** Adds a reply's model time to its coordinator attempt; the reply's usage rows carry the per-call share. */
 export async function recordCoordinatorReplyTime(tx: AgentTransaction, attemptId: string, elapsedMilliseconds: number) {
   if (elapsedMilliseconds <= 0) return;
   await tx.client.query(
@@ -325,6 +349,7 @@ export function createPlanRuntime(
 ) {
   function system<T>(workspaceId: string, operation: (tx: AgentTransaction) => Promise<T>) {
     return runtime.transaction(uuidSchema.parse(workspaceId), planCompatibility, async tx => {
+      // Plans never change grants, so a shared lock is enough to see a consistent authorization state.
       await lockAuthorization(tx, 'read');
       return operation(tx);
     });
@@ -353,6 +378,7 @@ export function createPlanRuntime(
         ).rows,
       );
   }
+  /** The starter's current membership and chat access. A plan acts only while its starter could still start it. */
   async function starter(tx: AgentTransaction, plan: Plan): Promise<HumanActor | null> {
     try {
       const actor = await resolveHuman(tx, plan.starterUserId);
@@ -377,6 +403,7 @@ export function createPlanRuntime(
       throw error;
     }
   }
+  /** Credits charged or held on one flow, in provider picodollars. */
   async function flowSpend(tx: AgentTransaction, flowId: string) {
     const row = z
       .object({ amount: z.string() })
@@ -390,6 +417,7 @@ export function createPlanRuntime(
       );
     return BigInt(row.amount) + (await knowledgeTaskSpend(tx, flowId));
   }
+  /** Each attempt spends from its own flow: a specialist from its attempt ID, a saved agent from its task's flow. */
   async function attemptFlow(tx: AgentTransaction, attempt: Attempt) {
     if (attempt.specialist) return attempt.id;
     if (!attempt.agentTaskId) return null;
@@ -403,6 +431,10 @@ export function createPlanRuntime(
         ).rows[0]?.flow_id,
       );
   }
+  /**
+   * Budget already used or promised. Settled attempts count what they used. Open attempts count the larger of their
+   * allowance and their use, because they may still spend up to their allowance.
+   */
   async function committed(tx: AgentTransaction, attempts: readonly Attempt[]) {
     let credits = 0n,
       toolCalls = 0,
@@ -464,6 +496,7 @@ export function createPlanRuntime(
       ).rowCount === 1
     );
   }
+  /** Failed attempts of a task. Attempts cancelled by a pause do not count. */
   async function failures(tx: AgentTransaction, planId: string, taskKey: string) {
     return z.coerce
       .number()
@@ -477,6 +510,7 @@ export function createPlanRuntime(
         ).rows[0]?.failed,
       );
   }
+  /** Saved tasks record their own usage. The attempt copies it so plan totals stay correct after the task ends. */
   async function savedUsage(tx: AgentTransaction, taskId: string) {
     return z
       .object({ toolCalls: z.number().int(), activeMilliseconds: z.coerce.number().int() })
@@ -504,6 +538,11 @@ export function createPlanRuntime(
       );
   }
 
+  /**
+   * One scheduling pass under the plan lock: settle what workers reported, stop at the budget or a lost starter,
+   * release work whose prerequisites completed, and claim ready work up to the worker limit.
+   */
+  // Advancing only reads sources, so remote source checks run between its retried transactions, not inside them.
   async function advance(workspaceId: string, planId: string, observations: readonly SavedTaskObservation[] = []) {
     return deferRemoteSourceChecks(() => advanceOnce(workspaceId, planId, observations));
   }
@@ -665,6 +704,7 @@ export function createPlanRuntime(
             await requirePlanEvidence(tx, actor, plan, check.evidence);
           } catch (error) {
             if (!(error instanceof AccessDenied) && !(error instanceof PlanGraphError)) throw error;
+            // Rebuilt on every pass, so a block from a source that can't be checked right now lifts once it can.
             const block =
               error instanceof SourceAuthorizationUnavailable
                 ? `Recheck ${check.title}: its evidence can't be checked right now.`
@@ -803,6 +843,8 @@ export function createPlanRuntime(
         lifecycle = outcome;
         lifecycleChanges.push({ op: 'lifecycle', to: outcome });
       }
+      // A planning plan is driven by the turns that own it. Once they have all ended, say a reply failed for good,
+      // and no worker is left, nothing would ever continue it, so it waits for the starter to resume it.
       if (
         lifecycle === 'active' &&
         plan.planning &&
@@ -849,6 +891,11 @@ export function createPlanRuntime(
     });
   }
 
+  /**
+   * Records that an open saved-agent attempt's sources couldn't be checked and sets when to try again, waiting as long
+   * as they have been unavailable within `sourceCheckBackoff`. Returns whether they have been unavailable long enough
+   * to pause the plan.
+   */
   async function sourcesUnavailable(tx: AgentTransaction, attemptId: string) {
     const row = z
       .object({ exhausted: z.boolean() })
@@ -873,6 +920,7 @@ export function createPlanRuntime(
     return row?.exhausted ?? false;
   }
 
+  /** Whether the plan has at least one owning turn and every one of them has finished, failed or been stopped. */
   async function ownerEnded(tx: AgentTransaction, plan: { id: string; chatId: string }) {
     const row = z.object({ owners: z.number().int(), live: z.number().int() }).parse(
       (
@@ -889,6 +937,7 @@ export function createPlanRuntime(
     return row.owners > 0 && row.live === 0;
   }
 
+  /** Builds a worker's brief from its task and the results of the work it depends on. */
   async function brief(tx: AgentTransaction, planId: string, taskKey: string) {
     const rows = await loadTasks(tx, planId);
     const task = rows.find(row => row.key === taskKey);
@@ -914,6 +963,7 @@ export function createPlanRuntime(
         ).rows,
       );
     const inputs = prerequisites.map(row => ({ title: row.title, result: row.result }));
+    // Copied results keep their restrictions, as plans.results reports them: a saved agent's result also depends on its private task.
     const sources = [
       ...new Map(
         prerequisites
@@ -1160,6 +1210,11 @@ export function createPlanRuntime(
         return recorded.save({ planId: plan.id, attemptId: command.attemptId, task: task.key, version });
       });
     },
+    /**
+     * Active plans in a workspace, for recovery after a lost wake. `quiet` plans have no open attempt, so only a change
+     * to the plan, which bumps `version` and wakes it directly, or a change outside it can let them progress.
+     * `liveOwners` counts a planning plan's unfinished owner turns; when it drops to zero the next step pauses the plan.
+     */
     async due(workspaceId: string, after?: string) {
       return runtime.transaction(uuidSchema.parse(workspaceId), planCompatibility, async tx =>
         z
@@ -1188,6 +1243,10 @@ export function createPlanRuntime(
       );
     },
     advance,
+    /**
+     * Runs one plan step: read saved tasks as the starter, advance the plan, then start the saved tasks it claimed.
+     * Start requests reuse the attempt ID, so repeating a step after a crash never starts a second task.
+     */
     async step(
       workspaceId: string,
       planId: string,
@@ -1195,12 +1254,14 @@ export function createPlanRuntime(
     ): Promise<PlanProgress> {
       const watched = await runtime.transaction(uuidSchema.parse(workspaceId), planCompatibility, async tx => ({
         plan: await loadPlan(tx, planId, false),
+        // A task whose sources were unavailable is not reread before its next check time.
         attempts: (await loadAttempts(tx, uuidSchema.parse(planId), true)).filter(
           attempt => attempt.agentTaskId && attempt.checkAfterMs === null,
         ),
       }));
       if (!watched.plan) return { kind: 'terminal', specialists: [] };
       const observations: SavedTaskObservation[] = [];
+      // The reads share one remote-check budget, so once a source is unavailable the rest are not checked this step.
       await withRemoteSourceCheckBudget(async () => {
         for (const attempt of watched.attempts) {
           if (!tasks) break;
@@ -1214,6 +1275,7 @@ export function createPlanRuntime(
               ...(read.result === undefined ? {} : { result: read.result }),
             });
           } catch (error) {
+            // A source that can't be checked right now revokes nothing; the attempt waits to be read again.
             if (error instanceof SourceAuthorizationUnavailable)
               observations.push({ attemptId: attempt.id, unavailable: true });
             else if (error instanceof AccessDenied)
@@ -1260,6 +1322,7 @@ export function createPlanRuntime(
               },
               work.sources,
               async tx => {
+                // Conflicts with stop's update of this attempt, so a task is never created after stop settles it.
                 const open = await tx.client.query(
                   `SELECT 1 FROM ${relation(tx, 'tf_agent_plan_attempts')} WHERE id=$1 AND settled_at IS NULL FOR SHARE`,
                   [attemptId],
@@ -1296,6 +1359,7 @@ export function createPlanRuntime(
               );
             if (!attempt.settled && plan.lifecycle !== 'stopped') return true;
             if (attempt.linked) return false;
+            // Stop settled this attempt before it was linked, so stop could not find and pause the task.
             const paused = await tx.client.query(
               `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status='paused',pause_reason='plan' WHERE id=$1 AND status NOT IN ('completed','failed','paused')`,
               [taskId],
@@ -1332,6 +1396,7 @@ export function createPlanRuntime(
         kind: advanced.starts.length && advanced.progress.kind === 'terminal' ? 'waiting' : advanced.progress.kind,
       };
     },
+    /** Returns the assignment of a live specialist attempt, or null when it was settled, stopped or lost its lease. */
     async claimSpecialist(workspaceId: string, attemptId: string): Promise<SpecialistAssignment | null> {
       return system(workspaceId, async tx => {
         const row = z
@@ -1386,6 +1451,11 @@ export function createPlanRuntime(
         };
       });
     },
+    /**
+     * Admits one specialist model step: extends the lease, checks the attempt's credit allowance, then runs `reserve`
+     * in the same transaction. Returns false when the attempt lost its lease, its plan stopped running, its starter lost
+     * access, or the step would exceed the allowance.
+     */
     async admitSpecialistStep(
       workspaceId: string,
       attemptId: string,
@@ -1420,6 +1490,7 @@ export function createPlanRuntime(
         return reserve(tx);
       });
     },
+    /** The transaction compatibility that plan runtime work needs. */
     compatibility: planCompatibility,
     async guardSpecialist(tx: AgentTransaction, attemptId: string) {
       await lockAuthorization(tx, 'read');
@@ -1452,6 +1523,7 @@ export function createPlanRuntime(
       if (!live) throw new AccessDenied();
       return actor;
     },
+    /** Extends a live specialist attempt's lease while a long tool call runs between model steps. Run after `guardSpecialist`. */
     async renewSpecialistLease(tx: AgentTransaction, attemptId: string) {
       const renewed = await tx.client.query(
         `UPDATE ${relation(tx, 'tf_agent_plan_attempts')} SET lease_until=clock_timestamp()+make_interval(secs => $2)
@@ -1460,6 +1532,7 @@ export function createPlanRuntime(
       );
       if (!renewed.rowCount) throw new AccessDenied();
     },
+    /** Records a specialist's result once. A stale or settled attempt changes nothing and returns false. */
     async settleSpecialist(
       workspaceId: string,
       attemptId: string,

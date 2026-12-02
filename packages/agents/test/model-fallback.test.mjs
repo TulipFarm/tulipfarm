@@ -33,6 +33,7 @@ function logs(t) {
   return records;
 }
 
+/** Answers each provider with its handler and records which providers were called, plus what the meter priced and settled. */
 function harness(t, handlers) {
   const calls = [];
   const metered = [];
@@ -346,6 +347,7 @@ const planRoute = {
 const planFallback = { route: primary, label: 'grok-fallback' };
 const hang = () => new Promise(() => {});
 
+/** Plays each Claude plan session's steps from `sessions`, one array per opened session, and counts them. */
 function planSessions(t, sessions) {
   const opened = [];
   planSessionsForTest.useVendors(async () => {
@@ -470,6 +472,7 @@ const chatGptCompleted = text => ({
 const chatGptCreated = { type: 'response.created', response: { id: 'resp_1', status: 'in_progress', output: [] } };
 const sseEvents = events => events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
 
+/** Sends ChatGPT plan steps to `plan`, the fallback to azure and completion checks to a fixed answer; counts each. */
 function chatGptHarness(t, plan) {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {

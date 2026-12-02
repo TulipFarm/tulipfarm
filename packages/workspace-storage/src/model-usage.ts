@@ -12,12 +12,14 @@ import {
 
 type Transaction = { client: SqlClient; schema: string; commonVersion?: number };
 
+/** The common migration that adds tf_model_usage. Workspaces not yet migrated record nothing and report credits only. */
 export const modelUsageVersion = 87;
 const subscriptionConnectionsVersion = 64;
 const usageLimitVersion = 85;
 const hasModelUsage = (tx: Transaction) => (tx.commonVersion ?? 0) >= modelUsageVersion;
 const table = (tx: Transaction, name: string) => qualified(tx.schema, name);
 
+/** One settled model call, as the Usage page reads it. Credits charged stay in tf_credit_usage under the same id. */
 export type ModelUsageRecord = {
   id: string;
   activity: string;
@@ -31,11 +33,13 @@ export type ModelUsageRecord = {
   inputTokens: number;
   outputTokens: number;
   cachedTokens: number;
+  /** The call at the model's list price, in picodollars; null when the catalog has none. */
   listPicoUsd: string | null;
   pricingRevision: string | null;
   fallback: { reason: string | null; fromModel: string | null; fromConnection: string | null } | null;
 };
 
+/** Records settled calls in the caller's transaction. A repeated id is ignored, so a retried settlement writes once. */
 export async function recordModelUsage(tx: Transaction, records: readonly ModelUsageRecord[]) {
   if (!records.length || !hasModelUsage(tx)) return;
   const columns = [
@@ -93,6 +97,7 @@ export async function recordModelUsage(tx: Transaction, records: readonly ModelU
 const uuidPattern = `'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'`;
 const uuidOf = (text: string) => `(CASE WHEN ${text} ~ ${uuidPattern} THEN (${text})::uuid END)`;
 
+// A provider failure reason as the chat's fallback reasons name it; mirrors modelFallbackReason in @tulipfarm/config.
 const fallbackReasonSql = (reason: string) => `CASE
   WHEN ${reason} IS NULL THEN NULL
   WHEN ${reason} = 'quota' OR ${reason} LIKE '%-usage-limit' THEN 'quota'
@@ -103,6 +108,11 @@ const fallbackReasonSql = (reason: string) => `CASE
   WHEN ${reason} IN ('configuration','permission') OR ${reason} LIKE '%-not-eligible' OR ${reason} LIKE '%-member-required' THEN 'model-unavailable'
 END`;
 
+/**
+ * Every metered call in the range, one row each: chat calls with their recorded detail, agent runs and tasks with the
+ * tokens of their model attempt, and other credit spend (Knowledge, table search, app builds) with what the ledger
+ * knows. The member a call ran for comes from its flow when the call did not record one.
+ */
 function factsSql(tx: Transaction) {
   const flow = uuidOf('u.flow_id');
   const owner = `COALESCE(
@@ -152,6 +162,7 @@ function factsSql(tx: Transaction) {
       o.provider_pico_usd::numeric AS list_pico_usd,false AS fallback,NULL::text AS fallback_reason,NULL::uuid AS fallback_from
     FROM ${table(tx, 'tf_knowledge_credit_observations')} o JOIN ${table(tx, 'tf_knowledge_credit_attempts')} k ON k.id=o.attempt_id
     WHERE o.observed_at >= $1 AND o.observed_at < $2`;
+  // Calls recorded without a ledger row, such as calls on an API key the workspace does not meter in credits.
   const unmetered = hasModelUsage(tx)
     ? `
     SELECT m.occurred_at,m.activity,m.membership_id,m.agent_id,m.model_id,m.model_provider,m.paid_by,m.connection_id,
@@ -163,6 +174,11 @@ function factsSql(tx: Transaction) {
   return [ledger, knowledge, unmetered].filter(Boolean).join('\n UNION ALL \n');
 }
 
+/**
+ * What the viewer may see. Admins see every call. A member sees their own calls in full; other members' calls paid by
+ * credits or an API key count toward the workspace as "others", without agent, plan or fallback detail; other members'
+ * plan calls are left out.
+ */
 function visibleSql(tx: Transaction) {
   return `
   facts AS (${factsSql(tx)}),
@@ -232,12 +248,15 @@ function measures(row: z.infer<typeof measureRow>): UsageMeasures {
 const rowLimit = 2000;
 const seriesLimit = 10_000;
 
+/** The viewer's usage in the query's range, grouped and filtered as asked, with each filter's values. */
 export async function modelUsageReport(
   tx: Transaction,
   query: UsageQuery,
   viewer: { membershipId: string; admin: boolean },
   canonicalModel: (id: string) => string = id => id,
 ) {
+  // One model's calls can carry different ids, such as its plan family id and the id its metered calls bill under;
+  // each groups, filters and is named under its canonical id.
   const aliases: Record<string, string> = {};
   const recordedModels = z
     .array(z.object({ model_id: z.string() }))
@@ -325,6 +344,7 @@ const connectionRow = z.object({
   usage_limited_at: z.date().nullable(),
 });
 
+/** The plan connections `ids` name, with what replies last said about their usage limit. */
 export async function usageConnections(tx: Transaction, ids: readonly string[]) {
   const wanted = ids.filter(id => /^[0-9a-f-]{36}$/i.test(id));
   if (!wanted.length || (tx.commonVersion ?? 0) < subscriptionConnectionsVersion) return [];

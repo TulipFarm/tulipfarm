@@ -109,6 +109,8 @@ async function main() {
       throw new DatabaseError('Set WORKSPACE_PROVISIONING_DATABASE_URL for local database access.');
     const client = await connect(connectionString);
     try {
+      // Chat URLs name the workspace by slug, which the provisioning login cannot read; chat ids are unique, so
+      // without --workspace every ready workspace is searched.
       const workspaceIds = values.workspace
         ? [values.workspace]
         : (
@@ -153,6 +155,7 @@ async function main() {
       : process.env.WORKSPACE_PROVISIONING_DATABASE_URL;
     if (!connectionString)
       throw new DatabaseError('Set WORKSPACE_PROVISIONING_DATABASE_URL for local database access.');
+    // A registered credit gate provisions its per-workspace state in each workspace's rollout transaction.
     await loadDatabaseExtensions();
     const migrations = await workspaceTableMigrations();
     const listClient = await connect(connectionString);

@@ -16,6 +16,11 @@ import { mcpKeys } from '@/features/workspace-mcp/queries';
 import { integrationKeys } from './queries';
 import { loadSlackStatus, slackStatusSchema } from './slack-status';
 
+/**
+ * Every status the Integrations directory shows, keyed and loaded exactly as its queries do. Starting
+ * them together during admission, and keeping the last answers on disk, lets the whole directory
+ * appear at once instead of filling in as each provider answers.
+ */
 export function integrationDirectoryReads(workspaceId: string): EarlyRead[] {
   const mcp = mcpApi(workspaceId, () => {});
   return [

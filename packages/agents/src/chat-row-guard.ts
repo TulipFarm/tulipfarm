@@ -23,6 +23,10 @@ const fieldValues = (value: unknown) => {
   return Object.keys(values).every(key => uuid.test(key)) ? values : {};
 };
 
+/**
+ * Rows this reply's earlier calls wrote directly, whether any of them already went to review, whether one
+ * created a single row directly, and the rows they created in `tableId` with the values the call sent.
+ */
 export function earlierRowWrites(writes: readonly EarlierWrite[], tableId?: string) {
   let rows = 0,
     reviewing = false,
@@ -68,23 +72,32 @@ function alreadyWritten({ rows, created }: ReturnType<typeof earlierRowWrites>):
   );
 }
 
+/** The row change goes to one approval card holding the whole call. */
 export type ChatRowReview = {
   reason?: RowReviewReason;
   table?: string;
   instruction: string;
+  /** Rows already written directly in this chat; the card holds only the rest. */
   written?: RowsAlreadyWritten;
 };
+/** Nothing is written and no card is made: the model must stop or change its call. */
 export type ChatRowRefusal = {
   error: 'approval-pending' | 'batch-required' | 'rows-already-added';
   table: string;
   instruction: string;
+  /** The undecided card this change waits behind, for `approval-pending`. */
   waitingDraftId?: string;
+  /** What that waiting card changes, so a reply names it rather than the refused rows. */
   waitingCard?: WaitingCardChange;
+  /** Short summaries of the rows this refused call asked for, which are on no card. */
   notAdded?: string[];
+  /** For `rows-already-added`: the sent rows this chat already added to the table and that are still there. */
   alreadyAdded?: string[];
+  /** For `rows-already-added`: the sent rows the person dismissed on a card. */
   dismissed?: string[];
 };
 
+/** A waiting row card's change: its tool, how many rows it touches, a few of their values, and a phrase for it. */
 export type WaitingCardChange = { tool: string; rows: number; sample: string[]; summary: string };
 
 const shownValue = (value: unknown) => {
@@ -95,6 +108,7 @@ const shownValue = (value: unknown) => {
       ? String(typed.value)
       : '';
 };
+/** A row's plain values joined, such as "Lime 10", in the order the call sent them. */
 export function rowSummaries(rows: readonly unknown[], limit = 5) {
   return rows
     .slice(0, limit)
@@ -108,6 +122,7 @@ export function rowSummaries(rows: readonly unknown[], limit = 5) {
     .filter(Boolean);
 }
 
+/** A row's shown values, lowercased and sorted, so the same row matches whatever order its fields were sent in. */
 const rowKey = (row: unknown) =>
   Object.values(fieldValues(record(row).values))
     .map(value => shownValue(value).toLowerCase())
@@ -115,6 +130,7 @@ const rowKey = (row: unknown) =>
     .sort()
     .join('\u0000');
 
+/** The change a waiting row card holds, read from its saved call. */
 export function waitingCardChange(input: unknown): WaitingCardChange {
   const call = record(input);
   const tool = typeof call.tool === 'string' ? call.tool : 'rows.create';
@@ -135,6 +151,14 @@ export function waitingCardChange(input: unknown): WaitingCardChange {
   return { tool, rows, sample, summary };
 }
 
+/**
+ * Chat writes rows directly only when the person named the table and the reply writes at most five rows.
+ * Larger writes, writes to an unnamed table and writes in a reply that prepares a table change need an
+ * approval card. Models otherwise write into a similarly named table or add rows to "fix" a field conversion.
+ *
+ * The table's direct-write budget spans replies until a row review is decided or its revision changes.
+ * The per-reply limit still applies across tables. Single-row creates in one reply must be one batch.
+ */
 export async function chatRowReview(
   runtime: AgentStorage,
   workspaceId: string,
@@ -161,6 +185,7 @@ export async function chatRowReview(
       instruction:
         'This reply prepared a table change, so row changes need approval on the chat card. A field change never needs new or changed rows: if values block it, show the blocked report and ask the person how to fix them instead.',
     } as const;
+    // Unknown or unreadable tables fail in the row tool itself.
     if (!label) return proposing ? changing : null;
     const turns = (
       await tx.client.query<RowReviewTurn>(
@@ -195,6 +220,7 @@ export async function chatRowReview(
       if (repeated) return repeated;
     }
     const named = namesTable(texts, label);
+    // Rows of a waiting card sent to a table the person never named are that card's request, not a new table's.
     const moved = named ? null : await waitingCardElsewhere(tx, origin.conversationId, callId, call.tableId, sent);
     if (moved) return moved;
     if (proposing) return { ...changing, table: label };
@@ -256,13 +282,22 @@ export async function chatRowReview(
 type GuardTransaction = Parameters<Parameters<typeof withHuman>[4]>[0];
 
 const shownRepeats = 10;
+// Only an explicit request for a second copy adds a row this chat already added.
 const duplicateRequest = /\b(?:duplicates?|duplicated?|copies|(?:second|another|extra) cop(?:y|ies))\b/i;
+/** Whether the person's message names every shown value of a row, so it asks for that row again. */
 const mentioned = (row: unknown, text: string) => {
   const values = rowKey(row).split('\u0000').filter(Boolean);
   const lower = text.toLowerCase();
   return values.length > 0 && values.every(value => lower.includes(value));
 };
 
+/**
+ * Refuses new rows that repeat rows a failed, stopped or blocked reply in this chat added and that are still in the
+ * table, or rows of a card for this table the person dismissed or rejected. Later replies never see what such a
+ * reply wrote, so they would offer its rows again. Rows from replies that finished, or from this reply, were seen
+ * and may be added again. A dismissed card's rows are offered again only when the person's latest message names
+ * them and the card was dismissed before that message.
+ */
 async function repeatedRows(
   tx: GuardTransaction,
   origin: { conversationId: string; turnId: string },
@@ -354,6 +389,10 @@ async function repeatedRows(
     } Tell the person plainly which rows are already in the table${dismissedRows.length ? ' and which they dismissed' : ''}. Never say anything failed or was denied.`,
   };
 }
+/**
+ * Refuses a row change on a table whose earlier row card in this chat still waits, naming that card's change and
+ * the sent rows that are on no card. Null when no card waits.
+ */
 async function waitingCardRefusal(
   tx: GuardTransaction,
   conversationId: string,
@@ -378,6 +417,7 @@ async function waitingCardRefusal(
     Array.isArray(record(waiting.input).rows)
       ? (record(waiting.input).rows as unknown[])
       : [record(waiting.input)];
+  // Rows compare by their values in any field order, so a call that repeats the card's rows names none of them.
   const onCard = new Set(cardRows.map(rowKey));
   if (
     onlyRepeats &&
@@ -414,6 +454,7 @@ async function waitingCardRefusal(
   };
 }
 
+/** Refuses rows that repeat a row card still waiting in this chat on another table, naming that card. */
 async function waitingCardElsewhere(
   tx: GuardTransaction,
   conversationId: string,
@@ -447,6 +488,10 @@ async function waitingCardElsewhere(
   return null;
 }
 
+/**
+ * A table change proposal that repeats rows of a row card still waiting in this chat would make a second card for
+ * the same rows, so it is refused like a row call. A proposal with no row from the waiting card is not affected.
+ */
 export async function proposalRepeatsWaitingCard(
   runtime: AgentStorage,
   workspaceId: string,

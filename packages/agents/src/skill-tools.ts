@@ -156,6 +156,7 @@ export function createSkillTools(runtime: AgentStorage, bytes?: Pick<FileBytes, 
       nextOffset: offset + 16000 < text.length ? offset + 16000 : null,
     };
   }
+  // Saving an inert, authored procedure is not package installation or safety approval.
   async function prepareInactive(
     workspaceId: string,
     actor: HumanActor,
@@ -173,6 +174,7 @@ export function createSkillTools(runtime: AgentStorage, bytes?: Pick<FileBytes, 
           path: file.path,
           bytes: Buffer.from(file.content ?? '', file.encoding),
         }));
+    // Binary assets, scripts and packages with findings keep the existing safety review.
     const inspected = inspectSkillFiles(files, false);
     if (inspected.findings.length || inspected.unreviewedFiles.length) return null;
     const prepared = input.files ? await objects.stage(workspaceId, actor, id, files, sources) : null;

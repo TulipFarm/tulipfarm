@@ -11,6 +11,10 @@ const envelopeSchema = z.strictObject({
 });
 type Binding = readonly (string | number)[];
 
+/**
+ * AES-256-GCM for a plan's stored tokens. `label` and the binding, such as the connection's owner and generation, are
+ * the authenticated context, so a ciphertext copied to another row or provider does not decrypt.
+ */
 export function planTokenCipher(ring: IntegrationKeyring, label: string, failure: () => Error) {
   const aad = (binding: Binding) => Buffer.from(JSON.stringify([label, ...binding]));
   return {

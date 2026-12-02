@@ -24,6 +24,7 @@ const draftOf = (settings: ImageSettings): Draft => ({
   generation: settings.generationEnabled,
 });
 
+/** Workspace image settings: the model that reads images, the default image model and whether generation is on. */
 export function ImageSettingsSection({
   workspaceId,
   admin,
@@ -119,6 +120,7 @@ export function ImageSettingsSection({
   const recognitionName = (id: string | null) =>
     settings.recognitionFamilies.find(family => family.id === id)?.name ?? id;
   const imageName = (id: string | null) => settings.imageModels.find(image => image.id === id)?.name ?? id;
+  // With a saved choice, the effective model is that choice, so the catalog default is not known here.
   const defaultLabel = (saved: string | null, name: string | null) =>
     saved ? 'Catalog default' : name ? `Default (${name})` : 'Default (none available)';
   const recognitionDefault = defaultLabel(

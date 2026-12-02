@@ -14,6 +14,7 @@ import { useMcpCommand } from './state';
 type Tool = IntegrationDetail['tools'][number];
 type Filter = 'all' | 'reads' | 'changes' | 'off';
 
+/** "list_issues" reads as "List issues" when the server gives no title. */
 export const toolTitle = (tool: Pick<Tool, 'name' | 'title'>) => {
   if (tool.title?.trim()) return tool.title.trim();
   const words = tool.name.replace(/[_\-.]+/g, ' ').trim();
@@ -28,6 +29,7 @@ const unsupportedReason = (reason: string | null) =>
       ? 'Its inputs are too complex for TulipFarm to fill in yet'
       : 'TulipFarm can’t run this tool yet';
 
+/** Every tool a server offers. Switches and "Ask first" save as soon as they change. */
 export function McpToolsTab({
   api,
   detail,

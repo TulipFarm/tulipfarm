@@ -10,8 +10,10 @@ import { taskKeysSchema } from './api';
 
 const workspaceBase = (workspaceId: string) => `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}`;
 
+/** TUL-000 … TUL-999, then TUL-1000 and up. */
 export const formatTaskKey = (number: number) => `TUL-${String(number).padStart(3, '0')}`;
 
+/** The canonical form of a key such as `tul-7` or `TUL-007`, or null when the text is not a key. */
 export function canonicalTaskKey(text: string) {
   const match = /^tul-(\d{1,10})$/i.exec(text.trim());
   if (!match) return null;
@@ -43,8 +45,10 @@ export async function readTaskKeys(workspaceId: string, signal: AbortSignal) {
 
 export const taskKeysKey = (workspaceId: string) => ['tasks', 'keys', workspaceId] as const;
 
+/** How open task views keep up with other people and agents: a reread every 5 seconds while the tab is visible. */
 export const taskPolling = { pollWhile: () => true, interval: 5000, maxChecks: Infinity } as const;
 
+/** Every task's key by row id, reread with the board so new tasks get their keys. */
 export function useTaskKeys(workspaceId: string, enabled = true) {
   return useFeatureRead({
     key: taskKeysKey(workspaceId),
@@ -96,6 +100,7 @@ export const reminderMessages: Readonly<Record<string, string>> = {
   'tasks-upgrading': upgrading,
 };
 
+/** Sets, lists and cancels a task's reminders. */
 export function reminderApi(workspaceId: string, tableId: string, rowId: string) {
   const base = `${workspaceBase(workspaceId)}/tables/${encodeURIComponent(tableId)}/rows/${encodeURIComponent(rowId)}/reminders`;
   const send = async (path: string, method: string, signal: AbortSignal, body?: unknown) => {
@@ -136,6 +141,7 @@ export const taskDetailSchema = z.object({
 });
 export type TaskDetail = z.infer<typeof taskDetailSchema>;
 
+/** One task by key. A missing, deleted or unreadable task is `'not-found'`, so a key never reveals a task. */
 export async function readTask(workspaceId: string, key: string, signal: AbortSignal) {
   const response = await jsonResponse(`${workspaceBase(workspaceId)}/tasks/${encodeURIComponent(key)}`, {
     method: 'GET',
@@ -164,6 +170,7 @@ const clock = (time: string) => {
   return new Date(2000, 0, 1, hours, minutes).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 };
 
+/** A reminder's schedule in words, such as "Every weekday at 9:00 AM". */
 export function scheduleText(schedule: ReminderSchedule) {
   switch (schedule.kind) {
     case 'once':
@@ -177,4 +184,5 @@ export function scheduleText(schedule: ReminderSchedule) {
   }
 }
 
+/** The browser's IANA time zone, which reminders set on the web use. */
 export const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;

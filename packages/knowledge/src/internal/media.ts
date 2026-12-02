@@ -18,6 +18,7 @@ import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-read
 type Runtime = KnowledgeOptions['runtime'];
 type Tx = AuthorizationTransaction & { commonVersion?: number };
 
+/** The revision whose media are recognized. The workspace pays; `membershipId` is the member whose Knowledge it is. */
 export type KnowledgeRecognitionScope = {
   workspaceId: string;
   sourceId: string;
@@ -26,9 +27,14 @@ export type KnowledgeRecognitionScope = {
   membershipId: string;
   signal?: AbortSignal;
 };
+/**
+ * Host port that supplies the workspace's recognizer, charged to the scope's workspace. Returns no recognizer when no
+ * model reads images for the workspace. Knowledge applies the workspace switch and supplies the cache.
+ */
 export type KnowledgeRecognitionPort = (
   scope: KnowledgeRecognitionScope,
 ) => Promise<{ recognizer?: MediaRecognizer } | undefined>;
+/** Host port: whether recognition could run for this workspace now, used to re-parse revisions with gaps. */
 export type KnowledgeRecognitionAvailability = (workspaceId: string) => Promise<boolean>;
 
 export class KnowledgeAdminRequired extends Error {
@@ -38,12 +44,16 @@ export class KnowledgeAdminRequired extends Error {
   }
 }
 
+/** The first common storage version with the media tables (0011). Older workspaces keep the switch on and store no gaps. */
 export const mediaStorageVersion = 11;
 export const mediaLimitsForStorage = Object.freeze({
+  /** Recognitions older than this are pruned when new ones are written. */
   cacheDays: 180,
   cacheBytes: 256 * 1024,
   pruneBatch: 100,
+  /** Revisions re-queued per sweep once recognition becomes available. */
   sweepBatch: 10,
+  /** Revisions re-queued at once when an admin turns recognition on. */
   enableBatch: 100,
   gaps: 10_000,
 });
@@ -73,6 +83,7 @@ export async function readKnowledgeSettings(tx: Tx, actor: HumanActor): Promise<
   };
 }
 
+/** Admin only. Turning recognition on makes every revision with unread images due for a new parse. */
 export async function writeKnowledgeSettings(tx: Tx, actor: HumanActor, value: unknown) {
   const input = knowledgeSettingsUpdateSchema.parse(value);
   if ((await currentMember(tx, actor)).role !== 'admin') throw new KnowledgeAdminRequired();
@@ -85,6 +96,7 @@ export async function writeKnowledgeSettings(tx: Tx, actor: HumanActor, value: u
   return { enabled: input.mediaRecognition, turnedOn: input.mediaRecognition && !before };
 }
 
+/** Workspace-scoped cache over `tf_knowledge_recognitions`; each call is its own short transaction. */
 export function createRecognitionCache(runtime: Runtime, workspaceId: string): MediaRecognitionCache {
   const run = <T>(operation: (tx: Tx) => Promise<T>, fallback: T) =>
     runtime.transaction(workspaceId, commonCompatibility, async tx =>
@@ -118,6 +130,11 @@ export function createRecognitionCache(runtime: Runtime, workspaceId: string): M
   };
 }
 
+/**
+ * Recognition options for one revision's parse: no recognizer while the workspace switch is off or none is available.
+ * With a host port the `images` rules apply either way, so a standalone image without a recognizer still reads as
+ * unread media rather than an unsupported file.
+ */
 export async function recognitionOptions(
   runtime: Runtime,
   port: KnowledgeRecognitionPort | undefined,
@@ -132,6 +149,10 @@ export async function recognitionOptions(
   return { ...base, recognizer: offered.recognizer, cache: createRecognitionCache(runtime, scope.workspaceId) };
 }
 
+/**
+ * Seed for a publication id. A parse without gaps or recognition keeps the original per-revision id; otherwise the id
+ * follows the content, so a later parse that reads the images publishes anew and the same parse stays idempotent.
+ */
 export function publicationSeed(prefix: string, revisionId: string, parsed: KnowledgeParseResult) {
   if (parsed.profile.ocr === 'disabled' && !parsed.gaps.length) return `${prefix}publication:${revisionId}`;
   return `${prefix}publication:${revisionId}:${digest(
@@ -139,6 +160,7 @@ export function publicationSeed(prefix: string, revisionId: string, parsed: Know
   )}`;
 }
 
+/** Stores the publication's parser profile and coverage gaps. */
 export async function recordParse(
   tx: Tx,
   publicationId: string,
@@ -165,9 +187,14 @@ export async function recordParse(
   );
 }
 
+/** A failed or invalid model call: retried like a provider failure within the attempt limit. */
 export const recognitionFailed = (error: unknown) =>
   error instanceof KnowledgeParseError && error.reason === 'recognition-failed';
 
+/**
+ * A recognizer refused every unit of a document left with no text, as for credits. It is recorded as a `credits`
+ * failure the recognition sweep retries, not `ocr-unavailable`, which stays for the switch off or no model.
+ */
 export const recognitionRefused = (error: unknown) =>
   error instanceof KnowledgeParseError && error.reason === 'recognition-unavailable';
 
@@ -179,6 +206,7 @@ const gapRow = z.object({
   total: z.number().int(),
 });
 
+/** Coverage gaps of one publication: the count and the first few. Undefined when it has none. */
 export async function publicationGaps(tx: Tx, publicationId: string | null): Promise<KnowledgeGaps | undefined> {
   if (!publicationId || !(await mediaInstalled(tx))) return undefined;
   const rows = z.array(gapRow).parse(
@@ -200,6 +228,8 @@ export async function publicationGaps(tx: Tx, publicationId: string | null): Pro
   };
 }
 
+// A revision waits for recognition when its current publication has images that could not be recognized, or when
+// nothing was left but images. The retry marker keeps a sweep from re-parsing it again before the backoff ends.
 const waiting = (tx: Tx) => `(w.parsing='ocr-unavailable' OR (w.parsing='failed' AND w.failure='credits')
   OR (w.parsing='ready' AND EXISTS (
   SELECT 1 FROM ${table(tx, 'coverage_gaps')} g WHERE g.publication_id=d.lexical_publication_id AND g.reason='recognition-unavailable')))
@@ -215,6 +245,7 @@ async function markRetried(tx: Tx, revisionIds: string[]) {
   );
 }
 
+/** Re-queues up to `limit` local revisions waiting for recognition. The caller holds the authorization write lock. */
 export async function requeueLocalRecognition(tx: Tx, limit: number) {
   if (!(await mediaInstalled(tx)) || !(await mediaRecognitionEnabled(tx))) return 0;
   const ids = z
@@ -245,6 +276,7 @@ export async function requeueLocalRecognition(tx: Tx, limit: number) {
   return ids.length;
 }
 
+/** Whether an external revision that is otherwise up to date waits for recognition and its backoff has ended. */
 export async function externalRecognitionDue(tx: Tx, revisionId: string) {
   if (!(await mediaInstalled(tx)) || !(await mediaRecognitionEnabled(tx))) return false;
   const due = await tx.client.query(
@@ -255,6 +287,9 @@ export async function externalRecognitionDue(tx: Tx, revisionId: string) {
   return due.rowCount === 1;
 }
 
+/**
+ * One current Google revision of a source whose stored original waits for recognition and whose backoff has ended.
+ */
 export async function googleRecognitionDue(tx: Tx, sourceId: string) {
   if (!(await mediaInstalled(tx)) || !(await mediaRecognitionEnabled(tx))) return undefined;
   const row = z
@@ -276,14 +311,17 @@ export async function googleRecognitionDue(tx: Tx, sourceId: string) {
   return row && { revisionId: row.revision_id, documentId: row.document_id, nativeId: row.native_id };
 }
 
+/** Records a re-parse attempt so the next one waits for the backoff. */
 export async function markRecognitionRetry(tx: Tx, revisionId: string) {
   if (await mediaInstalled(tx)) await markRetried(tx, [revisionId]);
 }
 
+/** Makes every waiting revision due again, for example after an admin turns recognition on. */
 export async function resetRecognitionRetries(tx: Tx) {
   if (await mediaInstalled(tx)) await tx.client.query(`DELETE FROM ${table(tx, 'recognition_retries')}`);
 }
 
+/** The publications among `publicationIds` that have coverage gaps. */
 export async function gappedPublications(tx: Tx, publicationIds: string[]) {
   if (!publicationIds.length || !(await mediaInstalled(tx))) return new Set<string>();
   return new Set(

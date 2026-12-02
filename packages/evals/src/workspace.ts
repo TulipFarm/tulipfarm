@@ -73,6 +73,7 @@ export {
 type Runtime = Parameters<typeof withHuman>[0];
 type Transaction = Parameters<Parameters<typeof withHuman>[4]>[0];
 
+/** Workspace storage versions that have the eval tables. */
 export const evalCompatibility = Object.freeze({ minimum: 92, maximum: commonCompatibility.maximum });
 
 export class WorkspaceEvalError extends Error {
@@ -116,7 +117,9 @@ const caseRowSchema = z.object({
   updated_at: z.date(),
 });
 
+/** Average shape of one agent reply and one judge grade, used only for the estimate shown before a run. */
 const estimateShape = { decisions: 4, decisionInput: 8000, decisionOutput: 800, judgeInput: 3000, judgeOutput: 400 };
+/** Output tokens one agent decision or judge grade may use. */
 const outputTokens = 8192;
 const leaseMs = 10 * 60_000;
 const today = () => new Date().toISOString().slice(0, 10);
@@ -146,6 +149,7 @@ function viewRun(row: RunRow, current: string | null) {
     agentCredits: credits(row.agent_usage.picoUsd),
     judgeCredits: credits(row.judge_usage.picoUsd),
     summary: (row.summary ?? []).map(item => ({ ...item, credits: credits(item.picoUsd) })),
+    /** The agent's instructions, skills, tools or model changed after this run. */
     agentChanged: current !== null && current !== row.definition_revision,
     createdAt: row.created_at.toISOString(),
     finishedAt: row.finished_at?.toISOString() ?? null,
@@ -163,6 +167,7 @@ async function canEdit(tx: Transaction, actor: HumanActor, agentId: string) {
   }
 }
 
+/** Requires `permission`, hiding the agent when the member may not see it. */
 async function require(tx: Transaction, actor: HumanActor, agentId: string, permission: 'read' | 'edit') {
   try {
     await requireAgentPermission(tx, actor, agentId, permission);
@@ -205,6 +210,10 @@ function priced(resolution: ResolvedModel, usage: InferenceUsage) {
 const pricedAt = (resolution: ResolvedModel, input: number, output: number) =>
   Number(priced(resolution, { ...tokens(input, output).tokens, kind: 'known' }) ?? 0);
 
+/**
+ * Workspace Evals on saved agents: cases, the judge setting, estimates and runs. The API calls everything except
+ * `execute`, which the worker calls for a queued run.
+ */
 export function createWorkspaceEvals(dependencies: {
   runtime: Runtime;
   environment: ModelEnvironment | null;
@@ -212,6 +221,7 @@ export function createWorkspaceEvals(dependencies: {
 }) {
   const { runtime, environment } = dependencies;
 
+  /** A catalog model the workspace may use for an eval run. Plan models answer only for one member, so runs refuse them. */
   async function usable(tx: Transaction, workspaceId: string, familyId: string) {
     if (!environment || !(await dependencies.eligible({ workspaceId, modelFamilyId: familyId }))) return null;
     if (!(await modelFamilyEnabled(tx, familyId))) return null;
@@ -317,6 +327,7 @@ export function createWorkspaceEvals(dependencies: {
   }
 
   return {
+    /** The agent's eval cases and judge setting, for anyone who can use the agent. */
     read(workspaceId: string, user: string, agentId: string) {
       return withHuman(runtime, workspaceId, user, 'read', async (tx, actor) => {
         await require(tx, actor, agentId, 'read');
@@ -388,6 +399,7 @@ export function createWorkspaceEvals(dependencies: {
       });
     },
 
+    /** Sets the model that grades judge checks; null returns to the default, the agent's own model. */
     setJudgeModel(workspaceId: string, user: string, agentId: string, judgeModel: string | null) {
       return withHuman(runtime, workspaceId, user, 'write', async (tx, actor) => {
         await require(tx, actor, agentId, 'edit');
@@ -402,6 +414,7 @@ export function createWorkspaceEvals(dependencies: {
       });
     },
 
+    /** The replies and credits a run would use, shown before an editor confirms it. */
     estimate(workspaceId: string, user: string, agentId: string, request: RunRequest) {
       return withHuman(runtime, workspaceId, user, 'read', async (tx, actor) => {
         await require(tx, actor, agentId, 'edit');
@@ -415,6 +428,7 @@ export function createWorkspaceEvals(dependencies: {
       });
     },
 
+    /** Queues a run. The worker picks it up; an agent has at most one active run. */
     start(workspaceId: string, user: string, agentId: string, request: RunRequest) {
       return withHuman(runtime, workspaceId, user, 'write', async (tx, actor) => {
         const revision = await require(tx, actor, agentId, 'edit');
@@ -455,6 +469,7 @@ export function createWorkspaceEvals(dependencies: {
       });
     },
 
+    /** One run with every case, model and repeat result. */
     run(workspaceId: string, user: string, agentId: string, runId: string) {
       return withHuman(runtime, workspaceId, user, 'read', async (tx, actor) => {
         const revision = await require(tx, actor, agentId, 'read');
@@ -473,6 +488,7 @@ export function createWorkspaceEvals(dependencies: {
       });
     },
 
+    /** Stops a queued or running run. Results so far are kept. */
     cancel(workspaceId: string, user: string, agentId: string, runId: string) {
       return withHuman(runtime, workspaceId, user, 'write', async (tx, actor) => {
         const revision = await require(tx, actor, agentId, 'edit');
@@ -487,6 +503,7 @@ export function createWorkspaceEvals(dependencies: {
       });
     },
 
+    /** Queued runs for the dispatcher, and running runs whose worker stopped renewing their lease, which it fails. */
     async pending(workspaceId: string) {
       return runtime.transaction(workspaceId, evalCompatibility, async tx => {
         await tx.client.query(
@@ -500,6 +517,10 @@ export function createWorkspaceEvals(dependencies: {
       });
     },
 
+    /**
+     * Runs a queued eval run to the end as the member who started it. Read-only calls the agent may make read live data
+     * through `tools`; every other call is simulated. Each model request reserves and settles workspace credits.
+     */
     async execute(
       workspaceId: string,
       runId: string,
@@ -575,6 +596,7 @@ export function createWorkspaceEvals(dependencies: {
       let stopReason: string | null = null;
       const flowId = `agent-eval:${runId}`;
 
+      /** One metered model request: reserve credits for its worst case, call, then settle what it used. */
       async function metered<T>(
         resolution: ResolvedModel,
         inputBytes: number,
@@ -697,6 +719,7 @@ export function createWorkspaceEvals(dependencies: {
         repeats: claimed.repeats,
         driver,
         ...(judge ? { judge } : {}),
+        // The run stops once it has used its estimate, which the editor confirmed.
         caps: createCaps({ maxReplies: evalLimits.repliesPerRun, maxPicoUsd: Math.max(claimed.estimate_pico_usd, 1) }),
         signal: aborted,
         async onResult(result: CaseResult) {
@@ -749,6 +772,7 @@ export function createWorkspaceEvals(dependencies: {
             JSON.stringify(summary),
           ],
         );
+        // Usage and summary are kept for a run an editor cancelled, too.
         await tx.client.query(
           `UPDATE ${relation(tx, 'tf_agent_eval_runs')} SET agent_usage=$2, judge_usage=$3, summary=$4 WHERE id=$1 AND status='stopped' AND summary IS NULL`,
           [runId, outcome.agentUsage, outcome.judgeUsage, JSON.stringify(summary)],
@@ -764,6 +788,7 @@ export function createWorkspaceEvals(dependencies: {
 }
 export type WorkspaceEvals = ReturnType<typeof createWorkspaceEvals>;
 
+/** Background runs have no requesting member, so they may use any selectable catalog model but never a member's plan. */
 export function catalogEligibility(environment: ModelEnvironment | null): ModelFamilyEligibility {
   return async ({ modelFamilyId }) => {
     const model = environment?.catalog.model(modelFamilyId);

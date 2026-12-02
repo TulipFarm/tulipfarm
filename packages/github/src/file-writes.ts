@@ -138,6 +138,7 @@ export function contentsResult(
       content: operation.kind === 'file.delete' ? z.null() : z.object({ path: z.literal(operation.path), sha }),
     })
     .parse(value);
+  // Contents compares the blob, not the branch head atomically. A concurrent parent stays unresolved.
   if (result.commit.parents[0]?.sha !== operation.headSha) throw new GitHubBatchError('batch-unavailable');
   return fileReceipt(operation, result.commit.sha, defaultBranch);
 }

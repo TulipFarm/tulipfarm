@@ -24,6 +24,8 @@ export function isolatedStorageEnabled() {
 export function workspaceRuntime(pool: Pool) {
   const key = credentialKeyring('runtime');
   const rowSchema = z.object({ generation: z.number().int(), runtime_credential: z.unknown() });
+  // Each transaction rereads the row, so a disabled workspace or a new generation still applies at once; only the
+  // decryption of an unchanged envelope is reused. Connection pools already hold these connection strings.
   const decrypted = new Map<string, { generation: number; envelope: string; connectionString: string }>();
   const databaseConnectionBudget = Number(process.env.WORKSPACE_DATABASE_CONNECTION_BUDGET ?? 120);
   const fleet = databaseConnectionFleet();
@@ -40,6 +42,7 @@ export function workspaceRuntime(pool: Pool) {
     reservedBackgroundTransactions: optionalNumber('WORKSPACE_STORAGE_RESERVED_BACKGROUND_TRANSACTIONS'),
     maxQueue: optionalNumber('WORKSPACE_STORAGE_MAX_QUEUE'),
     idleTimeoutMs: optionalNumber('WORKSPACE_STORAGE_IDLE_TIMEOUT_MS'),
+    // A declared fleet was checked above; without one, assume every replica holds this process's pools plus 40.
     ...(fleet
       ? { replicaCount: 1, reservedConnections: 0 }
       : { replicaCount: Number(process.env.WORKSPACE_RUNTIME_REPLICAS ?? 4), reservedConnections: 40 }),

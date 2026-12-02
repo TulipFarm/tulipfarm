@@ -1,0 +1,964 @@
+import { randomUUID } from 'node:crypto';
+import { slackReplyProgress } from '@tulipfarm/agents/slack-default';
+import {
+  chatDecisions,
+  classifyTurnComplexity,
+  containsSecretPattern,
+  isExternalReadTool,
+  isGatedSideEffectTool,
+} from '@tulipfarm/agents/decisions';
+import {
+  createConversationExecutor,
+  replyWorkSchema,
+  type ReplyWork,
+  type ConversationReply,
+  type ConversationRuntime,
+  type ExternalConversationContext,
+} from '@tulipfarm/conversations/runtime';
+import {
+  inferenceRouteSchema,
+  routeCapabilities,
+  type InferenceRoute,
+  type ToolInferenceContext,
+} from '@tulipfarm/agents/inference';
+import { chatTurnFiles } from './turn-files-composition.ts';
+import type { AttachmentBytes } from '@tulipfarm/conversations/attachments';
+import type { FileBytes } from '@tulipfarm/files';
+import type { GitHubSubscriptions } from '@tulipfarm/workflows/github-triggers';
+import { respondToConversation } from './conversation-responder.ts';
+import {
+  apiCallSources,
+  conversationPlanning,
+  createChatTools,
+  discoverToolNames,
+  isExternalTool,
+  privateChatResults,
+  publicSourceUrl,
+  toolObservation,
+} from '@tulipfarm/agents/tools';
+import { createSubagentPool, resultCapBytes } from '@tulipfarm/agents/subagents';
+import { createSubagentDelegation } from './subagent-composition.ts';
+import { createSubagentStops, type SubagentStops } from './subagent-stops.ts';
+import {
+  observeChatStage,
+  observeTool,
+  observeChatDetail,
+  observeChatDetailSync,
+  withChatMeasurements,
+} from '@tulipfarm/observability';
+import { atlassianChatOperations } from './atlassian-composition.ts';
+import { githubChatReads } from './github-composition.ts';
+import { mergeSources, type SourceDependency } from '@tulipfarm/conversations/results';
+import { googleOperations } from './google-composition.ts';
+import { chatConnections } from './connection-composition.ts';
+import { integrationCredentialKeyring, createIntegrationService } from '@tulipfarm/integrations';
+import {
+  chatFallbackModel,
+  chatReplyModel,
+  conversationFamilyPaused,
+  conversationModel,
+  fastRouteModel,
+  roleModel,
+  type ConversationModel,
+} from './conversation-model.ts';
+import { pausedFamilyReplacement } from '@tulipfarm/agents/model-policy';
+import { hasMcpDerivedSources, withMcpSourceContext } from '@tulipfarm/access';
+import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
+import type { ChatFiles, KnowledgeToolsFactory } from '@tulipfarm/agents/tools';
+import { createKnowledgeTools } from './knowledge-tools-composition.ts';
+import { slackActionsFromEnvironment, slackAgentSetupFromEnvironment } from '@tulipfarm/agents/slack-environment';
+import { catalogEligibility } from '@tulipfarm/evals/workspace';
+import { modelEnvironment } from '@tulipfarm/agents/model-environment';
+import type { SlackActionsFactory } from '@tulipfarm/agents/slack-actions';
+import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
+import type { TableImportOptions } from '@tulipfarm/tables/imports';
+import { workspaceMcpFromEnvironment } from './workspace-mcp-composition.ts';
+import type { McpExecutionFactory } from '@tulipfarm/agents/mcp-runtime';
+import { isMcpCall, mcpCallSchema } from '@tulipfarm/agents/mcp-contracts';
+import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { conversationCompactor, projectReminder } from './conversation-compactor.ts';
+import type { ConversationCompactor } from '@tulipfarm/conversations/compaction';
+import { compactionDefaults } from '@tulipfarm/config/compaction';
+import { isPlanProvider, type PlanProvider } from '@tulipfarm/config';
+import { withFileSources, type FileContent, type GoogleFileReader } from '@tulipfarm/conversations/file-references';
+import type { FileOutputStore } from '@tulipfarm/conversations/file-outputs';
+import type { ImageOutputStore } from '@tulipfarm/conversations/image-outputs';
+import { pinnedImageModels } from '@tulipfarm/conversations/turn-image-models';
+import { pinnedImageChoice } from '@tulipfarm/agents/image-generation';
+import { chatSkills } from '@tulipfarm/agents/chat-skills';
+import { createReplyTextPublisher } from '@tulipfarm/conversations/event-publisher';
+import { browserSessionId, createBrowserHostClient } from '@tulipfarm/browser';
+import { createBrowserLogins } from '@tulipfarm/browser/logins';
+import { browserHostConfiguration } from '@tulipfarm/config/browser-host';
+import { saveBackBrowserLogins } from './browser-logins.ts';
+import { beginReplySession } from './reply-session.ts';
+import { heartbeating } from './app-activities.ts';
+import {
+  memberPlans,
+  planCredentialsFromEnvironment,
+  type PlanCredentials,
+  subscriptionsFromEnvironment,
+  turnCaller,
+  turnPreferredPlan,
+} from './member-plans.ts';
+import type { Subscriptions } from '@tulipfarm/integrations/subscriptions';
+import { conversationTitleActivity } from './conversation-title.ts';
+import type { ConversationTitleWork } from '@tulipfarm/conversations/titles';
+import { conversationInventoryReads, type ConversationInventoryReads } from './conversation-inventory.ts';
+import { chatBrowserSecrets, secretsServices } from './secrets-composition.ts';
+import { chatBrowserMeter } from './browser-usage.ts';
+import { heldSecrets } from '@tulipfarm/secrets/send';
+import { resumeApiCall, type ApiCallFiles } from '@tulipfarm/api-calls';
+import type { AppPages } from '@tulipfarm/agents/app-page-tools';
+import type { AppEditing } from '@tulipfarm/agents/app-tools';
+import { finishAppTurn, workerAppPages } from './app-editing-composition.ts';
+
+/** The first-turn title is short, so it uses the title role's family. Without a model for it, the title uses the chat model. */
+export function chatTitleModel(env: NodeJS.ProcessEnv = process.env): ConversationModel | undefined {
+  const model = roleModel('title', env);
+  return model
+    ? { route: { ...model.route, maxOutputTokens: Math.min(256, model.price.maxOutputTokens) }, price: model.price }
+    : undefined;
+}
+export function chatTitleRoute(env: NodeJS.ProcessEnv = process.env): InferenceRoute | undefined {
+  return chatTitleModel(env)?.route;
+}
+
+/** Starts a changed plan's scheduler at once instead of waiting for the recovery sweep. */
+export type PlanWake = (workspaceId: string, planId: string) => Promise<unknown>;
+/** Starts a task at once instead of waiting for the recovery sweep. */
+export type TaskWake = (workspaceId: string, taskId: string) => Promise<unknown>;
+let sharedSubagentStops: SubagentStops | undefined;
+export type MeteredReplyOptions = {
+  externalContext?: ExternalConversationContext | undefined;
+  slack?: SlackActionsFactory | undefined;
+  objects?: Pick<TableImportOptions, 'attachments' | 'snapshots'> | undefined;
+  mcp?: McpExecutionFactory | null | undefined;
+  knowledge?: KnowledgeToolsFactory | undefined;
+  /** Files publication; with `read`, chat may also generate images into it. */
+  outputs?: (FileOutputStore & Partial<Pick<ImageOutputStore, 'read'>>) | undefined;
+  skillExecution?: SkillExecutionFactory | undefined;
+  chatExecution?: ChatExecution | undefined;
+  /** Runs `coding.run` agents; without it, chat does not offer the tool. */
+  codingRuns?: CodingRuns | undefined;
+  /** Edits the public app of an app's own chat; without it, chat does not offer the app file tools. */
+  apps?: AppEditing | undefined;
+  /** Edits the private app of an app's own chat; without it, chat does not offer the app page tools. */
+  appPages?: AppPages | undefined;
+  wakePlan?: PlanWake | undefined;
+  wakeTask?: TaskWake | undefined;
+  /** Delivers per-card Stop requests to running sub-agents. */
+  subagentStops?: SubagentStops | undefined;
+  /** The inventory read context measurement already made for this attempt, reused instead of read again. */
+  inventory?: ConversationInventoryReads | undefined;
+  /** Summarises a long reply's older tool results. Without it, they are cut to stubs that can be reread. */
+  compactor?: ConversationCompactor | undefined;
+  /** Reads this chat's files for `files.read` when the turn used the images reader. */
+  chatFiles?: Omit<ChatFiles, 'imageInput'> | undefined;
+  /** Reads a workspace's web address so replies can link to its workflows. */
+  workspaceSlug?: ((workspaceId: string) => Promise<string | undefined>) | undefined;
+  /** Members' plan connections by provider; null when the deployment turned that plan off. Read from the environment when left out. */
+  planCredentials?: Partial<Record<PlanProvider, PlanCredentials | null>> | undefined;
+  /** Who may use which members' plans. */
+  subscriptions?: Subscriptions | undefined;
+  /** Keeps GitHub workflow subscriptions in step when chat activates or archives GitHub-triggered agents or workflows. */
+  githubSubscriptions?: GitHubSubscriptions | undefined;
+  /** Reads and writes workspace file objects when chat saves file or skill drafts. */
+  fileBytes?: FileBytes | undefined;
+};
+/** A paused family's replacement may not read images that the pinned family would have. */
+function withoutImages(messages: Parameters<ConversationReply>[0]['messages']) {
+  return messages.map(message =>
+    'text' in message
+      ? message
+      : {
+          role: message.role,
+          text: message.content
+            .map(part =>
+              part.type === 'text'
+                ? part.text
+                : '[An image here was left out: the model answering cannot read images.]',
+            )
+            .join(''),
+        },
+  );
+}
+
+export function meteredReply(
+  runtime: ConversationRuntime,
+  {
+    externalContext,
+    slack = slackActionsFromEnvironment(),
+    objects,
+    mcp = workspaceMcpFromEnvironment(),
+    knowledge = createKnowledgeTools({ runtime }),
+    outputs,
+    skillExecution,
+    chatExecution,
+    codingRuns,
+    apps,
+    appPages,
+    wakePlan,
+    wakeTask,
+    subagentStops = (sharedSubagentStops ??= createSubagentStops()),
+    inventory,
+    compactor,
+    chatFiles,
+    workspaceSlug,
+    planCredentials,
+    subscriptions = subscriptionsFromEnvironment(runtime),
+    githubSubscriptions,
+    fileBytes,
+  }: MeteredReplyOptions = {},
+): ConversationReply {
+  const secretServices = secretsServices(runtime);
+  const browserLogins = createBrowserLogins({ runtime, keyring: () => integrationCredentialKeyring() });
+  // Built on the first plan reply, so deployments without a credential keyring still construct replies.
+  const credentials: Partial<Record<PlanProvider, PlanCredentials | null>> = { ...planCredentials };
+  const credentialsFor = (provider: PlanProvider) =>
+    provider in credentials
+      ? (credentials[provider] ?? null)
+      : (credentials[provider] = planCredentialsFromEnvironment(runtime, provider));
+  const webOrigin = URL.canParse(process.env.WEB_ORIGIN ?? '') ? process.env.WEB_ORIGIN : undefined;
+  return async ({
+    model,
+    messages,
+    sourceMessages = messages,
+    executeTool,
+    readPersonalMemory,
+    personalMemory,
+    outputStyle,
+    settle,
+    fence,
+    timeZone,
+    priorCalls = 0,
+    priorToolCalls = [],
+    priorFileResults = [],
+    priorToolResults = [],
+    readWorkspaceDirectory,
+    priorReviewCards = [],
+    earlierMessages = false,
+    chatFiles: chatFilesOffered = false,
+    codingRuns: codingRunsOffered = false,
+    builtinSkills,
+    waitingCards,
+    waitingRowCards,
+    retainedSources = [],
+    previewSources,
+    describedHandles = [],
+    project,
+    compactionPolicy,
+  }) => {
+    // The picker offers no paused family, so one here is an existing chat or agent: it moves to the workspace fallback.
+    const replacement = conversationFamilyPaused(model)
+      ? await runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
+          pausedFamilyReplacement(tx, model, conversationFamilyPaused),
+        )
+      : null;
+    const baseChat = chatReplyModel(replacement ?? model);
+    if (!baseChat) throw new Error('conversation-model-unavailable');
+    const hasRichTurn = messages.some(turn => !('text' in turn)) || sourceMessages.some(turn => !('text' in turn));
+    const fastCandidate = !isPlanProvider(baseChat.route.provider) && !hasRichTurn ? fastRouteModel(baseChat) : null;
+    const textTurns = sourceMessages.map(turn => ({
+      role: turn.role,
+      text: 'text' in turn && typeof turn.text === 'string' ? turn.text : '',
+    }));
+    const latestUser = [...textTurns].reverse().find(turn => turn.role === 'user');
+    const chat =
+      fastCandidate && latestUser?.text
+        ? (await classifyTurnComplexity(fence.workspaceId, latestUser.text, textTurns.slice(0, -1))) === 'simple'
+          ? fastCandidate
+          : baseChat
+        : baseChat;
+    // A plan model (ChatGPT, Claude or Copilot) runs on the first plan the requester may use: their own, then one shared with them, their
+    // teams or the workspace. Slack and project chats use workspace shares only. When every plan is spent, the
+    // workspace's fallback model answers. Tokens are read here, inside the activity, so they never enter workflow history.
+    const caller =
+      isPlanProvider(chat.route.provider) && !externalContext && !project ? await turnCaller(runtime, fence) : null;
+    const plans = isPlanProvider(chat.route.provider)
+      ? await memberPlans({
+          provider: chat.route.provider,
+          credentials: credentialsFor(chat.route.provider),
+          subscriptions,
+          workspaceId: fence.workspaceId,
+          caller,
+          model: chat.route.model,
+          familyId: chat.price.familyId,
+          preferredConnectionId: caller ? await turnPreferredPlan(runtime, fence) : null,
+        })
+      : null;
+    const planCapabilities =
+      plans?.imageInput !== undefined
+        ? { ...chat.route.capabilities, imageInput: plans.imageInput }
+        : chat.route.capabilities;
+    const validatedRoute = inferenceRouteSchema.parse(
+      plans?.token
+        ? {
+            ...chat.route,
+            endpoint: plans.endpoint ?? chat.route.endpoint,
+            model: plans.model ?? chat.route.model,
+            ...(plans.maxOutputTokens ? { maxOutputTokens: plans.maxOutputTokens } : {}),
+            ...(planCapabilities ? { capabilities: planCapabilities } : {}),
+            accessToken: plans.token,
+          }
+        : chat.route,
+    );
+    const fallback = chatFallbackModel(chat.price.familyId);
+    // A plan also runs the completion check, so a plan chat sends nothing extra to a model the workspace pays for.
+    const completionCheck = plans ? undefined : (roleModel('completion-check') ?? undefined);
+    const nextPlanCredential = plans ? { nextPlanCredential: plans.next } : {};
+    const slug = await workspaceSlug?.(fence.workspaceId);
+    const replyContext = {
+      builtinSkills,
+      ...(slug ? { agentBuilderUrl: `/${encodeURIComponent(slug)}/agents/new` } : {}),
+      context: {
+        window: plans?.maxInputTokens ?? chat.price.maxInputTokens,
+        triggerPercent: compactionPolicy?.triggerPercent ?? compactionDefaults.triggerPercent,
+        targetPercent: compactionPolicy?.targetPercent ?? compactionDefaults.targetPercent,
+      },
+      ...(compactor && compactionPolicy?.automatic && compactionPolicy.families.length
+        ? {
+            compactToolResults: async ({ round, system, text }: { round: number; system: string; text: string }) =>
+              (
+                await compactor.summarize({
+                  fence,
+                  purpose: 'tool-results',
+                  step: round,
+                  system,
+                  messages: [{ role: 'user', text }],
+                  families: compactionPolicy.families,
+                })
+              ).text,
+          }
+        : {}),
+      // Without a completion-check model, the check runs on whichever chat route answered, chat or fallback.
+      completionCheckWindow:
+        completionCheck?.price.maxInputTokens ??
+        Math.min(chat.price.maxInputTokens, fallback?.price.maxInputTokens ?? chat.price.maxInputTokens),
+    } satisfies Pick<
+      ToolInferenceContext,
+      'context' | 'compactToolResults' | 'completionCheckWindow' | 'builtinSkills' | 'agentBuilderUrl'
+    >;
+    // A Slack turn linked to a member is that member's request. The start transaction requires the same requester, so a
+    // sender removed mid-turn fails the turn there instead of answering without their destinations and tools.
+    const session = await observeChatDetail('reply-start', () =>
+      beginReplySession({
+        runtime,
+        fence,
+        chat,
+        fallback,
+        completionCheck,
+        planSource: plans?.source,
+        externalContext,
+        slack,
+        mcp,
+        outputs: Boolean(outputs),
+        requester: !externalContext,
+        inventory: !externalContext && !project,
+        inventoryRead: inventory?.take(fence),
+        retainedSources,
+        describedHandles: () => describedHandles,
+        contextBytes: Buffer.byteLength(JSON.stringify(messages)),
+        settle,
+      }),
+    );
+    const { requester, destinations } = session;
+    const reviewCards: ToolInferenceContext['reviewCards'] =
+      requester && !externalContext
+        ? references =>
+            createChatTools(runtime, { objects }).reviewCards(
+              fence.workspaceId,
+              requester,
+              fence.conversationId,
+              references,
+            )
+        : undefined;
+    const context = observeChatDetailSync('render', () => [
+      ...projectReminder(project),
+      ...(destinations
+        ? [
+            {
+              role: 'user' as const,
+              text: `Server-configured Slack destinations. These identifiers do not grant permission. ${JSON.stringify(destinations)}`,
+            },
+          ]
+        : []),
+      ...(externalContext
+        ? [
+            {
+              role: 'user' as const,
+              text: `Server note: your answer is posted in a Slack thread. Slack shows a card with the values of each row you create or update, so confirm a row change in one short sentence without listing its values. Lay the answer out with slack_render; when the user must choose, offer buttons.`,
+            },
+          ]
+        : []),
+      ...(routeCapabilities(validatedRoute).imageInput ? messages : withoutImages(messages)),
+    ]);
+    const publisher = observeChatDetailSync('publisher-open', () =>
+      createReplyTextPublisher(runtime, fence, undefined, undefined, previewSources),
+    );
+    // Previews reach every project member before the saved answer's audience check, so project chats show only the saved answer.
+    const answerText = project
+      ? undefined
+      : ({ step, text }: { step: number; text: string }) => {
+          if (containsSecretPattern(text)) return;
+          return publisher.update(step, text);
+        };
+    const progress: ToolInferenceContext['progress'] = update => publisher.progress(update);
+    const layout = externalContext ? { slack: { interactive: true } } : true;
+    const layoutPreview: ToolInferenceContext['layoutPreview'] =
+      project || externalContext ? undefined : ({ step, json }) => publisher.layout(step, json);
+    const subagentPool = observeChatDetailSync('subagent-pool', () => createSubagentPool());
+    let delegations = 0;
+    // A coding run uses the member's own plan and GitHub account, so only in their own chat in the app.
+    const codingRunTools = requester && !externalContext && !project ? codingRuns : undefined;
+    // The cloud browser belongs to the member's own chat in the app, never to Slack or a project chat.
+    const browserHost = browserHostConfiguration();
+    const browser =
+      requester && !externalContext && !project && browserHost
+        ? {
+            client: createBrowserHostClient(browserHost),
+            imageInput: routeCapabilities(validatedRoute).imageInput,
+            secrets: chatBrowserSecrets(secretServices),
+            meter: chatBrowserMeter(runtime),
+          }
+        : undefined;
+    const appChat =
+      requester && !externalContext && !project
+        ? { workspaceId: fence.workspaceId, actor: requester, conversationId: fence.conversationId }
+        : undefined;
+    const appTools = apps && appChat && (await apps.admitted(appChat)) ? apps : undefined;
+    const pageTools = !appTools && appPages && appChat && (await appPages.admitted(appChat)) ? appPages : undefined;
+    const appKind = appTools ? 'public' : pageTools ? 'private' : undefined;
+    const chatToolOptions = (
+      toolRuntime: Parameters<typeof createChatTools>[0],
+      tool?: string,
+    ): NonNullable<Parameters<typeof createChatTools>[1]> => ({
+      integrations:
+        tool === undefined || tool === 'github.issue.read'
+          ? createIntegrationService({ runtime: toolRuntime, keyring: integrationCredentialKeyring() })
+          : undefined,
+      atlassian: tool === undefined || tool.startsWith('atlassian.') ? atlassianChatOperations(toolRuntime) : undefined,
+      google: googleOperations,
+      connections: tool === undefined || tool.startsWith('integrations.') ? chatConnections(toolRuntime) : undefined,
+      slack,
+      github:
+        tool === undefined || tool.startsWith('github.personal.') || tool.startsWith('github.investigation.')
+          ? githubChatReads(toolRuntime)
+          : undefined,
+      objects,
+      knowledge,
+      knowledgeBudgetRuntime: runtime,
+      outputs: outputs ? { files: outputs, autonomous: !requester } : undefined,
+      skillExecution,
+      chatExecution,
+      codingRuns: codingRunTools,
+      browser,
+      apps: appTools,
+      appPages: pageTools,
+      telemetryRuntime: externalContext ? 'slack' : 'chat',
+      wakePlan,
+      modelFamilyEligibility: request => catalogEligibility(modelEnvironment())(request),
+      githubSubscriptions,
+      fileBytes,
+      agentSetup: { ...slackAgentSetupFromEnvironment(toolRuntime), githubSubscriptions },
+      chatFiles: chatFiles && { ...chatFiles, imageInput: routeCapabilities(validatedRoute).imageInput },
+      // Secrets are given only to the member in their own chat in the app, never in Slack or a project chat.
+      apiSecrets:
+        requester && !externalContext && !project && secretServices.secrets.capabilities().enabled
+          ? holder => {
+              const held = heldSecrets(secretServices.secrets, secretServices.requests, {
+                workspaceId: holder.workspaceId,
+                actor: holder.actor,
+                origin: { kind: 'chat', conversationId: holder.conversationId },
+              });
+              return { resolve: held.resolve, recordUse: (id, url) => held.recordUse(id, url, 'api.request') };
+            }
+          : undefined,
+      apiApprovals: Boolean(requester) && !externalContext,
+      apiPrivateHosts: requester && !externalContext && !project ? secretServices.secrets.privateHosts : undefined,
+      // The app opens its own path; Slack needs the full web address.
+      workflowLink: workspaceSlug
+        ? async (workspaceId, workflowId) => {
+            const slug = await workspaceSlug(workspaceId);
+            if (!slug) return undefined;
+            const path = `/${encodeURIComponent(slug)}/workflows/${encodeURIComponent(workflowId)}`;
+            if (!externalContext) return path;
+            return webOrigin ? new URL(path, webOrigin).href : undefined;
+          }
+        : undefined,
+      images:
+        outputs?.read && chatFiles
+          ? {
+              files: { ...outputs, read: outputs.read },
+              attachments: chatFiles.turnFiles.attachments,
+              autonomous: !requester,
+              ledger: runtime,
+              choose: async (tx, turnId) =>
+                pinnedImageChoice(tx, await pinnedImageModels(tx, turnId, model, chatFiles.turnFiles)),
+            }
+          : undefined,
+    });
+    const mcpDerived = (sources: SourceDependency[]) =>
+      runtime.transaction(fence.workspaceId, commonCompatibility, tx => hasMcpDerivedSources(tx, sources));
+    const decisions = await chatDecisions(fence.workspaceId);
+    const loadPreloadedSkills = requester
+      ? async (selected: readonly { id: string; revision: string }[]) =>
+          runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
+            const loaded: { id: string; name: string; description?: string; instructions: string }[] = [];
+            for (const item of selected) {
+              const resolved = await chatSkills.resolve(tx, requester, {
+                skillId: item.id,
+                revision: item.revision,
+              });
+              if (resolved) {
+                loaded.push({
+                  id: resolved.skillId,
+                  name: resolved.name,
+                  ...(resolved.description === undefined ? {} : { description: resolved.description }),
+                  instructions: resolved.instructions,
+                });
+              }
+            }
+            return loaded;
+          })
+      : undefined;
+    try {
+      if (decisions?.checkInputSecurity && latestUser?.text) {
+        const inputVerdict = await decisions.checkInputSecurity(
+          latestUser.text,
+          externalContext ? 'external' : 'chat',
+          session.leaseSignal,
+        );
+        if (inputVerdict === 'block' || (inputVerdict === 'review' && externalContext)) {
+          return {
+            text:
+              inputVerdict === 'block'
+                ? 'I cannot process that request because it was flagged by workspace security guardrails.'
+                : 'This request requires human review before proceeding.',
+            sources: [],
+          };
+        }
+      }
+      const trustedChatSources = new Set([
+        'private-conversation',
+        'shared-slack-turn',
+        'table',
+        'table-rows',
+        'table-schema',
+        'creation-team',
+        'agent-definition',
+        'workspace-skill',
+      ]);
+      const reply = respondToConversation(
+        { ...validatedRoute, maxOutputTokens: chat.price.maxOutputTokens },
+        context,
+        async (call, sources, activity, narration) => {
+          session.toolRan(call.tool);
+          await session.beforeTool();
+          const step = slackReplyProgress.getStore();
+          const id = randomUUID();
+          const title = activity ?? call.tool;
+          void step?.step({ id, title, status: 'in_progress' });
+          if (decisions?.gateToolCall && isGatedSideEffectTool(call.tool)) {
+            const untrustedSourcesPresent = sources.some(source => {
+              if (trustedChatSources.has(source.kind)) return false;
+              if (source.kind === 'personal-memory' && requester && 'membershipId' in source) {
+                return source.membershipId !== requester.membershipId;
+              }
+              return true;
+            });
+            const gate = await decisions.gateToolCall({
+              userRequest: latestUser?.text ?? '',
+              toolName: call.tool,
+              args: call,
+              untrustedSourcesPresent,
+              signal: session.leaseSignal,
+            });
+            if (gate.outcome !== 'allow') {
+              void step?.step({ id, title, status: 'error' });
+              return {
+                result: {
+                  error: gate.reason ?? 'Tool call blocked by workspace safety gate.',
+                  gateOutcome: gate.outcome,
+                },
+                sources: [],
+              };
+            }
+          }
+          const ran = executeTool(
+            call.tool,
+            isExternalTool(call.tool),
+            async context => {
+              if (isMcpCall(call)) {
+                const output = await observeTool(
+                  call.tool,
+                  externalContext ? 'slack' : 'chat',
+                  async () => {
+                    if (!mcp) throw new Error('mcp-unavailable');
+                    return mcp(context.runtime).execute(
+                      {
+                        workspaceId: context.workspaceId,
+                        actor: context.actor,
+                        origin: {
+                          kind: 'private-chat',
+                          conversationId: context.origin.conversationId,
+                          turnId: context.origin.turnId,
+                          stepId: context.callId,
+                        },
+                      },
+                      context.callId,
+                      call,
+                    );
+                  },
+                  output => toolObservation(output.result, call.tool),
+                );
+                if (call.tool === 'mcp.describe') describedHandles = [call.handle];
+                return { ...output, receiptId: context.callId };
+              }
+              const invoke = () =>
+                createChatTools(context.runtime, {
+                  ...chatToolOptions(context.runtime, call.tool),
+                  privateBud: appChat
+                    ? {
+                        eligible: request => catalogEligibility(modelEnvironment())(request),
+                        link: async (workspaceId, kind, id) => {
+                          const slug = await workspaceSlug?.(workspaceId);
+                          return slug ? `/${encodeURIComponent(slug)}/${kind}/${encodeURIComponent(id)}` : undefined;
+                        },
+                      }
+                    : undefined,
+                  subagents:
+                    call.tool === 'agents.delegate'
+                      ? createSubagentDelegation({
+                          runtime: context.runtime,
+                          route: { ...validatedRoute, maxOutputTokens: chat.price.maxOutputTokens },
+                          fallback: fallback
+                            ? { ...fallback.route, maxOutputTokens: fallback.price.maxOutputTokens }
+                            : undefined,
+                          family: chat.price.familyId,
+                          meter: session.creditMeter,
+                          tools: createChatTools(context.runtime, chatToolOptions(context.runtime)),
+                          offered: new Set(discoverToolNames({ kind: 'chat', earlierMessages })),
+                          pool: subagentPool,
+                          // The report leaves room for the result's envelope inside the reply's tool-result cap.
+                          resultBytes: resultCapBytes(replyContext.context.window) - 1024,
+                          sequence: delegations++,
+                          publish: project ? undefined : (id, cards) => publisher.subagents(id, cards),
+                          stops: subagentStops,
+                          wakeTask,
+                        })
+                      : undefined,
+                }).invokeWithSources(
+                  {
+                    ...context,
+                    origin: { ...context.origin, sources: mergeSources([...context.origin.sources, ...sources]) },
+                  },
+                  call,
+                );
+              const withSources = await context.runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
+                withMcpSourceContext(tx, [...context.origin.sources, ...sources], async () =>
+                  AsyncLocalStorage.snapshot(),
+                ),
+              );
+              return { ...(await withSources(invoke)), receiptId: context.callId };
+            },
+            sources,
+            call,
+            activity,
+            narration,
+          );
+          void ran.then(
+            () => step?.step({ id, title, status: 'complete' }),
+            () => step?.step({ id, title, status: 'error' }),
+          );
+          const output = await ran;
+          if (decisions?.checkToolOutput && isExternalReadTool(call.tool)) {
+            const isEnvelope =
+              output !== null && typeof output === 'object' && 'result' in output && 'sources' in output;
+            const innerOutput = isEnvelope ? (output as { result: unknown }).result : output;
+            const taint = await decisions.checkToolOutput({
+              toolName: call.tool,
+              output: innerOutput,
+              untrustedSourcesPresent: true,
+              signal: session.leaseSignal,
+            });
+            if (taint.tainted && taint.warning) {
+              return isEnvelope
+                ? { ...output, result: { warning: taint.warning, untrusted: true, data: innerOutput } }
+                : { warning: taint.warning, untrusted: true, data: output };
+            }
+          }
+          return output;
+        },
+        session.meter,
+        session.authorizeSources,
+        false,
+        timeZone,
+        mcp && requester && !externalContext
+          ? {
+              layout,
+              priorCalls,
+              priorToolCalls,
+              priorFileResults,
+              priorToolResults,
+              readWorkspaceDirectory,
+              priorReviewCards,
+              reviewCards,
+              earlierMessages,
+              waitingCards,
+              waitingRowCards,
+              chatFiles: chatFilesOffered && Boolean(chatFiles),
+              codingRuns: codingRunsOffered && Boolean(codingRunTools),
+              browser: Boolean(browser),
+              apps: appKind,
+              ...(answerText ? { answerText } : {}),
+              ...(layoutPreview ? { layoutPreview } : {}),
+              progress,
+              ...replyContext,
+              completionCheck: completionCheck?.route,
+              decisions,
+              loadPreloadedSkills,
+              ...nextPlanCredential,
+              ...(fallback
+                ? {
+                    fallback: {
+                      route: { ...fallback.route, maxOutputTokens: fallback.price.maxOutputTokens },
+                      label: fallback.price.familyId,
+                    },
+                  }
+                : {}),
+              readPersonalMemory: personalMemory ?? readPersonalMemory,
+              readWorkspaceInventory: session.readWorkspaceInventory,
+              projectInstructions: project?.instructions,
+              outputStyle,
+              sources: session.sources,
+              checkpoint: session.checkpoint,
+              mcpDerived,
+              signal: session.leaseSignal,
+              ...(session.catalog ? { catalog: session.catalog } : {}),
+            }
+          : {
+              layout,
+              priorCalls,
+              priorToolCalls,
+              priorFileResults,
+              priorToolResults,
+              readWorkspaceDirectory,
+              priorReviewCards,
+              reviewCards,
+              earlierMessages,
+              waitingCards,
+              waitingRowCards,
+              chatFiles: chatFilesOffered && Boolean(chatFiles),
+              codingRuns: codingRunsOffered && Boolean(codingRunTools),
+              browser: Boolean(browser),
+              apps: appKind,
+              ...(externalContext ? { preloadedTools: ['slack.thread.react'] } : {}),
+              ...(answerText ? { answerText } : {}),
+              ...(layoutPreview ? { layoutPreview } : {}),
+              progress,
+              ...replyContext,
+              completionCheck: completionCheck?.route,
+              decisions,
+              loadPreloadedSkills,
+              ...nextPlanCredential,
+              ...(fallback
+                ? {
+                    fallback: {
+                      route: { ...fallback.route, maxOutputTokens: fallback.price.maxOutputTokens },
+                      label: fallback.price.familyId,
+                    },
+                  }
+                : {}),
+              readPersonalMemory: externalContext ? undefined : (personalMemory ?? readPersonalMemory),
+              readWorkspaceInventory: session.readWorkspaceInventory,
+              projectInstructions: project?.instructions,
+              outputStyle,
+              sources: session.sources,
+              checkpoint: session.checkpoint,
+              mcpDerived,
+              signal: session.leaseSignal,
+            },
+        retainedSources,
+        sourceMessages,
+      );
+      // A lost lease ends the reply with its storage failure at once, even while a model call is still pending.
+      const answer = await session.whileLeased(reply).catch(async (error: unknown) => {
+        if (error instanceof Error && /^model-(chatgpt|claude|copilot)-reconnect$/.test(error.message))
+          await plans?.retire('reconnect');
+        throw error;
+      });
+      if (decisions?.checkOutputSecurity && answer.text) {
+        if ((await decisions.checkOutputSecurity(answer.text, session.leaseSignal)) === 'block')
+          answer.text = 'I cannot share that response because it may contain a password, key or other credential.';
+      }
+      if (!answer.fallback) await plans?.answered();
+      return answer.fallbackReason && plans?.own() ? { ...answer, fallbackOwnPlan: true as const } : answer;
+    } finally {
+      session.close();
+      await observeChatDetail('publisher-close', () => publisher.close());
+      if (browser && requester)
+        await saveBackBrowserLogins({
+          client: browser.client,
+          logins: browserLogins,
+          workspaceId: fence.workspaceId,
+          sessionId: browserSessionId(fence.workspaceId, { conversationId: fence.conversationId }),
+          actor: requester,
+        });
+    }
+  };
+}
+
+export function createConversationActivities(
+  storage: ConversationRuntime,
+  conversationReply?: ConversationReply,
+  objects?: Pick<TableImportOptions, 'snapshots'> & { attachments: AttachmentBytes },
+  mcp: McpExecutionFactory | undefined = workspaceMcpFromEnvironment(),
+  files?: FileContent & ImageOutputStore,
+  knowledge?: KnowledgeToolsFactory,
+  compactor?: ConversationCompactor,
+  skillExecution?: SkillExecutionFactory,
+  wakePlan?: PlanWake,
+  wakeTask?: TaskWake,
+  workspaceSlug?: (workspaceId: string) => Promise<string | undefined>,
+  chatExecution?: ChatExecution,
+  codingRuns?: CodingRunsFactory,
+  apps?: AppEditing,
+  appPages: AppPages | undefined = workerAppPages(storage),
+  githubSubscriptions?: GitHubSubscriptions,
+  fileBytes?: FileBytes,
+) {
+  const runtime = withFileSources(withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage)));
+  const slack = slackActionsFromEnvironment()?.(runtime);
+  const secretServices = secretsServices(storage);
+  const secrets = secretServices.chat;
+  let google: ReturnType<typeof googleOperations> | undefined;
+  const googleFiles: GoogleFileReader = {
+    fileText: (...args) => (google ??= googleOperations(runtime)).fileText(...args),
+    fileDocument: (...args) => (google ??= googleOperations(runtime)).fileDocument(...args),
+  };
+  const turnFiles = objects ? chatTurnFiles(runtime, objects) : undefined;
+  const coding = codingRuns?.(runtime);
+  const generateTitle = conversationTitleActivity(storage);
+  const run = <T>(
+    work: unknown,
+    process: (executor: ReturnType<typeof createConversationExecutor>, work: ReplyWork) => Promise<T>,
+  ) =>
+    withChatMeasurements(async () => {
+      const parsed = replyWorkSchema.parse(work);
+      if (mcp) await observeChatStage('recovery', () => mcp(runtime).recover(parsed.workspaceId));
+      const execution = mcp ?? null;
+      const inventory = compactor ? undefined : conversationInventoryReads(runtime);
+      const effectiveCompactor =
+        compactor ?? conversationCompactor(runtime, family => conversationModel(family), inventory);
+      const executor = createConversationExecutor(
+        runtime,
+        conversationReply ??
+          meteredReply(runtime, {
+            objects,
+            mcp: execution,
+            knowledge: knowledge ?? createKnowledgeTools({ runtime: storage }),
+            outputs: files,
+            skillExecution,
+            chatExecution,
+            codingRuns: coding,
+            apps,
+            appPages,
+            wakePlan,
+            wakeTask,
+            inventory,
+            compactor: effectiveCompactor,
+            chatFiles: turnFiles ? { files, google: googleFiles, turnFiles } : undefined,
+            workspaceSlug,
+            githubSubscriptions,
+            fileBytes,
+          }),
+        undefined,
+        slack?.resumeConversation,
+        execution
+          ? (context, call) =>
+              execution(context.runtime).execute(
+                {
+                  workspaceId: context.workspaceId,
+                  actor: context.actor,
+                  origin: {
+                    kind: 'private-chat',
+                    conversationId: context.origin.conversationId,
+                    turnId: context.origin.turnId,
+                    stepId: context.callId,
+                  },
+                },
+                context.callId,
+                mcpCallSchema.parse(call),
+              )
+          : undefined,
+        files,
+        googleFiles,
+        chatSkills,
+        effectiveCompactor,
+        conversationPlanning,
+        turnFiles,
+        secrets,
+        async context => {
+          const held = secretServices.secrets.capabilities().enabled
+            ? heldSecrets(secretServices.secrets, secretServices.requests, {
+                workspaceId: context.workspaceId,
+                actor: context.actor,
+                origin: { kind: 'chat', conversationId: context.conversationId },
+              })
+            : undefined;
+          const keep = turnFiles?.apiFiles?.keep;
+          const files = keep
+            ? {
+                save: async (file: Parameters<ApiCallFiles['save']>[0]) =>
+                  (await keep(context.workspaceId, {
+                    conversationId: context.conversationId,
+                    turnId: context.turnId,
+                    callId: context.callId,
+                    membershipId: context.actor.membershipId,
+                    filename: file.name,
+                    mediaType: file.mediaType,
+                    bytes: file.bytes,
+                    sourceUrl: file.private ? null : publicSourceUrl(file.url),
+                  }))
+                    ? { source: context.callId }
+                    : null,
+              }
+            : undefined;
+          const resumed = await resumeApiCall(context.runtime, context.workspaceId, context.callId, {
+            secrets: held && {
+              resolve: held.resolve,
+              recordUse: (id, url) => held.recordUse(id, url, 'api.request'),
+            },
+            files,
+            privateHosts: secretServices.secrets.privateHosts,
+            privateResults: () =>
+              privateChatResults(context.runtime, context.workspaceId, context.actor, context.conversationId),
+          });
+          if (resumed.state === 'waiting') return resumed;
+          return { ...resumed, sources: apiCallSources(resumed.result, context.conversationId) };
+        },
+        coding,
+      );
+      const result = await process(executor, parsed);
+      await finishAppTurn(storage, { apps, pages: appPages }, parsed);
+      return result;
+    });
+  return {
+    processConversationReply: (work: Parameters<ReturnType<typeof createConversationExecutor>['process']>[0]) =>
+      heartbeating(() => run(work, (executor, parsed) => executor.process(parsed))),
+    /** Delivers the reply and reports, without waiting on it, whether the chat still needs its first generated title. */
+    deliverConversationReply: (work: ReplyWork) =>
+      heartbeating(() => run(work, (executor, parsed) => executor.processReply(parsed))),
+    generateConversationTitle: ({
+      attempt,
+      final,
+      ...work
+    }: ConversationTitleWork & { attempt: number; final: boolean }) => generateTitle(work, attempt, final),
+  };
+}
+import type { SkillExecutionFactory } from '@tulipfarm/agents/skill-execution';
+import type { ChatExecution } from '@tulipfarm/agents/chat-execution';
+import type { CodingRuns } from '@tulipfarm/agents/coding-runs';
+import type { CodingRunsFactory } from './coding-runs.ts';

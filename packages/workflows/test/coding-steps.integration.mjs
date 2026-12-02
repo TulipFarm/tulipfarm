@@ -65,6 +65,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       const service = createWorkflows(runtime, {
         codingRuns: {
           start: async (...args) => {
+            // The first hand-off is lost, so the step must try again rather than wait for a job that never began.
             if (refuse) {
               refuse = false;
               throw new Error('runner offline');

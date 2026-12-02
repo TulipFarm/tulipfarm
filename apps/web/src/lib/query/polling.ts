@@ -1,5 +1,6 @@
 import { type QueryClient, type QueryKey, hashKey } from '@tanstack/react-query';
 
+/** A fixed delay, or a delay chosen from the number of checks the entry has made since its last reset. */
 export type PollInterval = number | ((checks: number) => number);
 type Poll = {
   pending: () => boolean;
@@ -9,6 +10,7 @@ type Poll = {
   maxDuration?: number;
 };
 
+/** Fast at first, then slower, never stopping: 500 ms for 20 checks, 2 s until 60 checks, then 5 s. */
 export const replyBackoff = (checks: number) => (checks < 20 ? 500 : checks < 60 ? 2000 : 5000);
 const delay = (poll: Poll, checks: number) =>
   typeof poll.interval === 'number' ? poll.interval : poll.interval(checks);
@@ -22,6 +24,7 @@ type Entry = {
   timer: ReturnType<typeof setTimeout> | undefined;
 };
 
+/** One timer and budget per cache key, regardless of the number of React observers. */
 export function createPolling(client: QueryClient, visible: () => boolean, online: () => boolean) {
   const entries = new Map<string, Entry>();
   const revalidations = new Set<string>();
@@ -117,6 +120,7 @@ export function createPolling(client: QueryClient, visible: () => boolean, onlin
       for (const entry of entries.values()) schedule(entry);
       notify();
     },
+    /** Reschedules the one entry a cache event concerns; a full sync costs every entry on every event. */
     touch(queryHash: string) {
       const entry = entries.get(queryHash);
       if (!entry) return;

@@ -33,6 +33,7 @@ export const recordedCallSchema = z.strictObject({
   tool: z.string(),
   args: z.record(z.string(), z.unknown()),
   mode: z.enum(toolModes),
+  /** Set when the call is an approval request that the run treated as approved. */
   approval: z.literal(true).optional(),
   error: z.string().max(500).optional(),
 });
@@ -54,6 +55,7 @@ export function addUsage(into: Usage, more: Usage) {
   return into;
 }
 
+/** What one agent reply did, which the checks grade. */
 export const transcriptSchema = z.strictObject({
   text: z.string(),
   status: z.enum(completionStatuses),
@@ -82,6 +84,7 @@ export const caseResultSchema = z.strictObject({
 });
 export type CaseResult = z.infer<typeof caseResultSchema>;
 
+/** Workspace Evals errors and their HTTP statuses. */
 export const workspaceEvalErrorCodes = {
   'not-found': 404,
   'case-limit': 409,
@@ -94,8 +97,10 @@ export const workspaceEvalErrorCodes = {
 export type WorkspaceEvalErrorCode = keyof typeof workspaceEvalErrorCodes;
 
 export const runRequestSchema = z.strictObject({
+  /** The cases to run; all of them when absent. */
   caseIds: z.array(z.uuid()).min(1).max(evalLimits.casesPerSet).optional(),
   repeats: z.union([z.literal(1), z.literal(3)]).default(1),
+  /** Model families to compare; the agent's own model when absent. */
   models: z.array(z.string().min(1).max(200)).min(1).max(evalLimits.modelsCompared).optional(),
 });
 export type RunRequest = z.input<typeof runRequestSchema>;
@@ -109,6 +114,7 @@ export const evalModelSummarySchema = z.strictObject({
   durationMs: z.number().int(),
 });
 
+/** Response shapes, for the API's route schemas and the web client. */
 export const workspaceEvalCaseSchema = evalCaseInputSchema.extend({
   id: z.uuid(),
   createdAt: z.string(),

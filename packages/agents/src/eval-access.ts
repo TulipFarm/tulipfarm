@@ -10,6 +10,10 @@ import { resolveProcedures } from './workspace-skills.ts';
 export { requireAgentPermission, withHuman } from './saved-policy.ts';
 export { relation };
 
+/**
+ * A saved agent as an eval run sees it: its current definition and revision, its skills resolved for `actor`, and its
+ * permission limit narrowed to what `actor` can access, as if `actor` were chatting with it.
+ */
 export async function savedAgentForEval(tx: AgentTransaction, actor: HumanActor, agentId: string) {
   const row = z
     .object({ definitionRevision: z.string(), definition: agentDefinitionSchema, limits: scopeSchema.nullable() })
@@ -39,6 +43,7 @@ export async function savedAgentForEval(tx: AgentTransaction, actor: HumanActor,
   return { definitionRevision: row.definitionRevision, definition: row.definition, scope, procedures };
 }
 
+/** The current definition revision of a saved agent, or null when it is deleted. */
 export async function savedAgentRevision(tx: AgentTransaction, agentId: string) {
   const row = (
     await tx.client.query(
@@ -49,6 +54,10 @@ export async function savedAgentRevision(tx: AgentTransaction, agentId: string) 
   return row ? z.string().parse(row.definition_revision) : null;
 }
 
+/**
+ * Whether an eval run may read `call` live for this agent: the same read tools a private task offers it, and, for a
+ * table, only a table inside its narrowed permission limit.
+ */
 export function evalReadAdmitted(
   definition: z.infer<typeof agentDefinitionSchema>,
   scope: Scope,

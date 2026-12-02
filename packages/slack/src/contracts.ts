@@ -47,12 +47,22 @@ export const slackConfigurationSchema = z.strictObject({
 });
 export type SlackConfiguration = z.infer<typeof slackConfigurationSchema>;
 
+/** The bot scope that lets TulipFarm download files people share with it in Slack. */
 export const slackFileScope = 'files:read';
+/** The bot scope that lets TulipFarm upload the images a run generated to the Slack destination it delivers to. */
 export const slackFileUploadScope = 'files:write';
 
+/** The bot scope that lets TulipFarm put a long laid-out reply in a Slack canvas. */
 export const slackCanvasScope = 'canvases:write';
+/** The bot scope for Slack's agent features: streamed progress, suggested prompts and thread titles. */
 export const slackAssistantScope = 'assistant:write';
 
+/**
+ * The bot scopes an installation needs: the configured scopes, plus `files:read` to read shared files, `files:write` to
+ * deliver generated images, `canvases:write` for canvases, `assistant:write` for agent features, `reactions:read` for
+ * reaction rules and `emoji:read` for the emoji picker. An installation without them shows the notice to update Slack
+ * permissions.
+ */
 export function requiredBotScopes(config: Pick<SlackConfiguration, 'scopeApproval'>) {
   const scopes = config.scopeApproval.botScopes;
   const extra = [

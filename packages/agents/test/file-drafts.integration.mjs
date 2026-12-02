@@ -312,6 +312,7 @@ test('chat finds members and teams, and shares a file only through a reviewed ca
   const file = await upload('Plan.pdf');
   const [first, second] = people;
   const subject = id => ({ kind: 'individual', id });
+  // The harness skips the model-facing schema, so the role default is passed explicitly.
   const share = (subjects, role = 'viewer') => tool({ tool: 'files.share', fileId: file.id, subjects, role });
   assert.equal((await share([subject(first), subject(first)])).error, 'invalid-arguments');
   assert.equal((await share([subject(randomUUID())])).error, 'subject-not-found');

@@ -38,6 +38,11 @@ function failure(error: unknown) {
   return chatGptErrorMessage('unavailable');
 }
 
+/**
+ * Sign in with ChatGPT for the member's own accounts, up to five. One click opens ChatGPT in a new tab; the panel then
+ * waits for the sign-in and offers a field for the address the tab ends on. `outcome` is the result flag the loopback
+ * sign-in page sends back to the Models page.
+ */
 export function useChatGptPlan(
   workspaceId: string,
   outcome?: string | undefined,
@@ -90,6 +95,7 @@ export function useChatGptPlan(
           );
           void refreshAll();
         },
+        // A missed check is retried on the next tick; the paste field stays available.
         () => undefined,
       );
     }, pollMs);
@@ -107,10 +113,12 @@ export function useChatGptPlan(
     return AbortSignal.any([signal.current.signal, AbortSignal.timeout(30_000)]);
   }
 
+  /** Without `connectionId`, adds an account; with it, renews that account's sign-in. */
   async function begin(mode: ChatGptConnectionMode, connectionId?: string) {
     if (!connectionId) expectNewPlan(workspaceId, 'chatgpt', owns);
     setMessage(null);
     setPasted('');
+    // Open the tab during the click so the browser does not block it, then point it at ChatGPT.
     const tab = window.open('about:blank', '_blank');
     if (tab) tab.opener = null;
     setPhase({ kind: 'starting' });
@@ -147,6 +155,7 @@ export function useChatGptPlan(
       void refreshAll();
     } catch (error) {
       const code = error instanceof TableRequestError ? error.code : 'unavailable';
+      // A wrong paste keeps the sign-in open; anything else ends it.
       setPhase(
         code === 'callback-invalid' || code === 'unavailable' ? { ...phase, kind: 'pending' } : { kind: 'idle' },
       );

@@ -459,6 +459,12 @@ function operation<const K extends `${Service}.${string}`, S extends z.ZodRawSha
     },
   };
 }
+/**
+ * A Sheets write allowed only on a created or copied spreadsheet. The stored proposal carries the Drive `version` the
+ * proposal bound; the agent-facing schema leaves it out because TulipFarm reads and binds it.
+ * Reading that version is a Drive `files.get`, which the `spreadsheets` scope does not authorize, so these writes also
+ * require the Drive scope that the Google Drive app grants.
+ */
 function versionedSheetsWrite<const K extends `sheets.${string}`, S extends z.ZodRawShape>(kind: K, shape: S) {
   const agent = operation(kind, 'sheets', 'write', shape);
   return {
@@ -711,6 +717,7 @@ export const googleOperationSchema = z.discriminatedUnion('kind', [
   ...remainingOperations.map(value => value.schema),
 ]);
 export type GoogleOperation = z.infer<typeof googleOperationSchema>;
+/** What an agent tool call may carry: every operation, without the Sheets `requiredVersion` that a proposal binds and without the refused append `OVERWRITE`. */
 export const googleAgentOperationSchema = z.discriminatedUnion('kind', [
   firstOperation.schema,
   ...remainingOperations.map(value => ('agentSchema' in value ? value.agentSchema : value.schema)),
@@ -730,6 +737,9 @@ export type GoogleWriteTarget =
   | { kind: 'created-spreadsheet'; id: string; requiredVersion: string | undefined }
   | { kind: 'unguarded' };
 
+// Google-original updates are reviewable only when the provider enforces the reviewed revision at write time.
+// Sheets has no write precondition, so its in-place writes are allowed only on spreadsheets this workspace created or copied,
+// and TulipFarm compares the Drive `version` itself before the write.
 export function googleWriteTarget(operation: GoogleOperation): GoogleWriteTarget {
   switch (operation.kind) {
     case 'docs.documents.batchUpdate':

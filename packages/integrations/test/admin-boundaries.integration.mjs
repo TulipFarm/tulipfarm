@@ -371,6 +371,7 @@ test('existing Slack installation adopts only its proven installer once; departu
     await f.owner.query(`UPDATE ${f.table('tf_memberships')} SET removed_at=clock_timestamp() WHERE id=$1`, [
       installer.membershipId,
     ]);
+    // Even if platform evidence later names the admin, an adopted installation is never re-adopted.
     await f.owner.query(`UPDATE app.slack_workspace_links SET user_id=$2,membership_id=$3 WHERE workspace_id=$1`, [
       w,
       admin.userId,

@@ -65,6 +65,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   };
 }
 
+// A Slack workspace where each linked member reads one thread per channel through their own identity.
 async function slackWorld({ db, table }) {
   const installationId = randomUUID();
   await db.platform.query(
@@ -89,6 +90,7 @@ async function slackWorld({ db, table }) {
     calls,
     conversations,
     bindings,
+    // A later generation stands for a reinstall or relink, which may bring a different Slack user.
     async link(who, slackUserId, generation = 1) {
       const identityId = randomUUID();
       await db.platform.query(
@@ -160,6 +162,7 @@ async function drain(defaults, env) {
   }
   assert.fail('defaults did not settle');
 }
+// Marks existing sources as the automatic sources of one intent, as the defaults service would have created them.
 async function automatic(env, who, product, accountKey, sourceIds) {
   const intentId = randomUUID();
   await env.db.platform.query(
@@ -234,6 +237,7 @@ test(
         };
       }
       let current = bindings['acct-a'];
+      // Replacing the connected Google account keeps the integration row and changes its account.
       const use = async account => {
         current = bindings[account];
         await db.platform.query(`UPDATE ${table('tf_google_integrations')} SET account_id=$1 WHERE id=$2`, [
@@ -773,6 +777,7 @@ test(
         ).rows[0];
       const before = await binding(ids[0]);
 
+      // A reinstall and relink of the same Slack user: the installation generation and identity change, so every old binding is stale.
       await db.platform.query(`UPDATE ${table('tf_slack_installations')} SET generation=2 WHERE id=$1`, [
         before.installationId,
       ]);
@@ -785,6 +790,7 @@ test(
         );
         const work = (await slack.due(ws.id)).find(w => w.sourceId === id);
         assert.equal((await slack.process(work)).disposition, 'retry');
+        // The old binding no longer names a linked reader, so the source fails until it is rebound.
         assert.deepEqual(await row(id), { state: 'active', sync_state: 'failed', failure: 'not-linked' });
       }
       await slack.manage(ws.id, owner.userId, ids[1], { commandId: randomUUID(), action: 'pause' });
@@ -792,6 +798,7 @@ test(
         `UPDATE ${table('slack_sources')} SET sync_state='failed',failure='not-linked' WHERE source_id=$1`,
         [ids[1]],
       );
+      // A source bound to another Slack account is outside this intent's account, even though the intent lists it.
       await db.platform.query(
         `UPDATE ${table('slack_sources')} SET binding=jsonb_set(binding,'{slackUserId}','"UOTHER"') WHERE source_id=$1`,
         [ids[3]],
@@ -850,6 +857,7 @@ test(
         'no source is created by Retry',
       );
 
+      // A repeated Retry is a new command; the paused and other-account sources stay as they are.
       retried.length = 0;
       await defaults.manage(ws.id, owner.userId, intentId, { action: 'retry' });
       assert.deepEqual(retried, [ids[2]]);

@@ -1,37 +1,39 @@
-# syntax=docker/dockerfile:1.7
-
-FROM public.ecr.aws/docker/library/rust:1.100-slim-bookworm AS builder
+FROM node:26-slim AS build
+RUN npm install --global pnpm@11.5.3
 WORKDIR /repo
-COPY Cargo.toml Cargo.lock ./
-COPY crates/ crates/
-COPY apps/ apps/
-COPY packages/config/catalog/models.json packages/config/catalog/models.json
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/repo/target \
-    cargo build --release --locked --bin tulipfarm-gateway \
-    && cp /repo/target/release/tulipfarm-gateway /usr/local/bin/tulipfarm-gateway
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY patches/ patches/
+# Filtered installs may not include every patched package; the full install stays strict.
+RUN printf '\nallowUnusedPatches: true\n' >> pnpm-workspace.yaml
+RUN pnpm fetch
+COPY packages/ packages/
+COPY apps/gateway/ apps/gateway/
+# Legacy deploy checks the whole lockfile, where xlsx is a URL tarball pinned by integrity.
+RUN pnpm install --offline --frozen-lockfile --filter @tulipfarm/gateway... \
+    && pnpm --filter @tulipfarm/gateway... build \
+    && pnpm --filter @tulipfarm/gateway deploy --legacy --prod --config.block-exotic-subdeps=false /out
+FROM build AS local-identity
+RUN node packages/build-info/generate.mjs gateway /out/version.json --local
 
-FROM debian:bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --no-create-home tulipfarm
+FROM build AS release-identity
+ARG RELEASE_VERSION
+ARG RELEASE_COMMIT
+RUN RELEASE_VERSION=$RELEASE_VERSION RELEASE_COMMIT=$RELEASE_COMMIT node packages/build-info/generate.mjs gateway /out/version.json
+
+FROM node:26-slim AS runtime
 ENV HOST=0.0.0.0 PORT=3002
 WORKDIR /app
-COPY --from=builder --chown=tulipfarm:tulipfarm /usr/local/bin/tulipfarm-gateway /app/tulipfarm-gateway
-USER tulipfarm
+COPY --from=build --chown=node:node /out/package.json ./
+COPY --from=build --chown=node:node /out/node_modules node_modules
+COPY --from=build --chown=node:node /repo/apps/gateway/dist dist
+USER node
 EXPOSE 3002
-CMD ["/app/tulipfarm-gateway"]
+CMD ["node", "dist/server.js"]
 
 FROM runtime AS local
-USER root
-RUN printf '{"version":"development","commit":"development"}\n' > /app/version.json \
-    && chown tulipfarm:tulipfarm /app/version.json
-USER tulipfarm
+ENV NODE_ENV=development
+COPY --from=local-identity --chown=node:node /out/version.json ./
 
 FROM runtime AS production
-ARG RELEASE_VERSION=development
-ARG RELEASE_COMMIT=development
-USER root
-RUN printf '{"version":"%s","commit":"%s"}\n' "$RELEASE_VERSION" "$RELEASE_COMMIT" > /app/version.json \
-    && chown tulipfarm:tulipfarm /app/version.json
-USER tulipfarm
+ENV NODE_ENV=production
+COPY --from=release-identity --chown=node:node /out/version.json ./

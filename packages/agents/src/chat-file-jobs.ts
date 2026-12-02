@@ -8,7 +8,9 @@ const saveFailed = "I couldn't save the file. Ask me to try again.";
 const repeatedFailure = 'I stopped because the same file request kept failing.';
 const filePrefilter =
   /\b(?:file|excel|xlsx|xls|sheet|workbook|spreadsheet|powerpoint|pptx|ppt|slide|deck|presentation|word\s+(?:docs?|documents?|files?)\b|docx|doc|document|pdf|report|csv|tsv|txt|markdown|md|json|ya?ml|html|image|sav|export|download|attach)|\S+\.[a-z0-9]+\b/i;
+// Capitalised Word names the app; lowercase word counts text, as in "a 500 word story".
 const wordApp = /\bWord\b/;
+// Claim matches trigger checking or a safe failure reply, never save authorization.
 const fileSubject = String.raw`(?:files?|excel|xlsx|xls|sheets?|workbooks?|spreadsheets?|powerpoint|pptx|ppt|slides?|decks?|presentations?|word|docx|docs?|documents?|pdfs?|reports?|csv|tsv|txt|markdown|md|json|ya?ml|html|images?|attachments?|outputs?|\S+\.[a-z0-9]+)\b`;
 const fileSavedClaim = new RegExp(
   [
@@ -35,6 +37,7 @@ const receipt = z.object({
 const failure = z.object({ error: z.string(), instruction: z.string().optional() });
 const programSaved = z.object({ files: z.array(z.object({ id: z.uuid() })).min(1) });
 
+/** Only standalone library lookups are routed here; requests to read or change their contents stay with the model. */
 export function fileListingQuery(request: string): string | undefined {
   const match =
     /^(?:please\s+)?(?:list|show(?:\s+me)?|find|search(?:\s+for)?)\s+(?:(?:all|the|my)\s+)*(?:files|library)(?:\s+in\s+(?:my\s+)?(?:files|library))?(?:\s+(?:(?:whose\s+)?names?\s+(?:contains?|includes?|matches?)|named|called|matching|for)\s+(.+))?$/i.exec(
@@ -49,8 +52,13 @@ export function fileListingQuery(request: string): string | undefined {
   return query?.slice(1).find(Boolean)?.slice(0, 255);
 }
 
+/** The Files library, as opposed to an app's own files such as index.html. */
 const filesLibrary =
   /\b(?:[Ii]n|[Tt]o|[Ii]nto|[Ff]rom)\s+(?:(?:my|your|the)\s+)?Files\b(?!\s+(?:page|folder|directory|section|tab|list|route|view|link)\b)/;
+/**
+ * In an app's chat, file names and "created" describe the app's own files, so only a save that names the Files library,
+ * or a real Files save attempt, is checked.
+ */
 export function createFileJobGuard(
   request: string,
   prior: readonly { call: unknown; result: unknown }[] = [],

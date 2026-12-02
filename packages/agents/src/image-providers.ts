@@ -4,27 +4,38 @@ import { ModelCallError, observeInference } from '@tulipfarm/observability';
 import { modelHttpError, openAiWire, type InferenceRoute, type OpenAiShapedRoute } from './inference.ts';
 import { providerFetch } from './provider-fetch.ts';
 
+/** The served route of an image model with its credential, ready to send one image request. */
 export type ImageProviderRoute = { api: ImageModelApi; timeoutMs: number } & (
   | Extract<InferenceRoute, { provider: 'openai' | 'xai' | 'google' | 'openai-compatible' }>
   | Extract<InferenceRoute, { provider: 'azure' }>
 );
 
+/** One image to make: the catalog's size or ratio for the requested shape, and up to the model's source images. */
 export type ImageProviderRequest = {
   prompt: string;
+  /** The catalog value for the shape, such as `1024x1536` (OpenAI) or `3:4` (xAI, Gemini). */
   size: string;
   quality: 'standard' | 'high';
   sources: readonly { bytes: Uint8Array; mediaType: string; name: string }[];
+  /** JPEG for a channel that does not take PNG. Only the OpenAI Images API can choose; the others ignore it. */
   format?: 'jpeg';
 };
 
+/** Tokens the provider reports for one image request, or unknown when it reports none. */
 export type ImageUsage = { kind: 'unknown' } | { kind: 'known'; input: number; output: number };
 
+/**
+ * What came back for one image. `refused` is a content-policy refusal; its provider text is never kept. Anything
+ * else the provider rejects throws a `ModelCallError`.
+ */
 export type ProviderImageOutcome =
   | { kind: 'image'; bytes: Uint8Array; mediaType: string; usage: ImageUsage }
   | { kind: 'refused'; usage: ImageUsage };
 
+/** Image requests take longer than chat steps; high quality OpenAI images can take two minutes. */
 export const imageRequestTimeoutMs = 180_000;
 
+/** The image model's first served route with its key from `env`, or null when the key is missing or the host not allowed. */
 export function imageProviderRoute(
   model: Pick<ServedImageModel, 'route'>,
   env: NodeJS.ProcessEnv = process.env,
@@ -44,6 +55,10 @@ const xaiResolution = { standard: '1k', high: '2k' } as const;
 const dataUrl = (source: ImageProviderRequest['sources'][number]) =>
   `data:${source.mediaType};base64,${Buffer.from(source.bytes).toString('base64')}`;
 
+/**
+ * The HTTP request for one image. OpenAI-shaped generations are JSON and edits are multipart with `image[]` parts;
+ * xAI takes JSON for both, with sources as data URLs; Gemini sends sources as inline parts of one generateContent call.
+ */
 export function imageHttpRequest(
   route: ImageProviderRoute,
   request: ImageProviderRequest,
@@ -144,6 +159,7 @@ const geminiSchema = z.object({
     })
     .nullish(),
 });
+// Gemini finish reasons that mean the image was withheld under a content policy.
 const geminiRefusals = new Set([
   'SAFETY',
   'IMAGE_SAFETY',
@@ -157,6 +173,7 @@ const geminiRefusals = new Set([
 const refusalCodes = new Set(['moderation_blocked', 'content_policy_violation', 'content_filter']);
 const errorCode = z.object({ error: z.object({ code: z.unknown().optional(), type: z.unknown().optional() }) });
 
+/** Classifies a 2xx body: the image, a refusal, or null when the body is malformed. */
 export function readImageResponse(api: ImageModelApi, body: unknown): ProviderImageOutcome | null {
   if (api === 'gemini-images') {
     const parsed = geminiSchema.safeParse(body);
@@ -196,6 +213,11 @@ function isRefusal(body: unknown) {
   );
 }
 
+/**
+ * Sends one image request. An HTTP content-policy rejection is an unbilled refusal; other rejections, timeouts and
+ * transport failures throw `ModelCallError`. `signal` cancels the request. The call is observed like other model calls,
+ * recording only counts, sizes, media types and the outcome.
+ */
 export async function requestProviderImage(
   route: ImageProviderRoute,
   request: ImageProviderRequest,
@@ -254,6 +276,7 @@ async function sendImageRequest(
   }
   if (!response.ok) {
     if (isRefusal(body)) return { kind: 'refused', usage: { kind: 'unknown' } };
+    // The prompt and source names are passed so a provider error that quotes them is redacted before it is logged.
     throw modelHttpError(
       response,
       body,

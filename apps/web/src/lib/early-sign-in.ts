@@ -1,3 +1,4 @@
+/** Removes the login page index.html painted before the app loaded and returns what was typed in it. */
 export function takeEarlySignIn(): { email: string; focused: boolean } | null {
   const shell = document.getElementById('tf-sign-in');
   if (!shell) return null;

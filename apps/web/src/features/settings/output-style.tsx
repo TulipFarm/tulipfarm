@@ -19,6 +19,7 @@ const customLength = 1000;
 type Load = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; style: OutputStyle; custom: string };
 type Save = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string };
 
+/** The member's output style for Bud in this workspace. Custom words are kept while another style is picked. */
 export function OutputStyleSetting({ workspaceId }: { workspaceId: string }) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [style, setStyle] = useState<OutputStyle>('plain');

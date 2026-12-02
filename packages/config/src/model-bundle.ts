@@ -13,6 +13,7 @@ import {
 import { modelFamilyIdSchema, modelIdentifierSchema as identifier } from './model-identifier.ts';
 import type { ServedModel, ServedModelCatalog } from './model-catalog-loader.ts';
 
+/** `value` with object keys sorted recursively, so its JSON is independent of key order. */
 export function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === 'object')
@@ -37,6 +38,7 @@ const bundleModelSchema = z
   .readonly();
 type BundleModel = z.infer<typeof bundleModelSchema>;
 
+/** Bundle models of the frozen record (`legacyModels`), the ones `initialModelMapping` maps to. */
 export const initialBundleModels = z
   .array(bundleModelSchema)
   .readonly()
@@ -73,6 +75,7 @@ export const modelBundleSchema = z
     )
       fail('Initial mapping is immutable');
     for (const model of bundle.models) {
+      // Bundle model IDs of the frozen record keep their family, vendor and provider, and its prices keep their rates.
       const original = initialBundleModels.find(item => item.id === model.id);
       if (
         original &&
@@ -137,6 +140,10 @@ type ServerBundleContent = Pick<ModelBundle, 'models' | 'routes'> &
   Pick<ModelBundle['mapping'], 'pricingRevision' | 'families'>;
 const serverBundleId = /^server-[0-9a-f]{64}$/;
 
+/**
+ * Bundle of a server model configuration. Its id (and mapping revision) is the SHA-256 of the rest of its content,
+ * so a stored bundle can be checked against the id that runs recorded.
+ */
 export function serverModelBundle(content: ServerBundleContent): ModelBundle {
   const { models, routes, pricingRevision, families } = content;
   const digest = createHash('sha256')
@@ -154,6 +161,10 @@ export function serverModelBundle(content: ServerBundleContent): ModelBundle {
 
 const bundleModelIdPattern = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 
+/**
+ * Bundle model ID of a served model. A model the frozen record has (same family, vendor, provider and deployment) keeps
+ * its ID, so an unchanged catalog keeps its bundle and prices; others get an ID from their deployment name.
+ */
 function bundleModelIds(models: readonly ServedModel[]) {
   const used = new Set<string>();
   return models.map(model => {
@@ -178,9 +189,15 @@ function bundleModelIds(models: readonly ServedModel[]) {
   });
 }
 
+/** Routes of server bundles are this deployment's own configuration. */
 export const serverRouteLocation = 'server';
+/** Most output tokens one model call may produce, within the model's own limit. */
 export const modelCallOutputTokenLimit = 16384;
 
+/**
+ * The server bundle of the served models, in catalog order, with the bundle route of each. Prices keep the frozen
+ * record's revision while every model matches it; other prices get a revision derived from their content.
+ */
 export function servedModelBundle(served: Pick<ServedModelCatalog, 'models'>) {
   const ids = bundleModelIds(served.models);
   const entries = served.models.map((model, index) => {
@@ -228,6 +245,7 @@ export function servedModelBundle(served: Pick<ServedModelCatalog, 'models'>) {
   return { bundle, entries };
 }
 
+/** Parses a stored server bundle and returns it only when its content hashes to `bundleId`. */
 export function verifyServerModelBundle(bundleId: string, stored: unknown): ModelBundle {
   const bundle = modelBundleSchema.parse(stored);
   const expected = serverModelBundle({

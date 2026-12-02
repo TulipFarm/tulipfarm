@@ -1,5 +1,6 @@
 import type { DefaultKnowledgeIntent } from './default-knowledge-api';
 
+// Dev-only Integrations preview for automatic Knowledge. No provider or server calls; reloading resets state.
 if (
   import.meta.env.DEV &&
   ['localhost', '127.0.0.1'].includes(window.location.hostname) &&
@@ -9,6 +10,8 @@ if (
   const createdAt = '2026-10-16T09:00:00.000Z';
   const params = new URLSearchParams(window.location.search);
   const scenario = params.get('scenario') ?? 'status';
+  // `slack=link|recovery|workspace|admin` picks the Slack repair case; `github=two` adds a second login listed first;
+  // `atlassian=check-failed` fails the first Atlassian account checks.
   const slackCase = params.get('slack'),
     twoGitHub = params.get('github') === 'two';
   const devId = '88888888-8888-4888-8888-888888888888',
@@ -249,6 +252,7 @@ if (
     }
     if (path === '/v1/google-workspace/availability') return Response.json({ configured: true });
     if (path.endsWith('/google-workspace')) return Response.json(google);
+    // Repairs return each provider's real consent origin, which the app validates before leaving the demo.
     if (path.endsWith('/google-workspace/begin') && method === 'POST')
       return Response.json({
         authorizationUrl: `https://accounts.google.com/o/oauth2/v2/auth?client_id=tulipfarm-demo&app=${url.searchParams.get('app')}`,

@@ -16,6 +16,7 @@ const revision = z.number().int().min(0).max(2147483647);
 export const personalMemorySchema = z.strictObject({
   content: z.string(),
   revision,
+  /** Present when memory keeps history: whether it is in the trash, and whether the last change can be undone. */
   history: z.strictObject({ trashed: z.boolean(), undo: z.boolean() }).optional(),
 });
 export const savePersonalMemorySchema = z.strictObject({ content, expectedRevision: revision.max(2147483646) });

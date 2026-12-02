@@ -6,6 +6,10 @@ import type { SqlClient } from './transactions.ts';
 
 const units = z.string().regex(/^(0|[1-9]\d{0,29})$/);
 
+/**
+ * A test credit gate backed by a per-workspace tf_credit_account balance. TulipFarm never registers it:
+ * its tests do, to exercise exhaustion. Credits are unlimited unless a billing extension registers a gate.
+ */
 export const creditAccountGate: CreditGate = {
   async available(tx, options) {
     const row = z
@@ -38,6 +42,7 @@ export const creditAccountGate: CreditGate = {
   },
 };
 
+/** Creates the balance table this gate reads in one workspace schema. The common migrations never create it. */
 export async function installCreditAccount(client: SqlClient, workspaceId: string, units = 1_000_000_000_000_000n) {
   const names = workspaceNames(workspaceId),
     account = qualified(names.schema, 'tf_credit_account');

@@ -65,6 +65,7 @@ export function createWorkflowProviders(runtime: WorkflowRuntime, options: Provi
   ) {
     return workflowTransaction(runtime, workspaceId, operation, mode);
   }
+  // `transaction` that also reads `user`'s membership while taking the lock, so their first `workflowMember` is free.
   function memberTransaction<T>(
     workspaceId: string,
     user: string,
@@ -139,6 +140,7 @@ export function createWorkflowProviders(runtime: WorkflowRuntime, options: Provi
       `INSERT INTO ${table(tx, 'tf_provider_polls')} (workflow_id,trigger_id,revision,integration_id,cursor,fence) VALUES ($1,$6,$2,$3,$4,$5) ON CONFLICT (workflow_id,trigger_id) DO UPDATE SET revision=$2,integration_id=$3,cursor=$4,fence=$5,next_poll=clock_timestamp(),last_success=NULL,error=NULL`,
       [workflowId, revision, trigger.integrationId, JSON.stringify(cursor), randomUUID(), trigger.id],
     );
+    // Waiting events belong to the previous activation; a backlog they formed would disable this one on its first poll.
     await tx.client.query(`DELETE FROM ${table(tx, 'tf_provider_events')} WHERE workflow_id=$1 AND NOT admitted`, [
       workflowId,
     ]);
@@ -355,6 +357,7 @@ export function createWorkflowProviders(runtime: WorkflowRuntime, options: Provi
           definition = definitionSchema.parse(row.definition),
           trigger = definition.triggers.find(item => item.id === row.trigger_id);
         if (trigger?.kind !== 'provider') return null;
+        // Triggers reading the same source see the same events; one event starts one run that lists all of them.
         const order = definition.triggers
           .filter(
             item =>

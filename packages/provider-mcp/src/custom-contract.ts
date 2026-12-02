@@ -20,6 +20,7 @@ export const CUSTOM_MCP_PROTOCOL_VERSIONS: readonly string[] = Object.freeze([
   '2025-06-18',
   '2025-03-26',
 ]);
+/** Accepted only from a server that speaks the older HTTP+SSE transport. */
 export const CUSTOM_MCP_LEGACY_PROTOCOL_VERSION = '2024-11-05';
 export type CustomMcpTransport = 'streamable-http' | 'sse';
 export type CustomMcpErrorCode =
@@ -145,6 +146,7 @@ const scalarKeywords = new Set([
 ]);
 const schemaKeywords = new Set(['properties', 'items', 'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else']);
 
+// MCP's default dialect is 2020-12. The allowed keywords mean the same in both, since array-form `items` is refused.
 const rootDialects: unknown[] = [
   'http://json-schema.org/draft-07/schema#',
   'https://json-schema.org/draft/2020-12/schema',
@@ -201,6 +203,10 @@ type JsonObject = { [key: string]: Json };
 const isObject = (value: Json | undefined): value is JsonObject =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
+/**
+ * Servers built on Pydantic describe nested types as `$ref`s into the root `$defs`. Inlines those local
+ * references into a plain schema; any other reference, a cycle or an oversized expansion is refused.
+ */
 export function inlineLocalRefs<T extends object>(input: T): T {
   const root = boundedJson(input, CUSTOM_MCP_LIMITS.schemaBytes);
   if (!isObject(root)) return root as T;

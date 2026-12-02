@@ -25,8 +25,10 @@ const objectStorage = {
   filesBucket: 'tulipfarm-files-local',
 };
 
+// Matches the keep service in compose.yaml. Local development only.
 const keep = { KEEP_ENDPOINT: 'http://127.0.0.1:7357', KEEP_TOKEN: 'local-keep-token' };
 
+// Matches apps/browser-host's local .env.local below. Local development only.
 const browserHost = {
   BROWSER_HOST_ENDPOINT: 'http://127.0.0.1:3010',
   BROWSER_HOST_TOKEN: 'local-browser-host-token-not-a-secret',
@@ -34,13 +36,15 @@ const browserHost = {
 
 type State = { keys: SetupKeys; passwords: Record<string, string> };
 
+// Encrypted workspace credentials depend on these keys, so they are generated once and reused.
 async function loadState(): Promise<State> {
   const path = new URL('.env.dev-setup.json', root);
   try {
-    const state = JSON.parse(await readFile(path, 'utf8')) as State & { keys: { connection?: string } };
-    if (!state.keys.connection) return state;
-    const { connection, ...keys } = state.keys;
-    const migrated = { ...state, keys: { ...keys, integration: keys.integration ?? connection } };
+    const state = JSON.parse(await readFile(path, 'utf8')) as State & { keys: { connection?: string } }; // pre-rename state file
+    if (!state.keys.connection) return state; // pre-rename
+    // Local credentials were encrypted with this key before the integrations rename; keep it under its new name.
+    const { connection, ...keys } = state.keys; // pre-rename
+    const migrated = { ...state, keys: { ...keys, integration: keys.integration ?? connection } }; // pre-rename
     await writeFile(path, `${JSON.stringify(migrated, null, 2)}\n`, { mode: 0o600 });
     return migrated;
   } catch (error) {
@@ -102,8 +106,8 @@ async function main() {
       .filter(name => process.env[name] !== undefined)
       .map(name => [name, process.env[name]!]),
   );
-  await write('apps/api-rs/.env.local', { ...env.api, ...keep, ...browserHost, ...connections });
-  await write('apps/worker-rs/.env.local', {
+  await write('apps/api/.env.local', { ...env.api, ...keep, ...browserHost, ...connections });
+  await write('apps/worker/.env.local', {
     ...env.worker,
     ...keep,
     ...browserHost,
@@ -121,7 +125,7 @@ async function main() {
     ...env.renderWorker,
     ...Object.fromEntries(Object.entries(connections).filter(([name]) => name.startsWith('TEMPORAL_'))),
   });
-  await write('apps/storage-worker/.env.local', {
+  await write('apps/worker/.env.storage.local', {
     ...env.storageWorker,
     ...Object.fromEntries(Object.entries(connections).filter(([name]) => name.startsWith('TEMPORAL_'))),
   });

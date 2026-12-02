@@ -48,7 +48,9 @@ import { recordRecommendationChange } from '@tulipfarm/workspace-storage/recomme
 export type LocalKnowledgeOptions = {
   runtime: KnowledgeOptions['runtime'];
   files: ReturnType<typeof createFiles>;
+  /** Supplies the document-vision recognizer; without it, images in documents become coverage gaps. */
   recognition?: KnowledgeRecognitionPort;
+  /** Whether recognition could run now; when it can, revisions waiting for it are parsed again. */
   recognitionAvailable?: KnowledgeRecognitionAvailability;
 };
 type Store = ReturnType<typeof createKnowledgeStore>;
@@ -82,6 +84,7 @@ const jobRow = z.object({
 });
 const retryable = (work: z.infer<typeof workRow>) =>
   work.parsing === 'failed' && work.failure === 'provider' && work.attempts < knowledgeLimits.attemptsPerRevision;
+/** The common migration that records where Bud learned a note from. */
 export const learnedKnowledgeVersion = 105;
 const learnedInstalled = (tx: object) =>
   Number((tx as { commonVersion?: number }).commonVersion ?? 0) >= learnedKnowledgeVersion;
@@ -218,6 +221,10 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
   async function save(workspaceId: string, userId: string, value: unknown) {
     return write(workspaceId, userId, value);
   }
+  /**
+   * Saves a note Bud learned from the member's own chat or task and records its source. An update only targets a note
+   * that is already Learned, so learning never changes the member's own notes.
+   */
   async function learn(
     workspaceId: string,
     userId: string,
@@ -254,6 +261,7 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
       },
     );
   }
+  /** The member's Learned notes with their text, most recently learned first. */
   async function learnedEntries(workspaceId: string, userId: string, limit: number) {
     return transaction(workspaceId, userId, false, async (tx, actor) => {
       if (!learnedInstalled(tx)) return [];
@@ -329,6 +337,7 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
       )
         throw new KnowledgeError('conflict');
       if (input.input.kind === 'file' && !existing.rowCount) {
+        // One entry per person and file: adding a file already in this person's Knowledge returns that entry instead of a duplicate.
         await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
           `knowledge-file:${human.membershipId}:${input.input.fileId}`,
         ]);
@@ -759,7 +768,9 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
         );
         const stale =
           hidden(error) || (error instanceof KnowledgeError && ['superseded', 'conflict'].includes(error.code));
+        // Provider and transient parser failures retry with exponential backoff until the attempt bound.
         const again = (failure === 'provider' || transientParseFailure(error)) && state.attempts < 8 && !stale;
+        // A re-parse that fails for good leaves the revision's earlier publication in place.
         const published = z
           .object({ id: uuidSchema.nullable() })
           .optional()

@@ -1087,6 +1087,7 @@ test('review versions, replacement and current membership are enforced', async t
   await assert.rejects(
     service.publish(f.w.id, f.user, f.agentId, {
       ...f.decision(draft),
+      // An event trigger runs only when a member starts it, so consent stored per trigger need not name it.
       consent: { sponsorTriggerIds: [draft.setup.triggers[0].id], replaceChannels: [] },
     }),
     /slack-replacement-consent-required/,
@@ -1291,6 +1292,7 @@ test('chat full setup approves the same coordinator or continues in the builder;
   assert.equal(replayed.setupReceipt.commandId, outcome.setupReceipt.commandId);
   assert.equal(replayed.setupReceipt.status, 'active');
 
+  // Continuing a chat setup in the builder settles the chat draft and follows the builder's saves.
   const handed = await propose(true);
   const proceed = () => ({ commandId: randomUUID(), digest: handed.digest, decision: 'continue' });
   await assert.rejects(drafts.decide(f.w.id, f.user, chatId, handed.draftId, proceed()), /setup-draft-not-found/);

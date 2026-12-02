@@ -60,6 +60,7 @@ test('built-in provider and Azure resource hosts are allowed without an allowlis
     ['azure', 'https://acme.services.ai.azure.com/'],
   ])
     assert.equal(modelEndpointProblem(provider, endpoint, { NODE_ENV: 'production' }), null, endpoint);
+  // A built-in host is only implicit for its own provider, and never for openai-compatible.
   assert.match(modelEndpointProblem('anthropic', 'https://api.openai.com/', {}), /not in MODEL_ENDPOINT_HOSTS/);
   assert.match(
     modelEndpointProblem('openai-compatible', 'https://api.openai.com/v1/', {}),

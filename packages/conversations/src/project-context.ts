@@ -27,6 +27,7 @@ export class RequiredProjectContextTooLarge extends Error {
   }
 }
 
+/** Project sources for the runtime reminder. The project instructions go to the system prompt instead. */
 export function projectContextReminder(context: ProjectContext) {
   return JSON.stringify({
     projectId: context.projectId,

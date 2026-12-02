@@ -26,6 +26,7 @@ export const githubKindLabels: Record<GitHubKind, { label: string; short: string
   },
 };
 
+/** What to index from each repository. Everything is on by default; members opt content out. */
 export type GitHubContentValue = { kinds: GitHubKind[]; after: string; patterns: string };
 
 export const defaultGitHubContent = (): GitHubContentValue => ({

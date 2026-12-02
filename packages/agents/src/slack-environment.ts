@@ -42,6 +42,7 @@ export function slackActionSettings(env: NodeJS.ProcessEnv = process.env) {
   };
 }
 let objects: ReturnType<typeof chatObjectStore> | undefined;
+/** Slack actions as configured. With file storage configured, a delivered message carries the images its run saved. */
 export function slackActionsFromEnvironment(): SlackActionsFactory | undefined {
   const settings = slackActionSettings();
   if (!settings) return undefined;

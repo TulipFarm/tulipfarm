@@ -16,6 +16,7 @@ export function memoryChangeLabel(change: MemoryChange) {
   return { verb, object: change.title || (change.store === 'memory' ? 'Memory' : 'An entry') };
 }
 
+/** One quiet line per memory or Knowledge change a reply made, shown above the reply text. */
 export function MemoryChanges({ tools }: { tools: ConversationMessage['tools'] }) {
   const changes = tools.flatMap(tool =>
     tool.status === 'completed' && tool.memoryChange ? [{ id: tool.id, ...memoryChangeLabel(tool.memoryChange) }] : [],

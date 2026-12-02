@@ -425,6 +425,7 @@ test('execution shutdown closes its client once without destroying allocations',
 test('credit pricing defaults to provider cost and is a single slot', async () => {
   assert.equal(creditPricing(), providerCostPricing);
   assert.equal(creditUnitsForProviderCost(0n), 0n);
+  // $0.01 of provider cost is one credit (10^12 units); fractions are kept.
   assert.equal(creditUnitsForProviderCost(10_000_000_000n), 1_000_000_000_000n);
   assert.equal(creditUnitsForProviderCost(3_333_333_333n), 333_333_333_300n);
   const credit = 1_000_000_000_000n;

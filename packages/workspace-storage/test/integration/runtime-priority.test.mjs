@@ -35,6 +35,7 @@ async function setup(t, settings = {}) {
     background: () => backgroundNext,
     ...settings,
   });
+  // Open gates first: close waits for every active transaction, so a failed test would otherwise hang in teardown.
   const releases = [];
   t.after(async () => {
     for (const release of releases) release();
@@ -151,6 +152,7 @@ for (const [reserved, expected] of [
     const requests = [hold(false), hold(false)];
     await Promise.all(requests.map(request => request.entered));
     const order = [];
+    // Queued work stays open, so the first one cannot hand its slot to the second before the order is read.
     const finish = gate();
     const queue = name => async () => {
       order.push(name);

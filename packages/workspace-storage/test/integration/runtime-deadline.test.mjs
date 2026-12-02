@@ -18,6 +18,7 @@ test(
   async t => {
     const { read } = await setup(t);
     const phases = [];
+    // Each phase only logs once it takes at least a second.
     let clock = 0;
     t.mock.method(performance, 'now', () => (clock += 1000));
     t.mock.method(process.stdout, 'write', line => {
@@ -26,6 +27,7 @@ test(
       return true;
     });
     assert.equal(await withChatMeasurements(read), 42);
+    // Settings and identity share the begin round trip, and the connection reset shares the commit round trip.
     for (const phase of [
       'admission',
       'credentials',

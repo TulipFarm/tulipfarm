@@ -11,6 +11,7 @@ export const taskStatusLabels: Record<TaskSummary['status'], string> = {
   paused: 'Paused',
   failed: 'Stopped',
 };
+/** The Status mark for each task status; waiting on a person reads as a warning, like its badge. */
 export const taskStatusStates: Record<TaskSummary['status'], StatusState> = {
   pending: 'running',
   completed: 'success',

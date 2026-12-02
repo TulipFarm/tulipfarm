@@ -41,6 +41,7 @@ import {
 } from './contracts.ts';
 import { secretCipher, type SecretKeyring } from './cipher.ts';
 
+/** The storage version that added hosted MCP reveal permissions. */
 const revealsVersion = 69;
 
 export type SecretsRuntime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
@@ -49,6 +50,7 @@ export type SecretsOptions = {
   runtime: SecretsRuntime;
   keyring: SecretKeyring | (() => SecretKeyring);
   now?: () => Date;
+  /** The operator's private hosts that destinations may name (`API_CALL_PRIVATE_HOSTS`). */
   privateHosts?: readonly PrivateHost[];
 };
 export type SecretTransaction = Pick<AuthorizationTransaction, 'client' | 'schema'>;
@@ -85,6 +87,7 @@ const selectRow = (tx: SecretTransaction) => `SELECT s.*, m.removed_at IS NOT NU
   (s.expires_at IS NOT NULL AND s.expires_at <= clock_timestamp()) AS expired
   FROM ${table(tx, 'secrets')} s JOIN ${qualified(tx.schema, 'tf_memberships')} m ON m.id = s.owner_membership_id`;
 
+// A grant matches a member directly, through any team they belong to, or through the workspace.
 const grantMatch = (tx: SecretTransaction, secret: string, member: string, roles: string) =>
   `EXISTS (SELECT 1 FROM ${table(tx, 'grants')} g WHERE g.secret_id = ${secret} AND g.role IN (${roles})
     AND (g.grantee = 'workspace' OR g.membership_id = ${member}
@@ -171,6 +174,7 @@ export function createSecrets(options: SecretsOptions) {
     };
   }
 
+  // Only when nobody active may manage it can an admin delete a secret they cannot otherwise touch (P30).
   async function unmanaged(tx: SecretTransaction, row: Row) {
     if (!row.owner_removed) return false;
     const result = await tx.client.query(
@@ -248,6 +252,7 @@ export function createSecrets(options: SecretsOptions) {
         lifetime: row.lifetime,
         origin: row.origin,
         destinations: destinationMap.get(row.id)!,
+        // Only those who may manage a secret see whom it is shared with.
         grants: rights.manage ? grantMap.get(row.id)! : [],
         ownerMembershipId: row.owner_membership_id,
         status: rights.status,
@@ -276,6 +281,7 @@ export function createSecrets(options: SecretsOptions) {
     );
   }
 
+  /** Replays an earlier result for the same request ID. Digests never include values. */
   async function command<T>(
     tx: SecretTransaction,
     actor: HumanActor,
@@ -322,6 +328,7 @@ export function createSecrets(options: SecretsOptions) {
     for (const raw of input) {
       const grant = grantSchema.parse(raw);
       const { grantee } = grant;
+      // Managing is named per member (P23); teams and the workspace may only use.
       if (grant.role === 'manage' && grantee.kind !== 'member') throw new SecretError('invalid-input');
       if (grantee.kind === 'member') {
         if (grantee.membershipId === owner) continue;
@@ -384,6 +391,7 @@ export function createSecrets(options: SecretsOptions) {
     return summary!;
   }
 
+  /** Locks a secret for a change that needs `manage`, refusing deleted and expired secrets. */
   async function managed(tx: SecretTransaction, actor: HumanActor, id: string) {
     const row = await load(tx, id);
     const rights = await access(tx, actor.membershipId, row);
@@ -398,6 +406,10 @@ export function createSecrets(options: SecretsOptions) {
     if (actual !== expected) throw new SecretError('conflict');
   }
 
+  /**
+   * A variable name unique among the owner's active secrets, other than `except`. A requested name must be free;
+   * otherwise `base` gets `_2`, `_3` and so on until it is.
+   */
   async function variableNameFor(
     tx: SecretTransaction,
     owner: string,
@@ -430,6 +442,10 @@ export function createSecrets(options: SecretsOptions) {
 
   const summarySchema = z.custom<SecretSummary>(value => !!value && typeof value === 'object');
 
+  /**
+   * Stores a new secret. Used by the settings form and, with a `conversation` lifetime, by a submitted
+   * request; the caller checks that the origin belongs to the actor.
+   */
   async function insert(tx: SecretTransaction, workspaceId: string, actor: HumanActor, raw: CreateSecretInput) {
     const input = createSecretInputSchema.parse(raw);
     if (!placementFits(input.kind, input.placement)) throw new SecretError('invalid-input');
@@ -492,6 +508,7 @@ export function createSecrets(options: SecretsOptions) {
     await event(tx, row.id, actorMembershipId, operation);
   }
 
+  /** Deletes the temporary secrets of a chat or task run, in the caller's transaction (P46). */
   async function deleteOrigin(tx: SecretTransaction, origin: SecretOrigin) {
     const parsed = originSchema.parse(origin);
     const rows = z
@@ -525,6 +542,7 @@ export function createSecrets(options: SecretsOptions) {
       });
     },
 
+    /** Secrets the member can use or manage, and, for an admin, suspended secrets nobody else can manage. */
     async list(workspaceId: string, principal: SecretsPrincipal) {
       return authorized(workspaceId, principal, async (tx, actor, role) => {
         const rows = z.array(rowSchema).parse(
@@ -618,6 +636,7 @@ export function createSecrets(options: SecretsOptions) {
       );
     },
 
+    /** A manager of a suspended secret takes it over by entering a new value (P30). */
     async takeOwnership(
       workspaceId: string,
       principal: SecretsPrincipal,
@@ -637,6 +656,7 @@ export function createSecrets(options: SecretsOptions) {
             const { row, rights } = await managed(tx, actor, id);
             if (rights.status !== 'suspended') throw new SecretError('conflict');
             checkVersion(row.version, input.expectedVersion);
+            // The secret joins the new owner's variable names, so it takes a free one if its own is taken there.
             const variableName = await variableNameFor(tx, actor.membershipId, { base: row.variable_name }, row.id);
             await reencrypt(tx, workspaceId, row, input.value, actor.membershipId, variableName);
             await tx.client.query(`DELETE FROM ${table(tx, 'grants')} WHERE secret_id = $1 AND membership_id = $2`, [
@@ -695,6 +715,7 @@ export function createSecrets(options: SecretsOptions) {
           const after = entries.flatMap(([, entry]) =>
             entry.grant.role === 'manage' && entry.membershipId ? [entry.membershipId] : [],
           );
+          // Only the owner names managers; another manager may share for use or remove only themselves.
           if (!rights.owner && managers(before) !== managers(after)) {
             const removedSelfOnly =
               managers(before.filter(member => member !== actor.membershipId)) === managers(after);
@@ -710,6 +731,7 @@ export function createSecrets(options: SecretsOptions) {
       );
     },
 
+    /** Sets or clears the expiry. A temporary secret's expiry can move but never be cleared (P46, P47). */
     async setExpiry(
       workspaceId: string,
       principal: SecretsPrincipal,
@@ -733,6 +755,7 @@ export function createSecrets(options: SecretsOptions) {
       );
     },
 
+    /** Changes the friendly name, the variable name or both. Code that uses the old variable name stops finding it. */
     async rename(workspaceId: string, principal: SecretsPrincipal, id: string, raw: SecretNamesInput) {
       const input = secretNamesInputSchema.parse(raw);
       return authorized(workspaceId, principal, async (tx, actor) => {
@@ -756,6 +779,7 @@ export function createSecrets(options: SecretsOptions) {
       });
     },
 
+    /** Turns a temporary secret into a saved one without re-entering the value (P48). */
     async save(
       workspaceId: string,
       principal: SecretsPrincipal,
@@ -774,6 +798,7 @@ export function createSecrets(options: SecretsOptions) {
           checkVersion(row.policy_version, input.expectedPolicyVersion);
           const expiresAt = futureExpiry(input.expiresAt);
           const name = input.name === undefined ? row.name : secretNameSchema.parse(input.name);
+          // A new name brings a new variable name, since the old one came from the request's label.
           const variableName =
             name === row.name
               ? row.variable_name
@@ -826,6 +851,7 @@ export function createSecrets(options: SecretsOptions) {
       );
     },
 
+    /** Deletes every secret past its expiry. Run by the worker sweep. */
     async sweepExpired(workspaceId: string) {
       return transaction(workspaceId, 'write', async tx => {
         const rows = z.array(rowSchema).parse(
@@ -841,6 +867,7 @@ export function createSecrets(options: SecretsOptions) {
       });
     },
 
+    /** The hosted MCP servers the secret's owner lets read its value, by server identity. */
     async reveals(workspaceId: string, principal: SecretsPrincipal, id: string) {
       return authorized(workspaceId, principal, async (tx, actor) => {
         const row = await load(tx, id, 'none');
@@ -860,6 +887,10 @@ export function createSecrets(options: SecretsOptions) {
       });
     },
 
+    /**
+     * Lets one hosted MCP server read the secret's real value, or stops it. Only the owner may decide, and replacing
+     * or deleting the secret, or changing its destinations, takes the permission away again.
+     */
     async setReveal(
       workspaceId: string,
       principal: SecretsPrincipal,
@@ -886,6 +917,7 @@ export function createSecrets(options: SecretsOptions) {
               serverIdentity,
             ]);
         if (changed.rowCount) {
+          // Hosted MCP servers that hold the value check the policy version, so a revoked one is stopped.
           if (!revealed) await bumpPolicy(tx, row.id);
           await event(tx, row.id, actor.membershipId, revealed ? 'reveal-granted' : 'reveal-revoked', {
             serverIdentity,
@@ -895,6 +927,7 @@ export function createSecrets(options: SecretsOptions) {
       });
     },
 
+    /** Internal pieces for `send.ts` and the request flow; not for the API. */
     internal: { load, access, event, cipher, insert, command, authorized },
   };
 

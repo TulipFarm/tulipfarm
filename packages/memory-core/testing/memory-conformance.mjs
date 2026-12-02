@@ -62,6 +62,7 @@ function register(test, label, create, cases) {
     });
 }
 
+/** Fixtures supply isolated storage, seed(), run(), and the reconciliation and transcript port factories. */
 export function memoryReconciliationConformance(test, label, create) {
   register(test, label, create, {
     async 'owner and progress reads preserve absence and exact fields'(f) {

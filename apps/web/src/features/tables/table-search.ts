@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { queryLimits } from '@tulipfarm/tables/query-limits';
 
+/** The router reads `?value=5` as a number and `?value=true` as a boolean, so typed text accepts those back as strings. */
 const typed = (max: number) =>
   z
     .union([z.string(), z.number(), z.boolean()])
@@ -15,11 +16,14 @@ const list = (item: string, max: number) =>
     .regex(new RegExp(`^${item}(,${item}){0,${max - 1}}$`, 'i'))
     .optional()
     .catch(undefined);
+/** Links keep the applied filter as canonical RSQL. Longer filters stay usable but are refused for links rather than truncated. */
 export const linkQueryCharacters = 4000;
+/** Links may name more grouping fields than a summary allows, so the page can explain the limit instead of dropping them. */
 export const linkGroupFields = 16;
 export const legacyOps = ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'is-null', 'not-null'] as const;
 export const tableListSorts = ['name', '-name', 'records', '-records', 'changed', '-changed'] as const;
 export type TableListOrder = (typeof tableListSorts)[number];
+/** Name A–Z is the default order, so it is left out of links. */
 export const tableListSearchSchema = z.object({
   q: typed(255),
   archived: z.literal(true).optional().catch(undefined),
@@ -34,12 +38,14 @@ export const tableRowsSearchSchema = z.object({
   group: list(uuid, linkGroupFields),
   calc: list(`(count|(sum|avg|min|max)\\.${uuid})`, queryLimits.metrics),
   cols: list(uuid, 64),
+  // Page layout, each layout's fields, and the open search mode are shared in links too.
   view: z.enum(['table', 'board', 'list', 'chart', 'timeline']).optional().catch(undefined),
   board: z.uuid().optional().catch(undefined),
   chart: z.uuid().optional().catch(undefined),
   start: z.uuid().optional().catch(undefined),
   end: z.uuid().optional().catch(undefined),
   find: z.enum(['text', 'ai', 'rsql']).optional().catch(undefined),
+  // Single sort and filter links from before typed queries.
   sort: z.uuid().optional().catch(undefined),
   dir: z.literal('desc').optional().catch(undefined),
   field: z.uuid().optional().catch(undefined),

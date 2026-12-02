@@ -52,6 +52,7 @@ function Heading({ id, run }: { id: string; run: CodingRunView }) {
   );
 }
 
+/** A coding run waiting in a chat, read by its call ID. Only the member who asked can see or decide it. */
 export function CodingRunReviewCard({
   workspaceId,
   runId,
@@ -107,6 +108,7 @@ export function CodingRunReview({
   const api = useCodingRunsApi(workspaceId);
   const [sending, setSending] = useState<'approve' | 'deny' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Kept across retries of the same choice, so a lost response replays instead of conflicting.
   const command = useRef<{ decision: 'approve' | 'deny'; id: string } | null>(null);
   const settled = statusText(run);
   if (settled)

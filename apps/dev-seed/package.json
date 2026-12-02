@@ -4,12 +4,13 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@temporalio/client": "1.24.0",
     "@tulipfarm/access": "workspace:*",
     "@tulipfarm/agents": "workspace:*",
+    "@tulipfarm/api": "workspace:*",
     "@tulipfarm/conversations": "workspace:*",
     "@tulipfarm/files": "workspace:*",
     "@tulipfarm/github": "workspace:*",

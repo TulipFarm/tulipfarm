@@ -1,3 +1,5 @@
+// The onboarding chat's rules: the opening turn, and the turn TulipFarm takes when its model is
+// unavailable. The model-driven turn (apps/api public guide) follows the same stages and limits.
 import {
   onboardingAgentName,
   onboardingGoals,
@@ -23,6 +25,7 @@ export const goalQuestion = 'What do you want AI agents to help with first?';
 export const goalSuggestions = onboardingGoals.filter(goal => goal.id !== 'other').map(goal => goal.label);
 const skipWords = /^(skip|skip for now|pass|no|nope|not now|later|n\/a|none|nothing)[.!]*$/i;
 
+/** A bare "yes" keeps the website's line; a "yes" with more detail is their own description. */
 const affirmWords =
   /^(yes|yep|yeah|yup|right|correct|exactly|spot on|that[’']?s (right|it|correct)|sounds (right|good))[.!]*$/i;
 
@@ -30,6 +33,10 @@ export const domainOf = (website: string) => new URL(website).hostname.replace(/
 
 export const aboutQuestion = (name: string) => `Tell me a little about ${name}: what you do and who it’s for.`;
 
+/**
+ * TulipFarm's first message, shown before the visitor types anything. `site` is a short line read from the website's
+ * homepage, such as its description; it becomes the draft answer to "about" for the visitor to confirm or correct.
+ */
 export function openingTurn(
   workspaceName: string,
   website: string | null = null,
@@ -60,6 +67,10 @@ export function openingTurn(
   };
 }
 
+/**
+ * Goal choices in the words of the visitor's kind of business, read from what they and their homepage said. Each label
+ * maps back to a goal through `goalFromText`. The model writes its own; these are for when it's unavailable.
+ */
 type BusinessGoal = { label: string; agents: StarterAgentId[] };
 const goal = (label: string, ...agents: StarterAgentId[]): BusinessGoal => ({ label, agents });
 const goalsByBusiness: [RegExp, BusinessGoal[]][] = [
@@ -126,6 +137,7 @@ export function goalSuggestionsFor(profile: OnboardingProfile) {
   return goals?.map(goal => goal.label) ?? goalSuggestions;
 }
 
+/** Agents for the goal they chose, best first: the goal's own list when they tapped one of their business's choices. */
 export function agentsFor(profile: OnboardingProfile): StarterAgentId[] {
   const chosen = profile.goal?.text?.toLowerCase();
   const tailored = goalsByBusiness
@@ -160,6 +172,7 @@ export function personaFromText(text: string, goal: OnboardingGoalId | null): On
 }
 
 function agentsTurn(name: string, profile: OnboardingProfile, lead: string): Omit<InterviewTurn, 'conversation'> {
+  // "answer support emails", when they tapped one of their business's goals.
   const text = profile.goal?.text;
   const aim =
     text && goalsByBusiness.some(([, goals]) => goals.some(goal => goal.label === text))
@@ -174,6 +187,7 @@ function agentsTurn(name: string, profile: OnboardingProfile, lead: string): Omi
   };
 }
 
+/** The next turn without a model: reads the visitor's words with simple rules. */
 export function ruleTurn(request: InterviewRequest): Omit<InterviewTurn, 'conversation'> {
   const { message, workspaceName: name, profile } = request;
   const skipped = skipWords.test(message.trim());

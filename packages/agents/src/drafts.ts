@@ -46,6 +46,16 @@ import { createProjectDrafts } from './project-drafts.ts';
 import { createFileDrafts } from './file-drafts.ts';
 import { createFileShareDrafts } from './file-share-drafts.ts';
 import { createKnowledgeDrafts } from './knowledge-drafts.ts';
+import { applyMemory, memoryError, memoryStale, requireMemoryChat } from './memory-drafts.ts';
+import {
+  forgetOwnMemoryText,
+  keepForgetScrubVersion,
+  listOwnMemoryFiles,
+  readOwnMemoryFile,
+  readOwnMemoryForModel,
+  writeOwnMemoryFile,
+  type SaveMemoryFile,
+} from '@tulipfarm/conversations/personal-memory';
 import type { FileBytes } from '@tulipfarm/files';
 import type { GitHubSubscriptions } from '@tulipfarm/workflows/github-triggers';
 import type { Work } from '@tulipfarm/workflows/contracts';
@@ -78,6 +88,7 @@ const rowOperation = ({ input }: RowProposal) =>
     : input.tool === 'rows.update' || input.tool === 'rows.update.batch'
       ? ('update' as const)
       : ('delete' as const);
+/** The rows a draft writes: a single create uses the draft ID, a batch derives one ID per row from it. */
 const rowRecordIds = (id: string, { input }: RowProposal) =>
   input.tool === 'rows.create'
     ? [id]
@@ -94,6 +105,7 @@ const staleRowError = (error: unknown) =>
   (error instanceof TableError &&
     ['applied-revision-conflict', 'table-maintenance', 'table-not-found'].includes(error.code));
 
+/** Runs the exact chat row call, then adds the task's chat files to its description. */
 async function applyRow(
   bound: AgentStorage,
   tx: AgentTransaction,
@@ -113,6 +125,7 @@ async function applyRow(
       proposal.attachments,
     );
 }
+/** Runs the exact chat row call through the same table mutation as a direct chat write. */
 async function writeRow(
   bound: AgentStorage,
   workspaceId: string,
@@ -165,6 +178,7 @@ async function savepoint<T>(tx: AgentTransaction, operation: () => Promise<T>, k
   }
 }
 
+/** Confirms the member can still see the Slack thread a turn answered; draft sources cannot check it themselves. */
 export type SlackTurnAudience = (
   tx: AgentTransaction,
   workspaceId: string,
@@ -179,6 +193,7 @@ export function createAuthoringDrafts(
   setupOptions?: AgentSetupOptions,
   slackTurnAudience?: SlackTurnAudience,
   githubSubscriptions?: GitHubSubscriptions,
+  /** Reads Files originals when approving a card that adds or updates a Files entry in Knowledge. */
   fileBytes?: FileBytes,
 ) {
   async function transaction<T>(
@@ -188,6 +203,7 @@ export function createAuthoringDrafts(
     operation: (tx: AgentTransaction, actor: HumanActor, bound: AgentStorage) => Promise<T>,
   ) {
     return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async tx => {
+      // Workflow reads take the authorization write lock, so a workflow draft must hold it from the start rather than upgrade a shared lock.
       const exclusive =
         typeof write === 'boolean'
           ? write
@@ -228,6 +244,7 @@ export function createAuthoringDrafts(
     if (proposal.kind === 'files') return createFileDrafts(bound, workspaceId).writable(tx, actor, proposal);
     if (proposal.kind === 'file-share') return createFileShareDrafts(bound, workspaceId).writable(tx, actor, proposal);
     if (proposal.kind === 'knowledge') return createKnowledgeDrafts(bound, workspaceId).writable(actor, proposal);
+    // Only the requester's own document is ever read or replaced.
     if (proposal.kind === 'memory') return;
     if (proposal.kind === 'task-comment')
       return requireTablePermission(tx, actor, proposal.input.tableId, 'table.row.read');
@@ -273,6 +290,7 @@ export function createAuthoringDrafts(
       ).rowCount !== 0
     );
   }
+  // A later create draft replaces an earlier unsaved one in the same chat. Once that one is saved, a create draft makes another workflow.
   async function chatWorkflow(
     tx: AgentTransaction,
     conversationId: string,
@@ -311,7 +329,7 @@ export function createAuthoringDrafts(
     if (proposal.kind === 'files') return createFileDrafts(bound, workspaceId).stale(tx, proposal);
     if (proposal.kind === 'file-share') return createFileShareDrafts(bound, workspaceId).stale(tx, actor, proposal);
     if (proposal.kind === 'knowledge') return createKnowledgeDrafts(bound, workspaceId).stale(actor, proposal);
-    if (proposal.kind === 'memory') return true;
+    if (proposal.kind === 'memory') return memoryStale(tx, actor, proposal);
     if (proposal.kind === 'task-comment') return !(await rowExists(tx, proposal.input.tableId, proposal.input.rowId));
     if (proposal.kind === 'row') {
       const { tableId, expectedAppliedRevision } = proposal.input;
@@ -515,6 +533,10 @@ export function createAuthoringDrafts(
       throw error;
     }
   }
+  /**
+   * A draft may carry only the requester's own personal memory: they review the exact change before it is saved.
+   * Only row drafts may carry the Slack thread they were asked from, checked against its current audience.
+   */
   async function requireSources(
     tx: AgentTransaction,
     workspaceId: string,
@@ -523,6 +545,8 @@ export function createAuthoringDrafts(
     sources: z.infer<typeof sourcesSchema>,
   ) {
     const audience = proposal.kind === 'row' ? slackTurnAudience : undefined;
+    // A later change to a table the chat listed or read must not lock the person out of a draft. A draft checks its
+    // own target for staleness separately.
     await requireDraftSources(
       bindFileSources(tx),
       actor,
@@ -589,7 +613,7 @@ export function createAuthoringDrafts(
     ]);
     return transaction(workspaceId, actor, parsed.kind.startsWith('workflow'), async (tx, _actor, bound) => {
       await owned(tx, actor, origin.conversationId);
-      if (parsed.kind === 'memory') throw new AgentError('memory-service-unavailable', 503);
+      if (parsed.kind === 'memory') await requireMemoryChat(tx, actor, origin.conversationId);
       const proposal = parsed.kind === 'workflow' ? await chatWorkflow(tx, origin.conversationId, parsed) : parsed;
       await requireNoMcpDerived(tx, [
         { kind: 'private-conversation', conversationId: origin.conversationId },
@@ -775,6 +799,7 @@ export function createAuthoringDrafts(
       };
     });
   }
+  /** The latest builder save or activation of a continued chat draft's agent, made after the chat drafted it. */
   async function builderReceipt(
     tx: AgentTransaction,
     actor: HumanActor,
@@ -948,6 +973,7 @@ export function createAuthoringDrafts(
     chatId = uuidSchema.parse(chatId);
     id = uuidSchema.parse(id);
     const input = draftDecisionSchema.parse(value);
+    // Woken runs read their workflow state, so they are signalled only once this decision has committed.
     const woken: Work[] = [];
     const decided = await transaction(workspaceId, user, true, async (tx, actor, bound) => {
       const receipt = await knowledgeReceipt(tx, actor, chatId, id);
@@ -973,6 +999,7 @@ export function createAuthoringDrafts(
       ).rows[0];
       if (previous) {
         const earlier = draftOutcomeSchema.parse(previous.outcome);
+        // Every save in the builder reports the handoff again; the first one decided it.
         if (input.decision === 'continue' && previous.draft_id === id && earlier.kind === 'builder') return earlier;
         if (previous.draft_id !== id || canonicalJson(previous.input) !== canonicalJson(input))
           throw new AgentError('idempotency-conflict');
@@ -999,6 +1026,7 @@ export function createAuthoringDrafts(
       }
       let outcome: z.infer<typeof draftOutcomeSchema> = { kind: 'dismissed' };
       if (input.decision === 'continue' && row.proposal.kind === 'agent') {
+        // Only a builder save by this requester after the chat drafted the setup continues it.
         const continued = await tx.client.query(
           `SELECT 1 FROM ${relation(tx, 'tf_agent_setup_drafts')} s JOIN ${relation(tx, 'tf_chat_authoring_drafts')} d ON d.id=$3 WHERE s.agent_id=$1 AND s.membership_id=$2 AND s.created_at>=d.created_at LIMIT 1`,
           [row.proposal.targetId, actor.membershipId, id],
@@ -1077,7 +1105,9 @@ export function createAuthoringDrafts(
           await postComment(tx, actor, tableId, rowId, { body, mentions, attachmentIds }, id);
           outcome = { kind: 'task-comment', itemId: id };
         } else if (proposal.kind === 'memory') {
-          throw new AgentError('memory-service-unavailable', 503);
+          // The chat may have moved into a project since the card was drafted.
+          await requireMemoryChat(tx, actor, chatId);
+          outcome = await applyMemory(tx, actor, proposal);
         } else
           outcome =
             proposal.kind === 'row'
@@ -1104,33 +1134,81 @@ export function createAuthoringDrafts(
         `INSERT INTO ${relation(tx, 'tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$3,$4,$5)`,
         [id, actor.membershipId, input.commandId, input, outcome],
       );
+      // Confirmed or not, the card stops holding the text the member asked to forget.
+      if (
+        row.proposal.kind === 'memory' &&
+        row.proposal.input.operation === 'forget' &&
+        ((tx as { commonVersion?: number }).commonVersion ?? 0) >= keepForgetScrubVersion
+      )
+        await tx.client.query(`SELECT ${relation(tx, 'tf_clear_memory_forget')}($1)`, [id]);
       return outcome;
     });
     if (!decided) throw new AccessDenied();
     if (wake) await Promise.all(woken.map(wake));
     return decided;
   }
-  async function readMemory(_workspaceId: string, _actor: HumanActor, _chatId: string, _path?: string): Promise<never> {
-    throw new AgentError('memory-service-unavailable', 503);
+  /** The requester's own memory files, or one file, read only in a chat it joins. */
+  async function readMemory(workspaceId: string, actor: HumanActor, chatId: string, path?: string) {
+    return transaction(workspaceId, actor, false, async tx => {
+      await owned(tx, actor, chatId);
+      await requireMemoryChat(tx, actor, chatId);
+      try {
+        return path === undefined ? await readOwnMemoryForModel(tx, actor) : await readOwnMemoryFile(tx, actor, path);
+      } catch (error) {
+        throw memoryError(error);
+      }
+    });
   }
+  /** The checks every change to memory from chat passes: the requester's own private chat, with no outside content. */
+  async function memoryChat(tx: AgentTransaction, workspaceId: string, actor: HumanActor, origin: Origin) {
+    const sources = sourcesSchema.parse(origin.sources);
+    await owned(tx, actor, origin.conversationId);
+    await requireMemoryChat(tx, actor, origin.conversationId);
+    await requireNoMcpDerived(tx, [
+      { kind: 'private-conversation', conversationId: origin.conversationId },
+      ...sources,
+    ]);
+    await requireSources(tx, workspaceId, actor, { kind: 'memory' }, sources);
+  }
+  /** Creates or replaces one of the requester's memory files at once. `id` makes a replay write once. */
   async function writeMemory(
-    _workspaceId: string,
-    _actor: HumanActor,
-    _id: string,
-    _origin: Origin,
-    _input: unknown,
-  ): Promise<never> {
-    throw new AgentError('memory-service-unavailable', 503);
+    workspaceId: string,
+    actor: HumanActor,
+    id: string,
+    origin: Origin,
+    input: SaveMemoryFile,
+  ) {
+    id = uuidSchema.parse(id);
+    return transaction(workspaceId, actor, true, async tx => {
+      await memoryChat(tx, workspaceId, actor, origin);
+      try {
+        return await writeOwnMemoryFile(tx, actor, input, id);
+      } catch (error) {
+        throw memoryError(error);
+      }
+    });
   }
-  async function forgetMemory(
-    _workspaceId: string,
-    _actor: HumanActor,
-    _origin: Origin,
-    _text: string,
-    _path?: string,
-  ): Promise<string[]> {
-    throw new AgentError('memory-service-unavailable', 503);
+  /**
+   * Permanently forgets exact text from one memory file, or every file, at once. Answers with the names of the files
+   * that held it; none when memory does not contain it.
+   */
+  async function forgetMemory(workspaceId: string, actor: HumanActor, origin: Origin, text: string, path?: string) {
+    return transaction(workspaceId, actor, true, async tx => {
+      await memoryChat(tx, workspaceId, actor, origin);
+      try {
+        const affected = await forgetOwnMemoryText(tx, actor, text, path);
+        if (affected.length === 0) return [];
+        const files = await listOwnMemoryFiles(tx, actor);
+        return affected.map(at => files.find(file => file.path === at)?.name ?? at);
+      } catch (error) {
+        throw memoryError(error);
+      }
+    });
   }
+  /**
+   * Makes a memory or Knowledge change from chat at once, after the checks a saved card passes. No draft is kept, so
+   * text the member asked to forget is never stored.
+   */
   async function applyChange(
     tx: AgentTransaction,
     actor: HumanActor,
@@ -1140,9 +1218,9 @@ export function createAuthoringDrafts(
     origin: Origin,
     proposal: MemoryProposal | KnowledgeProposal,
   ): Promise<DraftOutcome> {
-    if (proposal.kind === 'memory') throw new AgentError('memory-service-unavailable', 503);
     const sources = sourcesSchema.parse(origin.sources);
     await owned(tx, actor, origin.conversationId);
+    if (proposal.kind === 'memory') await requireMemoryChat(tx, actor, origin.conversationId);
     await requireNoMcpDerived(tx, [
       { kind: 'private-conversation', conversationId: origin.conversationId },
       ...sources,
@@ -1150,8 +1228,11 @@ export function createAuthoringDrafts(
     await requireSources(tx, workspaceId, actor, proposal, sources);
     await writable(tx, actor, proposal, bound, workspaceId);
     if (await stale(tx, proposal, actor, bound, workspaceId, id)) throw new AgentError('draft-stale');
-    return createKnowledgeDrafts(bound, workspaceId, fileBytes).apply(actor, id, proposal);
+    return proposal.kind === 'memory'
+      ? applyMemory(tx, actor, proposal)
+      : createKnowledgeDrafts(bound, workspaceId, fileBytes).apply(actor, id, proposal);
   }
+  /** Edits the requester's memory or Knowledge at once. `id` is the change's command, so a replay changes it once. */
   async function change(workspaceId: string, actor: HumanActor, id: string, origin: Origin, value: unknown) {
     id = uuidSchema.parse(id);
     const proposal = authoringProposalSchema.parse(value);

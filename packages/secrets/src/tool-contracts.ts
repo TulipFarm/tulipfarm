@@ -5,6 +5,7 @@ export const MAX_DESTINATIONS = 10;
 export const secretKindSchema = z.enum(['api-key', 'token', 'password', 'username-password', 'header']);
 export type SecretKind = z.infer<typeof secretKindSchema>;
 
+// Names that have their own placement, or that a client must never set.
 const reservedHeaders = new Set([
   'authorization',
   'proxy-authorization',
@@ -43,6 +44,7 @@ export const headerNameSchema = z
   );
 const cookieNameSchema = z.string().regex(/^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/);
 const queryNameSchema = z.string().regex(/^[A-Za-z0-9._~-]{1,64}$/);
+// JSON fields may name a nested path with dots, such as `auth.key`.
 const bodyFieldSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}(?:\.[A-Za-z0-9_-]{1,64}){0,3}$/);
 
 export const placementSchema = z.discriminatedUnion('kind', [
@@ -56,13 +58,19 @@ export const placementSchema = z.discriminatedUnion('kind', [
     format: z.enum(['json', 'form']),
     fields: z.array(bodyFieldSchema).min(1).max(2),
   }),
+  // Typed into a site's sign-in form in the chat's browser, never sent in an HTTP request.
   z.strictObject({ kind: z.literal('browser') }),
 ]);
 export type Placement = z.infer<typeof placementSchema>;
 export type PlacementKind = Placement['kind'];
 export const placementKinds = ['bearer', 'basic', 'header', 'cookie', 'query', 'body', 'browser'] as const;
+/** The placements an HTTP request can carry. */
 export const requestPlacementKinds = ['bearer', 'basic', 'header', 'cookie', 'query', 'body'] as const;
 
+/**
+ * A username-and-password secret needs two body fields; every other kind needs one. Only a password, with or without
+ * a username, can be typed into a browser.
+ */
 export function placementFits(kind: SecretKind, placement: Placement): boolean {
   if (placement.kind === 'browser') return kind === 'password' || kind === 'username-password';
   if (placement.kind === 'body') {
@@ -89,6 +97,7 @@ export const requestFieldSchema = z.strictObject({
 });
 export type RequestField = z.infer<typeof requestFieldSchema>;
 
+/** `secrets.request`: asks the member in this chat for secrets through a private form (P1-P4). */
 export const secretsRequestCallSchema = z
   .strictObject({
     tool: z.literal('secrets.request'),
@@ -111,4 +120,5 @@ export const secretsRequestCallSchema = z
     input => input.fields.every(field => !field.placement || placementFits(field.kind, field.placement)),
     'Placement does not fit the kind',
   );
+/** `secrets.list`: the secret references this chat holds (P15). */
 export const secretsListCallSchema = z.strictObject({ tool: z.literal('secrets.list') });

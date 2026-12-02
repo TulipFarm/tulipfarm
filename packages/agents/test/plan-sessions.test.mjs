@@ -6,6 +6,7 @@ import { PlanSessionError, planSessionFetch, planSessionsForTest } from '../src/
 const usage = { input: 10, output: 5, cacheRead: 2, cacheWrite: 0 };
 const tool = { name: 'tables.definitions', description: 'Lists tables', parameters: { type: 'object' } };
 
+/** A vendor that answers each `send` or `resume` with the next scripted step, streaming its words first. */
 function scripted(t, steps, { setTools = false } = {}) {
   const log = [];
   planSessionsForTest.useVendors(async (provider, _token, model, _system, tools) => {
@@ -203,6 +204,10 @@ test('a context overflow never reads as a sign-out, so the member keeps their to
   assert.equal(githubQuota.retryAfterSeconds, 60);
 });
 
+/**
+ * Stands in for the Claude Agent SDK's `query` behind the real Claude vendor. Each user message runs the next script,
+ * which emits SDK messages and calls the session's MCP tools the way Claude Code does.
+ */
 function fakeClaude(t, scripts) {
   planSessionsForTest.useClaudeQuery(({ prompt, options }) => {
     const queue = [];
@@ -225,6 +230,7 @@ function fakeClaude(t, scripts) {
     })();
     const claude = {
       stream: type => emit({ type: 'stream_event', parent_tool_use_id: null, event: { type } }),
+      /** Emits one tool_use block of message `msg_1` and starts running it at once, as the streaming executor does. */
       use(id, table) {
         emit({
           type: 'assistant',
@@ -271,6 +277,7 @@ function fakeClaude(t, scripts) {
 }
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+/** One non-streamed Claude plan request; a lost tool call fails it within seconds instead of hanging the suite. */
 async function claudeStep(messages) {
   const response = await planSessionFetch('claude', 'token', claudeBody(messages, false), AbortSignal.timeout(3000));
   return response.json();
@@ -287,6 +294,7 @@ test('a Claude plan step waits for the whole message when Claude Code starts one
     async claude => {
       claude.stream('message_start');
       const first = claude.use('toolu_a', 'deals');
+      // The second tool_use is still streaming while the first call waits for the loop.
       await pause(300);
       const second = claude.use('toolu_b', 'people');
       claude.stream('message_delta');
@@ -311,6 +319,7 @@ test('a Claude plan step waits for the whole message when Claude Code starts one
 test('a Claude plan tool call that arrives after its step settled is the next step instead of a hang', async t => {
   fakeClaude(t, [
     async claude => {
+      // No stream events, so the first waiting call settles the step on its own.
       const first = claude.use('toolu_a', 'deals');
       await pause(200);
       const second = claude.use('toolu_b', 'people');
@@ -324,6 +333,7 @@ test('a Claude plan tool call that arrives after its step settled is the next st
     toolUses(firstStep).map(use => use.id),
     ['toolu_a'],
   );
+  // The loop runs the first tool while the second tool_use arrives.
   await pause(400);
   const asked = [...ask, { role: 'assistant', content: firstStep.content }, resultsFor(toolUses(firstStep))];
   const secondStep = await claudeStep(asked);

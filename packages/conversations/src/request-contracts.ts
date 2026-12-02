@@ -7,6 +7,7 @@ const choiceId = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
 const choiceOption = z.strictObject({ id: choiceId, label: text.max(256), recommended: z.boolean().optional() });
 const oneRecommended = (choices: { recommended?: boolean | undefined }[]) =>
   choices.filter(choice => choice.recommended).length <= 1;
+/** What the agent learns from a secrets form: references, never values. Only the secrets service writes it. */
 export const secretsAnswerSchema = z.strictObject({
   kind: z.literal('secrets'),
   status: z.enum(['provided', 'declined']),
@@ -56,6 +57,7 @@ export const presentChoiceSchema = z
     prompt: text,
     choices: z.array(choiceOption).min(2).max(32).optional(),
     searchable: z.boolean().optional(),
+    // The server lists the teams that can own a new table; the model never writes these options.
     from: z.literal('owner-teams').optional(),
   })
   .refine(value => (value.from ? !value.choices : Boolean(value.choices)))

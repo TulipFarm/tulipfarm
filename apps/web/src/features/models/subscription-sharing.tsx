@@ -75,6 +75,7 @@ function subscriptionsApi(workspaceId: string) {
     setModels: async (connectionId: string, disabledModels: string[], signal: AbortSignal) => {
       await request(`/${encodeURIComponent(connectionId)}/models`, signal, 'PUT', { disabledModels });
     },
+    /** Turns the connection's chat or coding use on or off. */
     setUses: async (connectionId: string, uses: { chat?: boolean; coding?: boolean }, signal: AbortSignal) => {
       await request(`/${encodeURIComponent(connectionId)}/uses`, signal, 'PUT', uses);
     },
@@ -124,19 +125,30 @@ export function audience(grants: readonly SecretGrant[], people: People) {
 const askKey = (workspaceId: string, provider: Subscription['provider']) =>
   `tulipfarm:ask-to-share:${workspaceId}:${provider}`;
 
+/** The member's own connections of `provider`, oldest first. */
 export function ownPlans(subscriptions: readonly Subscription[] | null, provider: Subscription['provider']) {
   return (subscriptions ?? []).filter(item => item.provider === provider && item.mine && item.state !== 'signed-out');
 }
 
+/**
+ * Remembers that the member started connecting a plan account, and which accounts were already connected, so the share
+ * question opens once a new one connects. Sign-in can leave the page, so the note lives in session storage.
+ */
 export function expectNewPlan(workspaceId: string, provider: Subscription['provider'], owns: readonly Subscription[]) {
   try {
     sessionStorage.setItem(
       askKey(workspaceId, provider),
       JSON.stringify(owns.filter(item => item.state === 'connected').map(item => item.connectionId)),
     );
-  } catch {}
+  } catch {
+    // Without storage the member can still share from the Share button.
+  }
 }
 
+/**
+ * The account to ask about sharing: one the member just connected that is shared with no one. `ready` holds the
+ * question back, such as behind a welcome.
+ */
 export function useAskToShare(
   workspaceId: string,
   provider: Subscription['provider'],
@@ -179,6 +191,7 @@ export function ShareDialog({
   subscription: Subscription;
   people: People;
   close: () => void;
+  /** Asked right after the plan connects: keeping it private is a choice, not a cancel. */
   asking?: boolean;
 }) {
   const { api } = useSubscriptions(workspaceId);
@@ -191,6 +204,7 @@ export function ShareDialog({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const provider = providerLabels[subscription.provider];
+  // Sharing with everyone keeps the people who may also share it; their "use" grant is implied.
   const grants: SecretGrant[] =
     reach === 'private'
       ? []
@@ -311,6 +325,10 @@ export const planStates: Record<
   'signed-out': { label: 'Signed out', variant: 'secondary' },
 };
 
+/**
+ * A plan's models with on/off switches. The owner's choice applies to everyone the plan is shared with; others see the
+ * switches read-only.
+ */
 export function PlanModels({
   workspaceId,
   subscription,

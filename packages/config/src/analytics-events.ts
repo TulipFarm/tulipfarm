@@ -1,3 +1,11 @@
+// Every product analytics event the server sends, in one typed registry, like feature-flags.ts.
+// trackEvent in @tulipfarm/observability sends only declared properties of the declared type, so
+// names, emails, prompts, message text and other free text never reach an analytics provider.
+// Events go to the registered analytics extension; with none, nothing is sent.
+//
+// Add an event here, then call trackEvent where the action has committed. Name events
+// `<object>_<past-tense verb>` in snake_case. Prefer IDs and enumerated values.
+
 export type AnalyticsPropertyType =
   | 'boolean'
   | 'number'
@@ -10,6 +18,7 @@ export type AnalyticsEventDefinition = {
   readonly properties: Readonly<Record<string, AnalyticsPropertyType>>;
 };
 
+/** A short lowercase identifier such as a provider name; anything else is dropped. */
 const identifier = { identifier: true } as const;
 
 export const analyticsEvents = {
@@ -73,6 +82,7 @@ function valid(type: AnalyticsPropertyType, value: unknown) {
   return typeof value === 'string' && shortIdentifier.test(value);
 }
 
+/** The declared properties of an event whose values have the declared type; everything else is dropped. */
 export function analyticsEventProperties(event: string, properties: Readonly<Record<string, unknown>>) {
   if (!Object.hasOwn(analyticsEvents, event)) return {};
   const declared: Readonly<Record<string, AnalyticsPropertyType>> =

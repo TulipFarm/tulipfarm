@@ -19,6 +19,7 @@ import {
   WorkspaceMembershipDenied,
 } from '../src/index.ts';
 
+// Counts lock acquisitions by mode and outcome, and retried waits, from the metrics the lock records.
 function captureLockMetrics(t) {
   const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
   const reader = new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 60000 });
@@ -48,6 +49,7 @@ async function lockFixture() {
     holder,
     waiter,
     reader,
+    // Holds the authorization lock in `mode` until the returned release is called.
     async share(mode = 'read') {
       let release;
       let held;
@@ -102,6 +104,7 @@ test('a waiting write is not overtaken by reads that arrive after it', async () 
       }),
       { code: '55P03' },
     );
+    // Trying the lock without waiting must not let a read past the queued write either.
     await assert.rejects(
       inTransaction(locks.reader, async client => {
         await client.query(`SET LOCAL lock_timeout = '50ms'`);
@@ -275,6 +278,9 @@ test('a sibling query still waiting when the read lock and member read settle ge
     await inTransaction(connection, async client => {
       const tx = { client, schema: workspace.names.schema };
       const who = result => result.rows[0]?.who;
+      // Like integrations.list: one connection lookup takes the lock and resolves the member while sibling lookups on
+      // the same transaction send queries behind them, then the first lookup goes on to its next query before the
+      // siblings' replies are in.
       const actor = lockAndResolveHuman(tx, workspace.userId);
       const siblings = [client.query("SELECT 'slow' AS who, pg_sleep(0.05)"), client.query("SELECT 'fast' AS who")];
       assert.deepEqual(await actor, { kind: 'human', userId: workspace.userId, membershipId: workspace.membershipId });

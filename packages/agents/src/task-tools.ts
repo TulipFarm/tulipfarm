@@ -125,6 +125,7 @@ export const taskToolDescriptions = {
 
 export const taskReadTools = ['tasks.list', 'tasks.get'] as const;
 
+/** Chat's generic table tools refuse the Tasks table with this result. */
 export const tasksTableRefusal = {
   error: 'tasks-table',
   instruction:
@@ -150,6 +151,7 @@ export class TaskToolError extends Error {
 const notFound = () =>
   new TaskToolError('task-not-found', 'No task has this key, or you cannot read it. Use tasks.list to find the key.');
 
+/** The Tasks table and its current revision, readable by the actor. */
 export async function readableTasks(tx: AgentTransaction, actor: HumanActor) {
   const tableId = await tasksTableId(tx);
   if (!tableId) throw new TaskToolError('tasks-unavailable', 'This workspace has no Tasks yet.');
@@ -163,6 +165,7 @@ export async function readableTasks(tx: AgentTransaction, actor: HumanActor) {
   return { tableId, generation };
 }
 
+/** The row a key names, with its record. */
 export async function taskOfKey(tx: AgentTransaction, actor: HumanActor, key: string) {
   const { tableId, generation } = await readableTasks(tx, actor);
   const number = parseTaskKey(key);
@@ -203,6 +206,7 @@ export async function listTasks(
   const words = call.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
   const matches: { number: number; values: Record<string, TableValue> }[] = [];
   let after: string | null = null;
+  // Tasks are read in pages; a workspace with more than 10,000 tasks lists only the first 10,000 read.
   for (let page = 0; page < 10; page++) {
     const records = await readRecords(tx, generation, { after, limit: 1000 });
     for (const record of records) {
@@ -298,6 +302,7 @@ export async function getTask(tx: AgentTransaction, actor: HumanActor, key: stri
   };
 }
 
+/** The `rows.*` values a task tool writes. Core fields come only from named arguments. */
 export async function taskValues(
   tx: AgentTransaction,
   tableId: string,

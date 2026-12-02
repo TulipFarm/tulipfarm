@@ -46,6 +46,7 @@ export const knowledgeRetrievalDocumentSchema = z.strictObject({
   indexedAt: knowledgeFreshnessSchema.shape.indexedAt,
   sourceRevision: knowledgeFreshnessSchema.shape.sourceRevision,
   sourceSyncedAt: knowledgeFreshnessSchema.shape.sourceSyncedAt,
+  /** True when the revision has parts Knowledge could not read, such as images. */
   coverageGaps: z.boolean().optional(),
   passages: z
     .array(

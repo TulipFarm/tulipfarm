@@ -4,7 +4,9 @@ import { SeedRefused, assertLoopback } from './env.ts';
 import type { Manifest } from './manifest.ts';
 import { seedEmailDomain, seedSlugPrefix } from './workspace.ts';
 
+// Workspace roles and schemas need a superuser to drop; the compose stack's superuser is the local default.
 const defaultAdminUrl = 'postgresql://postgres:local-postgres@127.0.0.1:5432/tulipfarm';
+// Mirrors removeRoles in apps/database/src/workspace-operations-lifecycle.ts: every privilege held by a workspace role, grouped by grantor.
 const roleGrants = `SELECT grantor.rolname AS grantor, format('REVOKE %s ON %s FROM %I',
     string_agg(DISTINCT a.privilege_type || CASE WHEN d.objsubid = 0 THEN '' ELSE format(' (%I)', attribute.attname) END, ', '),
     target.name, grantee.rolname) AS statement
@@ -70,6 +72,7 @@ export async function resetSeed(
         ).rows;
         if (existing.some(role => role.marker !== `tulipfarm.workspace.${names.workspaceId}`))
           throw new Error(`Workspace roles for ${row.slug} are not marked as its own; leaving them in place.`);
+        // Other roles granted these privileges, so each grant is revoked as its grantor.
         const grants = (await client.query<{ grantor: string; statement: string }>(roleGrants, [roles])).rows;
         for (const grant of grants) {
           await client.query(`SET LOCAL ROLE ${quote(grant.grantor)}`);
@@ -95,6 +98,7 @@ export async function resetSeed(
     }
     if (input.slugs === 'all') for (const slug of Object.keys(manifest.workspaces)) delete manifest.workspaces[slug];
     if (input.users) {
+      // A seeded user who still belongs to a hand-made workspace keeps their account.
       const removed = (
         await client.query<{ email: string }>(
           `DELETE FROM app.users u WHERE u.email LIKE $1

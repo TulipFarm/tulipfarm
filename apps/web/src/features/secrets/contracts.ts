@@ -27,6 +27,7 @@ export type Placement = z.infer<typeof placementSchema>;
 export type PlacementKind = Placement['kind'];
 export const placementKinds = ['bearer', 'basic', 'header', 'cookie', 'query', 'body', 'browser'] as const;
 
+/** Plain names for each way to send a secret, with a short technical hint. */
 export const placementOptions: Record<PlacementKind, { label: string; hint: string }> = {
   bearer: { label: 'As a bearer token', hint: 'Most APIs. Authorization: Bearer …' },
   header: { label: 'In a header', hint: 'Like X-Api-Key' },
@@ -58,6 +59,7 @@ const originSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('task'), taskId: z.uuid(), runId: z.uuid() }),
 ]);
 
+// Mirrors packages/secrets: the web app does not depend on that package.
 export const variableNameSchema = z
   .string()
   .trim()
@@ -73,6 +75,7 @@ const variableSuffixes: Record<SecretKind, string> = {
   header: '_HEADER',
 };
 
+/** "Stripe" and `api-key` give STRIPE_KEY. The server adds _2, _3 and so on if the name is taken. */
 export function suggestVariableName(name: string, kind: SecretKind) {
   let slug = name
     .normalize('NFKD')
@@ -176,6 +179,7 @@ export type SubmitField =
       placement?: Placement;
     };
 
+/** How a secret is sent, as the end of a sentence such as "Sent as a bearer token". */
 export function placementPhrase(placement: Placement) {
   switch (placement.kind) {
     case 'bearer':
@@ -195,6 +199,7 @@ export function placementPhrase(placement: Placement) {
   }
 }
 
+/** The hosts a request's destinations point at, such as "api.stripe.com" or "api.stripe.com and 2 more". */
 export function destinationHosts(destinations: Destination[]) {
   const hosts = [
     ...new Set(
@@ -216,6 +221,10 @@ export function destinationLabel(destination: Destination) {
   return destination.kind === 'host' ? `${destination.value} (any address on this host)` : destination.value;
 }
 
+/**
+ * Mirrors the server: a username and password needs basic sign-in, two body fields or the browser; other kinds need
+ * one body field. Only a password, with or without a username, can be typed into the browser.
+ */
 export function placementFits(kind: SecretKind, placement: Placement) {
   if (placement.kind === 'browser') return kind === 'password' || kind === 'username-password';
   if (placement.kind === 'body')
@@ -253,6 +262,7 @@ const reservedHeaders = new Set([
   'tracestate',
 ]);
 
+/** The first problem the server would find with a placement, or null. */
 export function placementError(kind: SecretKind, placement: Placement): string | null {
   if (placement.kind === 'header') {
     const name = placement.name.toLowerCase();
@@ -286,6 +296,7 @@ export function valueError(value: SecretValue) {
   return null;
 }
 
+/** A full https address limits sending to that endpoint; a bare host name allows any address on it. */
 export function destinationInput(text: string): DestinationInput {
   const value = text.trim();
   return /^https?:\/\//i.test(value) ? { kind: 'endpoint', url: value } : { kind: 'host', host: value };

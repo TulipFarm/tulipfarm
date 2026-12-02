@@ -8,20 +8,8 @@ import { applyCommonMigrations, inTransaction } from '@tulipfarm/workspace-stora
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { createTableProposalDecisions } from '@tulipfarm/tables/proposals';
 import { createTableExecution, createTablePublication } from '@tulipfarm/tables/execution';
-import {
-  bindTableSourceAuthorization,
-  requireTableFiles,
-  requireTableImportReference,
-  requireTableSources,
-} from '../src/table-sources.ts';
+import { tableExecutionAccess } from '../../../apps/worker/src/table-access.ts';
 import { createChatTools, readWorkspaceInventory } from '../src/tools.ts';
-
-const tableExecutionAccess = {
-  requireSources: requireTableSources,
-  requireFiles: requireTableFiles,
-  requireImportReference: requireTableImportReference,
-  bindSourceAuthorization: bindTableSourceAuthorization,
-};
 import { inferWithTools } from '../src/inference.ts';
 import { nativeRoutes, nativeReply, selectReply, isCompletionRequest, use } from './native-fixture.mjs';
 import { textField } from '../../tables/test/fixture.mjs';

@@ -1,3 +1,4 @@
+// The sample plan the preview and the render worker's smoke check draw. Run after `pnpm build`.
 import { changeList, planDocumentModel, planStamp } from '../dist/index.js';
 
 const coordinator = { kind: 'coordinator' };

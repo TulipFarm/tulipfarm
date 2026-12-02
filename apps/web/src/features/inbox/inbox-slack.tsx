@@ -39,6 +39,7 @@ function preferencesApi(workspaceId: string) {
   };
 }
 
+/** The member's choice of which Inbox items also arrive as Slack direct messages. */
 export function InboxSlackSettings({ workspaceId }: { workspaceId: string }) {
   const request = useMemo(() => preferencesApi(workspaceId), [workspaceId]);
   const [preferences, setPreferences] = useState<Preferences | null>(null);

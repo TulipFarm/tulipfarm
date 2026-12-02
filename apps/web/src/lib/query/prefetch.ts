@@ -3,8 +3,13 @@ import { featureReadOptions, type FeatureReadOptions } from './options';
 import { freshness } from './policy';
 import { useFeatureContext } from './provider';
 
+// Pointer and focus intent repeat as people scan a list; a read this recent is not fetched again for it.
 const intentFreshness = 10_000;
 
+/**
+ * Starts a read before its page opens, under the key the page reads. A failed read is dropped, so
+ * opening the page reads again and shows the usual denial or error.
+ */
 export function usePrefetchRead() {
   const { runtime, scope, current } = useFeatureContext();
   return useCallback(

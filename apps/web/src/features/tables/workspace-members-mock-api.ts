@@ -677,6 +677,7 @@ export function createMemberTablesMock(
       const matches = (row: Row, filter: (typeof filters)[number]) => {
         const value = row.values[filter.fieldId];
         if (value?.kind === 'single-select') return value.optionId === filter.value;
+        // Reference pickers ask for active members only.
         const active = row.values[fields.active];
         return active?.kind === 'boolean' && active.value;
       };

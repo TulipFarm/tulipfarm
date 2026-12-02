@@ -15,6 +15,7 @@ const missing = (error: unknown) =>
   (error as { name?: string }).name === 'NoSuchKey' ||
   (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404;
 
+/** The apps bucket as the store that both the build blobs and the built-in publisher's released files live in. */
 export function s3AppStorage(client: S3Client, bucket: string): AppSiteStorage {
   return {
     async has(key, signal) {
@@ -70,8 +71,13 @@ export function s3AppStorage(client: S3Client, bucket: string): AppSiteStorage {
   };
 }
 
+/** The last two labels of a host name. Close enough to tell `sites.example.com` from `example.com` without a suffix list. */
 const registrableDomain = (host: string) => host.toLowerCase().replace(/\.$/, '').split('.').slice(-2).join('.');
 
+/**
+ * A registered publisher wins. Otherwise the built-in publisher serves `<name>.<sites domain>` from the apps bucket,
+ * but only on a domain apart from the shell's, so app JavaScript never runs on the shell's site.
+ */
 export function selectAppPublisher(
   env: NodeJS.ProcessEnv,
   storage: AppSiteStorage,

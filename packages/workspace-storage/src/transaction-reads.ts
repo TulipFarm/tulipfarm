@@ -5,6 +5,7 @@ type Memos = Map<string, Promise<unknown>>;
 
 const transactionMemos = new WeakMap<object, Memos>();
 
+/** Starts sharing memoized reads on `client` for one transaction. */
 export function openTransactionMemos(client: object): Memos {
   const memos: Memos = new Map();
   transactionMemos.set(client, memos);
@@ -15,6 +16,10 @@ export function closeTransactionMemos(client: object, memos: Memos) {
   if (transactionMemos.get(client) === memos) transactionMemos.delete(client);
 }
 
+/**
+ * Runs `read` once per key for the workspace runtime transaction (`inPipelinedTransaction`) on `client` and shares its
+ * result; anywhere else, including migrations, it runs every time. Only for reads nothing in that transaction changes.
+ */
 export function memoizeInTransaction<T>(client: object, key: string, read: () => Promise<T>): Promise<T> {
   const memos = transactionMemos.get(client);
   if (!memos) return read();
@@ -28,25 +33,37 @@ export function memoizeInTransaction<T>(client: object, key: string, read: () =>
   return pending;
 }
 
+/**
+ * Whether `relation`, a qualified name, exists. Use it only for relations that migrations create, which no request
+ * creates or drops, so one answer holds for the whole transaction.
+ */
 export async function relationInstalled(client: QueryClient, relation: string) {
   return memoizeInTransaction(client, `relation:${relation}`, async () =>
     Boolean((await client.query('SELECT to_regclass($1) IS NOT NULL AS installed', [relation])).rows[0]?.installed),
   );
 }
 
+/** Shares `value` under `key` for the rest of the workspace runtime transaction on `client`. */
 export function rememberInTransaction<T>(client: object, key: string, value: T) {
   transactionMemos.get(client)?.set(key, Promise.resolve(value));
 }
 
+/** Whether `key` holds a memoized read or remembered value in the workspace runtime transaction on `client`. */
 export function knownInTransaction(client: object, key: string) {
   return transactionMemos.get(client)?.has(key) ?? false;
 }
 
+/** Drops every memoized read whose key starts with `prefix`. */
 export function forgetInTransaction(client: object, prefix: string) {
   const memos = transactionMemos.get(client);
   if (memos) for (const key of memos.keys()) if (key.startsWith(prefix)) memos.delete(key);
 }
 
+/**
+ * Sends every query `issue` starts without waiting for each reply, so they cost one network round trip, and settles
+ * them all. Postgres still runs them one after another, each in its own statement. `issue` must start its queries
+ * without awaiting them.
+ */
 export async function pipelined(client: QueryClient, issue: () => Promise<unknown>[]) {
   const connection = client as { pipeline?: boolean | undefined };
   const previous = connection.pipeline;
@@ -58,6 +75,7 @@ export async function pipelined(client: QueryClient, issue: () => Promise<unknow
     connection.pipeline = previous;
     throw error;
   }
+  // pg keeps handing out replies only while the flag is on, so it stays on until the last one arrives.
   const settled = await Promise.allSettled(pending);
   await restorePipeline(client, previous);
   return settled;
@@ -71,6 +89,12 @@ type PipelineState = {
   off?: (event: 'drain' | 'end', listener: () => void) => unknown;
 };
 
+/**
+ * Turns pipelining back to `previous` only once no query is still on the wire. Queries that run beside a pipelined
+ * batch on the same client, such as a sibling in `Promise.all` sharing a transaction, are sent pipelined too. Turning
+ * the flag off while one of them still waits makes pg hand its reply to the next query instead, so a read gets another
+ * query's rows or the connection fails with an unexpected message.
+ */
 async function restorePipeline(client: QueryClient, previous: boolean | undefined) {
   const connection = client as unknown as PipelineState;
   const busy = () => (connection._sentQueryQueue?.length ?? 0) > 0 || Boolean(connection._activeQuery);
@@ -88,6 +112,12 @@ async function restorePipeline(client: QueryClient, previous: boolean | undefine
   connection.pipeline = previous;
 }
 
+/**
+ * Runs `tasks` side by side with every query they start pipelined, so N independent reads cost about one round trip
+ * rather than N, and returns their results in order. Each task may still await its own queries one after another.
+ * Use it only for reads: Postgres runs the statements in the order they arrive. On failure it throws the original
+ * error rather than one caused by the transaction already being aborted.
+ */
 export async function pipelinedAll<const T extends readonly (() => Promise<unknown>)[]>(
   client: QueryClient,
   tasks: T,

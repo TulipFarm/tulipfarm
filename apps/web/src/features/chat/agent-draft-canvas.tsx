@@ -38,6 +38,7 @@ export function AgentDraftCanvas({
       ? draft.proposal.targetId
       : null;
   const continued = draft?.outcome?.kind === 'builder' ? draft.outcome.agentId : null;
+  // Once the builder opens it owns the edits; a later draft refresh must not swap it back to the review card.
   const opened = setup ? { id: setup, resume: false } : continued ? { id: continued, resume: true } : null;
   if (builder === null && opened) setBuilder(opened);
   return (
@@ -57,6 +58,10 @@ export function AgentDraftCanvas({
   );
 }
 
+/**
+ * The same builder as the New agent page. A pending chat setup draft fills it; its first save there records the chat
+ * draft as continued, and later visits resume the builder's own saved setup. Saving here is never a chat approval.
+ */
 function AgentDraftBuilder({
   workspaceId,
   chatId,
@@ -136,6 +141,7 @@ const statuses: Record<string, string> = {
   continued: 'Continued in the agent builder',
 };
 
+/** The chat's pointer to an agent draft; the full review and its buttons live in the canvas. */
 export function AgentDraftLink({
   api,
   workspaceId,
@@ -168,6 +174,7 @@ export function AgentDraftLink({
                 : draft?.outcome?.kind === 'agent' && draft.outcome.setupReceipt?.status === 'blocked'
                   ? 'Saved · Setup incomplete'
                   : (statuses[draft?.status ?? ''] ?? 'Draft');
+  // A new agent exists only once its definition is saved, so a failed first save has no agent to view.
   const outcome = draft?.outcome?.kind === 'agent' ? draft.outcome : null;
   const noAgent =
     !!outcome &&

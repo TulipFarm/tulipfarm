@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { callbackSchema } from '@tulipfarm/github/contracts';
 
+// GitHub sends people back to one of these pages, never to the page where they started.
 export const githubReturnPaths = ['/github/callback', '/integrations/github'] as const;
 const storageKey = 'tulipfarm:github-return';
 const maxAge = 60 * 60 * 1000;
@@ -28,13 +29,16 @@ function read() {
   }
 }
 
+/** Remembers where a GitHub sign-in or App installation started, so the return page can link back. */
 export function rememberGitHubReturn(workspaceId: string) {
   const here = appPath(window.location.pathname + window.location.search);
   const previous = read();
   const path = here ?? (previous?.workspaceId === workspaceId ? previous.path : null);
   try {
     window.localStorage.setItem(storageKey, JSON.stringify({ workspaceId, path, at: Date.now() }));
-  } catch {}
+  } catch {
+    /* Storage can be disabled by the browser; the return page then links to GitHub accounts only. */
+  }
 }
 
 export function githubReturn(workspaceId?: string) {
@@ -48,6 +52,11 @@ const workspaceOf = (state: unknown) => {
   return id.success ? id.data : null;
 };
 
+/**
+ * Sorts a GitHub return URL into a sign-in callback, an App installation return, or an invalid
+ * request. GitHub adds `installation_id` and `setup_action` when an installation happens in the
+ * same trip; they prove nothing on their own, so they are dropped before the callback is checked.
+ */
 export function parseGitHubReturn(pathname: string, search: string): GitHubReturnParams {
   const params = new URLSearchParams(search);
   const values = Object.fromEntries(params);
@@ -60,6 +69,8 @@ export function parseGitHubReturn(pathname: string, search: string): GitHubRetur
   if (callback.success)
     return { kind: 'oauth', input: callback.data, workspaceId: callback.data.state.slice(0, 36).toLowerCase() };
   const action = setupActionSchema.safeParse(setupAction);
+  // An installation that also asked for sign-in returns a code without our state; it cannot be
+  // tied to a consent attempt, so it is treated as an installation return.
   if (
     (action.success ||
       (pathname === '/integrations/github' && !installation && !setupAction && !Object.keys(rest).length)) &&

@@ -5,6 +5,7 @@ const callId = (index: number) => `88888888-8888-4888-8888-${String(index).padSt
 const expiresAt = new Date(Date.now() + 23 * 60 * 60 * 1000).toISOString();
 const bearer = { name: 'LINEAR_API_KEY', placement: { kind: 'bearer' } };
 
+/** Change reviews in every state, for the chat and task page mocks. */
 export function apiReviewMock(origin: ApiCallView['origin']) {
   const base = (index: number, method: ApiCallView['method'], url: string): ApiCallView => ({
     id: callId(index),
@@ -69,6 +70,7 @@ export function apiReviewMock(origin: ApiCallView['origin']) {
           : { error: call.status === 'failed' ? (call.errorCode ?? 'failed') : call.status, review: true },
   }));
   let checks = 0;
+  /** Answers the API call routes, or returns null for any other path. */
   function respond(path: string, method: string, init?: RequestInit) {
     if (path.endsWith('/api-calls') && method === 'GET') return Response.json({ calls });
     const match = /\/api-calls\/([^/]+)(\/decision)?$/.exec(path);

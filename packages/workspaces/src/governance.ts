@@ -132,6 +132,7 @@ export function createGovernanceService(dependencies: {
   identity: Pick<Pool, 'query'>;
   compatibility: { minimum: number; maximum: number };
   emailDelivery?: { keys: EmailDeliveryKeys; webOrigin: string };
+  // Password sign-up cannot prove an address on an instance without email; the invitation token is the proof instead.
   acceptUnverifiedEmail?: boolean;
 }) {
   const table = (transaction: Transaction, name: string) => qualified(transaction.schema, name);
@@ -190,6 +191,7 @@ export function createGovernanceService(dependencies: {
     });
   }
 
+  /** Members who hold an "every table this team owns" policy on any of these teams, through a team or directly. */
   async function ownedPolicyHolders(transaction: Transaction, teamIds: string[]) {
     const person = (await tablePersonGrantsInstalled(transaction))
       ? `UNION SELECT pg.membership_id FROM ${table(transaction, 'tf_table_person_grants')} pg
@@ -225,7 +227,9 @@ export function createGovernanceService(dependencies: {
       .map(member => member.id);
   }
 
+  // Internal teams (names starting with _) are not user-editable and never listed.
   const notInternal = (alias: string) => `${alias}.name NOT LIKE '\\_%'`;
+  // A grant whose asset is a team means "create tables owned by" it (table.create) or "every table it owns".
   const grantKind = (grant: { permission: string; owned: boolean }) =>
     grant.permission === 'table.create' ? 'collection' : grant.owned ? 'owned' : 'table';
   const ownedSql = (relation: string, alias: string) =>
@@ -239,6 +243,7 @@ export function createGovernanceService(dependencies: {
     if (!result.rowCount) throw new AccessDenied();
   }
 
+  // Grants may also go to the internal team of workspace admins, which is never a table owner or destination.
   async function grantTeamExists(transaction: Transaction, id: string) {
     const result = await transaction.client.query(
       `SELECT id FROM ${table(transaction, 'tf_teams')} t WHERE t.id = $1 AND (${notInternal('t')} OR t.name IN ('_admin', '_everyone'))`,
@@ -269,6 +274,7 @@ export function createGovernanceService(dependencies: {
   async function remove(transaction: Transaction, actor: HumanActor, membershipId: string) {
     const member = await activeMember(transaction, membershipId);
     await protectFinalAdmin(transaction, member);
+    // Leaving voluntarily requires a handoff. An admin's forced removal leaves managerless items locked.
     if (membershipId === actor.membershipId) {
       await protectFinalTeamManager(transaction, membershipId);
       await protectManagerHandoff(transaction, { kind: 'member', membershipId });
@@ -686,6 +692,7 @@ export function createGovernanceService(dependencies: {
     });
   }
 
+  // A workspace admin manages every team without being its manager; anyone else must manage the team.
   async function requireTeamAdministration(transaction: Transaction, actor: HumanActor, teamId: string) {
     if ((await currentMember(transaction, actor)).role === 'admin') await teamExists(transaction, teamId);
     else await requireTeamManager(transaction, actor, teamId);
@@ -921,6 +928,7 @@ export function createGovernanceService(dependencies: {
       );
       if (!result.rowCount) throw new AccessDenied();
       await audit(transaction, actor, 'table.transfer', tableId);
+      // Policies on every table a team owns follow the table, so holders on either side may gain or lose it.
       if (previousOwner && previousOwner !== teamId) {
         const holders = await ownedPolicyHolders(transaction, [previousOwner, teamId]);
         if (holders.length) await recommendationChange(transaction, tableId, holders, true);
@@ -982,6 +990,7 @@ export function createGovernanceService(dependencies: {
     });
   }
 
+  // A policy scope must exist; removing grants from an archived table stays possible.
   async function scopeName(transaction: Transaction, scope: PolicyScope, allowArchived = false) {
     const row = (
       scope.kind !== 'table'
@@ -997,6 +1006,7 @@ export function createGovernanceService(dependencies: {
     return z.object({ name: z.string() }).optional().parse(row)?.name;
   }
 
+  /** Sets exactly the permissions one team or person holds on one scope, and reports what changed. */
   async function setPolicy(workspaceId: string, userId: string, input: unknown) {
     const { subject, scope, permissions } = policyInputSchema.parse(input);
     return withHuman(workspaceId, userId, 'write', true, async (transaction, actor) => {
@@ -1047,6 +1057,7 @@ export function createGovernanceService(dependencies: {
     });
   }
 
+  /** One member's role, teams and effective table access with where each part comes from. Admins, or the member. */
   async function memberAccess(workspaceId: string, userId: string, membershipId: string) {
     z.uuid().parse(membershipId);
     return withHuman(workspaceId, userId, 'read', false, async (transaction, actor) => {
@@ -1246,6 +1257,7 @@ export function createGovernanceService(dependencies: {
       skipped: row.skipped ? skippedChoicesSchema.parse(row.skipped) : null,
     });
 
+  // Invitation choices arrived with migration 51; older workspace schemas accept only plain invitations.
   async function invitationChoicesInstalled(transaction: Transaction) {
     return Boolean(
       (
@@ -1259,6 +1271,7 @@ export function createGovernanceService(dependencies: {
 
   type Skipped = z.infer<typeof skippedChoicesSchema>;
 
+  /** Which of these invitation choices name a team or table that has been deleted or archived since. */
   async function missingChoices(transaction: Transaction, assignments: Assignments[]) {
     const teamIds = assignments.flatMap(entry => [
       ...entry.teams.map(team => team.id),
@@ -1307,6 +1320,7 @@ export function createGovernanceService(dependencies: {
     return teams.size || policies.size ? { teams: [...teams.values()], policies: [...policies.values()] } : null;
   };
 
+  /** Checks every chosen team and scope exists now and records its name, so a later skip can still name it. */
   async function resolveChoices(transaction: Transaction, choices: InvitationChoices, dropMissing = false) {
     const plain = choices.role === 'member' && !choices.teams.length && !choices.policies.length;
     if (!(await invitationChoicesInstalled(transaction))) {
@@ -1413,6 +1427,7 @@ export function createGovernanceService(dependencies: {
       );
       if (!pending)
         return issueInvitation(transaction, actor, parsed.email, parsed.requestId, null, workspaceMemberId, choices);
+      // Inviting someone again replaces their pending invite with these choices and a fresh link.
       await transaction.client.query(
         `UPDATE ${table(transaction, 'tf_invitations')} SET revoked_at = clock_timestamp(), copy_material = NULL WHERE id = $1`,
         [pending.id],
@@ -1445,6 +1460,7 @@ export function createGovernanceService(dependencies: {
         ).rows[0],
       );
     if (!row || row.kind !== 'email' || row.revoked_at || row.consumed_membership_id) throw new AccessDenied();
+    // An expired invite can only be resent or revoked; resending is what gives it a working link again.
     if (row.expired) throw new GovernanceConflict('invitation-expired');
     if (!(await invitationChoicesInstalled(transaction))) throw new GovernanceConflict('invitations-unavailable');
     return row;
@@ -1464,6 +1480,7 @@ export function createGovernanceService(dependencies: {
         )
       ).rows[0],
     );
+    // Choices dropped because their team or table is gone stay on record, so admins still see they were skipped.
     const before = assignmentsSchema.parse(previous.assignments ?? {});
     const gone = (await missingChoices(transaction, [before]))(before).skipped;
     const skipped = mergeSkipped(previous.skipped ? skippedChoicesSchema.parse(previous.skipped) : null, gone);
@@ -1480,6 +1497,7 @@ export function createGovernanceService(dependencies: {
     return { ...invitation(row), delivery: await deliveryStatus(transaction, transaction.workspaceId, id) };
   }
 
+  /** Replaces the role, teams and policies a pending invitation applies on accept. Admins only. */
   async function setInvitationChoices(workspaceId: string, userId: string, invitationId: string, input: unknown) {
     invitationId = z.uuid().parse(invitationId).toLowerCase();
     const parsed = invitationChoicesSchema.parse(input);
@@ -1491,6 +1509,7 @@ export function createGovernanceService(dependencies: {
     });
   }
 
+  /** Adds a pending invitee to one team, or takes them off it, without changing their other choices. Admins only. */
   async function setInvitationTeam(
     workspaceId: string,
     userId: string,
@@ -1506,6 +1525,7 @@ export function createGovernanceService(dependencies: {
       await teamExists(transaction, teamId);
       const assignments = assignmentsSchema.parse(row.assignments ?? {});
       const teams = assignments.teams.filter(team => team.id !== teamId);
+      // Choices made earlier may name a team or table that has gone since; drop those rather than refuse.
       const choices = await resolveChoices(
         transaction,
         {
@@ -1588,6 +1608,7 @@ export function createGovernanceService(dependencies: {
         ).rows[0],
       );
     if (!receipt) return null;
+    // A new invite to an address with a pending one replaces it, so its receipt names that predecessor.
     const replaced = 'email' in expected && receipt.predecessor_id !== null;
     if (
       (!replaced && receipt.predecessor_id !== expected.predecessorId) ||
@@ -1811,6 +1832,7 @@ export function createGovernanceService(dependencies: {
         transaction,
         pending.map(row => assignmentsSchema.parse(row.assignments ?? {})),
       );
+      // A pending invite no longer offers a team or table deleted since; it lists those as skipped instead.
       const items = page.map(row => {
         const item = { ...invitation(row), delivery: row.delivery };
         if (row.consumed_membership_id || row.revoked_at) return item;
@@ -1891,6 +1913,11 @@ export function createGovernanceService(dependencies: {
     );
   }
 
+  /**
+   * What a signed-out holder of the link may learn: whether it can still be redeemed and, only while it can,
+   * the invited address, the workspace name and whether that address already has an account.
+   */
+  // A forged token names an arbitrary workspace id; answer it like an unknown token before opening that workspace.
   async function invitedWorkspace(workspaceId: string) {
     const workspace = z
       .object({ name: z.string() })
@@ -1925,6 +1952,11 @@ export function createGovernanceService(dependencies: {
     });
   }
 
+  /**
+   * Redeems an active invitation for an address with no account: creates that account, admits it and consumes the
+   * invitation under the invitation lock, so the link can create an account only on its first redemption.
+   * The account lives in the identity database, so a failure after it was created removes it again.
+   */
   async function redeemInvitationForNewAccount(
     tokenInput: string,
     account: { create: (email: string) => Promise<string>; remove: (userId: string) => Promise<void> },
@@ -1950,6 +1982,10 @@ export function createGovernanceService(dependencies: {
     }
   }
 
+  /**
+   * Gives a new member the role, teams and table policies chosen on their invitation. Anything deleted or archived
+   * since is skipped and recorded on the invitation, so admins can see what did not apply.
+   */
   async function applyChoices(
     transaction: Transaction,
     row: z.infer<typeof invitationRowSchema>,

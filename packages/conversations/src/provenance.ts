@@ -77,6 +77,7 @@ async function receipts(tx: AuthorizationTransaction, ids: readonly string[]) {
   return rows;
 }
 
+// Trusted producers call this inside the transaction that persists the artifact.
 export async function recordProvenance(
   tx: AuthorizationTransaction,
   input: {
@@ -252,6 +253,7 @@ export async function recordConversationResultProvenance(
       ).rows,
     );
   if (owners.length !== privateChats.size) throw new AccessDenied();
+  // Personal memory may only reach readers who own it.
   if ([...memoryOwners].some(membershipId => owners.some(owner => owner.owner_membership_id !== membershipId)))
     throw new AccessDenied();
   for (const owner of owners) dependencies.push({ kind: 'requester-only', membershipId: owner.owner_membership_id });
@@ -317,6 +319,7 @@ async function readable(tx: AuthorizationTransaction, reader: HumanActor, source
   }
 }
 
+// Source eligibility never replaces authorization of the containing chat or project.
 export async function artifactSourceVisibility(
   tx: AuthorizationTransaction,
   input: { reader: HumanActor; artifacts: readonly ArtifactReference[] },

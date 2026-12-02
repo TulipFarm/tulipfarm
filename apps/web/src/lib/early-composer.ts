@@ -1,3 +1,4 @@
+/** Removes the composer index.html painted before the app loaded and returns what was typed in it. */
 export function takeEarlyComposer(): { text: string; send: boolean } | null {
   const shell = document.getElementById('tf-early');
   if (!shell) return null;

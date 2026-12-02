@@ -16,12 +16,18 @@ export const creditActivitySchema = z.enum([
   'image-recognition',
 ]);
 
+// Workspace scope reports all usage, including agent identities, to admins. Personal scope covers only
+// usage from the caller's own flows and omits workspace-wide totals other than the balance.
 export const creditUsageScopeSchema = z.enum(['workspace', 'personal']);
 
 export const creditSummarySchema = z.object({
   scope: creditUsageScopeSchema.optional(),
+  // Null when no billing extension keeps a balance: credits are unlimited.
+  // Negative when storage or compute charged after the work overdrew the account.
   available: z.number().nullable(),
   granted: z.number().nonnegative().nullable(),
+  // How far below zero the workspace may spend (its grace allowance); null when the billing extension gives no
+  // grace. Work stops once available plus grace reaches zero.
   grace: z.number().nonnegative().nullable().optional(),
   used: z.number().nonnegative(),
   held: z.number().nonnegative(),
@@ -37,6 +43,7 @@ export const creditSummarySchema = z.object({
       calls: z.number().int().nonnegative(),
     }),
   ),
+  // Daily credits and calls per model, agent, and activity. Days without calls are omitted.
   series: z.array(
     z.object({
       date: z.string(),

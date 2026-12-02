@@ -180,6 +180,7 @@ test('online optimistic preview rejects mixed versions and permits reads and unr
     t.diagnostic(JSON.stringify({ phase: 'preview', concurrentReadWriteMs: Math.round(performance.now() - start) }));
   };
   const online = await f.propose(plan, proposals);
+  // Sources run again inside the final fence; only the first call probes online IO.
   let calls = 0;
   const onlineDecisions = createTableProposalDecisions({
     ...f.options,
@@ -200,6 +201,8 @@ test('online optimistic preview rejects mixed versions and permits reads and unr
   await f.update(row.id, { [f.title]: text('temporary') });
   await f.update(row.id, { [f.title]: text(' open ') });
   await assert.rejects(f.approve(fresh), /proposal-stale/);
+  // The writer starts before the snapshot and commits after the scan. Its xid
+  // must be considered, even though it precedes any sequence high-water mark.
   const writer = await connect(f.db.login(f.w));
   try {
     await writer.query('BEGIN');

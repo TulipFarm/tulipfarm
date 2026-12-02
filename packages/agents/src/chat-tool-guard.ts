@@ -4,18 +4,22 @@ import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { createApiCallGuard } from './api-call-guard.ts';
 import { readOnlyCall, type FrameworkCall } from './tools.ts';
 
+// These reads are serialized by the dispatcher, but can still be refreshed safely.
 const repeatableTools = new Set<string>([
   'agents.context',
   'agents.status',
   'slack.resolve',
+  // Preparing the same file with the same settings stores the same bytes, so a repeat returns the same reference.
   'tables.import.file',
   'workflows.list',
   'workflows.read',
   'workflows.providers',
 ]);
+// These act on whatever the earlier writes left, so a later write makes a repeat a new action.
 // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
 const rerunAfterWrite = new Set<string>(['apps.preview.build']);
 const repeatable = (call: { tool: string; method?: unknown }) => repeatableTools.has(call.tool) || readOnlyCall(call);
+// A pending approval is a wait, not a failure.
 const failedOutput = (output: string) => {
   try {
     const value: unknown = JSON.parse(output.slice(output.indexOf('{')));
@@ -46,9 +50,11 @@ export function createChatToolGuard(
   const writeFailures = new Map<string, number>();
   const failedWrite = (call: { tool: string; method?: unknown }, output: string) => {
     if (repeatable(call) || !failedOutput(output)) return false;
+    // A failed build reports what to fix, so only other writes count toward the limit.
     if (!rerunAfterWrite.has(call.tool)) writeFailures.set(call.tool, (writeFailures.get(call.tool) ?? 0) + 1);
     return true;
   };
+  // A resumed turn keeps the write failures it already had.
   for (const { call, output } of priorResults) {
     const parsed = z.object({ tool: z.string() }).passthrough().safeParse(call);
     if (parsed.success && parsed.data.tool !== 'api.request')
@@ -56,6 +62,7 @@ export function createChatToolGuard(
   }
   let idleRounds = 0;
   return {
+    /** A write tool failed twice in this turn, so the turn stops instead of guessing a third time. */
     get writeFailuresSpent() {
       return [...writeFailures.values()].some(count => count >= 2);
     },

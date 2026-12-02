@@ -78,6 +78,7 @@ export function useInvitations(
     },
     record: (value: Invitation, predecessor?: Invitation) => {
       if (!current()) return;
+      // Parse only the public invitation DTO. Link responses never enter this cache.
       const item = invitationSchema.parse(value);
       void runtime.client.cancelQueries({ queryKey: key, exact: true });
       runtime.client.setQueryData<InfiniteData<Page, string | null>>(key, previous => {

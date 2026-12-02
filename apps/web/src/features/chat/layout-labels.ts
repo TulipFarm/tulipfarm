@@ -1,3 +1,4 @@
+/** The label of every `{ value, label }` option the reply holds, from its components, data and lookup results. */
 export function optionLabels(messages: readonly unknown[]) {
   const labels = new Map<string, string>();
   const visit = (item: unknown, depth: number) => {
@@ -15,6 +16,7 @@ export function optionLabels(messages: readonly unknown[]) {
   return labels;
 }
 
+/** What the person saw for each sent value that is a chosen option, such as a deal's name for its row ID. */
 export function chosenLabels(context: Record<string, unknown>, labels: ReadonlyMap<string, string>) {
   const shown: Record<string, string> = {};
   for (const [key, value] of Object.entries(context)) {

@@ -40,6 +40,7 @@ const bundle = modelBundleSchema.parse({
   routes: [route],
 });
 
+/** A browser host that keeps each session's state in memory. */
 function fakeHost() {
   const sessions = new Map();
   const calls = [];
@@ -71,6 +72,7 @@ function fakeHost() {
         calls.push(['act', sessionId, action]);
         const s = state(sessionId);
         if (action.action === 'navigate') Object.assign(s, { url: action.url, title: 'Invoices' });
+        // A click on the invoice link downloads a fresh copy of it.
         const downloads = [];
         if (action.action === 'click') {
           const download = { id: randomUUID(), name: 'invoice.csv', size: 9 };
@@ -281,6 +283,7 @@ test(
       const task = await start();
       const sessionId = browserSessionId(w.id, { runId: task.id });
       assert.equal(await settle(task.id), 'waiting-clarification');
+      // A run that handed off before a reply could continue it: its call, run and task still wait for a hand back.
       const legacy = async at => {
         const call = await toolCall(task.id, 'browser.handoff');
         await db.platform.query(

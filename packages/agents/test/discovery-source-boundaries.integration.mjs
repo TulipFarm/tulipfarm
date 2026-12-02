@@ -177,6 +177,7 @@ for (const target of ['agent', 'skill'])
             [targetId],
           )
         ).rows[0];
+        // The administrator manages this agent only through an explicit manager grant.
         await db.platform.query(
           `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'manage')`,
           [targetId, admin.membershipId],

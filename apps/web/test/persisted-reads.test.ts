@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { PersistedRead } from '../src/lib/query/persisted-reads.ts';
 import type { WorkspaceScope } from '../src/lib/query/scope.ts';
 
+// Vite resolves extensionless source imports; mirror that resolution for Node's TS runner.
 const hooks = registerHooks({
   resolve(specifier, context, next) {
     return next(
@@ -24,6 +25,7 @@ const { forgetSession, lastSession, rememberSession } = await import('../src/lib
 const { createFeatureClient } = await import('../src/lib/query/client.ts');
 const { featureReadOptions } = await import('../src/lib/query/options.ts');
 const { featureKey } = await import('../src/lib/query/scope.ts');
+// `last-workspace` loads the read cache on demand, so its import still needs the resolver.
 after(() => hooks.deregister());
 
 const scope: WorkspaceScope = { kind: 'workspace', userId: 'alice', workspaceId: 'workspace', membershipId: 'member' };
@@ -108,6 +110,7 @@ test('per-read limits and the per-user size cap evict the oldest saves first', a
   assert.deepEqual(kept, [2, 3]);
 
   await persistence.save(scope, ['large', 'too big'], 'x'.repeat(1_000_001), updatedAt, () => true);
+  // Twelve 0.9 MB reads exceed the 10 MB cap by one.
   const names = Array.from({ length: 12 }, (_, index) => `read ${String(index).padStart(2, '0')}`);
   for (const name of names) {
     await persistence.save(scope, ['large', name], 'x'.repeat(900_000), updatedAt, () => true);

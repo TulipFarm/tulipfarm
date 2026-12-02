@@ -9,6 +9,11 @@ import {
 } from './proposal-contracts.ts';
 import { transformOutputsSchema } from './transforms.ts';
 
+/**
+ * The `tables.propose` input shown to models, with the same label and numeric rules as table.v1.json. Chat adds rows
+ * with the row tools, so records plans are left out; `proposeTableSchema` still validates every plan kind. Transforms
+ * show their expression structure; their raw-input bounds are checked only by Zod.
+ */
 export function tableProposalJsonSchema() {
   return toJsonSchema(
     z.strictObject({

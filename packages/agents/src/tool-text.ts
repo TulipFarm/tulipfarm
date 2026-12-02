@@ -16,6 +16,7 @@ function toolEnvelope(value: unknown): boolean {
   return object.decision !== undefined && toolEnvelope(object.decision);
 }
 
+/** A tool call written out in a provider's XML markup: an `<invoke>` or `<function_calls>` tag with `<parameter name=...>`. */
 const markupCall = /<\/?(?:function[ _]?calls?|(?:\w+:)?invoke)\b[^>]*>/i;
 const markupParameter = /<(?:\w+:)?parameter\s+name\s*=/i;
 
@@ -37,18 +38,22 @@ export function containsToolEnvelope(text: string): boolean {
   });
 }
 
+// Keep structured output off the preview until its complete response can be classified.
 export function toolTextPreview(text: string): string | undefined {
   const start = text.search(/[{[`]/);
   return start < 0 ? text : text.slice(0, start) || undefined;
 }
 
+/** A Block Kit array, as a layout call written out as text carries it: `[{"type":"section", ...`. */
 const blockArray =
   /\[\s*\{\s*"type"\s*:\s*"(?:header|section|actions|divider|context|rich_text|table|markdown|input|data_visualization|image)"/;
 
+/** True when an answer describes a call to the layout tool `name` instead of making it. */
 export function writesLayoutCall(text: string, name: string): boolean {
   return text.includes(name) || blockArray.test(text);
 }
 
+/** The JSON value whose opening bracket is at `start`, or `undefined` when the bracketed text does not parse. */
 function jsonAt(text: string, start: number): unknown {
   let depth = 0;
   let quoted = false;
@@ -79,6 +84,11 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/**
+ * Reads back the input of a layout call that a model wrote as text instead of making it: a JSON object holding
+ * `list`, or prose such as `title is Hello summary is A greeting. blocks is [...]`. Only `list` and `fields` are
+ * returned; the caller validates them as it would a real call. `undefined` when `list` is not a JSON array.
+ */
 export function recoverLayoutCall(
   text: string,
   shape: { list: string; fields: readonly string[] },
@@ -88,6 +98,7 @@ export function recoverLayoutCall(
     Array.isArray(object[shape.list])
       ? Object.fromEntries(keys.filter(key => object[key] !== undefined).map(key => [key, object[key]]))
       : undefined;
+  // A JSON object, alone or wrapped as a call's `input`, `arguments` or `parameters`.
   for (
     let start = text.indexOf('{'), tries = 0;
     start >= 0 && tries < 20;
@@ -101,6 +112,7 @@ export function recoverLayoutCall(
       if (picked) return picked;
     }
   }
+  // Prose: each `key is value` (or `key: value`, `key = value`) runs until the next key.
   const markers = keys
     .map(key => {
       const match = new RegExp(`(?:^|[^\\w])"?${escapeRegExp(key)}"?\\s*(?:\\bis\\b|=|:)\\s*`, 'i').exec(text);

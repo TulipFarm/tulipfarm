@@ -22,6 +22,7 @@ import type { CompactionDetail, CompactionPart, ConversationApi } from './conver
 type Load = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; detail: CompactionDetail };
 type FamilyName = (id: string | null) => string | null;
 
+/** The human side of a `/compact` command: the command and any handoff instructions, or a handoff retry. */
 export function SentCompact({ prompt, compactionId }: { prompt: string | null; compactionId: string | null }) {
   return (
     <div className="flex flex-col items-end gap-1 text-right">
@@ -34,6 +35,7 @@ export function SentCompact({ prompt, compactionId }: { prompt: string | null; c
   );
 }
 
+/** The durable status entry for one compaction attempt. It never replaces the messages it covers. */
 export function CompactionStatus({
   api,
   chatId,
@@ -132,6 +134,7 @@ function AutomaticRecap({
         )}
       </div>
     );
+  // Loading and in-progress recaps stay silent; the chat's closing status reports anything stuck.
   if (state.kind === 'loading' || detail?.handoff?.status === 'pending') return null;
   return <Separator variant="fade">Auto compacted</Separator>;
 }

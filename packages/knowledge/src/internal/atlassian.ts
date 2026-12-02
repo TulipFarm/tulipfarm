@@ -108,6 +108,7 @@ const credentialDenials = [
 const itemGone = ['forbidden', 'not-found', 'outside-selection'];
 const credentialDenied = (error: unknown): error is AtlassianCorpusError =>
   error instanceof AtlassianCorpusError && credentialDenials.includes(error.code);
+/** Errors that stop the whole work item. Everything else is recorded on the single page or issue. */
 const fatal = (error: unknown) =>
   credentialDenied(error) ||
   (error instanceof AtlassianCorpusError && error.code === 'rate-limited') ||
@@ -169,6 +170,7 @@ export function createAtlassianKnowledge({
       return operation(tx, actor);
     });
   }
+  /** Read-only callbacks take the workspace authorization lock shared, so they never queue behind or block other reads. */
   function memberRead<T>(workspaceId: string, userId: string, operation: (tx: Tx, actor: HumanActor) => Promise<T>) {
     return memberTransaction(workspaceId, userId, operation, false);
   }
@@ -409,6 +411,7 @@ export function createAtlassianKnowledge({
       };
     });
   }
+  // Denials and local changes raise the fence generation and remove copied document proofs at once.
   async function invalidate(
     tx: Tx,
     sourceId: string,
@@ -433,6 +436,7 @@ export function createAtlassianKnowledge({
     );
     await invalidate(tx, sourceId, { targetId });
   }
+  // Copies a still-current authoritative item check onto the current document revision. Expiry is never extended.
   async function project(tx: Tx, sourceId: string, nativeIds: string[] | null, membershipId?: string) {
     await tx.client.query(
       `INSERT INTO ${table(tx, 'access_proofs')} (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at)
@@ -537,6 +541,7 @@ export function createAtlassianKnowledge({
       true,
     );
   }
+  // One authoritative batch check with the reader's own Atlassian account. Failures never renew evidence.
   async function check(workspaceId: string, actor: HumanActor, sourceId: string, nativeIds: string[]) {
     if (!nativeIds.length) return { visible: 0, denied: 0 };
     const captured = await memberTransaction(
@@ -771,6 +776,7 @@ export function createAtlassianKnowledge({
       );
     });
   }
+  // Records one observed page or issue before the owner's batch access check.
   async function record(
     work: AtlassianKnowledgeWork,
     token: string,
@@ -813,6 +819,7 @@ export function createAtlassianKnowledge({
       );
     });
   }
+  // Publishes the Markdown of a recorded page or issue. Item-level provider failures are recorded, not thrown.
   async function ingest(
     work: AtlassianKnowledgeWork,
     token: string,

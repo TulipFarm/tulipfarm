@@ -4,6 +4,7 @@ import { taskReads } from '@/features/tasks/queries';
 import { taskApi, type TaskSummary } from '@/features/tasks/api';
 import type { AssignmentActivity } from './api';
 
+/** The current time, ticking each second while `running`, so elapsed times stay live. */
 export function useNow(running: boolean) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -30,6 +31,10 @@ export function ago(value: string, now: number) {
   return elapsed < 60_000 ? 'just now' : `${duration(elapsed).split(' ')[0]} ago`;
 }
 
+/**
+ * The agent run behind a task, for the member who sponsors it. Only the sponsor can read a run,
+ * so everyone else gets `undefined` and sees the assignment's own progress instead.
+ */
 export function useAssignmentRun(workspaceId: string, activity: AssignmentActivity | null, me: string | undefined) {
   const taskId = activity?.run?.taskId;
   const readable = Boolean(taskId) && activity?.sponsorMembershipId === me;
@@ -44,10 +49,12 @@ export function useAssignmentRun(workspaceId: string, activity: AssignmentActivi
   return readable && read.state.kind === 'ready' ? read.state.data : undefined;
 }
 
+/** What the agent is doing now: its running tool, or thinking between tools. */
 export function currentStep(run: TaskSummary | undefined) {
   if (!run) return null;
   const running = [...run.activity].reverse().find(item => item.status === 'running');
   return running ? running.presentation.label : run.status === 'pending' ? 'Thinking…' : null;
 }
 
+/** Ends a server reason with a full stop so more text can follow it. */
 export const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);

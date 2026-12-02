@@ -112,6 +112,7 @@ const placeholders = (page, count) =>
     element(`${page}_${index}`, placeholderTypes[index % placeholderTypes.length], index),
   );
 
+/** A new presentation as Google returns it without a field mask: one title slide, its master, the eleven predefined layouts, and the notes master. */
 export function freshPresentation({
   presentationId = 'qa-deck',
   title = 'qa-20261003-cloud-agent-created-slides',
@@ -204,6 +205,7 @@ function project(value, tree) {
   );
 }
 
+/** A Slides fake that honours Google's `fields` partial-response mask for presentation and page reads. */
 export function slidesFake(presentation) {
   const requests = [];
   const fetcher = async url => {

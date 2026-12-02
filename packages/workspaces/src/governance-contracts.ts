@@ -26,6 +26,7 @@ export const directoryMemberSchema = z.object({
   email: z.email(),
   image: z.string().nullable(),
   role: memberRoleSchema.default('member'),
+  /** The person's row in the built-in Workspace members table, once their account is linked to it. */
   workspaceMemberId: z.uuid().nullable().default(null),
 });
 export const collaborationDirectorySchema = z.object({ members: z.array(directoryMemberSchema) });
@@ -48,6 +49,7 @@ export const personGrantListSchema = z.object({ grants: z.array(personGrantSchem
 export type PersonGrantInput = z.infer<typeof personGrantInputSchema>;
 export const policyPermissionSchema = z.enum([...tableGrantPermissionSchema.options, 'table.create']);
 export type PolicyPermission = z.infer<typeof policyPermissionSchema>;
+/** A table, "create tables owned by team <id>", or every table team <id> owns now or later ("owned"). */
 export const policyScopeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('table'), id: z.uuid() }),
   z.strictObject({ kind: z.literal('collection'), id: z.uuid() }),
@@ -64,6 +66,7 @@ const uniquePermissions = z
   .array(policyPermissionSchema)
   .max(6)
   .refine(values => new Set(values).size === values.length, 'Duplicate permission');
+/** Sets the exact permissions one team or person holds on one scope; an empty list removes the policy. */
 export const policyInputSchema = z
   .strictObject({ subject: policySubjectSchema, scope: policyScopeSchema, permissions: uniquePermissions })
   .refine(scopedPermissions, 'Create tables applies only to a team scope');
@@ -106,6 +109,7 @@ export const effectivePolicySchema = z.object({
   ]),
   permissions: z.array(policyPermissionSchema),
   source: accessSourceSchema,
+  // For an "owned" scope, the tables it covers right now.
   tables: z.array(z.object({ id: z.uuid(), name: z.string() })).default([]),
 });
 export const skippedChoicesSchema = z.object({
@@ -149,11 +153,15 @@ export const governanceSnapshotSchema = z.object({
   teams: z.array(teamSchema),
   directory: z.array(directoryMemberSchema),
   tableTeamIds: z.array(z.uuid()),
+  // The internal team of workspace admins; it can receive table grants and own tables. Set only for admins.
   adminTeamId: z.uuid().nullable().default(null),
+  // The internal team every member belongs to; it can receive table grants and own tables. Set only for admins.
   everyoneTeamId: z.uuid().nullable().default(null),
   tables: z.array(z.object({ id: z.uuid(), name: z.string(), owningTeamId: z.uuid() })),
   grants: z.array(z.object({ teamId: z.uuid(), target: grantTargetSchema })),
+  // Names of every team the caller may see named: all teams for admins, otherwise their teams and grant destinations.
   teamNames: z.array(z.object({ id: z.uuid(), name: z.string() })).default([]),
+  // Direct person grants, for admins.
   personGrants: z.array(personGrantSchema).default([]),
 });
 export type GovernanceSnapshot = z.infer<typeof governanceSnapshotSchema>;
@@ -161,6 +169,7 @@ export const ownMembershipSchema = z.object({
   membershipId: z.uuid(),
   role: memberRoleSchema,
   teams: z.array(z.object({ id: z.uuid(), name: z.string(), role: teamRoleSchema.default('member') })),
+  // The internal team of workspace admins; set only when the caller belongs to it.
   adminTeamId: z.uuid().nullable().default(null),
   capabilities: z.object({ manageGovernance: z.boolean(), canLeave: z.boolean() }),
 });
@@ -200,6 +209,7 @@ export const invitationSchema = z.object({
 });
 export { invitationTokenSchema };
 export const redeemInvitationSchema = z.strictObject({ token: invitationTokenSchema });
+/** What a signed-out holder of an invitation link learns; the details appear only while the invitation is active. */
 export const invitationDetailsSchema = z.discriminatedUnion('status', [
   z.object({ status: z.enum(['expired', 'revoked', 'consumed']) }),
   z.object({
@@ -215,6 +225,7 @@ export const createdInvitationSchema = z.discriminatedUnion('outcome', [
 ]);
 export const invitationListQuerySchema = z.object({
   after: z.uuid().optional(),
+  // Only the latest active or expired invitation per address: the people who have not joined yet.
   open: z.enum(['true', 'false']).optional(),
   search: z.string().trim().toLowerCase().max(254).optional(),
 });

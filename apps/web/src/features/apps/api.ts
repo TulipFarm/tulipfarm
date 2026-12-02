@@ -8,6 +8,7 @@ const failureSchema = z.object({ code: z.string(), message: z.string(), retryabl
 const issuesSchema = z.object({ issues: z.array(z.object({ path: z.string(), message: z.string() })) });
 export type AppIssue = z.infer<typeof issuesSchema>['issues'][number];
 
+/** A refused app request, with what to fix when a private app's draft fails its publish check. */
 export class AppRequestError extends TableRequestError {
   readonly issues: AppIssue[];
   constructor(status: number, code: string, issues: AppIssue[]) {
@@ -40,6 +41,7 @@ export const appSummarySchema = z.object({
   slug: z.string(),
   title: z.string(),
   publicName: z.string().nullable(),
+  /** The full host, `<public name>.<sites domain>`, once the app has a public name and the server serves app sites. */
   webAddress: z.string().nullable(),
   role: z.enum(['use', 'edit']).nullable(),
   approval: approvalSchema,
@@ -67,6 +69,7 @@ export type AppDraftState = z.infer<typeof draftSchema>['state'];
 export const appDetailSchema = appSummarySchema.extend({
   draft: draftSchema,
   liveRelease: z.object({ id: z.uuid(), number: z.number(), commit: z.string() }).nullable(),
+  /** The domain public apps are served under, or null when this server does not serve app sites. */
   sitesDomain: z.string().nullable(),
 });
 export type AppDetail = z.infer<typeof appDetailSchema>;
@@ -74,6 +77,7 @@ export type AppDetail = z.infer<typeof appDetailSchema>;
 export const appReleaseSchema = z.object({
   id: z.uuid(),
   number: z.number(),
+  /** The public app's code; private apps have no code, only a definition. */
   commit: z.string().optional(),
   staged: z.boolean(),
   live: z.boolean(),
@@ -130,7 +134,9 @@ const dataViewSchema = z.object({
   sharedAt: z.string().nullable(),
   approvedBy: z.uuid().nullable(),
   approvedAt: z.string().nullable(),
+  /** What stops the view serving now, in the order to fix them; none means the app can use it. */
   blockers: z.array(z.enum(['app-not-serving', 'not-approved', 'view-unresolvable'])),
+  /** The table's title and the fields the view uses; null when the table is gone. */
   table: tableDefinitionSchema.pick({ label: true, fields: true }).nullable(),
 });
 export type DataView = z.infer<typeof dataViewSchema>;
@@ -183,6 +189,7 @@ const actionResultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ask-agent'), taskId: z.uuid() }),
 ]);
 
+/** The address inside the workspace, `/<workspace>/apps/<slug>`; the server applies the same rule. */
 export const appSlugPattern = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 
 export function granteeKey(grantee: AppGrantee) {
@@ -190,6 +197,7 @@ export function granteeKey(grantee: AppGrantee) {
   return grantee.kind === 'member' ? `member:${grantee.membershipId}` : `team:${grantee.teamId}`;
 }
 
+/** Approval limits are sent in credit units. */
 export const unitsPerCredit = 1_000_000_000_000n;
 
 export function appApi(workspaceId: string) {
@@ -234,6 +242,7 @@ export function appApi(workspaceId: string) {
       z.object({ ticket: z.string(), entryUrl: z.url() }).parse(await request(`/${appId}/preview-tickets`, 'POST')),
     publish: async (appId: string, buildId: string) =>
       operation.parse(await request(`/${appId}/publish`, 'POST', withRequestId({ buildId }))).operation,
+    /** Publishes a private app's saved draft at `revision`, the one the editor reviewed. It is live when this returns. */
     publishDraft: async (appId: string, revision: number) =>
       operation.parse(await request(`/${appId}/publish`, 'POST', withRequestId({ revision }))).operation,
     rollback: async (appId: string, releaseId: string) =>
@@ -270,6 +279,7 @@ export function appApi(workspaceId: string) {
     enable: stop('enable'),
     requestApproval: async (appId: string) =>
       appSummarySchema.parse(await request(`/${appId}/approval-request`, 'POST', withRequestId())),
+    /** A private app's page, or its home page when `slug` is null. Editors read the draft with `draft`. */
     page: async (appId: string, slug: string | null, draft: boolean, signal: AbortSignal) =>
       pageContentSchema.parse(
         await request(
@@ -316,6 +326,7 @@ export type AppApi = ReturnType<typeof appApi>;
 const unavailable = 'Apps are unavailable right now. Try again in a moment.';
 const noAccess = 'This app is unavailable or your access changed.';
 
+/** What people read for each failure code, so server wording never reaches the page. */
 const failureMessages: Record<string, string> = {
   'invalid-request': 'Check the details and try again.',
   'sign-in-required': noAccess,
@@ -346,6 +357,7 @@ const failureMessages: Record<string, string> = {
 
 export const appFailureMessage = (code: string) => failureMessages[code] ?? unavailable;
 
+/** The message for a failed request, with `overrides` for codes whose meaning depends on the action. */
 export function failureMessage(error: unknown, overrides: Record<string, string> = {}) {
   if (!(error instanceof TableRequestError)) return unavailable;
   return overrides[error.code] ?? error.message;
