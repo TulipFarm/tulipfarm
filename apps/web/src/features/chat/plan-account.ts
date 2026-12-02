@@ -18,6 +18,10 @@ function stored(workspaceId: string, provider: PlanProvider) {
   }
 }
 
+/**
+ * The member's own accounts of a plan model's provider that are on for chats, and the one a message tries first: the
+ * last one picked here, else the first. Its other accounts on for chats, then shared plans, answer when it can't.
+ */
 export function usePlanAccount(workspaceId: string, plan: PlanProvider | undefined): PlanAccountChoice | undefined {
   const provider = plan ?? 'claude';
   const owns = useOwnPlans(workspaceId, provider, Boolean(plan));
@@ -34,7 +38,9 @@ export function usePlanAccount(workspaceId: string, plan: PlanProvider | undefin
       setPicked(current => ({ ...current, [plan]: id }));
       try {
         window.localStorage.setItem(storageKey(workspaceId, plan), id);
-      } catch {}
+      } catch {
+        /* The pick still applies until reload when storage is off. */
+      }
     },
   };
 }

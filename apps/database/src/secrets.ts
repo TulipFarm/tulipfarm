@@ -3,6 +3,10 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseError } from './config.ts';
 
+// Production database commands read and store connection secrets through a SecretStore.
+// The default store reads environment variables (database-admin-url → DATABASE_ADMIN_URL)
+// and cannot write. Point TULIPFARM_DATABASE_SECRET_STORE at a module whose default export
+// is a SecretStore to read and write a vault instead.
 export type SecretStore = {
   read(name: string): Promise<string | undefined>;
   write(name: string, value: string): Promise<void>;

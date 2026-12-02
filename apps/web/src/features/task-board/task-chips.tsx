@@ -16,6 +16,7 @@ import {
 } from '@/features/tables/actors';
 import { optionLabel, type TaskOption } from './task-data';
 
+/** `chip` is a composer pill; `property` is a flat value in the task page's side panel. */
 export type ChipLook = 'chip' | 'property';
 
 export type MenuChoice = {
@@ -27,6 +28,7 @@ export type MenuChoice = {
   disabled?: boolean | undefined;
 };
 
+/** A chip that opens a searchable menu of choices and closes when one is picked. */
 export function ChipMenu({
   look,
   name,
@@ -41,6 +43,7 @@ export function ChipMenu({
   searchable = true,
 }: {
   look: ChipLook;
+  /** What the chip sets, such as "Assignee"; it names the button and the search. */
   name: string;
   icon: ReactNode;
   text: string;
@@ -119,6 +122,7 @@ export function ActorAvatar({ actor, name, image = null }: { actor: Actor; name:
   );
 }
 
+/** Picks a person or, unless `peopleOnly`, an agent, with avatars and search. */
 export function ActorMenu({
   workspaceId,
   look,
@@ -187,6 +191,7 @@ export function ActorMenu({
   );
 }
 
+/** Picks a parent task from the tasks loaded on the board. */
 export function ParentMenu({
   look,
   tasks,

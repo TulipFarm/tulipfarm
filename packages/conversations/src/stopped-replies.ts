@@ -7,6 +7,7 @@ import { mergeSources, sourceDependenciesSchema } from './results.ts';
 
 const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
 
+/** Splits reply text into parts that each fit the part size limit. */
 export function replyParts(text: string) {
   const parts: string[] = [];
   let part = '';
@@ -32,6 +33,11 @@ const streamedSchema = z.object({
   sources: sourceDependenciesSchema,
 });
 
+/**
+ * Saves the text a stopped reply attempt had already streamed as a partial assistant reply. Its result row links it to
+ * the cancelled turn, which marks it as stopped. Narration of a tool call is already on that call's receipt, so it is
+ * not saved again. Returns the saved message's ID, or null when nothing had streamed.
+ */
 export async function keepStoppedReply(
   tx: AuthorizationTransaction,
   conversationId: string,

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { S3Client } from '@aws-sdk/client-s3';
 
+/** An in-memory S3 double that honours If-None-Match, so a key can only be written once. */
 export async function startObjectStore() {
   const objects = new Map();
   const server = createServer(async (request, response) => {
@@ -35,6 +36,7 @@ export async function startObjectStore() {
   });
   return {
     storage: { client, bucket: 'app-sources' },
+    /** Object keys under the bucket, without the bucket prefix. */
     keys: () => [...objects.keys()].map(key => key.replace(/^\/app-sources\//, '')).sort(),
     async close() {
       client.destroy();

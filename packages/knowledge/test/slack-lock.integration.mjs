@@ -10,6 +10,7 @@ import { createSlackKnowledge } from '../dist/index.js';
 
 const blocked = () => new Promise(resolve => setTimeout(resolve, 5000, 'blocked').unref());
 
+// A workspace with one active Slack source whose provider stalls on its first listing while `hold` is set.
 async function setup() {
   const db = await fixture();
   await db.platform.query(`SET search_path TO app; DROP TABLE IF EXISTS app.accounts;

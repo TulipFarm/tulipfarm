@@ -20,6 +20,7 @@ import {
   agentStaleRevisionSchema,
 } from './record-contracts.ts';
 
+/** Linked tables whose rows shaped a version 2 query result: filtered link targets, offered name choices, or a resolved reference. */
 export async function queryTargetTables(
   tx: AgentTransaction,
   call: { tool: string; tableId: string },
@@ -231,14 +232,21 @@ export async function providerSources(
 
 const ids = z.array(z.object({ id: z.uuid() }));
 type McpProvenanceCall = { tool: 'mcp.call' | 'mcp.search' | 'mcp.describe' };
+/** `actor` is who ran the call; a result listing Files items cites them as that member's, so it needs one. */
+/**
+ * A read that sent no secret is public web content; one that sent a secret stays private to the chat it ran in, and
+ * outside a chat it has no source that can carry it.
+ */
 export function apiCallSources(result: unknown, conversationId: string | null): SourceDependency[] {
   const parsed = apiCallResultSchema.parse(result);
   if (parsed.status !== 'sent') return [];
+  // Authenticated and private-host responses stay with the member who made the call.
   if (parsed.secrets.length || parsed.privateHost)
     return conversationId ? [{ kind: 'private-conversation', conversationId }] : [{ kind: 'unavailable' }];
   return [{ kind: 'public-web', url: publicSourceUrl(parsed.url) }];
 }
 
+/** A called URL as a `public-web` source, cut to its origin past 2048 characters. */
 export function publicSourceUrl(url: string) {
   return url.length <= 2048 ? url : `${new URL(url).origin}/`;
 }
@@ -322,6 +330,7 @@ export async function resultSources(
     case 'conversation.messages.read':
       return [];
     case 'files.read': {
+      // Only a task's read of a response file it kept reaches here with a source; it carries its call's sources.
       const read = taskFileReadResultSchema.safeParse(result);
       if (!read.success || !('source' in read.data)) return [];
       if (read.data.private) return [{ kind: 'unavailable' }];
@@ -370,6 +379,7 @@ export async function resultSources(
         .parse(result)
         .teams.map(item => ({ kind: 'creation-team', teamId: item.id, authority: 'agent' }));
     case 'agents.list':
+      // Archived agents fail current-agent source checks; like workflows.list, the archived list records none.
       if (call.archived) return [];
       return z
         .object({ agents: z.array(z.object({ id: z.uuid(), savedRevision: z.string() })) })
@@ -533,6 +543,7 @@ export async function resultSources(
     case 'browser.handoff':
     case 'browser.signIn':
     case 'browser.upload':
+    // Tasks tools record their own sources through invokeWithSources.
     case 'tasks.list':
     case 'tasks.get':
     case 'tasks.create':

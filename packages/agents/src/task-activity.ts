@@ -66,8 +66,11 @@ class ActiveWork {
 }
 
 export type TaskWork = ActiveWork;
+// Admission resolves after commit. Borrowed batch work has a per-call clock for
+// synchronous settlement, but only the batch owner performs final cleanup.
 export const withTaskWork = ActiveWork.run;
 
+// Callers hold the task lock. An expired reservation remains charged after worker loss.
 export async function activeTaskWork(tx: AgentTransaction, taskId: string) {
   await tx.client.query(
     `UPDATE ${relation(tx, 'tf_agent_task_activity')} SET status='abandoned' WHERE task_id=$1 AND status='running' AND expires_at<=clock_timestamp()`,

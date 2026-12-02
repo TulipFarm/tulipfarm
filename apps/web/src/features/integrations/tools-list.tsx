@@ -8,13 +8,16 @@ export type ToolRowView = {
   description: string;
   off?: boolean;
   badges?: ReactNode;
+  /** A switch before the title, for tools people can turn on and off. */
   control?: ReactNode;
+  /** A setting after the description, such as whether the tool asks first. */
   setting?: ReactNode;
   details?: ReactNode;
 };
 
 const shown = 5;
 
+/** One group of tools, such as "Reads data". Long groups show five tools and a button for the rest. */
 export function ToolGroup({
   id,
   title,
@@ -26,6 +29,7 @@ export function ToolGroup({
   title: string;
   note: string;
   rows: ToolRowView[];
+  /** Show every row, as while searching. */
   expanded?: boolean;
 }) {
   const [all, setAll] = useState(false);

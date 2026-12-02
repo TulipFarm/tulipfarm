@@ -1,3 +1,10 @@
+// The application configuration contract: every environment variable that the api,
+// worker, storage-worker, snippet-broker, gateway, and database setup read, plus the Compose
+// inputs of the self-hosted stack. Applications read plain environment variables only;
+// operators deliver them with any tool. `pnpm config:docs` renders
+// self-host/.env.example from this list, and
+// tooling/check-settings-registry.test.mjs fails when source reads an undeclared name.
+
 import { featureFlags } from './feature-flags.ts';
 
 export const settingServices = [
@@ -6,12 +13,19 @@ export const settingServices = [
   'storage-worker',
   'render-worker',
   'browser-host',
+  'snippet-broker',
   'gateway',
   'database',
   'compose',
 ] as const;
 export type SettingService = (typeof settingServices)[number];
 
+/**
+ * - required: every deployment must set it.
+ * - production: required when NODE_ENV=production; development has a fallback.
+ * - conditional: required only when the related feature is configured.
+ * - optional: has a default or turns a feature off when unset.
+ */
 export type SettingRequirement = 'required' | 'production' | 'conditional' | 'optional';
 
 export const settingGroups = [
@@ -30,6 +44,7 @@ export const settingGroups = [
   'GitHub',
   'Google Workspace',
   'Atlassian',
+  'Social publishing',
   'Slack',
   'Workspace MCP',
   'Secrets',
@@ -84,12 +99,17 @@ export type Setting = {
   readonly group: SettingGroup;
   readonly services: readonly SettingService[];
   readonly requirement: SettingRequirement;
+  /** Secret values must come from a secret store; application secrets also accept <NAME>_FILE. */
   readonly secret: boolean;
   readonly default?: string;
   readonly description: string;
+  /** Overrides the requirement label in the operator table, such as "One sign-in method". */
   readonly requirementNote?: string;
+  /** Compose containers or build steps, when they differ from the application services. */
   readonly usedBy?: string;
+  /** Written by `self-host:setup` into the per-service env files. */
   readonly generated?: true;
+  /** Listed in self-host/.env.example. */
   readonly selfHost?: {
     readonly section: SelfHostSection;
     readonly example?: string;
@@ -98,7 +118,13 @@ export type Setting = {
   };
 };
 
-const all = ['api', 'worker', 'storage-worker', 'database'] as const satisfies readonly SettingService[];
+const all = [
+  'api',
+  'worker',
+  'storage-worker',
+  'snippet-broker',
+  'database',
+] as const satisfies readonly SettingService[];
 const apps = ['api', 'worker', 'storage-worker'] as const satisfies readonly SettingService[];
 const apiWorker = ['api', 'worker'] as const satisfies readonly SettingService[];
 
@@ -125,6 +151,20 @@ function keyring(prefix: string, protects: string, services: readonly SettingSer
       requirement: 'optional',
       secret: true,
       description: `JSON map of retired key IDs to keys for ${protects}. Used only to decrypt.`,
+    },
+  ];
+}
+
+function socialPlatformApp(prefix: string, product: string, tiers: readonly string[]): Setting[] {
+  return [
+    ...oauthClient(prefix, product, 'Social publishing', apiWorker, false),
+    {
+      name: `${prefix}_ACCESS_TIER`,
+      group: 'Social publishing',
+      services: apiWorker,
+      requirement: 'conditional',
+      secret: false,
+      description: `${product} access tier the app is approved for: ${tiers.map(tier => `\`${tier}\``).join(' or ')}. Limits the offered actions.`,
     },
   ];
 }
@@ -165,6 +205,7 @@ function oauthClient(
 }
 
 export const settings: readonly Setting[] = [
+  // Compose interpolation inputs. Applications never read these directly.
   {
     name: 'TULIPFARM_PUBLIC_URL',
     group: 'Self-hosted stack',
@@ -317,7 +358,7 @@ export const settings: readonly Setting[] = [
   {
     name: 'HOST',
     group: 'Runtime',
-    services: ['api', 'gateway'],
+    services: ['api', 'snippet-broker', 'gateway'],
     requirement: 'optional',
     secret: false,
     default: '127.0.0.1',
@@ -326,11 +367,21 @@ export const settings: readonly Setting[] = [
   {
     name: 'PORT',
     group: 'Runtime',
-    services: ['api', 'gateway'],
+    services: ['api', 'snippet-broker', 'gateway'],
     requirement: 'optional',
     secret: false,
-    default: '3001 (api), 3002 (gateway)',
+    default: '3001 (api), 8090 (snippet-broker), 3002 (gateway)',
     description: 'Listen port.',
+  },
+  {
+    name: 'CHAT_DISPATCH_GRACE_MS',
+    group: 'Runtime',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    default: '5000',
+    description:
+      'How long a chat reply started on send may stay unclaimed before the background sweep starts it again.',
   },
   {
     name: 'TULIPFARM_API_ROLE',
@@ -351,6 +402,16 @@ export const settings: readonly Setting[] = [
     default: '300',
     description:
       'Requests one client address may make per minute before the API answers 429. Raise it only for a load test.',
+  },
+  {
+    name: 'API_USER_RATE_LIMIT_MULTIPLIER',
+    group: 'Runtime',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    default: '1',
+    description:
+      'Multiplies the per-user limits on writes such as creating chats and sending messages. Raise it only for a load test.',
   },
   {
     name: 'API_PROXY_MODE',
@@ -453,6 +514,15 @@ export const settings: readonly Setting[] = [
     requirement: 'optional',
     secret: false,
     description: 'Marketing website origin allowed by CORS. Defaults to WEB_ORIGIN in production.',
+  },
+  {
+    name: 'PUBLIC_GUIDE_ORIGINS',
+    group: 'Public origins',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    default: 'http://localhost:5100,http://127.0.0.1:5100',
+    description: 'Comma-separated origins allowed to call the public guide API.',
   },
   {
     name: 'HUNTSMAN_ENDPOINT',
@@ -1320,6 +1390,16 @@ export const settings: readonly Setting[] = [
       'Local development only: the web app signs in as the mock dev user (`dev@tulipfarm.test`) instead of showing the login page. `false` shows the login page. Never applies in production, with an email transport, or off loopback.',
   },
   {
+    name: 'TULIPFARM_DEV_ENV_FILE',
+    group: 'Sign-in',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    default: '~/.tulipfarm/dev.env',
+    description:
+      "Local development only: the machine-wide file every worktree's API reads for `TULIPFARM_DEV_PLAN_CLAUDE_TOKEN` and `TULIPFARM_DEV_PLAN_COPILOT_TOKEN` (or `..._TOKEN_COMMAND`, a command that prints one). With a token, each member's own plan connects the first time their models load. Applies only where local sign-in does.",
+  },
+  {
     name: 'AUTH_METHODS',
     group: 'Sign-in',
     services: ['api'],
@@ -1477,6 +1557,24 @@ export const settings: readonly Setting[] = [
       'Numeric ID of the GitHub App that sends webhooks to `/v1/github/knowledge/events`. Unset disables GitHub webhooks; GitHub Knowledge then relies on polling.',
   },
   {
+    name: 'GITHUB_WEBHOOK_SECRET',
+    group: 'GitHub',
+    services: ['api'],
+    requirement: 'conditional',
+    secret: true,
+    description: 'Webhook secret of that GitHub App, 32 to 4096 characters. Required with `GITHUB_WEBHOOK_APP_ID`.',
+  },
+  {
+    name: 'GITHUB_KNOWLEDGE_RECHECK_MINUTES',
+    group: 'GitHub',
+    services: ['worker'],
+    requirement: 'optional',
+    secret: false,
+    default: '10',
+    description:
+      'Minutes a GitHub Knowledge source waits after a clean sync before it checks GitHub again, 1 to 1440. Webhooks start a sync sooner. It is also how old the last full pass may get before the next pass is full again, which catches missed events and deletions; at the default every pass is full.',
+  },
+  {
     name: 'GITHUB_WEBHOOK_DELIVERY_RETENTION_HOURS',
     group: 'GitHub',
     services: ['api'],
@@ -1514,6 +1612,15 @@ export const settings: readonly Setting[] = [
     secret: false,
     description: 'JSON list of trusted Atlassian MCP operations and contract digests.',
   },
+  ...socialPlatformApp('SOCIAL_LINKEDIN', 'LinkedIn', ['share', 'community-management']),
+  ...socialPlatformApp('SOCIAL_YOUTUBE', 'YouTube', ['unverified', 'verified']),
+  ...socialPlatformApp('SOCIAL_FACEBOOK', 'Facebook', ['standard', 'advanced']),
+  ...socialPlatformApp('SOCIAL_INSTAGRAM', 'Instagram', ['standard', 'advanced']),
+  ...socialPlatformApp('SOCIAL_THREADS', 'Threads', ['standard', 'advanced']),
+  ...socialPlatformApp('SOCIAL_PINTEREST', 'Pinterest', ['trial', 'standard']),
+  ...socialPlatformApp('SOCIAL_TIKTOK', 'TikTok', ['unaudited', 'audited']),
+  ...socialPlatformApp('SOCIAL_X', 'X', ['paid']),
+  ...socialPlatformApp('SOCIAL_REDDIT', 'Reddit', ['paid']),
 
   {
     name: 'SLACK_CONFIGURATION',
@@ -1522,6 +1629,15 @@ export const settings: readonly Setting[] = [
     requirement: 'conditional',
     secret: true,
     description: 'Slack app JSON, including the client and signing secrets.',
+  },
+  {
+    name: 'SLACK_INTAKE_ENABLED',
+    group: 'Slack',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    default: 'false',
+    description: '`true` accepts Slack events.',
   },
   {
     name: 'SLACK_OUTBOUND_ENABLED',
@@ -1594,6 +1710,93 @@ export const settings: readonly Setting[] = [
     description:
       'Private hosts that agent API calls and secret destinations may reach: comma-separated `host[:port][;http]` entries of exact lower-case host names, such as `billing.internal:8443,metrics.lan;http`. Without a port only the default port is allowed; `;http` also allows plain HTTP. A listed host may resolve to any address, including loopback, and every workspace on this server can reach it. IP addresses and wildcards fail startup. Unset allows public hosts only.',
     selfHost: { section: 'optional', example: 'billing.internal:8443,metrics.lan;http', commented: true },
+  },
+
+  {
+    name: 'SKILL_SCRIPTS_ENABLED',
+    group: 'Skills and code steps',
+    services: ['api', 'worker', 'snippet-broker'],
+    requirement: 'optional',
+    secret: false,
+    default: 'false',
+    description: '`true` runs skill scripts through the snippet broker.',
+  },
+  {
+    name: 'SNIPPET_BROKER_URL',
+    group: 'Skills and code steps',
+    services: apiWorker,
+    requirement: 'conditional',
+    secret: false,
+    description: 'Snippet broker URL.',
+  },
+  {
+    name: 'SNIPPET_BROKER_TOKEN',
+    group: 'Skills and code steps',
+    services: apiWorker,
+    requirement: 'conditional',
+    secret: true,
+    description: 'Bearer token shared with the snippet broker.',
+  },
+  {
+    name: 'SKILL_BROKER_STATUS_URL',
+    group: 'Skills and code steps',
+    services: apiWorker,
+    requirement: 'conditional',
+    secret: false,
+    description: 'Snippet broker status URL.',
+  },
+  {
+    name: 'SNIPPET_ALLOW_LOCAL_HTTP',
+    group: 'Skills and code steps',
+    services: apiWorker,
+    requirement: 'optional',
+    secret: false,
+    default: 'false',
+    description: '`true` allows a plain-HTTP broker URL for local development.',
+  },
+  {
+    name: 'SNIPPET_BROKER_TOKEN_FILE',
+    group: 'Skills and code steps',
+    services: ['snippet-broker'],
+    requirement: 'required',
+    secret: false,
+    description: 'Path to the file holding the broker token.',
+  },
+  {
+    name: 'SNIPPET_IMAGE',
+    group: 'Skills and code steps',
+    services: ['snippet-broker'],
+    requirement: 'required',
+    secret: false,
+    description:
+      'Container image that runs snippets. If the broker runs in a container, mount its `TMPDIR` at the same host path, because the host Docker daemon mounts skill packages from there.',
+  },
+  {
+    name: 'SNIPPET_DATABASE',
+    group: 'Skills and code steps',
+    services: ['snippet-broker'],
+    requirement: 'optional',
+    secret: false,
+    default: '/data/jobs.sqlite',
+    description: 'SQLite job database path.',
+  },
+  {
+    name: 'SNIPPET_RUNTIME',
+    group: 'Skills and code steps',
+    services: ['snippet-broker'],
+    requirement: 'optional',
+    secret: false,
+    default: 'runsc',
+    description: 'Container runtime: `runsc` or `runc`.',
+  },
+  {
+    name: 'SNIPPET_ALLOW_LOCAL_RUNC',
+    group: 'Skills and code steps',
+    services: ['snippet-broker'],
+    requirement: 'optional',
+    secret: false,
+    default: 'false',
+    description: '`true` allows the `runc` runtime for local development.',
   },
 
   {
@@ -1850,6 +2053,7 @@ export const settings: readonly Setting[] = [
 ];
 
 export const settingsByName: ReadonlyMap<string, Setting> = new Map(settings.map(setting => [setting.name, setting]));
+/** Secret application settings: each also accepts <NAME>_FILE. Compose inputs are interpolated, not read by applications. */
 export const secretSettingNames: readonly string[] = settings
   .filter(setting => setting.secret && !setting.services.includes('compose'))
   .map(setting => setting.name);

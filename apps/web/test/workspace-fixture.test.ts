@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createWorkspaceFixture, workspaceShellReads, serveWorkspaceShellEvent } from './workspace.fixture.ts';
+import { createWorkspaceFixture, workspaceShellReads, serveWorkspaceShellEvent } from './workspace.fixture.mjs';
 import { budStateSchema } from '@tulipfarm/conversations/bud-contracts';
 
 test('browser workspace fixtures reject invalid and reserved routes before navigation', () => {

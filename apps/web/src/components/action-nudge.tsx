@@ -13,17 +13,21 @@ function readDismissed(id: string) {
   }
 }
 
+/** Remembers in this browser that a nudge was dismissed, so it never shows again. Scope `id` to the user and workspace. */
 export function useNudge(id: string) {
   const [dismissed, setDismissed] = useState(() => readDismissed(id));
   const dismiss = () => {
     try {
       localStorage.setItem(storageKey(id), '1');
-    } catch {}
+    } catch {
+      // Still hide it for this visit when the browser blocks storage.
+    }
     setDismissed(true);
   };
   return { dismissed, dismiss };
 }
 
+/** A dismissible button that suggests one next action, for example in the workspace header. */
 export function ActionNudge({
   icon: Icon,
   label,

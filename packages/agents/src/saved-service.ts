@@ -33,6 +33,7 @@ import { listSkills } from './skills.ts';
 import { createWorkflows } from '@tulipfarm/workflows';
 import { effectiveAgentScope, tableAccessTeams } from './data-scope.ts';
 
+/** The workflows service in the agent's own transaction, so trigger workflows change with the agent or not at all. */
 const linkedWorkflows = (transaction: AgentTransaction & { commonVersion: number }, workspaceId: string) =>
   createWorkflows({
     transaction: async (id, range, operation) => {
@@ -152,6 +153,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
           if (!(error instanceof AccessDenied)) throw error;
         }
       }
+      // Newest first, the order task admission uses when a task does not pin an activation.
       const activations = z
         .array(z.object({ id: z.uuid(), revision: z.string(), scope: scopeSchema }))
         .parse(
@@ -425,6 +427,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
         `UPDATE ${relation(transaction, 'tf_agents')} SET deleted_at = now(), enabled = false, owning_team_id = NULL WHERE id = $1`,
         [agentId],
       );
+      // A deleted agent's eval set, cases, runs and results go with it.
       await transaction.client.query(`DELETE FROM ${relation(transaction, 'tf_agent_eval_sets')} WHERE agent_id = $1`, [
         agentId,
       ]);
@@ -493,6 +496,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
         `INSERT INTO ${relation(transaction, 'tf_audit_events')} (id, actor_id, operation, subject_id) VALUES ($1,$2,'agent.restore',$3)`,
         [randomUUID(), actor.membershipId, agentId],
       );
+      // Like the agent, its trigger workflows come back disabled.
       await linkedWorkflows(transaction, workspaceId).restoreForAgent(workspaceId, actor.membershipId, agentId);
       await recordDefinitionRecommendationChanges(transaction, 'agent', agentId, before);
       return { restored: true };

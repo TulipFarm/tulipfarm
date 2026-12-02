@@ -28,6 +28,7 @@ async function readTasksTable(workspaceId: string, signal: AbortSignal) {
   return tasksTableSchema.parse(value).tableId;
 }
 
+/** Which table holds the workspace's tasks, or null when the workspace has none. */
 export const useTasksTableRead = (workspaceId: string) =>
   useFeatureRead({
     key: ['tasks-table', workspaceId] as const,
@@ -35,6 +36,7 @@ export const useTasksTableRead = (workspaceId: string) =>
     staleTime: 5 * 60_000,
   });
 
+/** The Tasks table's definition and what the person may do with its rows. */
 export function useTasksTable(api: TableApi, tableId: string) {
   const detail = useTableDetail(api, tableId);
   const state = detail.state.kind === 'ready' ? detail.state.data : null;
@@ -61,6 +63,7 @@ export function useTasksTable(api: TableApi, tableId: string) {
   };
 }
 
+/** The newest tasks, shared by the board, the task page and the composer's Parent task chip. */
 export function useTaskRows(api: TableApi, table: TableDefinition | null) {
   return useFeatureRead({
     key: [...tableKeys.records(table?.id ?? ''), 'task-board', table?.revision ?? null] as const,
@@ -70,6 +73,7 @@ export function useTaskRows(api: TableApi, table: TableDefinition | null) {
   });
 }
 
+/** Rereads at once when the person comes back to the tab or window, instead of waiting for the next poll. */
 export function useRefreshOnReturn(refresh: () => void) {
   const latest = useRef(refresh);
   latest.current = refresh;
@@ -89,8 +93,10 @@ export function useRefreshOnReturn(refresh: () => void) {
 const live = (activity: TaskActivity | undefined) =>
   Boolean(activity?.tasks.some(task => task.runState === 'queued' || task.runState === 'working'));
 
+/** Agent progress on tasks, checked every 2 seconds while an agent is busy and every 5 otherwise. */
 export function useTaskActivity(workspaceId: string) {
   const busy = useRef(false);
+  // A stable interval: a new function on each render would restart the poll timer before it fires.
   const interval = useCallback(() => (busy.current ? 2000 : 5000), []);
   return useFeatureRead({
     key: ['task-board', 'activity', workspaceId] as const,

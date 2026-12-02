@@ -55,8 +55,13 @@ const legacyModelSchema = z
   })
   .readonly();
 
+/**
+ * Frozen record of the models and prices served before the model catalog file, for verifying the bundles, runs and
+ * receipts they produced. Never configuration: deployments serve the models of their catalog file.
+ */
 export const legacyModels = Object.freeze(z.array(legacyModelSchema).parse(legacy.models));
 
+/** The mapping (revision `families-2026-10-19.1`, prices `prices-2026-10-19.1`) of the frozen record above. */
 export const initialModelMapping = modelMappingSchema.parse(legacy.mapping);
 
 export const qualifiedModelRouteSchema = z
@@ -84,6 +89,7 @@ export const resolvedModelShapeSchema = z
     rates: z.array(modelPriceSchema).min(1).readonly(),
   })
   .readonly();
+/** A resolution of the initial mapping, checked against the frozen record. */
 export const resolvedModelSchema = resolvedModelShapeSchema
   .superRefine((value, ctx) => {
     const model = legacyModels.find(candidate => candidate.id === value.modelId);
@@ -113,6 +119,7 @@ export class ModelResolutionError extends Error {
   }
 }
 
+/** Resolves a family through a mapping of the frozen record, as receipts made before server bundles were. */
 export function resolveModelFamily(input: {
   familyId: string;
   mapping: unknown;

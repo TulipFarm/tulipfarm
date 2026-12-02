@@ -14,6 +14,9 @@ import { filterGitHubRepositories } from './github-repositories';
 import { CommandFeedback, useCommand } from './slack-knowledge-shared';
 import { GitHubRepositoryChoices } from './github-repository-choices';
 
+/**
+ * Opt-out settings for one source: every repository and content kind is indexed unless a member leaves it out here.
+ */
 export function GitHubSourceSettings({
   api,
   source,
@@ -28,6 +31,7 @@ export function GitHubSourceSettings({
   const formId = useId();
   const repositories = source.repositories ?? [];
   const all = source.selection.scope === 'all';
+  // An all-repositories source always skips forks, so their rows can't be included and aren't counted.
   const skipped = (item: (typeof repositories)[number]) => all && item.fork;
   const choosable = repositories.filter(item => !skipped(item));
   const [content, setContent] = useState(() => githubContentValue(source.selection));

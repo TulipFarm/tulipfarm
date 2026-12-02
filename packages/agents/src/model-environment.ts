@@ -31,6 +31,12 @@ const maxPlanBundles = 1000;
 type Environment = ReturnType<typeof buildModelEnvironment>;
 const environments = new WeakMap<ServedModelCatalog, Map<string, Environment>>();
 
+/**
+ * The served models of the model catalog (see `loadModelCatalog`) as a server bundle, with the inference route of each:
+ * the model's first route whose provider key is set. Throws when the catalog or its environment is invalid.
+ *
+ * Built once per served catalog and set of credentials, and frozen, since callers resolve models on every request.
+ */
 export function modelEnvironment(env: NodeJS.ProcessEnv = process.env): Environment {
   const catalog = loadModelCatalog(env);
   const credentials = catalog.models.map(model => env[model.route.apiKeyEnv]?.trim());
@@ -51,13 +57,15 @@ function buildModelEnvironment(catalog: ServedModelCatalog, credentials: readonl
       endpoint: model.route.endpoint,
       model: model.route.model,
       maxOutputTokens: route.maxOutputTokens,
+      // Catalog models may share a deployment with different capabilities, so the route carries its own model's.
       ...(model.capabilities ? { capabilities: model.capabilities } : {}),
     };
     const inference = inferenceRouteSchema.safeParse(
       model.route.type === 'azure'
         ? { ...common, provider: 'azure', auth: { kind: 'api-key', value: credential } }
         : isPlanProvider(model.route.type)
-          ? { ...common, provider: model.route.type }
+          ? // The member's access token is added per reply; see `inferenceRouteSchema`.
+            { ...common, provider: model.route.type }
           : { ...common, provider: model.route.type, apiKey: credential },
     );
     if (!inference.success)
@@ -66,6 +74,7 @@ function buildModelEnvironment(catalog: ServedModelCatalog, credentials: readonl
     return { familyId: model.id, route, inference: Object.freeze(inference.data) };
   };
   const configured = entries.map((entry, index) => configure(entry, credentials[index]));
+  // Models a member's plan lists that the catalog does not name each get a bundle of their own, built on first use.
   const planBundles = new Map<string, { bundle: typeof bundle; item: (typeof configured)[number] }>();
   const planBundle = (familyId: string) => {
     const cached = planBundles.get(familyId);
@@ -88,6 +97,7 @@ function buildModelEnvironment(catalog: ServedModelCatalog, credentials: readonl
   const defaultFamily = catalog.defaultModel.id;
   const paused = (familyId: string) => catalog.model(familyId)?.paused ?? false;
   const binding = (resolution: ResolvedModel) => {
+    // A run admitted elsewhere may name a plan model this process has not built yet.
     planBundle(resolution.familyId);
     return (
       [...configured, ...planItems()].find(
@@ -132,12 +142,18 @@ function buildModelEnvironment(catalog: ServedModelCatalog, credentials: readonl
         throw error;
       }
     },
+    /**
+     * `bundles` supplies the bundles of earlier configurations, so runs bound to them can finish and settle, and keeps
+     * the bundles of plan models runs are admitted on. `plans` gives a run's member their plans; without it, or without
+     * a member, a run on a plan model stops for lack of one.
+     */
     continuity(
       health: (deploymentKey: (resolution: ResolvedModel) => string) => ModelRouteHealth,
       bundles?: Pick<ModelBundleStore, 'read'> & Partial<Pick<ModelBundleStore, 'register'>>,
       plans?: MemberPlanAccess,
     ): ModelContinuity {
       const registered = new Set<string>();
+      /** Runs a plan model's decision on the member's plans in turn, stopping when none can answer. */
       const planDecision = async (
         familyId: string,
         route: Extract<InferenceRoute, { provider: PlanRouteProvider }>,
@@ -146,6 +162,7 @@ function buildModelEnvironment(catalog: ServedModelCatalog, credentials: readonl
         signal: AbortSignal,
         member: RunMember,
       ): Promise<InferenceResult> => {
+        // Without a member's token the decision fails with the plan's member-required reason.
         if (!member.membershipId || !plans) return inferDecision({ ...route, timeoutMs }, input, signal);
         const deadline = Date.now() + timeoutMs;
         const access = await plans({
@@ -195,6 +212,7 @@ function buildModelEnvironment(catalog: ServedModelCatalog, credentials: readonl
           if (!plan) return { bundle, activationRevision: 0 };
           const active = { bundle: plan.bundle, activationRevision: 0 };
           if (!bundles?.register || registered.has(plan.bundle.id)) return active;
+          // Another process may settle the run, so it must be able to read the plan model's bundle back.
           return bundles.register(plan.bundle).then(() => {
             registered.add(plan.bundle.id);
             return active;
@@ -216,6 +234,7 @@ function buildModelEnvironment(catalog: ServedModelCatalog, credentials: readonl
         budgetPicoUsd: () => runBudgetPicoUsd,
         defaultFamily: () => defaultFamily,
         paused,
+        // A plan model never falls back, and is never a fallback.
         fallbacks: familyId =>
           isPlanFamily(familyId)
             ? []

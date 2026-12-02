@@ -12,6 +12,7 @@ import {
 import type { ObjectWriter } from './objects.ts';
 import type { Renderer } from './render.ts';
 
+/** Draws a plan document's diagrams, lays out its page and prints it. Needs no database. */
 export async function renderDocument(renderer: Renderer, job: PlanDocumentRenderJob) {
   const diagrams = planDocumentDiagrams(job.model);
   const diagramSvgs = await renderer.diagrams(diagrams);

@@ -1,3 +1,11 @@
+// Checks every hosted server in apps/*.json and records what it found:
+// - `remote.checked` moves to today when the server answers.
+// - `remote.unreachableSince` is set when it doesn't, and cleared when it answers again.
+// - `remote.auth` is filled in when it is `unknown`. A different answer for a known value is only reported,
+//   because a person chose it. A server that answers without a token but also offers OAuth isn't reported:
+//   that answer can't tell whether its tools need a key, OAuth or nothing.
+// Servers whose address differs per account (`remote.variables`) are skipped.
+// Usage: node scripts/probe.mjs [app-id ...]
 import { appendFileSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 
 const folder = new URL('../apps/', import.meta.url);
@@ -28,12 +36,14 @@ const protectedResource = async url => {
     const response = await request(`${origin}${path}`, { headers: { accept: 'application/json' } });
     if (response?.ok && (await response.json().catch(() => null))?.authorization_servers) return true;
   }
+  // Servers written to the 2025-03-26 spec publish only authorization-server metadata.
   const legacy = await request(`${origin}/.well-known/oauth-authorization-server`, {
     headers: { accept: 'application/json' },
   });
   return Boolean(legacy?.ok && (await legacy.json().catch(() => null))?.authorization_endpoint);
 };
 
+/** @returns {Promise<'oauth' | 'oauth-optional' | 'api-key' | 'none' | 'unreachable'>} */
 export const probe = async ({ url: template, transport }) => {
   const url = template.replaceAll('{key}', 'probe');
   const response =
@@ -51,6 +61,7 @@ export const probe = async ({ url: template, transport }) => {
     return challenge.includes('resource_metadata') || (await protectedResource(url)) ? 'oauth' : 'api-key';
   }
   if (!response.ok) return 'unreachable';
+  // Some servers answer without a token but offer sign-in for their full tools, or require it on each call.
   return (await protectedResource(url)) ? 'oauth-optional' : 'none';
 };
 

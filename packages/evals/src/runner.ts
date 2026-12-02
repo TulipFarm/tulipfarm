@@ -11,13 +11,18 @@ import {
 import { EvalCapReached, type Caps } from './caps.ts';
 import { message } from './effects.ts';
 
+/** Counts the model requests and usage of one reply, and enforces the run's caps. */
 export interface EvalMeter {
+  /** Call before each model request. Throws `EvalCapReached` when the run is out of requests or money. */
   request(): void;
+  /** Call with each finished request's usage. */
   usage(usage: Omit<Usage, 'requests'>): void;
 }
 
+/** A reply as the driver saw it. `status` is null when the reply's structure does not decide it. */
 export type DriverTranscript = Omit<Transcript, 'status'> & { status: CompletionStatus | null };
 
+/** Sends one case to the agent under test and returns what its reply did. */
 export type EvalDriver = (input: {
   evalCase: EvalCase;
   model: string;
@@ -32,13 +37,16 @@ export interface RunEvalsInput {
   repeats: number;
   driver: EvalDriver;
   caps: Caps;
+  /** The AI judge's model. Without one, judge checks fail with a reason. */
   judge?: JudgeModel;
   signal?: AbortSignal;
+  /** Called after each case × repeat × model, for progress and storage. */
   onResult?(result: CaseResult): Promise<void> | void;
 }
 
 export type RunStop = { reason: 'cap'; cap: EvalCapReached['cap']; message: string } | { reason: 'cancelled' };
 
+// The chat runtime may catch a cap error and end the turn without a reply, so the meter also records it for the runner.
 function meterInto(caps: Caps, usage: Usage, reached: { cap: EvalCapReached | null }): EvalMeter {
   return {
     request() {
@@ -59,6 +67,7 @@ function meterInto(caps: Caps, usage: Usage, reached: { cap: EvalCapReached | nu
   };
 }
 
+/** Runs every case × repeat × model in order and grades each reply. A cap stops the whole run. */
 export async function runEvals(input: RunEvalsInput) {
   const results: CaseResult[] = [];
   const agentUsage = emptyUsage();

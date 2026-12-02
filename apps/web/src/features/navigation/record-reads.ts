@@ -28,6 +28,7 @@ function apis(workspaceId: string) {
 
 let cached: { workspaceId: string; apis: ReturnType<typeof apis> } | undefined;
 
+/** The first read each record page makes, so a link's intent can start it under the same key. */
 export function recordRead(workspaceId: string, section: RecordSection, id: string): FeatureReadOptions<unknown> {
   if (cached?.workspaceId !== workspaceId) cached = { workspaceId, apis: apis(workspaceId) };
   const api = cached.apis;

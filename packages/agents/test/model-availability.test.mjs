@@ -138,11 +138,13 @@ test('a plan model the catalog offers is available, but never to a specialist st
     ANTHROPIC_API_KEY: 'test-placeholder',
     OPENAI_API_KEY: 'test-placeholder',
   });
+  // A model the member's plan lists but the catalog does not name, such as one an agent prefers.
   const listed = 'chatgpt-gpt-6--1-sol';
   assert.equal(await modelFamilyEnabled(tx, 'chatgpt-luna'), true);
   assert.equal(await modelFamilyEnabled(tx, listed), true);
   assert.ok((await modelAvailability(tx, [listed])).some(row => row.familyId === listed));
   assert.ok(!(await modelAvailability(tx)).some(row => row.familyId === listed));
+  // A specialist step carries no member's plan token, so a plan model never serves one.
   assert.equal(await stepFamilyAvailable(tx, 'chatgpt-luna'), false);
   assert.equal(await stepFamilyAvailable(tx, 'claude-sonnet'), true);
 });

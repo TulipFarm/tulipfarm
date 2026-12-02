@@ -45,6 +45,10 @@ import type { PlanAccountChoice } from './plan-account';
 import { ModelPicker } from './model-picker';
 import type { PlanUsage } from './plan-usage';
 
+/**
+ * `plan` marks a model billed to the member's own or a shared ChatGPT, Claude or Copilot plan; `planUsage` is what
+ * that plan's replies last said about its usage limit.
+ */
 export type ComposerModel = Model & {
   disabled?: boolean;
   unavailableReason?: string;
@@ -54,6 +58,7 @@ export type ComposerModel = Model & {
 
 type ComposerProps = {
   compact?: boolean;
+  /** Lines the empty message shows before it grows; `1` once a conversation has started. */
   minRows?: number | undefined;
   content: ChatDraft;
   inputRef?: Ref<RichTextEditorHandle>;
@@ -71,6 +76,7 @@ type ComposerProps = {
   model: ComposerModel | null;
   models: readonly ComposerModel[];
   onModelChange: (id: string) => void;
+  /** The plan account a plan model answers with first. */
   planAccount?: PlanAccountChoice | undefined;
   persona?: {
     value: Persona | null;
@@ -84,7 +90,9 @@ type ComposerProps = {
   codeAgentPicker?: ReactNode;
   sendDisabledReason?: string | undefined;
   scope?: ((disabled: boolean) => ReactNode) | undefined;
+  /** Offers the three things a file can become here, so a person knows before choosing whether this chat reads it. */
   extensions?: Extensions;
+  /** Suggestions anchored above the message field. */
   picker?:
     | {
         id: string;
@@ -133,6 +141,7 @@ export function Composer({
   const panelOpen = !compact && !!picker?.panel;
   useLayoutEffect(() => {
     const bounds = form.current?.getBoundingClientRect();
+    // A composer near the top of a short screen has no room above it, so suggestions open below.
     if (panelOpen && bounds) setPanelBelow(bounds.top < 320 && window.innerHeight - bounds.bottom > bounds.top);
   }, [panelOpen]);
   const errorId = useId();
@@ -150,6 +159,7 @@ export function Composer({
   };
   const [dragging, setDragging] = useState(false);
   const dropsFiles = (event: DragEvent) => !compact && event.dataTransfer.types.includes('Files');
+  // Capture runs before the editor, which would otherwise let the browser open a dropped file.
   const dragOver = (event: DragEvent) => {
     if (!dropsFiles(event)) return;
     event.preventDefault();
@@ -436,6 +446,7 @@ function PersonaPicker({
   );
 }
 
+/** The `+` menu. Upload is the only choice today; the menu leaves room for more. */
 function AddMenu({ disabled, upload }: { disabled: boolean; upload: () => void }) {
   return (
     <DropdownMenu>
@@ -465,6 +476,7 @@ function AddMenu({ disabled, upload }: { disabled: boolean; upload: () => void }
 
 type ChatMode = 'normal' | 'plan' | 'code';
 
+/** Modes control how a turn executes; an active non-default mode turns the trigger into the tinted mode button. */
 function ModeMenu({
   value,
   onChange,

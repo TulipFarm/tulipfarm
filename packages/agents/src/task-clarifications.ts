@@ -46,6 +46,10 @@ export class TaskClarificationError extends Error {
   }
 }
 
+/**
+ * Extracts an optional `CLARIFICATION:` JSON block from an agent's reply and strips it from the visible note.
+ * Accepts either a fenced JSON block right after `CLARIFICATION:` or an inline JSON object on the same line.
+ */
 export function parseClarificationBlock(text: string): {
   draft: TaskClarificationDraft | null;
   text: string;
@@ -214,6 +218,7 @@ export async function createRowClarification(
 
 export function createTaskClarifications(options: {
   runtime: AgentStorage;
+  /** Optional callback to bind a selected personal GitHub account onto the underlying agent task. */
   bindPersonalGitHubAccount?: (
     workspaceId: string,
     actor: HumanActor,
@@ -379,6 +384,7 @@ export function createTaskClarifications(options: {
         ).rows[0],
       );
 
+      // Post a clean summary comment to the task thread so the agent reads the submitted details on wake.
       const lines = row.fields
         .filter(field => normalizedAnswers[field.id] !== undefined)
         .map(field => formatAnswerLine(field, normalizedAnswers[field.id]!, accounts));
@@ -402,6 +408,7 @@ export function createTaskClarifications(options: {
         );
       }
 
+      // Wake only if the same agent is still assigned and waiting on this row; never reopen completed or reassigned work.
       if (await relationInstalled(tx.client, relation(tx, 'tf_row_assignments'))) {
         const assignment = (
           await tx.client.query(

@@ -37,6 +37,7 @@ type Item = Pick<FileSummary, 'id' | 'name' | 'kind'>;
 type Feedback = { kind: 'done' | 'failed'; text: string } | null;
 export type FinalFocus = () => HTMLElement | boolean | null;
 
+/** Names for membership and team ids. Unknown ids belong to people or teams that left the workspace. */
 export function directoryNames(directory: FileDirectory | undefined, self: string) {
   const people = new Map(directory?.members.map(member => [member.membershipId, member]));
   const teams = new Map(directory?.teams.map(team => [team.id, team.name]));
@@ -76,6 +77,7 @@ export async function copyLink(workspaceSlug: string, item: Pick<FileSummary, 'i
   }
 }
 
+/** People a caller needs to reach, such as members of a chat who can't open the file yet. */
 export type SharingInvite = { reason: string; people: { membershipId: string; name: string }[] };
 
 export function SharingDialog({

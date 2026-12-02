@@ -131,6 +131,7 @@ test(
     assert.match(card.blocks[2].elements[0].text, /^Tickets {2}\| {2}Created /);
     assert.doesNotMatch(blocksText(card), /Internal note/);
 
+    // Without read access to People, the linked person's name stays out of the card.
     const [unlinked] = await cards(outsider);
     assert.equal(unlinked.blocks[0].text.text, '*Fix login redirect loop*');
     assert.doesNotMatch(blocksText(unlinked), /Mohit/);

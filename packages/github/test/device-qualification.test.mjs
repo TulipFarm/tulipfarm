@@ -6,7 +6,7 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { toolContractDigest } from '@tulipfarm/provider-mcp';
-import { runQualification } from '../../../tooling/github-qualification.ts';
+import { runQualification } from '../../../tooling/github-qualification.mjs';
 
 const token = 'synthetic-private-oauth-token';
 const deviceCode = 'synthetic-private-device-code';

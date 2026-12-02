@@ -14,6 +14,7 @@ import { createSavedAgentService } from '../src/saved-service.ts';
 import { registerExtension } from '@tulipfarm/extensions';
 import { hostedCreditPricingExtension } from '../../workspace-storage/test/hosted-credit-pricing.mjs';
 
+// Budget and balance assertions here count whole credits, so they use the hosted price.
 await registerExtension(hostedCreditPricingExtension, { app: 'worker', env: {} });
 
 test('task pages and request search stay newest first across timestamp ties and new starts', async t => {
@@ -497,6 +498,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   });
   await t.test('agent task maxima clamp starts and continuations', async () => {
     const taskLimits = { toolCalls: 2, credits: 25, activeMilliseconds: 60000 };
+    // Configuring the agent creates its limits row; this agent was never configured.
     await db.platform.query(
       `INSERT INTO ${table('tf_agent_limits')} (agent_id,scope,task_limits) VALUES ($1,'[]',$2) ON CONFLICT (agent_id) DO UPDATE SET task_limits=EXCLUDED.task_limits`,
       [agent.agentId, JSON.stringify(taskLimits)],
@@ -519,6 +521,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       });
       assert.deepEqual((await tasks.read(w.id, user, capped.id)).limits, taskLimits);
     } finally {
+      // Later tests reopen tasks of this agent and expect its default maxima.
       await db.platform.query(`DELETE FROM ${table('tf_agent_limits')} WHERE agent_id=$1`, [agent.agentId]);
     }
   });

@@ -34,6 +34,7 @@ export type McpNetworkErrorDetail =
 export class McpNetworkError extends Error {
   readonly code: McpNetworkErrorCode;
   readonly detail: McpNetworkErrorDetail | undefined;
+  /** True once a connection to the destination was established, so the request may have reached it. */
   readonly requestSent: boolean;
   constructor(code: McpNetworkErrorCode, options: { detail?: McpNetworkErrorDetail; requestSent?: boolean } = {}) {
     super(`mcp-${code}`);
@@ -173,6 +174,7 @@ export function authenticationHeaders(auth: McpAuthentication): Record<string, s
       throw new McpNetworkError('headers-denied');
     result[name] = value;
   }
+  // Only a cookie built from saved secrets may be sent; a free-form `cookie` header stays denied above.
   if (auth.cookie !== undefined) {
     if (
       !/^[!#-+\--:<-~]+=[!#-+\--:<-~]*(?:; [!#-+\--:<-~]+=[!#-+\--:<-~]*)*$/.test(auth.cookie) ||

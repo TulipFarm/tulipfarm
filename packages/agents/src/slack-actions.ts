@@ -49,8 +49,10 @@ type Transaction = AgentTransaction & { commonVersion: number };
 type Options = Parameters<typeof createChannelProvider>[0] & {
   runtime: AgentStorage;
   audienceSources?: (tx: AgentTransaction, workspaceId: string, actor: HumanActor, runId: string) => Promise<void>;
+  /** Reads the images a run generated, so a delivered message can carry them as Slack files. */
   images?: SlackImageFiles;
 };
+/** Adds or removes a reaction as the TulipFarm app in the Slack thread a reply was started from. */
 export type SlackThreadReactions = (
   context: {
     workspaceId: string;
@@ -276,6 +278,7 @@ export function createSlackActions(options: Options) {
         if (text === 'input') continue;
         const ownChat = (source: (typeof dependencies)[number]) =>
           source.kind === 'private-conversation' && source.conversationId === draft.conversation_id;
+        // The owner approved this exact text on the draft card, so its sources, including their own memory, need current access, not public scope.
         if (text === 'reviewed') {
           await requireDraftSources(
             tx,
@@ -329,6 +332,8 @@ export function createSlackActions(options: Options) {
           dependency.kind === 'private-conversation' &&
           dependency.conversationId === conversation.conversation_id
         ) {
+          // The requester's own earlier turns may inform the send; everything those turns read stays public-only. A
+          // source the requester can no longer read was left out of the reply's context, so it is skipped, not sent.
           await requireProtectedSource(tx, actor, dependency);
           const visited = new Set([canonicalJson(dependency)]);
           await currentMember(tx, actor);
@@ -350,6 +355,7 @@ export function createSlackActions(options: Options) {
             await requireDraftSources(tx, actor, [source], visited, undefined, true);
           }
         } else if (dependency.kind === 'agent-definition' || dependency.kind === 'workspace-skill') {
+          // Every chat turn cites the workspace's agents and skills, so the chats they were drafted in stay out of the send.
           await currentMember(tx, actor);
           await lockAuthorization(tx);
           for (const source of await protectedSourceClosure(tx, [dependency], undefined, { drafts: false }))
@@ -549,6 +555,7 @@ export function createSlackActions(options: Options) {
           destination.channel,
           action,
           digest,
+          // Until migration 26 the origin trigger only accepts workflow sends that wait for approval.
           Boolean(workflow) && Number(tx.commonVersion) < 26,
           policyVersion,
           providerDigest,
@@ -734,6 +741,7 @@ export function createSlackActions(options: Options) {
         );
       if (images && message && tx.commonVersion >= 17 && (await claimRunImages(tx, message))) delivered = message;
     });
+    // Only the attempt that sent the message shares its images; a retry finds the message sent and stops above.
     if (delivered && options.images)
       await deliverRunImages(delivered, {
         transaction: operation => transaction(workspaceId, operation),
@@ -965,6 +973,7 @@ export function createSlackActions(options: Options) {
             )
           ).rows[0],
         );
+      // Installation managers configure destinations, granting sends only to teams they belong to. Admin status grants nothing.
       if (!installation || !(await canAccessSlackInstallation(tx, actor, installation.id, 'manage')))
         throw new AccessDenied();
       await requireTeamMember(tx, actor, input.teamId);
@@ -998,6 +1007,8 @@ export function createSlackActions(options: Options) {
                 installation.generation,
               ],
             );
+      // Adding a channel that was removed turns its old destination back on, keeping its id for saved workflow steps.
+      // An active destination for the channel still conflicts.
       if (!result.rowCount && input.expectedVersion === 0 && input.enabled)
         result = await tx.client.query(
           `UPDATE ${relation(tx, 'tf_slack_destinations')} SET name=$1,enabled=true,version=version+1 WHERE installation_id=$2 AND generation=$3 AND channel=$4 AND NOT enabled RETURNING id,version`,
@@ -1157,6 +1168,7 @@ export function createSlackActions(options: Options) {
       ).rows[0] ?? { sender: 'user', version: 0 },
     );
   }
+  // A turn fired by a follow-up posts as the sender saved when the follow-up was scheduled.
   async function followUpSender(tx: AgentTransaction, turnId: string) {
     if (!('commonVersion' in tx) || Number(tx.commonVersion) < 39) return undefined;
     const row = z
@@ -1172,6 +1184,7 @@ export function createSlackActions(options: Options) {
       );
     return row?.slack_sender ? { sender: row.slack_sender, version: 0 } : undefined;
   }
+  // Only the chat's owner sees or changes who posts its Slack messages.
   async function ownChat(tx: Transaction, userId: string, conversationId: string) {
     const actor = await resolveHuman(tx, userId);
     await currentMember(tx, actor);
@@ -1181,6 +1194,7 @@ export function createSlackActions(options: Options) {
     );
     if (!owned.rowCount) throw new AccessDenied();
   }
+  // The app can post only when the workspace's Slack app is installed with permission to write messages.
   async function appCanPost(tx: AgentTransaction) {
     return Boolean(
       (
@@ -1214,6 +1228,8 @@ export function createSlackActions(options: Options) {
       return { ...(await readChatSender(tx, conversationId)), appAvailable: await appCanPost(tx) };
     });
   }
+  // Chats use the sender their owner picked; workflows and agents use their saved sender choice.
+  // A chat's version is its sender version, so switching makes sends prepared under the old choice stale.
   async function agentPolicy(
     tx: AgentTransaction,
     runId: string,
@@ -1336,6 +1352,7 @@ export function createSlackActions(options: Options) {
         ).rows[0],
       );
   }
+  /** Why a workflow's Slack send was denied, as far as the run's own records tell; never Slack or message content. */
   async function deniedReason(
     workspaceId: string,
     runId: string,
@@ -1445,6 +1462,7 @@ export function createSlackActions(options: Options) {
     selectChatSender,
     taskActions,
     workflow,
+    /** Checks a Slack turn's audience for chat row drafts asked from that thread; absent outside Slack replies. */
     turnAudience: options.audienceSources,
   };
 }

@@ -30,6 +30,7 @@ const attemptSchema = z.object({
 const oauthCredentialSchema = mcpCredentialSchema.options[3];
 type RefreshClaim = { claimId: string; secretVersion: number };
 export function oauthMethods(options: WorkspaceMcpOptions, store: McpStore) {
+  // Authority changes clear refresh_claim without replacing the credential. If the provider already consumed the submitted refresh token, the retained one is unusable, so a lost claim on the same secret version requires reconnection instead of a later retry.
   async function releaseLostClaim(tx: AuthorizationTransaction, row: IntegrationRow, claim: RefreshClaim) {
     const claimId = z.uuid().parse(claim.claimId);
     if (row.refresh_claim === claimId) return false;

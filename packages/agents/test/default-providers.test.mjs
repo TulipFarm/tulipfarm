@@ -39,6 +39,7 @@ function chatBody(text, usage) {
   return { model: 'actual-model', choices: [{ finish_reason: 'stop', message: { content: text } }], usage };
 }
 
+/** Mocks fetch: records each request and answers with the next reply. */
 function provider(t, replies) {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -148,6 +149,7 @@ for (const [name, status, body, reason] of [
 const encoder = new TextEncoder();
 function sse(chunks) {
   const bytes = encoder.encode(chunks.map(chunk => `data: ${JSON.stringify(chunk)}\r\n\r\n`).join(''));
+  // Split mid-event so the reader must reassemble lines across reads.
   const parts = [bytes.slice(0, 17), bytes.slice(17, 120), bytes.slice(120)];
   let index = 0;
   return new Response(

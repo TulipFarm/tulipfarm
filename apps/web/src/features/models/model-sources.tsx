@@ -21,6 +21,7 @@ import {
 
 export { ApiKeysPane } from './byok-keys-pane';
 
+/** What the Models page shows on the right: one model source, or a workspace setting. */
 export type ModelSource =
   | 'access'
   | 'chatgpt'
@@ -100,6 +101,10 @@ function RailGroup({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
+/**
+ * The Models page layout: a rail of model sources (TulipFarm's models, AI plans, API keys) and workspace settings on
+ * the left, and the selected one's details on the right.
+ */
 export function ModelSources({
   workspaceId,
   source,
@@ -245,6 +250,7 @@ export function ModelSources({
   );
 }
 
+/** A plan another member connected and shared with the signed-in member. */
 export function SharedPlanPane({ workspaceId, connectionId }: { workspaceId: string; connectionId: string }) {
   const { read } = useSubscriptions(workspaceId);
   const people = usePeople(workspaceId);
@@ -287,6 +293,7 @@ export function SharedPlanPane({ workspaceId, connectionId }: { workspaceId: str
   );
 }
 
+/** A provider's rail line: the one account, or how many, and whether any needs sign-in again. */
 function railDetail<T extends { state: string }>(connections: readonly T[], account: (connection: T) => string | null) {
   const live = connections.filter(item => item.state !== 'not-connected' && item.state !== 'signed-out');
   if (!live.length) return 'Not connected';

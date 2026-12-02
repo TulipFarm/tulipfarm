@@ -223,6 +223,7 @@ function RemoveEntry({
   );
 }
 
+/** Lists the Files you can read, most recently changed first or matching a search, and returns the one chosen. */
 export function FilePicker({ workspaceId, onSelect }: { workspaceId: string; onSelect: (file: FileSummary) => void }) {
   const api = useMemo(() => filesApi(workspaceId), [workspaceId]);
   const [query, setQuery] = useState('');

@@ -6,6 +6,7 @@ import { createAgentAuthoringAssistance } from '../src/authoring-assistance.ts';
 import { creditGate, registerExtension, unlimitedCredits } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 
+// These tests account credits against a workspace balance, as a billing extension would.
 export const recordedUsage = [];
 if (creditGate() === unlimitedCredits) {
   await registerExtension(creditAccountExtension, { app: 'api', env: {} });

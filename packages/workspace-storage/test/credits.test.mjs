@@ -19,6 +19,7 @@ afterEach(resetExtensions);
 
 const usage = (workspace, id) => workspace.usage.get(id);
 
+// A workspace schema with the meter tables and, optionally, the credit account.
 function workspace(available) {
   const queries = [];
   const usage = new Map();
@@ -213,7 +214,9 @@ test('plan fees join each flow at the plan rate, round with its credit-paid call
     preferred,
     planAttemptId: null,
   });
+  // Reply settlement reports usage per workspace, so the fake needs a real workspace schema name.
   const schema = 'ws_6f1c2b9a4d3e4f5a8b7c6d5e4f3a2b1c';
+  // 0.6 credit of provider cost at the models rate, then a plan call whose fee is another 0.6 credit.
   const calls = id => [
     { id, modelId: 'model', pricingRevision: 'r', providerPicoUsd: '4000000000', planMilliseconds: null },
     {

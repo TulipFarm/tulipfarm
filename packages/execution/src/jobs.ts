@@ -68,6 +68,7 @@ export async function readJob(tx: ExecutionTransaction, areaId: string, jobId: s
   return job;
 }
 
+/** Caller checks current chat, source, consent and turn authority in this same transaction. */
 export async function enqueueJob(
   tx: ExecutionTransaction,
   area: ExecutionArea,

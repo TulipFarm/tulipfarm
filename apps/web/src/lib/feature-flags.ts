@@ -2,6 +2,9 @@ import { configuredFeatureFlag, type FeatureFlag, type FeatureFlagSnapshot } fro
 import { useSyncExternalStore } from 'react';
 import { apiOrigin } from './auth';
 
+// The API evaluates flags for the signed-in user and workspace (GET /v1/feature-flags), once per page
+// load for each workspace. A flag changed in the provider shows after the next reload. Until the API
+// answers, or when it fails, a flag uses its declared default for this build.
 const buildEnv = { NODE_ENV: import.meta.env.PROD ? 'production' : 'development' };
 const listeners = new Set<() => void>();
 const snapshots = new Map<string, Partial<FeatureFlagSnapshot>>();
@@ -38,6 +41,7 @@ function load(slug: string | undefined) {
     });
 }
 
+/** Evaluates flags in this workspace (by slug) from now on. */
 export function setFlagWorkspace(slug: string) {
   if (workspace === slug) return;
   workspace = slug;
@@ -47,6 +51,7 @@ export function setFlagWorkspace(slug: string) {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
+  // Child readers subscribe before the workspace page's effect names the workspace, so wait for it.
   queueMicrotask(() => load(workspace));
   return () => {
     listeners.delete(listener);

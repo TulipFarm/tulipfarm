@@ -163,12 +163,20 @@ function validateProjection(storage: SoulStorage, workspaceId: string, input: So
   return projection;
 }
 
+/**
+ * Use the exact projection descriptor from authorized, accepted database metadata.
+ * This reader needs only GetObject permission and does not execute Git.
+ */
 export async function readVerifiedProjection(storage: SoulStorage, workspaceId: string, input: SoulProjection) {
   const projection = validateProjection(storage, workspaceId, input);
   const body = await readSoulObject(storage, projection.key, maxProjectionBytes, projection.sha256);
   return parseDefinition(body, projection.kind, projection.id, projection.tableNames);
 }
 
+/**
+ * Restore the selected commit and check its file against the stored projection.
+ * Resolve both descriptors from trusted revision metadata before calling.
+ */
 export async function verifySoulRevision(
   storage: SoulStorage,
   input: SoulSeed,
@@ -200,6 +208,20 @@ export async function verifySoulRevision(
   }
 }
 
+/**
+ * Persist the command ID, timestamp, expected parent and definition before calling.
+ * Retry with that same command. Reusing its ID for different content fails.
+ * UUIDs are lowercased before hashing. commandSha256 binds the parsed seed and
+ * change, including the exact timestamp string, into Git and verified metadata.
+ * The change contains one version-1 resource document or agent definition.
+ * Resource documents preserve the bounded compiler change, including backfill,
+ * conversion and explicit deletion. Deletion writes a tombstone document rather
+ * than removing the file. Records and arbitrary file paths are rejected.
+ *
+ * Reauthorize and compare-and-swap parentCommit in the acceptance transaction.
+ * Persist bundle and projection there with the command receipt and dispatch work.
+ * Uploads alone do not accept a revision. These descriptors are server-only.
+ */
 export async function prepareSoulRevision(
   storage: SoulStorage,
   input: SoulSeed,

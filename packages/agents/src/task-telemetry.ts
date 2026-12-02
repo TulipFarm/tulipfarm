@@ -12,7 +12,9 @@ function record({ status, failure, completed }: Recorded) {
   recordTaskTransition(status, failure);
   try {
     completed?.();
-  } catch {}
+  } catch {
+    /* A hook must not fail a committed transition. */
+  }
 }
 
 type Terminal = Extract<Transition, 'completed' | 'failed'>;
@@ -28,6 +30,10 @@ function completion(tx: AgentTransaction, status: Transition, taskId: string | u
   };
 }
 
+/**
+ * Records a task status change; a terminal one also emits `task.completed` once the change commits. A failure names
+ * why the task failed.
+ */
 export function taskTransition(
   tx: AgentTransaction,
   status: 'failed',
@@ -78,6 +84,7 @@ export function taskTelemetryCheckpoint(tx: AgentTransaction) {
   };
 }
 
+// Wrap transaction owners too: bound runtimes share their client's buffer but do not commit.
 export function withTaskTelemetry(runtime: AgentStorage): AgentStorage {
   return {
     transaction: async (workspaceId, compatibility, operation) => {
@@ -100,6 +107,7 @@ export function withTaskTelemetry(runtime: AgentStorage): AgentStorage {
 
 const denials = new WeakMap<object, string>();
 
+/** Runs a task access check and names it on any denial, so a failed task can say which check refused it. */
 export async function taskAccessCheck<T>(check: string, call: () => Promise<T>): Promise<T> {
   try {
     return await call();
@@ -109,6 +117,7 @@ export async function taskAccessCheck<T>(check: string, call: () => Promise<T>):
   }
 }
 
+/** Why a task failed with `code`; an access refusal also names the check that refused it, never the task's content. */
 export function taskFailure(taskId: string, code: TaskFailureReason, error: unknown): TaskFailure {
   const check = error instanceof Error ? denials.get(error) : undefined;
   return { code, taskId, error, ...(code === 'authority-revoked' ? { check: check ?? 'unnamed' } : {}) };

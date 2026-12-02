@@ -1,5 +1,6 @@
 import type { Chat } from './conversation-api';
 
+/** A chat change shown before the server confirms it. */
 export type ChatEdit =
   | { kind: 'rename'; title: string }
   | { kind: 'archive'; archived: boolean }
@@ -14,6 +15,7 @@ export function editChat(chat: Chat, edit: ChatEdit): Chat {
   return chat;
 }
 
+/** Applies `edit` to a cached chat read: a paged list (`{ chats }`) or the pinned chats. */
 export function editList(data: unknown, key: readonly unknown[], chat: Chat, edit: ChatEdit) {
   if (key[2] === 'pinned') return Array.isArray(data) ? editPinned(data as Chat[], chat, edit) : data;
   if (!data || typeof data !== 'object' || !('chats' in data) || !Array.isArray(data.chats)) return data;

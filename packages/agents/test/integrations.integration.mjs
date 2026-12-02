@@ -16,6 +16,7 @@ async function fixture() {
   let soul;
   try {
     soul = await createSoulAgentFixture({ ...integration, createdBy: integration.actor.userId });
+    // The fixture creator manages its agent team explicitly. Admin status grants no team authority.
     await integration.owner.query(
       `INSERT INTO ${integration.table('tf_member_teams')} (membership_id,team_id,role) VALUES ($1,$2,'manager') ON CONFLICT (team_id,membership_id) DO UPDATE SET role='manager'`,
       [integration.actor.membershipId, integration.teamId],

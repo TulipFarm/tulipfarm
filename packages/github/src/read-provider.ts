@@ -60,6 +60,8 @@ const issueSearchPage = z.object({
     .max(30),
 });
 const searchBodyPreview = 1000;
+// Search items repeat full user, label, reaction, and body payloads; a 30-item page routinely exceeds the result limit.
+// Return a compact page and point the agent at issue.read or pull.read for the full body.
 function compactIssueSearch(value: unknown) {
   const page = issueSearchPage.parse(value);
   return {
@@ -97,6 +99,8 @@ const repositoryItem = z.object({
   pushed_at: z.string().nullish(),
   permissions: z.record(z.string(), z.boolean()).optional(),
 });
+// A full repository object is about 5 KiB of URL templates, so a 30-item page exceeds the result limit.
+// Keep what identifies and describes each repository; `url` stays so access to each result can be rechecked.
 function compactRepository({ owner, ...repository }: z.infer<typeof repositoryItem>) {
   return { ...repository, owner: owner?.login ?? null };
 }
@@ -165,6 +169,7 @@ function status(response: Response) {
   if (response.status === 401) throw new GitHubCredentialRejected();
   if (githubRateLimited(response)) throw new GitHubReadError('read-rate-limited');
   if (response.status === 403 || response.status === 404) throw new GitHubReadError('read-forbidden');
+  // GitHub validated the request and rejected its arguments, for example a search qualifier naming an unknown or unsearchable account.
   if (response.status === 422) throw new GitHubReadError('read-invalid');
   if (!response.ok) throw new GitHubReadError('read-unavailable');
 }

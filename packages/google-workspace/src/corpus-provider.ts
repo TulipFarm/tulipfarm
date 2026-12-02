@@ -333,7 +333,9 @@ export function createGoogleCorpusProvider(options: {
           try {
             const body = errorSchema.safeParse(JSON.parse(result.toString('utf8')));
             if (body.success) reasons = body.data.error.errors?.map(error => error.reason) ?? [];
-          } catch {}
+          } catch {
+            /* HTTP status remains authoritative without an error envelope. */
+          }
           const retry = response.headers.get('retry-after');
           const delay =
             retry === null ? NaN : /^\d+(\.\d+)?$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
@@ -530,6 +532,7 @@ export function createGoogleCorpusProvider(options: {
         }
         const items = result.files.map(item => ({ nativeId: item.id, title: item.name, kind }));
         if (!cursor) {
+          // 'root' is an alias; selections store the real My Drive id so ancestry checks compare real parent ids.
           const myDrive = await json(fence, url(driveBase, 'files/root', { fields: fileFields }), fileSchema);
           if (myDrive.mimeType !== folderMime) throw new GoogleCorpusError('invalid-response');
           items.unshift({ nativeId: myDrive.id, title: 'My Drive (all files)', kind });
@@ -640,6 +643,7 @@ export function createGoogleCorpusProvider(options: {
           if (parent.driveId) query.driveId = parent.driveId;
         } else if (selection.kind === 'drive-all') {
           if (cursor?.folderId) throw new GoogleCorpusError('invalid-cursor');
+          // Flat listing of every readable file; folders carry no content and need no traversal.
           query.corpora = 'allDrives';
           query.q += ` and mimeType != '${folderMime}'`;
         } else {

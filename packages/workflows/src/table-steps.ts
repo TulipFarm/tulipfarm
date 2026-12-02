@@ -59,6 +59,7 @@ const filterableKinds = new Set<TableField['kind']>([
   'timestamp',
   'single-select',
 ]);
+// File values stay out of runs: a run's audience may lack the file grants a table reader needs to open them.
 const writable = (field: TableField) => field.kind !== 'file';
 const stepPermissions = (step: TableStep): TablePermission[] =>
   step.kind === 'find-rows'
@@ -97,10 +98,12 @@ async function permitted(tx: Transaction, membershipId: string, definition: Defi
   return true;
 }
 
+/** Table step outputs carry row values, so every member who starts or sees a run must be able to read each table its steps use. */
 export async function requireTableStepReader(tx: Transaction, membershipId: string, definition: Definition) {
   if (!(await permitted(tx, membershipId, definition, false))) throw new AccessDenied();
 }
 
+/** Naming a sponsor who cannot write the rows, or an audience member who cannot read them, is a fixable choice. */
 export async function requireTableStepAuthority(
   tx: Transaction,
   definition: Definition,
@@ -112,6 +115,7 @@ export async function requireTableStepAuthority(
     if (!(await permitted(tx, membershipId, definition, false))) throw new WorkflowConflict('table-step-access-denied');
 }
 
+/** At save, the author must be able to read each table, and every field a step names must exist with a kind the step can use. */
 export async function requireTableStepFields(tx: Transaction, membershipId: string, definition: Definition) {
   await requireTableStepReader(tx, membershipId, definition);
   const labels: { id: string; table: string; fields: Record<string, string> }[] = [];
@@ -162,6 +166,7 @@ function option(field: Extract<TableField, { kind: 'single-select' | 'multi-sele
   return found.id;
 }
 
+/** A mapped value is either a typed table value, such as one copied from a found row, or a plain JSON value converted for the field's kind. */
 function tableValue(field: TableField, value: Payload): unknown {
   if (value === null) return null;
   if (typeof value === 'object' && !Array.isArray(value) && 'kind' in value) return value;
@@ -209,11 +214,18 @@ function classify(error: unknown): Exclude<TableStepResult, { kind: 'completed' 
   if (error instanceof TableValidationError || error instanceof z.ZodError)
     return { kind: 'failed', error: 'table-input-invalid' };
   if (error instanceof TableError) return { kind: 'failed', error: 'table-unavailable' };
+  // Data exceptions and constraint violations reject the mapped values; other database errors are outages the activity retries.
   if (typeof error === 'object' && error !== null && 'code' in error && /^2[23][0-9A-Z]{3}$/.test(String(error.code)))
     return { kind: 'failed', error: 'table-input-invalid' };
   return null;
 }
 
+/**
+ * Runs one table step as the run's member: the sponsor for unattended runs, the requester otherwise.
+ * The step's table writes share the caller's transaction with its receipt. The workspace authorization write lock that
+ * every workflow transaction holds, plus the receipt primary key, keep a retried activity from writing twice.
+ * A savepoint discards a partial write when the step fails.
+ */
 export async function runTableStep(
   tx: StepTransaction,
   step: TableStep,
@@ -259,6 +271,7 @@ async function perform(
     throw new TableStepFailure('table-unavailable');
   const generation = await activeGeneration(tx, step.tableId);
   const fields = generation.definition.fields;
+  // The service wraps this transaction, so its checks and writes commit or roll back with the run's step receipt.
   const service = createTableService(
     {
       transaction: async (workspaceId, range, operation) => {

@@ -6,6 +6,12 @@ import { requireGitHubTask } from './github-task.ts';
 const table = (tx: AuthorizationTransaction, name: string) =>
   `${escapeIdentifier(tx.schema)}.${escapeIdentifier(name)}`;
 
+/**
+ * A writing caller locks the chat and account rows it checks: it goes on to change them in the same transaction, for
+ * example refreshing or revoking the account's token or adding a turn, so the lock serializes it with revocation and
+ * avoids two transactions upgrading a shared lock into a deadlock. A read-only transaction changes neither row and
+ * reads the committed rows, as every other chat read does, so it skips the locks and never queues behind a reply.
+ */
 const lock = (tx: AuthorizationTransaction, clause: string) => (tx.readOnly ? '' : ` ${clause}`);
 
 export async function requireOrdinaryGitHubChat(
@@ -39,6 +45,7 @@ export async function requirePersonalGitHubSelection(
     return;
   }
   await requireOrdinaryGitHubChat(tx, actor, source.conversationId);
+  // From common migration 88 a member can turn an account off for chats; a chat then stops using it.
   const chatUse = ((tx as { commonVersion?: number }).commonVersion ?? 0) >= 88 ? ' AND a.use_for_chat' : '';
   const allowed = await tx.client.query(
     `SELECT a.id FROM ${table(tx, 'tf_github_accounts')} a JOIN ${table(tx, 'tf_github_chat_selection')} s ON s.account_id=a.id

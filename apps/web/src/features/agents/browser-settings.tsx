@@ -14,6 +14,7 @@ const siteLines = (text: string) =>
     .map(line => line.trim())
     .filter(Boolean);
 
+/** The allowed sites typed one per line, or an error to show. Empty text allows any public website. */
 export function parseBrowserSites(text: string): { sites?: string[]; error?: string } {
   const lines = siteLines(text);
   if (!lines.length) return {};
@@ -27,12 +28,14 @@ export function parseBrowserSites(text: string): { sites?: string[]; error?: str
   };
 }
 
+/** What the saved definition stores: nothing when the agent may visit any site and loads no logins. */
 export function browserSettings(sitesText: string, logins: readonly string[]): AgentBrowserSettings | undefined {
   const { sites } = parseBrowserSites(sitesText);
   if (!sites && !logins.length) return undefined;
   return { ...(sites ? { sites } : {}), ...(logins.length ? { logins: [...logins] } : {}) };
 }
 
+/** Where an agent's browser may go, and which saved logins load into it, for its runs. */
 export function AgentBrowserSettingsSection({
   workspaceId,
   sites,
@@ -50,6 +53,7 @@ export function AgentBrowserSettingsSection({
 }) {
   const read = useBrowserLogins(workspaceId);
   const available = read.state.kind === 'ready' ? read.state.data.logins.filter(login => login.canUse) : [];
+  // Logins chosen by another manager stay chosen even when this manager can't see them.
   const hidden = logins.filter(id => !available.some(login => login.id === id));
   return (
     <FormSection
@@ -104,6 +108,7 @@ export function AgentBrowserSettingsSection({
   );
 }
 
+/** What an agent's browser may do in its runs, for the activation review: its sites and its logins by name. */
 export function BrowserSettingsReview({
   workspaceId,
   settings,

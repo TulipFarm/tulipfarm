@@ -63,6 +63,7 @@ type Task = z.infer<typeof storedSchema>;
 type Sources = z.infer<typeof taskSourcesSchema>;
 type Scope = z.infer<typeof scopeSchema>;
 type TaskLimits = z.infer<typeof taskLimitsSchema>;
+/** The common schema version that records which owner messages the owner typed. */
 const typedVersion = 105;
 const maximumDelegationDepth = 3;
 const maximumChildTasks = 5;
@@ -73,6 +74,10 @@ const googleIntegrationSchema = z.object({
   scopes: z.array(z.string()),
 });
 
+/**
+ * Binds each Google Drive input to the owner's current Google integration with Drive access. The binding is the server's,
+ * so a later disconnect or account switch makes the input unavailable instead of reading through another account.
+ */
 async function bindGoogleInputs(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -114,6 +119,7 @@ export function createAgentTasks(
     actor: HumanActor,
     input: { selectionId: string; version: number; taskId: string; agentId: string },
   ) => Promise<unknown>,
+  /** Set only where the owner types the text themselves, so later learning can tell it from text the server wrote. */
   options: { ownerTyped?: boolean } = {},
 ) {
   runtime = withTaskTelemetry(runtime);
@@ -210,11 +216,13 @@ export function createAgentTasks(
         );
         if (!allowed.rowCount) throw new AccessDenied();
       } else if (source.kind === 'file') {
+        // Only the owner's delegated run for this task may read it.
         if (runId) await requireMcpTaskRun(tx, actor, runId);
         const readable = bindFileSources(tx).requireTulipFarmFile;
         if (!readable) throw new AccessDenied();
         await readable(actor, source);
       } else if (source.kind === 'google-drive-file') {
+        // Google decides who can open the file; the runtime reads it only through the owner's bound integration.
         if (runId) await requireMcpTaskRun(tx, actor, runId);
       } else if (source.kind === 'private-task') {
         await requirePrivateTaskSource(tx, actor, source.taskId);
@@ -272,6 +280,7 @@ export function createAgentTasks(
       }
     }
   }
+  /** New references to other tasks must fit what the runtime reads from one reference; `self` is never read back as a reference. */
   async function referencesFit(tx: AgentTransaction, sources: Sources, self?: string) {
     for (const source of sources) {
       if (source.kind !== 'task' || source.taskId === self) continue;
@@ -376,6 +385,7 @@ export function createAgentTasks(
       parentTask?: Task;
       delegationTools?: string[];
       flowId?: string;
+      /** A chat's sub-agent starts one level below the chat. */
       delegationDepth?: number;
       typed?: boolean;
     },
@@ -404,6 +414,7 @@ export function createAgentTasks(
     await append(tx, task, input.text, input.sources, 'owner', input.typed);
     return task;
   }
+  /** `inherited` sources come from the server, such as plan results copied into the text, never from the person starting the task. */
   async function start(
     workspaceId: string,
     user: string,
@@ -412,6 +423,7 @@ export function createAgentTasks(
     inherited: unknown = [],
     guard?: (tx: AgentTransaction) => Promise<void>,
     knowledgeOrigin?: KnowledgeRootOrigin,
+    /** A chat sub-agent's tools never exceed the tools its chat is offered. */
     chatTools?: readonly string[],
   ) {
     const input = startTaskSchema.parse(value);
@@ -464,6 +476,7 @@ export function createAgentTasks(
           ...(subagent
             ? {
                 delegationDepth: 1,
+                // Selected skills load through skills.read even when the definition does not list it.
                 delegationTools: [
                   ...new Set([
                     ...activation.definition.tools,
@@ -492,6 +505,7 @@ export function createAgentTasks(
         if (input.mcpSelection && claimMcpSelection)
           await claimMcpSelection(tx, actor, { ...input.mcpSelection, taskId: task.id, agentId: input.agentId });
         return saveReceipt(tx, actor, input.requestId, command.digest, task);
+        // Claiming an integration selection takes the exclusive lock, and a transaction must never move up to it.
       },
       input.mcpSelection ? 'write' : 'read',
     );
@@ -1078,6 +1092,7 @@ export function createAgentTasks(
       return source;
     });
   }
+  /** Whether a reader other than the owner may see a task's result: every source its agent messages retained must be readable to them. */
   async function resultReadable(tx: AgentTransaction, actor: HumanActor, id: string) {
     const sources = z
       .array(taskSourceSchema)
@@ -1106,6 +1121,7 @@ export function createAgentTasks(
       return sourcesAllowed(tx, actor, sources, new Set(), 0, { remaining: 1000 }, runId);
     });
   }
+  /** Throws unless `actor` may read every source, including table grants and private tasks. */
   const requireSources = (tx: AgentTransaction, actor: HumanActor, value: unknown) =>
     sourcesAllowed(tx, actor, taskSourcesSchema.parse(value));
   return {

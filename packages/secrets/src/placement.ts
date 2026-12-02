@@ -25,6 +25,10 @@ function setPath(target: Record<string, unknown>, path: string, value: string) {
   node[last] = value;
 }
 
+/**
+ * Inserts a secret into an outgoing request in its stored placement. The caller's request must not already
+ * set what the placement sets, so an agent cannot shadow or duplicate the secret.
+ */
 export function applyPlacement(
   request: OutgoingRequest,
   placement: Placement,
@@ -92,6 +96,7 @@ export function applyPlacement(
   }
 }
 
+/** Removes query-parameter secrets from a URL before it is logged, stored or shown. */
 export function redactUrl(url: string, placements: readonly Placement[]): string {
   const names = placements.flatMap(placement => (placement.kind === 'query' ? [placement.name] : []));
   if (!names.length) return url;

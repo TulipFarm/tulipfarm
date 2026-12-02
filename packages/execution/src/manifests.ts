@@ -9,10 +9,12 @@ import { ExecutionConflict, table, type ExecutionArea, type ExecutionTransaction
 export const retainedFileSchema = executionFileSchema.extend({ objectId: z.uuid(), sources: z.array(z.unknown()) });
 export type RetainedExecutionFile = z.infer<typeof retainedFileSchema>;
 
+/** Acquire before chat/area locks when replacing a manifest, so concurrent chats cannot exceed the workspace quota. */
 export async function lockExecutionStorage(tx: ExecutionTransaction) {
   await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 209872))', [tx.schema]);
 }
 
+/** Only trusted, integrity-checked uploads reach this commit; a guest file list cannot publish retained files. */
 export async function commitManifest(
   tx: ExecutionTransaction,
   area: ExecutionArea,

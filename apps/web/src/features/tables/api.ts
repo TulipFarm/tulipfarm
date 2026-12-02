@@ -227,6 +227,7 @@ export function workspaceMembersApi(workspaceId: string) {
 }
 export type WorkspaceMembersApi = ReturnType<typeof workspaceMembersApi>;
 
+/** The server rejected a query with precise issues. The query text stays in the editor. */
 export class TableQueryRejected extends TableRequestError {
   readonly issues: QueryIssue[];
   constructor(issues: QueryIssue[]) {
@@ -364,6 +365,7 @@ export function tableApi(workspaceId: string) {
     search?: string,
     archived = false,
     sort?: TableListSort,
+    /** Leaves out the built-in Tasks and Workspace members tables, which people see on the Tasks and Members pages. */
     hideSystem = false,
   ) {
     return tableListSchema.parse(
@@ -380,12 +382,14 @@ export function tableApi(workspaceId: string) {
     workspaceId,
     list,
     detail,
+    /** Archives or restores through the same checks as chat. Reuse the request id to retry safely. */
     archive(tableId: string, requestId: string, expectedRevision: string, kind: ArchiveKind = 'archive') {
       return archiveRequest(kind, tableId, requestId, AbortSignal.timeout(15_000), { expectedRevision });
     },
     archiveStatus(tableId: string, requestId: string, signal: AbortSignal, kind: ArchiveKind = 'archive') {
       return archiveRequest(kind, tableId, requestId, signal);
     },
+    /** Enabled workflows using the table that this person can read; empty when none or the lookup fails. */
     async workflowsUsing(tableId: string, signal: AbortSignal) {
       try {
         const response = await jsonResponse(
@@ -421,6 +425,7 @@ export function tableApi(workspaceId: string) {
         ),
       );
     },
+    /** Opens a private chat with a reviewed revert of the table's latest schema change. Retrying with the same chat id reuses it. */
     async proposeRevert(tableId: string, executionId: string, chatId: string) {
       const response = await jsonResponse(
         `${base}/${encodeURIComponent(tableId)}/schema-history/${encodeURIComponent(executionId)}/revert`,
@@ -449,6 +454,7 @@ export function tableApi(workspaceId: string) {
         ),
       );
     },
+    /** Pass `after` back exactly as the previous page's `nextCursor`; a cursor belongs to one query. */
     async recordPage(
       table: Pick<TableDefinition, 'id' | 'revision'>,
       query: RowQuery,
@@ -465,6 +471,7 @@ export function tableApi(workspaceId: string) {
       if (query.filter) params.set('filters', JSON.stringify([query.filter]));
       return rowPageSchema.parse(await request(`/${encodeURIComponent(table.id)}/rows/page?${params}`, signal));
     },
+    /** Returns only the requested rows that still exist, at most 100. */
     async rowsById(table: Pick<TableDefinition, 'id' | 'revision'>, ids: readonly string[], signal: AbortSignal) {
       return z
         .array(recordSchema)
@@ -480,6 +487,7 @@ export function tableApi(workspaceId: string) {
         await queryRequest(`/${encodeURIComponent(tableId)}/query-capabilities`, signal),
       );
     },
+    /** Normalizes typed RSQL or a filter tree without reading rows. Linked-row names resolve to IDs or return choices. */
     async validateQuery(
       table: Pick<TableDefinition, 'id' | 'revision'>,
       request: TableQueryRequest,
@@ -492,6 +500,7 @@ export function tableApi(workspaceId: string) {
         }),
       );
     },
+    /** Pass `after` inside the options exactly as the previous page's `nextCursor`; a cursor belongs to one query. */
     async query(table: Pick<TableDefinition, 'id' | 'revision'>, request: TableQueryRequest, signal: AbortSignal) {
       return queryResultSchema.parse(
         await queryRequest(`/${encodeURIComponent(table.id)}/query`, signal, { revision: table.revision, request }),
@@ -510,11 +519,13 @@ export function tableApi(workspaceId: string) {
         await queryRequest(`/${encodeURIComponent(tableId)}/query/references?${params}`, signal),
       ).choices;
     },
+    /** Turns a description into a query. It never reads rows; the browser runs the returned query separately. */
     async translate(tableId: string, input: TranslationInput, signal: AbortSignal) {
       return translationSchema.parse(
         await queryRequest(`/${encodeURIComponent(tableId)}/query/translate`, signal, input),
       );
     },
+    /** Recovers the outcome of a translation whose response was lost. It never starts a new model call. */
     async translation(tableId: string, requestId: string, signal: AbortSignal) {
       return translationSchema.parse(
         await queryRequest(

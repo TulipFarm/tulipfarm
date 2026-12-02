@@ -53,6 +53,7 @@ const fileIds = (values: RecordView['values'], fieldId: string) => {
   return value && typeof value === 'object' && value.kind === 'file' ? value.fileIds : [];
 };
 
+/** The member whose file access bounds the actor: the person, or an agent run's delegating owner. Apps have none. */
 async function recordFileOwner(tx: AgentTransaction, actor: Actor): Promise<HumanActor> {
   switch (actor.kind) {
     case 'human':
@@ -66,6 +67,7 @@ async function recordFileOwner(tx: AgentTransaction, actor: Actor): Promise<Huma
   }
 }
 
+/** File ids the actor can open now. An actor without a current owner opens none. */
 async function readableRecordFiles(tx: AgentTransaction, actor: Actor, ids: readonly string[]) {
   if (!ids.length) return new Set<string>();
   if (actor.kind === 'human') return readableTableFiles(tx, actor, ids);
@@ -77,6 +79,7 @@ async function readableRecordFiles(tx: AgentTransaction, actor: Actor, ids: read
   }
 }
 
+/** Requires owner access to each file id that `after` adds to a field relative to `before`. Kept references stay unchecked. */
 export async function requireAgentRecordFiles(
   tx: AgentTransaction,
   actor: Actor,
@@ -95,6 +98,7 @@ export async function requireAgentRecordFiles(
   if (ids.some(id => !readable.has(id))) throw new AccessDenied();
 }
 
+/** Re-marks retained record results with the file ids `human` cannot open now, matching the human table API. */
 export async function markAgentRecordResult(tx: AgentTransaction, human: HumanActor, result: unknown) {
   const referenced = (record: RecordView) =>
     [...new Set(Object.keys(record.values).flatMap(fieldId => fileIds(record.values, fieldId)))].sort();
@@ -122,6 +126,7 @@ export const staleRevision = agentStaleRevisionSchema.parse({
 });
 const queryInstruction =
   "Fix the listed parts and retry. When choices are listed, pick one by id only if the user's intent is clear, otherwise ask the user. Never invent ids.";
+/** Query mistakes and schema changes are answers the model can act on, not tool failures. Access denial still propagates. */
 async function queryOutcome<T>(operation: () => Promise<T>) {
   try {
     return await operation();
@@ -156,6 +161,8 @@ const agentView = (record: {
     ...(record.unavailableFileIds ? { unavailableFileIds: record.unavailableFileIds } : {}),
   });
 
+/** The row IDs a rows.create.batch call writes, fixed by its call ID so a repeated call finds its own rows. */
+/** A person lists every active table and keeps those their grants open; an agent lists its run scope. */
 async function listedTableIds(tx: AgentTransaction, actor: Actor) {
   switch (actor.kind) {
     case 'human':
@@ -180,6 +187,7 @@ async function listedTableIds(tx: AgentTransaction, actor: Actor) {
   }
 }
 
+/** The SQL predicate for teams the actor belongs to, and its `$1` parameter. */
 function teamVisibility(tx: AgentTransaction, actor: Actor): [predicate: string, subject: string] {
   switch (actor.kind) {
     case 'human':
@@ -540,6 +548,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
           try {
             visible.push(await createAgentRecordTools(local({ ...tx, workspaceId })).status(workspaceId, actor, id));
           } catch (error) {
+            // A table still being created has no applied definition yet; it must not hide every other table.
             if (!(error instanceof AccessDenied) && !(error instanceof TableError && error.code === 'table-not-found'))
               throw error;
           }
@@ -557,6 +566,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
     async authoringContext(workspaceId: string, principal: string | Actor, tableId?: string) {
       return runtime.transaction(workspaceId, commonCompatibility, async tx => {
         const actor = await lockAndResolveActor(tx, principal);
+        // Team names stay private to members. Table administrators receive other creatable teams as opaque ids.
         const [visible, subject] = teamVisibility(tx, actor);
         const teams = z
           .array(z.object({ id: z.uuid(), name: z.string(), visible: z.boolean() }))
@@ -572,6 +582,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
         for (const team of teams)
           if (await canAccessTable(tx, actor, team.id, 'table.create'))
             creatable.push({ id: team.id, name: team.visible ? teamLabel(team.name) : null });
+        // Everyone is the default owner, so it is offered first.
         creatable.sort((a, b) => Number(b.name === 'Everyone') - Number(a.name === 'Everyone'));
         let appliedDefinition = null;
         const capabilities = {
@@ -592,6 +603,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
                   throw error;
                 })
               : null;
+          // Models often pass the id they made up for a new table; they still need the creation context.
           tableFound = generation !== null;
           if (generation) {
             appliedDefinition = generation.definition;
@@ -637,6 +649,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
         const page = await tableService(tx).listPage(workspaceId, principal, { tableId, revision, query });
         return { ...page, records: page.records.map(agentView) };
       }),
+    /** Runs a version 2 rows query. Linked tables named in the filter are re-authorized by the table service. */
     queryRecords: (workspaceId: string, actor: string | Actor, tableId: string, revision: string, input: QueryForm) =>
       run(workspaceId, actor, tableId, (tx, principal) =>
         queryOutcome(async () => {
@@ -767,6 +780,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
         fallbackUsed: classified.fallbackUsed,
       });
     },
+    /** Bounded name lookup in one relationship field's target table, which the reader must also be able to read. */
     resolveReference: (
       workspaceId: string,
       actor: string | Actor,

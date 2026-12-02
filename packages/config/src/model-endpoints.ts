@@ -1,9 +1,12 @@
 import type { ModelProvider } from './model-capabilities.ts';
 
+/** The only API base a member's ChatGPT plan credential is sent to. It cannot be overridden. */
 export const chatGptEndpoint = 'https://api.openai.com/v1/';
+/** Claude and GitHub Copilot plans run through the vendor's agent SDK, which owns its endpoint; these name the vendor. */
 export const claudePlanEndpoint = 'https://api.anthropic.com/';
 export const copilotPlanEndpoint = 'https://api.githubcopilot.com/';
 
+/** Built-in API origins. They are always allowed, with any path, so they need no MODEL_ENDPOINT_HOSTS entry. */
 export const defaultModelEndpoints = Object.freeze({
   anthropic: 'https://api.anthropic.com/',
   openai: 'https://api.openai.com/',
@@ -27,6 +30,7 @@ const hostPattern =
 
 const bare = (hostname: string) => hostname.replace(/^\[(.*)\]$/, '$1').toLowerCase();
 
+/** Host names of MODEL_ENDPOINT_HOSTS, lower-cased and without IPv6 brackets. Throws on a malformed entry. */
 export function modelEndpointHosts(env: Record<string, string | undefined>): ReadonlySet<string> {
   const entries = (env.MODEL_ENDPOINT_HOSTS ?? '')
     .split(',')
@@ -38,6 +42,7 @@ export function modelEndpointHosts(env: Record<string, string | undefined>): Rea
   return new Set(entries);
 }
 
+/** Checks the parts of an endpoint URL that do not depend on the environment. Returns the problem, or null. */
 export function modelEndpointShapeProblem(endpoint: string): string | null {
   if (!URL.canParse(endpoint)) return 'is not a URL';
   const url = new URL(endpoint);
@@ -48,11 +53,18 @@ export function modelEndpointShapeProblem(endpoint: string): string | null {
   return null;
 }
 
+/** `endpoint` with a trailing slash on its path, the form inference routes carry. */
 export function normalizeModelEndpoint(endpoint: string): string {
   const url = new URL(endpoint);
   return `${url.origin}${url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`}`;
 }
 
+/**
+ * Whether a model credential may be sent to `endpoint`, and the reason when not. Allowed: a provider's built-in origin,
+ * an Azure Foundry resource origin for `azure`, or any URL on a MODEL_ENDPOINT_HOSTS host. Every endpoint uses https;
+ * http is allowed only for localhost, 127.0.0.1 and ::1 outside production. URLs never carry credentials, a query or
+ * a fragment, and are in the normalized form of `normalizeModelEndpoint`.
+ */
 export function modelEndpointProblem(
   provider: ModelProvider,
   endpoint: string,
@@ -97,11 +109,17 @@ const privateIpv4 =
 const privateIpv6 =
   /^(?:::1?$|fc|fd|fe[89ab]|::ffff:(?:10\.|127\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|0\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.))/i;
 
+/** Whether a bare IPv4 or IPv6 address is loopback, link-local, private, or carrier-grade NAT. */
 export function isPrivateModelIp(address: string): boolean {
   const normalized = bare(address);
   return privateIpv4.test(normalized) || privateIpv6.test(normalized);
 }
 
+/**
+ * Validates a member-supplied BYOK OpenAI-compatible base URL. Allows public HTTPS origins (and loopback HTTP outside
+ * production) while blocking private/link-local IP literals, `.local`/`.internal` hosts, embedded credentials, queries,
+ * and fragments. Requires the normalized trailing-slash form of `normalizeModelEndpoint`.
+ */
 export function byokEndpointProblem(
   endpoint: string,
   env: Record<string, string | undefined> = process.env,

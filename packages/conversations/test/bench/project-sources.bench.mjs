@@ -1,3 +1,7 @@
+/**
+ * Queries and latency of the project source audience check for 20 readers and 30 nested files:
+ *   POSTGRES_BIN=/opt/homebrew/opt/postgresql@18/bin node tooling/verify-knowledge-storage.mjs packages/conversations/test/bench/project-sources.bench.mjs
+ */
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';

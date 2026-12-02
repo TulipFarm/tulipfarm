@@ -13,6 +13,11 @@ export class SecretFileError extends Error {
 type Environment = Record<string, string | undefined>;
 type ReadFile = (path: string) => string;
 
+/**
+ * For each secret setting NAME, reads NAME_FILE into NAME, without a trailing newline.
+ * This follows the Docker and Kubernetes secret-file convention, so any store that can
+ * mount a file can deliver secrets. Errors name the variable and path, never the value.
+ */
 export function loadSecretFiles(
   env: Environment = process.env,
   names: readonly string[] = secretSettingNames,

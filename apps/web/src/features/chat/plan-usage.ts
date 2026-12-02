@@ -4,6 +4,7 @@ import { planLabels, planUsageUrls } from './reply-failure-copy.ts';
 
 export type PlanUsage = NonNullable<ModelCatalogFamily['planUsage']>;
 
+/** A short "5 min ago" for when a plan last reached its limit. */
 export function timeAgo(at: string, now = Date.now()) {
   const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
   if (minutes < 1) return 'just now';
@@ -13,6 +14,10 @@ export function timeAgo(at: string, now = Date.now()) {
   return `${Math.floor(hours / 24)} d ago`;
 }
 
+/**
+ * What a plan model's selector entry and the composer say about its plan's usage. `warning` marks a plan that reached
+ * its limit; the model stays selectable, and its replies fall back when the plan still refuses.
+ */
 export function planUsageStatus(plan: PlanProvider, usage: PlanUsage, now = Date.now()) {
   const own = usage.plan === 'own';
   const premium = usage.premiumRequests;

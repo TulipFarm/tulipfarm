@@ -24,15 +24,19 @@ import { relation, type AgentStorage } from './store.ts';
 import { currentRevision, notifyPlanChange, planDocumentsVersion, type PlanTransaction } from './plans.ts';
 import { AgentPlanError, type planDocumentErrorSchema } from './plan-contracts.ts';
 
+/** Plan documents need `*_plan_documents.sql`; older storage renders none. */
 export const planDocumentCompatibility = Object.freeze({
   minimum: planDocumentsVersion,
   maximum: commonCompatibility.maximum,
 });
 export type PlanDocumentError = z.infer<typeof planDocumentErrorSchema>;
+/** `auto` follows plan changes; `retry` renders a failed revision again; `recreate` also files a new PDF. */
 export type PlanDocumentMode = 'auto' | 'retry' | 'recreate';
 export type PlanDocumentTarget = { revision: number; generation: number };
 export type PreparedPlanDocument = PlanDocumentTarget & { job: PlanDocumentRenderJob };
+/** Reads display names by user ID; names live outside workspace storage. */
 export type PlanDocumentNames = (userIds: readonly string[]) => Promise<ReadonlyMap<string, string>>;
+/** The object store the render worker wrote to. */
 export type PlanDocumentObjects = {
   read: (key: string, size: number) => Promise<Uint8Array>;
   remove: (key: string) => Promise<void>;
@@ -40,12 +44,17 @@ export type PlanDocumentObjects = {
 type Files = ReturnType<typeof createFiles>;
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+/**
+ * The ID of a plan's new PDF. It is fixed by the rendering and when it was dispatched, so a retried publish finds the
+ * file it created, and a PDF saved again after the starter deleted one gets a new file.
+ */
 const newFileId = (planId: string, target: PlanDocumentTarget, dispatchedAt: string) => {
   const hex = createHash('sha256')
     .update(`plan-document-file:${planId}:${target.revision}:${target.generation}:${dispatchedAt}`)
     .digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${((parseInt(hex[16]!, 16) & 3) | 8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 };
+/** The PDF's name: the plan's title without characters Files rejects. */
 export function planDocumentFileName(title: string) {
   const base =
     [...title]
@@ -97,6 +106,7 @@ const snapshotSchema = z.object({
 });
 type Snapshot = z.infer<typeof snapshotSchema>;
 
+/** The document input of a frozen snapshot. A plan without written sections gets its brief as the summary. */
 function documentInput(
   snapshot: Snapshot,
   revision: number,
@@ -172,6 +182,7 @@ async function approvals(tx: PlanTransaction, planId: string) {
     );
   return { count: rows.length, latest: rows[0] ?? null };
 }
+/** The rendering a plan needs now: its current revision under the number of approvals recorded so far. */
 async function target(tx: PlanTransaction, planId: string, revision: number): Promise<PlanDocumentTarget> {
   return { revision, generation: (await approvals(tx, planId)).count };
 }
@@ -189,6 +200,10 @@ async function documentRow(tx: PlanTransaction, planId: string, at: PlanDocument
     );
 }
 
+/**
+ * Stores and files plan documents. The worker prepares a rendering, has the render worker draw it, then publishes it
+ * into the starter's Files. The API reads the status and pages through it.
+ */
 export function createPlanDocumentStore(runtime: AgentStorage) {
   const transaction = <T>(workspaceId: string, operation: (tx: PlanTransaction) => Promise<T>) =>
     runtime.transaction(uuidSchema.parse(workspaceId), planDocumentCompatibility, operation);
@@ -221,6 +236,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
   }
   const isStarter = (plan: z.infer<typeof planSchema>, actor: HumanActor) =>
     plan.starterUserId === actor.userId && plan.starterMembershipId === actor.membershipId;
+  /** Records the outcome of a rendering, and tells the chat so an open Document view refreshes. */
   async function record(
     tx: PlanTransaction,
     workspaceId: string,
@@ -266,6 +282,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
       );
     await notifyPlanChange(tx, workspaceId, { id: planId, chatId: chat.chatId });
   }
+  /** Whether the file the plan files into is gone for good: missing, in Trash or being deleted. */
   async function fileGone(tx: PlanTransaction, fileId: string) {
     const file = (
       await tx.client.query(
@@ -275,6 +292,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
     ).rowCount;
     return !file;
   }
+  /** Marks a rendering as due again, so plan recovery starts it if the workflow can't be started now. */
   async function requeue(tx: PlanTransaction, workspaceId: string, planId: string, at: PlanDocumentTarget) {
     await currentRevision(tx, planId);
     await tx.client.query(
@@ -301,6 +319,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
     );
   }
 
+  /** Records a rendering that failed; the HTML of a quota or size failure stays readable. */
   async function fail(
     workspaceId: string,
     planId: string,
@@ -424,6 +443,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
         await fail(workspaceId, planId, at, error.code === 'quota' ? 'quota' : 'too-large', html);
         return;
       }
+      // The starter moved the file to Trash or deleted it while this version was being made.
       const gone = await transaction(workspaceId, async tx => {
         const current = await loadPlan(tx, planId, true);
         const fileId = current?.fileId ?? (placed.kind === 'create' ? null : plan.fileId);
@@ -437,6 +457,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
       await transaction(workspaceId, tx => record(tx, workspaceId, planId, at, { status: 'ready', html, stampTone }));
       return;
     }
+    // Renames follow the title only while nobody has renamed the file by hand.
     const name = planDocumentFileName(plan.title);
     if (placed.kind === 'version' && plan.namedFrom && name !== plan.namedFrom) {
       const renamed = await transaction(workspaceId, async tx =>
@@ -467,6 +488,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
       const current = await loadPlan(tx, planId, true);
       if (!current) throw new AccessDenied();
       if (!(await fileGone(tx, filed.fileId))) {
+        // Project members can read the plan in the chat already; they get the PDF as viewers (P35).
         const members = current.projectId
           ? z.array(z.object({ id: uuidSchema })).parse(
               (
@@ -491,6 +513,10 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
   }
 
   return {
+    /**
+     * Marks the plan's current rendering as due and returns true when it has none yet, so the caller starts the
+     * workflow. A plan saved before revisions gets its revision row now.
+     */
     async claim(workspaceId: string, planId: string): Promise<boolean> {
       return transaction(workspaceId, async tx => {
         const plan = await loadPlan(tx, planId, true);
@@ -506,6 +532,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
         return Boolean(inserted.rowCount);
       });
     },
+    /** Plans whose rendering was dispatched more than ten minutes ago and has not finished, marked as dispatched again. */
     async stalled(workspaceId: string): Promise<string[]> {
       return transaction(workspaceId, async tx =>
         z
@@ -525,6 +552,10 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
           .map(row => row.planId),
       );
     },
+    /**
+     * Claims the plan's current rendering and builds what the render worker draws. Returns null when there is nothing to
+     * do: the rendering finished, or failed and is not being retried.
+     */
     async prepare(
       workspaceId: string,
       planId: string,
@@ -540,6 +571,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
         const row = await documentRow(tx, planId, at);
         if (row && mode === 'auto' && (row.status === 'ready' || row.status === 'failed')) return null;
         if (row && mode === 'retry' && row.status === 'ready') return null;
+        // Renderings of earlier revisions that never finished were superseded; the newest one is what Document shows.
         await tx.client.query(
           `UPDATE ${relation(tx, 'tf_agent_plan_documents')} SET status='failed', error='render', updated_at=clock_timestamp()
           WHERE plan_id=$1 AND status IN ('pending','rendering') AND (revision,generation)<>($2,$3)`,
@@ -564,6 +596,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
               await tx.client.query(
                 `SELECT revision, snapshot, change_kind AS "changeKind", to_json(created_at)#>>'{}' AS "createdAt"
                 FROM ${relation(tx, 'tf_agent_plan_revisions')} WHERE plan_id=$1 AND revision BETWEEN $2 AND $3 ORDER BY revision DESC`,
+                // The change list runs from the latest approved revision; a plan never approved has none.
                 [planId, Math.min(latest?.revision ?? at.revision, at.revision), at.revision],
               )
             ).rows,
@@ -587,6 +620,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
         planDocumentModel(
           documentInput(snapshotSchema.parse(revision.snapshot), revision.revision, current.createdAt, starterName),
         );
+      // Each step since the approved revision is listed with who made it: the starter, or the plan while running.
       const changes = history
         .slice(1)
         .flatMap((revision, index) =>
@@ -606,6 +640,10 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
       return { ...at, job: { workspaceId, model, stamp, timeZone } };
     },
     fail,
+    /**
+     * Files a drawn document: the first PDF goes into the starter's `plans` folder, later ones are versions of it. A
+     * project chat's members get viewer access, and the rendering is recorded as ready. The PDF object is removed after.
+     */
     async publish(
       workspaceId: string,
       planId: string,
@@ -620,6 +658,10 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
         if (result.pdf) await objects.remove(result.pdf.key).catch(() => undefined);
       }
     },
+    /**
+     * The stored page of a revision, for someone who can read the chat. Others than the starter must also be able to
+     * open the plan's PDF (P16).
+     */
     async page(workspaceId: string, user: string, planId: string, revision: number) {
       return humanTransaction(workspaceId, user, async (tx, actor) => {
         const plan = await readablePlan(tx, actor, planId);
@@ -650,6 +692,10 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
         return { key: page.key, size: page.size, sha256: page.sha256 };
       });
     },
+    /**
+     * Lets the starter render the current revision again after it failed. Returns the mode to start the workflow with,
+     * or null when it isn't failed or was too large, since the same revision renders to the same size.
+     */
     async retry(workspaceId: string, user: string, planId: string): Promise<PlanDocumentMode | null> {
       return humanTransaction(workspaceId, user, async (tx, actor) => {
         const plan = await readablePlan(tx, actor, planId, true);
@@ -661,6 +707,7 @@ export function createPlanDocumentStore(runtime: AgentStorage) {
         return 'retry' as const;
       });
     },
+    /** Lets the starter file a new PDF after moving the old one to Trash or deleting it (P20). */
     async recreate(workspaceId: string, user: string, planId: string): Promise<PlanDocumentMode> {
       return humanTransaction(workspaceId, user, async (tx, actor) => {
         const plan = await readablePlan(tx, actor, planId, true);

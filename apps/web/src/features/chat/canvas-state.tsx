@@ -60,6 +60,7 @@ export type CanvasItem = {
   content: CanvasContent;
 };
 
+/** What a reply layout's buttons and lookups go through: the chat that shows them. */
 export type LayoutHost = {
   send: (
     replyId: string,
@@ -72,6 +73,7 @@ export type LayoutHost = {
     },
   ) => void;
   lookup: (replyId: string, call: unknown) => Promise<unknown>;
+  /** True when the reply's controls can't send: it was answered, a reply is running, or the chat can't send. */
   readOnly: (replyId: string) => boolean;
 };
 
@@ -82,10 +84,12 @@ type Canvas = {
   setActionMutation: (id: string, state: 'pending' | 'uncertain' | undefined) => void;
   googleMutations: Readonly<Record<string, GoogleMutation>>;
   setGoogleMutation: (proposalId: string, mutation: GoogleMutation) => void;
+  /** Text, and files to reference, for the chat composer to add to its draft. */
   composerRequest: {
     id: string;
     prompt: string;
     files: readonly FileReference[];
+    /** Puts the caret right after the prompt so the person can finish the sentence. */
     caretAtPrompt?: boolean;
   } | null;
   requestComposer: (prompt: string, files?: readonly FileReference[], options?: { caretAtPrompt?: boolean }) => void;
@@ -283,6 +287,7 @@ export function useCanvas() {
   return canvas;
 }
 
+/** File chips render outside chat too; they open the file in a new tab when no canvas is present. */
 export function useOptionalCanvas() {
   return useContext(CanvasContext);
 }

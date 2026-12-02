@@ -151,6 +151,7 @@ function Library({
     location: search.folder && !query ? { kind: 'folder', id: search.folder } : { kind: 'root' },
     ...(search.after ? { after: search.after } : {}),
   };
+  // A cursor the server refuses (malformed, gone, or out of reach) is an expired link: drop it and show the first page.
   const read = useFeatureRead({
     key: fileKeys.library(library),
     enabled: view !== 'google' && !allSources,
@@ -197,6 +198,7 @@ function Library({
     focusNotice.current = false;
     return notice || true;
   };
+  // Focuses the notice once it renders, after the control that started an action unmounts with its row or empty state.
   const [noticeFocus, setNoticeFocus] = useState(0);
   useEffect(() => {
     if (noticeFocus) noticeRegion.current?.focus();
@@ -229,6 +231,7 @@ function Library({
     return () => clearTimeout(timer);
   }, [draft]);
 
+  /** A folder or page in this section, keeping the chosen sort and filters. */
   const at = (next: FilesSearch) => ({
     ...(view === 'mine' ? {} : { section: view }),
     sort: search.sort,

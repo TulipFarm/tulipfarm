@@ -30,6 +30,7 @@ function StatusLine({ call, title, children }: { call: ApiCallView; title: strin
   );
 }
 
+/** A change waiting in a chat, read by its call ID. Only the member who asked can see it. */
 export function ApiCallReviewCard({
   workspaceId,
   callId,
@@ -71,6 +72,7 @@ export function ApiCallReviewCard({
   return <ApiCallReview workspaceId={workspaceId} call={read.state.data} refresh={read.refresh} />;
 }
 
+/** The changes a task proposed, for its owner. */
 export function TaskApiCalls({
   workspaceId,
   taskId,
@@ -104,6 +106,7 @@ export function ApiCallReview({
   const api = useApiCallsApi(workspaceId);
   const [sending, setSending] = useState<'approve' | 'reject' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Kept across retries of the same choice, so a lost response replays instead of conflicting.
   const command = useRef<{ decision: 'approve' | 'reject'; id: string } | null>(null);
   const done = settled(call);
   if (done)

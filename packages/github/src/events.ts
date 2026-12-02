@@ -289,6 +289,7 @@ export const githubEventFilterSchema = z.strictObject({
   baseBranches: githubBranchSelectionSchema,
   headBranches: githubBranchSelectionSchema,
 });
+/** Filtering is not authorization; callers must separately verify the signature and current source access. */
 export function matchesGitHubEvent(event: GitHubNormalizedEvent, filter: z.infer<typeof githubEventFilterSchema>) {
   const scope = filter.repositories;
   if (

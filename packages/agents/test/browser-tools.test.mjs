@@ -35,6 +35,7 @@ test('Chat lists the browser tools only when the reply offers a browser', () => 
   const offered = discoverToolNames({ kind: 'chat', browser: true });
   assert.ok(offered.includes('browser.act') && offered.includes('browser.handoff'));
   assert.equal(discoverToolNames({ kind: 'agent', tools: ['browser.act'] }).includes('browser.act'), false);
+  // A browser step can take a minute and signing in opens its own secrets transaction, so none holds the reply's.
   for (const tool of ['browser.act', 'browser.handoff', 'browser.signIn', 'browser.upload'])
     assert.equal(isExternalTool(tool), true, tool);
 });
@@ -201,6 +202,7 @@ test('Sign-in types the secret through the host and never returns it', async () 
   const text = JSON.stringify(output);
   assert.equal(text.includes(login.username) || text.includes(login.password), false);
   assert.equal(output.result.snapshot, signedIn.snapshot);
+  // The page may show what was just typed, so sign-in never passes a screenshot on.
   assert.equal(output.images, undefined);
 });
 
@@ -471,6 +473,7 @@ test('A metered chat records its browser time and refuses a new browser without 
     'no browser opens',
   );
 
+  // A browser already open keeps working: only a new one is refused.
   const open = fakeClient({ state: async () => state });
   const kept = await invokeBrowser({ ...chat, client: open.client, meter: () => refused.meter }, origin, {
     tool: 'browser.act',

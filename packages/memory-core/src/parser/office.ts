@@ -14,12 +14,14 @@ const packageNs = 'http://schemas.openxmlformats.org/package/2006/relationships'
 const contentNs = 'http://schemas.openxmlformats.org/package/2006/content-types';
 export type Relationship = { type: string; target: string; external: boolean };
 export interface OfficePackage {
+  /** Path and short root name of the main part, such as `w:document`. */
   main?: { path: string; root: string };
   trees: Map<string, XmlElement>;
   relationships: Map<string, Map<string, Relationship>>;
   worksheets: string[];
 }
 const microsoft = 'http://schemas.microsoft.com/office/2007/relationships';
+/** Relationships to media, charts, diagrams and embedded objects. Their targets are read as opaque parts. */
 const mediaKinds = new Set([
   'image',
   'chart',
@@ -38,6 +40,10 @@ const mediaKinds = new Set([
 ]);
 
 const packageMetadata = 'http://schemas.openxmlformats.org/package/2006/relationships/metadata';
+/**
+ * Formatting, template, property and metadata parts. They are allowed, never grammar-checked and never converted
+ * into text: AnyDoc reads the main part and its slides, sheets and notes.
+ */
 const ignoredTypes = new Set([
   ...[
     'styles',
@@ -73,10 +79,13 @@ const ignoredTypes = new Set([
   'http://schemas.microsoft.com/office/2016/09/relationships/commentsIds',
   'http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible',
 ]);
+/** Macros and ActiveX controls are rejected wherever they appear, including inside ignored and opaque parts. */
 const executable =
   /vbaProject|vbaData|macroEnabled|activeX|\/control$|keyMapCustomizations|attachedToolbars|wordVbaData/i;
+/** Formats Word can import as an alternative-format chunk; the chunk is never read, only recorded as a gap. */
 const chunkTypes =
   /^(?:text\/html|application\/xhtml\+xml|text\/plain|application\/rtf|text\/rtf|message\/rfc822|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document\.main\+xml)$/;
+/** Content types that may be declared for parts the package does not contain, as generators routinely do. */
 const declarable =
   /^(?:(?:image|video|audio)\/[\w.+-]+|application\/vnd\.openxmlformats-officedocument\.[\w.+-]+|application\/vnd\.openxmlformats-package\.[\w.+-]+|application\/(?:x-fontdata|x-font-ttf|vnd\.ms-excel|msword|vnd\.ms-powerpoint|vnd\.ms-(?:office|word|excel|powerpoint)\.[\w.+-]+))$/;
 
@@ -90,10 +99,18 @@ export type OfficeGrammar = Readonly<
       attributes?: Readonly<Record<string, RegExp>>;
       requiredAttributes?: string;
       text?: boolean;
+      /** Media, charts and objects are not grammar-checked; extraction turns them into media items or gaps. */
       opaque?: boolean | ((node: XmlElement) => boolean);
+      /**
+       * Formatting-only children (or `*` for any) that are allowed and skipped. Their subtree must hold no text, so a
+       * fact cannot hide in them.
+       */
       ignored?: string;
+      /** Formatting-only attributes that are allowed with any value. */
       ignoredAttributes?: RegExp;
+      /** Unwrapped to its content, which follows the grammar of the element holding it. */
       transparent?: boolean;
+      /** Holds one transparent content element that follows the grammar of the element holding this one. */
       wrapper?: boolean;
     }
   >
@@ -192,6 +209,7 @@ export function checkOffice(parts: Map<string, Buffer>): OfficePackage {
         throw new KnowledgeParseError('unsupported');
       }
       for (const [key, id] of node.attributes) {
+        // Slide shapes carry `r:id=""` on click actions that link nowhere.
         if (key.startsWith(`${office}|`) && id) related(id);
       }
       if (node.name === xmlName(sheet, 'sheet') || node.name === xmlName(slide, 'sldId')) {
@@ -267,6 +285,7 @@ function checkWorksheet(worksheet: XmlElement, relationships: Relationship[], tr
     if (value?.children.length) malformed();
     const type = cell.attributes.get('|t') ?? 'n';
     if (type !== 'inlineStr' && inline.length) malformed();
+    // A formula without a saved value has nothing to show; extraction records the sheet as a gap.
     if (formulas.length && (!value || !value.text.trim())) {
       if (!['n', 'str', 'b'].includes(type)) throw new KnowledgeParseError('unsupported');
       continue;
@@ -334,6 +353,7 @@ function words(value = ''): string[] {
   return value ? value.split(' ') : [];
 }
 
+/** Office extension namespaces, such as `w14` or `x14ac`, which only carry editing and rendering metadata. */
 const extension = /^http:\/\/schemas\.microsoft\.com\/office\/(?!word\/2010\/wordprocessingShape\|)/;
 const revisionIds = /^w:rsid(?:R|RPr|RDefault|P|Del|Sect|Tr)$/;
 
@@ -347,8 +367,13 @@ function ignorableAttribute(name: string, raw: string): boolean {
 
 type GrammarRule = OfficeGrammar[string];
 
+/** Property children that only their real owner may hold, never a wrapper standing in for it. */
 const ownProperties = new Set(['w:pPr', 'w:rPr', 'w:tblPr', 'w:tblGrid', 'w:trPr', 'w:tcPr', 'w:sectPr']);
 
+/**
+ * `transparent` wrappers (inserted text, content controls, simple fields) are unwrapped to their content, so their
+ * children follow the grammar of the element that holds them. A `wrapper` (a content control) passes that grammar on.
+ */
 function checkGrammar(node: XmlElement, grammar: OfficeGrammar, container?: GrammarRule): void {
   let rule = grammar[shortName(node.name)];
   if (rule && (rule.opaque === true || (typeof rule.opaque === 'function' && rule.opaque(node)))) return;
@@ -396,6 +421,7 @@ function checkGrammar(node: XmlElement, grammar: OfficeGrammar, container?: Gram
   if (words(rule.required).some(name => !seen.has(name) && !provided.has(name))) malformed();
 }
 
+/** Names an element contributes to its parent once wrappers are unwrapped. */
 function unwrapped(node: XmlElement, grammar: OfficeGrammar): string[] {
   const rule = grammar[shortName(node.name)];
   if (!rule?.transparent && !rule?.wrapper) return [shortName(node.name)];
@@ -446,6 +472,7 @@ function checkQualifiedOffice(
       const name = shortName(node.name);
       if (!['w:hyperlink', 's:hyperlink', 'a:hlinkClick', 'a:hlinkHover'].includes(name)) continue;
       const id = node.attributes.get(xmlName(office, 'id'));
+      // Spreadsheet links to a cell, slide actions without a target and Word links to a bookmark carry no relationship.
       if (!id && (name !== 'w:hyperlink' || node.attributes.has(xmlName(word, 'anchor')))) continue;
       const rel = relationships.get(path)?.get(id ?? '');
       if (rel && name.startsWith('a:') && rel.type === `${office}/slide` && !rel.external) continue;
@@ -470,6 +497,7 @@ function checkQualifiedOffice(
   const visit = (target: string, role: string) => {
     const current = roles.get(target);
     if (current === role || (current && role === 'ignored')) return;
+    // A part first reached as formatting may later prove to be content or media; it is then checked as such.
     if (current && current !== 'ignored') reject();
     roles.set(target, role);
     reached.add(target);
@@ -503,6 +531,7 @@ function checkQualifiedOffice(
       if (executable.test(rel.type)) reject();
       if (kind === 'hyperlink' && referencedLinks.has(`${owner}\0${id}`)) continue;
       if (role === 'ignored') {
+        // Templates, masters and layouts may link to their template file, a website or a picture; none is read.
         if (rel.external) {
           if (!['hyperlink', 'image', 'attachedTemplate'].includes(kind)) reject();
         } else visit(rel.target, 'ignored');
@@ -526,6 +555,7 @@ function checkQualifiedOffice(
         continue;
       }
       if (role === 'notesSlide' && kind === 'slide' && roles.get(rel.target) === 'slide') continue;
+      // A click action that jumps to another slide; that slide is reached and checked from the presentation.
       if (role === 'slide' && kind === 'slide' && shortName(trees.get(rel.target)?.name ?? '') === 'p:sld') continue;
       if (role === 'worksheet' && kind === 'drawing') {
         visit(rel.target, 'opaque');
@@ -565,6 +595,7 @@ function checkQualifiedOffice(
   return { path: mainPath, root };
 }
 
+/** `opaque` holds media and ignored formatting parts, which are declared but never grammar-checked. */
 function checkContentTypes(trees: Map<string, XmlElement>, opaque: Set<string>, parts: Map<string, Buffer>): void {
   const types = trees.get('[Content_Types].xml');
   if (!types || shortName(types.name) !== 'ct:Types') malformed();
@@ -592,6 +623,7 @@ function checkContentTypes(trees: Map<string, XmlElement>, opaque: Set<string>, 
       if (declarations.has(extension)) malformed();
       declarations.add(extension);
       if (executable.test(type)) reject();
+      // Other extensions are declared for media, fonts and metadata parts, or for parts the package lacks.
       const matching = [...parts.keys()].filter(path => path.toLowerCase().endsWith(`.${extension.toLowerCase()}`));
       const media =
         !['xml', 'rels'].includes(extension.toLowerCase()) &&
@@ -658,6 +690,7 @@ function checkWordReferences(
     for (const node of walk(tree)) {
       const name = shortName(node.name);
       if (name === 'w:numPr') {
+        // Header, footer, comment and note lists are read as plain text paragraphs.
         const id = node.children.find(child => shortName(child.name) === 'w:numId');
         if (!id || !definitions.has(attr(id, 'val', word))) malformed();
       }
@@ -722,6 +755,7 @@ function checkStyles(
           used.add(index ?? '0');
         }
     }
+  // Unused fonts (heading and title cell styles, theme defaults) never reach text, so only used fonts are checked.
   const fontGrammar: OfficeGrammar = {
     ...spreadsheetGrammar,
     's:font': spreadsheetGrammar['s:usedFont'] ?? { children: '' },

@@ -26,6 +26,7 @@ type Plan = {
 
 const doc = (title: string, text: string, ready = true): Item => ({ title, text, ready });
 
+// One plan per automatic-Knowledge state the Knowledge page shows. Confluence stays unconnected.
 const plans: Plan[] = [
   {
     product: 'google-drive',
@@ -113,8 +114,10 @@ const plans: Plan[] = [
 ];
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+// Keeps the worker from picking seeded work up, since local development has no real provider credentials.
 const parked = `clock_timestamp() + interval '100 years'`;
 
+/** Seeds automatic Knowledge for the workspace owner: intents, their sources and indexed documents, without provider calls. */
 export async function ensureDefaultKnowledge(context: SeedContext, target: Target) {
   const { workspace, owner } = target;
   await context.runtime.transaction(workspace.id, commonCompatibility, async ({ client, schema }) => {
@@ -173,6 +176,7 @@ async function seedSource(
       shape.cursor,
       source.syncState,
       source.failure ?? null,
+      // A provider source counts as still indexing until its first full pass finishes.
       source.syncState === 'syncing' ? 1 : 2,
       ...(source.kind === 'atlassian' ? [plan.product] : []),
     ],

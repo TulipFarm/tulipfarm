@@ -131,6 +131,7 @@ export function useWorkspaceContentSearch({
     [workspaceId],
   );
 
+  // Load recent chats once when the palette opens so zero-query search shows active work immediately.
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
@@ -149,10 +150,13 @@ export function useWorkspaceContentSearch({
         }));
         setState(current => ({ ...current, recentChats }));
       })
-      .catch(() => {});
+      .catch(() => {
+        // Recent chats are a progressive enhancement; ignore errors quietly.
+      });
     return () => controller.abort();
   }, [chatsReader, enabled]);
 
+  // Run debounced content queries across enabled workspace resources.
   useEffect(() => {
     if (!enabled) {
       setState(current => ({ ...emptyState, recentChats: current.recentChats }));

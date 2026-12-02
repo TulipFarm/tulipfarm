@@ -13,6 +13,11 @@ const failed = (operation: string, error: unknown) =>
     'error.type': error instanceof Error ? error.message : 'unknown',
   });
 
+/**
+ * A streamed Slack message that shows a reply's tool steps as a plan while the reply runs. Every call is best effort:
+ * a stream Slack refuses leaves the reply to arrive without progress. `finish` deletes the progress message, since the
+ * checked answer is posted as its own message.
+ */
 export async function startSlackProgress(input: {
   token: string;
   channel: string;
@@ -33,6 +38,7 @@ export async function startSlackProgress(input: {
           channel,
           thread_ts: input.threadTs,
           task_display_mode: 'plan',
+          // The plan opens with a running step, so Slack shows it at once rather than a blank "Thinking" message.
           chunks: JSON.stringify([
             { type: 'plan_update', title: input.title },
             { type: 'task_update', id: firstStep, title: 'Reading your request', status: 'in_progress' },

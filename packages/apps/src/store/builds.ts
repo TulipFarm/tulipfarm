@@ -33,6 +33,7 @@ function statusOf(row: BuildRow): AppBuildStatus {
     case 'queued':
       return { status: 'queued' };
     case 'running':
+      // The table keeps no separate start time, so a running build reports when it was requested.
       return { status: 'running', startedAt: row.created_at.toISOString() };
     case 'succeeded':
       return { status: 'succeeded', manifestDigest: row.manifest_digest!, files: row.files!, bytes: Number(row.bytes) };
@@ -56,6 +57,10 @@ export async function readBuild(tx: AppTransaction, id: AppBuildId): Promise<App
   return row ? buildOf(row) : null;
 }
 
+/**
+ * Records a queued build of a commit. Requesting the same app, commit, recipe and builder again returns the same build,
+ * queued again when it succeeded but its server output has since been discarded.
+ */
 export async function requestBuild(
   tx: AppTransaction,
   input: {
@@ -83,6 +88,7 @@ export async function requestBuild(
   return build;
 }
 
+/** Moves a queued build to running. A finished build stays finished. */
 export async function startBuild(tx: AppTransaction, id: AppBuildId) {
   await tx.client.query(
     `UPDATE ${table(tx, 'tf_app_builds')} SET status = 'running' WHERE id = $1 AND status = 'queued'`,
@@ -91,6 +97,7 @@ export async function startBuild(tx: AppTransaction, id: AppBuildId) {
   return (await readBuild(tx, id))!;
 }
 
+/** Records the outcome of a build once. A retried activity finds the first outcome and leaves it in place. */
 export async function finishBuild(
   tx: AppTransaction,
   id: AppBuildId,
@@ -115,6 +122,7 @@ export async function finishBuild(
   return (await readBuild(tx, id))!;
 }
 
+/** Points the draft preview at a succeeded build, only while the draft head is still the commit it built. */
 export async function setPreviewBuild(tx: AppTransaction, id: AppBuildId) {
   const result = await tx.client.query(
     `UPDATE ${table(tx, 'tf_app_drafts')} d SET preview_build_id = b.id, updated_at = clock_timestamp()

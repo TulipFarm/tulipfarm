@@ -12,6 +12,7 @@ export interface ModelSummary {
   model: string;
   passed: number;
   total: number;
+  /** Pass rate across all cases and repeats, from 0 to 100. */
   score: number;
   agentUsage: Usage;
   judgeUsage: Usage;
@@ -20,6 +21,7 @@ export interface ModelSummary {
 
 const rate = (passed: number, total: number) => (total ? Math.round((10000 * passed) / total) / 100 : 0);
 
+/** Pass counts per case and model, such as 2/3 with three repeats, and the pass rate per model. */
 export function summarize(results: readonly CaseResult[]) {
   const cases = new Map<string, CaseSummary>();
   const models = new Map<string, ModelSummary>();
@@ -52,6 +54,7 @@ export function summarize(results: readonly CaseResult[]) {
 export const baselineSchema = z.strictObject({
   suite: z.string(),
   model: z.string(),
+  /** Pass rate from 0 to 100. */
   score: z.number().min(0).max(100),
   runs: z.number().int().positive(),
   recordedAt: z.string(),
@@ -61,10 +64,12 @@ export type Baseline = z.infer<typeof baselineSchema>;
 export interface GateInput {
   score: number;
   baseline: Baseline | null;
+  /** Points of pass rate a run may fall below its baseline. Zero means any failed case fails the gate. */
   tolerance: number;
   failures: number;
 }
 
+/** Whether a suite's score passes its gate: within tolerance of the baseline, and with zero tolerance, no failures. */
 export function gate({ score, baseline, tolerance, failures }: GateInput) {
   if (tolerance === 0 && failures > 0)
     return { pass: false, reason: `${failures} case run(s) failed and this suite has zero tolerance.` };
@@ -78,6 +83,7 @@ export function gate({ score, baseline, tolerance, failures }: GateInput) {
 const usd = (usage: Usage) => `$${usageCost(usage).toFixed(4)}`;
 const cell = (value: string) => value.replace(/\|/g, '\\|').replace(/\n/g, ' ');
 
+/** A Markdown report of one run: one table per model comparison, then each failed case with its reasons. */
 export function markdownReport(input: {
   title: string;
   results: readonly CaseResult[];

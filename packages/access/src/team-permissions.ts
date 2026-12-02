@@ -31,6 +31,9 @@ export async function requireTeamManager(transaction: AuthorizationTransaction, 
   if (!(await canManageTeam(transaction, actor, teamId))) throw new AccessDenied();
 }
 
+// Sharing an asset with a team needs its manager. The internal _admin team holds every admin as a plain member and
+// has no manager, so admins may share with it; renaming it or changing its members still needs a manager.
+// Every member belongs to _everyone, so any member may share with it.
 export async function requireTeamAssignment(transaction: AuthorizationTransaction, actor: HumanActor, teamId: string) {
   if (!(await canAssignTeam(transaction, actor, teamId))) throw new AccessDenied();
 }

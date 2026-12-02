@@ -39,10 +39,12 @@ export function AgentDraftSummary({
   skills: SkillSelections;
   tools: readonly ToolName[];
   channelNames: readonly string[];
+  /** Slack channels the agent may post to, even with no channel attached. */
   postsTo?: readonly string[];
   triggerLabels: readonly string[];
   dataAccess?: ReactNode;
   hasSlackAccess?: boolean;
+  /** Hide the repeated avatar + title when rendered inside a card that already displays them. */
   showIdentity?: boolean;
   onEdit?: ((step: BuilderStep) => void) | undefined;
 }) {

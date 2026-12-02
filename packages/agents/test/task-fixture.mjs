@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createAgentStore } from '../src/store.ts';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 
+// Fixture administration uses an explicit manager grant. Workspace admin status grants no agent access.
 export async function grantAgentManager(db, workspace, agentId, membershipId) {
   const table = name => `"${workspace.names.schema}".${name}`;
   await db.platform.query(

@@ -1,5 +1,6 @@
 import { modelErrorClass, modelErrorClasses } from './model-errors.ts';
 
+// Only reviewed machine codes may become labels; provider text and user data must not.
 const codes = new Set<string>([
   'closed',
   'queue_full',
@@ -52,6 +53,7 @@ const codes = new Set<string>([
   'limit-reached',
   'credit-limit',
   'context-limit',
+  // Fixed codes a chat turn stores when it ends without an answer.
   'attempts-exhausted',
   'transient-failure',
   'reply-interrupted',
@@ -83,6 +85,7 @@ const codes = new Set<string>([
   'invalid-query',
   'approval-required',
   'review-required',
+  // Chat row guard refusals and table import results the model gets back instead of a write.
   'approval-pending',
   'batch-required',
   'rows-already-added',
@@ -90,11 +93,13 @@ const codes = new Set<string>([
   'import-paste-failed',
   'empty-paste',
   'table-not-found',
+  // Corrections the model or person can make, returned instead of a change.
   'no-change',
   'invalid-name',
   'invalid-move',
   'subject-not-found',
   'file-not-found',
+  // Table import failure codes (TableImportError in @tulipfarm/tables/imports).
   'attachment-unknown',
   'invalid-selection',
   'invalid-header',
@@ -110,6 +115,7 @@ const codes = new Set<string>([
   'snapshot-unavailable',
   'snapshot-conflict',
   'import-unavailable',
+  // Results tables.propose returns instead of a review (table-proposals.ts and TableProposalError).
   'import-mapping-invalid',
   'import-values-invalid',
   'import-not-prepared',
@@ -213,6 +219,7 @@ const codes = new Set<string>([
   'member-selection-required',
   'member-profile-pending',
   'member-profile-failed',
+  // Codes that chat tools return in their results, such as workflows.draft and plans.create.
   'already-active',
   'already-disabled',
   'atlassian-unavailable',
@@ -334,6 +341,7 @@ const reasons: Record<string, string> = {
   'table-title-immutable': 'Table titles cannot change after creation',
   'table-name-unavailable': 'A referenced table has no permanent name',
   'import-table-not-found': 'An import names no readable table that fits the file',
+  // Model failures that happen before or around a provider call, so they have no model error class.
   'model-unpriced': 'The selected model has no price',
   'model-family-unavailable': 'The requested model family is not configured',
   'model-context-unavailable': 'Model context could not be assembled',
@@ -349,6 +357,7 @@ const reasons: Record<string, string> = {
   'compaction-invalid-summary': 'The compaction model returned an invalid summary',
   'compaction-ineffective': 'Compaction would not reduce the chat context',
   'compaction-unmeasured': 'Chat context size could not be measured for compaction',
+  // Why a task's model step was refused.
   'tool-not-admitted': 'The model chose a tool the task does not offer',
   'invalid-tool-call': 'The model chose an invalid tool call',
   'mcp-origin-denied': 'The model chose an MCP tool the task cannot use',
@@ -500,6 +509,10 @@ export function safeErrorOrigin(value: unknown): boolean {
   return typeof value === 'string' && errorOriginPattern.test(value);
 }
 
+/**
+ * The first stack frame in TulipFarm's own code, as `<package>/<file>:<line>`. Only the code location is kept; the
+ * message line and any third-party or telemetry frames are skipped.
+ */
 function errorOrigin(stack: unknown): string | undefined {
   if (typeof stack !== 'string') return undefined;
   for (const line of stack.split('\n').slice(1, 40)) {
@@ -512,6 +525,7 @@ function errorOrigin(stack: unknown): string | undefined {
   return undefined;
 }
 
+// Conflicts, lock and statement timeouts, dropped connections and server restarts clear up when retried.
 const transientCodes = new Set([
   '40001',
   '40P01',
@@ -530,6 +544,7 @@ const transientCodes = new Set([
   'ETIMEDOUT',
   'EPIPE',
 ]);
+// pg reports a failed checkout or a dropped connection without a code.
 const transientMessages = new Set([
   'timeout exceeded when trying to connect',
   'Connection terminated unexpectedly',
@@ -537,6 +552,7 @@ const transientMessages = new Set([
 ]);
 const transientStorageCodes = new Set(['queue_full', 'wait_timeout', 'pool_capacity', 'stale_credential', 'updating']);
 
+/** Whether one storage failure is transient, so the same work can succeed on a later attempt. */
 export function transientStorageFailure(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
   const { code, message, name } = error as { code?: unknown; message?: unknown; name?: unknown };
@@ -547,6 +563,10 @@ export function transientStorageFailure(error: unknown): boolean {
   );
 }
 
+/**
+ * Whether a failure, or what caused it, is transient storage contention. An aggregate is transient only when every
+ * failure in it is, so one real fault among lock timeouts is still reported.
+ */
 export function transientFailure(error: unknown, depth = 0): boolean {
   if (typeof error !== 'object' || error === null || depth > 8) return false;
   if (error instanceof AggregateError)
@@ -558,6 +578,7 @@ export function transientFailure(error: unknown, depth = 0): boolean {
   return transientStorageFailure(error) || transientFailure((error as { cause?: unknown }).cause, depth + 1);
 }
 
+/** Only reviewed diagnostics cross the telemetry boundary; never copy exception text. */
 export function errorAttributes(error: unknown): {
   [key: string]: string | number | undefined;
   'error.type': string;
@@ -580,6 +601,7 @@ export function errorAttributes(error: unknown): {
       catalogDiagnostics?: unknown;
       stack?: unknown;
     };
+    // A cause visited later is closer to the fault, so its origin replaces the wrapper's.
     const origin = value instanceof Error ? errorOrigin(item.stack) : undefined;
     if (origin) result['error.origin'] = origin;
     const stage = errorStage.get(value) ?? item.stage;
@@ -624,18 +646,22 @@ export function errorAttributes(error: unknown): {
   }
   try {
     visit(error, 0);
-  } catch {}
+  } catch {
+    /* Hostile accessors must not replace the original failure. */
+  }
   return result;
 }
 
 const grpcCodes: Record<number, string> = { 4: 'timeout', 14: 'service-unavailable' };
 
+/** gRPC service errors (Temporal, OTLP gRPC) carry a numeric status beside `details` and `metadata`. */
 function grpcCode(value: object): string | undefined {
   const item = value as { code?: unknown };
   if (!(value instanceof Error) || !('details' in value) || !('metadata' in value)) return undefined;
   return typeof item.code === 'number' && Object.hasOwn(grpcCodes, item.code) ? grpcCodes[item.code] : undefined;
 }
 
+/** A reviewed code, or the bounded class of a `model-<reason>` failure so model errors never collapse into `Error`. */
 export function telemetryErrorCode(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   return codes.has(value) ? value : modelErrorClass(value);

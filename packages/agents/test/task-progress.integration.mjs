@@ -21,7 +21,7 @@ import { createModelRouteHealth } from '../src/model-health.ts';
 import { createTaskApprovals, createTaskApprovalDecision } from '../src/task-approvals.ts';
 import { createAgentExecutor } from '../src/executor.ts';
 import { savedTaskAgent } from './task-fixture.mjs';
-import { createTestSession, startRustApiServer } from '@tulipfarm/test-harness';
+import { createAuth } from '../../../apps/api/dist/auth.js';
 import { encryptCredential } from '../../workspaces/src/credentials.ts';
 import { nativeReply, useCall } from './native-fixture.mjs';
 import { modelCatalogOf } from '../../../apps/worker/test/model-catalog-fixture.mjs';
@@ -113,12 +113,22 @@ test(
         await readFile(new URL(`../../../apps/database/migrations/${name}`, import.meta.url), 'utf8'),
       );
     identity = new Pool({ connectionString: db.connectionString, options: '-c search_path=app' });
-    const testSession = await createTestSession(identity, {
-      email: `${randomUUID()}@example.com`,
-      name: 'Task owner',
+    const links = [],
+      auth = createAuth(
+        identity,
+        async ({ url }) => links.push(url),
+        async () => {},
+      );
+    await auth.api.signInMagicLink({
+      headers: new Headers({ origin: process.env.WEB_ORIGIN }),
+      body: { email: `${randomUUID()}@example.com`, name: 'Task owner' },
     });
-    const cookie = testSession.cookie;
-    const user = testSession.user.id;
+    const response = await auth.handler(new Request(links.pop()));
+    const cookie = response.headers
+      .getSetCookie()
+      .map(value => value.split(';')[0])
+      .join('; ');
+    const user = (await auth.api.getSession({ headers: new Headers({ cookie }) })).user.id;
     const stream = await workspaceTableMigrations(),
       w = await db.create(stream),
       table = name => `"${w.names.schema}"."${name}"`,
@@ -231,6 +241,7 @@ test(
             ? { calls: decision.calls.map(call => useCall(call, decision.text)) }
             : { text: decision.text };
       const result = nativeReply('anthropic', selected);
+      // The runtime fails generations whose reported model is not the configured one.
       result.model = body.model;
       result.usage = { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
       response.writeHead(200, { 'content-type': 'application/json', 'request-id': randomUUID() });
@@ -261,16 +272,19 @@ test(
         )
       ).rows;
     async function startApi() {
-      const server = await startRustApiServer({
-        databaseUrl: db.connectionString,
-        env: {
-          ...process.env,
-          MODEL_CATALOG: modelCatalogOf(['claude-opus']),
-          ANTHROPIC_API_KEY: 'synthetic-only',
-        },
+      const child = fork(new URL('../../../apps/api/test/task-progress-process.mjs', import.meta.url), [], {
+        // The API validates the model catalog at startup, so it needs the same served model as the worker.
+        env: { ...process.env, MODEL_CATALOG: modelCatalogOf(['claude-opus']), ANTHROPIC_API_KEY: 'synthetic-only' },
+        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       });
-      apis.push(server.child);
-      return { child: server.child, address: server.baseUrl };
+      apis.push(child);
+      const [message] = await Promise.race([
+        once(child, 'message'),
+        once(child, 'exit').then(([code]) => {
+          throw new Error(`API exited ${code}`);
+        }),
+      ]);
+      return { child, address: message.address };
     }
     async function startWorker(holdFirst = false, lateAccountingRollback = false) {
       const child = fork(new URL('../../../apps/worker/test/task-progress-process.mjs', import.meta.url), [], {
@@ -293,6 +307,7 @@ test(
       workers.push(child);
       const messages = [];
       child.on('message', message => messages.push(message));
+      // Worker.create bundles the workflows with webpack, which alone can exceed the step budget on a loaded host.
       await until(
         () => {
           assert.equal(child.exitCode ?? child.signalCode, null, 'worker exited before it was ready');
@@ -652,6 +667,7 @@ test(
           1,
         );
         await stop(api.child);
+        // Fault injection simulates a generation change before the original model returns.
         await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET generation=generation+1 WHERE id=$1`, [next.id]);
         release.resolve();
         await inflight;

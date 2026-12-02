@@ -58,6 +58,7 @@ export function InteractionCard({
   const result = useRef<HTMLDivElement>(null);
   const submittedHere = useRef(false);
   const pending = read.state.kind === 'ready' && interactionPending(read.state.data);
+  // A secrets form is private to one member and stays in the transcript, so it doesn't take over the composer.
   const secrets =
     read.state.kind === 'ready' && read.state.data.kind === 'information' && !isQuestion(read.state.data.request);
   useRegisterPendingQuestion(kind === 'request' && pending && !writeDenied && !secrets);
@@ -533,6 +534,7 @@ function QuestionPrompt({ children }: { children: string }) {
         allowedElements={['a', 'br', 'code', 'del', 'em', 'strong']}
         unwrapDisallowed
         skipHtml
+        // Mirrors the Sprout reply renderer's link and HTML safety.
         components={{
           a: ({ href, children }) => (
             <a href={href} target="_blank" rel="noopener noreferrer">

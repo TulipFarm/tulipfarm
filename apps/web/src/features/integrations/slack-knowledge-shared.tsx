@@ -95,6 +95,7 @@ export function CommandFeedback({
   return null;
 }
 
+// Slack and GitHub source APIs both throw errors carrying the HTTP status and server error code.
 export const requestStatus = (error: unknown) =>
   error instanceof Error && 'status' in error && typeof error.status === 'number' ? error.status : null;
 
@@ -105,6 +106,7 @@ type CommandState<T> =
   | { kind: 'rejected'; message: string }
   | { kind: 'denied' };
 
+// One command ID per user intent: retries resend the same input so the server can replay rather than duplicate.
 export function useCommand<T, R>(
   execute: (input: T, signal: AbortSignal) => Promise<R>,
   accepted: (result: R) => void | Promise<void>,

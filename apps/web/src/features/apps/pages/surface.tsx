@@ -35,8 +35,10 @@ const sourceNotes: Record<
   failed: { text: 'This content couldn’t load. Refresh to try again.', tone: 'destructive' },
 };
 
+/** Draws a component only when every source it reads is ready, and says why otherwise. */
 function SourceGate({ status, children }: { status: SourceStatus; children: ReactNode }) {
   if (status === 'ready') return children;
+  // The page's own status line announces loading once, so each placeholder stays silent.
   if (status === 'loading') return <Skeleton aria-hidden="true" />;
   const note = sourceNotes[status];
   if (note.tone === null) return <p className="text-sm text-muted-foreground">{note.text}</p>;
@@ -72,10 +74,12 @@ const availabilityNotes = {
   unavailable: 'This action is no longer available.',
 };
 
+/** A page button: disabled with the reason when the viewer can't run its action, and the state of its last press. */
 function ActionButton(props: A2uiAdapterProps<Parameters<typeof sproutAdapters.Button>[0]['props']>) {
   const state = use(Surface)!;
   const actionId = 'event' in props.props.action ? props.props.action.event.name : null;
   const action = actionId ? state.actions.get(actionId) : undefined;
+  // A button that opens a link or calls a local function has no page action behind it.
   const availability = actionId === null ? 'available' : (action?.availability ?? 'unavailable');
   const press = actionId ? state.presses[actionId] : undefined;
   const note = press && pressNotes[press.state];
@@ -135,6 +139,7 @@ const adapters = {
 };
 const catalogs = [appsCatalog];
 
+/** One app page drawn by the generative UI renderer, with its sources at `/sources` and its row at `/params/row`. */
 export function PageSurface({
   surface,
   row,
@@ -160,6 +165,7 @@ export function PageSurface({
   );
   const onMessage = (message: A2uiOutgoingMessage) => {
     if ('action' in message) onAction(message.action, messages);
+    // Pages have no lookup service yet, so a field that searches rows or members says so instead of waiting.
     else if ('callAgentFunction' in message)
       setLookups(current => [
         ...current,

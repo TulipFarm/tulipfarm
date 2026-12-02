@@ -35,6 +35,7 @@ test('a chat keeps the model of its latest reply for turns sent without one', as
     );
     assert.equal(await responder((await send(opus)).turnId), 'claude-sonnet');
 
+    // The plan account the member picked is kept on the turn, for the reply to try first.
     const planConnectionId = randomUUID();
     const picked = await f.store.send(w.id, w.userId, fresh, {
       commandId: randomUUID(),
@@ -51,6 +52,7 @@ test('a chat keeps the model of its latest reply for turns sent without one', as
       ).rows[0].plan_connection_id;
     assert.equal(await pickedPlan(), planConnectionId);
 
+    // Retrying the failed reply queues the same turn again, so it still starts on the picked plan.
     const failed = await f.db.platform.query(
       `UPDATE ${f.table('tf_conversation_turns')} SET status='failed', error_code='transient-failure' WHERE id=$1 RETURNING generation`,
       [picked.turnId],
@@ -105,6 +107,7 @@ test('a reply that moved to another plan account shows the switch, with account 
       reason: 'usage-limit',
     });
 
+    // Someone other than the requester sees that the reply switched, but not whose accounts.
     const other = randomUUID();
     await f.db.platform.query(`INSERT INTO ${f.table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'member')`, [
       other,
@@ -140,6 +143,7 @@ test('a reply the fallback wrote because the chat model needs the member to act 
       });
       return { ...sent, messageId };
     };
+    // Only the turn's code matters here, so its own message stands in for the reply.
     const answer = async ({ turnId, messageId }, errorCode) =>
       f.db.platform.query(
         `UPDATE ${f.table('tf_conversation_turns')} SET status='completed', response_message_id=$2, error_code=$3 WHERE id=$1`,
@@ -157,12 +161,14 @@ test('a reply the fallback wrote because the chat model needs the member to act 
       await answer(await send('claude-opus'), code);
       assert.equal(await model(), expected, code);
     }
+    // The next turn sent without a model runs on the fallback rather than retrying the chat model.
     const { turnId } = await send();
     const responder = await f.db.platform.query(
       `SELECT responder FROM ${f.table('tf_conversation_turns')} WHERE id=$1`,
       [turnId],
     );
     assert.equal(responder.rows[0].responder, 'claude-sonnet');
+    // A reply still being written keeps the model it was sent with.
     await f.db.platform.query(
       `UPDATE ${f.table('tf_conversation_turns')} SET error_code='model-fallback:claude-haiku:quota:own' WHERE id=$1`,
       [turnId],

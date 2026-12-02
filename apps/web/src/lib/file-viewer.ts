@@ -66,6 +66,7 @@ export function googleDocument(url: string): { url: string; embedUrl: string; me
   if (!match) return null;
   const [, family, id] = match;
   const canonical = `https://docs.google.com/${family}/d/${id}`;
+  // Google names its document embedding endpoint /preview.
   // eslint-disable-next-line tulipfarm/product-copy
   const endpoint = family === 'presentation' ? 'embed' : 'preview';
   return {
@@ -104,6 +105,7 @@ const rasterTypes = new Set([
   'image/tiff',
 ]);
 
+/** Stored and provider media types are untrusted. A same-origin blob must never carry a type a browser runs as a document, including SVG in any letter case. */
 export function renderableType(name: string, mediaType: string) {
   const kind = fileKind(name, mediaType);
   if (kind === 'pdf') return 'application/pdf';

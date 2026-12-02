@@ -120,6 +120,8 @@ function Detail({ app, workspaceId, slug }: { app: Integration; workspaceId: str
   const provider = app.provider === 'soon' || app.provider === 'workflow' ? undefined : app.provider;
   const { statuses, refresh, refreshing } = useIntegrationStatus(workspaceId, provider ?? 'google');
   const status = provider ? statusOf(statuses, app) : null;
+  // GitHub's Accounts tab appears once a login is connected; until then the header's Connect is the one action.
+  // A reload or failed read after a change keeps the last answer, so the open tab doesn't vanish mid-change.
   const [linked, setLinked] = useState(false);
   const linkedNow = status?.kind === 'connected' || status?.kind === 'attention';
   if (status?.kind !== 'loading' && status?.kind !== 'error' && linked !== linkedNow) setLinked(linkedNow);
@@ -154,7 +156,9 @@ function Detail({ app, workspaceId, slug }: { app: Integration; workspaceId: str
   const action = actionFor(app, status, admin);
   const hint = action.kind === 'none' ? action.hint : undefined;
   const accessLost = app.provider === 'google' && status?.kind === 'error' && status.accessLost;
+  // Plan apps connect from their Overview, next to the uses each account serves.
   const plan = app.provider === 'chatgpt' || app.provider === 'claude';
+  // Connect resumes an unfinished GitHub sign-in, so it says so and offers a way to drop the attempt.
   const unfinished = useUnfinishedGitHubSignIn(
     workspaceId,
     app.provider === 'github-personal' && status?.kind === 'off' && action.kind === 'connect',
@@ -638,6 +642,7 @@ function Accounts({
     return (
       <div className="space-y-8">
         {disconnected && empty}
+        {/* The account stays mounted after a disconnect so its follow-up notice isn't lost. */}
         <section aria-labelledby={disconnected ? undefined : 'accounts-google'} className="space-y-3 empty:hidden">
           {!disconnected && (
             <h2 id="accounts-google" className="text-base font-semibold">

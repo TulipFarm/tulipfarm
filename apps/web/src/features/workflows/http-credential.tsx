@@ -10,6 +10,7 @@ type HttpStep = Extract<Definition['steps'][number], { kind: 'http' }>;
 const sourceTitle = (provider: string) =>
   workflowSources.find(item => item.source.provider === provider)?.title ?? provider;
 
+/** Chooses a connected source whose saved secret the request sends in one header. The secret never enters the definition. */
 export function HttpCredential({
   workspaceId,
   step,

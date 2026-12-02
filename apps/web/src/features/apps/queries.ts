@@ -32,6 +32,7 @@ export function useApp(workspaceId: string, appId: string | undefined) {
   });
 }
 
+/** Keeps an app's draft state current while chat and builds change it. */
 export function useWatchedApp(workspaceId: string, appId: string) {
   const api = useAppApi(workspaceId);
   return useFeatureRead({
@@ -43,6 +44,7 @@ export function useWatchedApp(workspaceId: string, appId: string) {
   });
 }
 
+/** The caller's own chat for editing this app, opened on first use. */
 export function useAppChat(workspaceId: string, appId: string) {
   const api = useAppApi(workspaceId);
   return useFeatureRead({ key: appKeys.chat(appId), load: () => api.chat(appId), staleTime: Infinity });
@@ -65,6 +67,7 @@ export function useAppDataViews(workspaceId: string, appId: string, enabled: boo
 
 const settled = (operation: AppOperation) => operation.status !== 'admitted' && operation.status !== 'staging';
 
+/** Follows a publish or rollback until it switches, fails or is overtaken by a newer one. */
 export function useAppOperation(workspaceId: string, appId: string, operationId: string | null) {
   const api = useAppApi(workspaceId);
   return useFeatureRead({

@@ -1,5 +1,9 @@
 import { isPlanProvider } from '@tulipfarm/config/model-catalog-file';
 
+/**
+ * Bounded classification of a failed model call. It is the only model failure value that becomes `error.code`,
+ * `error.type` or a metric label; provider codes and messages stay in logs.
+ */
 export const modelErrorClasses = Object.freeze([
   'auth',
   'not_found',
@@ -12,12 +16,14 @@ export const modelErrorClasses = Object.freeze([
   'network',
   'server_error',
   'invalid_response',
+  // The completion check rejected every answer; no model call failed.
   'incomplete_response',
   'cancelled',
   'unknown',
 ] as const);
 export type ModelErrorClass = (typeof modelErrorClasses)[number];
 
+/** The `model-<reason>` failures inference throws, and the class each one reports as. */
 export const modelFailureClasses = Object.freeze({
   configuration: 'not_found',
   authentication: 'auth',
@@ -53,12 +59,17 @@ export const modelFailureClasses = Object.freeze({
 } as const satisfies Record<string, ModelErrorClass>);
 export type ModelFailureReason = keyof typeof modelFailureClasses;
 
+/** The class of a `model-<reason>` error message, or undefined for any other text. */
 export function modelErrorClass(message: unknown): ModelErrorClass | undefined {
   if (typeof message !== 'string' || !message.startsWith('model-')) return undefined;
   const reason = message.slice('model-'.length);
   return Object.hasOwn(modelFailureClasses, reason) ? modelFailureClasses[reason as ModelFailureReason] : undefined;
 }
 
+/**
+ * Classes a different model can plausibly answer, including a response this model wrote but the runtime cannot use.
+ * Content, context and request-shape failures would fail there too.
+ */
 export const fallbackEligibleClasses: ReadonlySet<ModelErrorClass> = new Set([
   'not_found',
   'auth',
@@ -73,19 +84,26 @@ export const fallbackEligibleClasses: ReadonlySet<ModelErrorClass> = new Set([
 export const modelFallbackOutcomes = Object.freeze(['used', 'not_configured', 'not_eligible', 'failed'] as const);
 export type ModelFallbackOutcome = (typeof modelFallbackOutcomes)[number];
 
+/** Who pays for a model call: `plan`, a member's subscription plan; `hosted`, the deployment's own provider keys. */
 export const billingSources = Object.freeze(['plan', 'hosted'] as const);
 export type BillingSource = (typeof billingSources)[number];
 export function billingSource(provider: string): BillingSource {
   return isPlanProvider(provider) ? 'plan' : 'hosted';
 }
 
+/** Whether a successful model call reported token usage the runtime could read. */
 export const modelUsageOutcomes = Object.freeze(['reported', 'unknown'] as const);
 export type ModelUsageOutcome = (typeof modelUsageOutcomes)[number];
+/** Why usage is unknown: the response had no usage object, or its usage did not parse or add up. */
 export const modelUsageUnknownReasons = Object.freeze(['missing', 'invalid'] as const);
 export type ModelUsageUnknownReason = (typeof modelUsageUnknownReasons)[number];
 const usageShapePattern =
   /^[a-z0-9_.]{1,96}=(?:\d{1,16}|null|[a-z]{1,8})(?:,[a-z0-9_.]{1,96}=(?:\d{1,16}|null|[a-z]{1,8})){0,31}$/;
 
+/**
+ * The key names and counts of a provider usage object, for diagnosing usage the runtime cannot read.
+ * Only lowercase field names and numbers are kept, so no text from the response can reach a log line.
+ */
 export function usageShape(usage: unknown): string | undefined {
   const fields: string[] = [];
   const visit = (value: unknown, path: string, depth: number) => {
@@ -104,6 +122,7 @@ export function usageShape(usage: unknown): string | undefined {
   return usageShapePattern.test(shape) ? shape : undefined;
 }
 
+/** A shape `usageShape` produced; anything else stays off log lines. */
 export function safeUsageShape(value: unknown): boolean {
   return typeof value === 'string' && usageShapePattern.test(value);
 }
@@ -111,11 +130,17 @@ export function safeUsageShape(value: unknown): boolean {
 const providerCodePattern = /^[A-Za-z0-9._:-]{1,64}$/;
 export const providerMessageLimit = 200;
 
+/** A provider error code safe to log: short, and only identifier characters. */
 export function safeProviderCode(value: unknown): string | undefined {
   const text = typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : value;
   return typeof text === 'string' && providerCodePattern.test(text) ? text : undefined;
 }
 
+/**
+ * A provider error message reduced for logs: one line, no URLs, emails, keys, long tokens, quoted values or
+ * identifiers, and at most {@link providerMessageLimit} characters. Provider messages can echo request content, so
+ * quoted text is removed rather than kept.
+ */
 export function sanitizeProviderMessage(value: unknown, request?: string): string | undefined {
   if (typeof value !== 'string') return undefined;
   const cleaned = value
@@ -135,8 +160,10 @@ export function sanitizeProviderMessage(value: unknown, request?: string): strin
   return text.length > providerMessageLimit ? `${text.slice(0, providerMessageLimit - 1)}…` : text;
 }
 
+// A run this long that also appears in the request is treated as echoed request content.
 const echoMinimum = 12;
 
+/** Providers sometimes quote the request in their error; any long run of words copied from it is replaced. */
 function redactEchoes(text: string, request: string): string {
   const words = text.split(' ');
   const kept: string[] = [];
@@ -160,6 +187,7 @@ function redactEchoes(text: string, request: string): string {
   return kept.join(' ');
 }
 
+/** Why a successful provider response could not be used as a reply step. Content-free, for logs. */
 export const responseRejections = [
   'schema',
   'finish-reason',
@@ -170,35 +198,61 @@ export const responseRejections = [
 ] as const;
 export type ResponseRejection = (typeof responseRejections)[number];
 
+/** What a failed model call reports to logs and telemetry. */
 export type ModelCallDiagnostics = {
   errorClass: ModelErrorClass;
+  /** HTTP status of the provider response; absent when no response arrived. */
   status?: number | undefined;
   providerCode?: string | undefined;
+  /** The provider's request id, such as `x-request-id`, for support requests. */
   providerRequestId?: string | undefined;
+  /** Already sanitised. Logs only; never a span attribute or label. */
   providerMessage?: string | undefined;
+  /** Whether any answer text was produced before the call failed. */
   outputStarted: boolean;
+  /** Why a well-formed HTTP response was still rejected. Logs only. */
   rejection?: ResponseRejection | undefined;
+  /** The provider's finish reason on a rejected response, when it is a short identifier. Logs only. */
   finishReason?: string | undefined;
+  /** How long the provider asked the caller to wait before retrying, when it said. */
   retryAfterMs?: number | undefined;
+  /** What a streamed response carried before it failed. Already sanitised. Logs only. */
   stream?: StreamDiagnostics | undefined;
 };
 
 export type StreamDiagnostics = {
   events: number;
+  /** The type of the last event received, such as `response.created`. */
   lastEvent?: string | undefined;
+  /** Why reading the stream failed: the error's name, code and message, and its cause's. */
   readError?: string | undefined;
+  /** The code and message of an `error`, `response.failed` or `response.incomplete` event. */
   eventError?: string | undefined;
+  /** Body bytes received. */
   bytes?: number | undefined;
+  /** The response's `content-type`. */
   contentType?: string | undefined;
+  /** The provider's processing time header, such as `openai-processing-ms`. */
   processingMs?: string | undefined;
+  /** The edge network's request id, such as Cloudflare's `cf-ray`. */
   edgeRequestId?: string | undefined;
+  /** The start of a body that was neither an event stream nor JSON, such as an error page. Sanitised. */
   bodyPreview?: string | undefined;
 };
 
+/** The longest wait a rate-limited model is given before the call moves to its fallback model instead. */
 export const rateLimitWaitMs = 2_000;
+/**
+ * Whether a rate-limited call waits out the provider's retry-after and tries the same model once more: only when the
+ * provider asks for a short wait. A longer wait, or none stated, switches to the fallback model at once.
+ */
 export const retryRateLimitedModel = (retryAfterMs: number | null | undefined) =>
   retryAfterMs !== null && retryAfterMs !== undefined && retryAfterMs <= rateLimitWaitMs;
 
+/**
+ * A failed model call. The message stays `model-<reason>` so stored turn codes and callers are unchanged, and
+ * `code` is the bounded class that becomes `error.code`.
+ */
 export class ModelCallError extends Error {
   readonly code: ModelErrorClass;
   readonly reason: string;
@@ -207,6 +261,7 @@ export class ModelCallError extends Error {
     reason: string,
     diagnostics: Omit<ModelCallDiagnostics, 'errorClass' | 'stream'> & {
       errorClass?: ModelErrorClass;
+      /** The serialized request, used only to redact provider messages that quote it; never stored. */
       request?: string | undefined;
       stream?: (Omit<StreamDiagnostics, 'readError'> & { readError?: unknown }) | undefined;
     },
@@ -272,6 +327,7 @@ function streamDiagnostics(
   };
 }
 
+/** An error and its causes as `name code: message < cause name code: message`, for sanitising into a log. */
 export function describeError(error: unknown): string | undefined {
   const parts: string[] = [];
   for (let value = error, depth = 0; value && depth < 4; depth++) {
@@ -287,6 +343,8 @@ export function describeError(error: unknown): string | undefined {
   return parts.filter(Boolean).join(' < ') || undefined;
 }
 
+/** The diagnostics of a model call failure anywhere in an error's cause chain. */
+/** The `model-<reason>` reason of a failed model call, such as `copilot-usage-limit`, or undefined for other errors. */
 export function modelCallReason(error: unknown): string | undefined {
   for (let value = error, depth = 0; value && typeof value === 'object' && depth < 8; depth++) {
     if (value instanceof ModelCallError) return value.reason;

@@ -96,6 +96,7 @@ export async function googleRuntimeFixture() {
       )
     ).rows[0].definition_revision;
     const scope = [{ assetId: integration.integrationId, permissions: ['integration.read', 'integration.use'] }];
+    // The fixture seeds enrollment because the admin creator does not manage the invoker team.
     await f.db.platform.query(`INSERT INTO ${f.table('tf_agent_teams')} (agent_id,team_id) VALUES ($1,$2)`, [
       agentId,
       teamId,

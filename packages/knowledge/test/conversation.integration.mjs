@@ -17,6 +17,7 @@ import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 import { keepBackedSearch } from './fake-keep.mjs';
 
+// These tests exhaust workspace balances, so they fund work from the credit account as a billing extension would.
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 test('conversation Knowledge publishes saved recaps and dynamically retains the source audience', async t => {
@@ -309,6 +310,7 @@ test('conversation Knowledge publishes saved recaps and dynamically retains the 
           sources: [reference(firstHit)],
         });
         const result = await service.publish(derived);
+        // Keep never receives documents derived from other sources, so search leaves them out.
         assert.ok(!(await find(owner)).hits.some(item => item.citation.documentId === result.documentId));
         const { rows } = await db.platform.query(
           `SELECT d.source_id,d.lexical_publication_id,s.access_epoch FROM ${table('documents')} d
@@ -367,6 +369,7 @@ test('conversation Knowledge publishes saved recaps and dynamically retains the 
           ).rows[0].retained,
           true,
         );
+        // Reset the fixture only; deleting a chat is not a supported restore action.
         await db.platform.query(`UPDATE ${table('tf_conversations')} SET deleted_at=NULL WHERE id=$1`, [
           privateInput.conversationId,
         ]);
@@ -552,6 +555,7 @@ test('conversation Knowledge publishes saved recaps and dynamically retains the 
       await service.publish(shared);
     });
     await t.test('grouping preserves the document quota and permits idempotent publication at capacity', async () => {
+      // The maintained usage row is what the quota reads, so filling it stands in for millions of documents.
       const usage = table('usage');
       const { documents } = (await db.platform.query(`SELECT documents FROM ${usage} WHERE id=1`)).rows[0];
       await db.platform.query(`UPDATE ${usage} SET documents=$1 WHERE id=1`, [knowledgeLimits.documents]);

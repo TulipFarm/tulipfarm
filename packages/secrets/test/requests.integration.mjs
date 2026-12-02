@@ -80,6 +80,7 @@ test('secret requests', async t => {
     const view = await requests.view(ws, ana, secretRequestId);
     assert.equal(view.status, 'waiting');
     assert.deepEqual(view.destinations, [{ kind: 'host', value: 'api.posthog.com', plainHttp: false }]);
+    // Another chat's temporary secret, another host and another placement are not offered (P8).
     assert.deepEqual(
       view.fields[0].options.map(option => option.name),
       ['Exact'],

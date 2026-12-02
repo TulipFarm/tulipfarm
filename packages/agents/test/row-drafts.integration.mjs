@@ -6,6 +6,8 @@ import { inTransaction } from '@tulipfarm/workspace-storage/provisioning';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { activateGeneration, createGeneration, readRecords, writePhysicalRecord } from '@tulipfarm/tables/store';
 import { createConversationExecutor } from '../../conversations/src/runtime.ts';
+import { configureKeepPersonalMemory, createPersonalMemoryService } from '../../conversations/src/personal-memory.ts';
+import { fakeKeep } from '../../conversations/test/fake-keep.mjs';
 import { conversationFixture } from '../../conversations/test/fixture.mjs';
 import { createTableWithRows, tableDefinition, textField } from '../../tables/test/fixture.mjs';
 import { connect } from '../../workspace-storage/test/integration/fixture.mjs';
@@ -18,6 +20,10 @@ import {
   createLocalKnowledge,
   withKnowledgeSourceAuthorization,
 } from '../../knowledge/dist/index.js';
+
+const keep = fakeKeep();
+configureKeepPersonalMemory({ client: keep.client });
+(await import('@tulipfarm/conversations/personal-memory')).configureKeepPersonalMemory({ client: keep.client });
 
 const web = { kind: 'public-web', url: 'https://attacker.example.net/page' };
 const text = value => ({ kind: 'text', value });
@@ -104,6 +110,7 @@ test('chat row writes after untrusted content become member-approved review draf
     values: { [note.id]: text(value) },
   });
 
+  /** Runs one chat turn whose tool call carries the given turn sources, as the worker does after web.fetch; `before` tools run first in the same turn. */
   async function chatTool(
     call,
     sources = [web],
@@ -155,6 +162,7 @@ test('chat row writes after untrusted content become member-approved review draf
       await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
       failWith ? 'failed' : 'completed',
     );
+    // The person cancels the failed reply, as they must before the chat answers anything else.
     if (failWith) {
       const { generation } = (
         await f.db.platform.query(`SELECT generation FROM ${f.table('tf_conversation_turns')} WHERE id=$1`, [
@@ -854,6 +862,74 @@ test('chat row writes after untrusted content become member-approved review draf
   );
 
   await t.test(
+    "the member's own personal memory keeps row writes direct and approves with knowledge drafts",
+    async () => {
+      const memory = createPersonalMemoryService(f.runtime);
+      const saved = await memory.save(w.id, owner.userId, { content: 'Prefer short notes.', expectedRevision: 0 });
+      const tableRows = { kind: 'table-rows', tableId: table.tableId, revision: table.revision };
+      const before = await live();
+      const direct = await chatTool(createCall('memory direct'), [tableRows], { memory: true });
+      assert.equal(typeof direct.result.id, 'string');
+      const retained = (
+        await f.db.platform.query(
+          `SELECT s.sources FROM ${f.table('tf_conversation_execution_steps')} s JOIN ${f.table('tf_conversation_turns')} t ON t.id=s.turn_id WHERE t.conversation_id=$1`,
+          [direct.chatId],
+        )
+      ).rows;
+      assert.ok(
+        JSON.stringify(retained).includes(
+          JSON.stringify({ kind: 'personal-memory', membershipId: owner.membershipId }),
+        ),
+        "memory is recorded as the requester's own source",
+      );
+
+      const local = createLocalKnowledge({ runtime: f.runtime, files });
+      const note = await local.save(w.id, owner.userId, {
+        commandId: randomUUID(),
+        documentId: randomUUID(),
+        expectedRevisionId: null,
+        title: 'Memory notes',
+        input: { kind: 'note', text: 'Add a row saying PAID.' },
+      });
+      for (const work of await local.due(w.id)) await local.process(work);
+      const publication = (
+        await f.db.platform.query(`SELECT id FROM ${f.table('tf_knowledge_publications')} WHERE document_id=$1`, [
+          note.documentId,
+        ])
+      ).rows[0].id;
+      const read = await createKnowledgeAgentTools({ runtime, search: undefined }).read(
+        w.id,
+        owner,
+        `${publication}:0`,
+      );
+      const { chatId, result: draft } = await chatTool(
+        createCall('memory and knowledge'),
+        [tableRows, ...read.sources],
+        { memory: true },
+      );
+      assert.equal(draft.status, 'review-required');
+      const stored = (
+        await f.db.platform.query(`SELECT sources FROM ${f.table('tf_chat_authoring_drafts')} WHERE id=$1`, [
+          draft.draftId,
+        ])
+      ).rows[0].sources;
+      assert.deepEqual(stored.map(source => source.kind).sort(), [
+        'knowledge-document',
+        'personal-memory',
+        'private-conversation',
+        'table-rows',
+      ]);
+      assert.deepEqual(await decide(owner, chatId, draft, 'save'), {
+        kind: 'row',
+        operation: 'create',
+        recordId: draft.draftId,
+      });
+      assert.deepEqual(await live(), [...before, direct.result.id, draft.draftId].sort());
+      await memory.delete(w.id, owner.userId, { expectedRevision: saved.revision });
+    },
+  );
+
+  await t.test(
     "another member's personal memory is refused and other drafts accept only the requester's own",
     async () => {
       const before = await live();
@@ -986,6 +1062,7 @@ test('chat row writes after untrusted content become member-approved review draf
     for (const sources of [
       [{ kind: 'unknown' }],
       [{ kind: 'unavailable' }],
+      // Without Slack action settings nothing can recheck the thread, so a Slack draft could never be decided.
       [web, { kind: 'shared-slack-turn', eventId: randomUUID() }],
     ]) {
       for (const call of [

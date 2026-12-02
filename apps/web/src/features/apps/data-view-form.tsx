@@ -48,6 +48,10 @@ type Errors = { table?: string; fields?: string; actions?: string; rules: RuleEr
 const emptyForm: Form = { tableId: '', fieldIds: [], rules: [], actions: ['read'] };
 const valueless = (op: RuleOp) => (nullOps as readonly RuleOp[]).includes(op);
 
+/**
+ * Comparisons this rule may use. Ordering is meaningless for yes/no and choice fields, and a value the app sends may
+ * test a field outside the view only for an exact match, or the app could guess hidden values by trying many.
+ */
 function allowedOps(rule: Rule, field: TableField | undefined, fieldIds: readonly string[]): RuleOp[] {
   if (rule.source === 'parameter' && field && !fieldIds.includes(field.id)) return ['eq'];
   const ordered = field?.kind !== 'boolean' && field?.kind !== 'single-select';
@@ -65,6 +69,7 @@ function fixedValue(field: TableField, text: string): string | boolean {
   return text.trim();
 }
 
+/** The request this form describes, or what to fix first. */
 function check(form: Form, fields: TableField[]): { draft: DataViewDraft } | { errors: Errors } {
   const errors: Errors = { rules: [] };
   if (!form.tableId) errors.table = 'Choose a table.';
@@ -96,6 +101,7 @@ function check(form: Form, fields: TableField[]): { draft: DataViewDraft } | { e
   return { draft: { tableId: form.tableId, fieldIds: form.fieldIds, predicate: { all }, actions: form.actions } };
 }
 
+/** What a refused create means for the person filling the form. */
 function createFailure(error: unknown, draft: DataViewDraft, fields: TableField[]) {
   if (!(error instanceof TableRequestError))
     return 'We couldn’t confirm whether the data view was created. Check the list before trying again.';
@@ -132,6 +138,7 @@ export function DataViewForm({
   tables: TableDefinition[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Resolves when the view is saved; rejects with the server's refusal. */
   create: (draft: DataViewDraft) => Promise<void>;
 }) {
   return (

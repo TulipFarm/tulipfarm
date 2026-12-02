@@ -1,124 +1,134 @@
 <div align="center">
 
-<a href="https://tulipfarm.ai"><img src=".github/readme/banner.svg" alt="TulipFarm. One platform to build and run your business operations with agents. Research preview." width="100%"></a>
+<a href="https://tulipfarm.ai"><img src=".github/readme/banner.svg" alt="TulipFarm: build and run your business operations with agents. Open source. Research preview." width="100%"></a>
 
-<h2>One platform to build and run your business operations with agents.</h2>
-
-<h3>Open source. Connected records, decisions, and actions across operations. Bring your existing tools and replace them at your own pace.</h3>
+**AI agents handle your team's busywork, using what your company already knows. You approve what matters.** Open source, with your existing tools connected while you decide what moves in.
 
 <p>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-188038?style=for-the-badge&labelColor=202326" alt="License: AGPL-3.0"></a>
-  <a href="https://tulipfarm.ai"><img src="https://img.shields.io/badge/status-research%20preview-e8456b?style=for-the-badge&labelColor=202326" alt="Status: research preview"></a>
-  <a href="https://tulipfarm.ai/docs/"><img src="https://img.shields.io/badge/docs-tulipfarm.ai%2Fdocs-188038?style=for-the-badge&labelColor=202326" alt="Docs"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-188038?labelColor=202326" alt="License: AGPL-3.0-only"></a>
+  <a href="https://tulipfarm.ai"><img src="https://img.shields.io/badge/status-research%20preview-e8456b?labelColor=202326" alt="Status: research preview"></a>
+  <a href="https://tulipfarm.ai/docs/"><img src="https://img.shields.io/badge/docs-tulipfarm.ai%2Fdocs-188038?labelColor=202326" alt="Docs"></a>
 </p>
 
-<p>
-  <a href="https://tulipfarm.ai"><b>Website</b></a> ·
-  <a href="https://tulipfarm.ai"><b>Try Cloud free</b></a> ·
-  <a href="https://tulipfarm.ai/docs/"><b>Docs</b></a> ·
-  <a href="https://tulipfarm.ai/docs/self-hosting/"><b>Self-host</b></a> ·
-  <a href="https://www.reddit.com/r/TulipFarmAI/"><b>Community</b></a>
-</p>
+**[Try Cloud free: $50 in credits, no card](https://tulipfarm.ai)** · [Self-host](https://tulipfarm.ai/docs/self-hosting/) · [Docs](https://tulipfarm.ai/docs/) · [Community](https://www.reddit.com/r/TulipFarmAI/)
 
 </div>
 
-Marketing plans in docs. Sales lives in a CRM. Support works the inbox. The back
-office has the spreadsheet. Every answer means a copy and paste between them.
+Your operations depend on each other. Sales promises a delivery date, support finds a product issue, marketing starts a promotion, and each decision depends on records another team holds. Copying between tools slows the work and loses context.
 
-**TulipFarm brings your records, docs, agents and workflows into one
-workspace.** Ask in Slack or chat, and agents do the work from the same
-information as your team. You decide which actions wait for a person's OK.
+TulipFarm puts everything a business needs in one workspace:
 
-<div align="center">
+- **Agents** take tasks from you or your team and work from the same records and files. Your Inbox collects what waits on you.
+- **Data tables** hold customers, invoices or anything you track. Field rules stop bad values before they save.
+- **Workflows** repeat the work with approval steps, and survive restarts on [Temporal](https://temporal.io).
+- **Context** is your files and knowledge, which chats and agents search and cite.
+- **Integrations** bring in Slack, Google Workspace, GitHub, Atlassian and a catalog of 351 apps with official MCP servers.
 
-**⭐ If this is the kind of tool you want to exist, star the repo. It helps other teams find it.**
+Build one operation, then connect the next to the same information. Agents propose changes, and you approve the steps you choose.
 
-</div>
+<!-- TODO: 10-20s demo GIF: assign a task -> agent proposes an Invoices row change -> person approves -> row updates -->
 
-<br>
+Run it locally (needs Docker; see [DEVELOPMENT.md](DEVELOPMENT.md) for prerequisites):
 
-<div align="center">
-<img src=".github/readme/poem.svg" alt="The Verse of the Agents. Three agents for the product-kings under the sky, Seven for the marketing-lords in their halls of stone, Nine for mortal men tied to sales, One for the dark lord on his dark throne, In the land of business where the actions lie, One agent to build them all, one agent to run them, One agent to bring them all, and in the knowledge bind them, In the land of business, where tulips lie." width="100%">
-</div>
+```sh
+git clone https://github.com/TulipFarm/tulipfarm.git && cd tulipfarm
+pnpm install && pnpm dev
+```
 
-<br>
+---
 
-## What you get
+## How the work moves
 
-| Feature                    | What it does                                                                           |
-| -------------------------- | -------------------------------------------------------------------------------------- |
-| 🌱 **Bud**                 | A built-in personal assistant in every workspace.                                      |
-| 🤖 **Agents**              | Saved assistants with their own name, instructions, model, skills and allowed actions. |
-| 📜 **Skills**              | Reusable step-by-step procedures that an agent can follow.                             |
-| 🔁 **Workflows**           | Reusable automations with approval steps. Each execution is a run.                     |
-| 🗂️ **Tables**              | Business objects you define, such as Customers or Invoices. Each record is a row.      |
-| 📚 **Files and Knowledge** | A file library and the source material that chats and agents can search and cite.      |
-| 🔌 **Connections**         | Authorized links to the apps you already use, such as Gmail or Slack.                  |
-| 👥 **Projects**            | Shared spaces for a team's chats, files and instructions.                              |
+```mermaid
+flowchart LR
+  A["Assign a task to an agent"] --> B["Agent proposes a change"]
+  B --> C{"Approval required for this action?"}
+  C -->|"Yes"| D["Person approves the exact proposal"]
+  C -->|"No"| E["Change saves to the table row"]
+  D --> E
+  R["Field rules reject malformed values before any save"] -.-> E
+```
 
-## Built so you can trust it
+Two separate checks protect your tables:
 
-- **Bad data stays out.** Field rules reject bad values before they save, like
-  words in a number field.
-- **You decide at the gates you set.** Pick which actions wait for your OK. The
-  agent shows the proposed change, then waits until a person approves it.
-- **Work picks up where it stopped.** Workflows run on
-  [Temporal](https://temporal.io), so a restart mid-run doesn't lose the work.
-- **Open source.** The workspace, agents and workflows are here under AGPL v3.0.
-  Read the code, run it and change it.
+- **Field rules check format, not business meaning.** They stop a malformed value from saving.
+- **Approvals check judgment.** A correctly formatted value can still be wrong for the business, so hold the actions that matter for a person's OK.
+
+Tasks are shared work recorded as rows, with short keys like `TUL-042`. Assigning a task to an agent starts a run, which moves through `queued`, `working`, `waiting for a person`, `done` or `failed`.
+
+## Example: an invoice review loop
+
+Use a sample invoice and a billing policy to try this.
+
+1. **Define the records.** Create an `Invoices` **Table** with typed fields such as vendor, amount, due date and status. Add field rules, and set per-table permissions to control who can access it.
+   <!-- TODO: screenshot: Invoices table with a field rule rejecting words in the amount field -->
+2. **Add the source material.** Put the billing policy in **Files and Knowledge**, so chats and agents can search and cite it. A **Project** can hold the team's chats, files and instructions together.
+3. **Create the agent.** Give it a name, instructions, a model, any **Skills** it needs and its allowed actions. Saving an agent doesn't activate it: activate it before you assign work.
+   <!-- TODO: screenshot: agent settings with instructions, skills, model and allowed actions -->
+4. **Choose what waits for approval.** Hold the record update, such as marking an invoice ready to pay, for a person's OK.
+5. **Create and assign a task.** Create a task, such as `TUL-042`, and assign it to the agent, for example: _"Review this invoice against the billing policy in Knowledge. Cite the relevant policy, list missing information and propose a status change."_ The run reaches `waiting for a person`, and the approval appears in your **Inbox**.
+6. **Approve and check.** Approve the proposal, then open the invoice row to confirm the change was applied.
+   <!-- TODO: screenshot: the approval awaiting review -->
+7. **Make it repeatable.** Turn the process into a **Workflow** with a trigger and approval steps. Each execution is a run.
+
+## How the concepts differ
+
+| Concepts                          | How they differ                                                                                                                                                                                                                                   |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Tables vs Tasks**               | **Tables** hold business records such as `Customers` and `Invoices`. **Tasks** track shared work assigned to a person or an agent.                                                                                                                |
+| **Agents vs Bud**                 | **Agents** are saved assistants with their own instructions, model, skills and allowed actions. **Bud** is each member's built-in personal assistant.                                                                                             |
+| **Skills vs Workflows**           | **Skills** are reusable step-by-step procedures an agent follows; `SKILL.md` packages can be imported. **Workflows** are automations with triggers and approval steps.                                                                            |
+| **Files, Knowledge and Projects** | **Files and Knowledge** hold material chats and agents can search and cite. **Projects** group a team's chats, files and instructions.                                                                                                            |
+| **Access and Soul**               | Workspace controls cover members, teams, per-table permissions, per-team model choice and credits. **Soul** keeps Git-backed history of table and agent definitions. It doesn't version business rows, and doesn't yet cover workflows or skills. |
+
+See [GLOSSARY.md](GLOSSARY.md) for every term and the [docs](https://tulipfarm.ai/docs/) for guides.
+
+### Connections
+
+Bring the tools you already use and replace them at your own pace. The repository includes connections for **Slack** (ask agents from Slack), **Google Workspace** (Gmail, Drive, Calendar), **GitHub** and **Atlassian**, plus a catalog of **351 apps** with official MCP servers.
+
+## When TulipFarm fits
+
+- **Use TulipFarm** when you want agents to run parts of your operations from shared records and knowledge, with approvals where you choose.
+- **Use a workflow builder such as n8n** when you mainly need to move data between tools you already keep.
+- **Use a dedicated CRM such as Twenty** when a full CRM is the main thing you need.
+- **Compare with Sim** if you mainly want to build and deploy agents. TulipFarm centres on the records those agents change and the approvals around them.
+
+**Not a fit yet** if you need supported self-hosting, version history for business rows, or published paid plans.
 
 ## Get started
 
-**☁️ TulipFarm Cloud.** The fastest way in. [Sign up at tulipfarm.ai](https://tulipfarm.ai):
-the research preview is open to everyone, your first signup includes free
-credits, and no card is needed.
+**Cloud.** [Sign up at tulipfarm.ai](https://tulipfarm.ai). The research preview is open to everyone, your first sign-up includes $50 in free credits, and no card is needed. Paid plans aren't public yet.
 
-**🏡 Self-host.** Run it on your own servers with the
-[self-hosting guide](https://tulipfarm.ai/docs/self-hosting/) and
-[`self-host/`](self-host/README.md). Self-hosted installs are unsupported, so you
-run the servers, upgrades and security yourself.
+**Self-host.** Free under AGPL-3.0-only. Follow the [self-hosting guide](https://tulipfarm.ai/docs/self-hosting/) and [self-host/README.md](self-host/README.md). Self-hosted installs are unsupported: you run the servers, upgrades and security.
 
-**🛠️ Develop locally.**
+**Develop locally.** `pnpm install && pnpm dev` starts PostgreSQL, Temporal and S3-compatible storage with Docker Compose, then the apps. See [DEVELOPMENT.md](DEVELOPMENT.md) for prerequisites and commands.
 
-```sh
-pnpm install
-pnpm lint
-pnpm dev
-```
+## In this repository
 
-`pnpm dev` starts PostgreSQL, Temporal and S3-compatible object storage with
-Docker Compose, then runs the apps. See [DEVELOPMENT.md](DEVELOPMENT.md) for
-prerequisites and commands.
+A TypeScript monorepo using pnpm workspaces, Turborepo, and PostgreSQL with pgvector.
 
-## Under the hood
+| Path          | Contents                                           |
+| ------------- | -------------------------------------------------- |
+| `apps/web`    | React web app                                      |
+| `apps/api`    | HTTP API                                           |
+| `apps/worker` | Temporal worker                                    |
+| `packages/`   | Shared domain packages                             |
+| `self-host/`  | Self-hosting files ([README](self-host/README.md)) |
 
-This repository is the TulipFarm monorepo: the React web app (`apps/web`), the
-HTTP API (`apps/api`), the Temporal worker (`apps/worker`) and shared domain
-packages (`packages/`). It uses TypeScript, pnpm workspaces, Turborepo,
-PostgreSQL with pgvector, and Oxlint.
+## Research preview and community
 
-## Research preview
+TulipFarm is early and changes quickly. Tell us what breaks and what you'd want an agent to do: [open an issue](https://github.com/TulipFarm/tulipfarm/issues), post in [r/TulipFarmAI](https://www.reddit.com/r/TulipFarmAI/) or email [hello@tulipfarm.ai](mailto:hello@tulipfarm.ai).
 
-TulipFarm is early and changes quickly. Expect rough edges and breaking changes.
-Tell us what breaks and what you'd want an agent to do: open an
-[issue](https://github.com/TulipFarm/tulipfarm/issues), post in
-[r/TulipFarmAI](https://www.reddit.com/r/TulipFarmAI/), or email
-hello@tulipfarm.ai.
-
-## Contributing and security
-
-- [CONTRIBUTING.md](CONTRIBUTING.md): how to propose changes.
-- [SECURITY.md](SECURITY.md): how to report a vulnerability.
-- [CHANGELOG.md](CHANGELOG.md): notable changes.
+[CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
 
 ## License
 
-TulipFarm is licensed under the [GNU Affero General Public License v3.0](LICENSE)
-(`AGPL-3.0-only`).
+[GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`).
 
 <div align="center">
 <br>
-<a href="https://github.com/TulipFarm/tulipfarm/stargazers"><img src="https://img.shields.io/badge/⭐_Star_TulipFarm_on_GitHub-188038?style=for-the-badge" alt="Star TulipFarm on GitHub"></a>
+If TulipFarm fits how your team wants to work with agents, <a href="https://github.com/TulipFarm/tulipfarm/stargazers"><b>star the repository</b></a>.
 <br><br>
 <sub>Your team's work, in full bloom 🌷</sub>
 </div>

@@ -63,6 +63,7 @@ export async function resolveProcedures(
       procedures.push(...resolveSelectedSkills([{ id: builtin.data, revision: selection.revision }]));
       continue;
     }
+    // Activation pins revisions selected by an authorized author. Callers acting for a person check their use grant.
     if (actor) await requireSkillGrant(tx, actor, selection.id, 'use');
     const row = (
       await tx.client.query(

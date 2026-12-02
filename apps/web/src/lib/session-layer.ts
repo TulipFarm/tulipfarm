@@ -6,6 +6,10 @@ let loaded: SessionLayer | null = null;
 let loading: Promise<SessionLayer> | null = null;
 const listeners = new Set<() => void>();
 
+/**
+ * The signed-in layer: session query providers and workspace admission. Signed-out pages never
+ * load it, so sign-in starts without that code.
+ */
 export function loadSessionLayer() {
   loading ??= import('@/session-layer').then(
     module => {
@@ -26,6 +30,7 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
+/** The loaded layer, starting the load once a session needs it. */
 export function useSessionLayer(needed: boolean) {
   const layer = useSyncExternalStore(subscribe, () => loaded);
   useEffect(() => {

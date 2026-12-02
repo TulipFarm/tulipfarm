@@ -18,6 +18,7 @@ export function memorySkillBytes() {
   };
 }
 
+/** Import service with a deterministic safety review, sharing the chat tools' byte store. */
 export function skillDraftImports(runtime, bytes) {
   return createSkillImports(runtime, {
     objects: createSkillObjects(runtime, bytes),
@@ -26,6 +27,7 @@ export function skillDraftImports(runtime, bytes) {
   });
 }
 
+/** Runs the safety review for a chat-drafted package and returns the decision a human would approve. */
 export async function reviewSkillDraft(imports, workspaceId, user, importId) {
   await imports.process(workspaceId, importId);
   const view = await imports.read(workspaceId, user, importId);

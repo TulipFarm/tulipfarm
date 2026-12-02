@@ -51,6 +51,7 @@ export function slackActionCard(workspaceId: string, action: z.infer<typeof slac
   };
 }
 
+// Shows the message as Slack will render it; text the converter rejects stays exact as plain text.
 function preview(markdown: string | null, content: string): SlackMessage['blocks'] {
   if (markdown !== null)
     try {

@@ -102,6 +102,7 @@ export function SkillLifecycle({
       : { archived, version };
   const pending = write.state.kind === 'sending' ? write.state.input.lifecycle : null;
   const locked = write.state.kind === 'sending' || write.state.kind === 'uncertain';
+  // The detail flips optimistically, so keep the control being used on screen until the server answers.
   const archivedView = pending === 'archived' ? false : pending === 'active' ? true : current.archived;
   const submit = (command: SkillLifecycleCommand) => {
     setMessage('');

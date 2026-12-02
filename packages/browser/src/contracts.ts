@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+/** An element reference from the latest snapshot, such as `e12`. */
 export const browserRefSchema = z
   .string()
   .regex(/^(?:f\d+)?e\d+$/, 'Use a ref from the latest snapshot, such as e12')
@@ -32,12 +33,17 @@ export const browserActionSchema = z.discriminatedUnion('action', [
 ]);
 export type BrowserAction = z.infer<typeof browserActionSchema>;
 
+/** A field of a secret to type, and the sign-in form field it goes in. */
 export const browserSecretFieldSchema = z.strictObject({
   ref: browserRefSchema,
   kind: z.enum(['username', 'password']),
   value: z.string().min(1).max(4096),
 });
 
+/**
+ * Types a secret into a sign-in form. The browser host types it only into a page and frame on one of `hosts`, the
+ * secret's host destinations, and keeps it out of everything it returns.
+ */
 export const browserTypeSecretSchema = z
   .strictObject({
     hosts: z.array(z.string().min(1).max(253)).min(1).max(10),
@@ -56,6 +62,7 @@ export const browserSessionIdSchema = z.uuid();
 
 const hostPattern = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 
+/** A website, named by its host without a leading `www.`, such as `amazon.com` or `accounts.google.com`. */
 export const browserSiteSchema = z
   .string()
   .trim()
@@ -63,6 +70,7 @@ export const browserSiteSchema = z
   .transform(value => value.replace(/^www\./, ''))
   .pipe(z.string().regex(hostPattern, 'Use a site such as amazon.com'));
 
+/** The site of a page, or null for pages that are not on a named public host. */
 export function browserSiteOf(url: string): string | null {
   try {
     const { protocol, hostname } = new URL(url);
@@ -74,8 +82,10 @@ export function browserSiteOf(url: string): string | null {
   }
 }
 
+/** The sites an agent's browser may open, when its manager limits it. Each one includes its subdomains. */
 export const browserAllowedSitesSchema = z.array(browserSiteSchema).min(1).max(50);
 
+/** Whether a page's host is one of the allowed sites or a subdomain of one. */
 export function siteAllows(sites: readonly string[], hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, '');
   return sites.some(site => host === site || host.endsWith(`.${site}`));
@@ -83,11 +93,14 @@ export function siteAllows(sites: readonly string[], hostname: string): boolean 
 
 export const browserOpenSchema = z.strictObject({
   sessionId: z.uuid(),
+  /** The workspace the session belongs to, so the host limits how many it runs at once. Absent, no workspace limit. */
   workspaceId: z.uuid().optional(),
+  /** Limits the session's pages to these sites. Applies when the session opens; absent, any public site. */
   allowedSites: browserAllowedSitesSchema.optional(),
 });
 export type BrowserOpen = z.infer<typeof browserOpenSchema>;
 
+/** Whether a cookie or storage domain belongs to a site: the site itself, a subdomain, or a parent it shares cookies with. */
 export function siteIncludes(site: string, domain: string): boolean {
   const host = domain.toLowerCase().replace(/^\./, '');
   return host === site || host.endsWith(`.${site}`) || (site.endsWith(`.${host}`) && host.includes('.'));
@@ -98,12 +111,14 @@ export const browserCookieSchema = z.object({
   value: z.string().max(16_384),
   domain: z.string().min(1).max(253),
   path: z.string().max(2048),
+  /** Seconds since the epoch, or -1 for a cookie that ends with the session. */
   expires: z.number(),
   httpOnly: z.boolean(),
   secure: z.boolean(),
   sameSite: z.enum(['Strict', 'Lax', 'None']),
 });
 
+/** The signed-in state of one site in a browser session: its cookies and each origin's local storage. */
 export const browserSiteStateSchema = z.object({
   cookies: z.array(browserCookieSchema).max(1000),
   origins: z
@@ -117,6 +132,7 @@ export const browserSiteStateSchema = z.object({
 });
 export type BrowserSiteState = z.infer<typeof browserSiteStateSchema>;
 
+/** A browser login loaded into a session. `signedOut` is set when the agent asked a person to sign in to its site again. */
 export const browserLoadedLoginSchema = z.strictObject({
   id: z.uuid(),
   site: z.string(),
@@ -133,21 +149,30 @@ export type BrowserLoadLogin = z.infer<typeof browserLoadLoginSchema>;
 
 export const browserSiteStateRequestSchema = z.strictObject({ site: browserSiteSchema });
 
+/** Unknown fields are dropped, so a host and an API from neighbouring releases still read each other's state. */
 export const browserSessionStateSchema = z.object({
   sessionId: browserSessionIdSchema,
   url: z.string(),
   title: z.string(),
+  /** Why the agent handed the session to a person, while it waits for one. */
   needsPerson: z.string().nullable(),
+  /** The site the agent asked a person to sign in to, while it waits for one. */
   signIn: z.string().nullable(),
+  /** The browser logins loaded into the session. */
   logins: z.array(browserLoadedLoginSchema),
+  /** When the host opened this session. A session that closes and opens again gets a new time. */
   openedAt: z.string().optional(),
+  /** When something last used the session, by the host's clock. */
   activeAt: z.string().optional(),
+  /** When the host closes the session if nothing uses it before then. */
   closesAt: z.string().optional(),
 });
 export type BrowserSessionState = z.infer<typeof browserSessionStateSchema>;
 
+/** The largest file a session downloads or uploads, the same as the largest file in Files. */
 export const browserFileBytes = 100 * 1024 * 1024;
 
+/** A file the page downloaded, held by the browser host until it is saved to Files. */
 export const browserDownloadSchema = z.strictObject({
   id: z.uuid(),
   name: z.string().min(1).max(255),
@@ -155,6 +180,7 @@ export const browserDownloadSchema = z.strictObject({
 });
 export type BrowserDownload = z.infer<typeof browserDownloadSchema>;
 
+/** Where to put a file the agent uploads: the file input or upload control with `ref`. The bytes are the body. */
 export const browserUploadSchema = z.strictObject({
   ref: browserRefSchema,
   name: z.string().trim().min(1).max(255),
@@ -167,10 +193,14 @@ export type BrowserUpload = z.infer<typeof browserUploadSchema>;
 
 export const browserActionResultSchema = z.strictObject({
   state: browserSessionStateSchema,
+  /** The page's accessibility snapshot, with refs for elements the agent can act on. Truncated when long. */
   snapshot: z.string(),
   truncated: z.boolean(),
+  /** A JPEG screenshot of the viewport, base64-encoded. Left out when the page could show a typed secret. */
   screenshot: z.string().optional(),
+  /** What happened that the agent should know, such as a blocked address. */
   notice: z.string().optional(),
+  /** Finished downloads the host holds, to save to Files. */
   downloads: z.array(browserDownloadSchema).optional(),
 });
 export type BrowserActionResult = z.infer<typeof browserActionResultSchema>;
@@ -184,6 +214,7 @@ export type BrowserNeedsPerson = z.infer<typeof browserNeedsPersonSchema>;
 const coordinate = z.number().min(0).max(4096);
 const modifiers = z.int().min(0).max(15).default(0);
 
+/** One input event from a person using the live browser, in viewport CSS pixels. */
 export const browserInputSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('mouse'),
@@ -213,12 +244,14 @@ export const browserInputSchema = z.discriminatedUnion('type', [
 ]);
 export type BrowserInput = z.infer<typeof browserInputSchema>;
 
+/** One input, or several sent together in order so fast typing doesn't need a request per key. */
 export const browserInputsSchema = z.union([browserInputSchema, z.array(browserInputSchema).min(1).max(50)]);
 export type BrowserInputs = z.infer<typeof browserInputsSchema>;
 
 export const browserViewport = { width: 1280, height: 800 } as const;
 
 export const browserFrameSchema = z.strictObject({
+  /** A JPEG frame, base64-encoded. */
   data: z.string(),
   width: z.number(),
   height: z.number(),
@@ -241,5 +274,6 @@ export type BrowserHostErrorCode = z.infer<typeof browserHostErrorCodeSchema>;
 export const browserHostErrorSchema = z.strictObject({
   error: browserHostErrorCodeSchema,
   message: z.string(),
+  /** For `browser-busy`: where the request was in its workspace's queue when it gave up waiting. */
   position: z.int().positive().optional(),
 });

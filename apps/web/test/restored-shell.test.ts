@@ -33,10 +33,12 @@ const contrast = (a: string | Rgb, b: string | Rgb) => {
 };
 const encode = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
 const decode = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+/** Alpha-composites in gamma-encoded sRGB, as the browser does. */
 const blend = (top: string | Rgb, bottom: string | Rgb, alpha: number) => {
   const [t, u] = [top, bottom].map(c => (typeof c === 'string' ? channels(c) : c));
   return t.map((v, i) => decode(encode(v) * alpha + encode(u[i]) * (1 - alpha))) as Rgb;
 };
+/** Paints a possibly translucent token over an opaque one. */
 const over = (top: string, bottom: string) => blend(top, bottom, opacity(top));
 
 test('idle input edges keep at least 1.5:1 contrast against the control surface in both themes', () => {
@@ -49,6 +51,7 @@ test('idle input edges keep at least 1.5:1 contrast against the control surface 
 
 test('small grey shell text meets WCAG AA in light and dark themes', () => {
   const token = themeColor;
+  // `accent` and `muted` are translucent overlays, so each is checked over the surface it sits on.
   const pairs: [string, [string, string?][]][] = [
     ['sidebar-muted-foreground', [['sidebar'], ['accent', 'sidebar']]],
     ['muted-foreground', [['background'], ['card'], ['muted', 'card'], ['muted', 'background']]],

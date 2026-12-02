@@ -56,6 +56,7 @@ async function setup(t) {
   });
   const workspace = await db.create();
   const schema = workspace.names.schema;
+  /** A runtime connection that runs each action in its own transaction, as the API does. */
   async function session() {
     const client = await connect(db.login(workspace));
     clients.push(client);
@@ -502,6 +503,7 @@ async function editor(t) {
       coAuthor,
       endLease: true,
     });
+  /** The saved tree, read from a cache restored from the stored bundles alone. */
   async function restoredFiles(commit) {
     const bundles = await transact(tx => readSourceBundles(tx, app.id));
     const fresh = appRepositories({ root: join(root, `fresh-${randomUUID()}`), storage: store.storage });
@@ -680,6 +682,7 @@ test(
   },
 );
 
+/** A public app whose first release is serving from `host-0` at the default size. */
 async function servingApp(t) {
   const context = await setup(t);
   const { transact, admin, publicApp, approve, build } = context;

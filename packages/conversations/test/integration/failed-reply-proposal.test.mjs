@@ -6,6 +6,7 @@ import { createTableProposalDecisions, createTableProposals } from '../../../tab
 import { createConversationExecutor } from '../../src/runtime.ts';
 import { conversationFixture } from '../fixture.mjs';
 
+// The provider fails the reply after `tables.propose` saved a proposal: only the reply text is lost.
 test('a reply that fails after saving a table proposal keeps the proposal reviewable', async () => {
   const f = await conversationFixture();
   try {

@@ -8,6 +8,7 @@ export const humanActorSchema = z.strictObject({
   membershipId: uuidSchema,
 });
 export type HumanActor = z.infer<typeof humanActorSchema>;
+/** A published app serving a request. `viewer` is a member TulipFarm authenticated for that request, never one the app supplies. */
 export const appActorSchema = z.strictObject({
   kind: z.literal('app'),
   appId: uuidSchema,

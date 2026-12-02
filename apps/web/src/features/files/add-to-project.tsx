@@ -23,6 +23,7 @@ import { SharingDialog, type FinalFocus } from './sharing';
 import { FileStatus } from './use-in-chat';
 import { PromotionSummary } from './promotion-summary';
 
+/** Where the files go, how far the audience check has got, and then each file's add. */
 type Step =
   | { kind: 'choose' }
   | { kind: 'checking'; project: Project }
@@ -362,6 +363,7 @@ export function AddToProjectDialog({
           invite={{ reason: 'in this project', people: granting.people }}
           onClose={() => {
             setGranting(null);
+            // The review dialog reclaims focus when the nested sharing dialog closes; move it to the review after that.
             setTimeout(() => review.current?.focus());
             void check(step.project, files, true);
           }}

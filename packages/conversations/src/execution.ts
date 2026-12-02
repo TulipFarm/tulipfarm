@@ -91,6 +91,7 @@ async function requireExecutionTurn(
   await requireCurrentConversationSources(tx, conversationId, request.turnId);
 }
 
+/** Only the server supplies userId; agent calls enter through a currently fenced chat turn. */
 export function createChatExecution(
   runtime: ConversationRuntime,
   configuration: ExecutionConfiguration,

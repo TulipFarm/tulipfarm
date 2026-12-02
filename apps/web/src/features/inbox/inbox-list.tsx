@@ -19,6 +19,7 @@ const kindLabels: Record<Inbox['items'][number]['kind'], string> = {
   reminder: 'Reminder',
 };
 
+/** Loads the titles of one table's Inbox rows the member can read and reports them by row id. */
 function RowTitles({
   workspaceId,
   tableId,
@@ -39,6 +40,7 @@ function RowTitles({
   return null;
 }
 
+/** Rows that need you: assigned to you, waiting for your answer, finished by an agent you sponsor, or mentions. */
 export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string; workspaceSlug: string }) {
   const read = useInbox(workspaceId);
   const codeSessionsEnabled = useFlag('code-sessions');
@@ -53,7 +55,9 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
       try {
         const result = await codeApi.openRequests(signal);
         setCodeRequests(result.items);
-      } catch {}
+      } catch {
+        // Code session requests are additive; keep regular Inbox working if unavailable.
+      }
     },
     [codeApi],
   );

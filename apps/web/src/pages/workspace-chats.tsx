@@ -92,6 +92,7 @@ function ConversationList({ api, projectId }: { api: ConversationApi; projectId:
   const listHeading = useRef<HTMLHeadingElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const list = useConversationList(api, archived, search, pages, projectId);
+  // Pinned chats lead the active list; a search or the archive shows every match in place.
   const showPinned = !archived && !search;
   const pinnedRead = usePinnedChats(api, showPinned);
   const pinned =
@@ -128,6 +129,7 @@ function ConversationList({ api, projectId }: { api: ConversationApi; projectId:
     setRenameError(null);
     setUnconfirmed(null);
   };
+  /** Shows the change at once, sends it, and puts the chat back if the server refuses it. */
   async function apply(chat: Chat, command: ConversationCommand, edit: Parameters<typeof optimism>[1]) {
     setPending(chat.id);
     const undo = await optimism(chat, edit);
@@ -174,6 +176,7 @@ function ConversationList({ api, projectId }: { api: ConversationApi; projectId:
   async function rename(chat: Chat) {
     if (titleValidation) return;
     setNotice(null);
+    // Saving the same title again resends the unconfirmed command, so the server replays a rename that already landed instead of refusing it as stale.
     const next = title.trim();
     const retry = unconfirmed?.chatId === chat.id && unconfirmed.title === next;
     const command = retry
@@ -195,6 +198,7 @@ function ConversationList({ api, projectId }: { api: ConversationApi; projectId:
     }
     const uncertain = !(error instanceof TableRequestError) || error.status >= 500;
     const message = renameFailure(error, earlierUnconfirmed);
+    // Reopen the editor with the typed title, unless another chat is being renamed by now.
     if (editingId.current !== null && editingId.current !== chat.id) {
       setNotice({ text: `Could not rename “${chat.title}”. ${message}`, error: true });
       return;
@@ -596,6 +600,7 @@ function ConversationList({ api, projectId }: { api: ConversationApi; projectId:
 
 type RenameCommand = Extract<ConversationCommand, { kind: 'rename' }>;
 
+/** `earlierUnconfirmed`: a different rename of this chat may have landed, so a stale revision cannot be blamed on someone else. */
 function renameFailure(error: unknown, earlierUnconfirmed: boolean) {
   if (!(error instanceof TableRequestError) || error.status >= 500)
     return 'The rename was not confirmed. Your title is kept. Save again, or cancel to keep the current title.';

@@ -7,7 +7,9 @@ type TextProps = pptxgen.default.TextProps;
 type TextOptions = pptxgen.default.TextPropsOptions;
 type Slide = pptxgen.default.Slide;
 
+// The Office libraries load on first use; importing them costs a new process a few hundred milliseconds of CPU.
 const loadJSZip = async () => (await import('jszip')).default;
+// pptxgenjs ships CommonJS-style types, so NodeNext sees the default export one level down.
 const loadPresentation = async () => (await import('pptxgenjs')).default as unknown as typeof pptxgen.default;
 
 export const officeFormats = {
@@ -16,6 +18,7 @@ export const officeFormats = {
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 } as const;
 export type OfficeFormat = keyof typeof officeFormats;
+/** The native Google type each Office format converts to on a Drive upload. */
 export const googleConversions = {
   docx: 'application/vnd.google-apps.document',
   xlsx: 'application/vnd.google-apps.spreadsheet',
@@ -32,6 +35,7 @@ type Theme = {
   band: string;
   background: string;
 };
+// Fonts are limited to ones that both Office and Google Drive conversion render without substitution.
 export const themes = {
   default: {
     headingFont: 'Calibri',
@@ -285,8 +289,10 @@ export class OfficeSpecError extends Error {}
 
 export const officeImageLimits = Object.freeze({ images: 20, bytes: 8 * 1024 * 1024 });
 export type OfficeImageType = 'png' | 'jpg' | 'gif';
+/** An image a spec refers to by Files id, read by the caller under the author's access. */
 export type OfficeImage = { type: OfficeImageType; bytes: Uint8Array; width: number; height: number };
 
+/** The type and pixel size of a PNG, JPEG or GIF, read from its header; null for anything else. */
 export function officeImageInfo(bytes: Uint8Array): Omit<OfficeImage, 'bytes'> | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const sized = (type: OfficeImageType, width: number, height: number) =>
@@ -303,6 +309,7 @@ export function officeImageInfo(bytes: Uint8Array): Omit<OfficeImage, 'bytes'> |
       offset++;
       continue;
     }
+    // Start-of-frame markers carry the size; DHT (C4), JPG (C8) and DAC (CC) share the range but do not.
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc)
       return sized('jpg', view.getUint16(offset + 7), view.getUint16(offset + 5));
     offset += 2 + view.getUint16(offset + 2);
@@ -310,6 +317,7 @@ export function officeImageInfo(bytes: Uint8Array): Omit<OfficeImage, 'bytes'> |
   return null;
 }
 
+/** The Files ids of the images a spec places, in order and without repeats; empty for a spec that does not parse. */
 export function officeImageIds(format: OfficeFormat, content: string): string[] {
   let parsed: unknown;
   try {
@@ -330,6 +338,10 @@ export function officeImageIds(format: OfficeFormat, content: string): string[] 
   return [...new Set(blocks.flatMap(block => (block.type === 'image' ? [block.fileId] : [])))];
 }
 
+/**
+ * Renders a JSON spec. Spec errors throw OfficeSpecError with a message the model can act on.
+ * `images` holds the bytes for every image block's file; a block whose file is missing is a spec error.
+ */
 export async function renderOfficeDocument(
   format: OfficeFormat,
   content: string,
@@ -358,11 +370,16 @@ export async function renderOfficeDocument(
 }
 
 const fixedDate = new Date('2000-01-01T00:00:00Z');
+/**
+ * The same spec must give the same bytes: a replayed Google proposal is compared byte for byte.
+ * The libraries stamp the current time into entries, core properties, and embedded chart workbooks, and docx gives hyperlinks random relationship ids.
+ */
 async function stable(bytes: Uint8Array) {
   const JSZip = await loadJSZip();
   const source = await JSZip.loadAsync(bytes);
   const target = new JSZip();
   const links = new Map<string, string>();
+  // pptxgenjs numbers chart parts with a counter shared by every deck in the process.
   const parts = /\b(chart|Microsoft_Excel_Worksheet)(\d+)\.(xml|xlsx)\b/g;
   const numbers = new Map<string, number[]>();
   for (const [, prefix, number] of Object.keys(source.files).join('\n').matchAll(parts))
@@ -386,7 +403,9 @@ async function stable(bytes: Uint8Array) {
           /"rId[A-Za-z0-9_-]{15,}"/g,
           id => links.get(id) ?? links.set(id, `"rIdLink${links.size + 1}"`).get(id)!,
         );
-    } else if (name.endsWith('.xlsx')) content = await stable(content);
+    }
+    // A slide chart carries its data as an embedded workbook with its own timestamps.
+    else if (name.endsWith('.xlsx')) content = await stable(content);
     target.file(renamed, content, { date: fixedDate, createFolders: false });
   }
   return target.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
@@ -395,6 +414,7 @@ async function stable(bytes: Uint8Array) {
 function themeOf(spec: { theme: keyof typeof themes; accentColor?: string | undefined }): Theme {
   return { ...themes[spec.theme], ...(spec.accentColor ? { accent: spec.accentColor } : {}) };
 }
+/** Drops undefined entries; these libraries type optional options without undefined. */
 const defined = <T extends object>(value: T) =>
   Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as {
     [K in keyof T]?: Exclude<T[K], undefined>;
@@ -404,7 +424,9 @@ const runs = (value: Text) =>
     ? [{ text: value }]
     : value.map(entry => (typeof entry === 'string' ? { text: entry } : entry));
 
+/** The page's text area in pixels at 96 dpi: A4 less the default 1-inch margins. */
 const textArea = { portrait: { width: 602, height: 931 }, landscape: { width: 931, height: 602 } } as const;
+/** Scales an image to fit `width` × `height` without enlarging it, keeping its aspect ratio. */
 function fit(image: OfficeImage, width: number, height: number) {
   const scale = Math.min(1, width / image.width, height / image.height);
   return { width: image.width * scale, height: image.height * scale };
@@ -571,6 +593,7 @@ async function renderDocument(spec: z.infer<typeof documentSpecSchema>, imageOf:
                 type: found.type,
                 data: found.bytes,
                 transformation: { width: Math.round(size.width), height: Math.round(size.height) },
+                // docx numbers drawings from a counter shared by the process; a per-document id keeps renders identical.
                 altText: {
                   id: String(++drawings),
                   name: `Image ${drawings}`,
@@ -602,6 +625,7 @@ async function renderDocument(spec: z.infer<typeof documentSpecSchema>, imageOf:
         heading3: heading(26),
         heading4: heading(23),
       },
+      // Some viewers skip document defaults, so the Normal style repeats the body font.
       paragraphStyles: [{ id: 'Normal', name: 'Normal', run: { font: theme.bodyFont, color: theme.text, size: 22 } }],
     },
     numbering: { config: numbering },
@@ -661,6 +685,7 @@ async function renderWorkbook(spec: z.infer<typeof workbookSpecSchema>) {
   const theme = themeOf(spec);
   const workbook = new (await import('exceljs')).default.Workbook();
   workbook.creator = 'TulipFarm';
+  // Nothing here evaluates formulas, so ask the opening app to calculate them instead of showing empty cached values.
   workbook.calcProperties.fullCalcOnLoad = true;
   for (const sheet of spec.sheets) {
     const header = sheet.columns?.length ? 1 : 0;
@@ -716,6 +741,7 @@ async function renderWorkbook(spec: z.infer<typeof workbookSpecSchema>) {
       row.commit();
     });
     for (const merge of sheet.merges) worksheet.mergeCells(merge);
+    // exceljs supports range validations at runtime but leaves them out of its types.
     const validations = (
       worksheet as unknown as { dataValidations: { add(range: string, rule: ExcelJS.DataValidation): void } }
     ).dataValidations;
@@ -783,6 +809,7 @@ async function renderPresentation(
       if (block.type === 'paragraph') slide.addText(textRuns(block.text), { ...base, align: block.align ?? 'left' });
       else if (block.type === 'image') {
         const found = imageOf(block.fileId);
+        // Fit within the block's share at 96 dpi, never enlarged, centred in the space left over.
         const size = fit(found, ((w * (block.width ?? 100)) / 100) * 96, share * 96);
         const [iw, ih] = [size.width / 96, size.height / 96];
         slide.addImage({

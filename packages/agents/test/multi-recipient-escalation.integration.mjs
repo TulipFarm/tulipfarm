@@ -136,6 +136,7 @@ test('multi-recipient escalation notifies both founders, lets non-sponsor founde
   await engine.step(workspace.id);
   assert.ok(createdTaskId);
 
+  // Complete the run with an OUTCOME: waiting + CLARIFICATION block and let row-assignments process it.
   const clarifications = createTaskClarifications({ runtime });
   const replyText = [
     'OUTCOME: waiting',
@@ -149,6 +150,7 @@ test('multi-recipient escalation notifies both founders, lets non-sponsor founde
   await query(`UPDATE ${s}.tf_agent_tasks SET status='completed' WHERE id=$1`, [createdTaskId]);
   await engine.step(workspace.id);
 
+  // Both Founder 1 and Founder 2 should have open Inbox items; outsider should not.
   const openInbox = await query(
     `SELECT membership_id, kind, resolved_at FROM ${s}.tf_inbox_items WHERE row_id = $1 ORDER BY membership_id`,
     [row.id],
@@ -163,11 +165,13 @@ test('multi-recipient escalation notifies both founders, lets non-sponsor founde
     [row.id],
   );
 
+  // Unauthorized third member is denied.
   await assert.rejects(
     clarifications.answer(workspace.id, outsider, clarificationId, { answers: { decision: 'Approve' } }, 'web'),
     AccessDenied,
   );
 
+  // Founder 2 (non-sponsor) CAN answer and resume the task.
   const answered = await clarifications.answer(
     workspace.id,
     founder2,
@@ -182,10 +186,12 @@ test('multi-recipient escalation notifies both founders, lets non-sponsor founde
   );
   assert.equal(stateAfterAnswer, 'queued');
 
+  // Next engine.step() resumes the row with a new task run.
   const wokenBeforeResume = woken.length;
   await engine.step(workspace.id);
   assert.equal(woken.length, wokenBeforeResume + 1);
 
+  // Both Founder 1's and Founder 2's sibling Inbox items are now resolved.
   const afterInbox = await query(`SELECT membership_id, resolved_at FROM ${s}.tf_inbox_items WHERE row_id = $1`, [
     row.id,
   ]);
@@ -196,6 +202,7 @@ test('multi-recipient escalation notifies both founders, lets non-sponsor founde
     'All sibling Inbox items should be resolved once answered',
   );
 
+  // Also verify tasks.continueTask() allows Founder 2 to continue a waiting-clarification task and denies outsider.
   const tasks = createAgentTasks(runtime);
   const waitingTaskId = randomUUID();
   const flowId = randomUUID();

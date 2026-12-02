@@ -28,6 +28,7 @@ const operatorLabels = {
   'not-null': 'Is not empty',
 } as const;
 
+/** Shows the typed text while focused, so parsing never rewrites what the person is still typing. */
 function TypedInput({
   label,
   shown,
@@ -55,6 +56,7 @@ function TypedInput({
   );
 }
 
+/** Chooses where a value comes from. Earlier steps are named by position and purpose because their IDs are internal. A typed value keeps numbers and true or false as JSON, for comparisons. */
 export function ValueControl({
   id,
   value,

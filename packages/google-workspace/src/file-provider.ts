@@ -23,6 +23,7 @@ const errorSchema = z.object({
     details: z.array(z.object({ reason: z.string().optional() })).optional(),
   }),
 });
+// One malformed entry must not hide the rest of a page. The page envelope stays strict.
 const providerPageSchema = z.object({
   files: z.array(z.unknown()).max(100),
   nextPageToken: z.string().max(2048).optional(),
@@ -52,7 +53,9 @@ async function request(url: URL, credential: Credential, binary = false) {
           reasons = [...(parsed.data.error.errors ?? []), ...(parsed.data.error.details ?? [])].flatMap(item =>
             item.reason ? [item.reason] : [],
           );
-      } catch {}
+      } catch {
+        /* Google can return a non-JSON error body. */
+      }
       if (response.status === 401) throw new GoogleOperationError('reconnect-required');
       if (
         response.status === 429 ||
@@ -157,6 +160,7 @@ export async function readGoogleFile(
       ...(metadata.version ? { version: metadata.version } : {}),
     };
   }
+  // The viewer's `pdf` representation predates sheet exports and stays limited to Docs and Slides.
   const target = googleExportFormats[input.kind === 'pdf' ? 'pdf' : input.format];
   const sources: readonly string[] =
     input.kind === 'pdf'
@@ -179,14 +183,17 @@ const textExports: Record<string, string> = {
   'application/vnd.google-apps.presentation': 'text/plain',
   'application/vnd.google-apps.spreadsheet': 'text/csv',
 };
+/** Office exports keep a native file's embedded images, sheets and slide order for a reader that parses documents. */
 const documentExports: Record<string, string> = {
   'application/vnd.google-apps.document': googleExportFormats.docx.mimeType,
   'application/vnd.google-apps.presentation': googleExportFormats.pptx.mimeType,
   'application/vnd.google-apps.spreadsheet': googleExportFormats.xlsx.mimeType,
 };
+/** Reads a file for a text reader: native Docs, Slides, and Sheets through Google's text exports, other files as stored. */
 export function readGoogleFileText(fileId: string, credential: Credential): Promise<GoogleFileText> {
   return readGoogleFileAs(fileId, credential, textExports);
 }
+/** Reads a file for a document reader: native Docs, Slides, and Sheets as DOCX, PPTX and XLSX, other files as stored. */
 export function readGoogleFileDocument(fileId: string, credential: Credential): Promise<GoogleFileText> {
   return readGoogleFileAs(fileId, credential, documentExports);
 }

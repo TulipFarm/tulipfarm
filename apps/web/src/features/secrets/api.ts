@@ -67,6 +67,7 @@ export function secretsApi(workspaceId: string) {
     list: async (signal: AbortSignal) => secretListSchema.parse(await request(base, signal)).secrets,
     history: async (id: string, signal: AbortSignal) =>
       secretHistorySchema.parse(await request(`${secret(id)}/history`, signal)).events,
+    /** Pass the same request ID when retrying, so a lost response replays instead of adding the secret twice. */
     create: (input: {
       requestId: string;
       name: string;
@@ -76,6 +77,7 @@ export function secretsApi(workspaceId: string) {
       destinations: DestinationInput[];
       expiresAt: string | null;
       grants: SecretGrant[];
+      /** Leave out to let the server choose one. */
       variableName?: string;
     }) => write(base, 'POST', input),
     rename: (id: string, input: { name?: string; variableName?: string }) =>
@@ -93,6 +95,7 @@ export function secretsApi(workspaceId: string) {
     save: (id: string, expectedPolicyVersion: number, input: { name?: string; expiresAt?: string | null }) =>
       write(`${secret(id)}/save`, 'POST', { expectedPolicyVersion, ...input }),
     remove: (id: string, expectedVersion: number) => write(secret(id), 'DELETE', { expectedVersion }),
+    /** Packages whose hosted sandbox may read this secret's value. Only the owner sees or changes them. */
     reveals: async (id: string, signal: AbortSignal) =>
       z
         .object({ reveals: z.array(z.object({ serverIdentity: z.string(), grantedAt: z.string() })) })
@@ -105,6 +108,7 @@ export function secretsApi(workspaceId: string) {
       ).requests,
     requestView: async (id: string, signal: AbortSignal) =>
       secretRequestViewSchema.parse(await request(`${workspace}/secret-requests/${encodeURIComponent(id)}`, signal)),
+    /** One request ID per form attempt, so a retry after a lost response replays instead of storing twice. */
     submit: async (id: string, input: { requestId: string; expectedRevision: number; fields: SubmitField[] }) =>
       z
         .object({ status: z.enum(['provided', 'declined']) })

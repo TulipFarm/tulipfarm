@@ -43,6 +43,10 @@ export const modelDecisionSchema = z.discriminatedUnion('kind', [
     calls: z.array(taskMutationSchema).min(1).max(50),
   }),
 ]);
+/**
+ * A task step's files and instruction links as the chat reader renders them: labelled untrusted blocks, with images
+ * as image parts. The model reads it as a user message after the prompt.
+ */
 export const taskFileContentSchema = z
   .array(
     z.discriminatedUnion('type', [
@@ -60,6 +64,7 @@ export const agentModelInputSchema = z
     procedures: resolvedProceduresSchema.optional(),
     task: z.literal(true).optional(),
     runtime: z.literal('slackChannel').optional(),
+    /** Offers `images.generate` when the agent lists it. */
     images: z.literal(true).optional(),
     personalMemory: z
       .strictObject({
@@ -67,15 +72,20 @@ export const agentModelInputSchema = z
         revision: z.number().int().nonnegative(),
       })
       .optional(),
+    /** Lessons the agent learned from its earlier task runs; untrusted guidance for task runs only. */
     lessons: z
       .array(z.strictObject({ text: z.string().min(1).max(200) }))
       .max(20)
       .optional(),
     mcp: mcpModelCatalogSchema.optional(),
     files: taskFileContentSchema.optional(),
+    /** Offers `files.read` for the response files the task's `api.request` calls keep; set only while they are kept. */
     taskFiles: z.literal(true).optional(),
+    /** Offers `secrets.request` and `secrets.list` to a task; set only while secrets are on. */
     taskSecrets: z.literal(true).optional(),
+    /** Offers the browser tools to a task whose agent lists `browser.act`; set only while a browser host is configured. */
     browser: z.literal(true).optional(),
+    /** Offers `coding.run` to a task whose agent lists it; set only while coding runs are available. */
     codingRuns: z.literal(true).optional(),
   })
   .superRefine((input, ctx) => {
@@ -151,6 +161,7 @@ export function modelNativeTools(input: ModelInput) {
     (!runtimeTools || runtimeTools.has('skills.read'))
   )
     allowed.push('skills.read');
+  // Every task may call APIs, whatever its definition lists.
   if (input.task) allowed.push('api.request');
   if (input.task && input.taskFiles) allowed.push('files.read');
   if (input.task && input.taskSecrets) allowed.push('secrets.request', 'secrets.list');
@@ -202,6 +213,7 @@ export function parseModelDecision(value: unknown, input: Parameters<AgentModel>
         continue;
       }
       const automaticSkillRead = call.tool === 'skills.read' && (input.definition.skills?.length ?? 0) > 0;
+      // An attached skill is pinned, so a read that omits the revision means the pinned one.
       if (automaticSkillRead && call.revision === undefined)
         call.revision = input.definition.skills?.find(selection => selection.id === call.skillId)?.revision;
       if (

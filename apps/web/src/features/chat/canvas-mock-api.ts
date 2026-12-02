@@ -62,6 +62,7 @@ const planTitles = [
   'Verify the first alert and a repeat',
 ];
 const planKeys = ['records', 'agent', 'intake', 'activation', 'verify'];
+/** Plan documents: a draft at revision 1, a failed revision 2 for a blocked plan, and an approved verified plan. */
 function planDocumentFixture(plan: z.infer<typeof planViewSchema>) {
   const fileId = '66666666-6666-4666-8666-666666666666';
   if (scenario === 'plan-blocked')

@@ -25,6 +25,7 @@ const planProviderSet = new Set<string>([
   'byok-openai-compatible',
 ]);
 
+/** The member plan or BYOK API key a catalog family runs on, or null for a model the workspace pays for. */
 export function familyPlan(family: Pick<ModelCatalogFamily, 'provider'>): PlanProvider | null {
   return planProviderSet.has(family.provider) ? (family.provider as PlanProvider) : null;
 }
@@ -98,6 +99,7 @@ export function chatGptPlanApi(workspaceId: string) {
     return value;
   }
   return {
+    /** Null when this deployment turned ChatGPT plan usage off. */
     connection: async (signal: AbortSignal): Promise<ChatGptConnections | null> => {
       try {
         return chatGptConnectionsSchema.parse(await request('', signal));
@@ -106,6 +108,7 @@ export function chatGptPlanApi(workspaceId: string) {
         throw error;
       }
     },
+    /** Without `connectionId`, `connect` adds an account; with it, the sign-in renews that connection. */
     begin: async (mode: ChatGptConnectionMode, connectionId: string | undefined, signal: AbortSignal) =>
       beginSchema.parse(await request('/begin', signal, connectionId ? { mode, connectionId } : { mode })),
     attempt: async (attemptId: string, signal: AbortSignal) =>

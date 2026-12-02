@@ -23,6 +23,7 @@ export function ReadFeedback<T>({
   retry: ReactNode;
   refreshError: (message: string, refreshing: boolean) => ReactNode;
   refreshing?: ReactNode;
+  /** Lowercase plural naming what loads, for the panel shown while the workspace updates. */
   thing?: string;
   refresh?: () => void;
   children: (data: T) => ReactNode;
@@ -66,6 +67,7 @@ export function ReadError({ message, children }: { message: string; children?: R
   );
 }
 
+/** Shown instead of an error while a release updates the workspace; reads retry by themselves meanwhile. */
 export function WorkspaceUpdatingPanel({
   thing,
   retrying,

@@ -9,7 +9,9 @@ export const actorDirectorySchema = z.object({
       membershipId: z.uuid(),
       name: z.string(),
       email: z.string().nullable(),
+      /** The member's Members table photo, an API path such as `/v1/workspaces/…/photos/…`. */
       photo: z.string().nullable(),
+      /** Still a member; former members are left out, so this is always true. */
       current: z.boolean(),
     }),
   ),
@@ -17,6 +19,10 @@ export const actorDirectorySchema = z.object({
 });
 export type ActorDirectory = z.infer<typeof actorDirectorySchema>;
 
+/**
+ * Everyone a row can be assigned to: the workspace's active members and its saved agents. An agent is available when
+ * the reader may invoke it, since assigning starts a run on the assigner's behalf.
+ */
 export async function actorDirectory(tx: AgentTransaction, actor: HumanActor): Promise<ActorDirectory> {
   const members = await activeMemberProfiles(tx);
   const agents = z.array(z.object({ id: z.uuid(), name: z.string(), available: z.boolean() })).parse(

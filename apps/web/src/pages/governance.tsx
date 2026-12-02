@@ -59,6 +59,7 @@ type LoadState =
   | { kind: 'unavailable'; message: string }
   | { kind: 'member' | 'admin'; access: OwnMembership; data: GovernanceSnapshot };
 
+/** Everything a members, teams or table-access page needs from the shared access shell. */
 export type AccessPage = {
   workspaceId: string;
   workspaceSlug: string;
@@ -66,21 +67,26 @@ export type AccessPage = {
   admin: boolean;
   access: OwnMembership;
   data: GovernanceSnapshot;
+  /** True while a change saves, access reloads, or loaded access is stale. */
   busy: boolean;
   change: GovernanceChange;
+  /** Saves one policy and announces exactly what changed. */
   policy: (
     subject: { kind: 'team' | 'member'; id: string; name: string },
     scope: ScopeChoice,
     permissions: PolicyPermission[],
   ) => Promise<SaveResult>;
   notify: (message: string) => void;
+  /** Shows a message on the next access page, such as after an invite returns to Members. */
   flash: (message: string) => void;
   accessLost: () => void;
   recovery: ReactNode;
 };
 
+// How long a save with an unknown outcome keeps trying to read the policy back.
 const policyCheckLimit = 60_000;
 
+/** The permissions a team or person holds on one policy scope in a snapshot. */
 function heldPermissions(
   data: GovernanceSnapshot,
   subject: { kind: 'team' | 'member'; id: string },
@@ -100,6 +106,7 @@ function heldPermissions(
 const samePermissions = (a: readonly PolicyPermission[], b: readonly PolicyPermission[]) =>
   a.length === b.length && a.every(permission => b.includes(permission));
 
+/** Resolves after `delay`, or sooner when the browser comes back online. */
 const reachable = (delay: number) =>
   new Promise<void>(resolve => {
     const done = () => {
@@ -111,6 +118,7 @@ const reachable = (delay: number) =>
     window.addEventListener('online', done);
   });
 
+// Survives the route change from one access page to another.
 let flashed: { workspaceId: string; message: string } | null = null;
 
 function AccessShell({ section }: { section: Section }) {
@@ -299,6 +307,7 @@ function AccessContent({
         done();
         return { ok: false, message: `Nothing was saved. ${governanceError(error)}` };
       }
+      // The outcome is unknown: read the policy back once TulipFarm is reachable and report what it is now.
       return {
         ok: false,
         message: 'We couldn’t confirm the change. Checking whether it was saved…',
@@ -485,6 +494,7 @@ function AccessContent({
               {recovery}
             </div>
           )}
+          {/* Always rendered with a reserved line so saving and saved messages don't move the controls below. */}
           <p role="status" className="flex min-h-6 items-center gap-2">
             {busy ? (
               <>

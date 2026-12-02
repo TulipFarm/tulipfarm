@@ -75,6 +75,7 @@ export function permissionSummary(permissions: readonly PolicyPermission[]) {
 export const joinList = (items: readonly string[]) =>
   items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 
+/** Says exactly what one policy save changed, such as "QA Readers can now read rows in Orders." */
 export function describeChange(
   subject: string,
   target: string,
@@ -83,6 +84,7 @@ export function describeChange(
 ) {
   const sentence = (permissions: readonly PolicyPermission[], lead: string) => {
     const verbs = sortPermissions(permissions).map(permission => permissionInfo[permission].verb);
+    // "read, create and update rows in Orders" rather than repeating "rows in" for each permission.
     const rows = verbs.every(verb => verb.endsWith(' rows in'));
     const phrase = rows ? `${joinList(verbs.map(verb => verb.replace(/ rows in$/, '')))} rows in` : joinList(verbs);
     return `${subject} ${lead} ${phrase} ${target}.`;
@@ -100,6 +102,7 @@ export type PolicyRow = {
   scope: PolicyScopeView;
   permissions: PolicyPermission[];
   source: MemberAccess['policies'][number]['source'];
+  /** For a policy on every table a team owns, the tables it covers now. */
   tables?: { id: string; name: string }[];
 };
 
@@ -119,8 +122,10 @@ export const scopeTarget = (scope: PolicyScopeView) =>
       : scope.kind === 'owned'
         ? `All tables owned by ${scope.name}`
         : `New tables owned by ${scope.name}`;
+/** The target inside a sentence: "Orders", or "all tables owned by Sales". */
 export const scopePhrase = (scope: PolicyScopeView) =>
   scope.kind === 'owned' ? `all tables owned by ${scope.name}` : scopeTarget(scope);
+/** The object of a change sentence: "Orders", or "all tables owned by Sales". */
 export const scopeObject = (scope: PolicyScopeView) => (scope.kind === 'all' ? 'every table' : scopePhrase(scope));
 
 export function scopeNames(data: GovernanceSnapshot) {
@@ -143,6 +148,7 @@ const sortRows = (rows: PolicyRow[]) =>
         scopeTarget(a.scope).localeCompare(scopeTarget(b.scope)),
     );
 
+/** The tables a team owns, for showing what a policy on all of them covers. */
 export const ownedTables = (data: GovernanceSnapshot, teamId: string) =>
   data.tables
     .filter(table => table.owningTeamId === teamId)
@@ -170,6 +176,7 @@ function groupGrants(data: GovernanceSnapshot, grants: Grant[], source: PolicyRo
   return sortRows([...rows.values()]);
 }
 
+/** One team's grants in the snapshot, grouped into one policy per table or destination team. */
 export const teamPolicies = (data: GovernanceSnapshot, teamId: string) =>
   groupGrants(
     data,
@@ -177,6 +184,7 @@ export const teamPolicies = (data: GovernanceSnapshot, teamId: string) =>
     { kind: 'direct' },
   );
 
+/** One person's direct grants in the snapshot (admins only), grouped like team policies. */
 export const personPolicies = (data: GovernanceSnapshot, membershipId: string) =>
   groupGrants(
     data,

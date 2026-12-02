@@ -78,7 +78,10 @@ export const providerModelCapabilities: Readonly<Record<ModelProvider, ModelCapa
   google: Object.freeze({ ...base, api: 'gemini', streaming: true }),
   azure: Object.freeze({ ...base, api: 'chat-completions', streaming: true }),
   'openai-compatible': Object.freeze({ ...base, api: 'chat-completions', streaming: true }),
+  // A member's ChatGPT plan: the OpenAI Responses API, always streamed.
   chatgpt: Object.freeze({ ...base, api: 'responses', streaming: true }),
+  // A member's Claude or GitHub Copilot plan runs through the vendor's agent SDK, one tool round at a time. The SDK
+  // cannot force a tool; the adapter streams each round's words as the model writes them.
   claude: Object.freeze({ ...base, api: 'anthropic-messages', toolChoice: 'auto', streaming: true }),
   copilot: Object.freeze({ ...base, api: 'chat-completions', toolChoice: 'auto', streaming: true }),
   'byok-anthropic': Object.freeze({ ...base, api: 'anthropic-messages', streaming: true }),
@@ -108,6 +111,7 @@ export function modelApiSupported(provider: ModelProvider, api: ModelCapabilitie
   return api === undefined || providerApis[provider].includes(api);
 }
 
+/** Provider defaults, then each override layer in order. Undefined fields keep the earlier value. */
 export function resolveModelCapabilities(
   provider: ModelProvider,
   ...layers: readonly (ModelCapabilityOverrides | undefined)[]
@@ -126,6 +130,10 @@ export function resolveModelCapabilities(
   });
 }
 
+/**
+ * The reasoning fields of a chat-completions or responses request: the model's `reasoningEffort` on every request, or
+ * effort `none` on tool requests when only `reasoningOffForTools` is set.
+ */
 export function reasoningRequestFields(capabilities: ModelCapabilities, tools: boolean): Record<string, unknown> {
   const effort = capabilities.reasoningEffort ?? (tools && capabilities.reasoningOffForTools ? 'none' : undefined);
   if (!effort) return {};

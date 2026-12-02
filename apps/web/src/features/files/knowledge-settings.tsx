@@ -26,6 +26,7 @@ export function knowledgeSettingsApi(workspaceId: string) {
   };
 }
 
+/** Admin switch for reading text and charts in images inside documents added to Knowledge. */
 export function KnowledgeSettings({ workspaceId }: { workspaceId: string }) {
   const api = useMemo(() => knowledgeSettingsApi(workspaceId), [workspaceId]);
   const [settings, setSettings] = useState<KnowledgeSettings | null>(null);

@@ -49,9 +49,11 @@ export async function sendUploads(
   return current;
 }
 
+/** One project's upload results. `running` stays true until every file in the batch has an outcome. */
 export type UploadBatch = { uploads: readonly Upload[]; running: boolean };
 const idle: UploadBatch = { uploads: [], running: false };
 
+/** Batches live for the browser tab, not the page: leaving a project keeps its batch sending and its results for the return. */
 export function createUploadQueue(transferring: (active: boolean) => void) {
   let batches: ReadonlyMap<string, UploadBatch> = new Map();
   const listeners = new Set<() => void>();
@@ -77,6 +79,7 @@ export function createUploadQueue(transferring: (active: boolean) => void) {
       };
     },
     batch,
+    /** Sends the waiting files in `uploads`. Returns `null` without sending while an earlier batch for the same key is still running. */
     async send(
       key: string,
       uploads: readonly Upload[],

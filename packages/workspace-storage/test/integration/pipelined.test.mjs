@@ -18,6 +18,8 @@ const who = result => result.rows[0]?.who;
 
 test('a sibling query still waiting when a pipelined batch settles gets its own reply', async t => {
   const { db, failures } = await client(t);
+  // Like a lock wait beside another service in Promise.all on one transaction: the sibling's queries go out while
+  // the batch has pipelining on, and the slow one is still waiting when the batch's own replies are in.
   const batch = pipelined(db, () => [db.query("SELECT 'a1' AS who"), db.query("SELECT 'a2' AS who")]);
   const sibling = (async () => {
     const first = await db.query("SELECT 'b1' AS who, pg_sleep(0.05)");

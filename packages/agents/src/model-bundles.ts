@@ -1,6 +1,10 @@
 import type { Pool } from 'pg';
 import { verifyServerModelBundle, type ModelBundle } from '@tulipfarm/config';
 
+/**
+ * Server model bundles in `model_lifecycle.bundles`. Each server registers its bundle at startup; runs record the
+ * bundle id, and `read` returns an earlier bundle only when its stored content still hashes to that id.
+ */
 export function modelBundleStore(db: Pick<Pool, 'query'>) {
   const verified = new Map<string, ModelBundle>();
   return {

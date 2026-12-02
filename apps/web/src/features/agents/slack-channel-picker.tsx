@@ -9,6 +9,7 @@ import {
 import { SlackChannelName, slackChannelLabel, slackChannelMatches } from '@/components/slack-channel-name';
 import type { SlackConversationChoice } from '@/features/integrations/slack-knowledge-api';
 
+/** A searchable list of the public and private channels on the loaded page of Slack choices. */
 export function SlackChannelPicker({
   id,
   items,

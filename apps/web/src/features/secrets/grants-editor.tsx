@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { SecretGrant } from '@/features/secrets/contracts';
 import { Labelled } from '@/features/secrets/fields';
 
+/** The people and teams a share can name; `you` is the signed-in member. */
 export type People = {
   you: string;
   name: (membershipId: string) => string;
@@ -20,6 +21,7 @@ export type People = {
   teams: { id: string; name: string }[];
 };
 
+/** The server lets only individual people manage a shared item; teams and everyone can only use it. */
 export const canManage = (grant: SecretGrant) => grant.grantee.kind === 'member';
 
 export type RoleOptions = Record<SecretGrant['role'], { label: string; hint: string }>;
@@ -55,6 +57,7 @@ export function GrantsEditor({
   onChange: (value: SecretGrant[]) => void;
   description?: string;
   roles?: RoleOptions;
+  /** Offers Everyone in the workspace as a grantee; off when the caller asks about everyone separately. */
   everyone?: boolean;
   showOwner?: boolean;
   addLabel?: string;

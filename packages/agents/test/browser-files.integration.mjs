@@ -143,6 +143,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   const first = await save('a,1\n');
   const replayed = await save('a,1\n');
   assert.equal(replayed.file.id, first.file.id, 'a retried call reuses the file it saved');
+  // Another same-named download of the call, with other bytes, is its own file.
   const other = await save('a,2\n');
   assert.notEqual(other.file.id, first.file.id, 'the other download is saved, not swapped for the first');
   assert.equal((await save('a,2\n')).file.id, other.file.id, 'and a further retry reuses it');

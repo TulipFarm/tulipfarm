@@ -16,6 +16,7 @@ import { FolderBrowser, useFolderPlace, type FolderDestination, type FolderPlace
 import { directoryNames, useDirectory, type FinalFocus } from './sharing';
 
 export type MoveDestination = FolderDestination;
+/** One item's progress through review and commit. A refreshed preview replaced one the server rejected as stale. */
 type Status =
   | { kind: 'checking' }
   | { kind: 'ready'; preview: MovePreview; refreshed: boolean }
@@ -33,6 +34,7 @@ type Names = ReturnType<typeof directoryNames>;
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
+/** `Restore` brings a Trash item to a folder the restorer chooses when its original folder is trashed or no longer accepts it; the server clears its trash mark as part of the move. */
 export function MoveDialog({
   api,
   items,
@@ -321,6 +323,7 @@ function ItemStatus({ status, names, retry }: { status: Status; names: Names; re
   );
 }
 
+/** Summarizes how the moved item's audience changes, and how many items inside it change too. */
 export function AudienceChange({ preview, names }: { preview: MovePreview; names: Names }) {
   const self = preview.subtree.find(entry => entry.item.kind === 'readable' && entry.item.id === preview.source.id);
   if (!self) return null;

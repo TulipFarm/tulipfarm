@@ -16,6 +16,12 @@ import { hasPlanAccounts, setUses, useColumn, type PlanUse } from './plan-accoun
 
 export { maxPlanAccounts, planUses, type PlanUse } from './plan-accounts.ts';
 
+/**
+ * Member-connected model providers: subscription plans (ChatGPT, Claude, Copilot) and BYOK API keys (Anthropic,
+ * OpenAI, Google, xAI, OpenAI-compatible custom endpoints). Model calls can run on them for their owner and for the
+ * members, teams or whole workspace they are shared with. Each provider module keeps its own sign-in and credentials;
+ * this module owns sharing and the order in which a caller's eligible connections are tried.
+ */
 export const subscriptionProviders = [
   'chatgpt',
   'claude',
@@ -39,13 +45,19 @@ export const subscriptionGrantSchema = z.strictObject({
 });
 export type SubscriptionGrant = z.infer<typeof subscriptionGrantSchema>;
 
+/** A plan a caller may use, best first. `ownerMembershipId` identifies it to its provider module. */
 export type SubscriptionCandidate = {
   connectionId: string;
   ownerMembershipId: string;
+  /** The plan's models the owner left on; empty when the provider did not list them. */
   models: readonly string[];
+  /** Models the owner turned off. They are skipped even when `models` is empty. */
   disabled: readonly string[];
+  /** The caller owns the plan. */
   own: boolean;
+  /** When the plan last refused a reply for its usage limit; null once it answers again. */
   limitedAt: Date | null;
+  /** Full discovered model metadata (exact provider slug casing, limits, capabilities) for enabled models. */
   modelDetails?: readonly SubscriptionModel[];
 };
 
@@ -57,6 +69,7 @@ export type SubscriptionModel = {
   imageInput?: boolean | undefined;
 };
 
+/** The plan a model runs on for the caller, and what its replies last said about its usage limit. */
 export type SubscriptionModelPlan = {
   connectionId: string;
   ownerMembershipId: string;
@@ -70,14 +83,23 @@ export type SharedSubscription = {
   ownerMembershipId: string;
   account: string | null;
   state: 'connected' | 'plan-disabled' | 'reconnect-required' | 'signed-out';
+  /** The caller owns it and may turn its models on or off. */
   mine: boolean;
+  /** The models the provider lists for the plan. */
   models: SubscriptionModel[];
+  /** Model slugs the owner turned off, for everyone who uses the plan. */
   disabledModels: string[];
+  /** The caller owns it, administers the workspace, or holds a manage grant. */
   canShare: boolean;
+  /** Present only when `canShare`. */
   grants: SubscriptionGrant[] | null;
+  /** The provider's plan name, such as Plus or Max, when it reports one. */
   plan: string | null;
+  /** The owner turned the connection on for chats. Signed-out connections keep it but are not used. */
   useForChat: boolean;
+  /** The owner turned the connection on for coding runs and Workflow coding steps. */
   useForCoding: boolean;
+  /** Custom API base URL for BYOK connections (required for OpenAI-compatible endpoints). */
   endpoint: string | null;
   createdAt: string;
 };
@@ -158,11 +180,16 @@ function granteeKey(grantee: SubscriptionGrant['grantee']) {
       : `member:${grantee.membershipId}`;
 }
 
+// Workspaces still below this common migration have no usage-limit column, so their plans show no learned status.
 const usageLimitVersion = 85;
 const hasUsageLimit = (tx: object) => ((tx as { commonVersion?: number }).commonVersion ?? 0) >= usageLimitVersion;
 const endpointVersion = 117;
 const hasEndpoint = (tx: object) => ((tx as { commonVersion?: number }).commonVersion ?? 0) >= endpointVersion;
 
+/**
+ * The SQL rank of a connection for `$2` (the caller's membership, or null for memberless runs): 1 own, 2 shared with
+ * the caller, 3 shared with one of the caller's teams, 4 shared with the workspace. Null when the caller can't use it.
+ */
 function rankSql(tx: AuthorizationTransaction) {
   const teams = qualified(tx.schema, 'tf_member_teams');
   return `MIN(CASE
@@ -192,6 +219,12 @@ export function createSubscriptions(options: { runtime: Runtime }) {
     });
   }
 
+  /**
+   * Connected plans of `provider` that `caller` may use, in the order they are tried. Only plans their owner turned on
+   * for `use` are included. `preferred` comes first when eligible, then the caller's own plans oldest first, then those
+   * shared with them. A plan cooling down after a refusal is skipped, unless `coolingDown` lists it last so the models
+   * on it stay selectable.
+   */
   async function eligibleIn(
     tx: AuthorizationTransaction,
     provider: SubscriptionProvider,
@@ -219,6 +252,7 @@ export function createSubscriptions(options: { runtime: Runtime }) {
       const stored = storedModels.safeParse(row.models).data ?? [];
       const listed = stored.map(model => model.slug);
       const models = listed.filter(slug => !row.disabled_models.includes(slug));
+      // A plan whose owner turned every listed model off is not used at all.
       if (listed.length && !models.length) return [];
       const enabledDetails = stored.filter(model => models.includes(model.slug));
       return [
@@ -236,6 +270,7 @@ export function createSubscriptions(options: { runtime: Runtime }) {
     });
   }
 
+  /** The connections visible to the actor: their own, and every one shared with them, their teams or the workspace. */
   async function visible(tx: AuthorizationTransaction, actor: HumanActor, admin: boolean) {
     const rows = await tx.client.query(
       `SELECT c.id, c.provider, c.owner_membership_id, c.email, c.plan,
@@ -275,6 +310,7 @@ export function createSubscriptions(options: { runtime: Runtime }) {
     return byConnection;
   }
 
+  /** `models` for several providers, read in one transaction. */
   async function modelsFor<P extends SubscriptionProvider>(
     workspaceId: string,
     userId: string,
@@ -314,6 +350,11 @@ export function createSubscriptions(options: { runtime: Runtime }) {
   }
 
   return {
+    /**
+     * For a model call: the plans `caller` may use for `use`, best first. `preferredConnectionId`, the account the chat or
+     * coding run picked, comes first when it is still eligible; the rest are its fallbacks. A null caller (Slack,
+     * workflows) gets workspace shares.
+     */
     async eligible(
       workspaceId: string,
       provider: SubscriptionProvider,
@@ -326,6 +367,7 @@ export function createSubscriptions(options: { runtime: Runtime }) {
       );
     },
 
+    /** Records that a plan answered, so ties go to the plan used least recently. */
     async markUsed(workspaceId: string, connectionId: string) {
       await runtime.transaction(uuid.parse(workspaceId), commonCompatibility, async tx => {
         await tx.client.query(`UPDATE ${connections(tx)} SET last_used_at = clock_timestamp() WHERE id = $1`, [
@@ -334,6 +376,10 @@ export function createSubscriptions(options: { runtime: Runtime }) {
       });
     },
 
+    /**
+     * Tries a plan that refused a reply last until `retryAfterMs` (15 minutes when unknown) has passed. With
+     * `usageLimit`, the refusal was its usage limit, which the plan's status shows until it answers again.
+     */
     async coolDown(workspaceId: string, connectionId: string, retryAfterMs?: number, usageLimit = false) {
       const ms = Math.min(Math.max(retryAfterMs ?? defaultCooldownMs, 60_000), maxCooldownMs);
       await runtime.transaction(uuid.parse(workspaceId), commonCompatibility, async tx => {
@@ -345,6 +391,7 @@ export function createSubscriptions(options: { runtime: Runtime }) {
       });
     },
 
+    /** Records that a plan answered a reply, which clears a usage limit it reported earlier. */
     async answered(workspaceId: string, connectionId: string) {
       await runtime.transaction(uuid.parse(workspaceId), commonCompatibility, async tx => {
         if (!hasUsageLimit(tx)) return;
@@ -355,6 +402,7 @@ export function createSubscriptions(options: { runtime: Runtime }) {
       });
     },
 
+    /** Plans the signed-in member can see, with their shares where the member may change them. */
     async list(workspaceId: string, userId: string): Promise<SharedSubscription[]> {
       return authorized(workspaceId, userId, 'read', async (tx, actor, admin) => {
         const rows = await visible(tx, actor, admin);
@@ -391,6 +439,10 @@ export function createSubscriptions(options: { runtime: Runtime }) {
       });
     },
 
+    /**
+     * Models of `provider` the signed-in member can pick, with the provider's names: those of every plan they may use.
+     * Each names the plan it runs on: the first that has not reported its usage limit, or else the first plan.
+     */
     async models(
       workspaceId: string,
       userId: string,
@@ -401,6 +453,7 @@ export function createSubscriptions(options: { runtime: Runtime }) {
 
     modelsFor,
 
+    /** Turns one of the owner's connections on or off for chats, coding runs or both. Owner only; not while signed out. */
     async setUses(
       workspaceId: string,
       userId: string,
@@ -416,6 +469,7 @@ export function createSubscriptions(options: { runtime: Runtime }) {
       });
     },
 
+    /** Sets which of the owner's plan models are off, for the owner and everyone it is shared with. Owner only. */
     async setDisabledModels(workspaceId: string, userId: string, connectionId: string, disabled: readonly string[]) {
       const parsed = [...new Set(z.array(slugSchema).max(1000).parse(disabled))];
       return authorized(workspaceId, userId, 'write', async (tx, actor, admin) => {
@@ -433,6 +487,10 @@ export function createSubscriptions(options: { runtime: Runtime }) {
       });
     },
 
+    /**
+     * Replaces a connection's shares. The owner, workspace admins and members with a manage grant may change them; only
+     * individual members can be given manage. Team shares need membership of the team unless the actor is an admin.
+     */
     async share(workspaceId: string, userId: string, connectionId: string, next: readonly SubscriptionGrant[]) {
       const parsed = z.array(subscriptionGrantSchema).max(200).parse(next);
       const keys = parsed.map(grant => granteeKey(grant.grantee));

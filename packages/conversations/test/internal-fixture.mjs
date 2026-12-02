@@ -53,6 +53,7 @@ export async function internalFixture(extend = async stream => stream, prepareIn
       `INSERT INTO ${table('tf_grants')} (team_id,asset_id,permission) VALUES ($1,$2,'table.row.read')`,
       [teamId, tableId],
     );
+    // Since #405 deleted v1 resource code, schema.inspect reads only a resource with an active formatVersion 2 generation.
     if (
       (await db.platform.query('SELECT to_regclass($1) IS NOT NULL AS present', [table('tf_table_generations')]))
         .rows[0].present
@@ -84,6 +85,7 @@ export async function internalFixture(extend = async stream => stream, prepareIn
     const executor = createAgentExecutor({ runtime: f.runtime });
     const actor = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
     const scope = [{ assetId: tableId, permissions: ['table.row.read'] }];
+    // The fixture actor invokes and manages through explicit grants. Admin status grants no agent access.
     await db.platform.query(`INSERT INTO ${table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2)`, [
       w.membershipId,
       teamId,

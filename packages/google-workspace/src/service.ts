@@ -332,6 +332,7 @@ export function createGoogleWorkspaceService(options: {
             ]);
             row = { ...row, label: parsedOptions.label };
           }
+          // A connected row keeps its generation so adding an app does not cancel pending approvals.
           if (row.status !== 'connected') {
             row = { ...row, generation: row.generation + 1, credential: null };
             await tx.client.query(
@@ -391,6 +392,7 @@ export function createGoogleWorkspaceService(options: {
             ]);
             row = { ...row, label: parsedOptions.label };
           }
+          // A connected row keeps its generation so adding an app does not cancel pending approvals.
           if (row.status !== 'connected') {
             row = { ...row, generation: row.generation + 1, credential: null };
             await tx.client.query(
@@ -503,6 +505,7 @@ export function createGoogleWorkspaceService(options: {
           };
           await storeTokens(tx, workspaceId, consented, tokens, grantedScopes);
           if (automatic && row.ownership === 'personal') {
+            // Only a newly granted Drive or Gmail read scope is a new enablement; reauthorization keeps prior scopes.
             const previous = accountReplaced ? [] : row.scopes;
             for (const [product, accepted] of [
               ['google-drive', googleKnowledgeScopes.drive],

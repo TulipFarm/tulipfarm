@@ -6,6 +6,10 @@ export const githubDeliveryRetentionDefaultHours = 6;
 const retentionSchema = z.number().int().min(1).max(720);
 const batchSize = 500;
 
+/**
+ * Reads `GITHUB_WEBHOOK_DELIVERY_RETENTION_HOURS`: how long a processed GitHub webhook delivery is kept to recognize
+ * redeliveries of the same delivery ID. 1 to 720 hours; unset or empty uses the default.
+ */
 export function githubDeliveryRetentionHours(value: string | undefined) {
   const text = value?.trim();
   if (!text) return githubDeliveryRetentionDefaultHours;
@@ -14,6 +18,11 @@ export function githubDeliveryRetentionHours(value: string | undefined) {
   return hours.data;
 }
 
+/**
+ * Deletes processed GitHub webhook deliveries received more than `retentionHours` ago, in short batches so no
+ * statement holds row locks for long. Pending deliveries and deliveries still referenced by a payload or dispatch are
+ * kept. Returns how many were deleted; stops after `maxBatches` so one run stays bounded.
+ */
 export async function pruneGitHubEventDeliveries(pool: Pool, options: { retentionHours: number; maxBatches?: number }) {
   const hours = retentionSchema.parse(options.retentionHours);
   const batches = z
@@ -40,6 +49,7 @@ export async function pruneGitHubEventDeliveries(pool: Pool, options: { retentio
   return deleted;
 }
 
+/** Deletes webhook delivery bodies older than one minute, in short batches. Returns how many were deleted. */
 export async function pruneGitHubEventBodies(pool: Pool, options: { maxBatches?: number } = {}) {
   const batches = z
     .number()

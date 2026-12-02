@@ -13,6 +13,7 @@ export class BudRequestError extends Error {
   }
 }
 
+/** Reads Bud for the signed-in member, or runs one Bud command and returns the new state. */
 export async function request(workspaceId: string, signal: AbortSignal, command?: BudCommand): Promise<BudState> {
   const response = await jsonResponse(`${apiOrigin}/v1/workspaces/${workspaceId}/bud`, {
     signal: requestSignal(signal),

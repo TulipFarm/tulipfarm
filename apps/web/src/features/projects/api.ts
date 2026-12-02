@@ -101,6 +101,7 @@ export function projectApi(workspaceId: string) {
     list: async (signal: AbortSignal) => z.array(projectSchema).parse(await request('', 'GET', undefined, signal)),
     read: async (id: string, signal: AbortSignal) =>
       projectDetailSchema.parse(await request(`/${id}`, 'GET', undefined, signal)),
+    // Any member may read the collaboration directory: names, avatars, and email addresses only.
     candidates: async (signal: AbortSignal) =>
       (await loadCollaborationDirectory(workspaceId, signal)).members.map(member => ({
         membershipId: member.id,
@@ -118,8 +119,10 @@ export function projectApi(workspaceId: string) {
       knowledgeId: string,
       input: { revisionId: string; expectedRevision: string | null; title: string; content: string },
     ) => request(`/${id}/knowledge/${knowledgeId}`, 'PUT', input),
+    /** Whether everyone who reads the project can open each file. Names come back only for files the requester manages. */
     fileAudience: async (id: string, fileIds: readonly string[], signal: AbortSignal) =>
       fileAudienceSchema.parse(await request(`/${id}/file-audience`, 'POST', { fileIds }, signal)),
+    /** Saves the text of a file from Files as a project file bound to that source. Retrying with the same command converges. */
     addFile: async (id: string, input: { fileId: string; commandId: string }) =>
       z
         .object({ id: z.uuid(), revisionId: z.uuid() })

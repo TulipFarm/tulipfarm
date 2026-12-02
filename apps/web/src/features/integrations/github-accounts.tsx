@@ -103,6 +103,7 @@ export function GitHubAccounts({
     .find(key => key.endsWith(':primaryForKnowledge'))
     ?.split(':')[0];
   const usableAccounts = visibleAccounts.filter(account => account.identity && account.state !== 'disconnected');
+  // With one usable login there is nothing to choose, so the Knowledge cell shows a fixed label instead of a lone radio.
   const onlyKnowledgeLogin =
     usableAccounts.length === 1 && usableAccounts[0]?.primaryForKnowledge ? usableAccounts[0].id : undefined;
   const accountList = ready && (
@@ -338,6 +339,7 @@ export function GitHubAccounts({
   );
 }
 
+/** The GitHub sign-in someone started but never finished, while no login is connected yet. */
 export function useUnfinishedGitHubSignIn(workspaceId: string, enabled: boolean) {
   const { state } = useGitHubAccounts(workspaceId, enabled);
   if (!enabled || state.kind !== 'ready') return null;
@@ -390,6 +392,7 @@ export function UnfinishedGitHubSignIn({
   );
 }
 
+/** Repositories in Knowledge, with reconnect for a login whose access expired. */
 export function GitHubKnowledge({ workspaceId }: { workspaceId: string }) {
   const { state } = useGitHubAccounts(workspaceId);
   const changes = useIntegrationChanges();

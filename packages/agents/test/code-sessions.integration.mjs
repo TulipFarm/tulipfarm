@@ -104,6 +104,7 @@ test('code sessions persist settings, stream terminal chunks, enforce visibility
     allowFreeText: true,
   });
 
+  // Retrying openCodeSessionRequest with the same payload is idempotent.
   const openedAgain = await openCodeSessionRequest(runtime, workspace.id, created.id, {
     kind: 'question',
     question: 'Check Temporal too?',
@@ -121,6 +122,7 @@ test('code sessions persist settings, stream terminal chunks, enforce visibility
   assert.equal(openForOwner.length, 1);
   assert.equal(openForOwner[0].request.id, opened.id);
 
+  // Peer without repo read access sees workspace summary only, masked branch, and zero terminal logs.
   const peerSummary = await readCodeSession(runtime, workspace.id, peer, created.id, {
     canReadRepo: async () => false,
   });
@@ -135,6 +137,7 @@ test('code sessions persist settings, stream terminal chunks, enforce visibility
   });
   assert.equal(peerNoLogs.length, 0);
 
+  // Private chat-origin sessions (no rowId) are never listed to peers in workspace scope.
   const privateSession = await createCodeSession(runtime, workspace.id, owner, {
     request: 'Secret private prompt',
     start: { agent: 'copilot', repository: 'TulipFarm/tulipfarm', baseBranch: 'main' },
@@ -145,6 +148,7 @@ test('code sessions persist settings, stream terminal chunks, enforce visibility
   assert.notEqual(peerWorkspaceList[0].id, privateSession.id);
   assert.equal(peerWorkspaceList[0].sessionBranch, 'protected');
 
+  // Peer with repo read access can read terminal logs, still cannot see/answer owner's openRequest.
   const peerWithLogs = await listCodeSessionTerminalChunks(runtime, workspace.id, peer, created.id, {
     canReadRepo: async () => true,
   });
@@ -159,6 +163,7 @@ test('code sessions persist settings, stream terminal chunks, enforce visibility
     error => error instanceof CodeSessionError && error.code === 'code-session-not-owner',
   );
 
+  // Owner cannot submit mismatched answer kind.
   await assert.rejects(
     () =>
       answerCodeSessionRequest(runtime, workspace.id, owner, {
@@ -169,11 +174,13 @@ test('code sessions persist settings, stream terminal chunks, enforce visibility
     error => error instanceof CodeSessionError && error.code === 'code-session-invalid-answer',
   );
 
+  // Owner answers the question; Inbox item resolves and answer chunk streams to terminal.
   await answerCodeSessionRequest(runtime, workspace.id, owner, {
     sessionId: created.id,
     requestId: opened.id,
     answer: { kind: 'question', optionNumber: 1, text: 'Yes, Postgres + Temporal' },
   });
+  // Replaying the exact same answer is idempotent.
   await answerCodeSessionRequest(runtime, workspace.id, owner, {
     sessionId: created.id,
     requestId: opened.id,
@@ -193,10 +200,12 @@ test('code sessions persist settings, stream terminal chunks, enforce visibility
   assert.equal(chunks.at(-1)?.stream, 'answer');
   assert.match(chunks.at(-1)?.chunk ?? '', /Yes, Postgres \+ Temporal/);
 
+  // Workspace-scoped list returns row-linked session for Tasks board.
   const workspaceSessions = await listCodeSessions(runtime, workspace.id, peer, { scope: 'workspace' });
   assert.equal(workspaceSessions.length, 1);
   assert.equal(workspaceSessions[0].rowId, rowId);
 
+  // Stop is idempotent.
   const stoppedOnce = await stopCodeSession(runtime, workspace.id, owner, created.id);
   const stoppedTwice = await stopCodeSession(runtime, workspace.id, owner, created.id);
   assert.equal(stoppedOnce.stage, 'stopped');

@@ -9,6 +9,7 @@ export type AppSiteObject = {
   readonly bytes: number;
 };
 
+/** The object storage bucket that holds released files under `releases/<releaseId>/<path>`. */
 export type AppSiteStorage = {
   has(key: string, signal: AbortSignal): Promise<boolean>;
   put(
@@ -19,19 +20,23 @@ export type AppSiteStorage = {
   ): Promise<void>;
   get(key: string, signal: AbortSignal): Promise<AppSiteObject | null>;
   delete(key: string, signal: AbortSignal): Promise<void>;
+  /** Keys under a prefix, in ascending byte order. */
   list(prefix: string, signal: AbortSignal): AsyncIterable<string>;
 };
 
+/** A connection to the platform database, as the application role. */
 export type PlatformDatabase = {
   query(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
 };
 
 export type AppSiteResponse =
   | { readonly kind: 'file'; readonly object: AppSiteObject }
+  /** The app is paused, disabled, has no release yet or runs its own server. Serve 503 and never cache it. */
   | { readonly kind: 'unavailable' }
   | { readonly kind: 'not-found' };
 
 export type HostHeaderPublisher = AppPublisher & {
+  /** Answers one request to `<name>.<sitesDomain>`. `path` is the URL path, still percent-encoded. */
   serve(request: { readonly host: string; readonly path: string }, signal: AbortSignal): Promise<AppSiteResponse>;
 };
 
@@ -41,6 +46,7 @@ function releasePrefix(releaseId: string) {
   return `releases/${releaseIdSchema.parse(releaseId)}/`;
 }
 
+/** Path segments a stored key may contain, so a request can never address a key outside its release. */
 function safeSegments(path: string) {
   const segments = path.split('/');
   return segments.every(segment => segment !== '' && segment !== '.' && segment !== '..' && !/[\\\0]/.test(segment))
@@ -60,6 +66,7 @@ function requestKey(releaseId: string, path: string) {
   return safeSegments(file) ? `releases/${releaseId}/${file}` : null;
 }
 
+/** The released file a request path addresses, or null when there is none. `path` is still percent-encoded. */
 export async function readReleaseFile(
   storage: Pick<AppSiteStorage, 'get'>,
   releaseId: string,
@@ -72,6 +79,11 @@ export async function readReleaseFile(
 
 const listPage = 500;
 
+/**
+ * The built-in publisher for self-hosting: released files live in the operator's bucket and the API answers
+ * requests whose Host is `<name>.<sitesDomain>`. Routes are the edge columns of `app.app_hostnames`, so only
+ * claimed names can be routed and a retired name serves 404. It reports no traffic.
+ */
 export function hostHeaderPublisher(options: {
   readonly sitesDomain: string;
   readonly storage: AppSiteStorage;
@@ -100,6 +112,7 @@ export function hostHeaderPublisher(options: {
          RETURNING ${appRouteColumns}`,
         [next.name, next.kind, next.kind === 'static' ? next.releaseId : null, next.status, next.version],
       );
+      // A separate statement takes a fresh snapshot, so a lost race reads the winner's route.
       const { rows } = written.rows.length
         ? written
         : await database.query(`SELECT ${appRouteColumns} FROM app.app_hostnames WHERE name = $1`, [next.name]);
@@ -164,6 +177,7 @@ export function hostHeaderPublisher(options: {
       );
       const current = rows[0] === undefined ? null : appRouteFromRow(rows[0]);
       if (!current) return { kind: 'not-found' };
+      // Server apps are reached through the gateway, which this publisher does not run.
       if (current.status !== 'active' || current.kind !== 'static' || !current.releaseId)
         return { kind: 'unavailable' };
       const object = await readReleaseFile(storage, current.releaseId, request.path, signal);

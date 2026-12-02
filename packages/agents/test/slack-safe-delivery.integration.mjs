@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHmac } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
@@ -31,7 +31,7 @@ test('GENERAL default answers use complete current audiences and retain private 
     general = true,
     loop = false,
     failModel = false;
-  let temporal, connection, clientConnection, worker, running, composition;
+  let temporal, connection, clientConnection, worker, running, composition, api;
   const originalEnv = { ...process.env };
   const server = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
@@ -217,6 +217,7 @@ test('GENERAL default answers use complete current audiences and retain private 
           ),
         ],
       );
+      // Slack use now needs an explicit installation grant, as 0107 backfills for linked identities.
       if (
         (await f.db.platform.query(`SELECT to_regclass($1) AS t`, [f.table('tf_slack_installation_grants')])).rows[0].t
       )
@@ -231,6 +232,10 @@ test('GENERAL default answers use complete current audiences and retain private 
         : String(url).startsWith('https://slack.com/')
           ? fetcher(url, init)
           : native(url, init);
+    const { default: Fastify } = await import('../../../apps/api/node_modules/fastify/fastify.js');
+    const { registerSlack } = await import('../../../apps/api/dist/slack.js');
+    const { registerConversations } = await import('../../../apps/api/dist/conversations.js');
+    api = Fastify();
     const config = {
       appId: 'ATEST',
       signingSecret: 'fixture-signing-secret',
@@ -248,19 +253,44 @@ test('GENERAL default answers use complete current audiences and retain private 
         },
       },
     };
-    const route = { workspaceId: f.workspace.id, installationId, generation: 1 };
     process.env.WEB_ORIGIN = 'https://app.example.test';
     process.env.BETTER_AUTH_URL = 'https://api.example.test';
     process.env.ANTHROPIC_API_KEY = 'fixture';
+    api.register(
+      async routes =>
+        registerSlack(
+          routes,
+          { api: { getSession: async () => ({ user: { id: f.workspace.userId }, session: { id: 'fixture' } }) } },
+          {
+            config,
+            inbox,
+            channels,
+            installations: { route: async () => ({ workspaceId: f.workspace.id, installationId, generation: 1 }) },
+          },
+        ),
+      { prefix: '/v1' },
+    );
+    api.register(
+      async routes =>
+        registerConversations(routes, {
+          auth: { api: { getSession: async () => ({ user: { id: f.workspace.userId }, session: { id: 'fixture' } }) } },
+          service: f.store,
+        }),
+      { prefix: '/v1' },
+    );
+    const address = await api.listen({ host: '127.0.0.1', port: 0 });
+    const chatBase = `${address}/v1/workspaces/${f.workspace.id}/conversations`;
     const privateChats = [];
     async function createPrivateChats() {
       for (let index = 0; index < 26; index++) {
         const id = randomUUID();
-        const created = await f.store.create(f.workspace.id, f.workspace.userId, {
-          commandId: randomUUID(),
-          chatId: id,
+        const response = await fetch(`${chatBase}/${id}`, {
+          method: 'PUT',
+          headers: { origin: 'https://app.example.test', 'content-type': 'application/json' },
+          body: JSON.stringify({ commandId: randomUUID() }),
         });
-        assert.deepEqual(created, { id });
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { id });
         privateChats.push(id);
       }
     }
@@ -340,7 +370,16 @@ test('GENERAL default answers use complete current audiences and retain private 
           event_time: Number(timestamp),
           event: { type: 'message', channel, user, text, ts, ...(root ? { thread_ts: root } : {}) },
         });
-      await inbox.accept(route, JSON.parse(body));
+      const received = await fetch(`${address}/v1/slack/events`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-slack-request-timestamp': timestamp,
+          'x-slack-signature': `v0=${createHmac('sha256', config.signingSecret).update(`v0:${timestamp}:${body}`).digest('hex')}`,
+        },
+        body,
+      });
+      assert.equal(received.status, 200);
       const eventId = (
         await f.db.platform.query(`SELECT id FROM ${f.table('tf_slack_events')} WHERE event_id=$1`, [`E${sequence}`])
       ).rows[0].id;
@@ -404,11 +443,17 @@ test('GENERAL default answers use complete current audiences and retain private 
     archived = true;
     assert.equal((await invoke('<@UBOT> Archived')).status, 'not-admitted');
     archived = false;
-    await channels.configure(f.workspace.id, f.workspace.userId, 'COTHER', { agentId: null, expectedVersion: 0 });
+    const attach = await fetch(`${address}/v1/workspaces/${f.workspace.id}/slack/channels/COTHER`, {
+      method: 'PUT',
+      headers: { origin: 'https://app.example.test', 'content-type': 'application/json' },
+      body: JSON.stringify({ agentId: null, expectedVersion: 0 }),
+    });
+    assert.equal(attach.status, 200);
     assert.equal((await invoke('Untagged other', { channel: 'COTHER' })).status, 'not-admitted');
     assert.equal((await invoke('<@UBOT> Attached default', { channel: 'COTHER' })).status, 'sent');
     assert.equal(posts.at(-1).channel, 'COTHER');
     assert.ok(tokens.includes('Bearer xoxp-bob'));
+    // A mentioned request whose model run fails gets a short notice in its thread instead of silence.
     failModel = true;
     const failed = await invoke('<@UBOT> Fails', { root: '2.000001' });
     failModel = false;
@@ -420,11 +465,13 @@ test('GENERAL default answers use complete current audiences and retain private 
     assert.equal(retryButton.action_id, 'slack_reply_retry');
     assert.deepEqual(Object.keys(JSON.parse(retryButton.value)).sort(), ['eventId', 'workspaceId']);
     assert.ok(!posts.at(-1).text.includes('fixture failure'));
+    // An unmentioned follow-up that fails stays silent, like an admission rejection.
     const quiet = posts.length;
     failModel = true;
     assert.equal((await invoke('Fails quietly', { root: '2.000001' })).status, 'blocked');
     failModel = false;
     assert.equal(posts.length, quiet);
+    // A Slack-started reply reacts as the app, and only to messages in its own thread.
     const react = (messageTs, reaction, remove) => ({
       kind: 'tool',
       call: { tool: 'slack.thread.react', messageTs, reaction, ...(remove ? { remove } : {}) },
@@ -445,10 +492,14 @@ test('GENERAL default answers use complete current audiences and retain private 
     assert.equal((await invoke('<@UBOT> Revoke in flight')).status, 'blocked');
     assert.equal(posts.length, before);
     assert.equal(modelInputs.length, 26);
-    const page = await f.store.list(f.workspace.id, f.workspace.userId);
+    const firstPage = await fetch(chatBase);
+    assert.equal(firstPage.status, 200);
+    const page = await firstPage.json();
     assert.equal(page.chats.length, 50);
     assert.equal(typeof page.nextCursor, 'string');
-    const older = await f.store.list(f.workspace.id, f.workspace.userId, { cursor: page.nextCursor });
+    const secondPage = await fetch(`${chatBase}?cursor=${page.nextCursor}`);
+    assert.equal(secondPage.status, 200);
+    const older = await secondPage.json();
     assert.equal(older.chats.length, 2);
     assert.equal(older.nextCursor, null);
     assert.deepEqual(
@@ -456,8 +507,9 @@ test('GENERAL default answers use complete current audiences and retain private 
       privateChats.toReversed(),
     );
     for (const id of privateChats) {
-      const chat = await f.store.read(f.workspace.id, f.workspace.userId, id);
-      assert.equal(chat.id, id);
+      const response = await fetch(`${chatBase}/${id}`);
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).id, id);
     }
     const executionChats = (
       await f.db.platform.query(
@@ -468,14 +520,18 @@ test('GENERAL default answers use complete current audiences and retain private 
     assert.ok(executionChats.some(chat => chat.state === 'sent'));
     assert.ok(executionChats.some(chat => chat.state === 'blocked'));
     for (const { conversation_id: id } of executionChats) {
-      await assert.rejects(f.store.read(f.workspace.id, f.workspace.userId, id), { code: 'conversation-not-found' });
-      await assert.rejects(f.store.history(f.workspace.id, f.workspace.userId, id), {
-        code: 'conversation-not-found',
+      for (const suffix of ['', '/messages']) {
+        const response = await fetch(`${chatBase}/${id}${suffix}`);
+        assert.equal(response.status, 404);
+        assert.deepEqual(await response.json(), { error: 'conversation-not-found' });
+      }
+      const response = await fetch(`${chatBase}/${id}`, {
+        method: 'PATCH',
+        headers: { origin: 'https://app.example.test', 'content-type': 'application/json' },
+        body: JSON.stringify({ commandId: randomUUID(), archived: true }),
       });
-      await assert.rejects(
-        f.store.archive(f.workspace.id, f.workspace.userId, id, { commandId: randomUUID(), archived: true }),
-        { code: 'conversation-not-found' },
-      );
+      assert.equal(response.status, 404);
+      assert.deepEqual(await response.json(), { error: 'conversation-not-found' });
     }
   } finally {
     await composition?.close();
@@ -486,6 +542,7 @@ test('GENERAL default answers use complete current audiences and retain private 
     await connection?.close();
     await clientConnection?.close();
     temporal?.kill();
+    await api?.close();
     globalThis.fetch = native;
     for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
     Object.assign(process.env, originalEnv);

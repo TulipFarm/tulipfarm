@@ -9,6 +9,10 @@ export type SaveBrowserLogin = z.input<typeof saveBrowserLoginSchema>;
 
 export const shareBrowserLoginSchema = z.strictObject({ grants: z.array(grantSchema).max(50) });
 
+/**
+ * `needs-sign-in`: a session ended signed out, so its owner should sign in again. `suspended`: its owner left the
+ * workspace, so nobody can use it.
+ */
 export const browserLoginStatusSchema = z.enum(['active', 'needs-sign-in', 'suspended']);
 export type BrowserLoginStatus = z.infer<typeof browserLoginStatusSchema>;
 
@@ -18,6 +22,7 @@ export const browserLoginSummarySchema = z.strictObject({
   site: z.string(),
   ownerMembershipId: z.uuid(),
   status: browserLoginStatusSchema,
+  /** Whom the login is shared with. Only those who may manage it see this. */
   grants: z.array(grantSchema),
   canManage: z.boolean(),
   canUse: z.boolean(),

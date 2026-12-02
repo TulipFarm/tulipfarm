@@ -7,9 +7,11 @@ import type { AccountRuntime, GitHubCredential } from './accounts.ts';
 import { botGrantInputSchema, botGrantListSchema, type BotGrantList, type GitHubWrite } from './batch-contracts.ts';
 
 export type GitHubBot = {
+  /** The member's credential with the token and identity of the App bot, valid for one repository. */
   credential(member: GitHubCredential, owner: string, repo: string): Promise<GitHubCredential>;
 };
 
+/** The `owner/repo` the bot would write to, or null when the action may not run as the bot. */
 export function botRepository(action: GitHubWrite): string | null {
   if (
     action.kind.startsWith('project.') ||
@@ -22,6 +24,7 @@ export function botRepository(action: GitHubWrite): string | null {
   return `${action.owner}/${action.repo}`.toLowerCase();
 }
 
+/** True when the member holds a bot grant for the repository of every action. */
 export async function botGranted(tx: AuthorizationTransaction, membershipId: string, actions: readonly GitHubWrite[]) {
   const repositories = actions.map(botRepository);
   if (!repositories.length || repositories.some(value => value === null)) return false;
@@ -36,6 +39,7 @@ export function githubBot(env: NodeJS.ProcessEnv = process.env, fetcher?: typeof
   const key = env.GITHUB_APP_PRIVATE_KEY;
   if (!key) return null;
   let provider: { app: ReturnType<typeof createGitHubAppProvider>; slug: string } | undefined;
+  // Built on first use so a bad bot setting fails bot writes only, not member writes.
   const setup = () => {
     const { GITHUB_WEBHOOK_APP_ID: appId, GITHUB_OAUTH_CLIENT_ID: clientId, GITHUB_APP_SLUG: slug } = env;
     if (!appId || !clientId || !slug)

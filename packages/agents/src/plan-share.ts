@@ -13,6 +13,7 @@ import { relation, type AgentTransaction } from './store.ts';
 
 export type ShareSubject = { kind: 'individual' | 'team'; id: string };
 
+/** Sources that say nothing about what a reader of the document could learn are left out of the share check. */
 const ignored = new Set<SourceDependency['kind']>([
   'private-conversation',
   'personal-memory',
@@ -26,6 +27,10 @@ const ignored = new Set<SourceDependency['kind']>([
   'creation-team',
 ]);
 
+/**
+ * The plan whose document PDF is this file, or null for any other file. Plans record their PDF in
+ * `tf_agent_plans.document_file_id`, and each rendered revision in `tf_agent_plan_documents.pdf_file_id`.
+ */
 export async function planForDocumentFile(tx: AgentTransaction, fileId: string): Promise<string | null> {
   const row = (
     await tx.client.query(
@@ -37,6 +42,11 @@ export async function planForDocumentFile(tx: AgentTransaction, fileId: string):
   return row ? z.uuid().parse(row.id) : null;
 }
 
+/**
+ * What the coordinator read in the turns that wrote the plan: the turn that created it and every turn that updated it,
+ * taken from those turns' tool and model source receipts. Tables are reduced to the table itself, since a reader must be
+ * able to read its rows now rather than at one revision.
+ */
 export async function planSources(tx: AgentTransaction, planId: string): Promise<SourceDependency[]> {
   const rows = z.array(z.object({ sources: z.unknown() })).parse(
     (
@@ -57,6 +67,7 @@ export async function planSources(tx: AgentTransaction, planId: string): Promise
   const unique = new Map<string, SourceDependency>();
   for (const row of rows) {
     const parsed = sourceDependenciesSchema.safeParse(row.sources);
+    // A receipt this check cannot read could hide anything, so it counts as a source no one else may share.
     const sources: SourceDependency[] = parsed.success ? parsed.data : [{ kind: 'unknown' }];
     for (const source of sources) {
       if (ignored.has(source.kind)) continue;
@@ -88,6 +99,10 @@ async function canRead(tx: AgentTransaction, reader: HumanActor, source: SourceD
   }
 }
 
+/**
+ * The subjects who cannot read every source of the plan. A team is left out when any of its active members cannot.
+ * Personal sources pinned to the starter, such as their own Google or GitHub account, leave everyone else out.
+ */
 export async function subjectsWithoutPlanSources(
   tx: AgentTransaction,
   planId: string,

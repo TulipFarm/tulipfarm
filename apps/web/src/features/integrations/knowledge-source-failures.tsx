@@ -29,6 +29,7 @@ const reasonLabels: Record<string, string> = {
 
 const time = (value: string) => new Date(value).toLocaleString();
 
+// Lists items in one Knowledge source that failed to import or were indexed from raw text. Owner-only.
 export function KnowledgeSourceFailures({ workspaceId, sourceId }: { workspaceId: string; sourceId: string }) {
   const api = useMemo(() => knowledgeSourceFailuresApi(workspaceId), [workspaceId]);
   const read = useFeatureRead({

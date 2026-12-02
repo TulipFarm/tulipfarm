@@ -92,7 +92,9 @@ export async function setBotThreadStatus(input: {
         loading_messages: loadingMessages,
       }),
     });
-  } catch {}
+  } catch {
+    /* The reply remains deliverable when Slack cannot present a transient status. */
+  }
 }
 
 export async function postBotMessage(input: {
@@ -103,7 +105,9 @@ export async function postBotMessage(input: {
   text: string;
   mentionUserIds?: ReadonlySet<string> | undefined;
   presentation?: SlackMessage | undefined;
+  /** Blocks shown under the answer, such as review buttons; the answer text alone stays the message text. */
   blocks?: SlackMessage['blocks'] | undefined;
+  /** Cards with a coloured side bar shown under the answer, such as rows the reply created. */
   attachments?: { color: `#${string}`; fallback: string; blocks: SlackMessage['blocks'] }[] | undefined;
   agentName?: string | undefined;
   customizeName?: boolean;
@@ -201,6 +205,7 @@ export async function postBotMessage(input: {
   }
 }
 
+/** The thread a channel message belongs to, read with the bot token: its root timestamp and the message's author. */
 export async function botMessageThread(token: string, channel: string, ts: string, fetcher: typeof fetch = fetch) {
   const url = new URL('https://slack.com/api/conversations.replies');
   url.searchParams.set('channel', slackId.parse(channel));
@@ -237,6 +242,7 @@ export async function botMessageThread(token: string, channel: string, ts: strin
   return { rootTs: first?.thread_ts ?? first?.ts ?? ts };
 }
 
+/** Adds or removes the app's reaction on a message. An existing reaction, or a missing one to remove, counts as done. */
 export async function setBotReaction(input: {
   token: string;
   channel: string;

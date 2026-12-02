@@ -16,7 +16,9 @@ import {
 import { WorkspaceMemberError } from './workspace-members.ts';
 import * as store from './store.ts';
 
+/** Stops counting at this many and reports `"10000+"`, matching listPage. */
 export const queryCountLimit = 10000;
+/** Interactive bounds. Exceeding them is an error, never a partial or sampled result. */
 export const queryStatementTimeout = '2s';
 export const queryLockTimeout = '250ms';
 
@@ -34,14 +36,17 @@ const collection = (field: TableField) =>
   field.kind === 'multi-select' ||
   ((field.kind === 'relationship' || field.kind === 'file') && field.cardinality === 'many');
 
+/** Text form of a value that PostgreSQL parses back to the same value, with timestamps in ISO UTC. */
 function textOf(field: TableField, expression: string) {
   return field.kind === 'timestamp'
     ? `to_char(${expression} AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
     : `(${expression})::text`;
 }
 
+/** Single-choice fields order by the author's option order, not by label or ID. */
 function orderExpression(field: TableField) {
   const column = columnOf(field.id);
+  // Markdown text can hold 100000 characters; ordering by a prefix keeps cursors bounded.
   if (field.kind === 'text' && field.maxLength > plainTextLimit) {
     const sql = `left(${column},${plainTextLimit})`;
     return { sql, cast: 'text', key: sql };
@@ -93,6 +98,7 @@ export function compileWhere(fields: readonly TableField[], where: QueryNode | n
         return `${column} LIKE 'agent:%'`;
       case 'eq':
         return `${column} = ${bind(where.values[0])}::text`;
+      // Like scalar inequality, "is not" never matches an empty value.
       case 'ne':
         return `${column} <> ${bind(where.values[0])}::text`;
       case 'in':
@@ -111,6 +117,7 @@ export function compileWhere(fields: readonly TableField[], where: QueryNode | n
         return `${column} IS NOT NULL`;
       case 'in':
         return `${column} = ANY(${bind(where.values)}::uuid[])`;
+      // Membership-none includes empty links, unlike scalar inequality.
       case 'out':
         return `(${column} IS NULL OR ${column} <> ALL(${bind(where.values)}::uuid[]))`;
       default:
@@ -127,6 +134,7 @@ export function compileWhere(fields: readonly TableField[], where: QueryNode | n
       return `${column} IS NOT NULL`;
     case 'contains':
       return `${column} ILIKE ${bind(likePattern(first ?? ''))}`;
+    // Scalar comparisons never match missing values, including != and =out=.
     case 'in':
       return `${column} = ANY(${bind(where.values)}::${cast}[])`;
     case 'out':
@@ -149,6 +157,7 @@ function searchPredicate(fields: readonly TableField[], search: string | undefin
   return `(${columns.map(column => `${column} ILIKE $${parameters.length}`).join(' OR ')})`;
 }
 
+/** Binds a cursor to the table, revision, and every input that affects which rows or groups come next. */
 export function queryDigest(tableId: string, revision: string, query: TableQuery, identityScope?: string) {
   const shape =
     query.mode === 'rows'
@@ -296,6 +305,7 @@ export async function runRowsQuery(
       parameters.push(value);
       return `$${parameters.length}`;
     };
+    // Lexicographic keyset with NULLS LAST: a row is after the anchor if it ties on a prefix and is later on the next key.
     const equal = (index: number) => {
       const value = cursor.k[index];
       const key = keys[index]!;

@@ -13,6 +13,7 @@ import { savedTaskAgent } from './task-fixture.mjs';
 import { registerExtension } from '@tulipfarm/extensions';
 import { hostedCreditPricingExtension } from '../../workspace-storage/test/hosted-credit-pricing.mjs';
 
+// Budget and balance assertions here count whole credits, so they use the hosted price.
 await registerExtension(hostedCreditPricingExtension, { app: 'worker', env: {} });
 
 const states = view => Object.fromEntries(view.tasks.map(task => [task.key, task.state]));

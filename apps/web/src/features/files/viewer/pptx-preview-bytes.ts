@@ -25,6 +25,7 @@ export async function pptxPreviewBytes(bytes: ArrayBuffer): Promise<ArrayBuffer>
       if (missing.has(decodeURIComponent(path))) throw new Error('A required presentation part is missing');
     }
   }
+  // pptx-preview silently stops at stale declarations of absent parts. Only the preview copy is repaired.
   archive.file('[Content_Types].xml', new XMLSerializer().serializeToString(contentTypes));
   return archive.generateAsync({ type: 'arraybuffer' });
 }

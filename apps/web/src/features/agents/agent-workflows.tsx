@@ -21,6 +21,7 @@ function triggerText(trigger: Trigger, names: GitHubNames, tableNames: ReadonlyM
   return trigger.kind === 'github' ? describeGitHubTrigger(trigger, names) : triggerLine(trigger, tableNames);
 }
 
+/** The agent's own workflow with a switch per trigger, and any older workflows still to be combined into it. */
 export function AgentTriggerWorkflows({
   agentId,
   workspaceId,

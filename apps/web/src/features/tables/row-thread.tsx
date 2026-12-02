@@ -113,6 +113,7 @@ function eventText(event: Record<string, unknown> | null, noun = 'record') {
   }
 }
 
+/** Reads a row's thread; every reader of the same row shares one request and its polling. */
 export function useRowThread(workspaceId: string, tableId: string, rowId: string) {
   const api = rowThreadApi(workspaceId, tableId, rowId);
   const read = useFeatureRead({
@@ -127,6 +128,7 @@ export function useRowThread(workspaceId: string, tableId: string, rowId: string
 
 type ThreadItem = RowThread['items'][number];
 
+/** Folds an agent's identical progress notes in a row into one, counting the repeats. */
 export function foldRepeats(items: ThreadItem[]) {
   const folded: { item: ThreadItem; repeats: number }[] = [];
   for (const item of items) {
@@ -144,6 +146,7 @@ export function foldRepeats(items: ThreadItem[]) {
   return folded;
 }
 
+/** A row's conversation with people and its assigned agent: Run state, progress notes, events and comments. */
 export function RowThreadPanel({
   workspaceId,
   tableId,
@@ -155,8 +158,11 @@ export function RowThreadPanel({
   workspaceId: string;
   tableId: string;
   rowId: string;
+  /** Called after this panel changes the thread, such as a comment or Run now. */
   changed?: () => void;
+  /** Leaves out the agent's state, wake-up, Run now and run history for a page that shows them itself. */
   conversationOnly?: boolean;
+  /** Human label used in thread events, such as "task" on the Tasks board. */
   noun?: string;
 }) {
   const { api, read } = useRowThread(workspaceId, tableId, rowId);

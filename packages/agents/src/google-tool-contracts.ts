@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { googleAgentOperationSchema, googleOperationSchema } from '@tulipfarm/google-workspace/operation-contracts';
 
+/** A styled file rendered from a JSON spec and uploaded to Drive, converted to the matching Google format. */
 export const googleDocumentSchema = z.strictObject({
   name: z.string().min(1).max(200),
   format: z.enum(['docx', 'xlsx', 'pptx']),

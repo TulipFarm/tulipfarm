@@ -42,6 +42,11 @@ import { useSecretRequest, useSecretsApi, useSecretsCapabilities, useSecretsChan
 type RequestContext = 'chat' | 'task';
 type SecretsAnswer = Extract<NonNullable<InformationRequest['response']>['answer'], { kind: 'secrets' }>;
 
+/**
+ * A secrets request in the chat. Only the member it is addressed to can read its form; everyone else gets a
+ * not-found from the API and sees the request's status only. Values go straight to the secrets API, never into
+ * the conversation, and are cleared once sent.
+ */
 export function SecretRequestCard({
   request,
   onSettled,
@@ -49,6 +54,7 @@ export function SecretRequestCard({
 }: {
   request: InformationRequest;
   onSettled: () => Promise<void>;
+  /** Where the request was made; a temporary value lasts for that chat or task run. */
   context?: RequestContext;
 }) {
   const { status, expiresAt } = request;
@@ -229,6 +235,7 @@ function SecretRequestForm({
   const [error, setError] = useState<string | null>(null);
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState('');
+  // Kept across retries of the same attempt, so a lost response replays instead of storing the values twice.
   const attempt = useRef<string | null>(null);
   const frozenExpiry = useRef<{ attempt: string; at: string | null } | null>(null);
   const single = view.fields.length === 1;

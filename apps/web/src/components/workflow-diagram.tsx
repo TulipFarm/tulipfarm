@@ -220,6 +220,7 @@ export function WorkflowStepList({
   );
 }
 
+/** A read-only outline of a workflow, from its trigger to its last step, for small spaces such as a chat card. */
 export function WorkflowStepOutline({ nodes }: { nodes: readonly WorkflowDiagramNode[] }) {
   return (
     <ol className="workflow-step-outline" aria-label="Workflow steps">
@@ -316,6 +317,7 @@ function FlowPath({
   );
 }
 
+// Resizing refits the diagram until the person pans or zooms it; after that it keeps their view and only recenters.
 function WorkflowViewport({ adjusted }: { adjusted: RefObject<boolean> }) {
   const width = useViewportStore(state => state.width),
     height = useViewportStore(state => state.height);
@@ -350,6 +352,7 @@ function WorkflowViewport({ adjusted }: { adjusted: RefObject<boolean> }) {
       return;
     }
     const frame = window.requestAnimationFrame(fit);
+    // Refit once the opening Canvas reaches its settled size if the person has not panned/zoomed.
     const timer = window.setTimeout(() => {
       if (!adjusted.current) fit();
     }, 220);

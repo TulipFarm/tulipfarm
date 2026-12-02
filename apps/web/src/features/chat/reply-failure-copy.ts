@@ -2,6 +2,9 @@ import { modelFallbackReasons, type ModelFallbackReason } from '@tulipfarm/confi
 import { compactsOnRetry } from './compaction-copy.ts';
 import type { ConversationMessage } from './conversation-api.ts';
 
+// Copy for a failed reply. Model failures use `model-<reason>`; provider messages and internal codes never reach the page.
+
+// Mirrors `modelFallbackCodePrefix` in @tulipfarm/conversations/contracts.
 const modelFallbackPrefix = 'model-fallback:';
 
 const switchModel = 'To use another model, select it and send a new message.';
@@ -61,8 +64,10 @@ const replyFailures: Record<string, string> = {
   'model-byok-openai-compatible-member-required': `This model uses a custom API key. Connect one in Models settings under API keys. ${switchModel}`,
 };
 
+/** The ChatGPT usage page, where a member reviews their plan and TulipFarm's limit. */
 export const chatGptUsageUrl = 'https://chatgpt.com/settings/usage';
 
+/** Where a member reviews each plan's usage. */
 export const planUsageUrls = {
   chatgpt: chatGptUsageUrl,
   claude: 'https://claude.ai/settings/usage',
@@ -84,6 +89,7 @@ export const planLabels = {
   'byok-openai-compatible': 'Custom API key',
 } as const;
 
+/** The recovery action a failed plan reply offers, if any. */
 export function planFailureAction(
   code: string | null | undefined,
 ): { kind: 'manage-usage'; label: string; href: string } | { kind: 'reconnect'; label: string } | null {
@@ -114,8 +120,13 @@ const stopReasons: Record<string, string> = {
   'project-context-too-large':
     'The project context is too large for this reply. Shorten the project context, then retry.',
 };
+// These codes have their own message in the chat.
 const explainedElsewhere = new Set(['credits-exhausted', 'plan-budget', 'skill-unavailable']);
 
+/**
+ * In-chat text for why a failed reply stopped, or null when the chat explains the code with its own message. Copy
+ * that tells the person what to do next names only the retry the reply offers.
+ */
 export function replyFailure(code: string | null | undefined, retry: RetryAction | null = null): string | null {
   if (code?.startsWith(modelFallbackPrefix)) return null;
   if (code === 'attempts-exhausted')
@@ -130,6 +141,10 @@ export function replyFailure(code: string | null | undefined, retry: RetryAction
   return (code && stopReasons[code]) || unknownStop;
 }
 
+/**
+ * A failed reply that already saved a table change proposal or wrote rows lost only its text: the proposal card is
+ * valid and the rows are in the table, so the reply doesn't read as failed.
+ */
 export function proposalKeptNote(
   tools: readonly {
     tableProposal?: true | undefined;
@@ -150,12 +165,15 @@ export function proposalKeptNote(
   return `Reply text missing. The ${saved} ${created + updated === 1 ? 'is' : 'are'} saved.`;
 }
 
+// Retrying sends the same request to the same model, so these failures would only repeat.
 const repeatsOnRetry = new Set(['model-refusal', 'model-invalid-request']);
 
+/** Whether retrying a failed reply can succeed, so a request certain to fail again offers no retry. */
 export function retryHelps(code: string | null | undefined): boolean {
   return !code || !repeatsOnRetry.has(code);
 }
 
+// Compacting is part of retrying, so prose names it with the Retry verb.
 const retryActions = {
   compact: { label: 'Compact and retry', verb: 'Retry', resumes: false },
   resume: { label: 'Continue', verb: 'Continue', resumes: true },
@@ -163,6 +181,10 @@ const retryActions = {
 };
 export type RetryAction = (typeof retryActions)[keyof typeof retryActions];
 
+/**
+ * The retry a failed reply offers, or null when none helps: its button label, the verb that names it in prose, and
+ * whether it continues from completed tool calls rather than starting over.
+ */
 export function retryAction(
   turn: { errorCode?: string | null | undefined },
   tools: readonly { status: string }[],
@@ -172,6 +194,7 @@ export function retryAction(
   return tools.some(tool => tool.status === 'completed') ? retryActions.resume : retryActions.restart;
 }
 
+/** Shown while a reply whose model call failed waits for its automatic retry, so it is never a silent spinner. */
 export function replyRetrying(status: string, code: string | null | undefined): string | null {
   if (status !== 'queued' || !code) return null;
   if (code.startsWith('model-') && !code.startsWith(modelFallbackPrefix))
@@ -181,6 +204,10 @@ export function replyRetrying(status: string, code: string | null | undefined): 
   return null;
 }
 
+/**
+ * A completed turn's fallback code: the family that answered, why the chat model failed when that is known, and
+ * whether the failed plan was the requester's own.
+ */
 function fallbackCode(
   code: string | null | undefined,
 ): { family: string; reason?: ModelFallbackReason; own: boolean } | null {
@@ -192,6 +219,8 @@ function fallbackCode(
     : { family, own: false };
 }
 
+// Why a plan model couldn't answer; `plan` is the plan's name, `model` the chat model's, and `own` whether the plan is
+// the requester's rather than one a teammate or the workspace shares.
 const planFallbackCauses: Record<
   ModelFallbackReason,
   (plan: keyof typeof planLabels, model: string, own: boolean) => string
@@ -209,6 +238,7 @@ const planFallbackCauses: Record<
     `${model} isn't available on ${own ? 'your' : 'the'} ${planLabels[plan]} plan`,
   'sign-in': plan => `${planLabels[plan]} needs to be reconnected`,
 };
+// Why another chat model couldn't answer; `model` is its name.
 const modelFallbackCauses: Record<ModelFallbackReason, (model: string) => string> = {
   quota: model => `${model} has no quota left with its provider`,
   'rate-limit': model => `${model}'s provider is limiting requests right now`,
@@ -218,6 +248,10 @@ const modelFallbackCauses: Record<ModelFallbackReason, (model: string) => string
   'sign-in': model => `${model}'s provider rejected TulipFarm's credentials`,
 };
 
+/**
+ * A completed reply answered by the configured fallback model names that model and, when the turn knows it, why the
+ * chat model it replaced couldn't answer.
+ */
 export function fallbackNote(
   status: string,
   code: string | null | undefined,
@@ -227,6 +261,7 @@ export function fallbackNote(
   const fallback = status === 'completed' ? fallbackCode(code) : null;
   if (!fallback) return null;
   const { family, reason, own } = fallback;
+  // Plan families are named after their provider in the catalog, such as `chatgpt-sol` or `claude-plan-opus`.
   const prefix = /^(chatgpt|claude-plan|copilot)-/.exec(chatModel ?? '')?.[1];
   const plan = prefix === 'claude-plan' ? 'claude' : (prefix as keyof typeof planLabels | undefined);
   const replaced = chatModel && chatModel !== family ? name(chatModel) : undefined;
@@ -239,6 +274,7 @@ export function fallbackNote(
 
 export type FallbackTone = 'warning' | 'info' | 'action';
 export type FallbackSummary = {
+  /** The family that answered, and the chat model the member had chosen. */
   family: string;
   chosen: string | undefined;
   answered: string;
@@ -247,10 +283,13 @@ export type FallbackSummary = {
   reason: ModelFallbackReason | undefined;
   own: boolean;
   tone: FallbackTone;
+  /** A few words on why, for the chip. */
   short: string;
+  /** The full sentence, for its details. */
   detail: string;
 };
 
+/** Why the fallback model answered a completed reply, in short and in full, or null when the chat model answered. */
 export function fallbackSummary(
   status: string,
   code: string | null | undefined,
@@ -281,6 +320,7 @@ export function fallbackSummary(
         : `The ${source} plan needs reconnecting`
       : `${source} sign-in failed`,
   };
+  // Only a plan's owner can reconnect it, so a shared plan's sign-in is a heads-up rather than an action.
   const tone: FallbackTone =
     reason === 'sign-in' && own && plan
       ? 'action'
@@ -301,6 +341,7 @@ export function fallbackSummary(
   };
 }
 
+/** The model family that wrote a reply: the configured fallback when it answered, else the chat model. */
 export function replyModel(model: string | undefined, code: string | null | undefined): string | undefined {
   return fallbackCode(code)?.family ?? model;
 }
@@ -313,6 +354,7 @@ const planSwitchReasons = {
   'not-eligible': "can't use this model",
 } as const;
 
+/** Why a reply came from another of the member's plan accounts, or null when it came from the one they picked. */
 export function planSwitchSummary(turn: Turn) {
   const moved = turn.planSwitch;
   if (turn.status !== 'completed' || !moved) return null;
@@ -327,6 +369,10 @@ export function planSwitchSummary(turn: Turn) {
   };
 }
 
+/**
+ * For each reply the fallback model wrote, the turn it answered, when that reply starts a fallback: a run of replies
+ * answered by the same fallback for the same chosen model shows its chip once, above the first of them.
+ */
 export function fallbackStarts(messages: readonly ConversationMessage[]): Map<string, Turn> {
   const starts = new Map<string, Turn>();
   let pending: Turn | null = null;

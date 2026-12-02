@@ -117,6 +117,9 @@ export async function exchange(config: Configuration, code: string, verifier: st
     refreshExpiresIn: token.refresh_token_expires_in ?? null,
   };
 }
+// GitHub answers a bad or reused refresh token with HTTP 200 and an `error` field, and refresh tokens are single-use.
+// A refresh isn't started after `admitBy`. Once started it gets its full window, never cut short: GitHub may already
+// have spent the old token, and aborting before the replacement arrives would force the member to reconnect.
 export async function refresh(
   config: Configuration,
   refreshToken: string,

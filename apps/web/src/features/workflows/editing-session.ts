@@ -36,6 +36,7 @@ export function useWorkflowEditingSession({
   link: WorkflowLink;
   onLink: (link: WorkflowLink) => void;
   workflows: Workflow[] | null;
+  /** The list shown may be an earlier answer, such as one kept from a previous visit, while it reloads. */
   workflowsRefreshing?: boolean;
   archivedWorkflows: Workflow[] | null;
   archivedOpened: boolean;
@@ -88,6 +89,7 @@ export function useWorkflowEditingSession({
     onRun(runId);
   }
 
+  // Observing a newer saved revision never rebases a local draft.
   useEffect(() => {
     setSelected(previous => {
       if (!previous) return null;

@@ -38,6 +38,7 @@ export const identityProviders = {
   },
   slack: {
     label: 'Slack',
+    // Slack users live in one workspace, so the scope is the installed team ID rather than a fixed host.
     defaultScope: null,
     handlePrefix: '@',
     supportsManual: true,
@@ -130,6 +131,7 @@ export const identityProviderList = Object.entries(identityProviders).map(
   }),
 );
 
+// These mirror the CHECK constraints in 0120_member_identities.sql, so bad input fails here with a typed error.
 const providerPattern = /^[a-z][a-z0-9-]{0,31}$/;
 const scopePattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const handlePattern = /^[^\s@\p{Cc}][^\s\p{Cc}]{0,127}$/u;
@@ -275,6 +277,7 @@ const liveManual = (tx: IdentityTransaction) => {
       AND m.removed_at IS NULL) ON a.member_id = h.member_id`;
 };
 
+// No observation dates the login an account was linked with, so it ranks as the oldest alias.
 const identityRows = (tx: IdentityTransaction, filter: string, tail: string) => {
   const r = relations(tx);
   return `WITH verified AS (
@@ -662,6 +665,7 @@ export async function observeExternalHandle(
   const insert = `INSERT INTO ${r.observations} AS o
     (provider, scope, external_id, handle, handle_key, source, observed_at, current)
     VALUES ($1, $2, $3, $4::text, lower($4::text), $5, $6, $7)`;
+  // The handle the account was linked with predates every observation, so seed it before recording a rename.
   const seedHandle =
     prior &&
     prior.toLowerCase() !== handle.toLowerCase() &&

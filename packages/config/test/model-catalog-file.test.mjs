@@ -289,6 +289,7 @@ test('model routes name built-in or declared providers, in order of preference',
 test('the public-guide model has an Azure chat-completions route', () => {
   const guide = overrides => catalog([model({ roles: ['public-guide'], ...overrides })]);
   assert.deepEqual(problems(guide(routes('azure'))), []);
+  // Served by another route, the guide is unavailable; the model still serves chats.
   assert.deepEqual(problems(guide(routes('azure', 'openai'))), []);
   rejects(guide(routes('anthropic')), /^models\.0\.roles: The public-guide model needs an Azure route/);
   rejects(guide(routes('openai')), /^models\.0\.roles: The public-guide model/);

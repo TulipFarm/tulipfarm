@@ -9,6 +9,7 @@ export const statusLabels: Record<(typeof completionStatuses)[number], string> =
 };
 export const toolLabel = (tool: string) => (toolLabels as Record<string, string>)[tool] ?? tool;
 
+/** One line that says what a check passes on. */
 export function describeCheck(check: EvalCheck) {
   switch (check.kind) {
     case 'tool-called':

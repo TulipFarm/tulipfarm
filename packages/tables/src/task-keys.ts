@@ -6,13 +6,18 @@ import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-read
 type Tx = AuthorizationTransaction;
 const relation = (tx: Tx, name: string) => qualified(tx.schema, name);
 
+/** Every workspace's task keys start with this prefix. */
 export const taskKeyPrefix = 'TUL';
+/** The welcome task's number. Real tasks start at 1. */
 export const welcomeTaskNumber = 0;
+/** The common storage version that adds task keys and reminders. */
 export const taskKeysVersion = 114;
 const maximumNumber = 2147483647;
 
+/** TUL-000 … TUL-999, then TUL-1000 and up. */
 export const formatTaskKey = (number: number) => `${taskKeyPrefix}-${String(number).padStart(3, '0')}`;
 
+/** The number in a key such as `TUL-7`, `tul-007` or `TUL-1000`, or null when the text is not a key. */
 export function parseTaskKey(text: string): number | null {
   const match = /^tul-(\d{1,10})$/i.exec(text.trim());
   if (!match) return null;
@@ -28,6 +33,7 @@ export async function taskKeysReady(tx: Tx) {
   return relationInstalled(tx.client, relation(tx, 'tf_task_keys'));
 }
 
+/** Gives a new task the next number, once. Numbers are never reused, even after the task is deleted. */
 export async function allocateTaskKey(tx: Tx, tableId: string, rowId: string) {
   if (!(await taskKeysReady(tx))) return null;
   const existing = await taskNumberOf(tx, tableId, rowId);
@@ -66,6 +72,7 @@ export async function taskNumberOf(tx: Tx, tableId: string, rowId: string) {
   return row ? z.number().int().parse(row.number) : null;
 }
 
+/** The key of each listed task that has one. */
 export async function taskKeysOf(tx: Tx, tableId: string, rowIds: readonly string[]) {
   const keys = new Map<string, string>();
   if (!rowIds.length || !(await taskKeysReady(tx))) return keys;
@@ -79,6 +86,7 @@ export async function taskKeysOf(tx: Tx, tableId: string, rowIds: readonly strin
   return keys;
 }
 
+/** Every task key in the table, by row. */
 export async function allTaskKeys(tx: Tx, tableId: string) {
   if (!(await taskKeysReady(tx))) return [];
   return (
@@ -93,6 +101,7 @@ export async function allTaskKeys(tx: Tx, tableId: string) {
   }));
 }
 
+/** The row a task number names, or null. */
 export async function rowOfTaskNumber(tx: Tx, tableId: string, number: number) {
   if (!(await taskKeysReady(tx))) return null;
   const row = (

@@ -69,6 +69,7 @@ export type BatchOptions = {
   accounts: ReturnType<typeof createGitHubAccounts>;
   bindings?: readonly WriteBinding[];
   fetcher?: typeof fetch;
+  /** Defaults to the App configured in the environment. */
   bot?: GitHubBot | null;
   requireSources: (
     tx: AuthorizationTransaction,
@@ -169,6 +170,7 @@ export function createGitHubBatches(options: BatchOptions) {
       }
     }
   }
+  /** `fetcher`, cut off at the caller's shared remote-check deadline; a request it cuts off is unavailable, not denied. */
   function deadlineFetcher(deadline: number): typeof fetch {
     return async (input, init) => {
       const left = deadline - Date.now();
@@ -187,6 +189,11 @@ export function createGitHubBatches(options: BatchOptions) {
   }
   return {
     read,
+    /**
+     * Checks a batch as `read` does, but holds no transaction while GitHub is called: the batch and its sources are
+     * checked first, the credential is read without a row lock, and its write targets are fetched after that
+     * transaction ends. A credential refresh commits in a transaction of its own. Needs a top-level runtime.
+     */
     async verify(workspaceId: string, actor: HumanActor, conversationId: GitHubContext, id: string) {
       const view = await access(workspaceId, actor, conversationId, async (tx, current) => {
         const row = await loadBatch(tx, current, conversationId, id);

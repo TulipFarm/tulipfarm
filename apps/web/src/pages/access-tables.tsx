@@ -23,6 +23,7 @@ type Holder = {
 
 const hiddenTeam = 'A team you can’t see';
 
+/** A read-only view of who can use each table; every row links to the team or member whose policy grants it. */
 export function TableAccess({ page }: { page: AccessPage }) {
   const { data, admin, workspaceSlug, busy } = page;
   const [filter, setFilter] = useState('all');
@@ -37,8 +38,10 @@ export function TableAccess({ page }: { page: AccessPage }) {
               data.teamNames.find(team => team.id === id)?.name ??
               hiddenTeam,
           );
+  /** The owning team's name for use inside a sentence. */
   const teamPhrase = (id: string) => (teamName(id) === hiddenTeam ? 'a team you can’t see' : teamName(id));
   const people = new Map(data.directory.map(member => [member.id, member]));
+  /** A table's holders include policies on every table its owning team owns, listed apart from table policies. */
   function holders(kind: 'table' | 'collection', id: string, owningTeamId?: string) {
     const rows = new Map<string, Holder>();
     const add = (key: string, holder: Omit<Holder, 'permissions' | 'summary'>, permission: PolicyPermission) => {

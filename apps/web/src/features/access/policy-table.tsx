@@ -63,9 +63,15 @@ import {
   type TablePermission,
 } from './policies';
 
+/** A scope the editor can offer, with its display name. */
 export type ScopeChoice = PolicyScope & { name: string };
+/**
+ * A save either succeeded, failed, or has an unknown outcome. For an unknown outcome, `checking` resolves once
+ * the current policy has been read back, and `message` says what is happening meanwhile.
+ */
 export type SaveResult = { ok: true } | { ok: false; message: string; checking?: Promise<SaveResult> };
 
+/** Waits out an unknown outcome, showing `onChecking`'s message until the policy has been read back. */
 async function settled(result: SaveResult, onChecking: (message: string | null) => void): Promise<SaveResult> {
   if (result.ok || !result.checking) return result;
   onChecking(result.message);
@@ -94,6 +100,10 @@ export function scopeChoices(data: Pick<GovernanceSnapshot, 'tables' | 'teams' |
 
 const scopeValue = (scope: PolicyScope) => `${scope.kind}:${scope.id}`;
 
+/**
+ * Chooses a scope, then a preset or individual permissions. Saving with no permissions is blocked;
+ * removing a policy is a separate, confirmed action.
+ */
 export function PolicyEditor({
   open,
   onOpenChange,
@@ -105,9 +115,12 @@ export function PolicyEditor({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Names who receives the access, as in "Add a policy for QA Readers". */
   subject: string;
   choices: { tables: ScopeChoice[]; teams: ScopeChoice[]; owned?: ScopeChoice[] };
+  /** Editing keeps the scope fixed. */
   initial: { scope: ScopeChoice; permissions: PolicyPermission[] } | null;
+  /** Permissions already held per scope, so picking such a scope edits that policy instead of duplicating it. */
   existing: Map<string, PolicyPermission[]>;
   save: (scope: ScopeChoice, permissions: PolicyPermission[]) => Promise<SaveResult>;
 }) {
@@ -117,6 +130,7 @@ export function PolicyEditor({
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
+  // Saving fills in the scope's existing permissions; keep the title the person saw when they pressed save.
   const [savingTitle, setSavingTitle] = useState<string | null>(null);
   const all = [...choices.tables, ...(choices.owned ?? []), ...choices.teams];
   const scope = initial?.scope ?? all.find(choice => scopeValue(choice) === scopeKey);
@@ -183,6 +197,7 @@ export function PolicyEditor({
           className="flex min-h-0 flex-col gap-4"
           onSubmit={async event => {
             event.preventDefault();
+            // The dialog portals out of the DOM but React still bubbles submit to an enclosing form.
             event.stopPropagation();
             if (pending || !scope || !permissions.length) return;
             setPending(true);
@@ -372,6 +387,10 @@ export function PolicyEditor({
   );
 }
 
+/**
+ * The shared access-policy table on member and team detail. Rows the viewer can't change, such as
+ * team-granted access on a member, show where to change them instead of a menu.
+ */
 export function PolicyTable({
   label,
   subject,

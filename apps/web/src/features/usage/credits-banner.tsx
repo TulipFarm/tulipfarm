@@ -22,9 +22,12 @@ function readDismissed(workspaceId: string): boolean {
 function saveDismissed(workspaceId: string) {
   try {
     window.sessionStorage.setItem(dismissedKey(workspaceId), 'true');
-  } catch {}
+  } catch {
+    // Session storage may be unavailable; local component state still hides the banner.
+  }
 }
 
+/** Tells every member when the workspace's credits run low, run on grace, or run out. Hidden when credits are unlimited. */
 export function CreditsBanner({ workspaceId, slug }: { workspaceId: string; slug: string }) {
   const balance = useCreditBalance(workspaceId);
   const membership = useOwnMembership(workspaceId);

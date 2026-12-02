@@ -57,6 +57,7 @@ import type { TaskOption } from './task-data';
 
 const lockedFields = new Set<string>(Object.values(taskFields));
 
+/** The fields people add to Tasks beyond the six built-in ones. */
 export const customTaskFields = (table: TableDefinition) =>
   table.definition.fields.filter(field => !lockedFields.has(field.id));
 
@@ -64,6 +65,7 @@ const text = (value: string): TableValue => (value.trim() ? { kind: 'text', valu
 
 const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
 
+/** A centered dialog for writing a new task, with its people, parent, reminder and custom fields as chips. */
 export function TaskComposer({
   workspace,
   table,
@@ -76,6 +78,7 @@ export function TaskComposer({
   workspace: TableWorkspace;
   table: TableDefinition;
   api: TableApi;
+  /** The creator's membership ID, the Reporter by default. */
   me: string | undefined;
   tasks: readonly TaskOption[];
   parent?: string | null;
@@ -130,6 +133,7 @@ export function TaskComposer({
   const openTask = (key: string) =>
     void navigate({ to: '/$workspaceSlug/tasks/$key', params: { workspaceSlug: workspace.slug, key } });
 
+  /** Everything the task needs after its row exists: its key, its reminder and, when chosen, Done. */
   const finish = async (id: string) => {
     const problems: string[] = [];
     const files = uploads.ids();

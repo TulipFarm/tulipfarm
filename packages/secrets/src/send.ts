@@ -35,6 +35,7 @@ export type ResolveInput = {
   workspaceId: string;
   membershipId: string;
   secret: SecretHandle;
+  /** The full request URL, without any `query` placement value. */
   url: string;
   expected?: { version: number; policyVersion: number };
 };
@@ -49,6 +50,11 @@ export type ResolvedSecret = {
   value: SecretValue;
 };
 
+/**
+ * Checks that a member may send a secret to `url` now and decrypts it, inside the consumer's send or claim
+ * transaction. The share lock makes a replacement that commits first fail this call (P26). Only the worker
+ * may import this module.
+ */
 export async function resolveForSend(
   secrets: Secrets,
   tx: SecretTransaction,
@@ -74,6 +80,7 @@ export async function resolveForSend(
           )
         ).rows[0],
       );
+    // A reference works only for its member, in the chat or task run it was given in (P14).
     if (!reference || reference.membership_id !== membershipId || !sameOrigin(reference.origin, origin!))
       throw new AccessDenied();
     secretId = reference.secret_id;
@@ -112,6 +119,7 @@ export async function resolveForSend(
   };
 }
 
+/** Records a use without the value: tool, redacted destination URL and origin (P32). */
 export async function recordUse(
   secrets: Secrets,
   tx: SecretTransaction,
@@ -126,6 +134,10 @@ export async function recordUse(
   });
 }
 
+/**
+ * Finds a secret by the reference or variable name a member holds in one chat or task run, checks it for `url` and
+ * decrypts it in its own transaction. A reference the member does not hold here reads as `not-found`.
+ */
 export function heldSecrets(
   secrets: Secrets,
   requests: Pick<SecretRequests, 'references'>,
@@ -172,6 +184,11 @@ export function heldSecrets(
   };
 }
 
+/**
+ * Decrypts the saved secrets an MCP connection names, for one member's discovery or tool call, inside the caller's
+ * claim transaction. Each secret must still name the exact endpoint. With `expected`, a secret replaced or re-shared
+ * since then fails, so an approval never sends a value the member did not approve with (P26).
+ */
 export function mcpSecretSends(secrets: Secrets) {
   return {
     async resolve(
@@ -228,6 +245,10 @@ export function mcpSecretSends(secrets: Secrets) {
   };
 }
 
+/**
+ * Decrypts the saved secrets a hosted MCP server's settings name, for the member whose discovery or tool call starts
+ * its sandbox. With `expected`, a secret replaced or re-shared since then fails.
+ */
 export function hostedMcpSecretSends(secrets: Secrets) {
   return {
     async resolve(

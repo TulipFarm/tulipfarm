@@ -75,6 +75,7 @@ function CreateTeam({ page, open, setOpen }: { page: AccessPage; open: boolean; 
   const [error, setError] = useState<FieldError>(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  // An unconfirmed create retries with the same id, so it never makes two teams.
   const command = useRef<string | null>(null);
   async function create() {
     if (saving || page.busy) return;
@@ -90,6 +91,7 @@ function CreateTeam({ page, open, setOpen }: { page: AccessPage; open: boolean; 
     const result = await page.change(`/teams/${id}`, 'PUT', { name, description: details.description.trim() });
     setSaving(false);
     setError(fieldError(result));
+    // Field errors show on the field; anything else is explained at the top of the page, behind this dialog.
     if (result !== 'saved' && !fieldError(result))
       setFailure(
         result === 'uncertain'

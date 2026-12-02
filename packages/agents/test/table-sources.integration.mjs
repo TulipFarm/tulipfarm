@@ -304,6 +304,7 @@ test(
       data: generationProposalData,
       resolveConfirmationCredential: async () => f.db.login(w, 'confirmation'),
     });
+    // The access the storage and authoring workers pass to execution and publication.
     const workerAccess = {
       requireSources: requireTableSources,
       requireFiles: requireTableFiles,

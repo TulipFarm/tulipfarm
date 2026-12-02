@@ -1,6 +1,14 @@
 import { z } from 'zod';
 
-export const appSchema = z.enum(['api', 'worker', 'storage-maintenance', 'gateway', 'database', 'web']);
+export const appSchema = z.enum([
+  'api',
+  'worker',
+  'storage-maintenance',
+  'snippet-broker',
+  'gateway',
+  'database',
+  'web',
+]);
 const version = z
   .string()
   .regex(/^\d{4}\.[1-9]\d?\.[1-9]\d?\.[1-9]\d*$/)
@@ -12,6 +20,8 @@ const version = z
   });
 const commit = z.string().regex(/^[a-f0-9]{40}$/);
 export const productionBuildSchema = z.object({ app: appSchema, version, commit }).strict();
+// A build of a known commit that no release reservation allocated, such as a preview
+// build. It names its source truthfully without claiming a release version.
 export const unreleasedBuildSchema = z.object({ app: appSchema, version: z.literal('unreleased'), commit }).strict();
 export const buildInfoSchema = z.union([
   productionBuildSchema,

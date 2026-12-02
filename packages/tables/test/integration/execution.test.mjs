@@ -15,7 +15,7 @@ import {
   executionCompatibility,
 } from '../../../tables/dist/execution.js';
 import { createTableCleanup } from '../../../tables/dist/cleanup.js';
-import { createTableSchemaHistory } from '../../../tables/dist/table-schema-history.js';
+import { createTableSchemaHistory } from '../../../../apps/api/src/table-schema-history.ts';
 import { generationProposalData, pruneHistoryValues } from '../../../tables/dist/store.js';
 import { createTableService } from '../../../tables/dist/service.js';
 import { AccessDenied } from '@tulipfarm/access';
@@ -33,6 +33,7 @@ const renameField = (definition, label) => ({
   fields: definition.fields.map((field, index) => (index === 0 ? { ...field, label } : field)),
 });
 
+/** Whether the API's table dispatch sweep (apps/api/src/table-dispatch.ts) would start this proposal again. */
 const dispatchable = async (client, s, proposalId) =>
   (
     await client.query(
@@ -1822,6 +1823,7 @@ test(
         fields: [text('Name')],
         uniqueKeys: [],
       };
+      // Chat adds the requester's personal memory to every call's sources.
       const proposal = await proposals.propose(
         ws.id,
         actor,
@@ -2014,6 +2016,7 @@ test(
       [turn, chat, message],
     );
     await db.platform.query(`UPDATE ${s}.tf_soul_head SET revision=$1`, ['a'.repeat(40)]);
+    // Every chat turn records the workspace's agents as sources; an agent authored in another chat carries that chat.
     const agent = await savedTaskAgent(db, ws, runtime, ws.userId, ws.membershipId);
     await db.platform.query(
       `UPDATE ${s}.tf_agent_definitions SET definition=definition || $2::jsonb WHERE agent_id=$1`,
@@ -2099,6 +2102,7 @@ test(
     const created = await approve();
     assert.deepEqual([await finish(created), ...(await outcome(created))], ['completed', 'completed', null]);
 
+    // Archiving checks for workflows that use the table, which the migration role cannot read directly.
     const archived = lastTable;
     const revision = async () =>
       (await db.platform.query(`SELECT applied_revision FROM ${s}.tf_table_catalog WHERE id=$1`, [archived])).rows[0]
@@ -2146,6 +2150,7 @@ test(
       (await db.platform.query(`SELECT archived_at FROM ${s}.tf_table_catalog WHERE id=$1`, [archived])).rows[0]
         .archived_at,
     );
+    // An archived table's rows stay readable, but no row can change.
     const readRevision = await revision();
     assert.equal(
       (await service.read(ws.id, ws.userId, { tableId: archived, revision: readRevision, recordId: kept.id })).id,
@@ -2164,6 +2169,7 @@ test(
         code: 'not-active',
       });
 
+    // A person can archive from the table page with no chat behind it; the same workflow check still applies.
     const paged = await approve();
     assert.equal(await finish(paged), 'completed');
     const pageTable = lastTable;
@@ -2181,6 +2187,7 @@ test(
         },
       ];
       const proposal = await proposals.propose(ws.id, actor, id, pageOrigin, { plans });
+      // Retrying the same request returns the same proposal.
       assert.equal((await proposals.propose(ws.id, actor, id, pageOrigin, { plans })).digest, proposal.digest);
       await decisions.decide(ws.id, ws.userId, null, id, {
         digest: proposal.digest,
@@ -2211,6 +2218,7 @@ test(
     );
     await assert.rejects(pageArchive(), { code: 'proposal-stale' });
 
+    // The same page can unarchive it, keeping its definition revision.
     const archivedRevision = (
       await db.platform.query(`SELECT applied_revision FROM ${s}.tf_table_catalog WHERE id=$1`, [pageTable])
     ).rows[0].applied_revision;
@@ -2238,6 +2246,7 @@ test(
       { archived_at: null, applied_revision: archivedRevision },
     );
 
+    // The requester must still be able to open the nested chat when the change runs.
     const deleted = await approve();
     await db.platform.query(`UPDATE ${s}.tf_conversations SET deleted_at=clock_timestamp() WHERE id=$1`, [
       authoringChat,

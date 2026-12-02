@@ -216,6 +216,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     [chatId, w.userId, w.membershipId],
   );
   const ownMemory = { kind: 'personal-memory', membershipId: actor.membershipId };
+  // MCP data with personal memory, or MCP data in the context, refuses egress with its own typed denial.
   await assert.rejects(
     tx(tx => mcpSourceClosure(tx, [source, ownMemory])),
     McpEgressDenied,

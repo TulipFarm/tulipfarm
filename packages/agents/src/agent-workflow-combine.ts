@@ -6,7 +6,12 @@ import { agentLinkedWorkflowId, combineAgentWorkflows, type AgentWorkflowOptions
 import { boundRuntime } from './task-approval-gate.ts';
 import { relation, type AgentStorage } from './store.ts';
 
+/**
+ * Combines each agent's per-trigger Workflows into its one linked Workflow, one agent per transaction. Agents whose
+ * Workflows differ in prompt, limits, activation, sponsor or audience keep them until their next approved setup.
+ */
 export function createAgentWorkflowCombine(runtime: AgentStorage, options: AgentWorkflowOptions = {}) {
+  // Agents left as they are; a restart checks them again.
   const settled = new Set<string>();
   async function combine(workspaceId: string, onError?: (agentId: string, error: unknown) => void) {
     const pending = await runtime.transaction(workspaceId, commonCompatibility, async tx => {

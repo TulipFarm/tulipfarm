@@ -30,6 +30,7 @@ function contents(preview: DeletionPreview) {
   return `It holds ${plural(preview.files, 'file')} using ${formatFileSize(preview.bytes)} of storage, which will be freed.`;
 }
 
+/** Owner-only permanent deletion. The server rechecks ownership and the folder's contents when the action runs. */
 export function DeleteForeverDialog({
   api,
   item,
@@ -177,6 +178,7 @@ export function DeleteForeverDialog({
   );
 }
 
+/** Workspace storage, including Trash, with the per-file limit people need before choosing files. */
 export function StorageUsage({ api }: { api: FilesApi }) {
   const usage = useFeatureRead({ key: fileKeys.usage, staleTime: 0, load: signal => api.usage(signal) });
   const state = usage.state;

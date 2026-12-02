@@ -13,6 +13,7 @@ const failures = {
   failed: ['Could not finish connecting', 'Try connecting again in a moment.'],
 } as const;
 
+/** Where an MCP provider's sign-in lands. It goes straight back to the page that started sign-in. */
 export function McpCallbackPage() {
   const result = mcpCallbackRoute.useSearch();
   const router = useRouter();

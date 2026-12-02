@@ -5,7 +5,7 @@ import { SchemaDiagram, SchemaLegend } from '@tulipfarm/sprout/schema-diagram';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { tableApi } from '@/features/tables/api';
 import { TableRead } from '@/features/tables/feedback';
-import { useAllTables, useTableProposal } from '@/features/tables/hooks';
+import { useTableList, useTableProposal } from '@/features/tables/hooks';
 import { proposalApi } from '@/features/tables/proposal-api';
 import { proposalSchema } from '@/features/tables/proposal-schema';
 import type { TableDefinition } from '@/features/tables/review-contracts';
@@ -13,12 +13,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useOptionalCanvas, type CanvasItem } from './canvas-state';
 import { proposalStatusLabel, useApprovalDockEntries } from './approval-dock';
 
+/** A chat has one schema tab; each proposal, including every revision, opens in it. */
 export function schemaCanvasItem(workspaceId: string, chatId: string, proposalId: string, title: string): CanvasItem {
   return { id: `schema:${chatId}`, title, content: { kind: 'schema', workspaceId, chatId, proposalId } };
 }
 
 const names = (items: readonly string[]) => items.map(item => item.slice(item.indexOf('/') + 1)).join(', ');
 
+/** Names a revision the assistant left unlabelled by how its fields differ from the version before it. */
 function changeLabel(previous: string | undefined, current: string | undefined) {
   if (previous === undefined || current === undefined) return undefined;
   const before = new Set(previous.split('\n').filter(Boolean));
@@ -92,11 +94,12 @@ export function SchemaCanvas({
 }) {
   const api = useMemo(() => proposalApi(workspaceId, chatId, proposalId), [workspaceId, chatId, proposalId]);
   const read = useTableProposal(api, { chatId, proposalId });
-  const list = useAllTables(useMemo(() => tableApi(workspaceId), [workspaceId]));
+  // ponytail: first page of 50 tables only; linked tables beyond it show as "Linked table" without fields.
+  const list = useTableList(useMemo(() => tableApi(workspaceId), [workspaceId]));
   const known = useMemo(
     () =>
       new Map<string, TableDefinition>(
-        list.state.kind === 'ready' ? list.state.data.map(table => [table.id, table.definition]) : [],
+        list.state.kind === 'ready' ? list.state.data.tables.map(table => [table.id, table.definition]) : [],
       ),
     [list.state],
   );

@@ -5,8 +5,14 @@ import { relation, type AgentTransaction } from './store.ts';
 import { imageProviderRoute, requestProviderImage } from './image-providers.ts';
 import { imageGenerationEnabled, pinTurnImageModels, resolveImageModels } from './image-settings.ts';
 
+/** The image model work was admitted with: a turn's `image_models`, or a run's pin. */
 export type PinnedImageModel = { familyId: string; imageModelId: string | null; catalogRevision: string };
 
+/**
+ * The model `images.generate` uses for work pinned at admission. The pin decides the model; it is unavailable when the
+ * pin has none, when generation was switched off since, or when the model is no longer served with a credential. An
+ * unavailable model names a family that can generate images now, when there is one.
+ */
 export async function pinnedImageChoice(
   tx: AgentTransaction,
   pinned: PinnedImageModel,
@@ -38,8 +44,13 @@ export async function pinnedImageChoice(
   };
 }
 
+/** The first common migration with `tf_agent_runs.image_models`. */
 export const runImageModelsVersion = 15;
 
+/**
+ * Pins a run's image models when it is first admitted on `familyId`, as a chat turn's are, so later setting and
+ * catalog changes do not change which model its `images.generate` calls use.
+ */
 export async function pinRunImageModels(
   tx: AgentTransaction & { commonVersion?: number },
   runId: string,
@@ -56,6 +67,7 @@ export async function pinRunImageModels(
   ]);
 }
 
+/** The image models a run was admitted with, or null for a run admitted before they were pinned. */
 export async function runImageModels(
   tx: AgentTransaction & { commonVersion?: number },
   runId: string,
@@ -67,10 +79,15 @@ export async function runImageModels(
   return stored ? turnImageModelsSchema.parse(stored) : null;
 }
 
+/** Whether a run should be offered `images.generate`: the agent lists it. */
 export function imageGenerationOffered(tools: readonly string[]) {
   return tools.includes('images.generate');
 }
 
+/**
+ * The image model a run's `images.generate` call uses: the run's pin, or for a run admitted before pins existed, a pin
+ * taken now on the family its latest generation answers with.
+ */
 export async function runImageChoice(
   tx: AgentTransaction & { commonVersion?: number },
   runId: string,

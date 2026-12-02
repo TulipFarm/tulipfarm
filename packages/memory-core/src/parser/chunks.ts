@@ -2,6 +2,7 @@ import { knowledgeLimits } from '../document-contracts.js';
 import { KnowledgeParseError, parserLimits } from './contracts.js';
 import type { KnowledgeChunk } from './contracts.js';
 
+// Building the cl100k tokenizer costs a new process a few hundred milliseconds of CPU, so it loads on first use.
 let encoding: Promise<{ tokenizer: { encode(text: string, allowed: [], disallowed: []): number[] }; pieces: RegExp }>;
 let loaded: Awaited<typeof encoding> | undefined;
 function loadEncoding() {
@@ -13,13 +14,21 @@ function loadEncoding() {
 }
 const pieceTokens = new Map<string, number>();
 const pieceCacheLimit = 100_000;
+// js-tiktoken's byte-pair merge is quadratic in piece length, and an unbroken run such as CJK prose or a long
+// symbol line is a single piece. Counting long pieces in fixed runs keeps each encode cheap and cacheable.
 const longPieceChars = 256;
+/** Names the text normalization and chunking below; part of every parser profile. */
 export const normalization = 'nfc-lf-v1-cl100k_base-800-100';
 
 export function countTokens(text: string): number {
   return countTokensUpTo(text, Infinity);
 }
 
+/**
+ * Counts tokens the way `encode` does: the text splits into pieces and each piece encodes on its own.
+ * Pieces longer than `longPieceChars` count as consecutive runs of that length.
+ * Stops once the count passes `limit`, so callers that only test a limit skip the rest of the text.
+ */
 function countTokensUpTo(text: string, limit: number): number {
   if (!loaded) throw new Error('The tokenizer is not loaded');
   let total = 0;
@@ -176,6 +185,7 @@ function chunkLoaded(markdown: string): { chunks: KnowledgeChunk[]; tokens: numb
   return { chunks, tokens };
 }
 
+/** Chunks each located segment separately so every passage keeps the page, slide or sheet it came from. */
 export async function chunkSegments(
   segments: readonly { location: KnowledgeChunk['offset']; markdown: string }[],
 ): Promise<{ chunks: KnowledgeChunk[]; tokens: number }> {
@@ -251,6 +261,7 @@ function splitTableRow(row: string, header: string, prefix: string, emit: (text:
         return tableFits(prefix, render(parts));
       };
       let end = fittingPrefix(remaining, fits);
+      // Never split an escaped delimiter from its backslash.
       while (
         end > 0 &&
         (((/\\+$/.exec(remaining.slice(0, end))?.[0].length ?? 0) % 2 === 1 && end < remaining.length) ||

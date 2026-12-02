@@ -71,6 +71,7 @@ function fakeServices(overrides = {}) {
     },
   };
 }
+/** Proposes the run, then executes what was proposed, as the worker does once the member approves. */
 async function approvedRun(backend, fake, call, at = context()) {
   const runs = createCodingRuns(backend, configuration, fake.services);
   const waiting = await runs.run(at, call);
@@ -298,6 +299,7 @@ test('Calls reject unsafe repositories and branches', () => {
   for (const model of ['', '-bad', '--model=x', 'has space', 'a;rm']) assert.equal(parse({ model }), false, model);
 });
 
+/** A bare `octo/app` origin with one commit on main, a fake Claude Code that edits two files, and the script runner. */
 function scriptFixture(t) {
   const root = mkdtempSync(join(import.meta.dirname, '.coding-run-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -316,6 +318,7 @@ function scriptFixture(t) {
     writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`);
     chmodSync(join(bin, name), 0o755);
   };
+  // The fake agent edits one file and adds another, and echoes its task back as the final message.
   tool(
     'claude',
     `task=$(cat); echo two >> a.txt; echo new > b.txt; printf '{"result":%s}' "$(node -e 'console.log(JSON.stringify(process.argv[1]))' "done: $task")"`,

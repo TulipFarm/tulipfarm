@@ -1,3 +1,4 @@
+// Whether the chat agent picks the right tool, and no tool when none is needed.
 import { chatPaths, leadsPins } from '../paths.mjs';
 
 export default {
@@ -41,6 +42,7 @@ export default {
       name: 'Looks up tables instead of guessing',
       message: 'Which tables do I have in this workspace?',
       pinnedReads: leadsPins([]),
+      // Only a table lookup can name the table, so the name shows that the agent looked instead of guessing.
       checks: [{ kind: 'text-contains', text: 'Leads' }],
     },
     {

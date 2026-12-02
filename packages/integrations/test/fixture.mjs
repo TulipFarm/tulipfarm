@@ -60,6 +60,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       databaseConnectionBudget: 20,
       resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: url('runtime') }),
     });
+    // The coordinator updates application compatibility caps after combining domain migrations.
     runtime = {
       ...storage,
       transaction: (id, range, operation) =>
@@ -81,6 +82,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       member.membershipId,
       teamId,
     ]);
+    // An ordinary member who creates and manages integrations; admin status grants nothing here.
     const creator = { kind: 'human', userId: randomUUID(), membershipId: randomUUID() };
     await owner.query(`INSERT INTO ${table('tf_memberships')} (id, user_id, role) VALUES ($1,$2,'member')`, [
       creator.membershipId,

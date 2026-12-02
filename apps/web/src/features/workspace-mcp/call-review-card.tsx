@@ -7,6 +7,7 @@ import { useMcpAction, useMcpApi } from './queries';
 import { McpCommandFeedback, useMcpCommand } from './state';
 import { toolTitle } from './tools-tab';
 
+/** A connected-app call waiting in a chat for the asker's approval. Shows nothing once it is decided. */
 export function McpCallReviewCard({
   workspaceId,
   actionId,

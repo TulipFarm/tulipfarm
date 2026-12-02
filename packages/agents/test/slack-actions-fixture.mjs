@@ -9,6 +9,12 @@ import { createSlackActions, createSlackActionDecision } from '../src/slack-acti
 import { createAgentExecutor } from '../src/executor.ts';
 import { createFiles } from '../../files/dist/index.js';
 
+/**
+ * A workspace with a Slack installation, alice and bob linked to it, an HR destination on channel CHR and an agent that
+ * may post there, with a fake Slack server behind `fetcher`. With `images`, Slack actions read generated images from an
+ * in-memory Files store, and the fake server answers Slack's external file upload: `files` records each `files.*` call
+ * and `uploads` each upload URL post. `bodies` keeps the body of every request sent to Slack.
+ */
 export async function outboundFixture({ channelName, prepareActors, images = false } = {}) {
   let actors;
   const f = await conversationFixture(
@@ -214,6 +220,7 @@ export async function outboundFixture({ channelName, prepareActors, images = fal
         `INSERT INTO ${f.table('tf_slack_identities')} (id,installation_id,generation,slack_user_id,user_id,membership_id,state,credential,scopes) VALUES ($1,$2,1,$3,$4,$5,'authorized',$6,ARRAY['channels:history','im:history','chat:write','reactions:write'])`,
         [id, installationId, slackUserId, actor.userId, actor.membershipId, credential],
       );
+      // Slack use needs an explicit installation grant for each linked identity.
       await f.db.platform.query(
         `INSERT INTO ${f.table('tf_slack_installation_grants')} (installation_id,membership_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
         [installationId, actor.membershipId],
@@ -290,6 +297,7 @@ export async function outboundFixture({ channelName, prepareActors, images = fal
       await executor.queueCall(f.workspace.id, { kind: 'human', ...actor }, { runId, callId, sequence: 0, call });
       return { ids: { workspaceId: f.workspace.id, runId, callId }, call };
     }
+    // Recreates actions prepared before approval was removed, which stay decidable until they expire.
     async function legacyApproval(enabled = true) {
       if (!enabled) {
         await f.db.platform.query(`DROP TRIGGER IF EXISTS legacy_slack_approval ON ${f.table('tf_slack_actions')}`);

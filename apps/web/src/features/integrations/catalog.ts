@@ -13,6 +13,7 @@ export type Provider =
   | 'chatgpt'
   | 'claude'
   | 'soon';
+/** `alsoNeeds` names another Google app whose access this permission depends on. */
 export type Permission = { text: string; asksFirst?: boolean; scope?: string; alsoNeeds?: GoogleApp };
 
 export const providers: Record<Exclude<Provider, 'soon'>, { audience: string; can: Permission[] }> = {
@@ -400,6 +401,7 @@ const legacyHashes: Record<string, { id: string; tab: IntegrationTab }> = {
   'atlassian-heading': { id: 'jira', tab: 'accounts' },
   'trello-accounts': { id: 'trello', tab: 'accounts' },
 };
+/** Maps an old `/integrations#…` sheet link to its integration page and tab. */
 export function integrationFromHash(hash: string) {
   const legacy = legacyHashes[hash];
   const app = integrations.find(item => item.id === (legacy?.id ?? hash));

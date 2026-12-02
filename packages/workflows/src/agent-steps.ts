@@ -29,6 +29,7 @@ async function permitted(tx: AuthorizationTransaction, membershipId: string, def
   }
 }
 
+/** Agent outputs are retained in workflow history, so every reader must retain agent invocation access. */
 export async function requireAgentStepReader(
   tx: AuthorizationTransaction,
   membershipId: string,
@@ -37,6 +38,7 @@ export async function requireAgentStepReader(
   if (agentSteps(definition).length && !(await permitted(tx, membershipId, definition))) throw new AccessDenied();
 }
 
+/** The sponsor starts tasks and the history audience sees their output. */
 export async function requireAgentStepAuthority(
   tx: AuthorizationTransaction,
   definition: Definition,

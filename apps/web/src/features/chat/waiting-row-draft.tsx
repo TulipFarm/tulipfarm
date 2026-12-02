@@ -4,6 +4,10 @@ import type { ConversationApi } from './conversation-api';
 import { AuthoringDraftCard } from './authoring-draft-card';
 import { rowDraftElementId } from './row-draft-card';
 
+/**
+ * Shown when chat refused a row write because an earlier row card for the same table is still undecided, so the
+ * person learns why nothing changed and can reach that card. It is shown here instead when it isn't loaded above.
+ */
 export function WaitingRowDraft({
   api,
   chatId,

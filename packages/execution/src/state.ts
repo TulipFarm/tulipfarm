@@ -58,6 +58,7 @@ export function executionScope(
   };
 }
 
+/** Callers hold the chat authorization lock before taking an area lock. */
 export async function findArea(tx: ExecutionTransaction, conversationId: string) {
   return areaSchema
     .optional()

@@ -34,6 +34,7 @@ const sampleChoices = [
       'Code review finished: TulipFarm/tulipfarm #142 – Add retry to webhook sender (https://github.com/TulipFarm/tulipfarm/pull/142)',
   },
 ];
+// Local scenarios for long and many options; each starts pending unless its name says answered or cancelled.
 const choiceScenarios: Record<string, { prompt?: string; choices: { id: string; label: string }[] }> = {
   'workflow-sample-choices': { prompt: samplePrompt, choices: sampleChoices },
   'workflow-many-choices': {
@@ -177,6 +178,7 @@ export function createWorkflowChatMock(scenario: string) {
       const origin = url.searchParams.get('originId') ?? '';
       const reads = (actionReads.get(origin) ?? 0) + 1;
       actionReads.set(origin, reads);
+      // A read retries a 503 once and the query retries twice; eight failures also cover a remount's extra read.
       if (scenario === 'workflow-errors' && reads <= 8)
         return Response.json({ error: 'demo-actions-unavailable' }, { status: 503 });
       return Response.json({ actions: [], nextCursor: null });

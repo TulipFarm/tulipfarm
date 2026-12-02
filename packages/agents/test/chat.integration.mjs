@@ -68,6 +68,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       const store = createAgentStore(runtime);
       const actor = { kind: 'human', userId: 'admin', membershipId };
       await owner.query(`INSERT INTO ${table('tf_teams')} (id,name) VALUES ($1,'Synthetic')`, [teamId]);
+      // #478 removed admins' automatic team access, so the saving admin must belong to the team.
       await owner.query(
         `INSERT INTO ${table('tf_member_teams')} (membership_id,team_id,role) VALUES ($1,$2,'manager')`,
         [membershipId, teamId],

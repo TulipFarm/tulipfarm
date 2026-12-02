@@ -57,6 +57,7 @@ export class GoogleWorkspaceError extends Error {
     | 'account-limit'
     | 'grants-conflict'
     | 'invalid-grant';
+  /** For `insufficient-scope` raised by a stored-scope check, the scopes the integration lacks. */
   readonly missingScopes: readonly string[];
 
   constructor(code: GoogleWorkspaceError['code'], missingScopes: readonly string[] = []) {

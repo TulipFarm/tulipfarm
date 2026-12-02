@@ -10,6 +10,7 @@ const server = await createServer({
   optimizeDeps: { noDiscovery: true, include: [] },
 });
 after(() => server.close());
+// The web app keeps its own copy, so the field suggests the same name the server would generate.
 const web = (await server.ssrLoadModule('/src/features/secrets/contracts.ts')) as typeof WebContracts;
 
 const names = [

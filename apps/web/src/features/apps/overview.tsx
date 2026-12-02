@@ -20,6 +20,7 @@ import {
   tulipfarmAddress,
 } from './labels';
 
+/** Versions and settings links for people who may open them. */
 export function AppActions({ app, admin }: { app: AppDetail; admin: boolean }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const params = { workspaceSlug: workspace.slug, appSlug: app.slug };
@@ -61,6 +62,7 @@ export function AppActions({ app, admin }: { app: AppDetail; admin: boolean }) {
   );
 }
 
+/** The app's details, with links to edit, versions and settings for those who may open them. */
 export function AppOverview({ app }: { app: AppDetail }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const admin = useWorkspaceAdmin(workspace.id);

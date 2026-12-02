@@ -40,6 +40,7 @@ export function apiCallsApi(workspaceId: string) {
       z
         .object({ calls: z.array(apiCallViewSchema) })
         .parse(await request(`${workspace}/agent-tasks/${encodeURIComponent(taskId)}/api-calls`, signal)).calls,
+    /** Pass the same command ID when retrying, so a lost response replays instead of conflicting. */
     decide: async (id: string, decision: ApiCallDecision) =>
       apiCallViewSchema.parse(await request(`${call(id)}/decision`, AbortSignal.timeout(15_000), 'POST', decision)),
   };

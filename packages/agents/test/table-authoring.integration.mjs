@@ -9,24 +9,13 @@ import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations
 import { createGeneration, activateGeneration } from '@tulipfarm/tables/store';
 import { createTableService } from '@tulipfarm/tables/service';
 import { createTableExecution, createTablePublication, executionCompatibility } from '@tulipfarm/tables/execution';
-import {
-  bindTableSourceAuthorization,
-  requireTableFiles,
-  requireTableImportReference,
-  requireTableSources,
-} from '../src/table-sources.ts';
+import { tableExecutionAccess } from '../../../apps/worker/src/table-access.ts';
 import { createTableProposalDecisions } from '@tulipfarm/tables/proposals';
-
-const tableExecutionAccess = {
-  requireSources: requireTableSources,
-  requireFiles: requireTableFiles,
-  requireImportReference: requireTableImportReference,
-  bindSourceAuthorization: bindTableSourceAuthorization,
-};
 import { importWorkbook, importObjectFixture } from '../../tables/test/import-object-fixture.mjs';
 import { createChatTools } from '../src/tools.ts';
 import { AccessDenied } from '@tulipfarm/access';
 import { createChatTableProposals, tableProposalOptions } from '../src/table-proposals.ts';
+import { requireTableSources, requireTableImportReference } from '../src/table-sources.ts';
 import { tableDefinitionMessages } from '@tulipfarm/tables/definition';
 import { tableProposalRules } from '@tulipfarm/tables/proposal-contracts';
 import { tableProposalJsonSchema } from '@tulipfarm/tables/proposal-json-schema';
@@ -207,6 +196,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     `INSERT INTO ${s}.tf_conversation_turns(id,conversation_id,source_message_id,accepted_sequence) VALUES($1,$2,$3,1)`,
     [turnId, conversationId, message],
   );
+  // Every admin belongs to the internal _admin team, which can own assets before anyone creates a team.
   const adminTeam = {
     id: (await db.platform.query(`SELECT id FROM ${s}.tf_teams WHERE name='_admin'`)).rows[0].id,
     name: 'Admin',
@@ -243,12 +233,14 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   };
   const count = async table =>
     (await db.platform.query(`SELECT count(*)::int AS count FROM ${s}.${table}`)).rows[0].count;
+  // The workspace starts with its system tables already in the catalog.
   const catalogTables = await count('tf_table_catalog');
   await t.test('eligible admin can prepare an exact review without creating data', async () => {
     const discovery = (await tools.invokeWithSources(context, { tool: 'schema.context' })).result;
     assert.equal(discovery.capabilityTableId, null);
     assert.deepEqual(discovery.creation, {
       allowed: true,
+      // Everyone comes first so the agent offers it before any other owner.
       eligibleOwningTeams: [
         everyoneTeam,
         ...[adminTeam, { id: team, name: 'qa-20261003-cloud-operations' }].sort((a, b) => (a.id < b.id ? -1 : 1)),
@@ -259,6 +251,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal(new Set(discovery.newIds).size, 32);
     for (const id of discovery.newIds)
       assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    // Models often pass the id they made up for the new table; they still get the creation context.
     const madeUp = (await tools.invokeWithSources(context, { tool: 'schema.context', tableId: randomUUID() })).result;
     assert.equal(madeUp.tableFound, false);
     assert.equal(madeUp.appliedDefinition, null);
@@ -269,6 +262,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal(output.status, 'pending');
     assert.ok(output.reviewSummary.includes(JSON.stringify(input.plans[0].target.label)));
     assert.match(output.reviewSummary, /no rows are included/);
+    // A new table's review holds only its structure, so chat must not call it an import.
     assert.equal(output.rowsIncluded, false);
     assert.match(output.instruction, /holds no rows, so approving it imports nothing/);
     const review = await createChatTableProposals(runtime).read(ws.id, actor, conversationId, output.id);
@@ -302,6 +296,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.equal(result.error, 'invalid-arguments');
       assert.match(result.instruction, /not a permission denial/);
     }
+    // A made-up id for a new field is replaced with a fresh UUID, so the proposal is created.
     const newTable = randomUUID();
     const madeUp = structuredClone(input);
     madeUp.plans[0].tableId = newTable;
@@ -321,6 +316,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.deepEqual(saved.uniqueKeys[0].fieldIds, [saved.fields[0].id]);
     await db.platform.query(`DELETE FROM ${s}.tf_table_proposal_capture WHERE proposal_id=$1`, [repaired.id]);
     await db.platform.query(`DELETE FROM ${s}.tf_table_proposals WHERE id=$1`, [repaired.id]);
+    // A reference to an id that no field has cannot be repaired; the error offers fresh UUIDs.
     const malformed = structuredClone(input);
     malformed.plans[0].target.uniqueKeys = [{ id: randomUUID(), fieldIds: ['vendor-name-field'], nulls: 'distinct' }];
     const result = (
@@ -432,6 +428,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     const plans = JSON.stringify({
       plans: [{ ...input.plans[0], tableId: newTable, target: { ...input.plans[0].target, id: newTable } }],
     });
+    // Chat adds the requester's personal memory to every call's sources.
     const memory = membershipId => ({
       ...context,
       callId: randomUUID(),
@@ -453,6 +450,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       `INSERT INTO ${s}.tf_table_catalog(id,owning_team_id,physical_table,display_name,target_revision,applied_revision) VALUES($1,$2,'listed_earlier','Listed','r2','r2')`,
       [listed, team],
     );
+    // Earlier turns listed and read the table at revision r1; it has since been migrated to r2.
     const stale = sources => ({ ...context, callId: randomUUID(), origin: { ...context.origin, sources } });
     const earlier = [
       { kind: 'table-rows', tableId: listed, revision: 'r1' },
@@ -480,6 +478,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         { kind: 'table-schema', tableId: listed, revision: 'r2' },
       ],
     );
+    // A row tool on a table that is not a typed table returns the readable tables, not an error that reads as a denial.
     const missing = (
       await tools.invokeWithSources(
         { ...context, callId: randomUUID() },
@@ -489,6 +488,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal(missing.error, 'table-not-found');
     assert.match(missing.instruction, /not a permission problem/);
     assert.ok(Array.isArray(missing.tables));
+    // A table that no longer exists is still a denial.
     await assert.rejects(
       tools.invokeWithSources(stale([{ kind: 'table-rows', tableId: randomUUID(), revision: 'r1' }]), {
         tool: 'tables.import.attachments',
@@ -544,6 +544,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
             }),
           },
         );
+      // Models see the file but not its digest, and often send the empty file's digest or a made-up ID.
       const guessed = (await call(randomUUID(), createHash('sha256').update('').digest('hex'))).result;
       assert.deepEqual(
         { kind: guessed.kind, attachmentId: guessed.attachmentId, contentDigest: guessed.contentDigest },
@@ -560,6 +561,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         [only.attachmentId, other.attachmentId].sort(),
       );
       assert.match(ambiguous.instruction, /Do not ask the person to attach it again/);
+      // The right ID with a guessed digest still finds its file.
       assert.equal((await call(other.attachmentId, 'f'.repeat(64))).result.attachmentId, other.attachmentId);
     },
   );

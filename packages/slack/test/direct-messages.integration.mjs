@@ -9,6 +9,7 @@ import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 
+// These tests exhaust workspace balances, so they fund work from the credit account as a billing extension would.
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 export async function authorizeDm(f, user = 'UPERSON') {
@@ -29,6 +30,7 @@ export async function authorizeDm(f, user = 'UPERSON') {
     `INSERT INTO ${f.table('tf_slack_identities')} (id,installation_id,generation,slack_user_id,user_id,membership_id,state,credential,scopes) VALUES ($1,$2,1,$3,$4,$5,'authorized',$6,ARRAY['im:history'])`,
     [id, f.installationId, user, f.workspace.userId, f.workspace.membershipId, credential],
   );
+  // Slack use now needs an explicit installation grant, as 0107 backfills for linked identities.
   if ((await f.db.platform.query(`SELECT to_regclass($1) AS t`, [f.table('tf_slack_installation_grants')])).rows[0].t)
     await f.db.platform.query(
       `INSERT INTO ${f.table('tf_slack_installation_grants')} (installation_id,membership_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,

@@ -15,6 +15,7 @@ const inboxSchema = z.object({
       rowId: z.uuid(),
       taskId: z.uuid().optional(),
       reminderId: z.uuid().optional(),
+      /** The task's key, such as TUL-007, for items about a task. */
       taskKey: z.string().optional(),
       summary: z.string().nullable(),
       createdAt: z.string(),
@@ -60,6 +61,7 @@ export function useInbox(workspaceId: string) {
   });
 }
 
+/** Open Inbox items, shown as a count beside the sidebar's Inbox link. */
 export function InboxCount({ workspaceId }: { workspaceId: string }) {
   const read = useInbox(workspaceId);
   const open = read.state.kind === 'ready' ? read.state.data.open : 0;

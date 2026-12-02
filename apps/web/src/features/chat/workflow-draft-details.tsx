@@ -62,6 +62,7 @@ export function WorkflowDraftDetails({
   const runs =
     proposal.kind === 'workflow' ? proposal.input.activate || handStartedDraft(proposal) : proposal.input.enabled;
   const github = useGitHubNames(workspaceId, triggers);
+  // Table labels describe the first record and row trigger; others name their table by a short ID.
   const firstRecord = triggers.find(trigger => trigger.kind === 'record')?.id;
   const firstRow = triggers.find(trigger => trigger.kind === 'row')?.id;
   const many = triggers.length > 1;
@@ -156,6 +157,7 @@ export function WorkflowDraftDetails({
   );
 }
 
+/** Formats a run time in the time zone of the given trigger, or of the first trigger in a list that has one. */
 export function formatRun(iso: string, triggers?: Trigger | readonly Trigger[]) {
   const list: readonly Trigger[] = !triggers ? [] : Array.isArray(triggers) ? triggers : [triggers as Trigger];
   const timeZone = list

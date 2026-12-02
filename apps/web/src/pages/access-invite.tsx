@@ -58,8 +58,10 @@ const roleDescriptions = {
 type TeamChoice = { id: string; role: 'member' | 'manager' };
 type DraftPolicy = { scope: ScopeChoice; permissions: PolicyPermission[] };
 
+/** Someone already in Members to invite, from their profile or the members list. */
 export type InvitePreset = { member?: string | undefined; email?: string | undefined; name?: string | undefined };
 
+/** Invites people, or with `invitationId` changes the choices on one pending invite while its link keeps working. */
 export function InviteMembers({
   page,
   invitationId,
@@ -361,6 +363,7 @@ export function InviteMembers({
       emailInput.current?.focus();
       return;
     }
+    // A chosen person's invite links to their existing profile when it's the only address entered.
     const presetMember = preset?.member && ready.length === 1 ? preset.member : undefined;
     const next = ready.map(
       email =>

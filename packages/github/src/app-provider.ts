@@ -174,6 +174,7 @@ export function createGitHubAppProvider(options: {
     if (expiry <= now || expiry > now + 3660000) throw new GitHubAppError('invalid-response');
     return operation(token.token);
   }
+  /** A token for one repository with every permission the installation holds there; callers limit what it may do. */
   async function repositoryWriteToken(owner: string, repo: string) {
     const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
     const found = installationSchema.safeParse(await request(`${path}/installation`, 'GET'));

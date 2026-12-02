@@ -12,6 +12,7 @@ export const planDocumentLimits = {
   mermaid: mermaidSourceLimit,
 } as const;
 
+/** `plan` is reserved for the generated plan graph, which shares the rendered-diagram map with these keys. */
 export const planDiagramKeySchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,47}$/, 'Use 1-48 lowercase letters, digits or hyphens.')
@@ -44,6 +45,7 @@ const diagrams = z
   .max(planDocumentLimits.diagrams)
   .refine(list => new Set(list.map(diagram => diagram.key)).size === list.length, 'Diagram keys must be unique.');
 
+/** The written parts of a plan document. Everything else in the document comes from the plan itself. */
 export const planDocumentSectionsSchema = z.strictObject({
   summary,
   approach: approach.optional(),
@@ -53,6 +55,7 @@ export const planDocumentSectionsSchema = z.strictObject({
 export type PlanDocumentSections = z.infer<typeof planDocumentSectionsSchema>;
 export type PlanDocumentSectionsInput = z.input<typeof planDocumentSectionsSchema>;
 
+/** Replaces only the parts it names. `risks` and `diagrams` replace the whole list; `approach: null` removes it. */
 export const planDocumentSectionsUpdateSchema = z
   .strictObject({
     summary: summary.optional(),

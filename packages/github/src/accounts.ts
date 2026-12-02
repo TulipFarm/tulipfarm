@@ -58,6 +58,7 @@ const rowSchema = z.object({
   expires_at: z.date().nullable(),
   refresh_credential: z.unknown(),
   access_expires_at: z.date().nullable(),
+  // Absent before common migration 88.
   use_for_chat: z.boolean().default(true),
   use_for_coding: z.boolean().default(true),
   primary_for_knowledge: z.boolean().default(false),
@@ -69,7 +70,9 @@ const attemptSchema = z.object({
   verifier: z.unknown(),
 });
 const relation = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, `tf_github_${name}`);
+// Workspaces below this common migration have no per-account uses: every account serves chats and coding.
 const hasAccountUses = (tx: object) => chatUseFilter(tx) !== '';
+/** A member's account a coding run can clone with. */
 export type CodingAccount = { accountId: string; login: string; githubUserId: string };
 export type GitHubCredential = {
   accessToken: string;
@@ -78,6 +81,7 @@ export type GitHubCredential = {
   generation: number;
   identity: z.infer<typeof identitySchema>;
   scopes: string[];
+  /** An App installation token acting as the bot, not the member's own token. */
   app?: true;
 };
 
@@ -151,6 +155,7 @@ export function createGitHubAccounts(options: {
       [randomUUID(), actor.membershipId, `github-account.${operation}`, id],
     );
   }
+  /** Makes the member's oldest active account their primary for Knowledge when none of their accounts is. */
   async function settlePrimary(tx: AuthorizationTransaction, membershipId: string) {
     if (!hasAccountUses(tx)) return;
     await tx.client.query(
@@ -327,6 +332,8 @@ export function createGitHubAccounts(options: {
           throw new GitHubAccountError('account-unavailable');
         if (prepared.row.identity && prepared.row.identity.id !== who.id)
           throw new GitHubAccountError('account-conflict');
+        // Only the first authorization of an account is a new enablement; reconnects keep their identity.
+        // GitHub Knowledge is not behind the feature flag: every new account starts indexing.
         const automatic = prepared.row.identity === null ? options.defaultKnowledge : undefined;
         let intent: string | null = null;
         const completed = await authorized(workspaceId, prepared.actor, async (tx, actor) => {
@@ -399,6 +406,7 @@ export function createGitHubAccounts(options: {
               `UPDATE ${relation(tx, 'account_attempts')} SET state='consumed',verifier=NULL WHERE account_id=$1`,
               [row.id],
             );
+            // A Copilot connection that uses this account signs out with it, and its shares end.
             const connections = qualified(tx.schema, 'tf_subscription_connections');
             await tx.client.query(
               `DELETE FROM ${qualified(tx.schema, 'tf_subscription_grants')} WHERE connection_id IN (SELECT id FROM ${connections} WHERE github_account_id=$1)`,
@@ -416,6 +424,10 @@ export function createGitHubAccounts(options: {
         'write',
       );
     },
+    /**
+     * Turns the member's own connected account on or off for chats and for coding, or makes it their primary account
+     * for Knowledge in place of their earlier one.
+     */
     async setUses(
       workspaceId: string,
       userId: string,
@@ -437,6 +449,7 @@ export function createGitHubAccounts(options: {
           if (sets.length)
             await tx.client.query(`UPDATE ${relation(tx, 'accounts')} SET ${sets.join(',')} WHERE id=$1`, [row.id]);
           if (uses.primaryForKnowledge && !row.primary_for_knowledge) {
+            // Two statements: the partial unique index is checked row by row, so the old primary is cleared first.
             await tx.client.query(
               `UPDATE ${relation(tx, 'accounts')} SET primary_for_knowledge=false WHERE owner_membership_id=$1 AND primary_for_knowledge`,
               [actor.membershipId],
@@ -451,6 +464,11 @@ export function createGitHubAccounts(options: {
       );
       return accounts.list(workspaceId, userId);
     },
+    /**
+     * The member's account a coding run uses: the one named by `login` if it is turned on for coding, else their oldest
+     * active account turned on for coding. Null when the named login is not one of their connected accounts or is off
+     * for coding, or when none of their accounts is on for coding.
+     */
     async codingAccount(
       workspaceId: string,
       principal: string | HumanActor,
@@ -483,6 +501,7 @@ export function createGitHubAccounts(options: {
       operation: (credential: GitHubCredential, tx: AuthorizationTransaction) => Promise<T>,
       expectedGeneration?: number,
       beforeAccount?: (tx: AuthorizationTransaction, actor: HumanActor) => Promise<void>,
+      // Reads the account without a row lock; only a refresh or a rejection locks it.
       shared = false,
     ): Promise<T> {
       workspaceId = uuidSchema.parse(workspaceId);
@@ -493,6 +512,7 @@ export function createGitHubAccounts(options: {
         row.access_expires_at.getTime() <= Date.now() + margin;
       const reject = async (tx: AuthorizationTransaction, actor: HumanActor, read: Row) => {
         const row = await load(tx, actor, read.id);
+        // A concurrent refresh may have replaced the credential this read used; only the one that failed is rejected.
         if (row.generation !== read.generation || !isDeepStrictEqual(row.credential, read.credential))
           return { kind: 'retry' as const };
         const recommendations = await watchIntegrationRecommendations(tx, row.id, () =>
@@ -506,11 +526,14 @@ export function createGitHubAccounts(options: {
         await recommendations();
         return { kind: 'rejected' as const };
       };
+      // A rejection revokes the account, so it takes the exclusive lock in a transaction of its own.
       const revoke = (row: Row) => authorized(workspaceId, principal, (tx, actor) => reject(tx, actor, row), 'write');
       const available = (row: Row) =>
         row.state === 'active' &&
         row.identity !== null &&
         (expectedGeneration === undefined || row.generation === expectedGeneration);
+      // A refresh token is single-use, so the row lock held here serializes concurrent refreshes. It keeps
+      // `generation` unchanged because Knowledge bindings, selections and batches are pinned to it.
       const renew = async () => {
         const outcome = await authorized(workspaceId, principal, async (tx, actor) => {
           const row = await load(tx, actor, id);
@@ -518,6 +541,8 @@ export function createGitHubAccounts(options: {
           if (!staleAccess(row, 30 * 60 * 1000)) return { kind: 'renewed' as const };
           let renewed: Awaited<ReturnType<typeof refresh>>;
           try {
+            // Within a remote-check budget, a refresh starts only before the budget's deadline. Its replacement token is
+            // committed here, in its own transaction, even when the read that needed it then reports unavailable.
             renewed = await refresh(
               configuration,
               cipher.decrypt(binding(workspaceId, row, 'refresh'), row.refresh_credential),
@@ -585,6 +610,7 @@ export function createGitHubAccounts(options: {
         return result.value;
       }
     },
+    // Use only with a top-level runtime: caller-bound transactions cannot release their outer locks.
     async withReadCredential<T>(
       workspaceId: string,
       principal: string | HumanActor,
@@ -622,6 +648,8 @@ export function createGitHubAccounts(options: {
           id,
           async current => {
             if (outcome.kind === 'success') return outcome.value;
+            // A concurrent refresh replaced the token that GitHub rejected; retry with the stored one instead.
+            // Never replay the rejection against a credential that wasn't the one used.
             if (outcome.error instanceof GitHubCredentialRejected && current.accessToken !== used.accessToken) {
               if (attempt > 0) throw new GitHubAccountError('account-unavailable');
               credential = current;
@@ -636,6 +664,10 @@ export function createGitHubAccounts(options: {
         if (result !== replaced) return result as T;
       }
     },
+    /**
+     * The current token of the member's account, for a Copilot connection that uses it. Replies run without a signed-in
+     * user, so the member is found by membership.
+     */
     async memberAccessToken(workspaceId: string, membershipId: string, id: string) {
       try {
         const actor = await options.runtime.transaction(
@@ -675,6 +707,7 @@ export function createGitHubAccounts(options: {
         throw new TokenPlanError('copilot', 'unavailable');
       }
     },
+    /** Checks, without a row lock or a provider call, that the account can still serve `expectedGeneration`. */
     async requireUsable(workspaceId: string, principal: string | HumanActor, id: string, expectedGeneration: number) {
       const { configuration } = enabled();
       await authorized(workspaceId, principal, async (tx, actor) => {

@@ -20,6 +20,10 @@ export type SubagentEntry = {
 };
 export type DelegationView = { entries: SubagentEntry[]; totalCredits: number; live: boolean; receivedAt?: number };
 
+/**
+ * The sub-agents of one `agents.delegate` call. The saved result wins over live cards once the call has one;
+ * before the first live update there is nothing to show beyond the tool activity row.
+ */
 export function delegationView(tool: DelegationTool, live?: LiveSubagents): DelegationView | null {
   if (tool.tool !== 'agents.delegate') return null;
   if (tool.subagents) return { entries: tool.subagents.agents, totalCredits: tool.subagents.totalCredits, live: false };
@@ -32,6 +36,7 @@ export function delegationView(tool: DelegationTool, live?: LiveSubagents): Dele
   };
 }
 
+/** AgentFanout has no timed-out state, so a timed-out sub-agent shows as stopped with the reason "Timed out". */
 const fanoutStatus: Record<SubagentStatus, AgentFanoutStatus> = {
   queued: 'queued',
   running: 'running',
@@ -55,10 +60,13 @@ export function isActiveSubagent(entry: SubagentEntry) {
 }
 
 export type FanoutMarks = {
+  /** The workspace's model catalog, which names a helper's model and its maker. */
   families: readonly Pick<ModelCatalogFamily, 'id' | 'displayName' | 'vendor'>[];
+  /** A saved agent's avatar. */
   avatar: (agentId: string, name: string) => ReactNode;
 };
 
+/** A known model's name and logo, or nothing so AgentFanout keeps its neutral mark. */
 function modelMark(familyId: string | undefined, marks: FanoutMarks | undefined) {
   const family = familyId ? marks?.families.find(item => item.id === familyId) : undefined;
   if (!family) return {};
@@ -66,6 +74,10 @@ function modelMark(familyId: string | undefined, marks: FanoutMarks | undefined)
   return { model: family.displayName, ...(brand ? { brand } : {}) };
 }
 
+/**
+ * The chat as the root agent, with one child per sub-agent. Running agents' times advance from `now`. A helper shows
+ * its model's logo, a saved agent its avatar. Helpers run on the chat's model, so the chat shows the same one.
+ */
 export function fanoutRoot(view: DelegationView, now: number, marks?: FanoutMarks): AgentFanoutAgent {
   const advance = view.live && view.receivedAt !== undefined ? Math.max(0, now - view.receivedAt) : 0;
   const agents = view.entries.map((entry): AgentFanoutAgent => ({

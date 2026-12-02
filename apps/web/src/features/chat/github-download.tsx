@@ -5,6 +5,7 @@ import { MessageResponse, MessageTableViewport } from '@tulipfarm/sprout/message
 import { apiOrigin } from '@/lib/auth';
 import { KnowledgeCitation, knowledgeCitationId } from './knowledge-citation';
 
+// Matches the knowledge search tool's reconnect link for stale GitHub access.
 export const githubReconnectHref = '#github-reconnect';
 
 function DownloadLink({ path, children }: { path: string; children: ReactNode }) {
@@ -68,6 +69,7 @@ function DownloadLink({ path, children }: { path: string; children: ReactNode })
   );
 }
 
+/** The workflow id of an in-app workflow page path in this workspace, or null. */
 export function workflowPath(href: string, workspaceSlug: string) {
   const prefix = `/${encodeURIComponent(workspaceSlug)}/workflows/`;
   const id = href.startsWith(prefix) ? href.slice(prefix.length) : '';
@@ -87,6 +89,7 @@ export function GitHubChatResponse({
   children: string;
   task?: boolean;
   streaming?: boolean;
+  /** Wraps the reply's tables in a chat viewport, bounded when the reply also shows table rows. */
   boundedTables?: boolean;
 }) {
   const prefix = `/v1/workspaces/${workspaceId}/github/${task ? 'tasks' : 'chats'}/${chatId}/downloads/`;

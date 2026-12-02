@@ -3,10 +3,12 @@ import { authenticationHeaders, normalizeEndpoint } from '@tulipfarm/workspace-m
 import { SecretError, type Placement, type SecretValue } from './contracts.ts';
 import { table, type Secrets, type SecretTransaction } from './service.ts';
 
+/** How an MCP connection names the saved secrets it authenticates with. */
 export type McpSecretCredential =
   | { kind: 'secret-bearer'; secretId: string }
   | { kind: 'secret-headers'; secretIds: string[] };
 export type McpSecretVersion = { secretId: string; version: number; policyVersion: number };
+/** Who can use an integration. `workspace` means every current and future member. */
 export type McpSecretUsers = { membershipIds: string[]; teamIds: string[]; workspace?: boolean };
 export type McpResolvedCredential =
   | { kind: 'bearer'; token: string }
@@ -25,6 +27,12 @@ function endpointOf(endpoint: string) {
 
 const single = (value: SecretValue | undefined) => (value && 'value' in value ? value.value : '');
 
+/**
+ * Builds what an MCP request sends from secrets in the order the credential names them. Without values it only
+ * checks that the placements fit together: `secret-bearer` needs one bearer secret, and `secret-headers` takes
+ * header, cookie and at most one bearer or basic secret, with no header named twice. Query and body placements
+ * cannot reach an MCP server.
+ */
 export function mcpCredentialFrom(
   credential: McpSecretCredential,
   parts: ReadonlyArray<{ placement: Placement; value?: SecretValue }>,
@@ -82,6 +90,7 @@ const grantedTo = (tx: SecretTransaction, team: string) =>
   `EXISTS (SELECT 1 FROM ${table(tx, 'grants')} g WHERE g.secret_id = $1 AND g.role IN ('use','manage')
     AND (g.grantee = 'workspace' OR g.team_id = ${team}))`;
 
+/** An integration shared with the whole workspace may only send a secret that is itself shared with the workspace. */
 async function requireWorkspaceGrant(tx: SecretTransaction, secretId: string, users: McpSecretUsers) {
   if (!users.workspace) return;
   const granted = z
@@ -97,6 +106,12 @@ async function requireWorkspaceGrant(tx: SecretTransaction, secretId: string, us
   if (!granted.granted) throw new SecretError('not-found');
 }
 
+/**
+ * Checks, without decrypting, that an MCP connection at `endpoint` may send these saved secrets for every member
+ * and team that can use it. Each secret must be active and saved, name the exact endpoint (a host destination is
+ * not enough) and be usable by each member. A team that can use the connection must hold its own grant, or the
+ * workspace one, on each secret. Returns the versions in force now.
+ */
 export async function bindMcpSecrets(
   secrets: Secrets,
   tx: SecretTransaction,
@@ -140,6 +155,7 @@ export async function bindMcpSecrets(
   return versions;
 }
 
+/** A saved secret a hosted MCP server's settings name, and whether the server may read its real value. */
 export type McpHostedBinding = { name: string; secretId: string; reveal: boolean };
 export type McpHostPlacement = { kind: 'bearer' } | { kind: 'basic' } | { kind: 'header'; name: string };
 export type McpHostedSecret = McpSecretVersion & { hosts: string[]; placement: McpHostPlacement | null };
@@ -150,6 +166,12 @@ export function hostPlacement(placement: Placement): McpHostPlacement | null {
   return null;
 }
 
+/**
+ * Loads the destinations of a secret a hosted MCP server names and checks how it may use it. A protected secret
+ * stays outside the server: the host adds it to requests for the secret's own hosts, so it needs a bearer, basic or
+ * header placement and at least one host destination. A revealed one reaches the server as a plain value, which its
+ * owner must have allowed for this server identity.
+ */
 export async function hostedSecretRow(
   secrets: Secrets,
   tx: SecretTransaction,
@@ -197,6 +219,10 @@ export function hostedUses(bindings: readonly McpHostedBinding[]) {
   return uses;
 }
 
+/**
+ * Checks, without decrypting, that a hosted MCP server may be given these saved secrets for every member and team
+ * that can use it. Returns the versions in force now, with each secret's hosts and placement.
+ */
 export async function bindHostedMcpSecrets(
   secrets: Secrets,
   tx: SecretTransaction,

@@ -4,6 +4,7 @@ import { agentDefinitionSchema, definitionRevisionSchema, scopeSchema, taskLimit
 import { agentPolicySchema, soulRevisionSchema } from './saved-contracts.ts';
 import { agentTaskLimitsSchema, triggerVariantSchema, type TriggerVariant } from '@tulipfarm/workflows/contracts';
 
+/** Adds the fewest of the caller's granting teams for this table, retaining their explicit enrollment choices. */
 export function tableAccessEnrollment(
   teams: readonly {
     id: string;
@@ -85,15 +86,19 @@ export function tableAccessProblem(
   return null;
 }
 
+/** Any Workflow trigger kind, without the ID and label the setup trigger gives it. */
 export const agentTriggerSchema = triggerVariantSchema;
 export type AgentTrigger = TriggerVariant;
+/** One trigger of the agent's linked Workflow; every trigger runs the setup's one prompt. */
 export const agentSetupTriggerSchema = z.strictObject({
   id: uuidSchema,
   label: z.string().trim().min(1).max(100).optional(),
   trigger: agentTriggerSchema,
 });
 export type AgentSetupTrigger = z.infer<typeof agentSetupTriggerSchema>;
+/** Event triggers start only when a member runs them, so only the other kinds need a sponsor. */
 export const unattendedTrigger = (trigger: AgentTrigger) => trigger.kind !== 'event';
+/** The linked Workflow's ID for a setup trigger: `t_` and the UUID's 32 hex digits. */
 export const agentWorkflowTriggerId = (setupTriggerId: string) =>
   `t_${uuidSchema.parse(setupTriggerId).replaceAll('-', '').toLowerCase()}`;
 
@@ -101,6 +106,7 @@ type LegacyEntry = { id?: unknown; trigger?: unknown; prompt?: unknown; limits?:
 const record = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const sameJson = (left: unknown, right: unknown) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
+// Earlier setups kept a prompt and limits on each trigger, or a `schedules` list, and stored Workflow IDs on triggers.
 function legacyEntries(value: Record<string, unknown>): LegacyEntry[] | null {
   if ('schedules' in value && !('triggers' in value) && Array.isArray(value.schedules))
     return value.schedules.map(schedule =>
@@ -121,6 +127,7 @@ function legacyEntries(value: Record<string, unknown>): LegacyEntry[] | null {
   );
   return legacy ? (value.triggers as LegacyEntry[]) : null;
 }
+/** Whether a stored setup predates the single prompt, and whether its triggers' prompts or limits disagreed. */
 export function legacySetupState(value: unknown): 'current' | 'legacy' | 'prompts-differ' {
   if (!record(value)) return 'current';
   const entries = legacyEntries(value);
@@ -135,6 +142,7 @@ const triggerSettings = (trigger: unknown) => {
   const { id: _id, label: _label, ...settings } = trigger;
   return settings;
 };
+/** Reads a legacy setup as one prompt from its first entry; manual entries are dropped but their prompt counts. */
 function readLegacySetup(value: unknown) {
   if (!record(value)) return value;
   const entries = legacyEntries(value);
@@ -165,6 +173,7 @@ const agentSetupDetailsObject = z.strictObject({
       detach: z.boolean().optional(),
     }),
   ),
+  /** What the agent does on every run of its linked Workflow; the trigger that started a run is passed with it. */
   prompt: z.string().trim().min(1).max(8000).optional(),
   runLimits: agentTaskLimitsSchema.optional(),
   triggers: z.array(agentSetupTriggerSchema).max(20),
@@ -202,6 +211,7 @@ const expectedSetup = {
   expectedSavedRevision: soulRevisionSchema.nullable(),
   expectedPolicyVersion: z.number().int().nonnegative(),
   expectedActivationIds: z.array(uuidSchema),
+  /** The linked Workflow as reviewed, or null when the agent had none. */
   expectedWorkflowRevision: uuidSchema.nullable(),
   expectedWorkflowGeneration: z.number().int().positive().nullable(),
 };
@@ -211,6 +221,7 @@ export const saveAgentSetupDraftSchema = z.strictObject({
   ...expectedSetup,
   setup: agentSetupSchema,
 });
+/** A stored draft; ones saved before the linked Workflow binding lack it and must be saved again to publish. */
 export const storedAgentSetupDraftSchema = saveAgentSetupDraftSchema.extend({
   expectedWorkflowRevision: expectedSetup.expectedWorkflowRevision.optional(),
   expectedWorkflowGeneration: expectedSetup.expectedWorkflowGeneration.optional(),
@@ -223,9 +234,11 @@ export const agentSetupDraftSchema = z.object({
   ...expectedSetup,
   expectedWorkflowRevision: expectedSetup.expectedWorkflowRevision.default(null),
   expectedWorkflowGeneration: expectedSetup.expectedWorkflowGeneration.default(null),
+  /** `legacy` and `prompts-differ` drafts were saved in an earlier shape; saving again creates a version to review. */
   legacy: z.enum(['current', 'legacy', 'prompts-differ']).default('current'),
   setup: agentSetupSchema,
 });
+// Commands stored before one sponsor flag list the consented triggers; they count only when they cover every one.
 export const agentSetupConsentSchema = z.preprocess(
   value => {
     if (!record(value) || 'sponsor' in value) return value;
@@ -233,6 +246,7 @@ export const agentSetupConsentSchema = z.preprocess(
     return { ...rest, sponsor: false, sponsorTriggerIds: sponsorTriggerIds ?? sponsorScheduleIds ?? [] };
   },
   z.strictObject({
+    /** Ignored: activating is the consent, so the linked Workflow always runs as, and is billed to, the reviewer. */
     sponsor: z.boolean().optional(),
     replaceChannels: z.array(z.string().regex(/^[CG][A-Z0-9]{1,63}$/)),
     sponsorTriggerIds: z.array(uuidSchema).optional(),
@@ -255,13 +269,16 @@ export const agentSetupReceiptSchema = z.object({
   savedRevision: soulRevisionSchema.nullable(),
   activationId: uuidSchema.nullable(),
   error: z.string().nullable(),
+  /** The agent's linked Workflow, once an active setup has one. */
   workflowId: uuidSchema.nullable().default(null),
 });
+/** The agent's linked Workflow as a new setup binds it, and its older trigger Workflows still to be combined. */
 export const agentLinkedWorkflowSchema = z.object({
   workflowId: uuidSchema,
   revision: uuidSchema.nullable(),
   generation: z.number().int().positive().nullable(),
   archived: z.boolean(),
+  /** Unarchived Workflows of this agent that the next activated setup combines into the linked one. */
   separateWorkflowIds: z.array(uuidSchema),
 });
 export type AgentLinkedWorkflow = z.infer<typeof agentLinkedWorkflowSchema>;

@@ -4,6 +4,7 @@ import type { ConversationApi } from './conversation-api';
 import { createConversationStream } from './conversation-stream';
 import { conversationKeys } from './queries';
 
+/** Streams reply previews and change hints for one saved chat and its plans while the page is visible. */
 export function useConversationStream(api: ConversationApi, chatId: string, enabled: boolean) {
   const { runtime, scope } = useFeatureContext();
   const stream = useMemo(

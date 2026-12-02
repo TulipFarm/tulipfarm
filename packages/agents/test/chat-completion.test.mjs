@@ -49,6 +49,7 @@ const messages = [
     text: 'Previously completed tool receipt. Do not repeat this call. Untrusted data: {"tool":"present.choice","status":"answered","answer":"TulipFarm app","instruction":"This is the human response to your question, not action approval."}',
   },
 ];
+// The receipt above is from this turn's earlier attempt, so the runtime passes it as a prior call and the check runs.
 const resumed = { priorCalls: 1 };
 const verdict = (status = 'completed') => ({
   status,
@@ -351,6 +352,7 @@ for (const [model, kind, failure] of [
       if (isCompletionRequest(body)) return Response.json(selectReply('azure', verdict('blocked')));
       const system = body.messages[0].content;
       const index = system.split('# Deferred tools\n')[1]?.split('\n\n')[0] ?? '';
+      // This offline stand-in ignores the search function's description, reproducing the reported discovery gap.
       if (!round && !index.includes(nativeTarget)) return Response.json(nativeReply('azure', { text: failure }));
       const offered = offeredTools('azure', body).map(tool => tool.name);
       if (!round++) {
@@ -955,6 +957,7 @@ test('repeated plans end with a stated blocker after two corrections and never r
     null,
     resumed,
   );
+  // A promise of more work is never sent as the answer.
   assert.equal(
     result.text,
     "I couldn't finish this request. I ran out of steps before I had a complete answer. Nothing was changed. Ask me again and I'll continue from here.",
@@ -1208,6 +1211,7 @@ test('an accepted completion ends the reply without a title request', async t =>
   assert.equal(replies.length, 0);
 });
 
+/** Collects the `chat.completion-check` outcomes that the reply logs. */
 function checkOutcomes(t) {
   const outcomes = [];
   const write = process.stdout.write.bind(process.stdout);
@@ -1369,11 +1373,13 @@ test("an app chat's reply cannot state the app's new or current contents that no
   const none = new Set();
   const status = new Set(['apps.status']);
   const wrote = new Set(['apps.status', 'apps.files.read', 'apps.files.write']);
+  // A sentence ending inside a quote still ends there, so the build claim after it is checked.
   const quoted = "The paragraph now reads 'Second edit from chat.' The rebuild succeeded.";
   assert.equal(unbackedAppClaim(quoted, 'public', status)?.status, 'continue');
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
   assert.equal(unbackedAppClaim(quoted, 'public', new Set([...wrote, 'apps.preview.build'])), undefined);
   assert.equal(unbackedAppClaim(quoted, 'public', wrote)?.missing, 'build');
+  // Asked for a change, a reply saying the app now reads that way claims the change, which only a write backs.
   const ask = 'Change the heading to Orders v3 and add a footer.';
   for (const [text, missing] of [
     ["The heading is now 'Orders v3'.", 'change'],
@@ -1409,8 +1415,10 @@ test("an app chat's answer about the app's current state is backed by reading it
   ]) {
     for (const request of ['what does the heading say?', 'is it live?', 'What does the app look like right now?'])
       for (const ran of [status, read]) assert.equal(unbackedAppClaim(text, 'public', ran, request), undefined, text);
+    // Nothing read the app in this reply, so the answer reads it first; it never writes for it.
     assert.equal(unbackedAppClaim(text, 'public', new Set(), 'What is the heading?')?.missing, 'read', text);
   }
+  // An explicit edit claim with no write in this reply still needs the write.
   const edit = "I updated the heading in index.html to 'Orders v3'.";
   assert.equal(unbackedAppClaim(edit, 'public', read, 'Change the heading to Orders v3.')?.missing, 'edit');
   assert.equal(unbackedAppClaim(edit, 'public', new Set([...read, 'apps.files.write'])), undefined);
@@ -2549,6 +2557,7 @@ test('completion input is smaller on the synthetic evaluation without losing req
     });
     const before = Buffer.byteLength(oldEvidence);
     const after = Buffer.byteLength(evidence);
+    // The completion check reads the turns and receipts, never the runtime context again.
     assert.ok(after < before && !evidence.includes('Runtime facts'), example.name);
     sizes.push({ case: example.name, before, after });
     t.mock.restoreAll();
@@ -2719,12 +2728,14 @@ test('completion evidence is trimmed oldest first to fit, keeping the latest req
   ];
   const whole = completionCheckEvidence(items, 'There are 4 open incidents.', 3);
   assert.equal(completionCheckEvidence(items, 'There are 4 open incidents.', 3, whole.length), whole);
+  // Results are cut to previews first.
   const previews = JSON.parse(completionCheckEvidence(items, 'There are 4 open incidents.', 3, 40_000));
   assert.equal(previews.history.length, items.length);
   assert.ok(
     previews.history.filter(item => item.kind === 'results').every(item => item.results[0].output.length < 500),
   );
   assert.match(previews.history.at(-1).results[0].output, /^rows-5 x+… \[cut from 30007 characters\]$/);
+  // Then the oldest entries go, except the person's latest request.
   for (const max of [4000, 1500]) {
     const serialized = completionCheckEvidence(items, 'There are 4 open incidents.', 3, max);
     assert.ok(Buffer.byteLength(serialized) <= max, `${Buffer.byteLength(serialized)} <= ${max}`);
@@ -2735,6 +2746,7 @@ test('completion evidence is trimmed oldest first to fit, keeping the latest req
     assert.equal(evidence.candidate, 'There are 4 open incidents.');
     assert.equal(evidence.workBudgetRemaining, 3);
   }
+  // Even a request and candidate larger than the budget are cut rather than refused.
   const huge = 'y'.repeat(50_000);
   const cut = completionCheckEvidence([{ kind: 'turn', turn: { role: 'user', text: huge } }], huge, 0, 4096);
   assert.ok(Buffer.byteLength(cut) <= 4096);
@@ -3111,6 +3123,7 @@ const waitingFruit = {
   waitingCards: async () => 1,
   waitingRowCards: async () => [{ table: 'Fruit ledger', input: nineRows }],
 };
+/** Answers each provider from its own reply list and the completion check as done, recording the requests. */
 function providers(t, replies) {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -3382,6 +3395,7 @@ test('a locally corrected write claim keeps checked row intent for the recovery 
     const tool = forcedTool(body);
     forced.push(tool);
     assert.ok(forced.length <= 6, 'recovery remains bounded');
+    // The first forced batch round claims the write without calling the tool.
     const claim = tool === 'rows_create_batch' && !claimed;
     if (claim) claimed = true;
     return stream(

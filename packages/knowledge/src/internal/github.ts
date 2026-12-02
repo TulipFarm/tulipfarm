@@ -71,12 +71,19 @@ const cursorSchema = z.strictObject({
   index: z.number().int().min(0).max(githubCorpusLimits.repositories),
   page: githubCorpusCursorTokenSchema.nullable(),
   after: z.string().max(1200).nullable(),
+  // Progress counter only. A pass has no page cap; the stuck-loop guard rejects a cursor that repeats.
   pages: z.number().int().min(0),
+  // Repositories set aside for the rest of this pass after a failure of their own. They are retried on the next pass.
   isolated: z.record(z.string().max(20), z.string().max(64)).optional(),
+  // A full pass lists and sweeps everything; an incremental pass lists only what changed since each repository's mark.
   mode: z.enum(['full', 'incremental']).optional(),
+  // Per repository, where its last completed listing ended. Kept across passes.
   marks: z.record(z.string().max(20), markSchema).optional(),
+  // The mark the repository being listed has reached so far; it becomes its mark once the repository's listing completes.
   pending: markSchema.optional(),
+  // The repository being listed again from its start after its saved listing cursor stopped working.
   restarted: z.string().max(20).optional(),
+  // When the last full pass completed, and whether an incremental listing asked for the next pass to be full.
   reconciledAt: z.iso.datetime().optional(),
   reconcile: z.boolean().optional(),
 });
@@ -95,6 +102,7 @@ function mergeMark(base: GitHubRepositoryMark | undefined, next: GitHubRepositor
     ...(discussions ? { discussions } : {}),
   });
 }
+// Item failures that a later read may clear. Incremental passes re-read these, since an unchanged item is not listed.
 const retryableItemFailures = [
   'transient',
   'invalid-response',
@@ -140,7 +148,9 @@ const readerSchema = z.object({
 });
 type Source = z.infer<typeof sourceSchema>;
 type Repository = z.infer<typeof repositorySchema>;
+// A repository the account cannot read. Content stays retained but hidden; other repositories keep syncing.
 const repositoryDenials = ['forbidden'];
+// A credential that cannot prove anything. Another linked account of the same reader may still prove access.
 const credentialDenials = [
   'unauthenticated',
   'insufficient-scope',
@@ -158,32 +168,49 @@ const skippable = [
   'source-changed',
   'response-too-large',
 ];
+// For the owner's sync, a private repository the connection's scopes cannot read needs permission rather than failing
+// the whole source.
 const ownerDenials = [...repositoryDenials, 'insufficient-scope'];
 const ownerDenied = (error: unknown): error is GitHubCorpusError =>
   error instanceof GitHubCorpusError && ownerDenials.includes(error.code);
+// Failures that stay with one item or repository so the rest of the pass continues.
 const isolatable = (error: unknown): error is GitHubCorpusError =>
   error instanceof GitHubCorpusError && ['transient', 'invalid-response', 'response-too-large'].includes(error.code);
+// Failures of the connection, its credential or its selection, which no other repository could list past.
 const sourceFailures = [...credentialDenials, 'not-configured', 'rate-limited', 'invalid-selection'];
+/**
+ * Whether a repository's listing failed on its own: any GitHub failure but the source's. Such a repository is set aside
+ * for the rest of the pass and listed again from its start on the next, so one unlistable repository never stops or
+ * resets the others.
+ */
 const repositoryFailure = (error: unknown): error is GitHubCorpusError =>
   error instanceof GitHubCorpusError && !sourceFailures.includes(error.code);
 const rateLimited = (error: unknown): error is GitHubCorpusError =>
   error instanceof GitHubCorpusError && error.code === 'rate-limited';
 const leaseMs = 15 * 60_000;
 export type GitHubSyncOptions = {
+  // Wall time one run spends on listing pages and sweep batches before it checkpoints and hands over.
   runBudgetMs: number;
+  // Items fetched and indexed at the same time within one page or batch.
   concurrency: number;
+  // How often a progressing run extends its 15-minute lease.
   leaseRenewMs: number;
+  // How long a source that finished cleanly waits before its next pass; webhooks start it sooner. A full pass is also
+  // due once the last one is this old, so missed events and silent deletions are caught at this pace.
   idleRecheckMs: number;
   sleep: (ms: number) => Promise<void>;
   random: () => number;
 };
 export type GitHubProcessOptions = { heartbeat?: () => void; signal?: AbortSignal };
 
+// An item's read, or the error reading it, from a read the caller already made.
 type Supplied = GitHubItemRead | { error: unknown };
 type FilePart = { nativeId: string; path: string | null; run: (supplied?: Supplied) => Promise<void> };
+// A file's later parts carry a `/p/<part>/` prefix before the path; its first part has the plain native ID.
 const filePart = (nativeId: string) => Number(/^(?:doc|code):[0-9]+:\/p\/([0-9]+)\//.exec(nativeId)?.[1] ?? 1);
 const fileOf = (nativeId: string) => nativeId.replace(/^((?:doc|code):[0-9]+:)\/p\/[0-9]+\//, '$1');
 
+// Runs operation over items with at most limit in flight. After the first failure no new item starts.
 async function bounded<T>(items: readonly T[], limit: number, operation: (item: T) => Promise<void>) {
   const done = items.map(() => false);
   let next = 0;
@@ -204,6 +231,7 @@ async function bounded<T>(items: readonly T[], limit: number, operation: (item: 
   return { completed: prefix === -1 ? items.length : prefix, failure };
 }
 
+// An optional cutoff only narrows history; it can be any past date.
 const cutoffValid = (after: string | null | undefined, now: number) => !after || Date.parse(after) <= now;
 const itemKinds: Record<GitHubCorpusKind, string> = {
   code: 'code',
@@ -217,6 +245,7 @@ const corpusKinds = Object.fromEntries(Object.entries(itemKinds).map(([kind, ite
   string,
   GitHubCorpusKind
 >;
+// Listing records a kind the connection cannot read as one marker item with this failure; it is never a document.
 const deniedFailure = 'denied';
 
 export function createGitHubKnowledge({
@@ -245,6 +274,7 @@ export function createGitHubKnowledge({
   };
   const sweepBatch = githubCorpusLimits.listPageSize;
   const corpus = createGitHubCorpusAdapter(provider);
+  // The host admits two parser processes at once; concurrent item fetches wait for a free one instead of failing.
   async function parse(input: Parameters<typeof parseDocument>[0]) {
     for (let attempt = 1; ; attempt++) {
       try {
@@ -255,6 +285,7 @@ export function createGitHubKnowledge({
       }
     }
   }
+  // Transient permission checks retry with jittered backoff; only a real denial marks a repository unavailable.
   async function retryTransient<T>(operation: () => Promise<T>) {
     for (let attempt = 1; ; attempt++) {
       try {
@@ -290,7 +321,9 @@ export function createGitHubKnowledge({
   }
   const authority = { requireExternalSource, requireExternalProof } satisfies Partial<KnowledgeOptions>;
   const store = createKnowledgeStore({ runtime, ...authority });
+  // Common migration 0005 adds `github_items.path`; a workspace not yet migrated keeps working without it.
   const storesPath = (tx: Tx) => ((tx as { commonVersion?: number }).commonVersion ?? 0) >= 5;
+  // A workspace at its document limit refuses every new document, so reading one from GitHub would only be wasted.
   const documentsFull = async (tx: Tx) =>
     z
       .object({ documents: z.coerce.number() })
@@ -303,6 +336,7 @@ export function createGitHubKnowledge({
           )
         ).rows[0] ?? { documents: 0 },
       ).documents >= knowledgeLimits.documents;
+  // An item with no document waits, marked resource-limited, without a read while the workspace is full.
   const waitsForRoom = async (tx: Tx, sourceId: string, nativeId: string, documentId: string) => {
     if ((await tx.client.query(`SELECT 1 FROM ${table(tx, 'documents')} WHERE id=$1`, [documentId])).rowCount)
       return false;
@@ -313,6 +347,8 @@ export function createGitHubKnowledge({
     );
     return true;
   };
+  // Common migration 0006 allows commit items and records each repository's indexed commit head; until a workspace
+  // is migrated, its sources index every selected kind except commits.
   const storesCommits = (tx: Tx) => ((tx as { commonVersion?: number }).commonVersion ?? 0) >= 7;
   const storesOwner = (tx: Tx) => ((tx as { commonVersion?: number }).commonVersion ?? 0) >= 48;
   const storesForks = (tx: Tx) => ((tx as { commonVersion?: number }).commonVersion ?? 0) >= 126;
@@ -333,6 +369,7 @@ export function createGitHubKnowledge({
       return operation(tx, actor);
     });
   }
+  /** Read-only callbacks take the workspace authorization lock shared, so they never queue behind or block other reads. */
   function memberRead<T>(workspaceId: string, userId: string, operation: (tx: Tx, actor: HumanActor) => Promise<T>) {
     return memberTransaction(workspaceId, userId, operation, false);
   }
@@ -368,6 +405,7 @@ export function createGitHubKnowledge({
       throw new AccessDenied();
     return value;
   }
+  // The owner's account for the source's GitHub identity. Reconnecting keeps the account ID and bumps its generation.
   async function ownerAccount(tx: Tx, s: Pick<Source, 'owner_membership_id' | 'binding'>) {
     return z
       .object({ id: uuidSchema, generation: z.number().int(), login: z.string().nullable(), live: z.boolean() })
@@ -389,6 +427,8 @@ export function createGitHubKnowledge({
       connection: account?.live ? ('connected' as const) : ('reconnect-required' as const),
     };
   }
+  // Kinds that the latest listing could not read, per repository. A marker not listed again by the last completed
+  // pass no longer applies.
   async function deniedKinds(tx: Tx, sourceId: string) {
     const denied = new Map<string, Set<GitHubCorpusKind>>();
     for (const row of z.array(z.object({ repository_id: z.string(), kind: z.string() })).parse(
@@ -531,6 +571,7 @@ export function createGitHubKnowledge({
       return dto(tx, prior);
     });
     if (replay) return replay;
+    // Every repository the account can read is added by the source's own sync passes, so nothing is inspected up front.
     const inspected =
       input.selection.scope === 'all'
         ? await provider.discover(workspaceId, userId, input.accountId).then(({ binding }) => ({
@@ -653,6 +694,9 @@ export function createGitHubKnowledge({
     );
     await invalidate(tx, sourceId, repositoryId);
   }
+  // A repository in an all-repositories source is owned by another live source of the same owner that names it, so
+  // the all-repositories source skips it. The other source must reach every member of the all-repositories source,
+  // and its GitHub account must not be disconnected. Yields the owning source's ID and title, lowest ID first.
   const ownerOf = (tx: Tx, sourceSql: string, repositorySql: string) =>
     `SELECT o.id AS owner_id,og.title AS owner_title FROM ${table(tx, 'sources')} a
     JOIN ${table(tx, 'github_sources')} ag ON ag.source_id=a.id AND ag.selection->>'scope'='all'
@@ -677,6 +721,8 @@ export function createGitHubKnowledge({
     );
     return new Map(rows.map(row => [row.repository_id, { sourceId: row.owner_id, title: row.owner_title }]));
   }
+  // Withdraws what an all-repositories source still holds for repositories another source now owns: their documents
+  // leave search, their access evidence ends and their commit history is read again if they return. Idempotent.
   async function yieldOwned(tx: Tx, sourceId: string) {
     const ids = [...(await owned(tx, sourceId)).keys()];
     if (!ids.length) return ids;
@@ -709,6 +755,9 @@ export function createGitHubKnowledge({
       );
     return ids;
   }
+  // A chosen-repository source of the owner gained or lost these repositories. Each of the owner's all-repositories
+  // sources holding one of them gives up what is now owned elsewhere and restarts its pass, which lists every handed-back
+  // repository from the start.
   async function handOver(tx: Tx, ownerMembershipId: string, repositoryIds: readonly string[]) {
     if (!repositoryIds.length) return;
     const affected = z.array(z.object({ source_id: uuidSchema, cursor: cursorSchema })).parse(
@@ -738,6 +787,8 @@ export function createGitHubKnowledge({
       );
     }
   }
+  // Copies a still-current authoritative repository check onto each current document revision. Expiry is never extended.
+  // A proof that already matches is left as it is, so projecting the same check again writes nothing.
   async function project(tx: Tx, sourceId: string, repositoryId: string, membershipId?: string, documentId?: string) {
     await tx.client.query(
       `INSERT INTO ${table(tx, 'access_proofs')} AS proof (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at)
@@ -783,6 +834,7 @@ export function createGitHubKnowledge({
         const again = await replayed(tx, s);
         if (again) return again;
         if (s.state === 'removed') throw new KnowledgeError('conflict');
+        // Retry rebinds to the owner's current account for the same GitHub identity; the next sync re-checks every repository.
         const rebound =
           input.action === 'retry'
             ? z
@@ -855,6 +907,9 @@ export function createGitHubKnowledge({
       true,
     );
   }
+  // Replaces the source's kinds, opt-out patterns, optional cutoff and excluded repositories, then starts a new pass.
+  // Content of newly excluded repositories and kinds is withdrawn at once; the pass withdraws anything the new
+  // patterns or cutoff leave out, and re-imports whatever is included again.
   async function settings(workspaceId: string, userId: string, sourceId: string, value: unknown) {
     denyMcpEgress();
     sourceId = uuidSchema.parse(sourceId);
@@ -939,6 +994,7 @@ export function createGitHubKnowledge({
           [sourceId, newlyExcluded, kinds],
         );
         for (const repositoryId of newlyExcluded) await invalidate(tx, sourceId, repositoryId);
+        // Commits left coverage, so a later pass that brings them back must list the whole history again.
         if (storesCommits(tx))
           await tx.client.query(
             `UPDATE ${table(tx, 'github_repositories')} SET commit_head=NULL WHERE source_id=$1 AND ($2 OR repository_id=ANY($3::text[]))`,
@@ -954,6 +1010,7 @@ export function createGitHubKnowledge({
       true,
     );
   }
+  // One authoritative repository check with the reader's own linked GitHub accounts. Failures never renew evidence.
   async function check(workspaceId: string, actor: HumanActor, sourceId: string, repositoryId: string, owner: boolean) {
     const captured = await memberTransaction(
       workspaceId,
@@ -1135,6 +1192,12 @@ export function createGitHubKnowledge({
     denyMcpEgress();
     return renew(workspaceId, userId, uuidSchema.parse(sourceId), 20, false);
   }
+  /**
+   * Sources ready for a pass. `changes` names repositories GitHub reported as changed: their sources become due now,
+   * and a source mid-pass runs again as soon as that pass ends. An all-repositories source is due whenever its account
+   * gains or loses a repository, since a new repository has no row until its next pass adds it. Failed and rate-limited
+   * sources keep their backoff.
+   */
   async function due(workspaceId: string, changes?: GitHubKnowledgeChanges): Promise<GitHubKnowledgeWork[]> {
     return transaction(
       workspaceId,
@@ -1209,7 +1272,9 @@ export function createGitHubKnowledge({
       'read',
     );
   }
+  // Lease tokens, each with the owner it last authorized. The sync clears its token at every batch boundary.
   const authorized = new Map<string, string>();
+  /** The owner's membership and source access are checked once per batch; the lease is checked on every step. */
   async function fenced<T>(
     work: GitHubKnowledgeWork,
     token: string,
@@ -1243,6 +1308,7 @@ export function createGitHubKnowledge({
     );
     await tx.client.query(`DELETE FROM ${table(tx, 'access_proofs')} WHERE document_id=$1`, [documentId]);
   }
+  // Concurrent items of one repository share a single owner check; parallel checks would supersede each other.
   const proofs = new Map<string, Promise<void>>();
   async function ensureOwnerProof(work: GitHubKnowledgeWork, token: string, repositoryId: string) {
     const key = `${work.workspaceId}:${work.sourceId}:${repositoryId}`;
@@ -1256,6 +1322,7 @@ export function createGitHubKnowledge({
       if (proofs.get(key) === next) proofs.delete(key);
     }
   }
+  // The owner's last repository check is still good for more than a minute, so a new one would only repeat it.
   async function ownerFresh(tx: Tx, sourceId: string, repositoryId: string, membershipId: string) {
     return !!(
       await tx.client.query(
@@ -1275,6 +1342,8 @@ export function createGitHubKnowledge({
     if (!captured.fresh && !(await check(work.workspaceId, captured.actor, captured.sourceId, repositoryId, true)))
       throw new GitHubCorpusError('forbidden');
   }
+  // Records one listed item and indexes it unless its listed revision is already published. `supplied` is the item's
+  // read, or the error reading it, when the caller has already read it; otherwise the item is fetched.
   async function ingest(
     work: GitHubKnowledgeWork,
     token: string,
@@ -1284,6 +1353,7 @@ export function createGitHubKnowledge({
   ) {
     if (await admit(work, token, s, item)) await complete(work, token, s, item, supplied);
   }
+  // The listed parts of one file: every part that needs a read is read from a single download of the file.
   async function ingestFile(
     work: GitHubKnowledgeWork,
     token: string,
@@ -1301,6 +1371,9 @@ export function createGitHubKnowledge({
         });
     await readParts(work, s, items[0]?.repositoryId ?? '', needed, progress);
   }
+  // Hands each part its read from one pass over the file, from the first part needed. A part the pass did not reach is
+  // gone from the file; an error that ends the pass is every remaining part's error. An error a part's own handling
+  // throws stops the pass and is not handed to the other parts.
   async function readParts(
     work: GitHubKnowledgeWork,
     s: Source,
@@ -1352,8 +1425,10 @@ export function createGitHubKnowledge({
       await progress();
     }
   }
+  // Records one listed item; true when it still needs a read.
   async function admit(work: GitHubKnowledgeWork, token: string, s: Source, item: GitHubItemObservation) {
     const documentId = identity(`${s.source_id}:github:${item.nativeId}`);
+    // One transaction records the item and reads its published revision, since an unchanged item needs nothing more.
     const previous = await fenced(work, token, async tx => {
       const prior = z
         .object({ source_revision: z.string(), failure: z.string().nullable() })
@@ -1383,6 +1458,7 @@ export function createGitHubKnowledge({
         ],
       );
       if (item.coverage !== 'supported') return undefined;
+      // A revision whose document was too large stays too large; reading it again only downloads it again.
       if (prior?.source_revision === item.sourceRevision && prior.failure === 'too-large') return 'too-large' as const;
       if (await waitsForRoom(tx, s.source_id, item.nativeId, documentId)) return 'full' as const;
       return z
@@ -1414,6 +1490,7 @@ export function createGitHubKnowledge({
       ))
     );
   }
+  // Reads, stores and publishes one admitted item, recording a failure that belongs to the item alone on it.
   async function complete(
     work: GitHubKnowledgeWork,
     token: string,
@@ -1439,6 +1516,7 @@ export function createGitHubKnowledge({
       if (read.nativeId !== item.nativeId || read.repositoryId !== item.repositoryId)
         throw new GitHubCorpusError('source-changed');
       if (read.sourceRevision !== item.sourceRevision) {
+        // GitHub moved on after listing. Index the fetched revision now; the item row follows what was read.
         const current = await fenced(work, token, async tx => {
           await tx.client.query(
             `UPDATE ${table(tx, 'github_items')} SET source_revision=$3,failure=NULL WHERE source_id=$1 AND native_id=$2`,
@@ -1611,6 +1689,7 @@ export function createGitHubKnowledge({
             : 'provider',
         error instanceof KnowledgeParseError ? error.diagnostics : undefined,
       );
+      // The failure stays with this item. Denials and source-level faults still stop the run.
       if (
         denial(error) ||
         error instanceof AccessDenied ||
@@ -1620,6 +1699,11 @@ export function createGitHubKnowledge({
         throw error;
     }
   }
+  // Adds every repository the owner's account can now read to an all-repositories source. Repositories the member
+  // excluded keep their row and stay excluded; repositories another all-repositories source of the member holds are
+  // left to it. A repository a chosen-repository source owns gets a row so settings can name that source, but is skipped.
+  // Forks are never indexed: each gets an excluded row marked as a fork, which settings cannot include. A repository
+  // already followed that is now listed as a fork is withdrawn, and one that is no longer a fork is included again.
   async function follow(work: GitHubKnowledgeWork, token: string, s: Source) {
     const found = new Map<string, GitHubRepository>();
     const forks = new Map<string, GitHubRepository>();
@@ -1689,6 +1773,8 @@ export function createGitHubKnowledge({
           )
           .map(row => row.repository_id),
       );
+      // Rows stored before owners were recorded learn theirs here, so account-wide workflow triggers can match them. The
+      // owner is a fact about the repository, so every source's row for it learns it; rows another pass holds are left.
       if (storesOwner(tx)) {
         const owned = [...found.values()].filter(r => r.ownerId);
         if (owned.length)
@@ -1715,6 +1801,7 @@ export function createGitHubKnowledge({
           ).n;
       const byId = (a: GitHubRepository, b: GitHubRepository) =>
         a.repositoryId.length - b.repositoryId.length || (a.repositoryId < b.repositoryId ? -1 : 1);
+      // Forks take whatever room the repositories that are indexed leave.
       for (const r of [...[...found.values()].sort(byId), ...(storesForks(tx) ? [...forks.values()].sort(byId) : [])]) {
         if (room <= 0) break;
         if (known.has(r.repositoryId)) continue;
@@ -1753,6 +1840,7 @@ export function createGitHubKnowledge({
         if (s.generation !== work.generation || s.state !== 'active') return 'stale' as const;
         if (s.lease_token) return 'busy' as const;
         if (s.next_attempt_at.getTime() > clock.now()) return 'busy' as const;
+        // After the owner reconnects the same GitHub identity, sync resumes with the account's new generation.
         const account = await ownerAccount(tx, s);
         if (
           account?.live &&
@@ -1770,6 +1858,7 @@ export function createGitHubKnowledge({
             s.binding,
           ]);
         }
+        // The exact next_attempt_at at claim. A later value at the end of the pass means a change arrived during it.
         const claimedRow = (
           await tx.client.query(
             `UPDATE ${table(tx, 'github_sources')} SET lease_token=$2,lease_until=clock_timestamp()+$3::double precision*interval '1 millisecond',sync_state='syncing' WHERE source_id=$1 AND lease_token IS NULL RETURNING next_attempt_at::text AS marker`,
@@ -1796,6 +1885,7 @@ export function createGitHubKnowledge({
     const incremental = cursor.mode === 'incremental';
     const started = performance.now();
     let renewed = started;
+    // Heartbeats Temporal and, while work progresses, extends the lease so only a genuinely stuck run is restarted.
     const beat = async () => {
       options.heartbeat?.();
       if (performance.now() - renewed < tuning.leaseRenewMs) return;
@@ -1811,6 +1901,8 @@ export function createGitHubKnowledge({
       cursor.isolated = { ...cursor.isolated, [repositoryId]: code };
     };
     const owner: HumanActor = { kind: 'human', membershipId: claim.owner_membership_id, userId: claim.owner_user_id };
+    // Owner check for one repository: false when GitHub denies it, isolated when the check fails for that repository.
+    // Each run asks GitHub first; later pages and sweep batches reuse that answer while it is still fresh.
     const verified = new Set<string>();
     const verify = async (repositoryId: string) => {
       try {
@@ -1834,9 +1926,13 @@ export function createGitHubKnowledge({
       }
     };
     const seen = new Set<string>();
+    // Files whose unseen parts this run's sweep already read again.
     const swept = new Set<string>();
     let selected: Repository[] = [];
+    // Repositories another of the owner's sources indexes; an all-repositories source neither lists nor sweeps them.
     let deferred = new Set<string>();
+    // One listing page. A provider fault other than a GitHub failure, such as data it cannot handle, stays with the
+    // repository as an invalid response; cancellation still ends the run.
     async function discover(...args: Parameters<typeof corpus.discover>) {
       try {
         return await corpus.discover(...args);
@@ -1891,9 +1987,11 @@ export function createGitHubKnowledge({
             {
               commitHead: history?.commit_head ?? null,
               ...(incremental && mark && Object.keys(mark).length ? { mark } : {}),
+              // The head this pass read for the repository's files; its other kinds pin to the same commit.
               ...(cursor.pending?.head ? { head: cursor.pending.head } : {}),
             },
           );
+          // Stuck-loop guard: a repository that hands back a cursor it already returned cannot make progress.
           const key = `${repository.repository_id}\n${page.nextCursor}`;
           if (page.nextCursor && (page.nextCursor === cursor.page || seen.has(key)))
             throw new GitHubCorpusError('invalid-cursor');
@@ -1904,6 +2002,7 @@ export function createGitHubKnowledge({
             page.removed?.some(id => !/^(doc|code):/.test(id) || !id.slice(id.indexOf(':')).startsWith(prefix))
           )
             throw new GitHubCorpusError('invalid-response');
+          // A file's parts are listed together and ingested as one unit, so they share one download.
           const units: GitHubItemObservation[][] = [];
           for (const item of page.observations) {
             const unit = units.at(-1);
@@ -1933,6 +2032,8 @@ export function createGitHubKnowledge({
           const commits = history ? page.commits : undefined;
           if (commits)
             await fenced(work, token, async tx => {
+              // Commits never change, so a listing of only the newer commits keeps every indexed commit current.
+              // A commit not yet indexed stays unseen, so the sweep reads it again.
               if (commits.retained)
                 await tx.client.query(
                   `UPDATE ${table(tx, 'github_items')} i SET seen_generation=$3 FROM ${table(tx, 'documents')} d
@@ -1958,6 +2059,7 @@ export function createGitHubKnowledge({
             cursor.page &&
             cursor.restarted !== repository.repository_id
           ) {
+            // A saved cursor GitHub no longer accepts lists this repository again from its start, once per pass.
             cursor.restarted = repository.repository_id;
             cursor.page = null;
             delete cursor.pending;
@@ -1972,6 +2074,7 @@ export function createGitHubKnowledge({
       } else cursor.page = null;
       if (!cursor.page) {
         delete cursor.restarted;
+        // Only a repository listed to the end advances its mark; an interrupted one lists from its old mark next time.
         if (listed && !cursor.isolated?.[repository.repository_id])
           cursor.marks = {
             ...cursor.marks,
@@ -1982,6 +2085,8 @@ export function createGitHubKnowledge({
         if (cursor.index >= selected.length) cursor.phase = 'sweep';
       }
     }
+    // Files a comparison reported removed, renamed away or changed: every part not observed again leaves search now
+    // instead of at the next full pass. IDs are first parts; later parts carry a `/p/<part>/` prefix before the path.
     async function forget(nativeIds: readonly string[], observed: readonly string[]) {
       await fenced(work, token, async tx => {
         const rows = await tx.client.query(
@@ -1993,6 +2098,7 @@ export function createGitHubKnowledge({
           await clear(tx, identity(`${claim.source_id}:github:${row.native_id}`), true);
       });
     }
+    // One batch of items not seen in this pass. Returns true when the pass is complete.
     async function sweep() {
       const denied = new Set(
         await fenced(work, token, async tx =>
@@ -2009,6 +2115,7 @@ export function createGitHubKnowledge({
             .map(row => `${row.repository_id}:${row.kind}`),
         ),
       );
+      // Unseen items in native ID order after `after`, or every unseen part of one file.
       const unseen = (after: string | null, file: { repositoryId: string; nativeId: string } | null) =>
         fenced(work, token, async tx =>
           z
@@ -2040,6 +2147,8 @@ export function createGitHubKnowledge({
                     deniedFailure,
                     [...Object.keys(cursor.isolated ?? {}), ...deferred],
                     file ? null : sweepBatch,
+                    // An incremental pass lists only what changed, so it re-reads only items whose last read failed in a
+                    // way that may now succeed, and hides the kinds this pass could not read.
                     incremental ? retryableItemFailures : null,
                     [...denied],
                     file?.repositoryId ?? null,
@@ -2054,6 +2163,7 @@ export function createGitHubKnowledge({
       const verified = new Map<string, boolean>();
       for (const repositoryId of new Set(rows.map(row => row.repository_id)))
         verified.set(repositoryId, await verify(repositoryId));
+      // Reads one unseen item again, or hands it the read or error of its file's single pass.
       const reread = async (row: Row, supplied?: Supplied) => {
         if (!verified.get(row.repository_id)) return;
         try {
@@ -2092,6 +2202,7 @@ export function createGitHubKnowledge({
       };
       const { completed, failure } = await bounded(rows, tuning.concurrency, async row => {
         if (!verified.get(row.repository_id)) return;
+        // A kind this pass could not read stays hidden, without reading it, until the connection can read it again.
         if (denied.has(`${row.repository_id}:${row.kind}`)) {
           const documentId = row.document_id;
           if (documentId) await fenced(work, token, tx => clear(tx, documentId));
@@ -2100,6 +2211,7 @@ export function createGitHubKnowledge({
         const itemDocument = identity(`${claim.source_id}:github:${row.native_id}`);
         if (await fenced(work, token, tx => waitsForRoom(tx, claim.source_id, row.native_id, itemDocument))) return;
         if (row.kind === 'doc' || row.kind === 'code') {
+          // Every unseen part of a file is read again from one download, the first time any of its parts comes up.
           const file = { repositoryId: row.repository_id, nativeId: fileOf(row.native_id) };
           const key = `${file.repositoryId}\n${file.nativeId}`;
           if (swept.has(key)) return;
@@ -2140,7 +2252,9 @@ export function createGitHubKnowledge({
         deferred = new Set(await fenced(work, token, tx => yieldOwned(tx, claim.source_id)));
         for (const id of deferred) delete cursor.marks?.[id];
       }
+      // Time-boxed: page after page until the pass ends, the budget is spent or Temporal cancels the activity.
       for (;;) {
+        // Each listing page or sweep batch checks the owner's authorization again.
         authorized.delete(token);
         await beat();
         if (performance.now() - refreshed >= tuning.leaseRenewMs) {
@@ -2151,6 +2265,7 @@ export function createGitHubKnowledge({
         else if (await sweep()) {
           await fenced(work, token, async tx => {
             const kept = new Set(selected.map(repository => repository.repository_id).filter(id => !deferred.has(id)));
+            // A change GitHub reported during the pass moved next_attempt_at past the claim's, so the next pass starts now.
             await tx.client.query(
               `UPDATE ${table(tx, 'github_sources')} SET cursor=$2,reconciliation=reconciliation+1,generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='ready',failure=$3,
               next_attempt_at=CASE WHEN next_attempt_at>$4::timestamptz THEN clock_timestamp() ELSE clock_timestamp()+$5::double precision*interval '1 millisecond' END WHERE source_id=$1`,
@@ -2191,6 +2306,7 @@ export function createGitHubKnowledge({
       });
       return { disposition: 'retry' };
     } catch (error) {
+      // A rate limit pauses the pass: the cursor is kept and the run resumes at GitHub's reset time.
       if (rateLimited(error) && cursorSchema.safeParse(cursor).success) {
         const paused = await transaction(
           work.workspaceId,
@@ -2229,6 +2345,7 @@ export function createGitHubKnowledge({
               failure,
               Math.max(30000, error instanceof GitHubCorpusError ? (error.retryAfterMs ?? 0) : 0),
               invalidCursor,
+              // A source cursor that no longer works restarts the pass, keeping every repository's incremental mark.
               initialCursor({
                 ...(cursor.marks ? { marks: cursor.marks } : {}),
                 ...(cursor.reconciledAt ? { reconciledAt: cursor.reconciledAt } : {}),

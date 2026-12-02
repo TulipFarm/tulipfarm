@@ -20,6 +20,7 @@ type Save =
   | { kind: 'rejected'; message: string }
   | { kind: 'uncertain'; command: CompactionPolicyCommand };
 
+/** Workspace-wide compaction settings. Every chat in the workspace uses them; there are no per-chat overrides. */
 export function CompactionPolicySection({
   workspaceId,
   admin,

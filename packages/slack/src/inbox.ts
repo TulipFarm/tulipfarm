@@ -18,6 +18,7 @@ export function createSlackInbox(
     generation: number,
     workspaceId: string,
   ) => Promise<unknown>,
+  /** Turns a reaction into a held request payload when the channel has a rule for it, otherwise null. */
   react?: (
     tx: AuthorizationTransaction,
     event: SlackReactionEvent,
@@ -25,6 +26,7 @@ export function createSlackInbox(
     generation: number,
     workspaceId: string,
   ) => Promise<Record<string, unknown> | null>,
+  /** Undoes what a reaction started, such as a pending ⏰ reminder, when the reaction is removed. */
   unreact?: (tx: AuthorizationTransaction, event: SlackReactionEvent, installationId: string) => Promise<void>,
 ) {
   async function accept(route: Route, input: SlackEvent) {

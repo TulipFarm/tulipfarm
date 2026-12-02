@@ -152,6 +152,7 @@ async function setup(t, mcpSlots, { refreshable = false, read, tools = [] } = {}
   const originalFetch = globalThis.fetch;
   const routed = (url, init) =>
     String(url).startsWith('https://api.github.com/') ? fetcher(url, init) : originalFetch(url, init);
+  // Services capture `fetch` when they are created, so tests change routing through this hook instead.
   let intercept;
   globalThis.fetch = (url, init) => (intercept ? intercept(url, init, routed) : routed(url, init));
   t.after(() => {
@@ -843,6 +844,7 @@ test('deferred GitHub source reverification fetches with no database lock held a
   await failure(() => Response.json({}, { status: 403 }), 'source-access-revoked', false);
   await failure(
     async () => {
+      // Nothing holds the account while GitHub answers, so it can be disconnected meanwhile; the retry still denies.
       await f.service.disconnect(f.one.id, f.actor.userId, f.accountId);
       return Response.json({ id: 1, name: 'private' });
     },
@@ -980,6 +982,7 @@ test('a GitHub token replaced during every deferred check leaves the source unav
   f.intercept(async (url, init, routed) => {
     if (!String(url).startsWith('https://api.github.com/') || (init?.method ?? 'GET') !== 'GET')
       return routed(url, init);
+    // Another process refreshes the account while this request is in flight, so GitHub refuses the token it used.
     await f.db.platform.query(
       `UPDATE ${f.table('tf_github_accounts')} SET access_expires_at=clock_timestamp()-interval '1 minute' WHERE id=$1`,
       [f.accountId],
@@ -1397,10 +1400,11 @@ test(
     };
     try {
       await start();
-      dispatcher = fork(fileURLToPath(new URL('./github-dispatch-process.mjs', import.meta.url)), [], {
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-        env,
-      });
+      dispatcher = fork(
+        fileURLToPath(new URL('../../../apps/api/test/github-dispatch-process.mjs', import.meta.url)),
+        [],
+        { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], env },
+      );
       assert.equal(
         await Promise.race([
           once(dispatcher, 'message').then(([message]) => message),

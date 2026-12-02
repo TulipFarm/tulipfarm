@@ -16,6 +16,8 @@ import { savedTaskAgent } from './task-fixture.mjs';
 import { syntheticContinuity } from './continuity-fixture.mjs';
 import { memorySkillBytes, reviewSkillDraft, skillDraftImports } from './skill-draft-fixture.mjs';
 
+// Chat skill drafts now install through package imports. The import keeps the Google source, but the installed
+// revision does not, so tasks using the skill no longer recheck the member's connection.
 const lostPackageProvenance = 'installed chat-drafted skill packages drop Google source provenance';
 
 for (const variant of ['read', 'propose', 'status', 'execute'])

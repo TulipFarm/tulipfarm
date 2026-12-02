@@ -1,5 +1,6 @@
 import type { RowChange } from '@tulipfarm/conversations/row-view';
 
+/** Rows one reply wrote to one table. A row created and then updated in the same reply counts as created. */
 export type RecordChanges = { id: string; tableId: string; revision: string; created: string[]; updated: string[] };
 
 export function recordChangesForTools(
