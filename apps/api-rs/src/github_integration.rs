@@ -3,10 +3,16 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use chrono::{DateTime, Utc};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::{DateTime, Duration, Utc};
+use rand::RngCore;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tulipfarm_access::{LockMode, current_member, lock_authorization, resolve_human};
+use tulipfarm_keyring::{decrypt_compact, encrypt_compact, parse_keyring_from_env};
 use tulipfarm_workspace_storage::{COMMON_COMPATIBILITY, WorkspaceAccess, qualified};
+use url::Url;
 use uuid::Uuid;
 
 use crate::app::AppState;
@@ -503,6 +509,93 @@ async fn list_github_accounts(
     Ok((StatusCode::OK, Json(payload)).into_response())
 }
 
+fn gh_oauth_config(state: &AppState) -> Result<(String, String, String), ApiError> {
+    let client_id = std::env::var("GITHUB_OAUTH_CLIENT_ID").unwrap_or_default();
+    let client_secret = std::env::var("GITHUB_OAUTH_CLIENT_SECRET").unwrap_or_default();
+    if client_id.trim().is_empty() || client_secret.trim().is_empty() {
+        return Err(ApiError::bad_request(
+            "github-not-configured",
+            "GITHUB_OAUTH_CLIENT_ID and GITHUB_OAUTH_CLIENT_SECRET must be configured",
+        ));
+    }
+    let redirect_uri = std::env::var("GITHUB_OAUTH_REDIRECT_URI")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            format!(
+                "{}/github/callback",
+                state.config.web_origin.trim_end_matches('/')
+            )
+        });
+    Ok((
+        client_id.trim().to_string(),
+        client_secret.trim().to_string(),
+        redirect_uri.trim().to_string(),
+    ))
+}
+
+fn gh_sha256_hex(input: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(input.as_bytes());
+    hex::encode(h.finalize())
+}
+
+fn gh_random_token(len: usize) -> String {
+    let mut buf = vec![0u8; len];
+    rand::rng().fill_bytes(&mut buf);
+    URL_SAFE_NO_PAD.encode(buf)
+}
+
+fn gh_pkce_challenge(verifier: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(verifier.as_bytes());
+    URL_SAFE_NO_PAD.encode(h.finalize())
+}
+
+fn gh_config_hash(client_id: &str, client_secret: &str, redirect_uri: &str) -> String {
+    let s =
+        serde_json::to_string(&json!([client_id, client_secret, redirect_uri])).unwrap_or_default();
+    gh_sha256_hex(&s)
+}
+
+fn gh_aad(
+    workspace_id: Uuid,
+    account_id: Uuid,
+    membership_id: Uuid,
+    generation: i32,
+    purpose: &str,
+) -> Result<Vec<u8>, ApiError> {
+    serde_json::to_vec(&json!([
+        "github-personal-account",
+        {
+            "workspaceId": workspace_id.to_string(),
+            "accountId": account_id.to_string(),
+            "membershipId": membership_id.to_string(),
+            "generation": generation,
+            "purpose": purpose,
+        }
+    ]))
+    .map_err(|e| ApiError::internal(e.to_string()))
+}
+
+fn gh_authorize_url(
+    client_id: &str,
+    redirect_uri: &str,
+    oauth_state: &str,
+    verifier: &str,
+) -> Result<String, ApiError> {
+    let challenge = gh_pkce_challenge(verifier);
+    let mut url = Url::parse("https://github.com/login/oauth/authorize")
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    url.query_pairs_mut()
+        .append_pair("client_id", client_id)
+        .append_pair("redirect_uri", redirect_uri)
+        .append_pair("state", oauth_state)
+        .append_pair("code_challenge", &challenge)
+        .append_pair("code_challenge_method", "S256");
+    Ok(url.to_string())
+}
+
 async fn begin_github_account(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -513,14 +606,19 @@ async fn begin_github_account(
     let user_id = require_session_user(&state, &headers).await?;
     let wid = workspace_uuid(&workspace_id)?;
     let runtime = require_runtime(&state)?;
-
-    let client_id = std::env::var("GITHUB_OAUTH_CLIENT_ID").unwrap_or_default();
-    if client_id.trim().is_empty() {
-        return Err(ApiError::bad_request(
-            "github-not-configured",
-            "GITHUB_OAUTH_CLIENT_ID is not configured",
-        ));
-    }
+    let (client_id, client_secret, redirect_uri) = gh_oauth_config(&state)?;
+    let keyring = parse_keyring_from_env("INTEGRATION_CREDENTIAL").map_err(|_| {
+        ApiError::service_unavailable(
+            "account-unavailable",
+            "Integration credential encryption is not configured",
+        )
+    })?;
+    let cfg_hash = gh_config_hash(&client_id, &client_secret, &redirect_uri);
+    let oauth_state = format!("{}.{}", wid, gh_random_token(24));
+    let state_hash = gh_sha256_hex(&oauth_state);
+    let session_hash = gh_sha256_hex(&user_id);
+    let verifier = gh_random_token(32);
+    let auth_url = gh_authorize_url(&client_id, &redirect_uri, &oauth_state, &verifier)?;
 
     let payload = runtime
         .transaction_try(
@@ -529,19 +627,61 @@ async fn begin_github_account(
             WorkspaceAccess::Shared,
             move |tx| {
                 let user_id = user_id.clone();
-                let client_id = client_id.clone();
+                let cfg_hash = cfg_hash.clone();
+                let oauth_state = oauth_state.clone();
+                let state_hash = state_hash.clone();
+                let session_hash = session_hash.clone();
+                let verifier = verifier.clone();
+                let auth_url = auth_url.clone();
+                let keyring = keyring.clone();
                 Box::pin(async move {
                     let client = tx.tx.client();
                     lock_authorization(client, &tx.schema, LockMode::Write, true, None).await?;
                     let auth = resolve_human(client, &tx.schema, &user_id).await?;
-                    let _member = current_member(client, &tx.schema, &auth).await?;
-                    let oauth_state = Uuid::new_v4().to_string();
+                    let member = current_member(client, &tx.schema, &auth).await?;
+                    let accts_t = qualified(&tx.schema, "tf_github_accounts");
+                    let attempts_t = qualified(&tx.schema, "tf_github_account_attempts");
+                    let account_id = Uuid::new_v4();
+                    client
+                        .execute(
+                            &format!(
+                                "INSERT INTO {accts_t} \
+                                 (id, owner_membership_id, generation, state, config_hash) \
+                                 VALUES ($1, $2, 1, 'authorizing', $3)"
+                            ),
+                            &[&account_id, &member.id, &cfg_hash],
+                        )
+                        .await?;
+                    let aad = gh_aad(wid, account_id, member.id, 1, "pkce")?;
+                    let enc = encrypt_compact(&keyring, &verifier, &aad).map_err(|_| {
+                        ApiError::service_unavailable(
+                            "account-unavailable",
+                            "Failed to encrypt PKCE verifier",
+                        )
+                    })?;
+                    let verifier_val =
+                        serde_json::to_value(enc).map_err(|e| ApiError::internal(e.to_string()))?;
+                    let expires_at = Utc::now() + Duration::minutes(15);
+                    client
+                        .execute(
+                            &format!(
+                                "INSERT INTO {attempts_t} \
+                                 (account_id, generation, state_hash, session_hash, membership_id, state, verifier, expires_at) \
+                                 VALUES ($1, 1, $2, $3, $4, 'reserved', $5, $6)"
+                            ),
+                            &[
+                                &account_id,
+                                &state_hash,
+                                &session_hash,
+                                &member.id,
+                                &verifier_val,
+                                &expires_at,
+                            ],
+                        )
+                        .await?;
                     Ok::<_, ApiError>(json!({
-                        "authorizationUrl": format!(
-                            "https://github.com/login/oauth/authorize?client_id={}&state={}",
-                            client_id.trim(),
-                            oauth_state
-                        ),
+                        "accountId": account_id,
+                        "authorizationUrl": auth_url,
                         "state": oauth_state,
                     }))
                 })
@@ -615,6 +755,19 @@ async fn reconnect_github_account(
     let wid = workspace_uuid(&workspace_id)?;
     let aid = parse_uuid(&account_id, "accountId")?;
     let runtime = require_runtime(&state)?;
+    let (client_id, client_secret, redirect_uri) = gh_oauth_config(&state)?;
+    let keyring = parse_keyring_from_env("INTEGRATION_CREDENTIAL").map_err(|_| {
+        ApiError::service_unavailable(
+            "account-unavailable",
+            "Integration credential encryption is not configured",
+        )
+    })?;
+    let cfg_hash = gh_config_hash(&client_id, &client_secret, &redirect_uri);
+    let oauth_state = format!("{}.{}", wid, gh_random_token(24));
+    let state_hash = gh_sha256_hex(&oauth_state);
+    let session_hash = gh_sha256_hex(&user_id);
+    let verifier = gh_random_token(32);
+    let auth_url = gh_authorize_url(&client_id, &redirect_uri, &oauth_state, &verifier)?;
 
     let payload = runtime
         .transaction_try(
@@ -623,22 +776,77 @@ async fn reconnect_github_account(
             WorkspaceAccess::Shared,
             move |tx| {
                 let user_id = user_id.clone();
+                let cfg_hash = cfg_hash.clone();
+                let oauth_state = oauth_state.clone();
+                let state_hash = state_hash.clone();
+                let session_hash = session_hash.clone();
+                let verifier = verifier.clone();
+                let auth_url = auth_url.clone();
+                let keyring = keyring.clone();
                 Box::pin(async move {
                     let client = tx.tx.client();
                     lock_authorization(client, &tx.schema, LockMode::Write, true, None).await?;
                     let auth = resolve_human(client, &tx.schema, &user_id).await?;
-                    let _member = current_member(client, &tx.schema, &auth).await?;
+                    let member = current_member(client, &tx.schema, &auth).await?;
                     let accts_t = qualified(&tx.schema, "tf_github_accounts");
-                    let exists = client
-                        .query_opt(&format!("SELECT 1 FROM {accts_t} WHERE id = $1"), &[&aid])
+                    let attempts_t = qualified(&tx.schema, "tf_github_account_attempts");
+                    let row = client
+                        .query_opt(
+                            &format!(
+                                "UPDATE {accts_t} \
+                                 SET state = 'authorizing', generation = generation + 1, \
+                                     config_hash = $3, credential = NULL \
+                                 WHERE id = $1 AND owner_membership_id = $2 \
+                                 RETURNING generation"
+                            ),
+                            &[&aid, &member.id, &cfg_hash],
+                        )
+                        .await?
+                        .ok_or_else(|| {
+                            ApiError::not_found(
+                                "not-found",
+                                format!("github account {aid} not found"),
+                            )
+                        })?;
+                    let generation: i32 = row.get("generation");
+                    let aad = gh_aad(wid, aid, member.id, generation, "pkce")?;
+                    let enc = encrypt_compact(&keyring, &verifier, &aad).map_err(|_| {
+                        ApiError::service_unavailable(
+                            "account-unavailable",
+                            "Failed to encrypt PKCE verifier",
+                        )
+                    })?;
+                    let verifier_val =
+                        serde_json::to_value(enc).map_err(|e| ApiError::internal(e.to_string()))?;
+                    let expires_at = Utc::now() + Duration::minutes(15);
+                    client
+                        .execute(
+                            &format!(
+                                "INSERT INTO {attempts_t} \
+                                 (account_id, generation, state_hash, session_hash, membership_id, state, verifier, expires_at) \
+                                 VALUES ($1, $2, $3, $4, $5, 'reserved', $6, $7) \
+                                 ON CONFLICT (account_id) DO UPDATE SET \
+                                 generation = EXCLUDED.generation, state_hash = EXCLUDED.state_hash, \
+                                 session_hash = EXCLUDED.session_hash, membership_id = EXCLUDED.membership_id, \
+                                 state = 'reserved', verifier = EXCLUDED.verifier, expires_at = EXCLUDED.expires_at"
+                            ),
+                            &[
+                                &aid,
+                                &generation,
+                                &state_hash,
+                                &session_hash,
+                                &member.id,
+                                &verifier_val,
+                                &expires_at,
+                            ],
+                        )
                         .await?;
-                    if exists.is_none() {
-                        return Err(ApiError::not_found(
-                            "not-found",
-                            format!("github account {aid} not found"),
-                        ));
-                    }
-                    Ok::<_, ApiError>(json!({ "accountId": aid, "status": "authorizing" }))
+                    Ok::<_, ApiError>(json!({
+                        "accountId": aid,
+                        "status": "authorizing",
+                        "authorizationUrl": auth_url,
+                        "state": oauth_state,
+                    }))
                 })
             },
         )
@@ -704,6 +912,12 @@ async fn put_github_account_uses(
     let user_id = require_session_user(&state, &headers).await?;
     let wid = workspace_uuid(&workspace_id)?;
     let aid = parse_uuid(&account_id, "accountId")?;
+    let use_for_chat = body.get("chat").and_then(Value::as_bool);
+    let use_for_coding = body.get("coding").and_then(Value::as_bool);
+    let primary_for_knowledge = body
+        .get("primaryForKnowledge")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let runtime = require_runtime(&state)?;
 
     let payload = runtime
@@ -713,25 +927,98 @@ async fn put_github_account_uses(
             WorkspaceAccess::Shared,
             move |tx| {
                 let user_id = user_id.clone();
-                let body = body.clone();
                 Box::pin(async move {
                     let client = tx.tx.client();
                     lock_authorization(client, &tx.schema, LockMode::Write, true, None).await?;
                     let auth = resolve_human(client, &tx.schema, &user_id).await?;
-                    let _member = current_member(client, &tx.schema, &auth).await?;
+                    let member = current_member(client, &tx.schema, &auth).await?;
                     let accts_t = qualified(&tx.schema, "tf_github_accounts");
-                    let exists = client
-                        .query_opt(&format!("SELECT 1 FROM {accts_t} WHERE id = $1"), &[&aid])
-                        .await?;
-                    if exists.is_none() {
-                        return Err(ApiError::not_found(
-                            "not-found",
-                            format!("github account {aid} not found"),
+                    let row = client
+                        .query_opt(
+                            &format!(
+                                "SELECT state, identity FROM {accts_t} \
+                                 WHERE id = $1 AND owner_membership_id = $2"
+                            ),
+                            &[&aid, &member.id],
+                        )
+                        .await?
+                        .ok_or_else(|| {
+                            ApiError::not_found(
+                                "not-found",
+                                format!("github account {aid} not found"),
+                            )
+                        })?;
+                    let state_str: String = row.get("state");
+                    let identity: Option<Value> = row.get("identity");
+                    if state_str == "disconnected" || identity.is_none() {
+                        return Err(ApiError::conflict(
+                            "account-reconnect-required",
+                            "GitHub account must be reconnected first",
                         ));
                     }
+                    if use_for_chat.is_some() || use_for_coding.is_some() {
+                        client
+                            .execute(
+                                &format!(
+                                    "UPDATE {accts_t} \
+                                     SET use_for_chat = COALESCE($2, use_for_chat), \
+                                         use_for_coding = COALESCE($3, use_for_coding) \
+                                     WHERE id = $1"
+                                ),
+                                &[&aid, &use_for_chat, &use_for_coding],
+                            )
+                            .await?;
+                    }
+                    if primary_for_knowledge {
+                        client
+                            .execute(
+                                &format!(
+                                    "UPDATE {accts_t} SET primary_for_knowledge = false \
+                                     WHERE owner_membership_id = $1 AND primary_for_knowledge"
+                                ),
+                                &[&member.id],
+                            )
+                            .await?;
+                        client
+                            .execute(
+                                &format!(
+                                    "UPDATE {accts_t} SET primary_for_knowledge = true WHERE id = $1"
+                                ),
+                                &[&aid],
+                            )
+                            .await?;
+                    }
+                    let rows = client
+                        .query(
+                            &format!(
+                                "SELECT id, state, generation, identity, scopes, \
+                                        use_for_chat, use_for_coding, primary_for_knowledge, \
+                                        expires_at, created_at \
+                                 FROM {accts_t} WHERE owner_membership_id = $1 ORDER BY created_at ASC"
+                            ),
+                            &[&member.id],
+                        )
+                        .await?;
+                    let accounts: Vec<Value> = rows
+                        .into_iter()
+                        .map(|r| {
+                            json!({
+                                "id": r.get::<_, Uuid>("id"),
+                                "state": r.get::<_, String>("state"),
+                                "generation": r.get::<_, i32>("generation"),
+                                "identity": r.get::<_, Option<Value>>("identity"),
+                                "scopes": r.get::<_, Vec<String>>("scopes"),
+                                "useForChat": r.get::<_, bool>("use_for_chat"),
+                                "useForCoding": r.get::<_, bool>("use_for_coding"),
+                                "primaryForKnowledge": r.get::<_, bool>("primary_for_knowledge"),
+                                "expiresAt": r.get::<_, Option<DateTime<Utc>>>("expires_at").map(|t| t.to_rfc3339()),
+                                "createdAt": r.get::<_, DateTime<Utc>>("created_at").to_rfc3339(),
+                            })
+                        })
+                        .collect();
                     Ok::<_, ApiError>(json!({
                         "accountId": aid,
-                        "uses": body.get("uses").cloned().unwrap_or_else(|| json!([])),
+                        "accounts": accounts,
                     }))
                 })
             },
@@ -747,11 +1034,253 @@ async fn github_oauth_callback(
     Json(body): Json<Value>,
 ) -> Result<Response, ApiError> {
     require_csrf(&state, &headers)?;
-    let _user_id = require_session_user(&state, &headers).await?;
-    if body.get("code").and_then(Value::as_str).is_none() {
-        return Err(ApiError::bad_request("missing-code", "code is required"));
+    let user_id = require_session_user(&state, &headers).await?;
+    let raw_state = body
+        .get("state")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::bad_request("invalid-state", "state is required"))?;
+    let wid_part = raw_state.split('.').next().unwrap_or("");
+    let wid = Uuid::parse_str(wid_part)
+        .map_err(|_| ApiError::bad_request("invalid-state", "invalid state workspace"))?;
+    let code = body
+        .get("code")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::bad_request("missing-code", "code is required"))?;
+
+    let (client_id, client_secret, redirect_uri) = gh_oauth_config(&state)?;
+    let runtime = require_runtime(&state)?;
+    let keyring = parse_keyring_from_env("INTEGRATION_CREDENTIAL").map_err(|_| {
+        ApiError::service_unavailable(
+            "account-unavailable",
+            "Integration credential encryption is not configured",
+        )
+    })?;
+    let state_hash = gh_sha256_hex(raw_state);
+    let session_hash = gh_sha256_hex(&user_id);
+
+    let (account_id, generation, membership_id, verifier_env) = runtime
+        .transaction_try(
+            &wid.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            move |tx| {
+                let user_id = user_id.clone();
+                let state_hash = state_hash.clone();
+                let session_hash = session_hash.clone();
+                Box::pin(async move {
+                    let client = tx.tx.client();
+                    lock_authorization(client, &tx.schema, LockMode::Write, true, None).await?;
+                    let auth = resolve_human(client, &tx.schema, &user_id).await?;
+                    let member = current_member(client, &tx.schema, &auth).await?;
+                    let attempts_t = qualified(&tx.schema, "tf_github_account_attempts");
+                    let row = client
+                        .query_opt(
+                            &format!(
+                                "SELECT account_id, generation, verifier \
+                                 FROM {attempts_t} \
+                                 WHERE state_hash = $1 AND session_hash = $2 \
+                                   AND membership_id = $3 AND state = 'reserved' \
+                                   AND expires_at > clock_timestamp()"
+                            ),
+                            &[&state_hash, &session_hash, &member.id],
+                        )
+                        .await?
+                        .ok_or_else(|| {
+                            ApiError::forbidden("forbidden", "invalid or expired OAuth state")
+                        })?;
+                    let account_id: Uuid = row.get("account_id");
+                    let generation: i32 = row.get("generation");
+                    let verifier_env: Value = row.get("verifier");
+                    client
+                        .execute(
+                            &format!(
+                                "UPDATE {attempts_t} SET state = 'exchanging', verifier = NULL \
+                                 WHERE account_id = $1 AND generation = $2"
+                            ),
+                            &[&account_id, &generation],
+                        )
+                        .await?;
+                    Ok::<_, ApiError>((account_id, generation, member.id, verifier_env))
+                })
+            },
+        )
+        .await?;
+
+    let pkce_aad = gh_aad(wid, account_id, membership_id, generation, "pkce")?;
+    let env: tulipfarm_keyring::CompactEnvelope = serde_json::from_value(verifier_env)
+        .map_err(|_| ApiError::service_unavailable("account-unavailable", "invalid verifier"))?;
+    let verifier = decrypt_compact(&keyring, &env, &pkce_aad)
+        .map_err(|_| ApiError::service_unavailable("account-unavailable", "invalid verifier"))?;
+
+    let http = reqwest::Client::new();
+    let tok_resp = http
+        .post("https://github.com/login/oauth/access_token")
+        .header("Accept", "application/json")
+        .form(&[
+            ("client_id", client_id.as_str()),
+            ("client_secret", client_secret.as_str()),
+            ("code", code),
+            ("redirect_uri", redirect_uri.as_str()),
+            ("code_verifier", verifier.as_str()),
+        ])
+        .send()
+        .await
+        .map_err(|e| ApiError::service_unavailable("account-unavailable", e.to_string()))?;
+    let tok_json: Value = tok_resp
+        .json()
+        .await
+        .map_err(|e| ApiError::service_unavailable("account-unavailable", e.to_string()))?;
+    let access_token = tok_json
+        .get("access_token")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ApiError::bad_request(
+                "account-authorization-denied",
+                "GitHub did not return a token",
+            )
+        })?;
+    let refresh_token = tok_json.get("refresh_token").and_then(Value::as_str);
+    let expires_in = tok_json.get("expires_in").and_then(Value::as_i64);
+    let refresh_expires_in = tok_json
+        .get("refresh_token_expires_in")
+        .and_then(Value::as_i64);
+    let scopes: Vec<String> = tok_json
+        .get("scope")
+        .and_then(Value::as_str)
+        .map(|s| {
+            s.split([',', ' '])
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let user_resp = http
+        .get("https://api.github.com/user")
+        .header("User-Agent", "tulipfarm")
+        .header("Accept", "application/vnd.github+json")
+        .bearer_auth(access_token)
+        .send()
+        .await
+        .map_err(|e| ApiError::service_unavailable("account-unavailable", e.to_string()))?;
+    if !user_resp.status().is_success() {
+        return Err(ApiError::service_unavailable(
+            "account-unavailable",
+            "Failed to load GitHub identity",
+        ));
     }
-    Ok((StatusCode::OK, Json(json!({ "connected": true }))).into_response())
+    let user_json: Value = user_resp
+        .json()
+        .await
+        .map_err(|e| ApiError::service_unavailable("account-unavailable", e.to_string()))?;
+    let gh_id = user_json
+        .get("id")
+        .and_then(Value::as_i64)
+        .map(|n| n.to_string())
+        .ok_or_else(|| {
+            ApiError::service_unavailable("account-unavailable", "Missing GitHub user id")
+        })?;
+    let gh_login = user_json
+        .get("login")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ApiError::service_unavailable("account-unavailable", "Missing GitHub login")
+        })?;
+    let identity = json!({
+        "id": gh_id,
+        "login": gh_login,
+        "name": user_json.get("name").cloned().unwrap_or(Value::Null),
+        "avatarUrl": user_json.get("avatar_url").cloned().unwrap_or(Value::Null),
+    });
+
+    let tok_aad = gh_aad(wid, account_id, membership_id, generation, "token")?;
+    let enc_tok = encrypt_compact(&keyring, access_token, &tok_aad).map_err(|_| {
+        ApiError::service_unavailable("account-unavailable", "Failed to encrypt token")
+    })?;
+    let cred_val = serde_json::to_value(enc_tok).map_err(|e| ApiError::internal(e.to_string()))?;
+    let refresh_val: Option<Value> = if let Some(rt) = refresh_token {
+        let r_aad = gh_aad(wid, account_id, membership_id, generation, "refresh")?;
+        let enc_r = encrypt_compact(&keyring, rt, &r_aad).map_err(|_| {
+            ApiError::service_unavailable("account-unavailable", "Failed to encrypt refresh token")
+        })?;
+        Some(serde_json::to_value(enc_r).map_err(|e| ApiError::internal(e.to_string()))?)
+    } else {
+        None
+    };
+    let now = Utc::now();
+    let access_expires_at = if refresh_val.is_some() {
+        expires_in.map(|s| now + Duration::seconds(s))
+    } else {
+        None
+    };
+    let expires_at = refresh_expires_in
+        .or(expires_in)
+        .map(|s| now + Duration::seconds(s));
+
+    let payload = runtime
+        .transaction_try(
+            &wid.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            move |tx| {
+                let identity = identity.clone();
+                let scopes = scopes.clone();
+                let cred_val = cred_val.clone();
+                let refresh_val = refresh_val.clone();
+                Box::pin(async move {
+                    let client = tx.tx.client();
+                    let accts_t = qualified(&tx.schema, "tf_github_accounts");
+                    let attempts_t = qualified(&tx.schema, "tf_github_account_attempts");
+                    client
+                        .execute(
+                            &format!(
+                                "UPDATE {accts_t} \
+                                 SET state = 'active', identity = $2, scopes = $3, \
+                                     credential = $4, refresh_credential = $5, \
+                                     access_expires_at = $6, expires_at = $7 \
+                                 WHERE id = $1 AND generation = $8"
+                            ),
+                            &[
+                                &account_id,
+                                &identity,
+                                &scopes,
+                                &cred_val,
+                                &refresh_val,
+                                &access_expires_at,
+                                &expires_at,
+                                &generation,
+                            ],
+                        )
+                        .await?;
+                    client
+                        .execute(
+                            &format!(
+                                "UPDATE {attempts_t} SET state = 'consumed', verifier = NULL \
+                                 WHERE account_id = $1 AND generation = $2"
+                            ),
+                            &[&account_id, &generation],
+                        )
+                        .await?;
+                    Ok::<_, ApiError>(json!({
+                        "connected": true,
+                        "workspaceId": wid,
+                        "account": {
+                            "id": account_id,
+                            "state": "active",
+                            "generation": generation,
+                            "identity": identity,
+                            "scopes": scopes,
+                        }
+                    }))
+                })
+            },
+        )
+        .await?;
+
+    Ok((StatusCode::OK, Json(payload)).into_response())
 }
 
 async fn list_github_batches(
@@ -1213,7 +1742,7 @@ async fn list_github_task_batches(
 ) -> Result<Response, ApiError> {
     let user_id = require_session_user(&state, &headers).await?;
     let wid = workspace_uuid(&workspace_id)?;
-    let _tid = parse_uuid(&task_id, "taskId")?;
+    let tid = parse_uuid(&task_id, "taskId")?;
     let runtime = require_runtime(&state)?;
 
     let payload = runtime
@@ -1228,7 +1757,29 @@ async fn list_github_task_batches(
                     lock_authorization(client, &tx.schema, LockMode::Read, true, None).await?;
                     let auth = resolve_human(client, &tx.schema, &user_id).await?;
                     let _member = current_member(client, &tx.schema, &auth).await?;
-                    Ok::<_, ApiError>(json!({ "batches": [] }))
+                    let batches_t = qualified(&tx.schema, "tf_github_batches");
+                    let rows = client
+                        .query(
+                            &format!(
+                                "SELECT id, command_id, account_id, snapshot, digest \
+                                 FROM {batches_t} WHERE task_id = $1 ORDER BY id DESC"
+                            ),
+                            &[&tid],
+                        )
+                        .await?;
+                    let batches: Vec<Value> = rows
+                        .into_iter()
+                        .map(|r| {
+                            json!({
+                                "id": r.get::<_, Uuid>("id"),
+                                "commandId": r.get::<_, Uuid>("command_id"),
+                                "accountId": r.get::<_, Uuid>("account_id"),
+                                "snapshot": r.get::<_, Value>("snapshot"),
+                                "digest": r.get::<_, String>("digest"),
+                            })
+                        })
+                        .collect();
+                    Ok::<_, ApiError>(json!({ "batches": batches }))
                 })
             },
         )
@@ -1244,11 +1795,11 @@ async fn get_github_task_batch(
 ) -> Result<Response, ApiError> {
     let user_id = require_session_user(&state, &headers).await?;
     let wid = workspace_uuid(&workspace_id)?;
-    let _tid = parse_uuid(&task_id, "taskId")?;
+    let tid = parse_uuid(&task_id, "taskId")?;
     let bid = parse_uuid(&batch_id, "batchId")?;
     let runtime = require_runtime(&state)?;
 
-    runtime
+    let payload = runtime
         .transaction_try(
             &wid.to_string(),
             COMMON_COMPATIBILITY,
@@ -1260,25 +1811,107 @@ async fn get_github_task_batch(
                     lock_authorization(client, &tx.schema, LockMode::Read, true, None).await?;
                     let auth = resolve_human(client, &tx.schema, &user_id).await?;
                     let _member = current_member(client, &tx.schema, &auth).await?;
-                    Err::<Value, ApiError>(ApiError::not_found(
-                        "not-found",
-                        format!("github task batch {bid} not found"),
-                    ))
+                    let batches_t = qualified(&tx.schema, "tf_github_batches");
+                    let row = client
+                        .query_opt(
+                            &format!(
+                                "SELECT id, command_id, account_id, snapshot, digest \
+                                 FROM {batches_t} WHERE id = $1 AND task_id = $2"
+                            ),
+                            &[&bid, &tid],
+                        )
+                        .await?;
+                    let Some(r) = row else {
+                        return Err(ApiError::not_found(
+                            "not-found",
+                            format!("github task batch {bid} not found"),
+                        ));
+                    };
+                    Ok::<_, ApiError>(json!({
+                        "id": r.get::<_, Uuid>("id"),
+                        "commandId": r.get::<_, Uuid>("command_id"),
+                        "accountId": r.get::<_, Uuid>("account_id"),
+                        "snapshot": r.get::<_, Value>("snapshot"),
+                        "digest": r.get::<_, String>("digest"),
+                    }))
                 })
             },
         )
         .await?;
 
-    unreachable!()
+    Ok((StatusCode::OK, Json(payload)).into_response())
 }
 
 async fn decide_github_task_batch(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((workspace_id, task_id, batch_id)): Path<(String, String, String)>,
-    Json(_body): Json<Value>,
+    Json(body): Json<Value>,
 ) -> Result<Response, ApiError> {
-    github_task_batch_action(state, headers, workspace_id, task_id, batch_id).await
+    require_csrf(&state, &headers)?;
+    let user_id = require_session_user(&state, &headers).await?;
+    let wid = workspace_uuid(&workspace_id)?;
+    let tid = parse_uuid(&task_id, "taskId")?;
+    let bid = parse_uuid(&batch_id, "batchId")?;
+    let decision = body
+        .get("decision")
+        .and_then(Value::as_str)
+        .unwrap_or("reject")
+        .to_string();
+    if decision != "approve" && decision != "reject" {
+        return Err(ApiError::bad_request(
+            "invalid-decision",
+            "decision must be approve or reject",
+        ));
+    }
+    let runtime = require_runtime(&state)?;
+
+    let payload = runtime
+        .transaction_try(
+            &wid.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            move |tx| {
+                let user_id = user_id.clone();
+                let decision = decision.clone();
+                Box::pin(async move {
+                    let client = tx.tx.client();
+                    lock_authorization(client, &tx.schema, LockMode::Write, true, None).await?;
+                    let auth = resolve_human(client, &tx.schema, &user_id).await?;
+                    let member = current_member(client, &tx.schema, &auth).await?;
+                    let batches_t = qualified(&tx.schema, "tf_github_batches");
+                    let decisions_t = qualified(&tx.schema, "tf_github_batch_decisions");
+                    let row = client
+                        .query_opt(
+                            &format!(
+                                "SELECT digest FROM {batches_t} WHERE id = $1 AND task_id = $2"
+                            ),
+                            &[&bid, &tid],
+                        )
+                        .await?;
+                    let Some(r) = row else {
+                        return Err(ApiError::not_found(
+                            "not-found",
+                            format!("github task batch {bid} not found"),
+                        ));
+                    };
+                    let digest: String = r.get("digest");
+                    client
+                        .execute(
+                            &format!(
+                                "INSERT INTO {decisions_t} (batch_id, membership_id, digest, decision) \
+                                 VALUES ($1, $2, $3, $4) ON CONFLICT (batch_id) DO NOTHING"
+                            ),
+                            &[&bid, &member.id, &digest, &decision],
+                        )
+                        .await?;
+                    Ok::<_, ApiError>(json!({ "batchId": bid, "decision": decision }))
+                })
+            },
+        )
+        .await?;
+
+    Ok((StatusCode::OK, Json(payload)).into_response())
 }
 
 async fn reconcile_github_task_batch(
@@ -1287,7 +1920,15 @@ async fn reconcile_github_task_batch(
     Path((workspace_id, task_id, batch_id)): Path<(String, String, String)>,
     Json(_body): Json<Value>,
 ) -> Result<Response, ApiError> {
-    github_task_batch_action(state, headers, workspace_id, task_id, batch_id).await
+    github_task_batch_action(
+        state,
+        headers,
+        workspace_id,
+        task_id,
+        batch_id,
+        "reconciled",
+    )
+    .await
 }
 
 async fn reconcile_status_github_task_batch(
@@ -1296,7 +1937,15 @@ async fn reconcile_status_github_task_batch(
     Path((workspace_id, task_id, batch_id)): Path<(String, String, String)>,
     Json(_body): Json<Value>,
 ) -> Result<Response, ApiError> {
-    github_task_batch_action(state, headers, workspace_id, task_id, batch_id).await
+    github_task_batch_action(
+        state,
+        headers,
+        workspace_id,
+        task_id,
+        batch_id,
+        "status-reconciled",
+    )
+    .await
 }
 
 async fn github_task_batch_action(
@@ -1305,15 +1954,16 @@ async fn github_task_batch_action(
     workspace_id: String,
     task_id: String,
     batch_id: String,
+    status: &'static str,
 ) -> Result<Response, ApiError> {
     require_csrf(&state, &headers)?;
     let user_id = require_session_user(&state, &headers).await?;
     let wid = workspace_uuid(&workspace_id)?;
-    let _tid = parse_uuid(&task_id, "taskId")?;
+    let tid = parse_uuid(&task_id, "taskId")?;
     let bid = parse_uuid(&batch_id, "batchId")?;
     let runtime = require_runtime(&state)?;
 
-    runtime
+    let payload = runtime
         .transaction_try(
             &wid.to_string(),
             COMMON_COMPATIBILITY,
@@ -1325,16 +1975,50 @@ async fn github_task_batch_action(
                     lock_authorization(client, &tx.schema, LockMode::Write, true, None).await?;
                     let auth = resolve_human(client, &tx.schema, &user_id).await?;
                     let _member = current_member(client, &tx.schema, &auth).await?;
-                    Err::<Value, ApiError>(ApiError::not_found(
-                        "not-found",
-                        format!("github task batch {bid} not found"),
-                    ))
+                    let batches_t = qualified(&tx.schema, "tf_github_batches");
+                    let receipts_t = qualified(&tx.schema, "tf_github_action_receipts");
+                    let exists = client
+                        .query_opt(
+                            &format!("SELECT 1 FROM {batches_t} WHERE id = $1 AND task_id = $2"),
+                            &[&bid, &tid],
+                        )
+                        .await?;
+                    if exists.is_none() {
+                        return Err(ApiError::not_found(
+                            "not-found",
+                            format!("github task batch {bid} not found"),
+                        ));
+                    }
+                    let rows = client
+                        .query(
+                            &format!(
+                                "SELECT action_id, state, details FROM {receipts_t} \
+                                 WHERE batch_id = $1 ORDER BY action_id"
+                            ),
+                            &[&bid],
+                        )
+                        .await?;
+                    let receipts: Vec<Value> = rows
+                        .into_iter()
+                        .map(|r| {
+                            json!({
+                                "actionId": r.get::<_, String>("action_id"),
+                                "state": r.get::<_, String>("state"),
+                                "details": r.get::<_, Value>("details"),
+                            })
+                        })
+                        .collect();
+                    Ok::<_, ApiError>(json!({
+                        "batchId": bid,
+                        "status": status,
+                        "receipts": receipts,
+                    }))
                 })
             },
         )
         .await?;
 
-    unreachable!()
+    Ok((StatusCode::OK, Json(payload)).into_response())
 }
 
 async fn load_github_investigation_choices(

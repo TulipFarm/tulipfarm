@@ -106,6 +106,8 @@ struct CallbackQuery {
     #[serde(default)]
     state: Option<String>,
     #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
     error: Option<String>,
 }
 
@@ -970,8 +972,13 @@ async fn install_slack(
         )
         .await?;
 
-    let client_id = std::env::var("SLACK_CLIENT_ID")
+    let cfg_json: Option<Value> = std::env::var("SLACK_CONFIGURATION")
         .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    let client_id = cfg_json
+        .as_ref()
+        .and_then(|v| v.get("clientId").and_then(Value::as_str).map(String::from))
+        .or_else(|| std::env::var("SLACK_CLIENT_ID").ok())
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| {
             ApiError::bad_request(
@@ -979,12 +986,35 @@ async fn install_slack(
                 "Slack OAuth credentials (SLACK_CLIENT_ID) are not configured on this server",
             )
         })?;
-    let state_token = Uuid::new_v4().to_string();
-    let authorize_url =
-        format!("https://slack.com/oauth/v2/authorize?client_id={client_id}&state={state_token}");
+    let redirect_uri = cfg_json
+        .as_ref()
+        .and_then(|v| {
+            v.get("redirectUri")
+                .and_then(Value::as_str)
+                .map(String::from)
+        })
+        .or_else(|| std::env::var("SLACK_REDIRECT_URI").ok())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            format!(
+                "{}/v1/slack/oauth/callback",
+                state.config.web_origin.trim_end_matches('/')
+            )
+        });
+    let state_token = format!("{}.{}", wid, Uuid::new_v4());
+    let mut url = url::Url::parse("https://slack.com/oauth/v2/authorize")
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    url.query_pairs_mut()
+        .append_pair("client_id", client_id.trim())
+        .append_pair("redirect_uri", redirect_uri.trim())
+        .append_pair(
+            "scope",
+            "app_mentions:read,channels:history,channels:read,chat:write,files:read,files:write,groups:history,groups:read,im:history,im:read,im:write,reactions:write,users:read",
+        )
+        .append_pair("state", &state_token);
     Ok((
         StatusCode::OK,
-        Json(json!({ "authorizeUrl": authorize_url, "state": state_token })),
+        Json(json!({ "authorizeUrl": url.to_string(), "state": state_token })),
     )
         .into_response())
 }
@@ -1033,22 +1063,252 @@ async fn disconnect_slack(
 
 async fn slack_oauth_callback(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(query): Query<CallbackQuery>,
 ) -> Response {
-    let target = if let Some(err) = query.error {
-        format!(
-            "{}/settings/integrations/slack?error={}",
-            state.config.web_origin.trim_end_matches('/'),
-            err
-        )
-    } else {
-        format!(
-            "{}/settings/integrations/slack?connected=1&state={}",
-            state.config.web_origin.trim_end_matches('/'),
-            query.state.unwrap_or_default()
-        )
+    let base = state.config.web_origin.trim_end_matches('/').to_string();
+    if let Some(err) = query.error {
+        return Redirect::temporary(&format!("{base}/settings/integrations/slack?error={err}"))
+            .into_response();
+    }
+    let Some(raw_state) = query.state.as_deref().filter(|s| !s.is_empty()) else {
+        return Redirect::temporary(&format!(
+            "{base}/settings/integrations/slack?error=missing_state"
+        ))
+        .into_response();
     };
-    Redirect::temporary(&target).into_response()
+    let Some(code) = query.code.as_deref().filter(|s| !s.is_empty()) else {
+        return Redirect::temporary(&format!(
+            "{base}/settings/integrations/slack?error=missing_code"
+        ))
+        .into_response();
+    };
+    let wid_part = raw_state.split('.').next().unwrap_or("");
+    let Ok(wid) = Uuid::parse_str(wid_part) else {
+        return Redirect::temporary(&format!(
+            "{base}/settings/integrations/slack?error=invalid_state"
+        ))
+        .into_response();
+    };
+    let Ok(user_id) = require_session_user(&state, &headers).await else {
+        return Redirect::temporary(&format!(
+            "{base}/settings/integrations/slack?error=unauthorized"
+        ))
+        .into_response();
+    };
+    let cfg_json: Option<Value> = std::env::var("SLACK_CONFIGURATION")
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    let client_id = cfg_json
+        .as_ref()
+        .and_then(|v| v.get("clientId").and_then(Value::as_str).map(String::from))
+        .or_else(|| std::env::var("SLACK_CLIENT_ID").ok())
+        .unwrap_or_default();
+    let client_secret = cfg_json
+        .as_ref()
+        .and_then(|v| {
+            v.get("clientSecret")
+                .and_then(Value::as_str)
+                .map(String::from)
+        })
+        .or_else(|| std::env::var("SLACK_CLIENT_SECRET").ok())
+        .unwrap_or_default();
+    let redirect_uri = cfg_json
+        .as_ref()
+        .and_then(|v| {
+            v.get("redirectUri")
+                .and_then(Value::as_str)
+                .map(String::from)
+        })
+        .or_else(|| std::env::var("SLACK_REDIRECT_URI").ok())
+        .unwrap_or_else(|| format!("{base}/v1/slack/oauth/callback"));
+    if client_id.trim().is_empty() || client_secret.trim().is_empty() {
+        return Redirect::temporary(&format!(
+            "{base}/settings/integrations/slack?error=not_configured"
+        ))
+        .into_response();
+    }
+    let Ok(runtime) = require_runtime(&state) else {
+        return Redirect::temporary(&format!(
+            "{base}/settings/integrations/slack?error=unavailable"
+        ))
+        .into_response();
+    };
+    let Ok(keyring) = tulipfarm_keyring::parse_keyring_from_env("SLACK_CREDENTIAL")
+        .or_else(|_| tulipfarm_keyring::parse_keyring_from_env("INTEGRATION_CREDENTIAL"))
+    else {
+        return Redirect::temporary(&format!(
+            "{base}/settings/integrations/slack?error=credential_unavailable"
+        ))
+        .into_response();
+    };
+
+    let http = reqwest::Client::new();
+    let tok_resp = http
+        .post("https://slack.com/api/oauth.v2.access")
+        .form(&[
+            ("client_id", client_id.trim()),
+            ("client_secret", client_secret.trim()),
+            ("code", code),
+            ("redirect_uri", redirect_uri.trim()),
+        ])
+        .send()
+        .await;
+    let Ok(tok_resp) = tok_resp else {
+        return Redirect::temporary(&format!(
+            "{base}/settings/integrations/slack?error=provider_unavailable"
+        ))
+        .into_response();
+    };
+    let Ok(tok_json) = tok_resp.json::<Value>().await else {
+        return Redirect::temporary(&format!(
+            "{base}/settings/integrations/slack?error=token_exchange_failed"
+        ))
+        .into_response();
+    };
+    if !tok_json.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+        return Redirect::temporary(&format!(
+            "{base}/settings/integrations/slack?error=token_exchange_failed"
+        ))
+        .into_response();
+    }
+    let Some(access_token) = tok_json.get("access_token").and_then(Value::as_str) else {
+        return Redirect::temporary(&format!(
+            "{base}/settings/integrations/slack?error=token_exchange_failed"
+        ))
+        .into_response();
+    };
+    let app_id = tok_json
+        .get("app_id")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    let team_id = tok_json
+        .get("team")
+        .and_then(|t| t.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    let bot_user_id = tok_json
+        .get("bot_user_id")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    let scopes: Vec<String> = tok_json
+        .get("scope")
+        .and_then(Value::as_str)
+        .map(|s| {
+            s.split(',')
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let access_token_owned = access_token.to_string();
+    let accepts_after = Utc::now().timestamp();
+
+    let saved = runtime
+        .transaction_try(
+            &wid.to_string(),
+            COMMON_COMPATIBILITY,
+            WorkspaceAccess::Shared,
+            move |tx| {
+                let user_id = user_id.clone();
+                let app_id = app_id.clone();
+                let team_id = team_id.clone();
+                let bot_user_id = bot_user_id.clone();
+                let scopes = scopes.clone();
+                let access_token_owned = access_token_owned.clone();
+                let keyring = keyring.clone();
+                Box::pin(async move {
+                    let client = tx.tx.client();
+                    lock_authorization(client, &tx.schema, LockMode::Write, true, None).await?;
+                    let auth = resolve_human(client, &tx.schema, &user_id).await?;
+                    let _member = current_member(client, &tx.schema, &auth).await?;
+                    let inst_t = qualified(&tx.schema, "tf_slack_installations");
+                    let existing = client
+                        .query_opt(&format!("SELECT id, generation FROM {inst_t} LIMIT 1"), &[])
+                        .await?;
+                    let (target_id, target_gen, is_update) = if let Some(r) = existing {
+                        (r.get::<_, Uuid>("id"), r.get::<_, i32>("generation") + 1, true)
+                    } else {
+                        (Uuid::new_v4(), 1, false)
+                    };
+                    let aad = serde_json::to_vec(&json!([
+                        "slack",
+                        wid.to_string(),
+                        target_id.to_string(),
+                        target_gen,
+                        "bot",
+                    ]))
+                    .map_err(|e| ApiError::internal(e.to_string()))?;
+                    let enc = tulipfarm_keyring::encrypt_compact(&keyring, &access_token_owned, &aad)
+                        .map_err(|_| {
+                            ApiError::service_unavailable(
+                                "credential-unavailable",
+                                "Failed to encrypt Slack bot token",
+                            )
+                        })?;
+                    let cred_val =
+                        serde_json::to_value(enc).map_err(|e| ApiError::internal(e.to_string()))?;
+                    if is_update {
+                        client
+                            .execute(
+                                &format!(
+                                    "UPDATE {inst_t} \
+                                     SET app_id = $2, team_id = $3, bot_user_id = $4, \
+                                         generation = $5, state = 'active', scopes = $6, \
+                                         bot_credential = $7, accepts_events_after = $8 \
+                                     WHERE id = $1"
+                                ),
+                                &[
+                                    &target_id,
+                                    &app_id,
+                                    &team_id,
+                                    &bot_user_id,
+                                    &target_gen,
+                                    &scopes,
+                                    &cred_val,
+                                    &accepts_after,
+                                ],
+                            )
+                            .await?;
+                    } else {
+                        client
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {inst_t} \
+                                     (id, app_id, team_id, bot_user_id, generation, state, scopes, bot_credential, accepts_events_after) \
+                                     VALUES ($1, $2, $3, $4, 1, 'active', $5, $6, $7)"
+                                ),
+                                &[
+                                    &target_id,
+                                    &app_id,
+                                    &team_id,
+                                    &bot_user_id,
+                                    &scopes,
+                                    &cred_val,
+                                    &accepts_after,
+                                ],
+                            )
+                            .await?;
+                    }
+                    Ok::<_, ApiError>(())
+                })
+            },
+        )
+        .await;
+
+    if saved.is_ok() {
+        Redirect::temporary(&format!("{base}/settings/integrations/slack?connected=1"))
+            .into_response()
+    } else {
+        Redirect::temporary(&format!(
+            "{base}/settings/integrations/slack?error=save_failed"
+        ))
+        .into_response()
+    }
 }
 
 async fn list_slack_task_actions(

@@ -137,7 +137,7 @@ async fn code_mode_repositories(
     let uid = require_session_user(&state, &headers).await?;
     let wid = workspace_uuid(&workspace_id)?;
     let runtime = require_runtime(&state)?;
-    runtime
+    let repositories = runtime
         .transaction_try(
             &wid.to_string(),
             COMMON_COMPATIBILITY,
@@ -145,16 +145,46 @@ async fn code_mode_repositories(
             move |tx| {
                 let uid = uid.clone();
                 Box::pin(async move {
-                    lock_authorization(tx.tx.client(), &tx.schema, LockMode::Read, true, None)
-                        .await?;
-                    let actor = resolve_human(tx.tx.client(), &tx.schema, &uid).await?;
-                    let _member = current_member(tx.tx.client(), &tx.schema, &actor).await?;
-                    Ok::<(), ApiError>(())
+                    let client = tx.tx.client();
+                    lock_authorization(client, &tx.schema, LockMode::Read, true, None).await?;
+                    let actor = resolve_human(client, &tx.schema, &uid).await?;
+                    let _member = current_member(client, &tx.schema, &actor).await?;
+                    let int_t = qualified(&tx.schema, "tf_integrations");
+                    let src_t = qualified(&tx.schema, "tf_integration_sources");
+                    let rows = client
+                        .query(
+                            &format!(
+                                "SELECT s.id, s.owner, s.repo, i.id AS integration_id, i.name AS integration_name \
+                                 FROM {src_t} s \
+                                 JOIN {int_t} i ON i.id = s.integration_id \
+                                 WHERE i.deleted_at IS NULL AND i.enabled = true \
+                                 ORDER BY s.owner, s.repo"
+                            ),
+                            &[],
+                        )
+                        .await
+                        .unwrap_or_default();
+                    let list: Vec<Value> = rows
+                        .into_iter()
+                        .map(|r| {
+                            let owner: String = r.get("owner");
+                            let repo: String = r.get("repo");
+                            json!({
+                                "id": r.get::<_, Uuid>("id"),
+                                "owner": owner,
+                                "repo": repo,
+                                "fullName": format!("{owner}/{repo}"),
+                                "integrationId": r.get::<_, Uuid>("integration_id"),
+                                "integrationName": r.get::<_, String>("integration_name"),
+                            })
+                        })
+                        .collect();
+                    Ok::<Vec<Value>, ApiError>(list)
                 })
             },
         )
         .await?;
-    Ok(Json(json!({ "repositories": [] })))
+    Ok(Json(json!({ "repositories": repositories })))
 }
 
 async fn get_code_settings(
@@ -999,25 +1029,163 @@ async fn put_browser_login_grants(
     let uid = require_session_user(&state, &headers).await?;
     let wid = workspace_uuid(&workspace_id)?;
     let lid = parse_uuid(&login_id, "loginId")?;
+    let grants_arr = body
+        .get("grants")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let runtime = require_runtime(&state)?;
-    runtime
+    let saved = runtime
         .transaction_try(
             &wid.to_string(),
             COMMON_COMPATIBILITY,
             WorkspaceAccess::Shared,
             move |tx| {
                 let uid = uid.clone();
+                let grants_arr = grants_arr.clone();
                 Box::pin(async move {
-                    lock_authorization(tx.tx.client(), &tx.schema, LockMode::Write, true, None)
+                    let client = tx.tx.client();
+                    lock_authorization(client, &tx.schema, LockMode::Write, true, None).await?;
+                    let actor = resolve_human(client, &tx.schema, &uid).await?;
+                    let member = current_member(client, &tx.schema, &actor).await?;
+                    let logins_t = qualified(&tx.schema, "tf_browser_logins");
+                    let grants_t = qualified(&tx.schema, "tf_browser_login_grants");
+                    let events_t = qualified(&tx.schema, "tf_browser_login_events");
+                    let row = client
+                        .query_opt(
+                            &format!(
+                                "SELECT owner_membership_id FROM {logins_t} WHERE id = $1 AND status = 'active'"
+                            ),
+                            &[&lid],
+                        )
+                        .await?
+                        .ok_or_else(|| {
+                            ApiError::not_found("not-found", "browser login not found")
+                        })?;
+                    let owner_mid: Uuid = row.get("owner_membership_id");
+                    if owner_mid != member.id && member.role != tulipfarm_access::WorkspaceRole::Admin {
+                        let has_manage = client
+                            .query_opt(
+                                &format!(
+                                    "SELECT 1 FROM {grants_t} \
+                                     WHERE login_id = $1 AND membership_id = $2 AND role = 'manage'"
+                                ),
+                                &[&lid, &member.id],
+                            )
+                            .await?
+                            .is_some();
+                        if !has_manage {
+                            return Err(ApiError::forbidden("forbidden", "cannot manage grants"));
+                        }
+                    }
+                    client
+                        .execute(
+                            &format!("DELETE FROM {grants_t} WHERE login_id = $1"),
+                            &[&lid],
+                        )
                         .await?;
-                    let actor = resolve_human(tx.tx.client(), &tx.schema, &uid).await?;
-                    let _member = current_member(tx.tx.client(), &tx.schema, &actor).await?;
-                    Ok::<(), ApiError>(())
+                    for g in &grants_arr {
+                        let role = g.get("role").and_then(Value::as_str).unwrap_or("use");
+                        if role != "use" && role != "manage" {
+                            return Err(ApiError::bad_request(
+                                "invalid-request",
+                                "role must be use or manage",
+                            ));
+                        }
+                        let kind = g
+                            .get("kind")
+                            .or_else(|| g.get("granteeKind"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("workspace");
+                        let (grantee, mid, tid): (String, Option<Uuid>, Option<Uuid>) = match kind {
+                            "workspace" => ("workspace".to_string(), None, None),
+                            "member" => {
+                                let id_str = g
+                                    .get("memberId")
+                                    .or_else(|| g.get("membershipId"))
+                                    .or_else(|| g.get("id"))
+                                    .and_then(Value::as_str)
+                                    .ok_or_else(|| {
+                                        ApiError::bad_request(
+                                            "invalid-request",
+                                            "memberId is required",
+                                        )
+                                    })?;
+                                let mid = parse_uuid(id_str, "memberId")?;
+                                (format!("member:{mid}"), Some(mid), None)
+                            }
+                            "team" => {
+                                let id_str = g
+                                    .get("teamId")
+                                    .or_else(|| g.get("id"))
+                                    .and_then(Value::as_str)
+                                    .ok_or_else(|| {
+                                        ApiError::bad_request(
+                                            "invalid-request",
+                                            "teamId is required",
+                                        )
+                                    })?;
+                                let tid = parse_uuid(id_str, "teamId")?;
+                                (format!("team:{tid}"), None, Some(tid))
+                            }
+                            _ => {
+                                return Err(ApiError::bad_request(
+                                    "invalid-request",
+                                    "invalid grantee kind",
+                                ));
+                            }
+                        };
+                        client
+                            .execute(
+                                &format!(
+                                    "INSERT INTO {grants_t} \
+                                     (login_id, grantee, membership_id, team_id, role, granted_by) \
+                                     VALUES ($1, $2, $3, $4, $5, $6) \
+                                     ON CONFLICT (login_id, grantee) DO UPDATE SET role = EXCLUDED.role"
+                                ),
+                                &[&lid, &grantee, &mid, &tid, &role, &member.id],
+                            )
+                            .await?;
+                    }
+                    let _ = client
+                        .execute(
+                            &format!(
+                                "INSERT INTO {events_t} (id, login_id, actor_membership_id, operation, details) \
+                                 VALUES ($1, $2, $3, 'grants.updated', $4)"
+                            ),
+                            &[&Uuid::new_v4(), &lid, &member.id, &json!({ "count": grants_arr.len() })],
+                        )
+                        .await;
+                    let rows = client
+                        .query(
+                            &format!(
+                                "SELECT membership_id, team_id, role FROM {grants_t} \
+                                 WHERE login_id = $1 ORDER BY grantee"
+                            ),
+                            &[&lid],
+                        )
+                        .await?;
+                    let list: Vec<Value> = rows
+                        .into_iter()
+                        .map(|r| {
+                            let mid: Option<Uuid> = r.get("membership_id");
+                            let tid: Option<Uuid> = r.get("team_id");
+                            let role: String = r.get("role");
+                            if let Some(m) = mid {
+                                json!({ "kind": "member", "memberId": m, "role": role })
+                            } else if let Some(t) = tid {
+                                json!({ "kind": "team", "teamId": t, "role": role })
+                            } else {
+                                json!({ "kind": "workspace", "role": role })
+                            }
+                        })
+                        .collect();
+                    Ok::<Vec<Value>, ApiError>(list)
                 })
             },
         )
         .await?;
-    Ok(Json(json!({ "loginId": lid.to_string(), "grants": body })))
+    Ok(Json(json!({ "loginId": lid.to_string(), "grants": saved })))
 }
 
 async fn delete_browser_login(
