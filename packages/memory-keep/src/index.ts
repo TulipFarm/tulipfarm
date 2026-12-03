@@ -1,20 +1,17 @@
+import {
+  ERROR_CODES,
+  FORGET_SOURCES_LIMIT,
+  KeepClient as SdkKeepClient,
+  KeepError,
+  SOURCE_ALLOWLIST_LIMIT,
+  type KnownErrorCode,
+} from '@tulipfarm/keep-sdk';
 import { z } from 'zod';
 
 export type KeepUnavailableReason = 'timeout' | 'unreachable' | 'not_ready' | 'rejected' | 'invalid_response';
 
-export const keepErrorCodes = [
-  'invalid',
-  'unauthorized',
-  'permission_denied',
-  'not_found',
-  'conflict',
-  'payload_too_large',
-  'limit_exceeded',
-  'budget_exceeded',
-  'unavailable',
-  'internal',
-] as const;
-export type KeepErrorCode = (typeof keepErrorCodes)[number];
+export const keepErrorCodes = ERROR_CODES;
+export type KeepErrorCode = KnownErrorCode;
 
 export type KeepUnavailable = {
   readonly status: 'unavailable';
@@ -152,9 +149,9 @@ export type KeepForgetSources = {
   readonly missing: readonly string[];
 };
 
-export const keepForgetSourcesLimit = 1000;
+export const keepForgetSourcesLimit = FORGET_SOURCES_LIMIT;
 
-export const keepKnowledgeAllowlistLimit = 1000;
+export const keepKnowledgeAllowlistLimit = SOURCE_ALLOWLIST_LIMIT;
 
 export type KeepClientOptions = {
   readonly endpoint: URL;
@@ -166,7 +163,6 @@ export type KeepClientOptions = {
 export const keepDefaultTimeoutMs = 2000;
 
 const readySchema = z.object({ status: z.literal('ready'), version: z.string() });
-const errorSchema = z.object({ error: z.object({ code: z.enum(keepErrorCodes) }) });
 const contextSchema = z.object({
   text: z.string(),
   tokens: z.number().int().nonnegative(),
@@ -237,14 +233,6 @@ const listSchema = z.object({
   ),
   nextAfter: z.string().nullable().optional(),
 });
-const refusalSchema = z.object({
-  error: z.object({
-    code: z.enum(keepErrorCodes),
-    reason: z.string().optional(),
-    details: z.object({ current: headSchema.optional() }).passthrough().nullish(),
-  }),
-});
-
 const ingestSchema = z.object({
   sourceId: z.string(),
   replaced: z.boolean(),
@@ -271,7 +259,6 @@ const knowledgeSearchSchema = z.object({ hits: z.array(knowledgeHitSchema), omit
 const forgetSourceSchema = z.object({
   receipt: z.object({ episodes: z.number().int(), chunks: z.number().int() }),
 });
-
 const forgetSourcesSchema = z.object({
   forgotten: z.array(z.object({ sourceId: z.string(), receipt: forgetSourceSchema.shape.receipt })),
   missing: z.array(z.string()),
@@ -282,53 +269,66 @@ const target = (value: KeepTarget) => ('path' in value ? { path: value.path } : 
 const unavailable = (reason: KeepUnavailableReason, code?: KeepErrorCode): KeepUnavailable =>
   code ? { status: 'unavailable', reason, code } : { status: 'unavailable', reason };
 
-const timedOut = (error: unknown) => error instanceof Error && error.name === 'TimeoutError';
+function mapUnavailableError(error: unknown): KeepUnavailable {
+  if (!(error instanceof KeepError)) return unavailable('unreachable');
+  if (error.unavailableReason) return unavailable(error.unavailableReason);
+  if (!error.code || error.code === 'unknown') return unavailable('invalid_response');
+  return unavailable(error.code === 'unavailable' ? 'not_ready' : 'rejected', error.code);
+}
+
+function mapMemoryError(error: unknown): Exclude<KeepMemoryResult<never>, { readonly status: 'ok' }> {
+  if (!(error instanceof KeepError)) return unavailable('unreachable');
+  if (error.unavailableReason) return unavailable(error.unavailableReason);
+  if (!error.code || error.code === 'unknown') return unavailable('invalid_response');
+  const why = error.reason === undefined ? {} : { reason: error.reason };
+  switch (error.code) {
+    case 'conflict': {
+      const current = error.conflictHead();
+      return { status: 'conflict', ...why, ...(current ? { current } : {}) };
+    }
+    case 'not_found':
+      return { status: 'not_found' };
+    case 'unavailable':
+      return unavailable('not_ready', error.code);
+    case 'unauthorized':
+    case 'internal':
+      return unavailable('rejected', error.code);
+    default:
+      return { status: 'rejected', code: error.code, ...why };
+  }
+}
 
 export function createKeepClient(options: KeepClientOptions) {
-  const call = options.fetch ?? fetch;
-  const timeoutMs = options.timeoutMs ?? keepDefaultTimeoutMs;
+  const sdk = new SdkKeepClient({
+    endpoint: options.endpoint,
+    ...(options.token === undefined ? {} : { token: options.token }),
+    timeoutMs: options.timeoutMs ?? keepDefaultTimeoutMs,
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+  });
 
-  async function request(
-    path: string,
-    init: { method: 'GET' } | { method: 'POST'; body: unknown },
-  ): Promise<{ readonly response: Response; readonly body: unknown } | KeepUnavailable> {
-    const headers: Record<string, string> = { accept: 'application/json' };
-    if (init.method === 'POST') {
-      headers['content-type'] = 'application/json';
-      if (options.token) headers.authorization = `Bearer ${options.token}`;
-    }
+  async function run<T>(fn: () => Promise<unknown>, schema: z.ZodType<T>): Promise<KeepMemoryResult<T>> {
     try {
-      const response = await call(new URL(path, options.endpoint), {
-        method: init.method,
-        headers,
-        ...(init.method === 'POST' ? { body: JSON.stringify(init.body) } : {}),
-        redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      try {
-        return { response, body: await response.json() };
-      } catch (error) {
-        return timedOut(error) ? unavailable('timeout') : { response, body: undefined };
-      }
+      const raw = await fn();
+      const parsed = schema.safeParse(raw);
+      return parsed.success ? { status: 'ok', value: parsed.data } : unavailable('invalid_response');
     } catch (error) {
-      return unavailable(timedOut(error) ? 'timeout' : 'unreachable');
+      return mapMemoryError(error);
     }
-  }
-
-  function refusal(body: unknown): KeepUnavailable {
-    const error = errorSchema.safeParse(body);
-    if (!error.success) return unavailable('invalid_response');
-    const { code } = error.data.error;
-    return unavailable(code === 'unavailable' ? 'not_ready' : 'rejected', code);
   }
 
   return {
     async health(): Promise<KeepDependencyState> {
-      const result = await request('/v1/health/ready', { method: 'GET' });
-      if ('status' in result) return result;
-      const ready = readySchema.safeParse(result.body);
-      if (result.response.ok && ready.success) return { status: 'available', version: ready.data.version };
-      return result.response.status === 503 ? unavailable('not_ready') : unavailable('invalid_response');
+      try {
+        const raw = await sdk.ready();
+        const ready = readySchema.safeParse(raw);
+        return ready.success ? { status: 'available', version: ready.data.version } : unavailable('invalid_response');
+      } catch (error) {
+        if (error instanceof KeepError) {
+          if (error.unavailableReason) return unavailable(error.unavailableReason);
+          return error.status === 503 ? unavailable('not_ready') : unavailable('invalid_response');
+        }
+        return unavailable('unreachable');
+      }
     },
 
     async memoryContext(input: {
@@ -338,28 +338,31 @@ export function createKeepClient(options: KeepClientOptions) {
       readonly includeKnowledge?: boolean;
       readonly includePersonal?: boolean;
     }): Promise<KeepResult<KeepMemoryContext>> {
-      const result = await request('/v1/memory/context', {
-        method: 'POST',
-        body: {
+      try {
+        const raw = await sdk.memory.context({
           scope: input.scope,
           ...(input.query === undefined ? {} : { query: input.query }),
           ...(input.budgetTokens === undefined ? {} : { budget_tokens: input.budgetTokens }),
           ...(input.includeKnowledge === undefined ? {} : { include_knowledge: input.includeKnowledge }),
           ...(input.includePersonal === undefined ? {} : { include_personal: input.includePersonal }),
-        },
-      });
-      if ('status' in result) return result;
-      if (!result.response.ok) return refusal(result.body);
-      const context = contextSchema.safeParse(result.body);
-      return context.success ? { status: 'ok', value: context.data } : unavailable('invalid_response');
+        });
+        const context = contextSchema.safeParse(raw);
+        return context.success ? { status: 'ok', value: context.data } : unavailable('invalid_response');
+      } catch (error) {
+        return mapUnavailableError(error);
+      }
     },
 
     read: (input: { readonly scope: KeepScope; readonly revisionId?: string } & KeepTarget) =>
-      memory('read', fileSchema, {
-        scope: input.scope,
-        ...target(input),
-        ...(input.revisionId === undefined ? {} : { revision_id: input.revisionId }),
-      }),
+      run(
+        () =>
+          sdk.memory.read({
+            scope: input.scope,
+            ...target(input),
+            ...(input.revisionId === undefined ? {} : { revision_id: input.revisionId }),
+          }),
+        fileSchema,
+      ),
 
     write: (input: {
       readonly scope: KeepScope;
@@ -369,14 +372,18 @@ export function createKeepClient(options: KeepClientOptions) {
       readonly description?: string;
       readonly idempotencyKey?: string;
     }) =>
-      memory('write', writeSchema, {
-        scope: input.scope,
-        path: input.path,
-        text: input.text,
-        ...(input.expectedRevisionId === undefined ? {} : { expected_revision_id: input.expectedRevisionId }),
-        ...(input.description === undefined ? {} : { description: input.description }),
-        ...(input.idempotencyKey === undefined ? {} : { idempotency_key: input.idempotencyKey }),
-      }),
+      run(
+        () =>
+          sdk.memory.write({
+            scope: input.scope,
+            path: input.path,
+            text: input.text,
+            ...(input.expectedRevisionId === undefined ? {} : { expected_revision_id: input.expectedRevisionId }),
+            ...(input.description === undefined ? {} : { description: input.description }),
+            ...(input.idempotencyKey === undefined ? {} : { idempotency_key: input.idempotencyKey }),
+          }),
+        writeSchema,
+      ),
 
     updateMetadata: (
       input: {
@@ -386,16 +393,20 @@ export function createKeepClient(options: KeepClientOptions) {
         readonly description?: string;
       } & KeepTarget,
     ): Promise<KeepMemoryResult<KeepMetadataOutcome>> =>
-      memory('update_metadata', metadataSchema, {
-        scope: input.scope,
-        ...target(input),
-        expected_revision_id: input.expectedRevisionId,
-        ...(input.displayName === undefined ? {} : { display_name: input.displayName }),
-        ...(input.description === undefined ? {} : { description: input.description }),
-      }),
+      run(
+        () =>
+          sdk.memory.updateMetadata({
+            scope: input.scope,
+            ...target(input),
+            expected_revision_id: input.expectedRevisionId,
+            ...(input.displayName === undefined ? {} : { display_name: input.displayName }),
+            ...(input.description === undefined ? {} : { description: input.description }),
+          }),
+        metadataSchema,
+      ),
 
     history: (input: { readonly scope: KeepScope } & KeepTarget) =>
-      memory('history', historySchema, { scope: input.scope, ...target(input) }),
+      run(() => sdk.memory.history({ scope: input.scope, ...target(input) }), historySchema),
 
     undo: (
       input: {
@@ -404,22 +415,30 @@ export function createKeepClient(options: KeepClientOptions) {
         readonly targetRevisionId?: string;
       } & KeepTarget,
     ) =>
-      memory('undo', writeSchema, {
-        scope: input.scope,
-        ...target(input),
-        expected_revision_id: input.expectedRevisionId,
-        ...(input.targetRevisionId === undefined ? {} : { target_revision_id: input.targetRevisionId }),
-      }),
+      run(
+        () =>
+          sdk.memory.undo({
+            scope: input.scope,
+            ...target(input),
+            expected_revision_id: input.expectedRevisionId,
+            ...(input.targetRevisionId === undefined ? {} : { target_revision_id: input.targetRevisionId }),
+          }),
+        writeSchema,
+      ),
 
     delete: (input: { readonly scope: KeepScope; readonly expectedRevisionId: string } & KeepTarget) =>
-      memory('delete', writeSchema, {
-        scope: input.scope,
-        ...target(input),
-        expected_revision_id: input.expectedRevisionId,
-      }),
+      run(
+        () =>
+          sdk.memory.delete({
+            scope: input.scope,
+            ...target(input),
+            expected_revision_id: input.expectedRevisionId,
+          }),
+        writeSchema,
+      ),
 
     restore: (input: { readonly scope: KeepScope } & KeepTarget) =>
-      memory('restore', writeSchema, { scope: input.scope, ...target(input) }),
+      run(() => sdk.memory.restore({ scope: input.scope, ...target(input) }), writeSchema),
 
     forget: (input: {
       readonly scope: KeepScope;
@@ -427,12 +446,16 @@ export function createKeepClient(options: KeepClientOptions) {
       readonly memoryId?: string;
       readonly text?: string;
     }): Promise<KeepMemoryResult<KeepForgetReceipt>> =>
-      memory('forget', forgetSchema, {
-        scope: input.scope,
-        ...(input.path === undefined ? {} : { path: input.path }),
-        ...(input.memoryId === undefined ? {} : { memory_id: input.memoryId }),
-        ...(input.text === undefined ? {} : { text: input.text }),
-      }).then(result => (result.status === 'ok' ? { status: 'ok', value: result.value.receipt } : result)),
+      run(
+        () =>
+          sdk.memory.forget({
+            scope: input.scope,
+            ...(input.path === undefined ? {} : { path: input.path }),
+            ...(input.memoryId === undefined ? {} : { memory_id: input.memoryId }),
+            ...(input.text === undefined ? {} : { text: input.text }),
+          }),
+        forgetSchema,
+      ).then(result => (result.status === 'ok' ? { status: 'ok', value: result.value.receipt } : result)),
 
     list: (input: {
       readonly scope: KeepScope;
@@ -440,12 +463,16 @@ export function createKeepClient(options: KeepClientOptions) {
       readonly after?: string;
       readonly limit?: number;
     }) =>
-      memory('list', listSchema, {
-        scope: input.scope,
-        ...(input.includeTrashed === undefined ? {} : { include_trashed: input.includeTrashed }),
-        ...(input.after === undefined ? {} : { after: input.after }),
-        ...(input.limit === undefined ? {} : { limit: input.limit }),
-      }).then(result =>
+      run(
+        () =>
+          sdk.memory.list({
+            scope: input.scope,
+            ...(input.includeTrashed === undefined ? {} : { include_trashed: input.includeTrashed }),
+            ...(input.after === undefined ? {} : { after: input.after }),
+            ...(input.limit === undefined ? {} : { limit: input.limit }),
+          }),
+        listSchema,
+      ).then(result =>
         result.status === 'ok'
           ? { status: 'ok' as const, value: { files: result.value.files, nextAfter: result.value.nextAfter ?? null } }
           : result,
@@ -461,21 +488,25 @@ export function createKeepClient(options: KeepClientOptions) {
       readonly metadata?: Readonly<Record<string, string>>;
       readonly replace?: boolean;
     }): Promise<KeepMemoryResult<KeepKnowledgeIngest>> =>
-      post('/v1/knowledge/ingest', ingestSchema, {
-        scope: input.scope,
-        source_id: input.sourceId,
-        title: input.title,
-        collection: input.collection,
-        kind: input.kind,
-        episodes: input.episodes.map(episode => ({
-          id: episode.id,
-          text: episode.text,
-          ...(episode.speaker === undefined ? {} : { speaker: episode.speaker }),
-          ...(episode.occurredAt === undefined ? {} : { occurred_at: episode.occurredAt }),
-        })),
-        ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
-        ...(input.replace ? { replace: true } : {}),
-      }).then(result =>
+      run(
+        () =>
+          sdk.knowledge.ingest({
+            scope: input.scope,
+            source_id: input.sourceId,
+            title: input.title,
+            collection: input.collection,
+            kind: input.kind,
+            episodes: input.episodes.map(episode => ({
+              id: episode.id,
+              text: episode.text,
+              ...(episode.speaker === undefined ? {} : { speaker: episode.speaker }),
+              ...(episode.occurredAt === undefined ? {} : { occurred_at: episode.occurredAt }),
+            })),
+            ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
+            ...(input.replace ? { replace: true } : {}),
+          }),
+        ingestSchema,
+      ).then(result =>
         result.status === 'ok'
           ? {
               status: 'ok' as const,
@@ -497,14 +528,18 @@ export function createKeepClient(options: KeepClientOptions) {
       readonly limit?: number;
       readonly budgetTokens?: number;
     }): Promise<KeepMemoryResult<KeepKnowledgeSearch>> =>
-      post('/v1/knowledge/search', knowledgeSearchSchema, {
-        scope: input.scope,
-        query: input.query,
-        ...(input.sourceIds === undefined ? {} : { source_ids: input.sourceIds }),
-        ...(input.collections === undefined ? {} : { collections: input.collections }),
-        ...(input.limit === undefined ? {} : { limit: input.limit }),
-        ...(input.budgetTokens === undefined ? {} : { budget_tokens: input.budgetTokens }),
-      }).then(result =>
+      run(
+        () =>
+          sdk.knowledge.search({
+            scope: input.scope,
+            query: input.query,
+            ...(input.sourceIds === undefined ? {} : { source_ids: input.sourceIds }),
+            ...(input.collections === undefined ? {} : { collections: input.collections }),
+            ...(input.limit === undefined ? {} : { limit: input.limit }),
+            ...(input.budgetTokens === undefined ? {} : { budget_tokens: input.budgetTokens }),
+          }),
+        knowledgeSearchSchema,
+      ).then(result =>
         result.status === 'ok'
           ? {
               status: 'ok' as const,
@@ -536,50 +571,28 @@ export function createKeepClient(options: KeepClientOptions) {
       readonly scope: KeepScope;
       readonly sourceId: string;
     }): Promise<KeepMemoryResult<KeepForgetSourceReceipt>> =>
-      post('/v1/knowledge/forget_source', forgetSourceSchema, {
-        scope: input.scope,
-        source_id: input.sourceId,
-      }).then(result => (result.status === 'ok' ? { status: 'ok' as const, value: result.value.receipt } : result)),
+      run(
+        () =>
+          sdk.knowledge.forgetSource({
+            scope: input.scope,
+            source_id: input.sourceId,
+          }),
+        forgetSourceSchema,
+      ).then(result => (result.status === 'ok' ? { status: 'ok' as const, value: result.value.receipt } : result)),
 
     forgetKnowledgeSources: (input: {
       readonly scope: KeepScope;
       readonly sourceIds: readonly string[];
     }): Promise<KeepMemoryResult<KeepForgetSources>> =>
-      post('/v1/knowledge/forget_sources', forgetSourcesSchema, {
-        scope: input.scope,
-        source_ids: input.sourceIds,
-      }),
+      run(
+        () =>
+          sdk.knowledge.forgetSources({
+            scope: input.scope,
+            source_ids: input.sourceIds,
+          }),
+        forgetSourcesSchema,
+      ),
   };
-
-  function memory<T>(route: string, schema: z.ZodType<T>, body: unknown): Promise<KeepMemoryResult<T>> {
-    return post(`/v1/memory/${route}`, schema, body);
-  }
-
-  async function post<T>(path: string, schema: z.ZodType<T>, body: unknown): Promise<KeepMemoryResult<T>> {
-    const result = await request(path, { method: 'POST', body });
-    if ('status' in result) return result;
-    if (result.response.ok) {
-      const value = schema.safeParse(result.body);
-      return value.success ? { status: 'ok', value: value.data } : unavailable('invalid_response');
-    }
-    const refused = refusalSchema.safeParse(result.body);
-    if (!refused.success) return unavailable('invalid_response');
-    const { code, reason, details } = refused.data.error;
-    const why = reason === undefined ? {} : { reason };
-    switch (code) {
-      case 'conflict':
-        return { status: 'conflict', ...why, ...(details?.current ? { current: details.current } : {}) };
-      case 'not_found':
-        return { status: 'not_found' };
-      case 'unavailable':
-        return unavailable('not_ready', code);
-      case 'unauthorized':
-      case 'internal':
-        return unavailable('rejected', code);
-      default:
-        return { status: 'rejected', code, ...why };
-    }
-  }
 }
 
 export type KeepClient = ReturnType<typeof createKeepClient>;

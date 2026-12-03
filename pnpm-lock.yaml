@@ -1558,6 +1558,9 @@ importers:
 
   packages/memory-keep:
     dependencies:
+      '@tulipfarm/keep-sdk':
+        specifier: 0.1.0
+        version: 0.1.0
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -4766,6 +4769,10 @@ packages:
 
   '@ts-morph/common@0.27.0':
     resolution: {integrity: sha512-Wf29UqxWDpc+i61k3oIOzcUfQt79PIT9y/MWfAGlrkjg6lBC1hwDECLXPVJAhWjiGbfBCxZd65F/LIZF3+jeJQ==}
+
+  '@tulipfarm/keep-sdk@0.1.0':
+    resolution: {integrity: sha512-MKlqEHRHWdfKs5AyViYwmXK6BJkUnZA76nOR7PYS8XE4e0+lOnZtAQ4eIxXalDt/68FCysXrsNr0lTxr7hSMEw==}
+    engines: {node: '>=20'}
 
   '@tulipfarm/sprout@0.20.0':
     resolution: {integrity: sha512-H/ytJEe/k60EcYEoho6O10QlhS9tfScfgCKNPCc/fTOzulMf9ZlaMJ6K5VnmcXqpd0J1l5Yg0HA6guu3CjClxg==}
@@ -11128,6 +11135,8 @@ snapshots:
       fast-glob: 3.3.3
       minimatch: 10.2.6
       path-browserify: 1.0.1
+
+  '@tulipfarm/keep-sdk@0.1.0': {}
 
   '@tulipfarm/sprout@0.20.0(@date-fns/tz@1.5.0)(@floating-ui/dom@1.8.0)(@tiptap/extensions@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.4.0)(immer@11.1.21)(react-dom@19.3.0(react@19.3.0))(react-is@19.3.1)(react@19.3.0)(redux@5.0.1)(tailwindcss@4.3.3)(use-sync-external-store@1.7.0(react@19.3.0))(zod@4.6.6)':
     dependencies:

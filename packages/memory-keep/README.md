@@ -1,8 +1,8 @@
 # Memory Keep client
 
-A small HTTP client for [Keep](https://github.com/TulipFarm/keep), the
+A small adapter over `@tulipfarm/keep-sdk` for [Keep](https://github.com/TulipFarm/keep), the
 open-source memory and knowledge service. TulipFarm talks to Keep over its
-HTTP API only.
+HTTP API via the official TypeScript SDK.
 
 `createKeepClient({ endpoint, token })` offers:
 
