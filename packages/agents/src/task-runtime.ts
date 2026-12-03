@@ -1327,7 +1327,31 @@ export function createTaskRuntime(
         );
         await settleTaskModelTime(tx, claim.attempt.id);
         if (!generation || generation.generation !== claim.step || !publishable) return;
-        if (result.kind === 'failure') return;
+        if (result.kind === 'failure') {
+          if (result.reason !== 'invalid-decision') return;
+          const settled = await latestGeneration(tx, claim.runId);
+          if (!settled || settled.generation !== claim.step || settled.status !== 'failed') return;
+          const rejection = new TaskDecisionRejected(undefined);
+          const earlier = (await rejectedSteps(tx, taskId, claim.runId)).length;
+          await tx.client.query(
+            `UPDATE ${relation(tx, 'tf_model_generations')} SET failure=$3 WHERE run_id=$1 AND generation=$2`,
+            [generation.run_id, generation.generation, `rejected-${rejection.code}`],
+          );
+          log('warn', 'task', 'call_failed', {
+            operation: 'task.decision',
+            'task.id': taskId,
+            'error.code': rejection.code,
+          });
+          if (earlier + 1 < decisionAttempts) {
+            await tx.client.query(
+              `UPDATE ${relation(tx, 'tf_agent_task_steps')} SET completed=true WHERE run_id=$1 AND step=$2`,
+              [claim.runId, claim.step],
+            );
+            return;
+          }
+          await pause(tx, taskId, claim.taskGeneration, recordsTaskFailure(tx) ? 'decision' : 'model', rejectedPause);
+          return;
+        }
         await tx.client.query('SAVEPOINT task_decision');
         const rollbackTelemetry = taskTelemetryCheckpoint(tx);
         let completedRows: number | null = 0;

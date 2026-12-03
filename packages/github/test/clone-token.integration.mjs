@@ -4,6 +4,10 @@ import { test } from 'node:test';
 import { AccessDenied } from '@tulipfarm/access';
 import { createGitHubReads } from '@tulipfarm/github/reads';
 import { createConversations } from '../../conversations/dist/index.js';
+import { savedTaskAgent } from '../../agents/test/task-fixture.mjs';
+import { createAgentTasks } from '../../agents/dist/tasks.js';
+import { createTaskApprovals } from '../../agents/dist/task-approvals.js';
+import { createAgentExecutor } from '../../agents/dist/executor.js';
 import { githubFixture } from './fixture.mjs';
 
 test('an approved coding run gets its clone token while its turn waits on it', async t => {
@@ -90,6 +94,58 @@ test('an active code session gets its clone token and refuses terminal or foreig
     await t.test('a terminal code session is refused', async () => {
       await f.db.platform.query(`UPDATE ${f.table('tf_code_sessions')} SET stage='failed' WHERE id=$1`, [sessionId]);
       await assert.rejects(reads.codeSessionToken(f.one.id, actor, sessionId), AccessDenied);
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test('a waiting task coding.run gets its clone token and refuses non-waiting or mismatched calls', async t => {
+  const f = await githubFixture();
+  try {
+    const actor = { kind: 'human', ...f.member };
+    await f.connect();
+    const reads = createGitHubReads({
+      runtime: f.runtime,
+      accounts: f.service,
+      fetcher: async () => Response.json({}),
+    });
+    const agent = await savedTaskAgent(f.db, f.one, f.runtime, actor.userId, actor.membershipId, [], ['coding.run']);
+    const executor = createAgentExecutor({ runtime: f.runtime });
+    await executor.configure(
+      f.one.id,
+      { kind: 'human', userId: f.one.userId, membershipId: f.one.membershipId },
+      { agentId: agent.agentId, version: 0, enabled: true, teamIds: [agent.teamId], limits: [] },
+    );
+    const task = await createAgentTasks(f.runtime).start(f.one.id, actor.userId, {
+      requestId: randomUUID(),
+      agentId: agent.agentId,
+      scope: [],
+      text: 'Review the pull request.',
+    });
+    const run = await createTaskApprovals(f.runtime).bindRun(f.one.id, actor.userId, task.id, { generation: 0 });
+    const callId = randomUUID();
+    await executor.queueCall(f.one.id, actor, {
+      runId: run.runId,
+      callId,
+      sequence: 0,
+      call: { tool: 'coding.run', repository: 'octocat/hello', task: 'Review PR', agent: 'copilot' },
+    });
+    await f.db.platform.query(`UPDATE ${f.table('tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`, [callId]);
+
+    const origin = { taskId: task.id, runId: run.runId, callId };
+    await t.test('a waiting task coding.run gets the clone token', async () => {
+      const result = await reads.cloneToken(f.one.id, actor, origin);
+      assert.deepEqual(result, { token: 'synthetic-access-token', login: 'person-123' });
+    });
+    await t.test('a mismatched callId is refused', async () => {
+      await assert.rejects(reads.cloneToken(f.one.id, actor, { ...origin, callId: randomUUID() }), AccessDenied);
+    });
+    await t.test('a completed tool call is refused', async () => {
+      await f.db.platform.query(`UPDATE ${f.table('tf_agent_tool_calls')} SET status='completed' WHERE id=$1`, [
+        callId,
+      ]);
+      await assert.rejects(reads.cloneToken(f.one.id, actor, origin), AccessDenied);
     });
   } finally {
     await f.close();

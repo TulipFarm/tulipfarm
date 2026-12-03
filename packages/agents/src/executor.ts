@@ -2452,7 +2452,7 @@ export async function settleTaskCodingRun(
         [z.uuid().parse(input.runId)],
       );
       await tx.client.query(
-        `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status='pending', updated_at=now() WHERE id=$1 AND status='waiting-approval'`,
+        `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status='pending' WHERE id=$1 AND status='waiting-approval'`,
         [z.uuid().parse(input.taskId)],
       );
     }

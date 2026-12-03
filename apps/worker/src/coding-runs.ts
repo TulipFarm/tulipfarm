@@ -164,7 +164,7 @@ export function createCodingRunActivities(
         const account = await services.github(
           input.workspaceId,
           input.actor,
-          { conversationId: input.taskId, turnId: input.runId, runId: input.callId },
+          { taskId: input.taskId, runId: input.runId, callId: input.callId },
           input.call.githubAccount ?? null,
         );
         if (!account) {

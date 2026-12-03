@@ -45,7 +45,9 @@ export type CodingRunServices = {
   github(
     workspaceId: string,
     actor: HumanActor,
-    origin: { conversationId: string; turnId: string; runId?: string },
+    origin:
+      | { conversationId: string; turnId: string; runId?: string }
+      | { taskId: string; runId: string; callId: string },
     login?: string | null,
   ): Promise<{ token: string; login: string } | null>;
   propose(workspaceId: string, run: CodingRunRecord): Promise<void>;

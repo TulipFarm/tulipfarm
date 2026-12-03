@@ -86,6 +86,8 @@ export function createGitHubReads(options: {
     if ('taskId' in origin) {
       await requireGitHubTaskExecution(tx, actor, origin.taskId, origin.generation, tool);
       await requireGitHubSources(tx, [{ kind: 'private-task', taskId: origin.taskId }]);
+      if (tool !== 'github.investigation.read' && tool !== 'github.investigation.repositories')
+        await selectOnlyAccount(tx, actor, { taskId: origin.taskId, generation: origin.generation });
     } else {
       await requireNoMcpDerived(tx, [{ kind: 'private-conversation', conversationId: origin.conversationId }]);
       if (
@@ -153,7 +155,9 @@ export function createGitHubReads(options: {
     async cloneToken(
       workspaceId: string,
       actor: HumanActor,
-      origin: { conversationId: string; turnId: string; runId?: string },
+      origin:
+        | { conversationId: string; turnId: string; runId?: string }
+        | { taskId: string; runId: string; callId: string },
       login?: string | null,
     ): Promise<{ token: string; login: string } | null> {
       const chosen = await options.accounts.codingAccount(workspaceId, actor, login);
@@ -165,6 +169,24 @@ export function createGitHubReads(options: {
         async credential => credential.accessToken,
         undefined,
         async (tx, owner) => {
+          if ('taskId' in origin) {
+            await requireGitHubOrigin(tx, owner, { taskId: origin.taskId });
+            if ((await githubSelection(tx, { taskId: origin.taskId })).investigation)
+              throw new GitHubReadError('read-forbidden');
+            await requireGitHubSources(tx, [{ kind: 'private-task', taskId: origin.taskId }]);
+            const live = await tx.client.query(
+              `SELECT 1 FROM ${table(tx, 'tf_agent_tool_calls')} c JOIN ${table(tx, 'tf_agent_task_runs')} b ON b.run_id=c.run_id JOIN ${table(tx, 'tf_agent_runs')} r ON r.id=c.run_id JOIN ${table(tx, 'tf_agent_tasks')} t ON t.id=b.task_id AND t.generation=b.generation WHERE c.id=$1 AND c.run_id=$2 AND b.task_id=$3 AND c.call->>'tool'='coding.run' AND c.status='waiting' AND r.user_id=$4 AND r.membership_id=$5 AND t.status IN ('pending','waiting-approval')`,
+              [
+                z.uuid().parse(origin.callId),
+                z.uuid().parse(origin.runId),
+                z.uuid().parse(origin.taskId),
+                owner.userId,
+                owner.membershipId,
+              ],
+            );
+            if (!live.rowCount) throw new AccessDenied();
+            return;
+          }
           await requireGitHubOrigin(tx, owner, origin.conversationId);
           if ((await githubSelection(tx, origin.conversationId)).investigation)
             throw new GitHubReadError('read-forbidden');
@@ -322,10 +344,11 @@ export function createGitHubReads(options: {
     selection(workspaceId: string, userId: string, conversationId: GitHubContext) {
       return authorized(workspaceId, userId, conversationId, tx => selection(tx, conversationId));
     },
-    async current(workspaceId: string, actor: HumanActor, conversationId: string) {
-      return authorized(workspaceId, actor, conversationId, async tx => {
-        await selectOnlyAccount(tx, actor, conversationId);
-        const selected = await selection(tx, conversationId);
+    async current(workspaceId: string, actor: HumanActor, context: string | { taskId: string; generation: number }) {
+      const target: GitHubContext = typeof context === 'string' ? context : { taskId: context.taskId };
+      return authorized(workspaceId, actor, target, async tx => {
+        await selectOnlyAccount(tx, actor, context);
+        const selected = await selection(tx, target);
         if (!selected.accountId || !selected.generation) return null;
         const row = z
           .object({ login: z.string() })
