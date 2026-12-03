@@ -12,6 +12,7 @@ import { createSkillObjects } from '../src/skill-objects.ts';
 import { createSkillExecutionFactory } from '../src/skill-execution.ts';
 import { createWorkspaceSkills } from '../src/workspace-skills.ts';
 import { createAgentExecutor } from '../src/executor.ts';
+import { createAgentTasks } from '../src/tasks.ts';
 import { savedTaskAgent, seedExecution } from './task-fixture.mjs';
 
 test('reviewed script runs through the skill client to Files, replay and revocation remain fenced', async () => {
@@ -133,6 +134,29 @@ test('reviewed script runs through the skill client to Files, replay and revocat
       'exact packaged bytes',
     );
     assert.deepEqual(await execution.execute(context, { ...call, invocationId: result.invocationId }), result);
+    const ownMemoryContext = {
+      ...context,
+      callId: randomUUID(),
+      sources: [{ kind: 'personal-memory', membershipId: actor.membershipId }],
+    };
+    const withOwnMemory = await execution.execute(ownMemoryContext, call);
+    assert.equal(withOwnMemory.status, 'completed');
+    assert.equal(withOwnMemory.stdout, 'copied');
+    assert.equal(
+      Buffer.from((await files.download(workspace.id, actor.userId, withOwnMemory.files[0].id)).bytes).toString(),
+      'exact packaged bytes',
+    );
+    await assert.rejects(
+      execution.execute(
+        {
+          ...context,
+          callId: randomUUID(),
+          sources: [{ kind: 'personal-memory', membershipId: randomUUID() }],
+        },
+        call,
+      ),
+      AccessDenied,
+    );
     const selected = [{ id: receipt.id, revision: receipt.activeRevision }];
     const agent = await savedTaskAgent(db, workspace, runtime, actor.userId, actor.membershipId, selected, [
       'skills.execute',
@@ -168,6 +192,29 @@ test('reviewed script runs through the skill client to Files, replay and revocat
     const named = await executeRun(run, call);
     assert.equal(
       Buffer.from((await files.download(workspace.id, actor.userId, named.files[0].id)).bytes).toString(),
+      'exact packaged bytes',
+    );
+    const tasks = createAgentTasks(runtime);
+    const startedTask = await tasks.start(workspace.id, actor.userId, {
+      requestId: randomUUID(),
+      agentId: agent.agentId,
+      activationId: agent.activationId,
+      text: 'Run the skill script',
+    });
+    const boundRun = await executor.startTaskRun(
+      workspace.id,
+      actor,
+      {
+        activationId: agent.activationId,
+        scope: [],
+      },
+      { id: startedTask.id, generation: startedTask.generation },
+    );
+    const taskOutput = await executeRun(boundRun, call);
+    assert.equal(taskOutput.status, 'completed');
+    assert.equal(taskOutput.stdout, 'copied');
+    assert.equal(
+      Buffer.from((await files.download(workspace.id, actor.userId, taskOutput.files[0].id)).bytes).toString(),
       'exact packaged bytes',
     );
     const noGrant = await savedTaskAgent(db, workspace, runtime, actor.userId, actor.membershipId, selected, [

@@ -2,6 +2,7 @@ import {
   AccessDenied,
   SourceAuthorizationUnavailable,
   protectedSourceClosure,
+  requirePersonalMemorySource,
   requireProtectedSource,
   sourceDependenciesSchema,
   type AuthorizationTransaction,
@@ -38,7 +39,8 @@ export async function requireSkillFileSources(
       },
     };
     for (const source of await protectedSourceClosure(bound, sourceDependenciesSchema.parse(row.sources)))
-      await requireProtectedSource(bound, actor, source);
+      if (source.kind === 'personal-memory') await requirePersonalMemorySource(bound, actor, source);
+      else await requireProtectedSource(bound, actor, source);
   } finally {
     stack.delete(key);
   }
