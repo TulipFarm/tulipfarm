@@ -18,7 +18,7 @@ import { createTaskRuntime } from '../src/task-runtime.ts';
 import { createTaskProgress } from '../src/task-progress.ts';
 import { createTaskApprovals, createTaskApprovalDecision } from '../src/task-approvals.ts';
 import { createModelRouteHealth } from '../src/model-health.ts';
-import { createAgentExecutor } from '../src/executor.ts';
+import { createAgentExecutor, settleTaskCodingRun } from '../src/executor.ts';
 import { savedTaskAgent } from './task-fixture.mjs';
 import { createConversations } from '../../conversations/src/index.ts';
 import { createAttachments } from '../../conversations/src/attachments.ts';
@@ -763,6 +763,88 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       ).rows[0].n,
       0,
     );
+  });
+  await t.test('invalid-decision failures self-correct on retry instead of pausing immediately', async () => {
+    const next = await start();
+    const prompts = [];
+    const recovering = createTaskRuntime(runtime, {
+      ...model,
+      infer: async (_resolution, input) => {
+        prompts.push(JSON.parse(input.prompt));
+        if (prompts.length === 1) {
+          return {
+            kind: 'failure',
+            reason: 'invalid-decision',
+            status: 200,
+            retryAfterMs: null,
+            actualModel: route.modelId,
+            requestId: randomUUID(),
+            usage: {
+              kind: 'known',
+              input: 10,
+              output: 2,
+              cacheRead: 0,
+              cacheWrite: 0,
+              cacheWrite5m: 0,
+              cacheWrite1h: 0,
+            },
+          };
+        }
+        return success({ kind: 'answer', text: 'Recovered after rejected tool call.' });
+      },
+    });
+    await recovering.process(w.id, next.id);
+    assert.equal(prompts.length, 1);
+    assert.equal((await service.read(w.id, user, next.id)).status, 'pending');
+    await recovering.process(w.id, next.id);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1].rejectedSteps.reasons[0], /tool call or a reply/);
+    assert.equal((await service.read(w.id, user, next.id)).status, 'completed');
+  });
+  await t.test('settleTaskCodingRun resumes waiting-approval task without missing column errors', async () => {
+    const codingAgent = await savedTaskAgent(db, w, runtime, user, member, [], ['coding.run']);
+    const executor = createAgentExecutor({ runtime }),
+      admin = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+    await db.platform.query(`INSERT INTO ${table('tf_agent_teams')} (agent_id,team_id) VALUES ($1,$2)`, [
+      codingAgent.agentId,
+      agent.teamId,
+    ]);
+    await executor.configure(w.id, admin, {
+      agentId: codingAgent.agentId,
+      version: 0,
+      enabled: true,
+      teamIds: [agent.teamId],
+      limits: [],
+    });
+    const next = await service.start(w.id, user, {
+      requestId: randomUUID(),
+      agentId: codingAgent.agentId,
+      scope: [],
+      text: 'Review the pull request.',
+    });
+    const run = await createTaskApprovals(runtime).bindRun(w.id, user, next.id, { generation: 0 });
+    const callId = randomUUID();
+    await executor.queueCall(
+      w.id,
+      { kind: 'human', userId: user, membershipId: member },
+      {
+        runId: run.runId,
+        callId,
+        sequence: 0,
+        call: { tool: 'coding.run', repository: 'octocat/hello', task: 'Review PR', agent: 'copilot' },
+      },
+    );
+    await db.platform.query(`UPDATE ${table('tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`, [callId]);
+    await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET status='waiting-approval' WHERE id=$1`, [next.id]);
+    const settled = await settleTaskCodingRun(runtime, {
+      workspaceId: w.id,
+      taskId: next.id,
+      runId: run.runId,
+      callId,
+      result: { status: 'failed', message: 'Clone failed.', files: [], diff: '', diffTruncated: false },
+    });
+    assert.equal(settled, true);
+    assert.equal((await service.read(w.id, user, next.id)).status, 'pending');
   });
   await t.test('server model configuration composes the task runtime with the native provider protocol', async t => {
     const before = process.env,

@@ -64,11 +64,18 @@ export function createGitHubTaskTools(
                 });
           return result('completed', response.result, response.sources);
         }
-        if (call.tool === 'github.personal.account')
+        if (call.tool === 'github.personal.account') {
+          const current = await reads.current(workspaceId, actor, origin);
+          if (current)
+            return result('completed', {
+              selected: current.login,
+              instruction: `GitHub account ${current.login} is already selected for this task. Continue with github.personal.read or github.personal.propose.`,
+            });
           return result('selection-required', {
             instruction:
               'No GitHub account is selected for this task yet. First check Agent defaults, workspace Knowledge, and memory for any other details (such as repository), then ask the user for all missing inputs in one CLARIFICATION form using plain-language labels like "GitHub account" and "Repository".',
           });
+        }
         if (call.tool === 'github.personal.read' || call.tool === 'github.personal.download') {
           const response =
             call.tool === 'github.personal.read'

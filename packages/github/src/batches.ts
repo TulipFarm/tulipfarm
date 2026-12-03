@@ -312,6 +312,7 @@ export function createGitHubBatches(options: BatchOptions) {
         let batchOrigin;
         if ('taskId' in origin) {
           await requireGitHubTaskExecution(tx, actor, origin.taskId, origin.generation, 'github.personal.propose');
+          await selectOnlyAccount(tx, actor, { taskId: origin.taskId, generation: origin.generation });
           batchOrigin = { kind: 'task', taskId: origin.taskId, callId: origin.callId, generation: origin.generation };
         } else {
           const turn = z

@@ -128,7 +128,11 @@ export async function freshBatch(tx: AuthorizationTransaction, actor: HumanActor
   );
   if (!turn.rowCount) throw new GitHubBatchError('batch-conflict');
 }
-export async function selectOnlyAccount(tx: AuthorizationTransaction, actor: HumanActor, conversationId: string) {
+export async function selectOnlyAccount(
+  tx: AuthorizationTransaction,
+  actor: HumanActor,
+  context: string | { taskId: string; generation: number },
+) {
   const accounts = await tx.client.query(
     `SELECT id,generation FROM ${batchTable(tx, 'accounts')} WHERE owner_membership_id=$1 AND state='active' AND (expires_at IS NULL OR expires_at>clock_timestamp())${chatUseFilter(tx)} LIMIT 2 FOR SHARE`,
     [actor.membershipId],
@@ -136,11 +140,18 @@ export async function selectOnlyAccount(tx: AuthorizationTransaction, actor: Hum
   const only =
     accounts.rows.length === 1 ? z.object({ id: z.uuid(), generation: z.number() }).parse(accounts.rows[0]) : null;
   if (!only) return;
+  if (typeof context !== 'string') {
+    await tx.client.query(
+      `INSERT INTO ${batchTable(tx, 'task_selection')} (task_id,account_id,account_generation,integration_id,integration_generation,investigation,task_generation,context_start,version) VALUES ($1,$2,$3,NULL,NULL,false,$4,0,1) ON CONFLICT (task_id) DO NOTHING`,
+      [context.taskId, only.id, only.generation, context.generation],
+    );
+    return;
+  }
   const replaceChatOff = chatUseFilter(tx)
     ? `DO UPDATE SET account_id=EXCLUDED.account_id,account_generation=EXCLUDED.account_generation,version=tf_github_chat_selection.version+1 WHERE NOT tf_github_chat_selection.investigation AND tf_github_chat_selection.integration_id IS NULL AND EXISTS (SELECT 1 FROM ${batchTable(tx, 'accounts')} a WHERE a.id=tf_github_chat_selection.account_id AND NOT a.use_for_chat)`
     : 'DO NOTHING';
   await tx.client.query(
     `INSERT INTO ${batchTable(tx, 'chat_selection')} (conversation_id,account_id,account_generation,version,context_start) VALUES ($1,$2,$3,1,1) ON CONFLICT (conversation_id) ${replaceChatOff}`,
-    [conversationId, only.id, only.generation],
+    [context, only.id, only.generation],
   );
 }

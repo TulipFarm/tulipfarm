@@ -239,15 +239,31 @@ async function readAccountAThenSwitch(f, engine) {
   return second;
 }
 
+test('single connected GitHub account is auto-selected for task reads and github.personal.account', async t => {
+  const f = await setup(t);
+  const account = await f.queue({ tool: 'github.personal.account' });
+  assert.equal(await f.executor.execute(account), 'completed');
+  const accountResult = (await f.executor.readResult(account, f.actor)).result;
+  assert.equal(accountResult.state, 'completed');
+  assert.equal(accountResult.data.selected, 'person-123');
+  const read = await f.queue({
+    tool: 'github.personal.read',
+    operation: { kind: 'repository.read', owner: 'octocat', repo: 'private' },
+  });
+  assert.equal(await f.executor.execute(read), 'completed');
+  assert.equal((await f.executor.readResult(read, f.actor)).result.data.data.name, 'private');
+});
+
 test('task account is explicitly selected and exact GitHub batch survives a resumed executor', async t => {
   const f = await setup(t);
+  await f.connect(456);
   const request = await f.queue({
     tool: 'github.personal.read',
     operation: { kind: 'repository.read', owner: 'octocat', repo: 'private' },
   });
   assert.equal(await f.executor.execute(request), 'completed');
   assert.equal((await f.executor.readResult(request, f.actor)).result.state, 'selection-required');
-  assert.equal((await f.tasks.read(f.one.id, f.actor.userId, f.task.id)).status, 'waiting-clarification');
+  assert.equal((await f.tasks.read(f.one.id, f.actor.userId, f.task.id)).status, 'pending');
   await f.select();
   const read = await f.queue({
     tool: 'github.personal.read',
