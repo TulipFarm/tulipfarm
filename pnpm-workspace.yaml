@@ -29,5 +29,6 @@ patchedDependencies:
 
 # Our own packages: install a release as soon as it is on npm.
 minimumReleaseAgeExclude:
+  - '@tulipfarm/huntsman-sdk'
   - '@tulipfarm/keep-sdk'
   - '@tulipfarm/sprout'

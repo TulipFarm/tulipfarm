@@ -8,6 +8,7 @@ import { isolatedStorageEnabled } from '@tulipfarm/workspaces/storage';
 import { log, observeCall } from '@tulipfarm/observability';
 import { buildInfo } from './build-info.ts';
 import { publicWebConfiguration } from '@tulipfarm/config/public-web';
+import { HuntsmanClient } from '@tulipfarm/huntsman-sdk';
 
 type ServiceHealth = { status: 'ok'; latencyMs: number } | { status: 'unavailable'; latencyMs: number };
 
@@ -86,21 +87,31 @@ export function registerHealth(
           })
         : undefined,
       publicWeb
-        ? check('publicWeb', () =>
-            Promise.all(
-              [publicWeb.pages, publicWeb.search]
-                .filter(service => service !== undefined)
-                .map(async service => {
-                  const response = await fetch(new URL(service.healthPath, service.endpoint), {
-                    headers: service.headers,
+        ? check('publicWeb', async () => {
+            const probes: Promise<unknown>[] = [];
+            if (publicWeb.pages) {
+              const client = new HuntsmanClient({
+                endpoint: publicWeb.pages.endpoint,
+                timeoutMs: PUBLIC_WEB_TIMEOUT_MS,
+              });
+              probes.push(client.health());
+            }
+            if (publicWeb.search) {
+              const search = publicWeb.search;
+              probes.push(
+                (async () => {
+                  const response = await fetch(new URL(search.healthPath, search.endpoint), {
+                    headers: search.headers,
                     redirect: 'error',
                     signal: AbortSignal.timeout(PUBLIC_WEB_TIMEOUT_MS),
                   });
                   await response.body?.cancel();
                   if (!response.ok) throw new Error(`Public web service returned ${response.status}`);
-                }),
-            ),
-          )
+                })(),
+              );
+            }
+            await Promise.all(probes);
+          })
         : undefined,
     ]);
 

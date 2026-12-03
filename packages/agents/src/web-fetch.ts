@@ -6,6 +6,7 @@ import { denyMcpEgress } from '@tulipfarm/access';
 import { publicWebConfiguration } from '@tulipfarm/config/public-web';
 import { publicWebResultSchema, publicWebUrlSchema, webPageSchema } from '@tulipfarm/conversations/contracts';
 import type { PublicFile, PublicFileFailure } from '@tulipfarm/conversations/public-web';
+import { HuntsmanClient } from '@tulipfarm/huntsman-sdk';
 import { sniffMediaType } from '@tulipfarm/media';
 import { z } from 'zod';
 
@@ -221,10 +222,7 @@ const metadata = z.object({
   publishedDate: z.string().optional(),
   statusCode: z.number().optional(),
 });
-const scrapeResponse = z.object({
-  success: z.literal(true),
-  data: z.object({ markdown: z.string().min(1), metadata }),
-});
+const scrapeData = z.object({ markdown: z.string().min(1), metadata });
 const searchResponse = z.object({
   results: z
     .array(
@@ -254,17 +252,26 @@ async function boundedJson(response: Response, limit: number): Promise<unknown> 
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-async function scrape(url: string, signal: AbortSignal): Promise<unknown> {
+function bearerToken(headers: Record<string, string>) {
+  const authorization = headers.authorization;
+  return authorization?.startsWith('Bearer ') ? authorization.slice('Bearer '.length) : undefined;
+}
+
+async function scrape(url: string, signal: AbortSignal) {
   const pages = publicWebConfiguration()?.pages;
   if (!pages) throw new Error('web-unavailable');
-  const response = await fetch(new URL('/v1/scrape', pages.endpoint), {
-    method: 'POST',
-    redirect: 'error',
-    signal,
-    headers: { 'content-type': 'application/json', ...pages.headers },
-    body: JSON.stringify({ url, formats: ['markdown'], onlyMainContent: true, timeout: 20000, maxAge: 0 }),
+  const token = bearerToken(pages.headers);
+  const client = new HuntsmanClient({
+    endpoint: pages.endpoint,
+    ...(token ? { token } : {}),
+    maxResponseBytes: 8 * 1024 * 1024,
   });
-  return boundedJson(response, 8 * 1024 * 1024);
+  const result = await client.scrape(
+    { url, formats: ['markdown'], onlyMainContent: true, timeout: 20000, maxAge: 0 },
+    { signal },
+  );
+  if (result.status !== 'completed') throw new Error('web-unavailable');
+  return scrapeData.parse(result.data);
 }
 
 async function search(
@@ -291,16 +298,15 @@ async function search(
 async function readPage(url: string, signal: AbortSignal): Promise<z.infer<typeof webPageSchema>> {
   try {
     await requirePublicUrl(url, signal);
-    const response = scrapeResponse.parse(await scrape(url, signal));
-    if ((response.data.metadata.statusCode ?? 200) >= 400) throw new Error('web-unavailable');
+    const data = await scrape(url, signal);
+    if ((data.metadata.statusCode ?? 200) >= 400) throw new Error('web-unavailable');
     return {
       status: 'read',
       url,
-      text: boundedText(response.data.markdown, 20000),
-      title: boundedText(response.data.metadata.title ?? '', 500),
-      description: boundedText(response.data.metadata.description ?? '', 2000),
-      publishedAt:
-        boundedText(response.data.metadata.publishedTime ?? response.data.metadata.publishedDate ?? '', 100) || null,
+      text: boundedText(data.markdown, 20000),
+      title: boundedText(data.metadata.title ?? '', 500),
+      description: boundedText(data.metadata.description ?? '', 2000),
+      publishedAt: boundedText(data.metadata.publishedTime ?? data.metadata.publishedDate ?? '', 100) || null,
     };
   } catch {
     return { status: 'failed', url, error: 'Page unavailable. Retry or paste the text.' };

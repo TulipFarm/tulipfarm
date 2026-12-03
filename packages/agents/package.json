@@ -430,6 +430,7 @@
     "@tulipfarm/files": "workspace:*",
     "@tulipfarm/github": "workspace:*",
     "@tulipfarm/google-workspace": "workspace:*",
+    "@tulipfarm/huntsman-sdk": "0.1.0",
     "@tulipfarm/integrations": "workspace:*",
     "@tulipfarm/knowledge": "workspace:*",
     "@tulipfarm/mcp-catalog": "workspace:*",
