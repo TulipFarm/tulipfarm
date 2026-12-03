@@ -17,6 +17,7 @@ import { agentDefinitionSchema, recordConflict, scopeSchema, toolCallSchema, too
 import { effectiveAgentScope, unavailableTableMessage } from './data-scope.ts';
 import {
   agentModelInputSchema,
+  agentPromptCharacterLimit,
   DecisionParseError,
   modelDecisionSchema,
   parseModelDecision,
@@ -909,7 +910,7 @@ export function createTaskRuntime(
         : [];
       const continued = await answered(tx, taskId, task.generation);
       const rejected = await rejectedSteps(tx, taskId, runId);
-      const prompt = JSON.stringify({
+      const basePrompt = {
         instructions,
         ...(continued ? { followThrough } : {}),
         ...(rejected.length
@@ -923,12 +924,30 @@ export function createTaskRuntime(
             }
           : {}),
         history: c.history,
-        results,
         references,
         files: materializing?.files ?? [],
         destinations,
-      });
-      if (prompt.length > 32000 || results.length > 1000) {
+      };
+      let prompt = JSON.stringify({ ...basePrompt, results });
+      if (prompt.length > agentPromptCharacterLimit && results.length > 0) {
+        prompt = JSON.stringify({
+          ...basePrompt,
+          results: results.map(row => {
+            const serialized = JSON.stringify(row.result);
+            return serialized.length > 16_000
+              ? {
+                  ...row,
+                  result: {
+                    truncated: true,
+                    originalCharacters: serialized.length,
+                    preview: serialized.slice(0, 12_000),
+                  },
+                }
+              : row;
+          }),
+        });
+      }
+      if (prompt.length > agentPromptCharacterLimit || results.length > 1000) {
         await failGeneration(tx, generation, 'context-limit');
         await pause(
           tx,

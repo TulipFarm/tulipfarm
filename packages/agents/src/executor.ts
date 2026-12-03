@@ -1350,6 +1350,7 @@ export function createAgentExecutor(options: Options) {
                   'schema.status',
                   'skills.list',
                   'skills.read',
+                  'coding.run',
                 ].includes(persisted.call.tool) &&
                 (await protectedSourceClosure(transaction, [{ kind: 'private-task', taskId: binding.task_id }])).some(
                   source => source.kind === 'github-personal',
