@@ -2076,7 +2076,8 @@ for (const provider of Object.keys(routes)) {
   ]) {
     test(`${provider} rejects ${label}`, async t => {
       const { result } = await respond(t, provider, invalid);
-      assert.deepEqual(result, {
+      const { decisionRejection, ...rest } = result;
+      assert.deepEqual(rest, {
         kind: 'failure',
         reason: 'invalid-decision',
         status: 200,
@@ -2085,6 +2086,10 @@ for (const provider of Object.keys(routes)) {
         requestId: 'req-synthetic',
         usage: known,
       });
+      if (label !== 'empty response') {
+        assert.equal(decisionRejection?.code, 'invalid-tool-call');
+        assert.ok(decisionRejection?.detail);
+      }
     });
   }
 }
@@ -2584,7 +2589,8 @@ for (const [provider, mutate, reason] of [
     const body = reply(provider, tool);
     mutate(body);
     const { result } = await respond(t, provider, body);
-    assert.deepEqual(result, {
+    const { decisionRejection: _rejection, ...rest } = result;
+    assert.deepEqual(rest, {
       kind: 'failure',
       reason,
       status: 200,

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import {
+  DecisionParseError,
+  decisionRejectionFromError,
   modelDecisionSchema,
   modelNativeTools,
   parseNativeAgentDecision,
@@ -172,5 +174,54 @@ test('a task is offered the browser only when its agent has it and browser use i
       scope: [],
       browser: true,
     }),
+  );
+});
+
+test('parseNativeAgentDecision attaches structured rejection details for invalid tool calls and parallel writes', () => {
+  const tableId = '11111111-1111-4111-8111-111111111111';
+  const recordId = '22222222-2222-4222-8222-222222222222';
+  const input = {
+    prompt: 'Do work.',
+    definition: { name: 'Agent', instructions: 'Do work.', tools: ['schema.inspect', 'rows.delete'] },
+    scope: [],
+  };
+  const missingActivity = { id: randomUUID(), name: 'schema_inspect', input: { tableId }, providerId: true };
+  assert.throws(
+    () => parseNativeAgentDecision({ text: '', calls: [missingActivity] }, input),
+    error => {
+      assert.ok(error instanceof DecisionParseError);
+      assert.equal(error.code, 'invalid-tool-call');
+      assert.match(error.detail ?? '', /schema_inspect/);
+      assert.match(error.detail ?? '', /activity/);
+      assert.deepEqual(error.issues, ['schema_inspect:activity:invalid_type']);
+      const info = decisionRejectionFromError(error);
+      assert.equal(info.code, 'invalid-tool-call');
+      assert.equal(info.detail, error.detail);
+      assert.deepEqual(info.issues, ['schema_inspect:activity:invalid_type']);
+      return true;
+    },
+  );
+  const inspect = {
+    id: randomUUID(),
+    name: 'schema_inspect',
+    input: { activity: 'Inspecting', tableId },
+    providerId: true,
+  };
+  const deletion = {
+    id: randomUUID(),
+    name: 'rows_delete',
+    input: { activity: 'Deleting', tableId, expectedAppliedRevision: 'a'.repeat(40), recordId },
+    providerId: true,
+  };
+  assert.throws(
+    () => parseNativeAgentDecision({ text: '', calls: [inspect, deletion] }, input),
+    error => {
+      assert.ok(error instanceof DecisionParseError);
+      assert.equal(error.code, 'parallel-write');
+      assert.match(error.detail ?? '', /schema\.inspect/);
+      assert.match(error.detail ?? '', /rows\.delete/);
+      assert.deepEqual(error.issues, ['schema.inspect', 'rows.delete']);
+      return true;
+    },
   );
 });

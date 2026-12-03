@@ -15,7 +15,13 @@ import {
 } from '@tulipfarm/access';
 import { agentDefinitionSchema, recordConflict, scopeSchema, toolCallSchema, toolResultSchema } from './contracts.ts';
 import { effectiveAgentScope, unavailableTableMessage } from './data-scope.ts';
-import { agentModelInputSchema, modelDecisionSchema, parseModelDecision, taskReadTools } from './model.ts';
+import {
+  agentModelInputSchema,
+  DecisionParseError,
+  modelDecisionSchema,
+  parseModelDecision,
+  taskReadTools,
+} from './model.ts';
 import { withKnowledgeRetrieveGrant } from './knowledge-tool-contracts.ts';
 import { withBrowserGrant } from './tool-capabilities.ts';
 import type { InferenceResult } from './inference.ts';
@@ -176,13 +182,25 @@ const rejectedPause =
 
 class TaskDecisionRejected extends Error {
   readonly code: DecisionRejection;
+  readonly detail?: string;
+  readonly issues?: string[];
   constructor(cause: unknown) {
     super('decision-rejected', { cause });
+    if (cause instanceof DecisionParseError && Object.hasOwn(decisionRejections, cause.code)) {
+      this.code = cause.code as DecisionRejection;
+      if (cause.detail) this.detail = cause.detail;
+      if (cause.issues?.length) this.issues = cause.issues;
+      return;
+    }
     this.code =
       cause instanceof Error && Object.hasOwn(decisionRejections, cause.message)
         ? (cause.message as DecisionRejection)
         : 'invalid-decision';
   }
+}
+
+function rejectedFailureValue(rejection: TaskDecisionRejected) {
+  return rejection.detail ? `rejected-${rejection.code}:${rejection.detail}` : `rejected-${rejection.code}`;
 }
 export class TaskFileUnsupported extends Error {
   readonly filename: string | undefined;
@@ -515,8 +533,14 @@ export function createTaskRuntime(
           )
         ).rows,
       )
-      .map(row => row.failure.slice('rejected-'.length))
-      .filter((code): code is DecisionRejection => Object.hasOwn(decisionRejections, code));
+      .flatMap(row => {
+        const rest = row.failure.slice('rejected-'.length);
+        const colon = rest.indexOf(':');
+        const code = colon === -1 ? rest : rest.slice(0, colon);
+        if (!Object.hasOwn(decisionRejections, code)) return [];
+        const detail = colon === -1 ? undefined : rest.slice(colon + 1).trim() || undefined;
+        return [{ code: code as DecisionRejection, ...(detail ? { detail } : {}) }];
+      });
   }
   async function prepare(workspaceId: string, taskId: string, materializing?: Materialized) {
     return locked(workspaceId, taskId, async tx => {
@@ -889,7 +913,14 @@ export function createTaskRuntime(
         instructions,
         ...(continued ? { followThrough } : {}),
         ...(rejected.length
-          ? { rejectedSteps: { notice: rejectedNotice, reasons: rejected.map(code => decisionRejections[code]) } }
+          ? {
+              rejectedSteps: {
+                notice: rejectedNotice,
+                reasons: rejected.map(({ code, detail }) =>
+                  detail ? `${decisionRejections[code]} (${detail})` : decisionRejections[code],
+                ),
+              },
+            }
           : {}),
         history: c.history,
         results,
@@ -1331,16 +1362,25 @@ export function createTaskRuntime(
           if (result.reason !== 'invalid-decision') return;
           const settled = await latestGeneration(tx, claim.runId);
           if (!settled || settled.generation !== claim.step || settled.status !== 'failed') return;
-          const rejection = new TaskDecisionRejected(undefined);
+          const rejection = new TaskDecisionRejected(
+            result.decisionRejection
+              ? new DecisionParseError(
+                  result.decisionRejection.code,
+                  result.decisionRejection.detail,
+                  result.decisionRejection.issues,
+                )
+              : undefined,
+          );
           const earlier = (await rejectedSteps(tx, taskId, claim.runId)).length;
           await tx.client.query(
             `UPDATE ${relation(tx, 'tf_model_generations')} SET failure=$3 WHERE run_id=$1 AND generation=$2`,
-            [generation.run_id, generation.generation, `rejected-${rejection.code}`],
+            [generation.run_id, generation.generation, rejectedFailureValue(rejection)],
           );
           log('warn', 'task', 'call_failed', {
             operation: 'task.decision',
             'task.id': taskId,
             'error.code': rejection.code,
+            ...(rejection.issues?.length ? { 'error.issues': rejection.issues } : {}),
           });
           if (earlier + 1 < decisionAttempts) {
             await tx.client.query(
@@ -1570,12 +1610,13 @@ export function createTaskRuntime(
           }
           if (error instanceof TaskDecisionRejected) {
             const earlier = (await rejectedSteps(tx, taskId, claim.runId)).length;
-            await failGeneration(tx, generation, `rejected-${error.code}`);
+            await failGeneration(tx, generation, rejectedFailureValue(error));
             log('warn', 'task', 'call_failed', {
               operation: 'task.decision',
               'task.id': taskId,
               ...errorAttributes(error.cause),
               'error.code': error.code,
+              ...(error.issues?.length ? { 'error.issues': error.issues } : {}),
             });
             if (earlier + 1 < decisionAttempts) {
               await tx.client.query(
