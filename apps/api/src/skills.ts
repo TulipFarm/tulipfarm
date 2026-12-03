@@ -21,14 +21,14 @@ import { routeValidation } from './route-validation.ts';
 import { requestBoundaryError } from './security.ts';
 import { skillSharingSchema } from '@tulipfarm/agents/workspace-skill-contracts';
 import { isSkillScript, SkillPackageError } from '@tulipfarm/agents/skill-package-contracts';
-import { configuredSkillRuntimeProbe } from '@tulipfarm/workflow-snippets/client';
+import { skillRuntimeEnabled } from '@tulipfarm/workflow-snippets/skill-protocol';
 
 export function registerSkills(
   app: FastifyInstance,
   dependencies: { runtime: WorkspaceRuntime; auth: Parameters<typeof authenticateRoutes>[1] },
 ) {
   const service = createWorkspaceSkills(dependencies.runtime);
-  const available = configuredSkillRuntimeProbe();
+  const available = async () => skillRuntimeEnabled();
   async function requireRuntime(
     p: { workspaceId: string; skillId: string },
     user: string,

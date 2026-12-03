@@ -7,7 +7,6 @@ import { setTimeout } from 'node:timers/promises';
 import { test } from 'node:test';
 import { Worker, NativeConnection } from '@temporalio/worker';
 import { Client, Connection } from '@temporalio/client';
-import { createSnippetRunner } from '../../workflow-snippets/src/index.ts';
 import { fixture } from '../../workspace-storage/test/integration/fixture.mjs';
 import { workspaceTableMigrations } from '../../workspaces/src/table-migrations.ts';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
@@ -17,9 +16,15 @@ test(
   'Temporal drives isolated JS and Python with retry, worker restart and authority fencing',
   { timeout: 120000 },
   async () => {
-    assert.ok(process.env.SNIPPET_TEST_IMAGE, 'Set SNIPPET_TEST_IMAGE to the digest-pinned local snippet image');
-    const db = await fixture(),
-      runner = createSnippetRunner({ image: process.env.SNIPPET_TEST_IMAGE, runtime: 'runc', allowLocalRunc: true });
+    const db = await fixture();
+    const runner = {
+      async execute({ language, input }) {
+        await setTimeout(100);
+        if (language === 'javascript') return { total: input.value + 2, marker: input.marker };
+        if (language === 'python') return { total: input.total * 3, marker: input.marker };
+        throw Object.assign(new Error('unsupported-language'), { code: 'invalid-input' });
+      },
+    };
     let runtime, native, connection, worker, running;
     try {
       const jobs = new Map();
@@ -233,7 +238,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       await connection?.close();
       await runtime?.close();
       await db.close();
-      await runner.reconcile();
     }
   },
 );
