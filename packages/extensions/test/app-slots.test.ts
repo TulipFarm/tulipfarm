@@ -4,6 +4,7 @@ import {
   appBuilder,
   appHost,
   appPublisher,
+  browserHost,
   registerExtension,
   resetExtensions,
   unavailableAppHost,
@@ -101,6 +102,35 @@ test('a second or incomplete app host fails startup and leaves the registry as i
     message: 'Extension "other" cannot set the app host: "hosted" already set it',
   });
   assert.equal(appHost(), host);
+});
+
+const browser = {
+  open: async () => ({ endpoint: 'http://forward.example.test', headers: { authorization: 'Bearer t' } }),
+  resolve: async () => null,
+  close: async () => undefined,
+};
+
+test('a browser host reads as undefined until registered and rejects duplicates or incomplete values', async () => {
+  assert.equal(browserHost(), undefined);
+  const { close: _close, ...noClose } = browser;
+  await assert.rejects(
+    registerExtension({ name: 'partial', register: slots => slots.browserHost(noClose as never) }, context),
+    {
+      name: 'ExtensionRegistrationError',
+      message: 'Extension "partial" browser host needs open, resolve and close functions',
+    },
+  );
+  assert.equal(browserHost(), undefined);
+  await registerExtension({ name: 'hosted', register: slots => slots.browserHost(browser) }, context);
+  assert.equal(browserHost(), browser);
+  await assert.rejects(
+    registerExtension({ name: 'other', register: slots => slots.browserHost({ ...browser }) }, context),
+    {
+      name: 'ExtensionRegistrationError',
+      message: 'Extension "other" cannot set the browser host: "hosted" already set it',
+    },
+  );
+  assert.equal(browserHost(), browser);
 });
 
 let names = 0;

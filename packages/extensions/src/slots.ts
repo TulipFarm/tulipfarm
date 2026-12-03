@@ -381,6 +381,21 @@ export type AppHost = {
 
 export type AppCompute = { readonly appId: string; readonly units: bigint };
 
+export type BrowserHostConnection = {
+  readonly endpoint: string;
+  readonly headers: Readonly<Record<string, string>>;
+};
+
+export type BrowserHost = {
+  open(
+    sessionId: string,
+    options?: { readonly workspaceId?: string | undefined },
+    signal?: AbortSignal,
+  ): Promise<BrowserHostConnection>;
+  resolve(sessionId: string, signal?: AbortSignal): Promise<BrowserHostConnection | null>;
+  close(sessionId: string, signal?: AbortSignal): Promise<void>;
+};
+
 export type ExtensionMigration = { readonly name: string; readonly sql: string };
 
 export type ExtensionMigrations = {
@@ -396,6 +411,7 @@ export type ExtensionRegistrar = {
   flagProvider(provider: FlagProvider): void;
   socialPlatformApps(resolver: SocialPlatformApps): void;
   mcpHost(host: McpHost): void;
+  browserHost(host: BrowserHost): void;
   appBuilder(builder: AppBuilder): void;
   appPublisher(publisher: AppPublisher): void;
   appHost(host: AppHost): void;

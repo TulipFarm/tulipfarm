@@ -5,6 +5,7 @@ export {
   AppHostConflictError,
   AppHostUnavailableError,
   appPublisher,
+  browserHost,
   captureAnalytics,
   configuredExecutionBackend,
   creditGate,
