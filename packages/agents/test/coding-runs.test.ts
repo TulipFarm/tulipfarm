@@ -5,7 +5,13 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createChatExecution } from '../src/chat-execution.ts';
-import { codingRunCallSchema, codingRunScript, createCodingRuns, planRequiredMessage } from '../src/coding-runs.ts';
+import {
+  codingRunCallSchema,
+  codingRunScript,
+  createCodingRuns,
+  planRequiredMessage,
+  resolveCodingModel,
+} from '../src/coding-runs.ts';
 import { discoverToolNames } from '../src/tools.ts';
 
 const profile = { id: 'small', resources: { kind: 'limited', cpuMillis: 1000, memoryMiB: 512, diskBytes: 1048576 } };
@@ -266,6 +272,22 @@ test('Coding runs get their own 30-minute limit while chat runs get 5 minutes', 
   )({ workspaceId: randomUUID(), conversationId: randomUUID(), language: 'bash', code: 'true' });
   const [, ordinaryJob] = ordinary.calls.find(([name]) => name === 'startJob');
   assert.ok(minutes(ordinaryJob.deadline) > 4.98 && minutes(ordinaryJob.deadline) <= 5, ordinaryJob.deadline);
+});
+
+test('Plan model family ids unwrap to provider CLI model ids for coding agents', async () => {
+  assert.equal(resolveCodingModel('copilot', 'copilot-gemini-4-neon'), 'gemini-4-neon');
+  assert.equal(resolveCodingModel('copilot', 'copilot-claude-sonnet-4--6'), 'claude-sonnet-4.6');
+  assert.equal(resolveCodingModel('claude-code', 'claude-plan-sonnet'), 'claude-sonnet-5');
+  assert.equal(resolveCodingModel('codex', 'chatgpt-sol'), 'gpt-6.1-sol');
+  assert.equal(resolveCodingModel('copilot', 'gemini-4-neon'), 'gemini-4-neon');
+  assert.equal(resolveCodingModel('copilot', 'claude-plan-sonnet'), 'claude-plan-sonnet');
+  assert.equal(resolveCodingModel('copilot', undefined), '');
+
+  const { backend, calls } = fakeBackend({ stdout: summary({}) });
+  const fake = fakeServices();
+  await approvedRun(backend, fake, { ...call, agent: 'copilot', model: 'copilot-gemini-4-neon' });
+  const [, started] = calls.find(([name]) => name === 'startJob');
+  assert.equal(started.command.args.at(-1), 'gemini-4-neon');
 });
 
 test('An agent stopped by its own time limit reports timed-out with the work so far', async () => {

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { HumanActor } from '@tulipfarm/access';
+import { planModelOfFamily } from '@tulipfarm/config';
 import type { ExecutionBackend, ExecutionConfiguration, ExecutionSecret } from '@tulipfarm/execution-contract';
 import { runIsolated } from './chat-execution.ts';
 import {
@@ -339,6 +340,12 @@ export type CodingJobOutcome = {
   log?: string;
 };
 
+export function resolveCodingModel(agent: CodingAgent, model?: string | null): string {
+  if (!model) return '';
+  const parsed = planModelOfFamily(model);
+  return parsed && parsed.provider === codingAgentProviders[agent] ? parsed.model : model;
+}
+
 export async function runCodingJob(
   backend: ExecutionBackend,
   configuration: RunnableConfiguration,
@@ -364,7 +371,7 @@ export async function runCodingJob(
           job.branch ?? '',
           job.agent,
           String(agentSeconds),
-          job.model ?? '',
+          resolveCodingModel(job.agent, job.model),
           ...push,
         ],
       },
