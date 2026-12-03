@@ -18,6 +18,10 @@ const builtSchema = z.object({
   appId: z.uuid(),
   slug: z.string(),
   title: z.string(),
+  buildId: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
   status: z.enum(['queued', 'running', 'succeeded', 'failed']),
 });
 
@@ -29,6 +33,7 @@ export async function appReferences(
   if (row.status !== 'completed' || (row.tool !== 'apps.create' && row.tool !== buildTool)) return undefined;
   const wrapped = z.object({ result: z.unknown() }).safeParse(row.output);
   if (!wrapped.success) return undefined;
+  let buildId: string | undefined;
   const candidate: z.infer<typeof appReferenceSchema> | null =
     row.tool === 'apps.create'
       ? (() => {
@@ -44,15 +49,15 @@ export async function appReferences(
         })()
       : (() => {
           const parsed = builtSchema.safeParse(wrapped.data.result);
-          return parsed.success
-            ? {
-                appId: parsed.data.appId,
-                slug: parsed.data.slug,
-                title: parsed.data.title,
-                kind: 'public',
-                buildStatus: parsed.data.status,
-              }
-            : null;
+          if (!parsed.success) return null;
+          buildId = parsed.data.buildId;
+          return {
+            appId: parsed.data.appId,
+            slug: parsed.data.slug,
+            title: parsed.data.title,
+            kind: 'public',
+            buildStatus: parsed.data.status,
+          };
         })();
   if (!candidate) return undefined;
   const found = await tx.client.query(
@@ -69,12 +74,22 @@ export async function appReferences(
   );
   const current = found.rows[0] as { slug: string; title: string; kind: 'public' | 'private' } | undefined;
   if (!current) return [];
+  let buildStatus = candidate.buildStatus;
+  if (buildId) {
+    const build = await tx.client.query(
+      `SELECT status FROM ${table(tx, 'tf_app_builds')} WHERE id = $1 AND app_id = $2 LIMIT 1`,
+      [buildId, candidate.appId],
+    );
+    const liveStatus = (build.rows[0] as { status: 'queued' | 'running' | 'succeeded' | 'failed' } | undefined)?.status;
+    if (liveStatus) buildStatus = liveStatus;
+  }
   return [
     {
       ...candidate,
       slug: current.slug,
       title: current.title,
       kind: current.kind,
+      ...(buildStatus ? { buildStatus } : {}),
     },
   ];
 }

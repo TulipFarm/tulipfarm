@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { escapeIdentifier } from 'pg';
 import { z } from 'zod';
@@ -428,12 +428,19 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
         return toSave;
       });
       let lastCommit: GitCommit | null = null;
+      let firstFailure: AppFailure | null = null;
       for (const item of held) {
         const saved = await save(chat, item.appId, item.draft, true);
-        if (!saved.ok) return failure(saved.failure);
+        if (!saved.ok) {
+          firstFailure ??= saved.failure;
+          await withHuman(runtime, chat.workspaceId, chat.actor, 'read', async raw => {
+            if (item.draft.lease) await discardDraftChanges(appTx(raw), item.appId, item.draft.lease.id);
+          }).catch(() => undefined);
+          continue;
+        }
         lastCommit = saved.commit;
       }
-      return { saved: lastCommit };
+      return firstFailure ? failure(firstFailure) : { saved: lastCommit };
     },
   };
 }
@@ -472,18 +479,23 @@ export function createAppDirectory(runtime: AgentStorage, options: AppDirectoryO
   async function list(chat: AppChat) {
     const found = await withHuman(runtime, chat.workspaceId, chat.actor, 'read', async raw => {
       const tx = appTx(raw);
-      const rows = (
-        await tx.client.query(
-          `SELECT id, kind, slug, title FROM ${table(tx, 'tf_apps')}
-           WHERE archived_at IS NULL ORDER BY updated_at DESC LIMIT 100`,
-        )
-      ).rows as { id: AppId; kind: AppKind; slug: string; title: string }[];
-      const visible: { id: AppId; kind: AppKind; slug: string; title: string; role: 'use' | 'edit' }[] = [];
-      for (const row of rows) {
-        const role = await appRole(tx, row.id, membership(chat.actor));
-        if (role) visible.push({ ...row, role });
-      }
-      return visible;
+      const { rows } = await tx.client.query(
+        `SELECT a.id, a.kind, a.slug, a.title, role.member_role AS role
+         FROM ${table(tx, 'tf_apps')} a
+         CROSS JOIN LATERAL (
+           SELECT g.role AS member_role FROM ${table(tx, 'tf_app_grants')} g
+           WHERE g.app_id = a.id AND (
+             g.grantee = 'workspace' OR g.membership_id = $1
+             OR g.team_id IN (SELECT team_id FROM ${table(tx, 'tf_member_teams')} WHERE membership_id = $1)
+           )
+           ORDER BY g.role = 'edit' DESC LIMIT 1
+         ) role
+         WHERE a.archived_at IS NULL
+         ORDER BY a.created_at DESC, a.id
+         LIMIT 100`,
+        [membership(chat.actor)],
+      );
+      return rows as { id: AppId; kind: AppKind; slug: string; title: string; role: 'use' | 'edit' }[];
     });
     const apps = await Promise.all(found.map(async app => ({ ...app, ...(await links(chat.workspaceId, app.slug)) })));
     return { apps };
@@ -491,13 +503,14 @@ export function createAppDirectory(runtime: AgentStorage, options: AppDirectoryO
 
   async function create(
     chat: AppChat,
+    callId: string,
     input: { readonly title: string; readonly kind: AppKind; readonly slug?: AppSlug | undefined },
   ) {
     if (input.kind === 'public' && !publicAppsEnabled)
       return failure({ code: 'forbidden', message: 'Public apps are not enabled in this workspace', retryable: false });
     const created = await withHuman(runtime, chat.workspaceId, chat.actor, 'read', async raw => {
       const tx = appTx(raw);
-      const id = randomUUID() as AppId;
+      const id = derivedId('app', membership(chat.actor), callId) as AppId;
       const base = input.slug ?? slugFrom(input.title);
       const candidates = input.slug ? [base] : [base, ...[2, 3, 4, 5, 6, 7, 8, 9].map(n => `${base}-${n}`)];
       let lastFailure: AppFailure = {
@@ -538,12 +551,12 @@ export function createAppDirectory(runtime: AgentStorage, options: AppDirectoryO
   }
 
   return {
-    invoke(chat: AppChat, call: WorkspaceAppToolCall): Promise<unknown> {
+    invoke(chat: AppChat, call: WorkspaceAppToolCall, callId: string): Promise<unknown> {
       switch (call.tool) {
         case 'apps.list':
           return list(chat);
         case 'apps.create':
-          return create(chat, call);
+          return create(chat, callId, call);
       }
     },
   };

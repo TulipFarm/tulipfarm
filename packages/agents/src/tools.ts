@@ -2252,6 +2252,7 @@ export function createChatTools(
         return appDirectory.invoke(
           { workspaceId, actor, conversationId: context.origin.conversationId, signal: context.signal },
           call,
+          callId,
         );
       case 'apps.status':
       case 'apps.files.list':
