@@ -5,9 +5,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const jsExtension = /\.(?:[cm]?js|jsx)$/i;
 const unitTestJs = /\.test\.(?:[cm]?js|jsx)$/i;
+const browserTestJs = /\.(?:browser|chromium)\.(?:[cm]?js|jsx)$/i;
 
 export interface NoNewJsResult {
   forbiddenUnitTests: string[];
+  forbiddenBrowserTests: string[];
   unexpectedFiles: string[];
   staleAllowlistEntries: string[];
   allowlistOrderError: boolean;
@@ -19,6 +21,10 @@ export function isJsFile(path: string): boolean {
 
 export function isForbiddenUnitTestJs(path: string): boolean {
   return unitTestJs.test(path) && !path.includes('/integration/');
+}
+
+export function isForbiddenBrowserTestJs(path: string): boolean {
+  return browserTestJs.test(path);
 }
 
 export function checkNoNewJs(files: readonly string[], allowlist: readonly string[]): NoNewJsResult {
@@ -33,11 +39,18 @@ export function checkNoNewJs(files: readonly string[], allowlist: readonly strin
   const allowlistUnitTests = allowlist.filter(isForbiddenUnitTestJs);
   const allForbiddenUnitTests = [...new Set([...forbiddenUnitTests, ...allowlistUnitTests])].sort();
 
-  const unexpectedFiles = jsFiles.filter(file => !isForbiddenUnitTestJs(file) && !allowed.has(file));
+  const forbiddenBrowserTests = jsFiles.filter(isForbiddenBrowserTestJs);
+  const allowlistBrowserTests = allowlist.filter(isForbiddenBrowserTestJs);
+  const allForbiddenBrowserTests = [...new Set([...forbiddenBrowserTests, ...allowlistBrowserTests])].sort();
+
+  const unexpectedFiles = jsFiles.filter(
+    file => !isForbiddenUnitTestJs(file) && !isForbiddenBrowserTestJs(file) && !allowed.has(file),
+  );
   const staleAllowlistEntries = allowlist.filter(entry => !present.has(entry));
 
   return {
     forbiddenUnitTests: allForbiddenUnitTests,
+    forbiddenBrowserTests: allForbiddenBrowserTests,
     unexpectedFiles,
     staleAllowlistEntries,
     allowlistOrderError,
@@ -58,6 +71,13 @@ export function formatErrors(result: NoNewJsResult): string[] {
   if (result.forbiddenUnitTests.length > 0) {
     errors.push(
       `Unit tests must be written in TypeScript (.test.ts), never .js/.mjs:\n${result.forbiddenUnitTests
+        .map(file => `  - ${file}`)
+        .join('\n')}`,
+    );
+  }
+  if (result.forbiddenBrowserTests.length > 0) {
+    errors.push(
+      `Browser and Playwright tests must be written in TypeScript (.browser.ts/.chromium.ts), never .js/.mjs:\n${result.forbiddenBrowserTests
         .map(file => `  - ${file}`)
         .join('\n')}`,
     );

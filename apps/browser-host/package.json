@@ -8,7 +8,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
     "test": "node --test test/*.test.ts",
-    "test:chromium": "node --test --test-concurrency=1 test/*.chromium.mjs"
+    "test:chromium": "node --test --test-concurrency=1 test/*.chromium.ts"
   },
   "dependencies": {
     "@tulipfarm/browser": "workspace:*",

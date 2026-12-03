@@ -811,7 +811,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
   );
   await db.platform.query(`UPDATE ${s}.tf_conversations SET owner_user_id=$2 WHERE id=$1`, [chat, owner.userId]);
   if (process.env.TABLE_BLOCKED_BROWSER === '1') {
-    const { proveBlockedTableBrowser } = await import('../../web/test/table-blocked.browser.mjs');
+    const { proveBlockedTableBrowser } = await import('../../web/test/table-blocked.browser.ts');
     await proveBlockedTableBrowser({
       app,
       cookie: owner.cookie,

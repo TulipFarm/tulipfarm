@@ -8,7 +8,7 @@ The TulipFarm browser app: a Vite + React single-page app. UI components come fr
 pnpm --filter @tulipfarm/web dev        # http://localhost:5173, API at http://localhost:3001
 pnpm --filter @tulipfarm/web build      # dist/, plus dist/version.json
 pnpm --filter @tulipfarm/web typecheck
-pnpm --filter @tulipfarm/web test       # unit tests; *.browser.mjs files run individually
+pnpm --filter @tulipfarm/web test       # unit tests; *.browser.ts files run individually
 ```
 
 ## Build settings

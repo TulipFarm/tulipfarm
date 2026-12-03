@@ -51,7 +51,7 @@ const checks = [
       'apps/worker/test/workspace-mcp-execution.integration.mjs',
     ],
   ],
-  ['browser-recovery-states', 'node', ['apps/web/test/workspace-mcp.browser.mjs']],
+  ['browser-recovery-states', 'node', ['apps/web/test/workspace-mcp.browser.ts']],
   ['real-api-worker-browser', 'node', ['--test', 'apps/web/test/workspace-mcp-live.browser.mjs']],
 ];
 const results = [];

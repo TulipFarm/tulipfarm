@@ -22,7 +22,7 @@ before bumping. Keep its name-wide `minimumReleaseAgeExclude` entry in `pnpm-wor
 - Define loading, empty, success, and error behavior for UI changes.
 - Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 - Code comments are banned by lint (`tulipfarm/no-comments`); only compiler/linter directives and shebangs are permitted. Record non-obvious architectural decisions in `docs/adr/`.
-- Write all new code, scripts, and tests in TypeScript (`.ts`/`.tsx`); `pnpm lint` rejects new `.js`/`.mjs` files and any `.test.mjs` unit tests.
+- Write all new code, scripts, and tests in TypeScript (`.ts`/`.tsx`); `pnpm lint` rejects new `.js`/`.mjs` files and any `.test.mjs`, `.browser.mjs`, or `.chromium.mjs` tests.
 - Keep secrets in configuration, never in source or docs.
 
 ## Domain terms

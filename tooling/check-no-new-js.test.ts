@@ -51,7 +51,19 @@ test('rejects unsorted or duplicate allowlist entries', () => {
   assert.equal(duplicated.allowlistOrderError, true);
 });
 
-test('repository passes the no-new-js gate with zero unit-test .js/.mjs files', () => {
+test('unconditionally rejects browser and chromium test .js/.mjs files even if listed in the allowlist', () => {
+  const result = checkNoNewJs(
+    ['apps/web/test/foo.browser.mjs', 'apps/browser-host/test/host.chromium.mjs'],
+    ['apps/web/test/foo.browser.mjs', 'apps/browser-host/test/host.chromium.mjs'],
+  );
+  assert.deepEqual(result.forbiddenBrowserTests, [
+    'apps/browser-host/test/host.chromium.mjs',
+    'apps/web/test/foo.browser.mjs',
+  ]);
+  assert.deepEqual(result.unexpectedFiles, []);
+});
+
+test('repository passes the no-new-js gate with zero unit-test or browser-test .js/.mjs files', () => {
   const allowlist = JSON.parse(readFileSync(join(root, 'tooling/legacy-js-allowlist.json'), 'utf8')) as string[];
   const result = checkNoNewJs(listRepositoryFiles(root), allowlist);
   assert.deepEqual(formatErrors(result), []);

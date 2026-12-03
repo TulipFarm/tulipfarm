@@ -54,7 +54,7 @@ const suites = [
     [4, 13, 18],
     ['--test', '--test-name-pattern=composed browser', 'apps/web/test/slack-outbound-live.browser.mjs'],
   ],
-  ['browser link states', [2, 13], ['apps/web/test/slack-link.browser.mjs']],
+  ['browser link states', [2, 13], ['apps/web/test/slack-link.browser.ts']],
   ['browser create and attach', [5], ['apps/web/test/slack-create-live.browser.mjs']],
 ];
 const covered = new Set();
