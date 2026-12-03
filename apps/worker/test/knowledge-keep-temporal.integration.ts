@@ -38,6 +38,7 @@ async function withWorker(feed, run) {
 }
 
 function fakeFeed(workspaceId, ids, fail, { action = 'deliver', batch = true } = {}) {
+  const actions = typeof action === 'function' ? action : () => action;
   const due = new Set(ids);
   const batches = [];
   const attempts = new Map();
@@ -59,7 +60,7 @@ function fakeFeed(workspaceId, ids, fail, { action = 'deliver', batch = true } =
         return [...due]
           .filter(id => after === null || id > after)
           .slice(0, limit)
-          .map(document_id => ({ document_id, action }));
+          .map(document_id => ({ document_id, action: actions(document_id) }));
       },
       forget: async (workspace, documents) => {
         assert.equal(workspace, workspaceId);
@@ -73,7 +74,9 @@ function fakeFeed(workspaceId, ids, fail, { action = 'deliver', batch = true } =
         syncs.push(document);
         fail(document, attempts.get(document));
         due.delete(document);
-        return action === 'forget' ? { status: 'forgotten' } : { status: 'delivered', publicationId: randomUUID() };
+        return actions(document) === 'forget'
+          ? { status: 'forgotten' }
+          : { status: 'delivered', publicationId: randomUUID() };
       },
       recordFailure: async (workspace, document, error, kind) => {
         failures.push({ document, error, kind });
@@ -193,3 +196,22 @@ test(
     }
   },
 );
+
+test('Keep sync batches all forgets in a page even when interleaved with delivers', { timeout: 120000 }, async () => {
+  const workspaceId = randomUUID();
+  const ids = Array.from({ length: 10 }, () => randomUUID()).toSorted();
+  const forgets = ids.filter((_, index) => index % 2 === 1);
+  const delivers = ids.filter((_, index) => index % 2 === 0);
+  const forgetSet = new Set(forgets);
+  const fake = fakeFeed(workspaceId, ids, () => {}, {
+    action: id => (forgetSet.has(id) ? 'forget' : 'deliver'),
+  });
+  await withWorker(fake.feed, async ({ client, clientConnection }) => {
+    await startKnowledgeKeepWorkflow({ connection: clientConnection, client }, workspaceId);
+    await client.workflow.getHandle(`knowledge-keep-${workspaceId}`).result();
+  });
+  assert.deepEqual([...fake.due], []);
+  assert.deepEqual(fake.batches, [forgets]);
+  assert.deepEqual(fake.syncs, delivers);
+  assert.deepEqual(fake.pages, [null]);
+});

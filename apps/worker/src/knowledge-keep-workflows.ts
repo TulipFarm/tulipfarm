@@ -53,15 +53,32 @@ export async function knowledgeKeepSync(input: {
   let batches = true;
   while (steps < stepsPerRun) {
     const batching = patched('keep-forget-batch');
+    const pageForgetBatch = batching && patched('keep-forget-page-batch');
     const limit = batching ? batchPage : page;
     const due = await dueKnowledgeKeep(input.workspaceId, after, limit);
     steps++;
+    let remaining = due;
+    if (pageForgetBatch && batches) {
+      const forgets = due.filter(work => work.action === 'forget').map(work => work.document_id);
+      if (forgets.length) {
+        steps++;
+        const outcome = await forgetKnowledgeKeep(input.workspaceId, forgets).catch((error: unknown) => {
+          if (isCancellation(error)) throw error;
+          return undefined;
+        });
+        if (outcome?.status === 'disabled') return;
+        if (outcome?.status === 'forgotten') {
+          wait = 0;
+          remaining = due.filter(work => work.action !== 'forget');
+        } else if (outcome?.status === 'unsupported') batches = false;
+      }
+    }
     let outage = false;
-    for (let index = 0; index < due.length;) {
-      if (batching && batches && due[index]!.action === 'forget') {
+    for (let index = 0; index < remaining.length;) {
+      if (!pageForgetBatch && batching && batches && remaining[index]!.action === 'forget') {
         let end = index;
-        while (end < due.length && due[end]!.action === 'forget') end++;
-        const documents = due.slice(index, end).map(work => work.document_id);
+        while (end < remaining.length && remaining[end]!.action === 'forget') end++;
+        const documents = remaining.slice(index, end).map(work => work.document_id);
         steps++;
         const outcome = await forgetKnowledgeKeep(input.workspaceId, documents).catch((error: unknown) => {
           if (isCancellation(error)) throw error;
@@ -76,7 +93,7 @@ export async function knowledgeKeepSync(input: {
         }
         if (outcome?.status === 'unsupported') batches = false;
       }
-      const work = due[index]!;
+      const work = remaining[index]!;
       index++;
       steps++;
       try {
@@ -100,6 +117,7 @@ export async function knowledgeKeepSync(input: {
       }
       after = work.document_id;
     }
+    if (!outage && pageForgetBatch && due.length) after = due.at(-1)!.document_id;
     if (!outage && due.length < limit) return;
   }
   await continueAsNew<typeof knowledgeKeepSync>({ ...input, after, wait });
