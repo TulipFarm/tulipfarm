@@ -1,47 +1,122 @@
-# TulipFarm agent guide
+# TulipFarm — Agent Guide
 
-TulipFarm lets people describe business operations in chat. Agents build and use
-business records, knowledge, skills, and automations within explicit permissions.
+This root file is a hub: standing invariants, workspace layout, commands, and a routing table. Each subtree's `AGENTS.md` loads automatically when you work in that directory; read it before editing there. `CLAUDE.md` symlinks `AGENTS.md` — always edit `AGENTS.md`. Long-form local setup lives in [DEVELOPMENT.md](DEVELOPMENT.md); architectural decisions live in `docs/adr/`.
 
-## Repository
+TulipFarm lets people describe business operations in chat. Agents build and run business records, knowledge, skills, and automations within explicit, server-enforced permissions.
 
-Use pnpm; commit dependency changes with `pnpm-lock.yaml`. `apps/web` owns React,
-`apps/api` HTTP composition, `apps/worker` Temporal execution, and `packages/` shared
-domains. Find matching filenames before reading content. Add scripts only for
-actual workspace work. Setup and commands are in [DEVELOPMENT.md](DEVELOPMENT.md).
+## Architectural Invariants
 
-Pin `@tulipfarm/sprout` to an exact npm version, never a release tarball or git URL. npm can
-take about five minutes to list a new release, so check `npm view @tulipfarm/sprout@X.Y.Z version`
-before bumping. Keep its name-wide `minimumReleaseAgeExclude` entry in `pnpm-workspace.yaml`.
+- **Server-enforced boundaries, never prompt-only:** integration access, source-data permission, and action approval are separate server-side checks. Drafts and review cards are not human approval; a denied tool call must never be routed around.
+- **Strict runtime isolation:** `apps/api` composes HTTP and auth; `apps/worker` runs Temporal workflows and activities. Oxlint forbids `apps/api` from importing `@tulipfarm/secrets/send` — only `apps/worker` may decrypt secrets.
+- **No-op extension seams:** optional hosted capabilities plug in via `@tulipfarm/extensions` (`TULIPFARM_EXTENSIONS`) and `apps/web/src/extensions.ts` (`VITE_TULIPFARM_WEB_EXTENSIONS`). Core OSS must build and run with no extensions configured.
+- **Distinct domain concepts:** a table defines a schema, a row is one instance; an agent has bounded authority, a skill supplies a procedure (not authority); workspace, team, project, and access area are distinct; knowledge, personal memory, project context, and chat history are distinct stores; saved, active, completed, and visible are different facts.
+- **TypeScript only, zero comments:** write all new code, scripts, and tests in `.ts`/`.tsx` (`tooling/check-no-new-js.ts` rejects new `.js`/`.mjs`, except `apps/web/public/sw.js`). Non-directive comments are banned by `tulipfarm/no-comments`; keep only compiler/linter directives and shebangs, and record non-obvious architectural decisions in `docs/adr/`.
+- **Pinned Sprout UI:** pin `@tulipfarm/sprout` to an exact npm version (never a tarball or git URL), check `npm view @tulipfarm/sprout@X.Y.Z version` before bumping, and keep its name-wide `minimumReleaseAgeExclude` entry in `pnpm-workspace.yaml`.
+- **Every tested workspace belongs to a CI group:** `tooling/test-groups.test.ts` fails `pnpm lint` if a new workspace is missing from `test:apps`, `test:integrations`, or `test:platform` in `package.json`.
 
-## Conventions
+## Repository Layout
 
-- Use shared sprout (`@tulipfarm/sprout/<name>`) controls and semantic variants; put layout on
-  surrounding HTML, not styling props on components. Use the shared `Select` for
-  dropdowns. Oxlint enforces these rules.
-- Define loading, empty, success, and error behavior for UI changes.
-- Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
-- Code comments are banned by lint (`tulipfarm/no-comments`); only compiler/linter directives and shebangs are permitted. Record non-obvious architectural decisions in `docs/adr/`.
-- Write all new code, scripts, and tests in TypeScript (`.ts`/`.tsx`); `pnpm lint` rejects new `.js`/`.mjs` files (only the browser service worker `apps/web/public/sw.js` remains plain JS).
-- Keep secrets in configuration, never in source or docs.
+```
+apps/
+  api/               HTTP API composition, auth, workspace/route handlers (apps/api/AGENTS.md)
+  worker/            Temporal workers, workflows, activities, schedules (apps/worker/AGENTS.md)
+  web/               Vite + React + Sprout SPA (apps/web/AGENTS.md)
+  database/          Database CLI (`pnpm db`), dev/self-host setup, platform migrations
+  dev-seed/          Local dev seed (`pnpm seed`) and session CLI (`pnpm dev:session`)
+  gateway/           App/MCP HTTP gateway service
+  browser-host/      Browser session host (Playwright/Chromium)
+  render-worker/     Document/media render worker (Playwright/Chromium)
 
-## Domain terms
+packages/
+  # Core platform
+  access/            Workspace/team/project authorization & access areas
+  agents/            Agent chat loop, tools, approvals, skills, subagents (packages/agents/AGENTS.md)
+  apps/              Workspace app definitions & lifecycle
+  config/            Model catalog (`catalog/models.json`) & env config
+  conversations/     Private conversation persistence
+  execution/         Code/sandbox execution state, jobs & output
+  execution-contract/ Shared execution protocol types
+  extensions/        Runtime & web extension slot contracts (packages/extensions/README.md)
+  observability/     Tracing, error codes, feature-flag snapshot evaluation
+  workspaces/        Workspace domain model & settings
+  workspace-storage/ Per-workspace Postgres runtime & common SQL migrations (packages/workspace-storage/AGENTS.md)
 
-- A table defines a shape; a row is one instance.
-- An agent has bounded authority; a skill supplies a procedure, not authority.
-- Workspace, team, project, and access area are distinct.
-- Knowledge, personal memory, project context, and chat history are distinct stores.
-- Integration access, source-data permission, and action approval are separate checks.
-- Saved, active, completed, and visible are different facts.
+  # Memory, knowledge & planning
+  knowledge/         Workspace knowledge storage & retrieval
+  memory-core/       Memory domain contracts (enforced by tooling/memory-core-lint.ts)
+  memory-keep/       Keep HTTP client adapter
+  memory-postgres/   Postgres memory adapter
+  plan-documents/    Plan document & graph utilities
 
-## Verification
+  # Data & workflows
+  tables/            Structured business tables & schema generator (`pnpm tables:schemas`)
+  workflows/         Workflow definitions & execution contracts
+  workflow-snippets/ Reusable workflow code snippets
+  recommendations/   Proactive recommendation contracts, rules & context
+  content-budget/    Token/size budgeting utilities
 
-Use focused tests while editing, then run:
+  # Integrations & MCP
+  integrations/      Shared integration registry & contracts
+  api-calls/         Outbound HTTP API call contracts & policy
+  atlassian/         Jira/Confluence integration
+  browser/           Browser automation contracts & client
+  email/             Email sender (ACS/SMTP)
+  files/             Workspace file storage & readable SQL contracts
+  github/            GitHub integration
+  google-workspace/  Google Workspace (Gmail/Calendar/Drive) integration
+  mcp-catalog/       Official MCP server catalog metadata
+  media/             Media processing utilities
+  provider-mcp/      External/custom MCP session & contracts
+  slack/             Slack integration & delivery
+  slack-presentation/ Slack Block Kit formatting & validation
+  social/            Social platform contracts & digest variants
+  workspace-mcp/     Hosted workspace MCP contracts & validation
+  workspace-mcp-transport/ Workspace MCP HTTPS/OAuth transport & policy
 
-```sh
-pnpm lint
-pnpm typecheck
-pnpm test
+  # Shared tooling & evaluation
+  build-info/        Build/release metadata
+  evals/             Agent evaluation suites & baselines
+  icons/             Shared icon assets
+  keyring/           Key rotation & keyring utilities
+  secrets/           Secret encryption/cipher contracts (`@tulipfarm/secrets/send` is worker-only)
+  typescript-config/ Shared tsconfig presets
+
+tooling/             Repo check runner (`check.ts`), custom Oxlint plugins, doc-link & migration guards
+infra/               Local Compose Postgres/Keep init scripts
+self-host/           Self-hosted Compose & Caddyfile
+docs/adr/            Architecture Decision Records
 ```
 
-For docs, check links, terminology, and the diff; do not start apps.
+## Commands
+
+Prerequisites: Node 26 (`.node-version`), pnpm `11.5.3`, Docker. Commit `pnpm-lock.yaml` with dependency changes.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev                        # starts Compose infra (Postgres :5432, Temporal :7233, RustFS :9000, Keep :7357) + all apps
+pnpm infra:up | pnpm infra:down # manage local Compose dependencies
+pnpm check                      # lint + typecheck + tests for files changed since origin/main (`--base=<ref>`)
+pnpm lint                       # oxfmt --check + oxlint (--deny-warnings) + tooling/*.test.ts + no-new-js + doc-links + migration-numbers + table-schemas --check
+pnpm format                     # format with Oxfmt (not Prettier)
+pnpm typecheck                  # Turborepo typecheck across all workspaces
+pnpm test                       # all unit tests (or narrow: `pnpm --filter @tulipfarm/<pkg> test`)
+pnpm test:apps | test:integrations | test:platform   # CI test groups
+pnpm test:files <path>          # run one or more Node test files directly
+pnpm build                      # build all workspaces (build deps before DB tests: `pnpm exec turbo run build --filter=@tulipfarm/<pkg>^...`)
+```
+
+- **Local dependencies:** Compose binds fixed loopback ports (`5432`, `7233`, `9000`, `7357`), so only one dev stack runs at a time.
+- **DB integration tests:** require `TEST_ADMIN_DATABASE_URL` (defaults to local Compose Postgres `127.0.0.1:5432/postgres`); agent integration tests also require a placeholder provider key (e.g. `ANTHROPIC_API_KEY=test-placeholder`) so the model catalog initializes.
+- **Conventional Commits:** use `feat:`, `fix:`, `chore:`, `docs:`, `refactor:` prefixes. Keep secrets in configuration, never in source or docs.
+
+## Routing Table
+
+| Area                          | Read                                                                         | Covers                                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `packages/agents/`            | [packages/agents/AGENTS.md](packages/agents/AGENTS.md)                       | Chat loop, tool registration, action-review approvals, subagents, skills, compaction, tests |
+| `packages/workspace-storage/` | [packages/workspace-storage/AGENTS.md](packages/workspace-storage/AGENTS.md) | Common SQL migrations, `commonCompatibility` pins, workspace transactions                   |
+| `apps/api/`                   | [apps/api/AGENTS.md](apps/api/AGENTS.md)                                     | Fastify server composition, routes, auth & local dev sign-in, secret boundaries             |
+| `apps/web/`                   | [apps/web/AGENTS.md](apps/web/AGENTS.md)                                     | Vite/React structure, Sprout design-system lint rules, extensions, browser tests            |
+| `apps/worker/`                | [apps/worker/AGENTS.md](apps/worker/AGENTS.md)                               | Temporal workers, workflows/activities, bundling, composition modules                       |
+| Local setup & CI              | [DEVELOPMENT.md](DEVELOPMENT.md)                                             | Local services, provider keys, plan tokens, CI workflow layout                              |
+| Extensions                    | [packages/extensions/README.md](packages/extensions/README.md)               | Runtime extension slot contracts                                                            |
