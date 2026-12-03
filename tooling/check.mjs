@@ -44,7 +44,7 @@ export function planChecks(files, workspaces, { full = false, concurrency = 2, c
     } else if (file.startsWith('tooling/')) {
       repositoryLint = true;
       if (
-        !/^tooling\/(?:check(?:-.*)?|verification(?:-preflight)?|design-system-lint|model-env|attachment-env|workspace-mcp-acceptance)\.(?:test\.)?mjs$/.test(
+        !/^tooling\/(?:(?:check(?:-.*)?|verification(?:-preflight)?|design-system-lint|model-env|attachment-env|workspace-mcp-acceptance)\.(?:test\.)?(?:mjs|ts)|legacy-js-allowlist\.json)$/.test(
           file,
         )
       ) {
@@ -97,7 +97,7 @@ export function planChecks(files, workspaces, { full = false, concurrency = 2, c
       ]);
     }
     if (files.some(file => /^(?:apps|packages)\/[^/]+\/(?:src|test|common)\//.test(file))) {
-      add('node', ['--test', 'tooling/check-compatibility-pins.test.mjs']);
+      add('node', ['--test', 'tooling/check-compatibility-pins.test.ts']);
     }
     if (
       files.some(file =>
@@ -106,7 +106,7 @@ export function planChecks(files, workspaces, { full = false, concurrency = 2, c
         ),
       )
     ) {
-      add('node', ['--test', 'tooling/check-settings-registry.test.mjs']);
+      add('node', ['--test', 'tooling/check-settings-registry.test.ts']);
     }
   }
   const documents = files.filter(file => isDocument(file) && existsSync(file));

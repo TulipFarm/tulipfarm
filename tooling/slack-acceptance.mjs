@@ -47,7 +47,7 @@ const suites = [
   [
     'Web API contract and rendering',
     [10, 15],
-    ['--test', 'packages/slack/test/web-api.test.mjs', 'packages/slack-presentation/test/*.test.mjs'],
+    ['--test', 'packages/slack/test/web-api.test.ts', 'packages/slack-presentation/test/*.test.ts'],
   ],
   [
     'browser approval, recovery and Temporal restart',

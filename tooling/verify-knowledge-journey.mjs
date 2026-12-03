@@ -72,7 +72,7 @@ try {
         'apps/api/test/knowledge.integration.mjs',
         'apps/api/test/knowledge-shipping.integration.mjs',
         'apps/api/test/knowledge-dispatch.integration.mjs',
-        'apps/worker/test/knowledge-activities.test.mjs',
+        'apps/worker/test/knowledge-activities.test.ts',
         'apps/worker/test/knowledge-temporal.integration.mjs',
         'apps/web/test/knowledge.browser.mjs',
         'apps/web/test/knowledge-live.browser.mjs',

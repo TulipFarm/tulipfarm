@@ -11,7 +11,7 @@ import { changedFiles, planChecks } from './check.mjs';
 const compiled = {
   build: 'tsc -p tsconfig.json',
   typecheck: 'tsc -p tsconfig.json --noEmit',
-  test: 'node --test test/*.test.mjs',
+  test: 'node --test test/*.test.ts',
 };
 const workspaces = [
   { name: '@test/core', directory: 'packages/core', scripts: compiled, dependencies: [] },
@@ -51,21 +51,21 @@ test('test-only changes stay in their workspace; docs avoid builds entirely', ()
   const testOnly = planChecks(['apps/web/test/example.test.ts'], workspaces);
   assert.deepEqual(testOnly.packages, ['@test/web']);
   assert.ok(
-    testOnly.commands.some(({ args }) => args.includes('tooling/check-compatibility-pins.test.mjs')),
+    testOnly.commands.some(({ args }) => args.includes('tooling/check-compatibility-pins.test.ts')),
     'test changes check compatibility pins',
   );
   assert.ok(
-    !testOnly.commands.some(({ args }) => args.includes('tooling/check-settings-registry.test.mjs')),
+    !testOnly.commands.some(({ args }) => args.includes('tooling/check-settings-registry.test.ts')),
     'test changes do not read configuration',
   );
   const source = planChecks(['packages/core/src/index.ts'], workspaces);
   assert.ok(
-    source.commands.some(({ args }) => args.includes('tooling/check-settings-registry.test.mjs')),
+    source.commands.some(({ args }) => args.includes('tooling/check-settings-registry.test.ts')),
     'source changes check the settings registry',
   );
   const configuration = planChecks(['docs/self-hosting/configuration.md'], workspaces);
   assert.ok(
-    configuration.commands.some(({ args }) => args.includes('tooling/check-settings-registry.test.mjs')),
+    configuration.commands.some(({ args }) => args.includes('tooling/check-settings-registry.test.ts')),
     'generated configuration documents stay current',
   );
   const docs = planChecks(['AGENTS.md'], workspaces);
@@ -81,7 +81,7 @@ test('dependent traversal is independent of changed-file order', () => {
     ...workspaces,
     { name: '@test/client', directory: 'packages/client', scripts: compiled, dependencies: ['@test/api'] },
   ];
-  const plan = planChecks(['apps/api/test/example.test.mjs', 'packages/core/src/index.ts'], graph);
+  const plan = planChecks(['apps/api/test/example.test.ts', 'packages/core/src/index.ts'], graph);
   assert.deepEqual(plan.packages, ['@test/api', '@test/client', '@test/core', '@test/web']);
 });
 

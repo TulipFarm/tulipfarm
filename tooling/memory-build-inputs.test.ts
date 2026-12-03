@@ -78,7 +78,7 @@ test('memory extraction builds retain every compiler input while test tasks reta
       !Object.keys(build.inputs).some(input => input.startsWith('test/')),
       `${name}: uncompiled test build inputs`,
     );
-    const testFiles = readdirSync(join(path, 'test')).filter(file => file.endsWith('.mjs'));
+    const testFiles = readdirSync(join(path, 'test')).filter(file => file.endsWith('.ts') || file.endsWith('.mjs'));
     assert.ok(testFiles.length > 0, name);
     for (const file of testFiles) {
       assert.ok(Object.hasOwn(tests.inputs, `test/${file}`), `${name}: missing test input ${file}`);
