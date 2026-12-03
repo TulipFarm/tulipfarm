@@ -1,9 +1,5 @@
 import type { ComponentProps } from 'react';
 
-/**
- * A borderless text field that grows with its content, for writing a title or a body in place,
- * as on a document. `title` is large and bold; `body` reads as normal text.
- */
 export function BareText({
   look = 'body',
   ...props

@@ -7,7 +7,6 @@ import { imageGenerationDetails } from '@tulipfarm/conversations/image-outputs';
 
 const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
 const ownedKey = z.string().regex(new RegExp(`^${uuid}/files/${uuid}$`));
-// Files also reads and removes the chat attachment objects that published files borrow, but writes only its own.
 const objectKey = z.string().regex(new RegExp(`^${uuid}/(?:files/)?${uuid}$`));
 const byteLength = z.number().int().min(1).max(attachmentLimit);
 

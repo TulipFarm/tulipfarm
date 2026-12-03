@@ -32,34 +32,19 @@ const blockedMessage = 'preview-blocked';
 const expiredMessage = 'preview-expired';
 /* oxlint-enable tulipfarm/product-copy */
 
-/** What the gateway reads. Every call is made per request, so a revoked grant blocks the next one. */
 export type PreviewGatewayDependencies = {
-  /** Parent domain of preview hosts: `<prefix><previewKey>.<domain>`. */
   readonly domain: string;
-  /** Set when previews share the public apps domain, such as `pv-`; empty by default. */
   readonly prefix?: string;
-  /** The only origin allowed to frame a preview and to receive its messages. */
   readonly shellOrigin: string;
   readonly redeem: (previewKey: string, ticket: string) => Promise<{ readonly token: string } | null>;
   readonly session: (previewKey: string, token: string) => Promise<PreviewSession | null>;
   readonly target: (session: PreviewSession) => Promise<AppResult<{ readonly target: PreviewTarget }>>;
-  /** Reads an object from the apps bucket, or null when it is missing. */
   readonly object: (key: string) => Promise<Readable | null>;
-  /** Reaches the host that runs a draft's server. */
   readonly connectHost: NonNullable<AppHost['connectHost']>;
-  /** How long a request that may wake a draft's server waits for it before the client is told it is starting. */
   readonly wakeBudgetMs?: number;
-  /**
-   * How often an open WebSocket or streamed response checks that its session may still reach the draft's host. 15
-   * seconds by default; with checks that time out after 5 seconds, a connection outlives a revocation by at most 25.
-   */
   readonly recheckMs?: number;
 };
 
-/**
- * Returns the preview key of a preview host, null for any other name under the preview domain, and undefined for a
- * host the gateway does not own.
- */
 export function previewKeyOf(host: string | undefined, domain: string, prefix = ''): string | null | undefined {
   return previewKeyOfHost(host, { domain, prefix });
 }
@@ -74,7 +59,6 @@ const manifestSchema = z.array(
 );
 type PreviewFile = z.infer<typeof manifestSchema>[number];
 
-/** Maps a request path to a file the way the public edge does: a directory path serves its `index.html`. */
 export function previewFilePath(pathname: string): string | null {
   let path: string;
   try {
@@ -99,17 +83,9 @@ function cookieValue(header: string | undefined, name: string) {
 
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
 
-/**
- * Gateway pages show inside the Edit pane, so they use its system font and spacing, with muted text that reads on light
- * and dark themes.
- */
 const pageStyle =
   'body{margin:0;padding:16px;font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:#737373}p{margin:0}';
 
-/**
- * A gateway page. Its only script posts one message to the shell, or confirms the cookie first. With `refreshS`, the
- * page reloads itself after that many seconds.
- */
 function page(
   reply: FastifyReply,
   shellOrigin: string,
@@ -138,7 +114,6 @@ function page(
 const notify = (shellOrigin: string, type: string) =>
   `if (window.parent !== window) window.parent.postMessage({ type: ${JSON.stringify(type)} }, ${JSON.stringify(shellOrigin)});`;
 
-/** What a request on a preview host may reach right now. */
 type Access =
   | { readonly kind: 'denied'; readonly status: number; readonly title: string }
   | { readonly kind: 'files'; readonly build: PreviewBuild | null }
@@ -151,10 +126,8 @@ const ended: Access = {
 };
 const notEditor: Access = { kind: 'denied', status: 403, title: 'You can no longer edit this app' };
 const nothing: Access = { kind: 'denied', status: 404, title: 'There is no draft at this address' };
-/** Seconds a page about a starting draft server waits before it reloads. */
 const startingRefreshS = 5;
 
-/** The page for a draft server that is not ready to answer. */
 function notReady(host: Exclude<DraftServer, { state: 'ready' }>) {
   switch (host.state) {
     case 'starting':
@@ -165,18 +138,15 @@ function notReady(host: Exclude<DraftServer, { state: 'ready' }>) {
       return "This draft's server is stopped. Reload the draft in TulipFarm to start it.";
   }
 }
-// A WebSocket close frame with status 1008, policy violation.
 const policyClose = Buffer.from([0x88, 0x02, 0x03, 0xf0]);
 const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 const reservedCookie = /^__Host-tf_/i;
 
-/** Whether a draft may set a cookie: not TulipFarm's own, and not scoped to a parent domain shared with other drafts. */
 function draftCookie(cookie: string) {
   const [pair = '', ...attributes] = cookie.split(';');
   return !reservedCookie.test(pair.split('=', 1)[0]!.trim()) && !attributes.some(item => /^\s*domain\s*=/i.test(item));
 }
 
-/** A draft's response headers without the cookies it may not set. */
 function draftCookies(headers: OutgoingHttpHeaders): OutgoingHttpHeaders {
   const { 'set-cookie': setCookie, ...kept } = headers;
   const cookies = [setCookie ?? []].flat().map(String).filter(draftCookie);
@@ -193,12 +163,6 @@ function timeout<T>(work: Promise<T>, ms: number): Promise<T> {
   ]).finally(() => clearTimeout(timer));
 }
 
-/**
- * The gateway that serves draft previews on their own hosts. It is a separate server from the API, so no API route,
- * cookie or CORS rule ever answers on a preview host. The host process supplies the server options, which decide
- * whether the client address comes from a trusted proxy. A draft that builds files is served from the apps bucket; a
- * draft that runs a server is forwarded to the host that runs it.
- */
 export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, serverOptions: FastifyServerOptions) {
   const { domain, shellOrigin } = dependencies;
   const prefix = dependencies.prefix ?? '';
@@ -243,10 +207,6 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
     return found.target.kind === 'server' ? { ...found.target, appId: session.appId } : found.target;
   }
 
-  /**
-   * Calls `end` once the session that opened a connection may no longer reach `hostRef`. A check that fails or hangs
-   * counts as lost access, so a connection outlives a revocation by at most `recheckMs` plus two check timeouts.
-   */
   function watch(headers: IncomingHttpHeaders, hostRef: string, end: () => void) {
     let stopped = false;
     let timer: NodeJS.Timeout;
@@ -255,9 +215,7 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
       try {
         const now = await timeout(access(headers), checkTimeoutMs);
         still = now.kind === 'server' && now.host.state === 'ready' && now.host.hostRef === hostRef;
-      } catch {
-        // A failed check counts as lost access.
-      }
+      } catch {}
       if (stopped) return;
       if (!still) {
         stopped = true;
@@ -282,7 +240,6 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
     connect: signal => dependencies.connectHost({ appId, hostRef }, signal),
   });
 
-  /** The draft's response headers, kept inside its own host and frame. */
   function draftHeaders(headers: IncomingHttpHeaders): Record<string, OutgoingHttpHeader | undefined> {
     const kept = draftCookies(clientHeaders(headers, { upgrade: false }));
     const policies = [kept['content-security-policy'] ?? []].flat().map(String);
@@ -307,7 +264,6 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
       return page(reply, shellOrigin, 403, 'Drafts cannot install service workers');
   });
 
-  // Routes go in plugins after the rate limit so its global hook reaches them.
   gateway.register(async routes => {
     routes.addContentTypeParser(
       'application/x-www-form-urlencoded',
@@ -344,7 +300,6 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
   });
 
   gateway.register(async routes => {
-    // Bodies stream to a draft's server untouched.
     routes.removeAllContentTypeParsers();
     routes.addContentTypeParser('*', (_request, _payload, done) => done(null));
 
@@ -354,7 +309,6 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
       exposeHeadRoute: false,
       async handler(request, reply) {
         const client = clientOf(request.raw, serverOptions.trustProxy);
-        // A page on another site cannot make a draft act for its editor.
         if (!safeMethods.has(request.method) && request.headers.origin !== `${client.protocol}://${client.host}`)
           return page(reply, shellOrigin, 403, 'This draft cannot accept requests from other sites');
         const found = await access(request.headers);
@@ -407,14 +361,12 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
   });
 
   gateway.setNotFoundHandler((_request, reply) => page(reply, shellOrigin, 404, 'There is no draft at this address'));
-  // Anything that fails, such as an unreachable database, denies the request rather than serving it.
   gateway.setErrorHandler((error, request, reply) => {
     if (requestBoundaryError(error, reply)) return;
     if (!(error instanceof AppHostUnavailableError)) request.log.error({ err: error }, 'Draft request failed');
     return page(reply, shellOrigin, 503, 'The draft could not be loaded. Reload it to try again.');
   });
 
-  /** Forwards a WebSocket handshake to a draft's server, and closes it once the session loses access. */
   async function upgrade(request: IncomingMessage, socket: Duplex, head: Buffer, client: Client) {
     socket.on('error', () => socket.destroy());
     if (!relay.allowUpgrade(client.address)) return rawAnswer(socket, 'rate-limited');
@@ -437,7 +389,6 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
     const stop = watch(request.headers, hostRef, () => {
       app.unpipe(socket);
       socket.unpipe(app);
-      // A close frame written inside one of the app's frames would corrupt the stream, so mid-frame it is cut instead.
       if (!frames?.between || frames.closed) return void socket.destroy();
       socket.end(policyClose);
       setTimeout(() => socket.destroy(), 1_000).unref();
@@ -450,10 +401,6 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
 
 export type PreviewGateway = ReturnType<typeof buildPreviewGateway>;
 
-/**
- * Hands every request for a preview host to the gateway before the host server's routes see it. Requests for other
- * hosts reach the host server unchanged.
- */
 export function routePreviewHosts(app: FastifyInstance, gateway: FastifyInstance, domain: string, prefix = '') {
   app.addHook('onRequest', async (request, reply) => {
     if (previewKeyOf(request.headers.host, domain, prefix) === undefined) return;

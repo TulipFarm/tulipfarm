@@ -55,7 +55,6 @@ test('default worker composition includes current personal memory across private
       const history = await f.store.history(w.id, w.userId, chatId);
       assert.equal(history.messages[1].parts[0].text, 'Here is the answer.');
     }
-    // Tool-free replies skip the completion check, so each reply makes one model request.
     assert.equal(requests.length, 3);
   } finally {
     await f.close();

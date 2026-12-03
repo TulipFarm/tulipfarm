@@ -52,10 +52,6 @@ function editProject(data: unknown, key: readonly unknown[], id: string, edit: P
     archived: edit.archived,
   }));
 }
-/**
- * Shows a project edit in the project lists and sidebar, and with `detail` its name and instructions in the
- * open project, before the server confirms it. Undo when the edit fails, and report the change either way.
- */
 export function useProjectOptimism() {
   const optimistic = useOptimisticUpdate();
   return useCallback(

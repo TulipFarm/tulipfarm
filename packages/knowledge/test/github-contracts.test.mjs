@@ -87,7 +87,6 @@ test('opted-out paths match anywhere in the repository path within a bounded tim
   assert.equal(githubPathOptedOut(selection, 'web/app.min.js'), true);
   assert.equal(githubPathOptedOut(selection, 'src/vendor/a.ts'), false);
   assert.equal(githubPathOptedOut({}, 'src/test/a.ts'), false);
-  // The costliest accepted shapes stay within a few milliseconds per test on the longest tested path.
   const patterns = ['a?.*b', 'a?a?a?a?b', 'a{0,16}b', '\\w+b'];
   for (const pattern of patterns) assert.equal(githubExcludePatternProblem(pattern), null, pattern);
   const started = performance.now();

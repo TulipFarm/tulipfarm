@@ -158,7 +158,6 @@ try {
   await page.getByText('Action 3: succeeded', { exact: true }).waitFor();
   assert.equal(await page.getByText(/Delete octocat\/private, repository ID/).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Approve exact batch' }).count(), 0);
-  // Let this check finish while access is still denied, or its late answer would reveal the details early.
   const denied = page.waitForResponse(
     response => response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/batches'),
   );

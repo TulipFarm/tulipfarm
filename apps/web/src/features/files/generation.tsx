@@ -4,7 +4,6 @@ import { Button } from '@tulipfarm/sprout/button';
 import { useFeatureRead } from '@/lib/query';
 import { fileKeys, type FilesApi } from './api';
 
-/** How a generated image was made. Renders nothing for a file that was not generated. */
 export function GenerationDetails({
   api,
   fileId,

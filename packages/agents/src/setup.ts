@@ -79,7 +79,6 @@ const draftRowSchema = z.object({
   user_id: z.string(),
   version: z.number().int(),
   input: storedAgentSetupDraftSchema,
-  /** The draft as stored, to tell an earlier shape apart. */
   raw: z.unknown(),
   digest: z.string(),
 });
@@ -138,10 +137,6 @@ export function agentSetupDigest(agentId: string, input: SaveAgentSetupDraft | S
     .digest('hex');
 }
 const setupCode = /^[a-z][a-z0-9-]{0,63}$/;
-/**
- * The stored code for a setup that stopped. A kebab-case error message is already a code; any other error keeps its
- * class or reviewed telemetry code, never its message.
- */
 function setupFailure(error: unknown) {
   if (error instanceof AgentError) return error.code;
   if (error instanceof AccessDenied) return 'setup-access-denied';
@@ -149,14 +144,12 @@ function setupFailure(error: unknown) {
   if (error instanceof WorkflowConflict && /^[a-z0-9-]{1,64}$/.test(error.message)) return `workflow-${error.message}`;
   if (error instanceof Error && setupCode.test(error.message)) return error.message;
   const { 'error.code': code, 'error.type': type } = errorAttributes(error);
-  // A class name such as TypeError becomes type-error; a code such as 40P01 only changes case.
   const name = (code ?? type.replace(/([a-z0-9])([A-Z])/g, '$1-$2'))
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
   return !name || name === 'error' || name === 'unknown' ? 'setup-operation-unavailable' : `setup-${name}`.slice(0, 64);
 }
-/** An active setup names the agent's linked Workflow when it has one. */
 async function linkedWorkflowFor(tx: AgentTransaction, command: Command) {
   if (command.status !== 'active') return null;
   const id = agentLinkedWorkflowId(command.agent_id);
@@ -317,7 +310,6 @@ export function createAgentSetup(
       }
       const latest = await loadDraft(tx, actor, agentId);
       if (latest.version !== input.version) throw new AgentError('setup-version-conflict');
-      // A draft from before one linked Workflow per agent did not review that Workflow; saving it again does.
       if (draftLegacy(draft) !== 'current') throw new AgentError('setup-draft-outdated');
       if (input.decision === 'activate') {
         for (const channel of draft.input.setup.slackChannels) {
@@ -412,7 +404,6 @@ export function createAgentSetup(
         throw new AgentError('activation-scope-exceeds-limits', 400);
     const service = createSavedAgentService(bound),
       store = createAgentStore(bound);
-    // Saving a definition does not finish creation; retain its creator defaults until the first policy or activation change.
     const creating =
       current.creator_id === actor.membershipId &&
       current.policy_version === 0 &&
@@ -460,7 +451,6 @@ export function createAgentSetup(
       await store.revokeActivation(workspaceId, actor, { agentId: command.agent_id, activationId: id });
     if (setup.triggers.length) await requireTaskInvocation(tx, actor, command.agent_id);
     for (const selected of setup.triggers) requireAgentTriggerCadence(selected.trigger);
-    // All triggers run through the agent's one linked Workflow; setup gives agents no schedules of their own.
     await applyAgentLinkedWorkflow(
       tx,
       bound,
@@ -488,7 +478,6 @@ export function createAgentSetup(
     }
   }
   async function advance(workspaceId: string, user: string | HumanActor, commandId: string) {
-    // Recorded only after the result commits, and only when this call settled the setup.
     let settled: { status: string; error: string | null; cause?: unknown } | undefined;
     const result = await withHuman(runtime, workspaceId, user, 'write', async (tx, actor) => {
       installed(tx);
@@ -523,7 +512,6 @@ export function createAgentSetup(
       };
       let cause: unknown;
       if (saveStatus === 'saved' && command.input.decision === 'activate') {
-        // Soul acceptance is durable already. Only the database setup is rolled back on a recoverable failure.
         await tx.client.query('SAVEPOINT tf_agent_setup');
         const queued = afterCommitMark(tx.client);
         try {
@@ -534,7 +522,6 @@ export function createAgentSetup(
           await tx.client.query('ROLLBACK TO SAVEPOINT tf_agent_setup');
           await tx.client.query('RELEASE SAVEPOINT tf_agent_setup');
           queued.drop();
-          // A linked Workflow that changed after review needs a new review, not a retry.
           command.status = error instanceof LinkedWorkflowConflict ? 'conflict' : 'blocked';
           command.error = setupFailure(error);
           cause = error;

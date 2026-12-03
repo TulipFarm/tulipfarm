@@ -11,8 +11,6 @@ export const workspaceKeys = {
 };
 export const workspaceListOptions = () => ({ key: workspaceKeys.list, load: listWorkspaces });
 
-// Route admission can precede provider mounting on cold entry. Warm navigation
-// uses the provider's client, while workspace and membership admission stay fresh.
 const sessions = new Map<string, FeatureClient>();
 const identityKey = (identity: SessionIdentity) => JSON.stringify([identity.userId, identity.sessionId]);
 export function WorkspaceListQueryBridge({

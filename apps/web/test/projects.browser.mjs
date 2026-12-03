@@ -297,7 +297,6 @@ function projectServer() {
     }
     const shell = shellRead(method, path);
     if (shell) return route.fulfill(shell);
-    // The chat composer lists workspace integrations, and the admin invite nudge reads governance.
     if (method === 'GET' && path === `${base}/integrations`) return route.fulfill({ json: { integrations: [] } });
     if (method === 'GET' && path === `${base}/governance`)
       return route.fulfill({ status: 404, json: { error: 'not-found' } });
@@ -308,7 +307,6 @@ function projectServer() {
 }
 
 const shots = process.env.UI_CONTINUITY_SCREENSHOTS;
-// Records the screen even when an assertion fails, so a baseline run still produces its "before" evidence.
 async function evidence(page, name, check) {
   try {
     await check();
@@ -369,7 +367,6 @@ async function projectChat(run, options = {}) {
   }
 }
 const sendMessage = page => page.getByRole('button', { name: 'Send message', exact: true }).click();
-// Refreshing confirms a rejected send never landed and hands the retained draft back for editing.
 async function reviewProjectDraft(page) {
   await page.getByRole('button', { name: 'Refresh before editing', exact: true }).click();
   await page.locator('[contenteditable=true]').first().waitFor();
@@ -416,11 +413,9 @@ for (const status of [408, 429, 503])
         api.state.commitUncertain = committed;
         await sendMessage(page);
         if (committed) {
-          // The status check after the failed response finds the stored message, so nothing is sent again.
           await page.waitForURL(`**/chat/${api.state.chatCreates[0].id}`);
           assert.equal(api.state.sends.length, 1);
         } else {
-          // The message is missing, so checking its status replays the exact same send.
           const check = page.getByRole('button', { name: 'Check message status', exact: true });
           await check.waitFor();
           assert.equal(await editor.textContent(), 'Do not send this twice.');
@@ -533,7 +528,6 @@ for (const width of [320, 375, 414, 768, 1440])
       async ({ page, editor, api }) => {
         api.state.sendStatus = 400;
         await editor.fill('Retained on a small screen.');
-        // Enter sends only what the composer has taken in, which can lag the fill by a moment.
         await page.getByRole('button', { name: 'Send message', exact: true, disabled: false }).waitFor();
         await editor.press('Enter');
         await reviewProjectDraft(page);
@@ -586,7 +580,6 @@ test('project member selectors show labels and submit selected roles', { timeout
   }
 });
 
-// The edit page shows the project name as its back link (cloud 0637f9ee #743, pages/projects.tsx:300).
 test(
   'unsaved instructions survive a rename saved in another tab and save on top of it',
   { timeout: 120000 },
@@ -633,7 +626,6 @@ const savedReads = page =>
     () =>
       new Promise((resolve, reject) => {
         const request = indexedDB.open('tulipfarm-query-cache', 1);
-        // Leave creating the database to the app; until it has, nothing is saved.
         request.onupgradeneeded = () => request.transaction?.abort();
         request.onerror = () => resolve([]);
         request.onsuccess = () => {
@@ -816,7 +808,6 @@ test(
       const check = page.getByRole('button', { name: 'Check status again' });
       const retry = page.getByRole('button', { name: 'Retry same operation' });
       await instructions.fill('Quote prices in euros.');
-      // The save lands but its response is lost, and the re-read after it fails, so the outcome stays unknown.
       api.state.lostEdits = 1;
       api.state.failedReads = 1;
       await save.click();
@@ -892,7 +883,6 @@ test('archive and upload results reach cached project views after the page close
     await until(() => api.state.edits.length === 1, 'the archive starts');
     await page.goBack();
     await back.click();
-    // The lists show the pending archive optimistically, before the server confirms it.
     const active = page.getByRole('table', { name: 'Active projects' });
     await active.getByRole('link', { name: 'Autumn launch' }).waitFor();
     assert.equal(await active.getByRole('link', { name: 'Spring launch' }).count(), 0);

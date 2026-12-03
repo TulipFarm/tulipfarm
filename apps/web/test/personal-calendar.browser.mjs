@@ -95,7 +95,6 @@ test(
       await page.addInitScript(now => {
         const NativeDate = Date,
           offset = now - NativeDate.now();
-        // Preserve new.target so TZDate retains its time-zone methods.
         globalThis.Date = new Proxy(NativeDate, {
           apply: target => new target(target.now() + offset).toString(),
           construct: (target, args, newTarget) =>
@@ -333,7 +332,6 @@ test(
         'true',
         'calendar compact mode does not overwrite the shared preference',
       );
-      // Calendar has no sidebar entry; leave through the sidebar and return through history.
       await sidebar.getByRole('link', { name: 'Integrations', exact: true }).click();
       await page.waitForFunction(
         () => document.querySelector('aside[aria-label="Acme Studio"]')?.getBoundingClientRect().width > 200,

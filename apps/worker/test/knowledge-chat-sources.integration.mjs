@@ -30,8 +30,6 @@ async function sync(service, workspaceId, sourceId, table, db, name) {
   assert.fail('bounded sync did not complete');
 }
 
-// The worker chat composition answers from Google Drive and Slack sources synced through their
-// own adapters, using the same eligibility gate as search.
 test('chat answers from an indexed Google Drive file and a Slack channel thread', { timeout: 300000 }, async t => {
   const f = await conversationFixture();
   const previous = process.env.ANTHROPIC_API_KEY;

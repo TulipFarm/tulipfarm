@@ -20,7 +20,6 @@ test('chat list keeps clear columns, responsive actions, filters, and recovery',
     await page.goto(`${origin}bud-mock/chat?start=${scenario}`);
     await page.waitForLoadState('networkidle');
   };
-  // The sidebar's Recents also link to chats, so chat links and menus are found in the page's main content.
   const main = page.getByRole('main');
   const table = page.getByRole('table', { name: 'Chats', exact: true });
   const firstTitle = 'Prepare the weekly customer update';
@@ -128,8 +127,6 @@ test('chat list keeps clear columns, responsive actions, filters, and recovery',
     await first.waitFor({ state: 'detached' });
     await open('chats-error');
     await page.getByRole('heading', { name: 'Could not load chats', exact: true }).waitFor();
-    // The demo fails the first four list reads (chats-mock-api.ts), but the page makes two or three as it opens,
-    // and a click while a retry is still reading joins that read, so retry until the list loads.
     const retry = page.getByRole('button', { name: 'Retry loading chats', exact: true });
     for (let attempt = 0; !(await first.isVisible()); attempt++) {
       assert.ok(attempt < 6, 'Retrying loads the chats');
@@ -138,7 +135,6 @@ test('chat list keeps clear columns, responsive actions, filters, and recovery',
     }
     await open('chats-empty');
     await page.getByRole('heading', { name: 'No chats yet', exact: true }).waitFor();
-    // The demo holds the list read for 2s in the page (chats-mock-api.ts:47); waiting for network idle can outlast it.
     await page.goto(`${origin}bud-mock/chat?start=chats-loading`);
     await page.getByRole('status', { name: 'Loading chats', exact: true }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'No chats yet', exact: true }).count(), 0);

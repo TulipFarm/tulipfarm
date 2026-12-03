@@ -55,11 +55,9 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       const local = createLocalKnowledge({ runtime, files });
       const keep = fakeKnowledgeKeep();
       if (client) keep.client = client;
-      // Clearing `connected.on` stands for a deployment without a Keep endpoint.
       const connected = { on: true };
       const endpoint = () => (connected.on ? keep.client : undefined);
       const feed = createKnowledgeKeepFeed({ runtime: feedRuntime, client: endpoint });
-      // `pending` counts due work with its own query; every scenario checks that it agrees with `due`.
       const listDue = feed.due;
       feed.due = async (workspaceId, after, limit) => {
         if (after === null && feedRuntime === runtime)
@@ -116,7 +114,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       const publication = async documentId =>
         (await db.platform.query(`SELECT lexical_publication_id FROM ${table('documents')} WHERE id=$1`, [documentId]))
           .rows[0].lexical_publication_id;
-      // The statement connectors run when a document loses read access or its content is no longer supported.
       const unpublish = documentId =>
         db.platform.query(`UPDATE ${table('documents')} SET lexical_publication_id=NULL WHERE id=$1`, [documentId]);
       const republish = (documentId, publicationId) =>
@@ -262,7 +259,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         for (const doc of docs) await w.unpublish(doc.documentId);
         await w.republish(republished.documentId, republishedPublication);
         const corpus = w.keep.corpora.get(keepWorkspaceKnowledgeScope(w.ws.id).user);
-        // Keep already lost one of them; forgetting it again is harmless.
         corpus.delete(rest[1].documentId);
         await db.platform.query(
           `UPDATE ${qualified(w.ws.names.schema, 'tf_keep_knowledge')}
@@ -334,7 +330,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         const unsupported = await w.note('warehouse floor plan', 'Floor plan');
         await w.drain();
         const lostPublication = await w.publication(lost.documentId);
-        // A connector that can no longer read a document, or no longer supports its content, clears its publication.
         await w.unpublish(lost.documentId);
         await w.unpublish(unsupported.documentId);
         const outcomes = await w.drain();
@@ -414,7 +409,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       Array.from({ length: sections }, (_, index) =>
         `Section ${index}. Clause ${index} covers ${topic} term ${index} in detail. `.repeat(12),
       ).join('\n\n');
-    // Keep times out on the `at`th ingest call (counting from 1) after this is installed.
     const timeoutOnCall = (w, at) => {
       let calls = 0;
       w.keep.state.beforeIngest = () => (++calls === at ? { status: 'unavailable', reason: 'timeout' } : undefined);
@@ -507,7 +501,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         };
         timeoutOnCall(w, 1);
         assert.equal(await attempt(), 'keep');
-        // One acknowledged batch shows Keep is making progress, so the count starts again.
         timeoutOnCall(w, 2);
         assert.equal(await attempt(), 'keep');
         assert.equal((await w.row(doc.documentId)).timeouts, 1);
@@ -539,7 +532,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     await t.test(
       'storage without delivery progress restarts with replace and treats timeouts as failures',
       async () => {
-        // A workspace whose storage has not reached the progress migration yet.
         const older = {
           ...runtime,
           transaction: (id, options, operation) =>

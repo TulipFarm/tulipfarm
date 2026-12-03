@@ -14,7 +14,6 @@ const reasons = {
   'table-not-named': 'You didn’t name this table in the chat, so the change waits for your approval.',
   'table-change-pending': 'Chat prepared a table change in the same reply, so this row change waits for your approval.',
 } as const;
-/** The element a reply that was held behind this card scrolls to. */
 export const rowDraftElementId = (id: string) => `row-draft-${id}`;
 const operation = ({ input }: RowProposal) =>
   input.tool === 'rows.create' || input.tool === 'rows.create.batch'

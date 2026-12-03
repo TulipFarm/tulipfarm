@@ -35,7 +35,6 @@ async function stored(tx: AgentTransaction, lock = false) {
   return row ? storedSchema.parse(row) : null;
 }
 
-/** Recognition and image model choices, each usable when served, not paused (image models) and enabled here. */
 async function choices(tx: AgentTransaction, catalog: ServedModelCatalog) {
   const availability = await modelAvailability(tx);
   const listed = new Set(availability.map(row => row.familyId));
@@ -70,7 +69,6 @@ async function current(tx: AgentTransaction, catalog: ServedModelCatalog, lock =
     revision: row?.revision ?? 0,
     editorMembershipId: row?.editorMembershipId ?? null,
     updatedAt: row?.updatedAt.toISOString() ?? null,
-    // A saved choice that stopped being usable resolves as unavailable; nothing falls back to another model.
     effective: {
       recognitionFamilyId: usable(
         options.recognitionFamilies,
@@ -87,7 +85,6 @@ export type ImageModelResolution =
   | {
       readonly status: 'unavailable';
       readonly code: 'image-model-unavailable';
-      /** A family whose own image model is usable here, to suggest instead; null when none. */
       readonly alternativeFamilyId: string | null;
     };
 export type RecognitionModelResolution =
@@ -99,11 +96,6 @@ export type ImageModelsResolution = {
   readonly recognition: RecognitionModelResolution;
 };
 
-/**
- * The image and recognition models for work on `familyId` in this workspace. The image model is the family's paired
- * image model, else the workspace default image model; recognition uses the workspace recognition model. Callers store
- * the result when they admit work, so later setting changes do not affect it.
- */
 export async function resolveImageModels(
   tx: AgentTransaction,
   familyId: string,
@@ -133,11 +125,9 @@ export async function resolveImageModels(
   };
 }
 
-/** Whether the workspace lets models generate images now; work admitted earlier stops generating once it is off. */
 export async function imageGenerationEnabled(tx: AgentTransaction) {
   return (await stored(tx))?.generationEnabled ?? true;
 }
-/** The Knowledge recognition switch, stored from common version 11. */
 async function recognitionSwitchedOn(tx: AgentTransaction) {
   const row = z
     .object({ media_recognition: z.boolean() })
@@ -146,7 +136,6 @@ async function recognitionSwitchedOn(tx: AgentTransaction) {
   return row?.media_recognition !== false;
 }
 
-/** The workspace recognition model, unless the Knowledge recognition switch is off or the chosen model is unusable. */
 async function resolveRecognition(tx: AgentTransaction, settings: ImageSettings): Promise<RecognitionModelResolution> {
   if (!(await recognitionSwitchedOn(tx))) return { status: 'unavailable', reason: 'recognition-off' };
   return settings.effective.recognitionFamilyId
@@ -154,16 +143,9 @@ async function resolveRecognition(tx: AgentTransaction, settings: ImageSettings)
     : { status: 'unavailable', reason: 'recognition-model-unavailable' };
 }
 
-/** The recognition switch is stored from common version 11, image settings and the model choice from 12. */
 const recognitionSwitchVersion = 11;
 const imageSettingsVersion = 12;
 
-/**
- * The family that reads images for a workspace's Files, Knowledge and tasks, or null when none can. It is resolved as
- * `resolveImageModels` resolves recognition for a chat turn: the saved choice, else the catalog `document-vision`
- * model, while usable here and while the recognition switch is on. Before image settings are stored it is the catalog
- * `document-vision` model while the switch is on.
- */
 export async function workspaceRecognitionFamily(
   storage: AgentStorage,
   workspaceId: string,
@@ -178,17 +160,14 @@ export async function workspaceRecognitionFamily(
   });
 }
 
-/** Whether any model reads images for the workspace; the API uses it to decide whether to queue re-reads. */
 export function recognitionAvailability(storage: AgentStorage, catalog?: ServedModelCatalog) {
   return async (workspaceId: string) => (await workspaceRecognitionFamily(storage, workspaceId, catalog)) !== null;
 }
 
-/** A content hash of the served catalog, stored with pinned models so a later catalog change is visible. */
 export function catalogRevision(catalog: ServedModelCatalog = loadModelCatalog()) {
   return `catalog-${createHash('sha256').update(canonicalJson(catalog.catalog)).digest('hex').slice(0, 32)}`;
 }
 
-/** The models a chat turn on `familyId` is admitted with; stored on the turn and read back for every attempt. */
 export async function pinTurnImageModels(
   tx: AgentTransaction,
   familyId: string,
@@ -236,7 +215,6 @@ export function createImageSettingsService(runtime: AgentStorage) {
       const catalog = loadModelCatalog();
       const before = await current(tx, catalog, true);
       if (before.revision !== input.expectedRevision) throw new AgentError('image-settings-revision-conflict');
-      // A choice kept from before may have become unusable; only a newly chosen model must be usable now.
       if (
         input.recognitionFamilyId !== null &&
         input.recognitionFamilyId !== before.recognitionFamilyId &&

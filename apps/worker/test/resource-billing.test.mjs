@@ -41,7 +41,6 @@ test('run compute and storage are charged at their own credit rates', async () =
     },
     { app: 'worker', env: {} },
   );
-  // One workspace that ran for an hour and stores one GiB in its database.
   const client = {
     async query(sql) {
       if (sql.startsWith('SELECT pg_advisory_xact_lock')) return { rows: [{}], rowCount: 1 };
@@ -117,6 +116,5 @@ test('a closed browser session is charged in its own flow at the browser price',
     meter: { pricing: { runPicoUsdPerHour: 1000n, databasePicoUsdPerGibMonth: 0n, objectPicoUsdPerGibMonth: 0n } },
   });
   await billing.meterCompute(new AbortController().signal);
-  // Half an hour at four times the run price.
   assert.deepEqual(charges, [['chat-1', 'compute-browser', 'compute', '2000']]);
 });

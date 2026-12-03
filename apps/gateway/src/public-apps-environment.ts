@@ -18,11 +18,6 @@ import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import type { PreviewStorage } from './preview-environment.ts';
 import type { PublicAppsDependencies } from './public-apps.ts';
 
-/**
- * Public app dependencies from the environment, or null when no apps domain is configured. Without workspace storage
- * the gateway cannot read data views, so no request gets a handle. With it, handles are signed with a key derived from
- * the workspace runtime key, and a missing key fails startup.
- */
 export function publicAppsFromEnvironment(
   env: NodeJS.ProcessEnv,
   platform: Pick<Pool, 'query'>,
@@ -35,9 +30,7 @@ export function publicAppsFromEnvironment(
   return {
     domain,
     route: name => readCurrentAppRoute(platform, name),
-    // The registered host is read per call so the gateway can be built before extensions finish starting.
     host: { connect: (input, signal) => appHost().connect(input, signal) },
-    // Static releases live in the apps bucket only when the built-in publisher stages them; otherwise this finds none.
     files: files && ((releaseId, path, signal) => readReleaseFile(files, releaseId, path, signal)),
     liveRequests: storage && liveRequests(platform, storage, requestHandleKey(env)),
   };

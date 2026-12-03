@@ -22,11 +22,6 @@ export function createKnowledgeKeepActivities(
     async dueKnowledgeKeep(workspace: string, after: string | null, limit: number) {
       return feed.due(workspaceId.parse(workspace), after === null ? null : documentId.parse(after), limit);
     },
-    /**
-     * Syncs one document, heartbeating before each Keep call so a large document can take as long as its batches need
-     * while a stalled attempt is noticed within the heartbeat timeout. Keep failures are not retried here: the feed
-     * backs the document off, and the workflow waits out an outage or overload of Keep itself.
-     */
     async syncKnowledgeKeep(workspace: string, document: string) {
       const context = activityContext();
       try {
@@ -45,10 +40,6 @@ export function createKnowledgeKeepActivities(
         );
       }
     },
-    /**
-     * Forgets many documents with one Keep call. Any failure is final here: the workflow then forgets the same documents
-     * one at a time, which records failures and waits out an outage of Keep.
-     */
     async forgetKnowledgeKeep(workspace: string, documents: string[]) {
       const context = activityContext();
       try {

@@ -147,7 +147,6 @@ test('a file created in a reply shows as a card that opens the Files viewer', { 
         assert.equal(await outputs.getByText(hidden).count(), 0, 'an unreadable output never reveals its id');
         detailsStatus = 200;
         await outputs.getByRole('button', { name: 'Retry file details' }).click();
-        // Cloud file-mentions.tsx:337-338 (51d9a255 #1053) shows a created file as a File result card with a View file action.
         const card = outputs
           .getByRole('region', { name: `File: ${created.name}`, exact: true })
           .getByRole('button', { name: 'View file', exact: true });

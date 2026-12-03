@@ -24,7 +24,6 @@ test('the invite page links member rows and never reaches a real API', { timeout
     const requests = [];
     page.on('pageerror', error => errors.push(String(error)));
     await page.route('**/v1/**', async route => {
-      // The recommendations stream is a separate feature; it fails closed here.
       if (!route.request().url().endsWith('/recommendations/events')) requests.push(route.request().url());
       await route.abort('failed');
     });
@@ -148,7 +147,6 @@ test('a one-member workspace nudges inviting outside Members until dismissed', {
 
     await page.goto(`${origin}/invite-mock/?scenario=solo`);
     const sidebar = page.locator('[data-sprout-sidebar]');
-    // Admins reach members and teams through one combined link anchored in the sidebar footer.
     await sidebar.getByRole('link', { name: 'Members & teams', exact: true }).waitFor();
     await nudge.getByRole('button', { name: 'Invite members', exact: true }).click();
     await page.waitForURL(url => url.pathname === '/invite-mock/members/invite');
@@ -157,7 +155,6 @@ test('a one-member workspace nudges inviting outside Members until dismissed', {
 
     await nudge.getByRole('button', { name: 'Dismiss invite members' }).click();
     await nudge.waitFor({ state: 'detached' });
-    // The router drops the trailing slash the mock needs, so open the page again rather than reloading.
     await page.goto(`${origin}/invite-mock/?scenario=solo`);
     await header.waitFor();
     await page.waitForTimeout(1000);

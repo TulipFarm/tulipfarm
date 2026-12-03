@@ -67,7 +67,6 @@ export function registerTableChanges(
   dependencies: TableProposalOptions & {
     auth: ReturnType<typeof registerAuth>['auth'];
     resolveConfirmationCredential(workspaceId: string): Promise<string>;
-    /** Resolves the names of people who approved schema changes. */
     identity?: Pick<Pool, 'query'>;
   },
 ) {
@@ -83,7 +82,6 @@ export function registerTableChanges(
     z.object({ kind: z.literal('human'), userId: z.string() }),
     z.object({ kind: z.literal('agent'), agentId: z.string() }),
   ]);
-  /** Row history names people by their account name and agents the reader may see by their display name. */
   async function historyActorNames(workspaceId: string, userId: string, actors: unknown[]) {
     const parsed = actors.flatMap(actor => {
       const result = historyActorSchema.safeParse(actor);
@@ -357,7 +355,6 @@ export function registerTableChanges(
         archived: z.coerce.boolean().default(false),
         sort: z.enum(['name', 'records', 'changed']).optional(),
         direction: z.enum(['asc', 'desc']).optional(),
-        /** Built-in tables to leave out, comma separated, such as `tasks,workspace-members`. */
         excludeSystem: z
           .string()
           .regex(/^(tasks|workspace-members)(,(tasks|workspace-members))?$/)
@@ -785,8 +782,6 @@ export function registerTableChanges(
           const actor = await dependencies.runtime.transaction(p.workspaceId, executionCompatibility, async tx => {
             return lockAndResolveHuman(tx, user(request));
           });
-          // The change runs as a proposal the person approves in the same request, so it keeps the chat
-          // version's checks and storage-worker execution. Retrying with the same request id is safe.
           const proposed = await proposals.propose(
             p.workspaceId,
             actor,

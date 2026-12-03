@@ -20,15 +20,10 @@ export function emptyValue(kind: SecretKind): SecretValue {
   return kind === 'username-password' ? { username: '', password: '' } : { value: '' };
 }
 
-/** The IDs a control points at with `aria-describedby`, for its helper and error. */
 export function describedBy(id: string, helper: unknown, error: unknown) {
   return [helper ? `${id}-helper` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ') || undefined;
 }
 
-/**
- * A label, one control, and its helper and error, without a required or optional marker. The control
- * sets its own `id={id}` and `aria-describedby={describedBy(id, helper, error)}`.
- */
 export function Labelled({
   id,
   label,
@@ -68,7 +63,6 @@ export function Labelled({
   );
 }
 
-/** A compact masked input with a show and hide button. Browsers never offer to save or fill it. */
 export function SecretInput({
   id,
   label,
@@ -130,7 +124,6 @@ export function SecretInput({
   );
 }
 
-/** The value of a secret: one masked input, or a username and a masked password. */
 export function SecretValueInput({
   kind,
   label,
@@ -200,10 +193,6 @@ export function defaultPlacement(kind: PlacementKind, secret: SecretKind): Place
   }
 }
 
-/**
- * The ways a kind of secret can be sent. A username and password goes as a sign-in, in the body or into a sign-in
- * form; only a password can also be typed into a sign-in form.
- */
 export function placementChoices(kind: SecretKind) {
   return placementKinds.filter(option =>
     kind === 'username-password'
@@ -212,7 +201,6 @@ export function placementChoices(kind: SecretKind) {
   );
 }
 
-/** Where a secret goes in each request: a plain choice, then the name or fields it needs. */
 export function PlacementEditor({
   kind,
   value,
@@ -228,7 +216,6 @@ export function PlacementEditor({
   label?: string;
   error?: string | null | undefined;
   disabled?: boolean | undefined;
-  /** Hides the labels that the surrounding prompt already states, for the chat form. */
   compact?: boolean;
 }) {
   const id = useId();
@@ -352,7 +339,6 @@ export function PlacementEditor({
   );
 }
 
-/** One input per website or API. A bare host name allows any address on that host. */
 export function DestinationsEditor({
   value,
   onChange,
@@ -448,7 +434,6 @@ const presetLabels = {
 } as const;
 export type ExpiryChoice = { preset: keyof typeof presetLabels; custom: string };
 
-/** The chosen expiry as an ISO timestamp, or null for none. `keep` returns the current expiry. */
 export function expiryAt(choice: ExpiryChoice, current: string | null = null): string | null {
   if (choice.preset === 'none') return null;
   if (choice.preset === 'keep') return current;
@@ -468,7 +453,6 @@ export function expiryError(choice: ExpiryChoice) {
 
 const presetPhrases = { '1h': 'in 1 hour', '1d': 'in 1 day', '7d': 'in 7 days', '30d': 'in 30 days' } as const;
 
-/** When a new secret is deleted, as a phrase such as "in 1 day", or null when it is kept. */
 export function expiryPhrase(choice: ExpiryChoice) {
   if (choice.preset === 'none' || choice.preset === 'keep') return null;
   if (choice.preset === 'custom') {
@@ -482,7 +466,6 @@ export function formatDate(iso: string) {
   return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-/** Expiry presets from the product: 1 hour, 1 day, 7 days, 30 days or a chosen time. */
 export function ExpiryPicker({
   label = 'Delete it',
   labelVisibility = 'visible',
@@ -554,7 +537,6 @@ export function ExpiryPicker({
   );
 }
 
-/** Shows the variable name, such as STRIPE_KEY, and offers a reset while it differs from the suggestion. */
 export function VariableNameInput({
   value,
   suggestion,

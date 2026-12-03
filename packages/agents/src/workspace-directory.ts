@@ -72,7 +72,6 @@ const directoryQuestion = (text: string) =>
     !!namedTeamQuestion(text) ||
     /\b(?:teams|members)\s+(?:are\s+)?(?:in|of|belong to)\s+(?:(?:the|our|my|this)\s+)?workspace\b/i.test(text));
 
-/** Selects previews to hold, not whether an answer is true; the structured completion check decides that. */
 export function directoryAnswerExpected(messages: readonly { role: string; text: string }[]) {
   const requests = messages.filter(message => message.role === 'user');
   const latest = requests.at(-1)?.text ?? '';

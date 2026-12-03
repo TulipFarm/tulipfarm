@@ -48,16 +48,13 @@ type Tables = Pick<ReturnType<typeof createTableService>, 'capabilities' | 'quer
 export type AppPageDependencies = {
   readonly auth: { api: Pick<ReturnType<typeof registerAuth>['auth']['api'], 'getSession'> };
   readonly runtime: Runtime;
-  /** Table reads, each run as the viewing member. */
   readonly tables: Tables;
-  /** Starts a workflow run as the member. Starting the same request again returns the same run. */
   readonly startWorkflow: (
     workspaceId: string,
     userId: string,
     workflowId: string,
     input: { requestId: string; input: Record<string, unknown> },
   ) => Promise<{ runId: string }>;
-  /** Starts a private agent task as the member and returns its id. */
   readonly askAgent: (
     workspaceId: string,
     userId: string,
@@ -81,7 +78,6 @@ const actionBody = z.strictObject({
   confirmed: z.boolean().optional(),
 });
 
-/** Why a source has no value, or that it has one. */
 export type SourceStatus = 'ready' | 'empty' | 'restricted' | 'unavailable' | 'failed';
 type SourceState = { status: SourceStatus; loadedAt: string; value: unknown };
 type Availability = 'available' | 'restricted' | 'unavailable';
@@ -101,7 +97,6 @@ const human = (member: Member) =>
   ({ kind: 'human', userId: member.userId, membershipId: member.membershipId }) as const;
 type Loaded = { appId: AppId; draft: boolean; versionId: string | null; definition: AppDefinition; page: AppPage };
 
-/** Every table, field, file, workflow and agent one page names. */
 function pageReferences(page: AppPage): AppReference[] {
   return appDefinitionReferences({ pages: [page] }).map(({ reference }) => reference);
 }
@@ -126,7 +121,6 @@ const referenceNouns: [AppReferenceKind, string, string][] = [
   ['agent', 'an agent', 'agents'],
 ];
 
-/** Names what broke by kind and count, such as "a table and 2 fields", so the chat never shows record IDs. */
 function brokenNotice(references: readonly AppReference[], title: string) {
   const counts = new Map<string, number>();
   for (const reference of references) {
@@ -142,7 +136,6 @@ function brokenNotice(references: readonly AppReference[], title: string) {
   return `The current version of this app uses ${what} that no longer ${single ? 'exists' : 'exist'}. People you share the app with see that part of “${title}” as no longer available. Other pages that use ${single ? 'it' : 'them'} show the same. Reply here to fix it, then publish.`;
 }
 
-/** The plain text an agent receives: the action's message, then each value the button sent. */
 function agentText(action: Extract<AppAction, { kind: 'ask-agent' }>, values: Record<string, unknown>) {
   const lines = Object.entries(values).map(
     ([name, value]) => `${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`,
@@ -150,11 +143,6 @@ function agentText(action: Extract<AppAction, { kind: 'ask-agent' }>, values: Re
   return lines.length ? `${action.message}\n\n${lines.join('\n')}` : action.message;
 }
 
-/**
- * Pages of private apps under `/workspaces/:workspaceId/apps/:appId/pages`. Each request reads with the viewing
- * member's own rights; nothing here reads data on the app's behalf. Responses name source and action ids only, never
- * the queries or targets behind them.
- */
 export function registerAppPages(app: FastifyInstance, dependencies: AppPageDependencies) {
   const { runtime, tables } = dependencies;
   const transaction = <T>(workspaceId: string, action: (tx: Tx) => Promise<T>) =>
@@ -170,10 +158,6 @@ export function registerAppPages(app: FastifyInstance, dependencies: AppPageDepe
     return { membershipId: row.id, userId, admin: row.role === 'admin' };
   };
 
-  /**
-   * The live pages for anyone the app is shared with, or the saved draft for its editors. With no slug it is the home
-   * page, the first one.
-   */
   const load = async (
     tx: Tx,
     member: Member,
@@ -203,10 +187,6 @@ export function registerAppPages(app: FastifyInstance, dependencies: AppPageDepe
     return { appId, draft, versionId, definition, page };
   };
 
-  /**
-   * Tells each editor, in their chat for the app, about references the live version names that no longer exist. A
-   * reference is recorded once per version, so editors hear about it once however many members open the page.
-   */
   const reportBroken = async (workspaceId: string, tx: Tx, loaded: Loaded, absent: ReadonlySet<AppReference>) => {
     if (!loaded.versionId || !absent.size) return;
     const fresh = await recordBrokenReferences(tx, loaded.versionId, [...absent].sort());
@@ -492,7 +472,6 @@ export function registerAppPages(app: FastifyInstance, dependencies: AppPageDepe
           throw new PageFailure(400, 'invalid-context');
         if (available === 'unavailable') throw new PageFailure(409, 'action-unavailable');
         if (available === 'restricted') throw new PageFailure(403, 'forbidden');
-        // Only a workflow or agent changes anything, so only those ask the editor to confirm a draft press.
         if (loaded.draft && body.confirmed !== true && (action.kind === 'run-workflow' || action.kind === 'ask-agent'))
           throw new PageFailure(409, 'confirmation-required');
         const value = (binding: { context: string }) => body.context[binding.context];

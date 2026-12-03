@@ -48,7 +48,6 @@ const validator = (schema: z.ZodType) => () => (input: unknown) => {
 };
 const event = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
 
-/** The latest turns that fit the signed history limit; the onboarding profile carries older answers. */
 function recentHistory(messages: GuideMessage[]) {
   const kept = [...messages];
   while (kept.length > 2 && Buffer.byteLength(JSON.stringify(kept)) > guideLimits.historyBytes) kept.splice(0, 2);
@@ -271,8 +270,6 @@ export function registerPublicGuideRoutes(app: FastifyInstance, deps: PublicGuid
         return reply.type('text/event-stream; charset=utf-8').header('X-Accel-Buffering', 'no').send(stream);
       },
     );
-    // Signup step 1 fills in the website from the workspace name. The browser's locale and time zone are only a hint
-    // for the search, never stored.
     routes.post(
       '/public/guide/website',
       {
@@ -319,11 +316,8 @@ export function registerPublicGuideRoutes(app: FastifyInstance, deps: PublicGuid
         const deadline = setTimeout(() => controller.abort(new Error('guide-timeout')), guideLimits.timeoutMs);
         controllers.add(controller);
         try {
-          // Without a model the rules answer for free, so only model turns spend the guide's budget.
           const release = deps.model ? await deps.access.turn(normalizeIP(request.ip), id, controller) : async () => {};
           let turn;
-          // The first message reads the website from step 1, so TulipFarm starts from the visitor's business. The
-          // read never rejects: an unreadable site is null.
           const site =
             body.kind === 'open' && body.profile.website
               ? await deps.readSite(body.profile.website, controller.signal)
@@ -332,7 +326,6 @@ export function registerPublicGuideRoutes(app: FastifyInstance, deps: PublicGuid
           try {
             turn = await deps.interviewer(history, input, controller.signal, site);
           } catch (error) {
-            // Onboarding never waits on the model: the rules take the turn instead.
             request.log.warn({ err: error }, 'Onboarding interviewer fell back to rules');
             turn = ruleTurn(input);
           } finally {
@@ -438,7 +431,6 @@ export function registerPublicGuide(app: FastifyInstance, { auth, pool: authPool
     return { callbackURL, newUserCallbackURL: callbackURL, errorCallbackURL: error.href };
   };
   registerPublicGuideRoutes(app, {
-    // The app's own origin runs the onboarding chat after signup step 1.
     origins: [...new Set([...publicGuideOrigins(), new URL(config.webOrigin).origin])],
     tokens,
     access: guideAccess(pool, config.secret),

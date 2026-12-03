@@ -175,7 +175,6 @@ export async function invokeBoundedKnowledge(
   }
   let completed = false;
   const controller = new AbortController();
-  // Guarded SQL shares root/plan locks; serialize those transactions while provider branch work still overlaps.
   let transactionQueue = Promise.resolve();
   const monitored: AgentStorage = {
     transaction: (workspace, compatibility, operation) => {

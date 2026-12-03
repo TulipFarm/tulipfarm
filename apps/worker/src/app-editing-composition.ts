@@ -27,13 +27,11 @@ import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/run
 
 type AppRepositories = ReturnType<typeof appRepositories>;
 
-/** How this worker builds apps: starting a queued build, and the builder that runs build commands, if it has one. */
 export type AppBuilds = {
   readonly start: (workspaceId: string, buildId: AppBuildId) => Promise<unknown>;
   readonly builders: () => AppBuilders;
 };
 
-/** Starts the `appBuild` workflow, the same one the API starts for the same build. */
 export function createAppBuildDispatcher() {
   const connection = Connection.lazy(temporalConnectionOptions());
   const client = new Client({ connection, namespace: process.env.TEMPORAL_NAMESPACE ?? 'default' });
@@ -50,7 +48,6 @@ export function createAppBuildDispatcher() {
   return { start, close: () => connection.close() };
 }
 
-/** The app tools of an app's own chat. */
 export function workerAppEditing(
   runtime: ConversationRuntime,
   repositories: AppRepositories,
@@ -70,7 +67,6 @@ export function workerAppEditing(
       const appJson = await repositories.file(repository, commit, 'app.json');
       const read = readAppRecipe(appJson && new TextDecoder().decode(appJson));
       const chosen = read.ok ? recipeBuilder(read.recipe, builds.builders()) : read;
-      // The recipe follows from the commit, so a commit that cannot build records one failed build the editor can see.
       const refused: AppFailure | null = chosen.ok ? null : chosen.failure;
       const build = await transact(workspaceId, async tx => {
         const queued = await requestBuild(tx, {
@@ -89,12 +85,10 @@ export function workerAppEditing(
   });
 }
 
-/** The page tools of a private app's own chat. */
 export function workerAppPages(runtime: ConversationRuntime): AppPages {
   return createAppPages(runtime);
 }
 
-/** App editing for a worker whose apps bucket is configured. */
 export function appEditingFromEnvironment(
   runtime: ConversationRuntime,
   builds: AppBuilds,
@@ -102,7 +96,6 @@ export function appEditingFromEnvironment(
 ) {
   const bucket = env.TULIPFARM_OBJECT_STORAGE_APPS_BUCKET;
   if (!bucket) return undefined;
-  // A cache of its own: app builds keep theirs, so the two never write one repository at once.
   const root = join(tmpdir(), 'tulipfarm-app-drafts');
   return workerAppEditing(
     runtime,
@@ -111,10 +104,6 @@ export function appEditingFromEnvironment(
   );
 }
 
-/**
- * How a settled turn ends its chat's edit. A paused turn saves too, since its pause can outlast the lease. A turn that
- * will be retried keeps its staged changes, since the retry resumes from the tool calls it already ran.
- */
 const turnEndings: Partial<Record<string, AppTurnOutcome>> = {
   completed: 'completed',
   waiting: 'completed',
@@ -123,10 +112,6 @@ const turnEndings: Partial<Record<string, AppTurnOutcome>> = {
   blocked: 'cancelled',
 };
 
-/**
- * Saves or drops what a turn staged in its app chat and frees the chat's hold on the draft once the turn has settled.
- * Never throws: the turn already settled, and an edit left behind lapses with its lease.
- */
 export async function finishAppTurn(
   runtime: ConversationRuntime,
   editing: { readonly apps?: AppEditing | undefined; readonly pages?: AppPages | undefined },

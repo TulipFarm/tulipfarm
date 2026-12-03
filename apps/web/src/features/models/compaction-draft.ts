@@ -23,7 +23,6 @@ export function compactionDraft(policy: CompactionPolicy): CompactionDraft {
 
 const whole = (value: string) => (/^\d{1,2}$/u.test(value.trim()) ? Number(value) : null);
 
-/** Field errors phrased as the fix. An empty object means the draft can be saved. */
 export function compactionErrors(
   draft: CompactionDraft,
   families: CompactionPolicy['budgetFamilies'],

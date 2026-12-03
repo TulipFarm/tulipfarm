@@ -15,7 +15,6 @@ import { registerTableChanges } from '../src/table-changes.ts';
 import { AccessDenied } from '@tulipfarm/access';
 import { StorageUnavailableError, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
-// The app serves the shipped model catalog, which needs a provider key.
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 
 test('denied table routes name the table while proposal routes keep their own error', async t => {
@@ -104,7 +103,6 @@ test('lock waits and deadlocks ask the client to retry; other storage faults sta
     assert.equal(response.headers['retry-after'], '1');
     assert.deepEqual(response.json(), { error: 'temporarily-unavailable' });
   }
-  // A connection lost mid-transaction may have committed, so it is not offered for a retry.
   for (const code of ['42P01', '08006']) {
     failure = Object.assign(new Error('storage failed'), { code });
     assert.equal((await app.inject(`/workspaces/${id}/governance/me`)).statusCode, 500, code);
@@ -210,8 +208,6 @@ test('request parser rejects malformed, oversized, unsupported, and poisoned bod
 });
 
 test('behind a proxy, idle keep-alive connections outlive the proxy idle timeout', t => {
-  // A proxy that reuses a connection the API has just closed returns 502 without reaching the API.
-  // AWS ALB and nginx keep idle upstream connections for 60 seconds by default.
   const previous = process.env.API_PROXY_MODE;
   t.after(() => {
     if (previous === undefined) delete process.env.API_PROXY_MODE;

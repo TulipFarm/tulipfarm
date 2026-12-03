@@ -4,7 +4,6 @@ import { buildApp } from '../src/app.ts';
 import Fastify from 'fastify';
 import { registerAuth } from '../src/auth.ts';
 
-// The app serves the shipped model catalog, which needs a provider key.
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 
 async function lookup(env, url = '/v1/dev/sign-in-link?email=nobody@tulipfarm.test') {

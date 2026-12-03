@@ -7,18 +7,12 @@ import { clientOf, rawAnswer } from './relay.ts';
 
 export type GatewayOptions = {
   readonly preview: PreviewGatewayDependencies;
-  /** Null leaves public app hosts unanswered. */
   readonly apps: PublicAppsDependencies | null;
   readonly serverOptions: FastifyServerOptions;
-  /** Options for preview hosts when they reach the gateway through other proxies; `serverOptions` by default. */
   readonly previewServerOptions?: FastifyServerOptions;
   readonly identity: { readonly version: string; readonly commit: string };
 };
 
-/**
- * The gateway process. Preview hosts go to the preview gateway and public app hosts to the public apps gateway; any
- * other host, such as a load balancer health check that addresses the task by IP, sees only the liveness route.
- */
 export function buildGateway({
   preview,
   apps,

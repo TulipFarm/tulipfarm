@@ -69,18 +69,14 @@ type InstallationOrigin = {
   installationId: string;
   sources: readonly SourceDependency[];
 };
-/** A person archiving or unarchiving one table from its page, with no chat or package behind it. */
 type PageOrigin = { conversationId: null; turnId: null; sources: readonly SourceDependency[] };
-// Workspaces before this common migration reject proposals without a chat or package origin.
 export const pageArchiveVersion = 45;
-// Workspaces before this common migration reject a page restore the same way.
 export const pageRestoreVersion = 46;
 export type TableProposalOptions = {
   runtime: TableRuntime;
   requireSources(tx: TableTransaction, actor: HumanActor, sources: readonly SourceDependency[]): Promise<void>;
   readSources?(tx: TableTransaction, actor: HumanActor, sources: readonly SourceDependency[]): Promise<void>;
   data?: ProposalData;
-  /** Without it, every file reference reads as unavailable and any added reference is denied. */
   readableFiles?: ReadableFiles;
   imports?: {
     readSnapshot(
@@ -262,7 +258,6 @@ function operations(options: TableProposalOptions) {
         ).rows,
       );
   }
-  // Import executions commit checkpointed batches; each committed effect has one import receipt.
   async function importsApplied(tx: TableTransaction, id: string) {
     const rows = z
       .array(z.object({ table_id: z.uuid(), applied: z.int() }))
@@ -388,7 +383,6 @@ function operations(options: TableProposalOptions) {
   async function readable(tx: TableTransaction, actor: HumanActor, ids: readonly string[]) {
     return ids.length && options.readableFiles ? options.readableFiles(tx, actor, ids) : new Set<string>();
   }
-  // Kept and removed references stay unchecked, as on the human table API. Transform literals are new writes.
   async function requireAddedFiles(
     tx: TableTransaction,
     actor: HumanActor,

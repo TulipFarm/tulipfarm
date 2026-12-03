@@ -4,11 +4,6 @@ type Queryable = { query(sql: string, values: unknown[]): Promise<{ rows: Record
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
 
-/**
- * Reads flag targeting attributes from the API's own database: the user's email and the
- * workspace's slug, name and creation time. Flag evaluation never grants access, so membership is
- * checked by the caller before a workspace is passed in.
- */
 export function apiFlagSubjects(pool: Queryable): FlagSubjectResolver {
   return async ({ userId, workspaceId }) => {
     const [user, workspace] = await Promise.all([

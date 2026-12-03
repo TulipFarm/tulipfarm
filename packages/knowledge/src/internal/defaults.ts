@@ -48,24 +48,18 @@ const identity = (value: string) => {
 
 export * from '../default-contracts.ts';
 
-/** The first common storage version that has the automatic Knowledge tables. */
 export const defaultKnowledgeStorageVersion = 1;
 async function installed(tx: Tx & { commonVersion?: number }) {
   if (typeof tx.commonVersion === 'number') return tx.commonVersion >= defaultKnowledgeStorageVersion;
   return await relationInstalled(tx.client, table(tx, 'default_intents'));
 }
 
-/**
- * Records a durable, idempotent request in the same transaction that persists the credential. Replays and reauthorization never add a second intent.
- * Workspaces still on an older storage version record nothing, so connecting keeps working while the migration rolls out.
- */
 export async function recordDefaultKnowledgeIntent(tx: Tx, value: DefaultKnowledgeIntentInput) {
   const input = defaultKnowledgeIntentInputSchema.parse(value);
   if (!(await installed(tx))) return { intentId: '', created: false };
   const githubUser =
     input.product === 'github' && input.githubUserId && (await githubUsers(tx)) ? input.githubUserId : null;
   if (githubUser) {
-    // A new account row for a GitHub user who already has an intent takes that intent over, so it never stays on a row that is gone.
     const moved = z.array(z.object({ id: uuidSchema })).parse(
       (
         await tx.client.query(
@@ -87,7 +81,6 @@ export async function recordDefaultKnowledgeIntent(tx: Tx, value: DefaultKnowled
   return { intentId: id, created: inserted.rowCount === 1 };
 }
 
-/** The first common storage version whose intents record the GitHub user. */
 const githubIntentUserVersion = 30;
 async function githubUsers(tx: Tx & { commonVersion?: number }) {
   if (typeof tx.commonVersion === 'number') return tx.commonVersion >= githubIntentUserVersion;
@@ -105,7 +98,6 @@ async function githubUsers(tx: Tx & { commonVersion?: number }) {
 
 export type DefaultScope = { key: string; group: string; title: string };
 type Intent = z.infer<typeof intentSchema>;
-/** A provider's own source command; automatic Retry runs its `retry`, which also rebinds the source to the account's current authorization. */
 type SourceManager = {
   manage?(workspaceId: string, userId: string, sourceId: string, value: unknown): Promise<unknown>;
 };
@@ -169,7 +161,6 @@ const intentSchema = z.object({
   group_failures: z.array(z.object({ title: z.string(), failure: z.string() })),
 });
 const atlassianCursorSchema = z.strictObject({ site: z.number().int().min(0), page: z.string().nullable() });
-// A site that refuses access is skipped for this pass; the account's other sites still sync.
 const groupFailures = ['forbidden', 'not-found', 'insufficient-scope', 'invalid-selection'];
 const skippedFailures = ['too-large', 'unsupported', 'thread-too-large', 'item-too-large', 'excluded', 'denied'];
 const quotaFailures = ['resource-limited', 'quota'];
@@ -235,9 +226,7 @@ export function createDefaultKnowledge({
     }>;
     covered(tx: Tx, i: Intent, scopes: DefaultScope[]): Promise<Set<string>>;
     groupSize: number;
-    /** Scopes belong to one account (a mailbox, a Drive), so another account's assignment never covers them. */
     perAccount?: true;
-    /** Present when one group (an Atlassian site) can refuse access independently; the refusal is shown and the other groups still configure. */
     groupTitle?(workspaceId: string, i: Intent, scopes: DefaultScope[]): Promise<string>;
     selection(i: Intent, scopes: DefaultScope[], at: Date): unknown;
     configure(workspaceId: string, i: Intent, commandId: string, selection: unknown): Promise<unknown>;
@@ -257,7 +246,6 @@ export function createDefaultKnowledge({
     return engine;
   };
   const adapters: Record<DefaultKnowledgeProduct, Adapter> = {
-    // One source per account follows every repository it can read; the source's own passes add new repositories.
     github: {
       groupSize: 1,
       perAccount: true,
@@ -265,7 +253,6 @@ export function createDefaultKnowledge({
         await required(engines.github).discover(ws, i.user_id, i.account_key);
         return { scopes: [{ key: 'all-repositories', group: '', title: 'All repositories' }], nextCursor: null };
       },
-      // Any all-repositories source of this account or GitHub user, in any state, is the member's own choice; it is never recreated.
       covered: (tx, i) =>
         owned(
           tx,
@@ -283,7 +270,6 @@ export function createDefaultKnowledge({
         }),
     },
     slack: {
-      // The intent belongs to one Slack account; a replacement identity never inherits its policy, so its channels are never listed or covered here.
       groupSize: defaultKnowledgeLimits.groups.slack,
       perAccount: true,
       async discover(ws, i, page) {
@@ -326,7 +312,6 @@ export function createDefaultKnowledge({
         scopes: [{ key: 'drive-all', group: '', title: 'All accessible Drive files' }],
         nextCursor: null,
       }),
-      // Any Drive source of this account, in any state, is the member's own choice; the default never widens or recreates it.
       covered: (tx, i) =>
         owned(
           tx,
@@ -440,7 +425,6 @@ export function createDefaultKnowledge({
             r => r.items.find(s => s.cloudId === cloudId),
             () => undefined,
           );
-        // A site that no longer lists keeps the name its scopes were discovered under.
         return (site?.name ?? scopes[0]?.title.split(': ')[0] ?? 'Atlassian site').slice(0, 256);
       },
     };
@@ -491,7 +475,6 @@ export function createDefaultKnowledge({
         )
         .map(r => ({ key: r.scope_key, group: r.group_key, title: r.title }));
       if (!pending.length) return;
-      // Existing choices win unless the owner explicitly restores whole-account coverage.
       const covered = i.restore_coverage ? new Set<string>() : await adapter.covered(tx, i, pending);
       if (!adapter.perAccount)
         for (const key of await owned(
@@ -536,7 +519,6 @@ export function createDefaultKnowledge({
     });
   }
 
-  /** Creates planned sources with a deterministic command ID, so a crash or replay converges on one source. Returns false while more remain. */
   async function create(work: DefaultKnowledgeWork, token: string, adapter: Adapter) {
     const planned = await fenced(work, token, async (tx, i) => ({
       i,
@@ -552,7 +534,6 @@ export function createDefaultKnowledge({
         ),
     }));
     for (const row of planned.rows.slice(0, defaultKnowledgeLimits.configuresPerStep)) {
-      // Outside explicit restoration, a manual choice made after planning wins.
       const check = await fenced(work, token, async (tx, i) => {
         if ((await tx.client.query(`SELECT 1 FROM ${table(tx, 'sources')} WHERE id=$1`, [row.source_id])).rowCount)
           return { yielded: false, scopes: [] };
@@ -595,7 +576,6 @@ export function createDefaultKnowledge({
         const groupFailure = refused
           ? { title: await adapter.groupTitle!(work.workspaceId, planned.i, check.scopes), failure: code }
           : null;
-        // The selection drifted (renamed, archived or lost access). Its scopes wait for the next discovery pass, which revisits or retires them; nothing imported is removed.
         await fenced(work, token, async (tx, i) => {
           await tx.client.query(
             `UPDATE ${table(tx, 'default_sources')} SET state='failed',failure=$2 WHERE source_id=$1`,
@@ -659,7 +639,6 @@ export function createDefaultKnowledge({
         const page = await adapter.discover(work.workspaceId, claim, cursor.page);
         if (page.nextCursor && page.nextCursor === cursor.page) throw new KnowledgeError('incomplete');
         limited = await fenced(work, token, async (tx, i) => {
-          // One statement per page keeps the exclusive lock short however many scopes the provider returns; a repeated key keeps its last entry.
           const scopes = [
             ...new Map(
               page.scopes.map(scope => [
@@ -700,7 +679,6 @@ export function createDefaultKnowledge({
           );
         });
         cursor = { page: page.nextCursor, pages: cursor.pages + 1 };
-        // A capped pass stops early and stays visible; earlier scopes still sync.
         complete = !page.nextCursor || limited;
         if (complete) cursor = { page: null, pages: -1 };
         await fenced(work, token, tx =>
@@ -746,7 +724,6 @@ export function createDefaultKnowledge({
     } catch (error) {
       if (error instanceof KnowledgeError && error.code === 'superseded') return { disposition: 'stale' };
       const code = failureCode(error);
-      // Discovery never deletes anything, so a failed page keeps every earlier scope and source.
       return transaction(work.workspaceId, 'write', async tx => {
         const current = await intent(tx, work.intentId);
         if (current.generation !== work.generation || current.lease_token !== token)
@@ -776,7 +753,6 @@ export function createDefaultKnowledge({
       return operation(tx, actor);
     });
   }
-  /** Read-only callbacks take the workspace authorization lock shared, so they never queue behind or block other reads. */
   function memberRead<T>(workspaceId: string, userId: string, operation: (tx: Tx, actor: HumanActor) => Promise<T>) {
     return memberTransaction(workspaceId, userId, operation, 'read');
   }
@@ -818,7 +794,6 @@ export function createDefaultKnowledge({
     const items = ['google', 'slack', 'github', 'atlassian']
       .map(p => `SELECT source_id,document_id,failure FROM ${table(tx, `${p}_items`)}`)
       .join(' UNION ALL ');
-    // An item whose document was retired (a rolling window aged it out, or it was removed) is no longer coverage, so it never counts as queued.
     const counts = defaultKnowledgeCountsSchema.parse(
       (
         await tx.client.query(
@@ -833,7 +808,6 @@ export function createDefaultKnowledge({
     );
     const active = sources.filter(s => s.state === 'created' && s.source_state === 'active' && s.sync_state);
     const failed = active.filter(s => s.sync_state === 'failed');
-    // A source is still being indexed until its provider finishes a first full pass (reconciliation starts at 1).
     const pending = active.filter(s => s.sync_state !== 'failed' && s.sync_state !== 'ready' && s.reconciliation === 1);
     const ingestion = {
       state: failed.length ? 'failed' : pending.length ? 'pending' : active.length ? 'ready' : 'idle',
@@ -883,7 +857,6 @@ export function createDefaultKnowledge({
       return { items };
     });
   }
-  // Each product's source engine and the binding field that names the account a source was created with.
   const recovery: Record<
     DefaultKnowledgeProduct,
     { kind: 'google' | 'slack' | 'github' | 'atlassian'; account: string }
@@ -895,10 +868,8 @@ export function createDefaultKnowledge({
     jira: { kind: 'atlassian', account: `g.binding->>'accountId'` },
     confluence: { kind: 'atlassian', account: `g.binding->>'accountId'` },
   };
-  /** Failed, active sources this intent created with its own account. Paused, removed and other accounts' sources are never retried here. */
   async function recoverable(tx: Tx, i: Intent) {
     const { kind, account } = recovery[i.product];
-    // GitHub Retry may rebind to another account row of the same GitHub user, so it runs only while the intent's own account is usable.
     const usable =
       kind === 'github'
         ? ` AND EXISTS (SELECT 1 FROM ${qualified(tx.schema, 'tf_github_accounts')} a WHERE a.id::text=i.account_key AND a.owner_membership_id=i.membership_id
@@ -918,7 +889,6 @@ export function createDefaultKnowledge({
       )
       .map(row => row.source_id);
   }
-  /** A failed source still bound to an older account row of the intent's GitHub user runs its own Retry, which rebinds it to the current row. */
   async function rebind(work: DefaultKnowledgeWork, i: Intent) {
     if (!i.github_user_id || !engines.github?.manage) return;
     const stale = await transaction(work.workspaceId, 'write', async tx =>
@@ -940,9 +910,7 @@ export function createDefaultKnowledge({
           commandId: identity(`default-rebind:${i.id}:${work.generation}:${source_id}`),
           action: 'retry',
         });
-      } catch {
-        /* The source keeps its failure and its own Retry. */
-      }
+      } catch {}
     }
   }
   async function changeSources(tx: Tx, i: Intent, action: 'opt-out' | 'resume' | 'narrow') {
@@ -983,7 +951,6 @@ export function createDefaultKnowledge({
       );
   }
 
-  /** Account controls affect only sources created by this intent, never the owner's hand-picked sources. */
   async function manage(workspaceId: string, userId: string, intentId: string, value: unknown) {
     denyMcpEgress();
     const input = defaultKnowledgeManageSchema.parse(value);
@@ -1026,9 +993,6 @@ export function createDefaultKnowledge({
       },
       'write',
     );
-    // Each source then runs its provider's own Retry, which rebinds it to the account's current authorization and restores its scopes.
-    // These run after the intent's authorization lock is released, one source at a time, so one refused source never blocks the others.
-    // Command IDs are stable for this Retry, so a replayed source command is not applied twice.
     if (planned)
       for (const sourceId of planned.sources) {
         try {
@@ -1038,9 +1002,7 @@ export function createDefaultKnowledge({
             commandId: identity(`default-retry:${intentId}:${planned.generation}:${sourceId}`),
             action: 'retry',
           });
-        } catch {
-          /* The source keeps its failure, which its row shows with its own Retry. */
-        }
+        } catch {}
       }
     return memberRead(workspaceId, userId, async (tx, actor) => dto(tx, await owned(tx, actor)));
   }

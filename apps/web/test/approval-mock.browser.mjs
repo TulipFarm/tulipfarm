@@ -22,7 +22,6 @@ test('local approval mock keeps decisions reachable and shows execution outcomes
       stdio: 'ignore',
     },
   );
-  // Screenshots are evidence for design review; set APPROVAL_MOCK_SCREENSHOTS to a directory to keep them.
   const shots = process.env.APPROVAL_MOCK_SCREENSHOTS;
   if (shots) await mkdir(shots, { recursive: true });
   const shoot = async (page, name) => {
@@ -94,8 +93,6 @@ test('local approval mock keeps decisions reachable and shows execution outcomes
       for (const width of [320, 375, 414, 768, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(url);
-        // From 768px the mock opens the canvas (approval-mock.tsx:47), but beside the sidebar the split is under 720px,
-        // so the canvas covers the chat as a sheet (cloud ui canvas.tsx:13,26); return to chat as its notice says.
         const sheet = page.getByRole('dialog', { name: 'Canvas', exact: true });
         await page.getByRole('region', { name: 'Conversation', exact: true }).or(sheet).first().waitFor();
         if (await sheet.isVisible()) await sheet.getByRole('button', { name: 'Back to chat', exact: true }).click();

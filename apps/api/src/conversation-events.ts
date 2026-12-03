@@ -17,7 +17,6 @@ import {
 import { recommendationEventChannel } from '@tulipfarm/workspace-storage/recommendations';
 import { recommendationNotificationSchema, type RecommendationStreamEvent } from '@tulipfarm/recommendations/contracts';
 
-/** The part of a `pg` client the hub uses. A pooled client satisfies it. */
 export type ListenClient = {
   query(text: string, values?: unknown[]): Promise<unknown>;
   on(event: 'notification', listener: (message: { channel: string; payload?: string | undefined }) => void): unknown;
@@ -69,7 +68,6 @@ export function concealStreamDetails(event: ConversationStreamEvent): Conversati
 
 export type ConversationEventHub = {
   healthy(): boolean;
-  /** Receives every event for one conversation until the returned function runs. */
   subscribe(
     workspaceId: string,
     conversationId: string,
@@ -80,7 +78,6 @@ export type ConversationEventHub = {
     membershipId: string,
     listener: (event: RecommendationStreamEvent) => void,
   ): () => void;
-  /** Latest progress, complete preview text and layout of each turn still replying, with text as reset updates. */
   snapshot(workspaceId: string, conversationId: string): ConversationStreamEvent[];
   close(): void;
 };
@@ -112,7 +109,6 @@ export function createConversationEventHub(options: ConversationEventHubOptions)
   const maxBuffers = options.maxBuffers ?? 5_000;
   const subscribers = new Map<string, Set<(event: ConversationStreamEvent) => void>>();
   const recommendationSubscribers = new Map<string, Set<(event: RecommendationStreamEvent) => void>>();
-  // Keyed by address and turn so one tenant's turn id can never surface in another conversation. Map order is least recently touched first.
   const previews = new Map<string, Preview>();
   let status: Status = 'connecting';
   let current: ListenClient | undefined;
@@ -153,7 +149,6 @@ export function createConversationEventHub(options: ConversationEventHubOptions)
     }
     const result = conversationNotificationSchema.safeParse(parsed);
     if (!result.success) return;
-    // Stop requests are for the worker running the sub-agents, not for browsers.
     if (result.data.kind === 'subagent-stop') return;
     const target = address(result.data.workspaceId, result.data.conversationId);
     if (result.data.kind === 'subagents') {
@@ -226,7 +221,6 @@ export function createConversationEventHub(options: ConversationEventHubOptions)
         resolve('lost');
         if (status !== 'healthy' || current !== client) return;
         status = 'connecting';
-        // Missed notifications make every preview suspect, so clients reread history and later updates start clean.
         previews.clear();
         broadcast(resync);
         resyncRecommendations();

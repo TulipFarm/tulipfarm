@@ -7,7 +7,6 @@ import Fastify from 'fastify';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { registerGitHubKnowledgeDispatch } from '../src/knowledge-github-dispatch.ts';
 
-// The same OpenTelemetry API instance that @tulipfarm/observability records through.
 const { metrics } = createRequire(fileURLToPath(import.meta.resolve('@tulipfarm/observability')))('@opentelemetry/api');
 
 test('a workspace skipped for an incompatible storage version is counted without workspace labels', async () => {

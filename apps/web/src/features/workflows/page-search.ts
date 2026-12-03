@@ -1,6 +1,5 @@
 import { z } from 'zod';
 export const workflowPageSearch = z.object({
-  // Legacy `?workflow=` links still open; the page moves them to `/workflows/:id`.
   workflow: z.uuid().optional().catch(undefined),
   view: z.enum(['runs', 'settings']).optional().catch(undefined),
   run: z.uuid().optional().catch(undefined),

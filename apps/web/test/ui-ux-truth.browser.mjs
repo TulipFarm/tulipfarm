@@ -271,7 +271,6 @@ async function open(path, state = {}, { init, clock = false } = {}) {
   return { page, errors, close: () => context.close() };
 }
 
-// Records the screen even when an assertion fails, so a baseline run still produces its "before" evidence.
 async function evidence(page, name, check) {
   try {
     await check();
@@ -367,9 +366,6 @@ for (const outcome of ['conflict', 'unavailable', 'timeout', 'rejected']) {
   });
 }
 
-// Mirrors the conversation command contract (packages/conversations/src/index.ts command() and rename()):
-// a recorded command id replays its first outcome, a reused id with a different body is a command-conflict,
-// and a new command applies only at the expected title revision.
 function renameServer(state) {
   state.renames = [];
   state.commands = new Map();
@@ -692,7 +688,6 @@ test('Add to Knowledge shows the delayed state at its original two-minute deadli
   await dialog.getByRole('button', { name: 'Add to Knowledge' }).click();
   await dialog.getByText('Extracting text…').waitFor();
   const slow = dialog.getByText('Extraction is taking longer than usual. It continues after you close this dialog.');
-  // Each jump fires the pending poll once; waiting for its answer lets every poll update the dialog before time moves on.
   const advance = async ms => {
     const polls = state.polls;
     await page.clock.fastForward(ms);

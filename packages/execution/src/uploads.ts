@@ -33,7 +33,6 @@ export async function readObject(tx: ExecutionTransaction, areaId: string, objec
   return object;
 }
 
-/** Caller takes lockExecutionStorage before the area lock. In-flight uploads count against the workspace quota. */
 export async function reserveUpload(
   tx: ExecutionTransaction,
   area: ExecutionArea,
@@ -81,7 +80,6 @@ export async function reserveUpload(
   return { ...file, objectId: id, sources };
 }
 
-/** Called only with the receipt of writeExecutionObject, never with guest-supplied digests. */
 export async function finishUpload(
   tx: ExecutionTransaction,
   area: ExecutionArea,
@@ -111,7 +109,6 @@ export async function objectIsRetained(tx: ExecutionTransaction, objectId: strin
 }
 
 export async function beginObjectCleanup(tx: ExecutionTransaction, areaId: string, objectId: string) {
-  // Serialize with commits even for areas being deleted; those still need file cleanup.
   await tx.client.query(`SELECT id FROM ${table(tx, 'tf_execution_areas')} WHERE id=$1 FOR UPDATE`, [areaId]);
   const object = await readObject(tx, areaId, objectId);
   if (object.state === 'deleted' || (await objectIsRetained(tx, object.id))) return undefined;
@@ -124,7 +121,6 @@ export async function beginObjectCleanup(tx: ExecutionTransaction, areaId: strin
   return result.rowCount ? object : undefined;
 }
 
-/** Caller holds the area and worker-claim locks and has verified this chunk's empty marker. */
 export async function advanceObjectCleanup(
   tx: ExecutionTransaction,
   areaId: string,
@@ -141,7 +137,6 @@ export async function advanceObjectCleanup(
   if (result.rowCount !== 1) throw new ExecutionConflict('stale');
 }
 
-/** Only after every chunk's permanent write fence has been installed and verified. */
 export async function finishObjectCleanup(tx: ExecutionTransaction, areaId: string, objectId: string) {
   const result = await tx.client.query(
     `UPDATE ${table(tx, 'tf_execution_objects')} SET state='deleted',chunks='[]'::jsonb,

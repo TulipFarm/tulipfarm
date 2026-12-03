@@ -211,7 +211,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     });
   const finish = async p => {
     for (let i = 0; i < 30; i++) {
-      // The worker retries an execution step that ran out of its time budget; a busy local database can hit it.
       const status = await advance(ws.id, p.id).catch(error => {
         if (
           error?.constructor?.name === 'ExecutionBudgetExceeded' ||
@@ -225,7 +224,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     }
     assert.fail('Execution did not converge');
   };
-  // Table titles are fixed after creation, so each schema change adds a field labelled with the change.
   const schema = (item, change) => ({
     kind: 'schema',
     tableId: item.id,
@@ -352,8 +350,6 @@ test(
     const attachments = createAttachments(runtime, store);
     const chatId = randomUUID();
     await conversations.create(ws.id, actor.userId, { chatId, commandId: randomUUID() });
-    // The staging deployment has a small tokens-per-minute quota shared with other runs, so provider 429s are retried
-    // here and the turn lease is kept alive meanwhile. Production capacity does not need this.
     const realFetch = globalThis.fetch;
     globalThis.fetch = async (input, init) => {
       for (let attempt = 0; ; attempt++) {
@@ -376,7 +372,6 @@ test(
       clearInterval(renew);
       globalThis.fetch = realFetch;
     });
-    // The production chat worker answers each turn: its platform prompt, attachment context, tool guard and tools.
     const { createConversationActivities } = await import('../../../apps/worker/src/conversation-activities.ts');
     const worker = createConversationActivities(runtime, undefined, { attachments: store, snapshots: store });
     const steps = async () =>
@@ -408,7 +403,6 @@ test(
       assert.equal(status, 'completed', `${label} turn`);
     };
     await turn([{ kind: 'text', text: 'List my tables and show the fields of qa-orders and qa-contacts.' }], 'list');
-    // Another listed table changes between turns, which pinned a stale revision before the fix.
     const change = await chatProposal(() => schema(contacts, 'Email'), actor, false);
     await approve(change);
     assert.equal(await finish(change), 'completed');
@@ -456,7 +450,6 @@ test(
       .map(r => r.text)
       .join('\n');
     const askAdmin = /ask (a|your) (workspace )?admin/i.test(replies);
-    // Any wording that tells an Admin they lack access or need a permission or role.
     const permission =
       /permission|\b(lack|missing|need|grant|request|require)\w*\b[^.\n]{0,40}\b(access|role)s?\b|access (is |was )?denied|not (allowed|permitted)/i.test(
         replies,

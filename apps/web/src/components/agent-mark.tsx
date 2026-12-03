@@ -6,10 +6,8 @@ const sizes = {
   40: 'size-10 p-2',
 } as const;
 
-// Styled in app.css.
 const colors = ['indigo', 'cyan', 'blue', 'purple', 'red', 'orange', 'yellow'] as const;
 
-/** The TulipFarm tulip in a circle, in a color picked from `agentId`. Without one (Bud), it is indigo. */
 export function AgentMark({ agentId, size = 32 }: { agentId?: string | undefined; size?: keyof typeof sizes }) {
   const color = agentId ? colors[hash(agentId) % colors.length] : colors[0];
   return (

@@ -47,7 +47,6 @@ test(
       own.map(row => row.name),
       ['0001_entries.sql', '0002_owner.sql'],
     );
-    // 0002 references app.users, so it can only succeed after core migrations.
     assert.deepEqual(
       (
         await client.query(`SELECT conrelid::regclass::text AS source, confrelid::regclass::text AS target

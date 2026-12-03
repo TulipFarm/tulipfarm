@@ -36,7 +36,6 @@ export function credentialCipher(input?: IntegrationKeyring) {
       throw new IntegrationError('credential-unavailable');
     }
   }
-  // The purpose keeps an envelope sealed for one kind of owner from decrypting under another owner with the same ID.
   const context = (workspaceId: string, integrationId: string, generation: number, purpose: CredentialPurpose) =>
     Buffer.from(JSON.stringify([purpose, uuidSchema.parse(workspaceId), uuidSchema.parse(integrationId), generation]));
   return {

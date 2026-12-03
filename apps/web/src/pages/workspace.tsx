@@ -152,7 +152,6 @@ const isApplePlatform =
 const searchShortcutLabel = isApplePlatform ? '⌘K' : 'Ctrl K';
 const SidebarCredits = overrides.get('credits');
 const creditsShown = overrides.overriddenBy('credits') !== undefined;
-// Parts most visits never show load on their own, after the page.
 const WorkspaceSetup = lazy(() => import('./workspace-setup').then(module => ({ default: module.WorkspaceSetup })));
 const SearchPalette = lazy(() =>
   import('@/features/search/search-palette').then(module => ({ default: module.SearchPalette })),
@@ -321,8 +320,6 @@ const workspaceGroups: { label: string; pages: Page[] }[] = [
 ];
 const workspacePages = workspaceGroups.flatMap(group => group.pages);
 const preloadPageCode = (page: Page, slug: string) => preloadRouteCode(page.to.replace('$workspaceSlug', slug));
-// Pages split out of the first download would each cost a round of chunk requests on first
-// visit. Once the open page has stopped downloading code, fetch the sidebar pages' code one at a time while idle.
 function usePreloadSidebarCode(slug: string) {
   useEffect(() => {
     let stopped = false;
@@ -398,7 +395,6 @@ const settingsPages: Page[] = [
   externalAccess,
   soul,
 ];
-// Pages without a sidebar entry still resolve as the current page, so New chat isn't marked current on them.
 const unlistedPages: Page[] = [
   { label: 'Calendar', to: '/$workspaceSlug/calendar' },
   { label: 'Projects', to: '/$workspaceSlug/projects' },
@@ -537,7 +533,6 @@ function StandardNavItem({ page }: { page: Page }) {
   );
 }
 
-/** Inbox shows in the sidebar with its open count. */
 function InboxNavItem({ workspaceId }: { workspaceId: string }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const { setOpenMobile } = useSidebar();
@@ -889,7 +884,6 @@ function AdminPeopleItem() {
   return <StandardNavItem page={admin ? membersAndTeams : teams} />;
 }
 
-// A collapsed sidebar stays collapsed on the next visit.
 const navigationCookie = 'sidebar_state';
 function savedNavigationOpen() {
   const saved = document.cookie
@@ -923,7 +917,6 @@ function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; bac
                   <SidebarMenuButton
                     icon={<SearchIcon size="lg" aria-hidden="true" />}
                     tooltip={`Search ${searchShortcutLabel}`}
-                    // Leading space keeps "Search" and "Ctrl K" separate words for WCAG label-in-name checks.
                     badge={` ${searchShortcutLabel}`}
                     aria-keyshortcuts="Meta+K Control+K"
                     onClick={() => {
@@ -1186,7 +1179,6 @@ function WorkspaceShellContent() {
   useEffect(() => {
     if (!settingsMode) setLastWorkspaceHref(locationHref);
   }, [locationHref, settingsMode]);
-  // Integration pages explain the stale state themselves and pause their controls.
   const onIntegrations = useLocation({
     select: location =>
       location.pathname === `/${workspace.slug}/integrations` ||
@@ -1212,7 +1204,6 @@ function WorkspaceShellContent() {
     if (onNewChat) document.title = 'New chat · TulipFarm';
   }, [onNewChat]);
   const [searchOpen, setSearchOpen] = useState(false);
-  // The palette's code loads the first time it opens, then it stays mounted.
   const [searchUsed, setSearchUsed] = useState(false);
   if (searchOpen && !searchUsed) setSearchUsed(true);
   useGoToSettingsShortcut();
@@ -1288,7 +1279,6 @@ function WorkspaceShellContent() {
                   />
                 </Suspense>
               )}
-              {/* Under 20rem, or beside page actions on a phone, the page title needs the room; the navigation sheet still names the workspace. */}
               {!onCalendar && (
                 <span
                   title={workspace.name}
@@ -1310,7 +1300,6 @@ function WorkspaceShellContent() {
                   </Suspense>
                 ) : (
                   <BudProvider key={workspace.id} headerActions={actionsElement}>
-                    {/* Pages scroll here; full-height pages such as chat fill it and scroll their own panes. */}
                     <div
                       data-scroll-restoration-id={workspacePageScroller}
                       data-viewport-content=""
@@ -1351,7 +1340,6 @@ function WorkspaceShellContent() {
   );
 }
 
-/** Inbox lists this person's waiting work; until the workspace is ready, a direct link points to where waiting work lives. */
 export function InboxPage() {
   const { workspace } = workspaceRoute.useRouteContext();
   const params = { workspaceSlug: workspace.slug };

@@ -58,7 +58,6 @@ export function createTableCleanupMaintenance(
   };
 }
 
-/** Resumes object cleanup that a request left incomplete: table import snapshots and Files deletions. */
 export function createObjectCleanupSweep(
   runtime: Parameters<typeof createTableImportObjectCleanup>[0] & Parameters<typeof createFiles>[0],
   objects: AttachmentBytes,
@@ -116,7 +115,6 @@ type TranslationRuntime = {
   ): Promise<T>;
 };
 
-/** Retains Ask AI translation receipts and settles their unresolved credit holds. Workspaces without translation storage are skipped. */
 export function createTableSearchSweep(
   runtime: TranslationRuntime,
   discover: (after: string | null) => Promise<string[]>,

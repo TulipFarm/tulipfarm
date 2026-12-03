@@ -37,7 +37,6 @@ export async function rowSource(
   return generation;
 }
 
-/** Bound each read, not retention. Retried blockers rotate behind events not yet attempted. */
 export async function dueRowChanges(tx: AuthorizationTransaction, workflowId: string, revision: string) {
   return changeSchema
     .array()
@@ -79,7 +78,6 @@ export async function blockRowChange(
   );
 }
 
-/** The queue owns an immutable snapshot until admission; table history cleanup cannot erase it. */
 export async function rowRunInput(
   tx: AuthorizationTransaction,
   workflowId: string,

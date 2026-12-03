@@ -264,7 +264,6 @@ test(
       await dialog.getByText('You can view this folder but can’t add to it.').waitFor();
       assert.equal(await save.isDisabled(), true, 'a view-only folder is not a destination');
       await dialog.getByRole('group', { name: 'Location' }).getByRole('button', { name: 'Shared with me' }).click();
-      // The query tries a read three times and the HTTP layer retries each 503 once.
       failures.set('library', { status: 503, times: 6 });
       await dialog.getByRole('button', { name: /Team drop/ }).click();
       await dialog.getByRole('heading', { name: 'Couldn’t load folders' }).waitFor();

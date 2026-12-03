@@ -97,7 +97,6 @@ function ResetLinkForm() {
     setPending(true);
     setError('');
     try {
-      // The API builds the link to /login/reset-password itself.
       const result = await authClient.requestPasswordReset(
         { email: address },
         { headers: token ? { 'x-captcha-response': token } : {}, signal: AbortSignal.timeout(15000) },

@@ -27,7 +27,6 @@ import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { nativeReply, useCall } from './native-fixture.mjs';
 import { existsSync } from 'node:fs';
 
-// Every scenario runs the real Slack workflow through a local Temporal server and the built worker.
 const workflowSkip = !process.env.TEST_TEMPORAL_CLI
   ? 'Set TEST_TEMPORAL_CLI to a local Temporal CLI binary for the real workflow proof'
   : !existsSync(new URL('../../../apps/worker/dist/slack-composition.js', import.meta.url))
@@ -366,7 +365,6 @@ for (const scenario of [
         bobMember,
         teamId,
       ]);
-      // Alice invokes through the same explicit team grant as Bob. Admin status grants no agent access.
       await f.db.platform.query(`INSERT INTO ${f.table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2)`, [
         f.workspace.membershipId,
         teamId,
@@ -392,7 +390,6 @@ for (const scenario of [
           `INSERT INTO ${f.table('tf_slack_identities')} (id,installation_id,generation,slack_user_id,user_id,membership_id,state,credential,scopes) VALUES ($1,$2,1,$3,$4,$5,'authorized',$6,ARRAY['channels:history','im:history'])`,
           [id, installationId, slackUserId, userId, membershipId, credential],
         );
-        // Slack use now needs an explicit installation grant, as 0107 backfills for linked identities.
         if (
           (await f.db.platform.query(`SELECT to_regclass($1) AS t`, [f.table('tf_slack_installation_grants')])).rows[0]
             .t
@@ -511,7 +508,6 @@ for (const scenario of [
           `INSERT INTO ${f.table('tf_slack_installation_managers')} (installation_id,membership_id) VALUES ($1,$2)`,
           [installationId, f.workspace.membershipId],
         );
-        // A channel's own reply rule overrides the agent's `tag` rule.
         assert.deepEqual(
           await channels.configure(f.workspace.id, f.workspace.userId, 'CHR', {
             agentId,
@@ -922,7 +918,6 @@ for (const scenario of [
         `INSERT INTO ${f.table('tf_table_catalog')} (id,owning_team_id,physical_table,display_name,target_revision) VALUES ($1,$2,'hr_records','Private HR salaries',$3)`,
         [tableId, tableTeam, 'c'.repeat(40)],
       );
-      // Record tools read the active generation since #267, so the restricted resource needs a real applied definition.
       const hrDefinition = {
         formatVersion: 2,
         id: tableId,
@@ -954,7 +949,6 @@ for (const scenario of [
         `INSERT INTO ${f.table('tf_grants')} (team_id,asset_id,permission) VALUES ($1,$2,'table.row.read')`,
         [tableTeam, tableId],
       );
-      // #478 removed admins' automatic team access, so Alice reads the restricted resource as a team member.
       await f.db.platform.query(`INSERT INTO ${f.table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2)`, [
         f.workspace.membershipId,
         tableTeam,
@@ -991,7 +985,6 @@ for (const scenario of [
         `INSERT INTO ${f.table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2),($1,$3)`,
         [carolMember, teamId, tableTeam],
       );
-      // Linking a Slack identity requires an explicit installation use grant.
       await f.db.platform.query(
         `INSERT INTO ${f.table('tf_slack_installation_grants')} (installation_id,membership_id) VALUES ($1,$2)`,
         [installationId, carolMember],

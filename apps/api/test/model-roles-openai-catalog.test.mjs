@@ -4,8 +4,6 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-// An operator catalog of only OpenAI-model families on the Azure route, replacing the shipped catalog. Its models
-// declare every role except compaction.
 const catalogFile = fileURLToPath(
   new URL('../../../packages/config/test/fixtures/model-catalog-openai-only.json', import.meta.url),
 );

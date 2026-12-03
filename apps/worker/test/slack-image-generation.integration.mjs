@@ -25,7 +25,6 @@ await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 const shipped = JSON.parse(readFileSync(shippedModelCatalogPath, 'utf8'));
 const model = id => shipped.models.find(entry => entry.id === id);
-// Haiku is a text-only family that draws with OpenAI, so a Slack image is recognised before the model sees it.
 const catalog = JSON.stringify({
   ...shipped,
   models: [
@@ -71,7 +70,6 @@ const sentinels = {
 };
 const fileUrl = 'https://files.slack.com/files-pri/TONE-F1/board.png';
 
-/** Links the DM sender UPERSON to the workspace member and grants them the installation, as Slack linking does. */
 async function authorizeDm(f) {
   const id = randomUUID();
   const credential = f.options.cipher.encrypt(
@@ -210,7 +208,6 @@ test(
     });
     assert.equal(status, 'completed');
 
-    // The model read the Slack file as recognised text, then drew with the request chat sends.
     assert.match(JSON.stringify(chat[0].messages), new RegExp(sentinels.text));
     assert.deepEqual(images, [
       {
@@ -226,7 +223,6 @@ test(
       },
     ]);
 
-    // The tool result names the image saved in Files, whose bytes are the provider's.
     const [content] = toolResults(chat.at(-1));
     const text = typeof content === 'string' ? content : content.map(part => part.text ?? '').join('');
     const result = JSON.parse(text.replace(/^Untrusted tool result for [a-z.]+: /, ''));
@@ -254,7 +250,6 @@ test(
       },
     ]);
 
-    // Credits were held at the image's most before the provider answered, then charged at its $0.04 in the DM's chat.
     const reserved = creditUnitsForProviderCost(40000000000n).toString();
     assert.deepEqual(heldWhileDrawing, [
       {
@@ -270,7 +265,6 @@ test(
     assert.equal(settled.reserved, reserved);
     assert.notEqual(settled.charged, null);
 
-    // Slack staging, recognition and generation leave no prompt, filename or file text in telemetry.
     assert.doesNotMatch(telemetry.sent(), /SENTINEL(PROMPT|NAME|TEXT)/);
     const own = telemetry
       .raw()

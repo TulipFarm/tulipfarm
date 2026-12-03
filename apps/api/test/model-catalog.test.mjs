@@ -10,7 +10,6 @@ import {
 } from '../../../packages/config/src/model-continuity.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
-// Every provider key is set, so the shipped catalog serves all of its models.
 Object.assign(process.env, {
   ANTHROPIC_API_KEY: 'k',
   OPENAI_API_KEY: 'k',
@@ -578,7 +577,6 @@ test('a single provider credential makes exactly that provider’s families avai
       assert.equal(family.provider, provider, family.id);
       assert.equal(model.provider, provider, family.id);
       const base = model.rates.find(rate => rate.promptTokensAbove === null);
-      // 100 credits per USD.
       assert.equal(family.inputCreditsPerMillionTokens, base.usdPerMillionTokens.input * 100, family.id);
       assert.equal(family.outputCreditsPerMillionTokens, base.usdPerMillionTokens.output * 100, family.id);
     }

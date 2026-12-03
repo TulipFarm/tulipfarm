@@ -17,12 +17,10 @@ import { table, type McpStore } from './store.ts';
 import { hostedEgress, hostedFingerprint } from './validation.ts';
 
 export const hostedLimits = {
-  /** Building the package image, then starting it, each have their own bound inside the host. */
   buildMs: 10 * 60_000,
   startMs: 2 * 60_000,
   connectMs: 30_000,
   removeMs: 30_000,
-  /** A claim older than this with no ready sandbox is treated as abandoned. */
   staleClaimMs: 15 * 60_000,
   dailyBuilds: 10,
 };
@@ -87,11 +85,6 @@ async function bounded<T>(ms: number, parent: AbortSignal | undefined, operation
   ]);
 }
 
-/**
- * Runs hosted integrations on the sandbox host. Provisioning happens between short transactions, never inside one:
- * a claim on the next sandbox generation, the host's build and start, then a publish that succeeds only if nothing the
- * sandbox was launched with changed meanwhile.
- */
 export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
   async function within<T>(
     workspaceId: string,
@@ -110,7 +103,6 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
       'write',
     );
   }
-  /** What the sandbox needs now, read for one member: its launch, fingerprint and the secret versions it holds. */
   async function launchFor(
     tx: AuthorizationTransaction,
     workspaceId: string,
@@ -324,10 +316,6 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
       'write',
     );
   }
-  /**
-   * Makes sure a hosted integration's sandbox runs what the integration names now, provisioning it if needed, and
-   * returns where to reach it. Returns null for a remote integration. Never call this inside a transaction.
-   */
   async function ensureHosted(
     workspaceId: string,
     requester: Requester,
@@ -342,7 +330,6 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
       let sandboxId: string;
       if (prepared.kind === 'ready') sandboxId = prepared.sandboxId;
       else {
-        // A sandbox is charged while it runs, so none starts while the workspace is out of credits.
         const exhausted = await store
           .transaction(workspaceId, tx => requireCredits(tx), 'write')
           .then(() => false)
@@ -385,7 +372,6 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
       }
     }
   }
-  /** Whether a sandbox the host reports still matches an active integration and what it may currently use. */
   async function current(
     tx: AuthorizationTransaction,
     workspaceId: string,
@@ -405,10 +391,6 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
   }
   return {
     ensureHosted,
-    /**
-     * Removes every sandbox the host runs whose integration is gone, inactive or replaced, or which holds a secret
-     * someone who uses the integration may no longer send. Keeps a sandbox when its workspace cannot be read.
-     */
     async sweepHosted(signal: AbortSignal) {
       const host = options.host;
       if (!host) return { checked: 0, removed: 0 };

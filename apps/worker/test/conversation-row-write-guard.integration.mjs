@@ -185,15 +185,12 @@ test('chat writes at most five requested rows directly to a named table and send
     assert.equal(again.error, 'approval-pending');
     assert.equal(again.waitingDraftId, card.draftId);
 
-    // The next reply cannot write the same rows one at a time while the card waits, and the chat points to it.
     replies = [anthropicTools([one('Veg 1')]), anthropicText('Approve the card first.')];
     assert.equal(await executor.process(await send(big, 'Just add them to stock-schema-mig now.')), 'completed');
     assert.equal(await count(), 5);
     assert.equal(await drafts(big), 1);
     assert.equal(outputs().at(-1).error, 'approval-pending');
-    // The server counts the card that still waits, so the reply may point to it.
     assert.equal(await waitingCards(), 1);
-    // The card shows with the reply that made it; the next reply points to it once instead of writing.
     const [first, next] = (await f.store.history(w.id, w.userId, big)).messages
       .map(message => message.tools ?? [])
       .filter(tools => tools.length);
@@ -250,7 +247,6 @@ test('chat writes at most five requested rows directly to a named table and send
     assert.equal(card.reason, 'too-many-rows');
     assert.equal(card.alreadyWritten, 3);
     assert.match(card.instruction, /already wrote 3 rows directly, which stay written/);
-    // The card names the rows already added, so the person knows which rows it does not hold.
     const view = await createAuthoringDrafts(f.runtime).read(w.id, w.userId, split, card.draftId);
     assert.equal(view.proposal.written.count, 3);
     assert.deepEqual(

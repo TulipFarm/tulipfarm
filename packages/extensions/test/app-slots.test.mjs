@@ -119,7 +119,6 @@ const failures = async publisher => {
   return failed;
 };
 
-// Routes kept outside the memory publisher, so discard must consult them too.
 const routedBy = (publisher, routes) => {
   const discard = publisher.discard;
   publisher.discard = async (input, signal) => {

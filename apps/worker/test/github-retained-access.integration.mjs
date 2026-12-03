@@ -374,7 +374,6 @@ test(
       expectedVersion: 1,
       revision: publicSaved.savedRevision,
     });
-    // Reviewed skills stay private to their creator until explicitly shared.
     await assert.rejects(skills.read(f.one.id, stranger, publicId));
     assert.equal(
       (await skills.read(f.one.id, f.one.userId, publicId)).definition.instructions,

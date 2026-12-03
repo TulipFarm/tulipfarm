@@ -79,7 +79,6 @@ const rowPages = {
   'rows-page-2': { records: [row('cccccccc-cccc-4ccc-8ccc-000000000002', 'Contoso')], nextCursor: 'rows-page-3' },
   'rows-page-3': { records: [row('cccccccc-cccc-4ccc-8ccc-000000000003', 'Fabrikam')], nextCursor: null },
 };
-// Table list rows carry appliedAt and recordCount (cloud 7e345588 #844, apps/web/src/features/tables/api.ts:11).
 const listed = (id, label) => ({
   id,
   revision,
@@ -153,7 +152,6 @@ try {
         };
       else if (path === '/v1/workspaces') json = [workspace];
       else if (path === '/v1/workspaces/acme') json = workspace;
-      // Bud reads its state on every workspace page since cloud 5c797036 (#982); unanswered, its error alert covers the mobile page footer.
       else if (path.endsWith('/bud'))
         json = {
           conversationId: null,
@@ -313,7 +311,6 @@ try {
         { stdio: 'inherit' },
       );
     }
-    // The dev server compiles the app and chat module on first visit, which can exceed the default wait.
     await page.goto(`${origin}/acme`, { timeout: 30000 });
     await modelPicker(page, 'Claude Sonnet')
       .click({ timeout: 30000 })
@@ -336,7 +333,6 @@ try {
       .locator('section')
       .filter({ has: page.getByRole('region', { name: 'Customers rows', exact: true }) })
       .last();
-    // Row action names use the row's leading values, so find the button inside the Northwind row.
     const rowActions = () =>
       rows
         .getByRole('row')
@@ -373,7 +369,6 @@ try {
           .getAttribute('href'),
         '/acme/tables',
       );
-      // Phones keep the table name in the header and move this action into the More menu.
       if (mobile) {
         await page.getByRole('button', { name: 'More table options', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Change fields in chat', exact: true }).waitFor();
@@ -523,7 +518,6 @@ try {
       );
     }
     await screenshot('agents');
-    // Teams open on their own page since the access-policy redesign; the name and description form lives on its Settings tab.
     await page.goto(`${origin}/acme/teams`);
     await page.getByRole('link', { name: 'Operations', exact: true }).click();
     await page.getByRole('heading', { name: 'Operations', exact: true }).waitFor();

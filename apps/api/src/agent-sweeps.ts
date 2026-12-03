@@ -36,7 +36,6 @@ export function createAgentWork(dependencies: {
   return { setup, chat };
 }
 
-/** Advances pending agent chat turns and setup commands. */
 export function registerAgentSweeps(app: FastifyInstance, pool: Pool, { setup, chat }: AgentWork) {
   let after: string | null = null;
   async function sweepChat(stopped: () => boolean) {

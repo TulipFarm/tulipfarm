@@ -365,7 +365,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         (await http(admin, 'POST', '/invitations', { ...observation, email: member.email })).statusCode,
         409,
       );
-      // A re-invite already replaced the original, so a resend with its request ID returns that replacement.
       assert.equal(
         (
           await ok(admin, 'POST', `/invitations/${original.invitation.id}/resend`, {
@@ -817,7 +816,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
     assert.deepEqual((await ok(admin, 'GET')).grants, []);
     const privateTeam = randomUUID();
     await ok(member, 'PUT', `/teams/${privateTeam}`, { name: 'Private collaboration' });
-    // Admins see and manage every team, including ones they do not belong to.
     assert.deepEqual((await ok(admin, 'GET')).teams.find(team => team.id === privateTeam)?.membershipIds, [memberId]);
     await ok(admin, 'PUT', `/teams/${privateTeam}/members/${managerId}`, { enrolled: true });
     await ok(admin, 'PUT', `/teams/${privateTeam}/members/${managerId}`, { enrolled: false });
@@ -957,7 +955,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
     assert.equal(await permission(member, 'table.row.read'), true);
     await personGrant('table.row.read', false);
     {
-      // Archived tables leave Table access: they are not listed, take no new grants, and still block team deletion.
       const archivedOwner = randomUUID(),
         archivedTable = randomUUID();
       await ok(admin, 'PUT', `/teams/${archivedOwner}`, { name: 'Archive owners' });
@@ -1121,7 +1118,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         400,
         'Create tables applies only to a team scope',
       );
-      // A team manager who is not an admin cannot change any policy, even for their own team.
       const ownTeam = randomUUID();
       await ok(member, 'PUT', `/teams/${ownTeam}`, { name: 'Member led' });
       for (const subject of [
@@ -1153,7 +1149,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       assert.equal((await http(member, 'GET', `/members/${managerId}/access`)).statusCode, 404);
       assert.equal((await ok(admin, 'GET', `/members/${memberId}/access`)).self, false);
       await ok(admin, 'PUT', '/policies', policy([]));
-      // A policy on every table a team owns follows the table's owner, for teams and members alike.
       for (const subject of [
         { kind: 'team', id: policyTeam },
         { kind: 'member', id: memberId },
@@ -1222,7 +1217,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         (await ok(admin, 'GET', '/invitations')).items.find(item => item.id === invitationId).skipped.teams,
         gone,
       );
-      // An expired invite can only be resent or revoked; resending carries its choices and skipped teams forward.
       await f.platform.query(
         `UPDATE "${a.names.schema}".tf_invitations SET expires_at = clock_timestamp() - interval '1 second' WHERE id = $1`,
         [invitationId],

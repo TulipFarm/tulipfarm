@@ -20,7 +20,6 @@ export function useCodingRun(workspaceId: string, id: string, enabled = true) {
     load: signal => api.get(id, signal),
     enabled: enabled && !!workspaceId,
     pollWhile: unsettled,
-    // A run takes up to 30 minutes, so it is checked less often and for longer than most reads.
     interval: 10_000,
     maxChecks: 240,
     maxDuration: 40 * 60 * 1000,

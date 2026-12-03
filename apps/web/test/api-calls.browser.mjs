@@ -146,7 +146,6 @@ test('a waiting change shows what will be sent and records Send and Don’t send
     await create.getByText('Authorization: Bearer ‹LINEAR_API_KEY›', { exact: true }).waitFor();
     await create.getByText('Checkout fails for EUR orders', { exact: false }).waitFor();
 
-    // The body wraps at word boundaries, so no word is split unless it is longer than the line.
     const preview = create.locator('pre');
     assert.equal(await preview.evaluate(element => getComputedStyle(element).overflowWrap), 'anywhere');
     assert.equal(await preview.evaluate(element => getComputedStyle(element).wordBreak), 'normal');

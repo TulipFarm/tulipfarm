@@ -208,14 +208,11 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
         const current = await acts.loadCodeSession(workspaceId, sessionId);
         if (current.stage === 'stopped' || current.stage === 'merged' || current.stage === 'failed') return;
         await acts.advanceCodeSession(workspaceId, sessionId, { stage: 'failed', errorMessage: sanitized });
-      } catch {
-        // Best-effort failure persistence.
-      }
+      } catch {}
     });
   }
 
   try {
-    // Phase 1: Brainstorm & Plan
     let planApproved = false;
     while (!planApproved && !stopped) {
       let session = await acts.loadCodeSession(workspaceId, sessionId);
@@ -304,7 +301,6 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
         break;
       }
 
-      // Blocked during brainstorm/plan
       await acts.advanceCodeSession(workspaceId, sessionId, { stage: session.stage, addActiveMs: activeMs });
       const stuckReq = await acts.openCodeSessionInboxRequest(workspaceId, sessionId, {
         kind: 'stuck',
@@ -322,7 +318,6 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
       }
     }
 
-    // Phase 2: Code -> Verify -> PR -> Review -> Merge
     let fixAttempts = 0;
     let reviewRounds = 0;
     let lastDiffSummary = '';

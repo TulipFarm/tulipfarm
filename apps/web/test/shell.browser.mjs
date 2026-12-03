@@ -144,7 +144,6 @@ try {
         await page.getByRole('button', { name: 'Close', exact: true }).click();
         await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Toggle sidebar');
         assert.equal(await toggle.evaluate(element => element === document.activeElement), true);
-        // On a phone, page actions take the workspace name's place so the page title keeps its room.
         const pageActions = await shellHeader.locator('[data-slot="page-actions"]').count();
         assert.equal(await shellHeader.getByText('Acme', { exact: true }).isVisible(), pageActions === 0, path);
       }
@@ -159,7 +158,6 @@ try {
         0,
         'only admins get Members',
       );
-      // Contextual Back to <workspace> returns to the prior non-settings route.
       await page.goto(`${origin}/acme/tables/new`);
       await sidebar.getByRole('link', { name: 'Settings', exact: true }).click();
       await page.waitForURL('**/acme/settings');

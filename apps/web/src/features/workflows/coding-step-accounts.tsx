@@ -21,10 +21,6 @@ const agents: Record<CodingStep['agent'], { name: string; provider: PlanProvider
 
 const firstOn = 'first';
 
-/**
- * Lets the workflow's manager pick, per coding step, which of their accounts runs it first: the plan account the
- * coding agent uses and the GitHub login that clones and pushes. Unpicked, a run uses the first account on for coding.
- */
 export function CodingStepAccounts({
   workspaceId,
   workflow,

@@ -68,7 +68,6 @@ export function workspaceMcpApi(
   const admissionEnabled = flag('WORKSPACE_MCP_ADMISSION_ENABLED');
   const dispatchEnabled = flag('WORKSPACE_MCP_DISPATCH_ENABLED');
   const transport = createWorkspaceMcpTransport();
-  // The host runs in the worker, but its extension registers here too so the API offers hosted setup only when it can run.
   const hostedEnabled = async () => !!mcpHost();
   const service = createWorkspaceMcp({
     runtime,
@@ -89,7 +88,6 @@ export function workspaceMcpApi(
     authorizeOrigin: authorizeMcpOrigin,
     authorizeSources: authorizeMcpSources,
     authorizeSelection: authorizeMcpSelection,
-    // The API only checks who may send saved secrets; the worker decrypts them.
     secrets: { bind: (tx, input) => bindMcpSecrets(secrets, tx, input) },
     hostedSecrets: { bind: (tx, input) => bindHostedMcpSecrets(secrets, tx, input) },
     hostedEnabled,

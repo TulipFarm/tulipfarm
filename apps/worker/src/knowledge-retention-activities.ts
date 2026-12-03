@@ -10,7 +10,6 @@ export function createKnowledgeRetentionActivities(
     isFeatureEnabled('knowledge-retention-purge', null, { id }),
 ) {
   return {
-    /** Deletes one batch of expired Knowledge. Returns 0 when nothing is ready or the purge is switched off. */
     async purgeExpiredKnowledge(workspace: string) {
       const id = workspaceId.parse(workspace);
       if (!(await enabled(id))) return 0;

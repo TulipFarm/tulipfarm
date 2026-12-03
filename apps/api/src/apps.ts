@@ -119,27 +119,21 @@ export type AppWorkflow =
 export type AppRouteDependencies = {
   readonly auth: { api: Pick<ReturnType<typeof registerAuth>['auth']['api'], 'getSession'> };
   readonly runtime: Runtime;
-  /** The platform database, which holds the public name table. */
   readonly platform: Pick<Pool, 'query' | 'connect'>;
-  /** Starts a workflow once per id; starting an id that already exists does nothing. */
   readonly start: (
     workflow: AppWorkflow,
     workflowId: string,
     input: Readonly<Record<string, string | number>>,
   ) => Promise<void>;
-  /** The app source cache, or null when no apps bucket is configured. */
   readonly repositories: AppRepositories | null;
   readonly publisher: () => AppPublisher | undefined;
-  /** The registered builder's ids for command and server recipes. */
   readonly builders: () => AppBuilders;
-  /** The domain public apps are served under, or null when this server does not serve app sites. */
   readonly sitesDomain: string | null;
 };
 
 type Member = { readonly membershipId: MembershipId; readonly admin: boolean };
 type Access = { readonly app: AppRecord; readonly role: AppRole | null };
 
-/** A UUID derived from its parts, so a repeated create picks the same app and chat ids. */
 function derivedId(...parts: string[]) {
   const hex = createHash('sha256').update(parts.join('\n')).digest('hex');
   const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
@@ -163,10 +157,6 @@ const workflowIds = {
   edge: (app: AppRecord) => `app-edge-${app.id}-${app.edgeVersion}`,
 };
 
-/**
- * The app routes under `/workspaces/:workspaceId/apps`. A workspace without app hosting, a non-member and a member
- * who cannot see an app all get 404; a member who can see an app but lacks the role gets 403.
- */
 export function registerApps(app: FastifyInstance, dependencies: AppRouteDependencies) {
   const { runtime, platform, start } = dependencies;
   const summary = (found: AppRecord, role: AppRole | null) => appSummaryView(found, role, dependencies.sitesDomain);
@@ -184,7 +174,6 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
     return { membershipId: row.id as MembershipId, admin: row.role === 'admin' };
   };
 
-  /** Workspace admins see every app so they can approve and disable it. */
   const access = async (
     tx: AppTransaction,
     member: Member,
@@ -394,7 +383,6 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
           [found.id, member.membershipId],
         );
         if (existing.rows[0]) return { chatId: (existing.rows[0] as { id: string }).id };
-        // A chat deleted by its owner keeps its derived id, so a fresh one gets a random id instead.
         for (const id of [derivedId('app-chat', found.id, member.membershipId), randomUUID()]) {
           const inserted = await tx.client.query(
             `INSERT INTO ${conversations} (id, owner_user_id, owner_membership_id, title, title_manual, app_id)
@@ -768,8 +756,6 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
         let renamed;
         try {
           await client.query('BEGIN');
-          // Promotions of one app are serialized and each promotes the name the workspace holds now, so the name
-          // committed last ends up current whichever request reaches the platform first.
           await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('app-name:' || $1, 0))`, [params.appId]);
           renamed = await transaction(workspaceId, async tx => {
             const { app: found, role } = await access(tx, prepared.member, params.appId, 'edit');
@@ -864,7 +850,6 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
       userId,
       membershipId: member.membershipId,
     });
-    /** App editors manage an app's data views; workspace admins see them to approve them. */
     const viewAccess = async (tx: AppTransaction, member: Member, appId: AppId) => {
       const found = await access(tx, member, appId, 'use');
       if (found.role !== 'edit' && !member.admin) throw failure('forbidden', 'You need edit access to this app');
@@ -963,7 +948,6 @@ function admitted(result: Awaited<ReturnType<typeof admitPublish>>) {
   return result.operation;
 }
 
-/** A private app's publish or restore has already switched when it returns. */
 function switched(result: AppVersionResult) {
   if (!result.ok) throw new AppRouteFailure(result.failure, result.issues);
   return { operation: result.operation, version: versionView(result.version) };
@@ -1023,7 +1007,6 @@ async function requestedOperation(tx: AppTransaction, requestedBy: MembershipId,
 
 type RenameRequest = { readonly appId: AppId; readonly requestId: string; readonly name: AppName };
 
-// The operation id covers the name, so a request id reused with another name is told apart without storing the name.
 const renameOperationId = (requestedBy: MembershipId, rename: RenameRequest) =>
   derivedId('app-rename', requestedBy, rename.requestId, rename.name);
 

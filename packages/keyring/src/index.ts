@@ -1,11 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 
-// One AES-256-GCM keyring for every stored-secret domain. Keys come from
-// <PREFIX>_KEY_ID, <PREFIX>_KEY, and optional <PREFIX>_PREVIOUS_KEYS ({"id":"hex"}).
-// Each domain keeps its own associated data and error wording; the envelope bytes
-// produced here match the per-domain implementations they replaced.
-
 export type KeyringErrorCode = 'configuration-invalid' | 'key-unavailable' | 'envelope-invalid';
 export class KeyringError extends Error {
   readonly code: KeyringErrorCode;
@@ -29,7 +24,6 @@ export function keyringVariables(prefix: string) {
   return { keyId: `${prefix}_KEY_ID`, key: `${prefix}_KEY`, previous: `${prefix}_PREVIOUS_KEYS` } as const;
 }
 
-/** Reads only the current key. Use parseKeyring when previous keys must decrypt. */
 export function parseCurrentKey(env: Environment, prefix: string, options: KeyringOptions = {}): EncryptionKey {
   const names = keyringVariables(prefix);
   const keyId = keyIdSchema(options).safeParse(env[names.keyId]);
@@ -64,7 +58,6 @@ export function keyMaterial(keys: EncryptionKey | Keyring, keyId: string): Buffe
   return 'previous' in keys ? keys.previous.get(keyId) : undefined;
 }
 
-/** Stored by workspace credentials, email delivery, and invitation copies. */
 export const versionedEnvelopeSchema = z.object({
   version: z.literal(1),
   keyId: z.string(),
@@ -73,7 +66,6 @@ export const versionedEnvelopeSchema = z.object({
   tag: z.string(),
 });
 export type VersionedEnvelope = z.infer<typeof versionedEnvelopeSchema>;
-/** Stored by integration credentials and the providers that share their keyring. */
 export const compactEnvelopeSchema = z.strictObject({
   keyId: z.string(),
   nonce: z.string(),
@@ -98,7 +90,6 @@ function seal(plaintext: string, key: EncryptionKey, data: AssociatedData): Seal
   };
 }
 
-// Property order is part of the stored format: JSON columns keep it byte for byte.
 export function encryptVersioned(plaintext: string, key: EncryptionKey, data: AssociatedData): VersionedEnvelope {
   const sealed = seal(plaintext, key, data);
   return { version: 1, keyId: sealed.keyId, nonce: sealed.nonce, ciphertext: sealed.ciphertext, tag: sealed.tag };
@@ -109,7 +100,6 @@ export function encryptCompact(plaintext: string, key: EncryptionKey, data: Asso
   return { keyId: sealed.keyId, nonce: sealed.nonce, tag: sealed.tag, ciphertext: sealed.ciphertext };
 }
 
-/** Decrypts with the key named by the envelope: the current key or a previous one. */
 export function decrypt(envelope: Sealed, keys: EncryptionKey | Keyring, data: AssociatedData): string {
   const material = keyMaterial(keys, envelope.keyId);
   if (!material) throw new KeyringError('key-unavailable', 'Encryption key version unavailable');
@@ -125,13 +115,11 @@ export function decrypt(envelope: Sealed, keys: EncryptionKey | Keyring, data: A
   );
 }
 
-/** The key ID an envelope was sealed with, or undefined for a value that is not an envelope. */
 export function envelopeKeyId(value: unknown): string | undefined {
   if (typeof value !== 'object' || value === null || !('keyId' in value)) return undefined;
   return typeof value.keyId === 'string' && value.keyId ? value.keyId : undefined;
 }
 
-/** True when an envelope was sealed with a key other than the keyring's current key. */
 export function needsReencrypt(value: unknown, keys: Pick<EncryptionKey, 'keyId'>): boolean {
   const keyId = envelopeKeyId(value);
   return keyId !== undefined && keyId !== keys.keyId;

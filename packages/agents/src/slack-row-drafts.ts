@@ -17,7 +17,6 @@ export const slackRowDraftValueSchema = z.strictObject({
   digest: draftDecisionSchema.shape.digest,
 });
 
-// A Slack message holds at most 50 blocks; a few cards keep room for the answer above them.
 const shownDrafts = 3,
   shownFields = 10;
 const verbs = { create: 'Add', update: 'Update', delete: 'Delete' } as const;
@@ -29,7 +28,6 @@ const operation = ({ input }: RowProposal) =>
       : 'delete';
 const clip = (text: string, length: number) => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
 
-/** Each button press of one draft repeats the same command, so a second press replays the first decision. */
 export function slackRowDraftCommand(draftId: string, decision: 'save' | 'dismiss') {
   const hex = createHash('sha256').update(`slack-row-draft:${draftId}:${decision}`).digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${((parseInt(hex[16] ?? '0', 16) & 3) | 8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
@@ -56,11 +54,6 @@ function formatValue(value: unknown, options: readonly { id: string; label: stri
   }
 }
 
-/**
- * Review cards for the turn's undecided row drafts, shown under the Slack answer like the chat's row card. They show
- * proposed values and, for batch updates, the reviewed identifiers and before-values of the patched fields.
- * Unrelated current values stay out of shared threads.
- */
 export async function slackRowDraftCards(
   tx: AgentTransaction,
   workspaceId: string,

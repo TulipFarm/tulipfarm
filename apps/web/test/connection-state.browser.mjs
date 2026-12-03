@@ -130,7 +130,6 @@ test(
         }, href);
       else await page.goto(`${origin.replace(/\/$/, '')}${href}`);
     };
-    // An unfinished GitHub sign-in stays Not connected; its Connect says it resumes the attempt.
     const neutral = async (id, action = 'Connect') => {
       const summary = page.getByRole('region', { name: `${appNames[id]} summary`, exact: true });
       await summary.getByText('Not connected', { exact: true }).waitFor();
@@ -138,7 +137,6 @@ test(
       assert.equal(await page.getByLabel('Integration authorization', { exact: true }).count(), 0);
       assert.equal(await summary.getByText('Needs attention', { exact: true }).count(), 0);
     };
-    // With nothing connected the directory has no Connected tab: the page is just Browse.
     const untabbed = async () => {
       await page.getByRole('button', { name: 'Connect GitHub', exact: true }).waitFor();
       assert.equal(await page.getByRole('tablist', { name: 'Filter integrations', exact: true }).count(), 0);
@@ -180,7 +178,6 @@ test(
       assert.equal(githubBegins, 1, 'retry resumes the existing disconnected attempt');
       await visit('github');
       await neutral('github', 'Finish connecting');
-      // An unfinished attempt adds no Accounts tab; Finish connecting above resumes it.
       await visit('github', 'accounts');
       await neutral('github', 'Finish connecting');
       assert.equal(await page.getByRole('tab', { name: 'Accounts', exact: true }).count(), 0);

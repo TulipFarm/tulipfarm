@@ -5,7 +5,6 @@ export const membership = {
   capabilities: { manageGovernance: true, canLeave: true },
 };
 export const credits = { available: 1000, granted: 1000, used: 0, held: 0, days: [], breakdown: [], series: [] };
-// An admin's workspace administration snapshot; two members keep the solo-workspace invite nudge hidden.
 export const governance = {
   actorMembershipId: membership.membershipId,
   members: [
@@ -28,7 +27,6 @@ export const governance = {
   personGrants: [],
 };
 
-// Deliver the same scoped notice as a confirmed change in another browser tab.
 export async function notifyChange(page, workspaceId, userId, feature, id) {
   await page.evaluate(
     ({ workspaceId, userId, feature, id, membershipId }) => {

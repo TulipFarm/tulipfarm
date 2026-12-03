@@ -401,9 +401,7 @@ export function GoogleAccount({
           askShareKey(workspaceId),
           JSON.stringify(visible.list.filter(a => a.status === 'connected').map(a => a.integrationId)),
         );
-      } catch {
-        // Without storage the member can still share from the Share button.
-      }
+      } catch {}
       const { authorizationUrl } = await googleApi.begin(workspaceId, undefined, {
         ownership: 'personal',
         newAccount: true,

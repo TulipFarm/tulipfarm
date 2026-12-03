@@ -19,7 +19,6 @@ const toolResultSchema = z.strictObject({
   result: z.unknown(),
   sources: sourceDependenciesSchema,
   receiptId: z.uuid().optional(),
-  /** `files.read` images, which the inference loop shows after the tool results. */
   images: z.object({ label: z.string(), images: z.array(z.custom<ChatImagePart>()) }).optional(),
 });
 
@@ -33,9 +32,7 @@ export async function respondToConversation(
   timeZone: string | null = null,
   tools?: ToolInferenceContext & {
     sources: () => SourceDependency[];
-    /** Saves a finished tool round with every source the reply has used so far; see `beforeRound`. */
     checkpoint?: (sources: SourceDependency[]) => Promise<void>;
-    /** Whether these sources carry data from a connected MCP integration; see `webWithheld`. */
     mcpDerived?: (sources: SourceDependency[]) => Promise<boolean>;
   },
   retainedSources: SourceDependency[] = [],
@@ -49,11 +46,6 @@ export async function respondToConversation(
   let derived: { key: string; value: boolean } | undefined;
   const context = tools && {
     ...tools,
-    /**
-     * The summariser reads only this reply's own tool outputs, which the next model round would send anyway, and its
-     * notes stay in memory for this reply. It passes the same source check as every model request first, so a Slack or
-     * other external-context reply never summarises content its audience may no longer see.
-     */
     ...(summarise
       ? {
           compactToolResults: async (input: Parameters<typeof summarise>[0]) => {
@@ -73,8 +65,6 @@ export async function respondToConversation(
       : {}),
     ...(mcpDerived
       ? {
-          // Web tools send data out, so a round whose context holds MCP-derived data does not offer them. A failed check
-          // offers them as before: each web call still runs the egress check itself.
           webWithheld: async () => {
             sources.push(...tools.sources());
             const current = mergeSources(sources);

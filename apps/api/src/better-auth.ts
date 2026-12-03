@@ -16,7 +16,6 @@ export type AuthMethod = (typeof authMethods)[number];
 
 const loopbackHosts = ['127.0.0.1', 'localhost', '::1'];
 
-// Matches the development sign-in link gate: never in production, with real email, or off loopback.
 export function devSessionsAllowed(env: NodeJS.ProcessEnv = process.env) {
   return (
     env.NODE_ENV !== 'production' &&
@@ -27,12 +26,10 @@ export function devSessionsAllowed(env: NodeJS.ProcessEnv = process.env) {
   );
 }
 
-/** Local development signs the web app in as the mock dev user unless DEV_AUTO_SIGN_IN=false. */
 export function devAutoSignInAllowed(env: NodeJS.ProcessEnv = process.env) {
   return devSessionsAllowed(env) && env.DEV_AUTO_SIGN_IN?.trim().toLowerCase() !== 'false';
 }
 
-/** The methods AUTH_METHODS allows, or undefined when unset so each method follows its credentials. */
 function allowedAuthMethods(value = process.env.AUTH_METHODS) {
   if (!value?.trim()) return undefined;
   const methods = new Set<AuthMethod>();
@@ -47,7 +44,6 @@ function allowedAuthMethods(value = process.env.AUTH_METHODS) {
 }
 
 export function authConfig() {
-  // Read by presence only: the setting is retired, so the registry no longer declares it.
   if ('AUTH_EMAIL_PASSWORD' in process.env)
     throw new Error(
       'AUTH_EMAIL_PASSWORD was removed. Set AUTH_METHODS instead, for example AUTH_METHODS=password,google',
@@ -70,7 +66,6 @@ export function authConfig() {
   return {
     emailPassword: allows('password'),
     magicLink: allows('magic-link') && mailReady,
-    /** Methods AUTH_METHODS lists whose credentials are missing; they stay off. */
     unavailableMethods: [
       ...(allowed?.has('magic-link') && !mailReady ? (['magic-link'] as const) : []),
       ...(allowed?.has('google') && !googleReady ? (['google'] as const) : []),
@@ -94,12 +89,10 @@ export function authConfig() {
 const accountExists = () =>
   new APIError('CONFLICT', { code: 'ACCOUNT_EXISTS', message: 'An account already exists for this address.' });
 
-/** Whether this process can hand mail to the worker's transport; the same settings the worker reads. */
 export function emailTransportConfigured(env: NodeJS.ProcessEnv = process.env) {
   return Boolean(env.EMAIL_PROVIDER || env.ACS_CONNECTION_STRING || env.SMTP_HOST);
 }
 
-/** The web page that sets a new password with a reset token. */
 export function passwordResetURL(token: string) {
   const url = new URL('/login/reset-password', authConfig().webOrigin);
   url.searchParams.set('token', token);
@@ -116,12 +109,10 @@ export function createAuth(
     if (origin && !trusted.includes(origin)) throw new APIError('FORBIDDEN', { message: 'Untrusted sign-in origin.' });
     return createTurnstileVerifier(turnstileConfig(), origin ?? authConfig().webOrigin)(token);
   },
-  // Without a sender, /request-password-reset is disabled; the admin CLI issues reset links instead.
   sendResetPassword?: (data: { email: string; url: string }) => Promise<void>,
   invitationLinks: InvitationLinks = { current: null },
 ) {
   const config = authConfig();
-  // True when another user owns this address's canonical form, such as a@gmail.com for a+1@gmail.com.
   async function aliasOfAnotherUser(email: string) {
     const address = email.trim().toLowerCase();
     const result = await pool.query<{ exact: boolean }>(
@@ -157,7 +148,6 @@ export function createAuth(
     hooks: {
       before: createAuthMiddleware(async ctx => {
         if (ctx.path !== '/sign-in/magic-link' && !(config.emailPassword && passwordPaths.has(ctx.path))) return;
-        // The admin CLI asks for reset links in-process, with no browser request to challenge.
         if (ctx.path === '/request-password-reset' && !ctx.request) return;
         await verifyChallenge(ctx.headers?.get('x-captcha-response') ?? null, ctx.headers?.get('origin') ?? undefined);
         const email: unknown = ctx.body?.email;
@@ -172,7 +162,6 @@ export function createAuth(
             if (await aliasOfAnotherUser(user.email)) throw accountExists();
             return { data: { ...user, name: user.name.trim(), canonicalEmail: canonicalEmail(user.email) } };
           },
-          // Subscribers run in the background; their failures go to the error reporters.
           after: async user => {
             void emitHook('user.signed-up', { userId: user.id, email: user.email, name: user.name });
             identifyUser({ id: user.id, email: user.email });
@@ -181,7 +170,6 @@ export function createAuth(
         },
         update: {
           before: async user => {
-            // Google supplies an https photo URL; uploads are small data URLs.
             if (
               user.image != null &&
               !/^https:\/\/\S{1,2000}$/.test(user.image) &&
@@ -257,7 +245,6 @@ export function createAuth(
     },
     plugins: [
       magicLink({ expiresIn: 15 * 60, storeToken: 'hashed', sendMagicLink }),
-      // An invitation link signs in only where email sign-in links do.
       invitationSignIn(invitationLinks, config.magicLink),
     ],
   });

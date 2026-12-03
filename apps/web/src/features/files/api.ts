@@ -47,7 +47,6 @@ const localDay = (date: string) => {
   const [year = 0, month = 1, day = 1] = date.split('-').map(Number);
   return new Date(year, month - 1, day);
 };
-/** Local-day bounds, so a preset stays one cache key for the whole day. */
 export function libraryFilters(search: FilesSearch, today = new Date()): LibraryFilters {
   const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const daysAgo = (days: number) => new Date(midnight.getFullYear(), midnight.getMonth(), midnight.getDate() - days);
@@ -139,7 +138,6 @@ export function filesApi(workspaceId: string) {
       return libraryPageSchema.parse(await readJson(await send(`${base}/library?${search}`, { signal })));
     },
     read: async (id: string, signal: AbortSignal) => summary(await send(item(id), { signal })),
-    /** Readable items among `ids` (at most 100); missing or unreadable ids are left out. */
     summaries: async (ids: readonly string[], signal: AbortSignal) =>
       z
         .object({ items: z.array(fileSummarySchema) })
@@ -149,7 +147,6 @@ export function filesApi(workspaceId: string) {
       if (after) search.set('after', after);
       return fileSuggestionsPageSchema.parse(await readJson(await send(`${base}/suggestions?${search}`, { signal })));
     },
-    /** Readable files, most recently changed first. */
     recent: async (signal: AbortSignal, after?: string) =>
       fileSuggestionsPageSchema.parse(
         await readJson(await send(`${base}/recent${after ? `?${new URLSearchParams({ after })}` : ''}`, { signal })),
@@ -158,7 +155,6 @@ export function filesApi(workspaceId: string) {
     recordRecentUse: async (id: string) => {
       await send(`${item(id)}/recent-use`, { method: 'POST' });
     },
-    /** Readable, untrashed files and folders whose names contain the query, across the workspace. */
     search: async (query: string, signal: AbortSignal) =>
       z
         .object({ items: z.array(fileSummarySchema) })
@@ -200,10 +196,6 @@ export function filesApi(workspaceId: string) {
     move: async (id: string, parentId: string | null, fingerprint: string) => {
       await send(`${item(id)}/parent`, { method: 'PUT', body: { parentId, fingerprint } });
     },
-    /**
-     * Sends the bytes with XMLHttpRequest because fetch reports no upload progress. `progress` receives bytes sent so far;
-     * aborting `signal` aborts the request, which the server treats as a cancelled upload.
-     */
     upload(
       id: string,
       file: File,
@@ -235,9 +227,7 @@ export function filesApi(workspaceId: string) {
             let body: unknown = null;
             try {
               body = JSON.parse(xhr.responseText);
-            } catch {
-              /* A proxy can answer with a non-JSON error page. */
-            }
+            } catch {}
             if (xhr.status >= 200 && xhr.status < 300) {
               const parsed = fileSummarySchema.safeParse(body);
               if (parsed.success) resolve(parsed.data);
@@ -280,13 +270,11 @@ export type { FileSummary };
 export const roleLabels: Record<FileRole, string> = { viewer: 'Can view', editor: 'Can edit', manager: 'Can manage' };
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }),
   time = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
-/** A modified time for display. Files added before modified times were recorded have none, shown as unknown rather than their created time. */
 export function modifiedText(at: string | null, today = new Date()) {
   if (at === null) return 'unknown';
   const date = new Date(at);
   return date.toDateString() === today.toDateString() ? time.format(date) : day.format(date);
 }
-/** Where a search result sits. A top-level item names My files only for its owner; another owner's top level adds nothing. */
 export function place(
   item: Pick<LibraryItem, 'parentId' | 'parentName' | 'creatorMembershipId'>,
   membershipId: string,
@@ -298,7 +286,6 @@ export function place(
 export const errorMessage = (error: unknown, fallback: string) =>
   error instanceof TableRequestError ? error.message : fallback;
 
-/** The stable address of an item. Opening it still requires access. */
 export function fileUrl(workspaceSlug: string, item: Pick<FileSummary, 'id' | 'kind'>) {
   const path = `/${encodeURIComponent(workspaceSlug)}/files`;
   return new URL(item.kind === 'folder' ? `${path}?folder=${item.id}` : `${path}/${item.id}`, window.location.origin)
@@ -335,11 +322,6 @@ function editCachedItem(
   if (!shows(query.section)) return data;
   return editListedIn(editListedIn(data, 'items', id, edit), 'breadcrumbs', id, item => edit(item) ?? item);
 }
-/**
- * Shows `edit` on each item in every cached library page in a section `shows` accepts, the sidebar, and the
- * item's own read before the server confirms it. `edit` returning null removes the item from lists. Undo
- * when the write fails, and report the change either way.
- */
 export function useFilesOptimism() {
   const optimistic = useOptimisticUpdate();
   return useCallback(

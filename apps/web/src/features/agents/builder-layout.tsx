@@ -47,7 +47,6 @@ export function AgentBuilderLayout({
   onPreviewOpenChange: (open: boolean) => void;
   disabled: boolean;
   onSubmit: () => 'invalid' | void;
-  /** Narrow host such as the chat canvas: always show step tabs, and leave the summary to the Review step. */
   compact?: boolean | undefined;
 }) {
   const wideWindow = useSyncExternalStore(

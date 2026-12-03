@@ -124,17 +124,12 @@ async function handAddedMembers(tx: AgentTransaction): Promise<MemberCandidate[]
   return people;
 }
 
-/**
- * Active members with the name and email from the workspace's Members table. A member whose profile has not been
- * projected yet, or a workspace without the table, reads as "Unnamed member" with no email.
- */
 export async function activeMembers(tx: AgentTransaction, membershipIds?: readonly string[]): Promise<MemberSummary[]> {
   return (await activeMemberRecords(tx, membershipIds)).map(
     ({ photo: _photo, memberId: _memberId, ...member }) => member,
   );
 }
 
-/** Active members as {@link activeMembers} reads them, plus each one's Members table photo path, if any. */
 export async function activeMemberProfiles(tx: AgentTransaction, membershipIds?: readonly string[]) {
   return (await activeMemberRecords(tx, membershipIds)).map(({ memberId: _memberId, ...member }) => member);
 }
@@ -248,7 +243,6 @@ const invitationRows = z.array(
   }),
 );
 
-/** Email invitations nobody has accepted yet, the latest per address, as Members lists them; newest first. */
 async function openInvitations(tx: AgentTransaction, teams: ReadonlyMap<string, string>) {
   const invitations = relation(tx, 'tf_invitations');
   const rows = invitationRows.parse(
@@ -323,7 +317,6 @@ export async function findMembers(
   });
 
   const allTeams = await workspaceTeams(tx);
-  // A query naming several teams, such as "QA Editors and QA Readers", finds each team it names.
   const teams = provider
     ? []
     : allTeams.filter(
@@ -332,7 +325,6 @@ export async function findMembers(
           [team.name, teamName(team.name)].some(name => name.length >= 3 && needle.includes(name.toLocaleLowerCase())),
       );
   const admin = (await currentMember(tx, actor)).role === 'admin';
-  // Every open invitation regardless of the query: a question about a team's invitees is also about the workspace's.
   const invitations = admin ? await openInvitations(tx, new Map(allTeams.map(team => [team.teamId, team.name]))) : null;
   const enrollments = z
     .array(z.object({ team_id: z.uuid(), membership_id: z.uuid(), role: z.enum(['member', 'manager']) }))

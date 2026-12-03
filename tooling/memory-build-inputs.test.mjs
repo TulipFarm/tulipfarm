@@ -14,7 +14,6 @@ const packages = [
   ['@tulipfarm/api', 'apps/api'],
   ['@tulipfarm/worker', 'apps/worker'],
 ];
-// The worker also prebuilds its Temporal workflow bundles from the compiled output.
 const buildSteps = { '@tulipfarm/worker': ['scripts/bundle-workflows.mjs'] };
 
 function sourceFiles(directory, prefix = 'src') {

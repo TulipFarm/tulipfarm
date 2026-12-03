@@ -8,7 +8,6 @@ import { authenticateRoutes } from './authenticated-routes.ts';
 import { requestBoundaryError } from './security.ts';
 import { routeValidation } from './route-validation.ts';
 
-/** The people and agents a row's actor fields can name. */
 export function registerActors(
   app: FastifyInstance,
   dependencies: {

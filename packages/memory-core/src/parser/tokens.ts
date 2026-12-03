@@ -1,16 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { crc32 } from 'node:zlib';
 
-/**
- * Media and boundaries are marked in the source with plain alphanumeric tokens that AnyDoc copies verbatim.
- * Each token is then replaced in AnyDoc's Markdown with a block of its own.
- */
 export class TokenSet {
   readonly #nonce = randomBytes(6).toString('hex');
   readonly #blocks = new Map<string, string>();
   #count = 0;
 
-  /** Creates a token whose Markdown block is set now or later with `set`. */
   create(block = ''): string {
     const token = `TFMEDIA${this.#nonce}x${this.#count++}TF`;
     this.#blocks.set(token, block);
@@ -29,11 +24,6 @@ export class TokenSet {
     return this.#blocks.has(token);
   }
 
-  /**
-   * Replaces tokens in Markdown. A token alone on a line becomes its block in place; a token inside a paragraph,
-   * table, list or quote is removed and its block is placed after that block. Only the first occurrence of a token
-   * counts; tokens that AnyDoc lost are returned so the caller can append their blocks.
-   */
   place(markdown: string, seen: Set<string>): string {
     const pattern = this.pattern;
     const output: string[] = [];
@@ -87,7 +77,6 @@ export class TokenSet {
       .replace(/^\n+/, '');
   }
 
-  /** Blocks of the given tokens that were never placed, in creation order. */
   missing(tokens: Iterable<string>, seen: Set<string>): string[] {
     const result: string[] = [];
     for (const token of tokens) {
@@ -107,7 +96,6 @@ export function appendBlocks(markdown: string, blocks: string[]): string {
   return `${base ? `${base}\n\n` : ''}${extra.join('\n\n')}\n`;
 }
 
-/** Writes an uncompressed ZIP archive, used to hand rewritten packages to AnyDoc. */
 export function storeZip(parts: Map<string, Buffer>): Buffer {
   const locals: Buffer[] = [];
   const central: Buffer[] = [];

@@ -3,16 +3,8 @@ import { modelApiSupported, modelCapabilitiesSchema, modelProviderSchema } from 
 import { featureFlagNames, featureFlags } from './feature-flags.ts';
 import { modelFamilyIdSchema, modelIdentifierSchema } from './model-identifier.ts';
 
-// The model catalog file: every model a deployment serves, how each is reached, what it costs, and which one is the
-// default. The app validates it at startup; `schemas/model-catalog.v1.json` is generated from this module.
-
 export const modelCatalogSchemaUrl = 'https://tulipfarm.ai/schemas/model-catalog.v1.json';
 
-/**
- * Background features that use a model nobody chose. Without a model that has the role, titles come from the chat's
- * model, completion checks use the active chat model, table search, recommendations, the chat fallback and image
- * recognition in Knowledge documents are off, and the other features use the default model.
- */
 export const modelCatalogRoles = Object.freeze([
   'title',
   'compaction',
@@ -28,7 +20,6 @@ export const modelCatalogRoles = Object.freeze([
 ] as const);
 export type ModelCatalogRole = (typeof modelCatalogRoles)[number];
 
-/** Environment variables a provider reads when the catalog does not name others. */
 export const modelProviderDefaults = Object.freeze({
   anthropic: { apiKeyEnv: 'ANTHROPIC_API_KEY', endpointEnv: 'ANTHROPIC_BASE_URL' },
   openai: { apiKeyEnv: 'OPENAI_API_KEY', endpointEnv: 'OPENAI_BASE_URL' },
@@ -39,16 +30,8 @@ export const modelProviderDefaults = Object.freeze({
 type BuiltInProvider = keyof typeof modelProviderDefaults;
 const builtInProviders = Object.keys(modelProviderDefaults) as BuiltInProvider[];
 
-/**
- * The built-in route provider for a member's own ChatGPT plan. It has no key: each request uses the credential of the
- * member who connected ChatGPT.
- */
 export const chatGptProvider = 'chatgpt';
 
-/**
- * Built-in route providers that run on a member's own subscription plan. Each has no deployment key: each request uses
- * the credential of a member who connected that plan.
- */
 export const subscriptionPlanProviders = Object.freeze({
   chatgpt: { label: 'ChatGPT' },
   claude: { label: 'Claude' },
@@ -59,10 +42,6 @@ export const subscriptionPlanProviderNames = Object.keys(subscriptionPlanProvide
 export const isSubscriptionPlanProvider = (provider: string): provider is SubscriptionPlanProvider =>
   Object.hasOwn(subscriptionPlanProviders, provider);
 
-/**
- * Built-in route providers that run on a member's own API key (BYOK). Unmetered on TulipFarm credits; each request
- * uses the member's (or shared) encrypted API key and, for `byok-openai-compatible`, their configured endpoint.
- */
 export const byokProviders = Object.freeze({
   'byok-anthropic': { label: 'Anthropic API', wire: 'anthropic' as const },
   'byok-openai': { label: 'OpenAI API', wire: 'openai' as const },
@@ -75,10 +54,6 @@ export const byokProviderNames = Object.keys(byokProviders) as ByokProvider[];
 export const isByokProvider = (provider: string): provider is ByokProvider => Object.hasOwn(byokProviders, provider);
 export const byokWireProvider = (provider: ByokProvider) => byokProviders[provider].wire;
 
-/**
- * All member-connected model providers (subscription plans and BYOK API keys). Each has no deployment key: requests
- * use the credential of a member who connected it (or shared it) and spend no workspace credits.
- */
 export const planProviders = Object.freeze({
   ...subscriptionPlanProviders,
   ...byokProviders,
@@ -139,7 +114,6 @@ const rateSchema = z
 
 const tokenLimit = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 
-/** Image input limits for an `imageInput` model that does not state its own. */
 export const defaultImageInputLimits = Object.freeze({ imageInputTokens: 1600, maxImageBytes: 5 * 1024 * 1024 });
 
 const routeSchema = z
@@ -266,7 +240,6 @@ const modelSchema = z
 
 export const imageModelApis = Object.freeze(['openai-images', 'xai-images', 'gemini-images'] as const);
 export type ImageModelApi = (typeof imageModelApis)[number];
-/** Provider types that speak each image API. */
 export const imageModelApiProviders: Readonly<Record<ImageModelApi, readonly string[]>> = Object.freeze({
   'openai-images': ['openai', 'azure', 'openai-compatible'],
   'xai-images': ['xai'],
@@ -393,7 +366,6 @@ function rateProblems(rates: readonly z.infer<typeof rateSchema>[]): Issue[] {
 const providerType = (catalog: CatalogShape, key: string) =>
   isPlanProvider(key) ? key : (catalog.providers[key]?.type ?? builtInProviders.find(name => name === key));
 
-/** A model's `fallback` names another chat model, offered to every workspace, and following them never loops. */
 function fallbackProblems(catalog: CatalogShape): Issue[] {
   const issues: Issue[] = [];
   const models = new Map(catalog.models.map(model => [model.id, model]));
@@ -434,7 +406,6 @@ function fallbackProblems(catalog: CatalogShape): Issue[] {
   return issues;
 }
 
-/** Rules across entries that JSON Schema cannot state. */
 function catalogProblems(catalog: CatalogShape): Issue[] {
   const issues: Issue[] = [];
   for (const [key, provider] of Object.entries(catalog.providers)) {
@@ -584,7 +555,6 @@ export type ModelCatalogFile = z.infer<typeof modelCatalogFileSchema>;
 export type ModelCatalogFileModel = ModelCatalogFile['models'][number];
 export type ModelCatalogFileImageModel = ModelCatalogFile['imageModels'][number];
 
-/** The published JSON Schema. Cross-entry rules, such as one default and unique roles, are enforced only by the validator. */
 export function modelCatalogJsonSchema() {
   return {
     ...z.toJSONSchema(catalogShape, { target: 'draft-2020-12', io: 'input' }),

@@ -13,12 +13,10 @@ const retryMs = 5 * 60_000;
 type Logger = { warn: (details: object, message: string) => void };
 type Source = { token: string } | { command: string };
 
-/** The machine-wide development file, outside every checkout so each worktree's stack shares it. */
 export function devPlansFile(env: NodeJS.ProcessEnv = process.env) {
   return env.TULIPFARM_DEV_ENV_FILE?.trim() || join(homedir(), '.tulipfarm', 'dev.env');
 }
 
-/** `TULIPFARM_DEV_PLAN_<PROVIDER>_TOKEN`, or `_TOKEN_COMMAND` printing one, from the process env or the dev file. */
 export function devPlanSources(env: NodeJS.ProcessEnv = process.env, file = devPlansFile(env)) {
   let values: Record<string, string | undefined> = {};
   try {
@@ -38,11 +36,6 @@ export function devPlanSources(env: NodeJS.ProcessEnv = process.env, file = devP
   return sources;
 }
 
-/**
- * Local development only: connects each member's own Claude or Copilot plan from a token on this machine the first
- * time their model catalog loads, so a fresh database or workspace offers plan models without signing in again.
- * Undefined outside local development or when no token is configured.
- */
 export function createDevPlans(
   plans: Partial<Record<TokenPlanProvider, TokenPlan | null>>,
   log: Logger,

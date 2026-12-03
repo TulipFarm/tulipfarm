@@ -140,12 +140,9 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
 
       await page.goto(`${origin}/condition-step-proof/workflows`);
       await page.getByRole('link', { name: 'Big order check', exact: true }).click();
-      // Workflows are read-only on this page and change through chat, so the condition is described in the
-      // definition's step details rather than in an editor.
       const definition = page.getByRole('region', { name: 'Workflow definition' });
       await definition.getByRole('button', { name: 'Steps', exact: true }).click();
       const steps = definition.getByRole('list', { name: 'Workflow steps' });
-      // The trigger is listed first, then all four steps, including the one outside both branches.
       assert.equal(await steps.getByRole('listitem').count(), 5);
       await steps.getByRole('button', { name: /Check a condition/ }).click();
       const details = definition.getByRole('region', { name: 'Step details' });

@@ -167,7 +167,6 @@ export function createSlackKnowledge({
       return operation(tx, actor);
     });
   }
-  /** Read-only callbacks take the workspace authorization lock shared, so they never queue behind or block other reads. */
   function memberRead<T>(workspaceId: string, userId: string, operation: (tx: Tx, actor: HumanActor) => Promise<T>) {
     return memberTransaction(workspaceId, userId, operation, false);
   }
@@ -396,7 +395,6 @@ export function createSlackKnowledge({
     );
     await invalidate(tx, sourceId, conversationId);
   }
-  // Copies a still-current authoritative conversation check onto each current document revision. Expiry is never extended.
   async function project(tx: Tx, sourceId: string, conversationId: string, membershipId?: string, documentId?: string) {
     await tx.client.query(
       `INSERT INTO ${table(tx, 'access_proofs')} (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at)
@@ -492,7 +490,6 @@ export function createSlackKnowledge({
       true,
     );
   }
-  // One authoritative membership check with the reader's own linked Slack identity. Failures never renew evidence.
   async function check(
     workspaceId: string,
     actor: HumanActor,
@@ -689,12 +686,7 @@ export function createSlackKnowledge({
       return rows.map(row => ({ workspaceId, sourceId: row.source_id, generation: row.generation }));
     });
   }
-  // Lease tokens, each with the owner it last authorized. One token covers one batch: a page or one sweep of items.
   const authorized = new Map<string, string>();
-  /**
-   * Sync steps take the shared workspace lock and fence on the source row, so they never queue other requests in the
-   * workspace. The owner's membership and source access are checked once per batch, not once per step.
-   */
   async function fenced<T>(
     work: SlackKnowledgeWork,
     token: string,
@@ -955,7 +947,6 @@ export function createSlackKnowledge({
       if (s.generation !== work.generation || !['active', 'paused'].includes(s.state)) return 'stale' as const;
       if (s.lease_token) return 'busy' as const;
       if (s.next_attempt_at.getTime() > clock.now()) return 'busy' as const;
-      // Another worker may claim under the shared lock at the same time; only one conditional update wins.
       const claimed = await tx.client.query(
         `UPDATE ${table(tx, 'slack_sources')} SET lease_token=$2,lease_until=clock_timestamp()+interval '15 minutes',sync_state=CASE WHEN $3 THEN sync_state ELSE 'syncing' END WHERE source_id=$1 AND generation=$4 AND lease_token IS NULL`,
         [s.source_id, token, s.state === 'paused', s.generation],

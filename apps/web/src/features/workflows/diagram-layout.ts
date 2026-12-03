@@ -39,7 +39,6 @@ export function workflowLayout(nodes: WorkflowDiagramNode[], gates: ReadonlyMap<
   const predecessors = new Map<string, WorkflowDiagramNode[]>();
   for (const [index, node] of nodes.entries()) {
     const earlier = nodes.slice(0, index).filter(previous => compatible(previous.id, node.id));
-    // Only mutually exclusive steps share a row. Compatible work retains definition order.
     const rank = earlier.length ? Math.max(...earlier.map(previous => ranks.get(previous.id)!)) + 1 : 0;
     ranks.set(node.id, rank);
     node.position = { x: lanes.get(node.id)!.x, y: rank * 192 };

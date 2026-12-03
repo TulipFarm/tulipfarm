@@ -66,9 +66,7 @@ export function loadStoredRecents(workspaceId: string): StoredRecentEntry[] {
 export function saveStoredRecents(workspaceId: string, entries: StoredRecentEntry[]) {
   try {
     window.localStorage.setItem(recentsStorageKey(workspaceId), JSON.stringify(entries.slice(0, 4)));
-  } catch {
-    // Storage may be unavailable in private browsing; ignore quietly.
-  }
+  } catch {}
 }
 
 export function matchesWords(text: string, words: string[]): boolean {

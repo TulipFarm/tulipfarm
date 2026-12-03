@@ -195,7 +195,6 @@ if (githubMockEnabled) {
           ...item,
           state: 'active',
           failure: null,
-          // An all-repositories source keeps forks as excluded rows.
           excluded: everything && !!item.fork,
           status: everything && item.fork ? 'excluded' : 'active',
           indexedBy: null,

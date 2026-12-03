@@ -24,11 +24,6 @@ const pullSchema = z.object({ number: z.number().int().positive(), html_url: z.s
 
 type Account = { token: string; login: string; id: string };
 
-/**
- * The member's GitHub account for the step, among their accounts on for coding: the login it names when that one is on
- * for coding, else the first that can push to the repository, or, without a pull request, read it. A named account on
- * for coding that cannot do so gives null instead of another account.
- */
 export async function repositoryAccount(
   accounts: ReturnType<typeof createGitHubAccounts>,
   workspaceId: string,
@@ -76,7 +71,6 @@ export async function openPullRequest(
     const pull = pullSchema.parse(await response.json());
     return { number: pull.number, url: pull.html_url };
   }
-  // A retried job finds the pull request it opened before.
   const owner = job.repository.split('/')[0]!;
   const existing = await fetch(
     `${github}/repos/${job.repository}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`,
@@ -107,7 +101,6 @@ function failure(outcome: CodingJobOutcome): CodingStepResult | null {
   };
 }
 
-/** The activities that run workflow coding steps, outside the workflow's short advance activity. */
 export function createWorkflowCodingActivities(
   runtime: ConversationRuntime,
   backend: ExecutionBackend,
@@ -171,7 +164,6 @@ export function createWorkflowCodingActivities(
     if (failed) return failed;
     let pullRequest: { number: number; url: string } | null = null;
     if (branch && outcome.pushed && outcome.base) {
-      // A run cancelled while the agent worked keeps its pushed branch but gets no pull request.
       if (!(await workflows.codingJob(workspaceId, runId, stepId, jobId))) return null;
       const body = [
         Array.from(outcome.message).slice(0, 60000).join('') || 'A coding agent made these changes.',
@@ -219,7 +211,6 @@ export function createWorkflowCodingActivities(
   };
 }
 
-/** Starts one `workflowCodingStepV1` workflow per job; starting it again while it runs or after it ran changes nothing. */
 export function createWorkflowCodingDispatcher() {
   const connection = Connection.lazy(temporalConnectionOptions());
   const client = new Client({ connection, namespace: process.env.TEMPORAL_NAMESPACE ?? 'default' });
@@ -237,7 +228,6 @@ export function createWorkflowCodingDispatcher() {
           }),
         );
       } catch (error) {
-        // The job already ran; its result is on the step.
         if (error instanceof Error && error.name === 'WorkflowExecutionAlreadyStartedError') return;
         log('warn', 'activity', 'call_failed', { operation: 'workflow.coding.dispatch', outcome: 'error' });
         throw error;

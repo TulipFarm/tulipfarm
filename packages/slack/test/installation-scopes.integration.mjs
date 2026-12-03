@@ -7,7 +7,6 @@ import { createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/
 import { workspaceTableMigrations } from '../../workspaces/src/table-migrations.ts';
 import { createSlackInstallations, createSlackInbox, slackCredentialCipher } from '../src/index.ts';
 
-/** Bot scopes every installation asks for beyond the configured ones. */
 const extraScopes = ['files:read', 'files:write', 'canvases:write', 'assistant:write', 'reactions:read', 'emoji:read'];
 
 async function installationFixture() {
@@ -126,12 +125,10 @@ test('an installation without the extra scopes asks for them and keeps working u
       assert.equal(url.searchParams.get('scope'), ['chat:write', ...extraScopes].join(','));
       return url.searchParams.get('state');
     };
-    // Slack granting only the configured scopes still activates it: shared files go unread, nothing else stops.
     assert.equal((await installations.complete('code', await start(), 'scope-session', f.w.userId)).state, 'active');
     const attention = await installations.status(f.w.id, f.w.userId);
     assert.equal(attention.state, 'permissions-required');
     assert.deepEqual(attention.missingScopes, extraScopes);
-    // An installation that has files:read still asks for the rest, such as files:write for image delivery.
     granted = { ...token, scope: 'chat:write,files:read' };
     assert.equal((await installations.complete('code', await start(), 'scope-session', f.w.userId)).state, 'active');
     const partial = await installations.status(f.w.id, f.w.userId);
@@ -292,7 +289,6 @@ test('a new installation is open to every member and managed by every admin unti
     const url = new URL((await installations.begin(f.w.id, members.member, 'member-session')).url);
     await installations.complete('code', url.searchParams.get('state'), 'member-session', members.member);
 
-    // Any member may connect Slack; once connected every member may use it and every admin may manage it.
     const asReader = await installations.status(f.w.id, members.reader);
     assert.equal(asReader.state, 'active');
     assert.equal(asReader.canManage, false);

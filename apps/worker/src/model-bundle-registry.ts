@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { modelBundleStore } from '@tulipfarm/agents/model-bundles';
 import { log } from '@tulipfarm/observability';
 
-/** Model bundle store over the authoring registry login, which may only call the bundle routines. */
 export function createModelBundleRegistry(env: NodeJS.ProcessEnv = process.env) {
   const pool = new Pool({
     connectionString: z.url().parse(env.WORKSPACE_AUTHORING_DATABASE_URL),

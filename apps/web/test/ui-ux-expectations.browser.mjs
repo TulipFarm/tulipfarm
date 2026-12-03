@@ -129,7 +129,6 @@ async function open(path) {
   return { page, errors, state, close: () => context.close() };
 }
 
-// Records the screen even when an assertion fails, so a baseline run still produces its "before" evidence.
 async function evidence(page, name, check) {
   try {
     await check();
@@ -176,7 +175,6 @@ test('the inbox keeps its own title while the next page is still loading', async
   await search.getByRole('option', { name: /^My agent tasks/ }).click();
   await page.waitForURL(`${origin}/acme/agent-tasks`);
   await evidence(page, 'a18-inbox-leaving', async () => {
-    // The lazy page shows the router's pending state, which has no page title (cloud 5e16bb45 #346, router.tsx:487-488).
     await page.getByRole('status').filter({ hasText: 'Opening TulipFarm…' }).waitFor();
     assert.deepEqual(await page.getByRole('heading', { level: 1 }).allTextContents(), []);
   });

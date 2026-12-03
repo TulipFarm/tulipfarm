@@ -14,7 +14,6 @@ import {
 import { keepBackedSearch } from './fake-keep.mjs';
 import { createFiles } from '@tulipfarm/files';
 
-// Search has a bounded 1.95 second deadline. Retry only the storage deadline so host load cannot hide an authorization result.
 async function bounded(operation) {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -62,7 +61,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       });
       for (const work of await local.due(ws.id)) assert.equal((await local.process(work)).disposition, 'ready');
 
-      // Atlassian identities by TulipFarm user; accounts by Atlassian identity.
       const people = new Map([[ws.userId, 'owner-aaid']]);
       const accounts = new Map();
       const everyone = () => new Set(['owner-aaid', 'reader-aaid', 'admin-aaid']);

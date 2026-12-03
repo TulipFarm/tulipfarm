@@ -5,10 +5,8 @@ import { captureException, log, startTelemetry } from '@tulipfarm/observability'
 import { buildInfo } from './build-info.ts';
 import { apiRole, apiTelemetryService } from './api-role.ts';
 
-// Fails startup on an invalid TULIPFARM_API_ROLE, even when no sweep is registered to read it.
 const role = apiRole();
 const service = apiTelemetryService(role);
-// Bare package names in TULIPFARM_EXTENSIONS resolve from this app.
 await startExtensions('api', { resolve: specifier => import.meta.resolve(specifier), service });
 try {
   configuredExecutionBackend(executionConfiguration());
@@ -17,14 +15,11 @@ try {
   throw error;
 }
 const telemetry = startTelemetry(buildInfo, { serviceName: service });
-// The jobs process serves only health checks, so it skips loading and registering the request routes.
 const buildApp = role === 'jobs' ? (await import('./jobs-app.ts')).buildJobsApp : (await import('./app.ts')).buildApp;
 const { logUnconfiguredIntegrations } = await import('./integration-status.ts');
 
-// Fails startup on an invalid model catalog or provider environment.
 const { loadModelCatalog } = await import('@tulipfarm/config');
 const { publicGuideWarnings } = await import('./public-guide-model.ts');
-// Fails startup on removed Firecrawl settings or an invalid public web endpoint.
 const { publicWebConfiguration } = await import('@tulipfarm/config/public-web');
 publicWebConfiguration();
 for (const msg of [...loadModelCatalog().warnings, ...publicGuideWarnings()])

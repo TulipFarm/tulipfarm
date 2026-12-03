@@ -5,21 +5,15 @@ import { EmailSection } from '../components/ui/email-section.tsx';
 import { EmailShell } from '../components/ui/email-shell.tsx';
 import { EmailStrong, EmailText } from '../components/ui/email-text.tsx';
 
-/** `low`: 90% of granted credits used. `grace`: the balance reached zero and grace credits are in use. `stopped`: nothing left. */
 export type CreditAlertLevel = 'low' | 'grace' | 'stopped';
 
 export interface CreditAlertEmailProps {
   level: CreditAlertLevel;
   workspaceName: string;
-  /** The true balance in credits; below zero while grace credits are in use. */
   available: number;
-  /** Credits granted so far, or null when not tracked. */
   granted: number | null;
-  /** How far below zero the workspace may spend, in credits, or null without grace. */
   grace: number | null;
-  /** Settings → Usage for the workspace. */
   url: string;
-  /** Where admins write to add credits; without one the button opens Settings → Usage. */
   supportEmail?: string | null;
 }
 

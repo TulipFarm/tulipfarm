@@ -23,7 +23,6 @@ const tablesKey = firstPage('tables', { search: z.null(), sort: z.string().nulla
 const skillsKey = firstPage('skills', { search: z.literal(''), view: z.string() });
 const appsKey = z.tuple([z.literal('apps'), z.literal('list')]);
 const knowledgeKey = z.tuple([z.literal('knowledge'), z.literal('personal')]);
-// The Tasks board: which table holds the workspace's tasks, its newest rows, agent progress and task keys.
 const id = z.string().min(1);
 const tasksTableKey = z.tuple([z.literal('tasks-table'), id]);
 const taskBoardRowsKey = z.tuple([
@@ -37,7 +36,6 @@ const taskBoardRowsKey = z.tuple([
 const taskActivityKey = z.tuple([z.literal('task-board'), z.literal('activity'), id]);
 const taskKeysKey = z.tuple([z.literal('tasks'), z.literal('keys'), id]);
 const actorsKey = z.tuple([z.literal('tables'), z.literal('actors'), id]);
-// Unsearched, unfiltered first pages of a files section, at its root or in a folder.
 const filesKey = z.tuple([
   z.literal('files'),
   z.literal('library'),
@@ -53,10 +51,6 @@ const filesKey = z.tuple([
   }),
 ]);
 
-/**
- * The first page of each top-level list, so opening a list after a reload shows the last answer
- * while the network refreshes it. Searches, later pages and filtered views stay memory-only.
- */
 export const persistedListReads: PersistedRead[] = [
   { name: 'agents', limit: 2, match: matches(agentsKey), schema: agentListSchema },
   { name: 'agent-context', limit: 1, match: matches(agentContextKey), schema: agentContextSchema },

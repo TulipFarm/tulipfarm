@@ -115,7 +115,6 @@ function invitationToken(url: string) {
   return token;
 }
 
-// Email invitations must name the Workspace Members record the person will be linked to.
 async function ensureWorkspaceMemberRecord(
   context: SeedContext,
   workspace: ManifestWorkspace,
@@ -144,7 +143,6 @@ async function ensureWorkspaceMemberRecord(
   return recordId;
 }
 
-// Members join through the real invitation path so audit rows, redemptions, and identity checks match production.
 export async function ensureMember(
   context: SeedContext,
   workspace: ManifestWorkspace,

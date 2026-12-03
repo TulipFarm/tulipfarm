@@ -50,7 +50,6 @@ for (const { label, format, route } of routes)
             offered.some(tool => tool.name === name),
             name,
           );
-        // The memory rules travel with the memory tool, so every route that offers it carries them.
         const edit = offered.find(tool => tool.name === 'memory_edit').description;
         assert.match(
           edit,

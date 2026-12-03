@@ -288,7 +288,6 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await setTimeout(200);
   assert.equal(governanceReads, beforeFocus, 'focus does not refresh governance');
-  // Access that may be out of date blocks new changes until it reloads, and keeps the draft.
   readStatus = 503;
   await refreshGovernance();
   await page.getByText('Access shown here may be out of date.', { exact: false }).waitFor();
@@ -302,7 +301,6 @@ try {
       button => button.textContent === 'Create team' && !button.disabled,
     ),
   );
-  // An unconfirmed create keeps the dialog and retries with the same id, so it never makes two teams.
   writeFails = true;
   const failedTeamWrite = page.waitForResponse(
     response =>
@@ -360,7 +358,6 @@ try {
     0,
   );
 
-  // A team's access policies: one dialog per table, saved once.
   const listsBeforeNavigation = workspaceLists;
   await page.goto(`${origin}/acme/teams/${operations.id}`);
   await page.getByRole('heading', { name: 'Operations', exact: true }).waitFor();
@@ -383,14 +380,12 @@ try {
   assert.ok(workspaceLists >= listsBeforeNavigation);
   const policies = page.getByRole('table', { name: 'Access policies for Operations' });
   await policies.getByText('Invoices', { exact: true }).waitFor();
-  // A save that isn't confirmed keeps the dialog open with the choices, and changes nothing.
   writeFails = true;
   await page.getByRole('button', { name: 'Actions for the policy on Invoices for Operations', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Edit the policy on Invoices for Operations', exact: true }).click();
   await dialog.getByRole('heading', { name: 'Edit policy for Operations' }).waitFor();
   await dialog.getByRole('checkbox', { name: 'Delete rows', exact: true }).click();
   await dialog.getByRole('button', { name: 'Save policy', exact: true }).click();
-  // The failed save is read back at once, so the "checking" notice can be brief; wait for the outcome.
   await dialog
     .getByText(
       'Your change wasn’t saved. The policy for Operations on Invoices is unchanged: Read rows, Create rows. Try again.',
@@ -415,7 +410,6 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Create a policy', exact: true }).count(), 0);
   readStatus = 200;
 
-  // Invites are rows in the Members table, with their actions in the row's menu.
   await page.goto(`${origin}/acme/members/invite`);
   await page.getByRole('combobox', { name: 'Email addresses', exact: true }).fill('ivy@example.com,');
   await page.getByRole('button', { name: 'Invite', exact: true }).click();
@@ -429,7 +423,6 @@ try {
   await page.getByRole('menuitem', { name: 'Copy invite link for ivy@example.com', exact: true }).click();
   await status.getByText('Copied the invite link for ivy@example.com.', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `${origin}/invite?token=${invitationToken}`);
-  // The resend is confirmed even when the list can't refresh: the old invite is replaced in place.
   invitationReadFails = true;
   await actions.click();
   await page.getByRole('menuitem', { name: 'Resend invite to ivy@example.com', exact: true }).click();
@@ -439,7 +432,6 @@ try {
   assert.equal(await table.getByText('ivy@example.com', { exact: true }).count(), 1);
   invitationReadFails = false;
   await workspaceChange(page, workspaceId, 'ada', [['governance', 'invitations']]);
-  // A read that started before a revoke can't bring the revoked invite back.
   const stale = {
     started: Promise.withResolvers(),
     release: Promise.withResolvers(),
@@ -452,7 +444,6 @@ try {
   await page.getByRole('menuitem', { name: 'Revoke invite for ivy@example.com', exact: true }).click();
   await confirm.getByRole('button', { name: 'Revoke invite', exact: true }).click();
   await confirm.waitFor({ state: 'hidden' });
-  // Ivy stays in Members without an account once the invite is revoked.
   const ivy = table.getByRole('row').filter({ has: page.getByText('ivy@example.com', { exact: true }) });
   await ivy.getByText('No account', { exact: true }).waitFor();
   stale.release.resolve();
@@ -460,7 +451,6 @@ try {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await ivy.count(), 1);
   assert.equal(await ivy.getByText('Pending', { exact: true }).count(), 0);
-  // More than one page of open invites.
   invitations = Array.from({ length: 101 }, (_, index) => ({
     id: randomUUID(),
     kind: 'email',
@@ -504,7 +494,6 @@ try {
   assert.equal(await invitedEmail.isEditable(), false);
   assert.equal(await page.getByRole('heading', { name: 'Sign in before joining' }).count(), 0);
   assert.equal(linkSignIns, 0, 'The link never signs in to an existing account');
-  // A sign-in that loses its redirect lands on the root, which returns to the invitation opened in this browser.
   signedOut = false;
   await page.goto(`${origin}/`);
   await page.waitForURL(`${origin}/acme`);

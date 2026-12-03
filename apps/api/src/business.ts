@@ -41,7 +41,6 @@ export function protectWorkspaceRequests(
   app.addHook('onRequest', async (request, reply) => {
     if (!protectedRequest(request)) return;
     reply.header('Cache-Control', 'no-store');
-    // Signed-in requests read the workspace credential alongside the session instead of after it.
     const params = workspaceParams.safeParse(request.params);
     if (params.success && request.headers.cookie) runtime.prefetchCredential?.(params.data.workspaceId.toLowerCase());
     const session = await requestSession(request, auth);

@@ -46,13 +46,11 @@ import {
 import { SocialError } from './credentials.ts';
 import { bindMedia, requireBoundMedia } from './media.ts';
 
-/** Checks that `actor` may read every source, as a chat answer's reader must (PRODUCT 20). */
 export type SourceCheck = (
   tx: AuthorizationTransaction,
   actor: HumanActor,
   sources: readonly SourceDependency[],
 ) => Promise<void>;
-/** The sources a trusted caller resolved from the post's origin (TECH, Source closure). */
 export type PostSources = { dependencies: readonly SourceDependency[] };
 
 const uuid = z.uuid();
@@ -130,7 +128,6 @@ const iso = (value: Date | null) => (value === null ? null : value.toISOString()
 const uniqueViolation = (error: unknown) =>
   typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
 
-/** One variant's checks that need the platform: the channel grant, its target, and the adapter's rules. */
 type Checked = {
   input: VariantInput;
   authorized: AuthorizedChannel;
@@ -144,7 +141,6 @@ export function createSocialPosts(options: {
   accounts: Pick<SocialAccounts, 'accessToken'>;
   channels: Pick<SocialChannels, 'authorize' | 'authorizeWithin' | 'principal' | 'checkTarget'>;
   adapters: Partial<Record<Platform, SocialPlatformAdapter>>;
-  /** The chat source check, `requireDraftSources` in the composition. */
   requireSources: SourceCheck;
   resolveConfirmationCredential: (workspaceId: string) => Promise<string>;
   now?: () => Date;
@@ -172,10 +168,6 @@ export function createSocialPosts(options: {
     );
   }
 
-  /**
-   * A variant is checked against its channel before it can be submitted: the sponsor's `publish` grant at the
-   * version read, the target's live rules (PRODUCT 12) and the adapter's content rules (PRODUCT 13).
-   */
   async function checkVariant(workspaceId: string, principal: ChannelPrincipal, input: VariantInput) {
     const expected = { channelVersion: input.expectedChannelVersion };
     const authorized = await options.channels.authorize(workspaceId, principal, input.channelId, 'publish', expected);
@@ -194,7 +186,6 @@ export function createSocialPosts(options: {
     errors.push(...adapter.validate(input, authorized.channel, tier));
     let required: ReviewChoiceField[] | null = null;
     if (authorized.channel.platform === 'tiktok') {
-      // The fields only a person may set come from the creator's current settings (PRODUCT 17).
       required = adapter.reviewChoices
         ? z.array(reviewChoiceFieldSchema).parse(await adapter.reviewChoices(authorized.channel, access.token))
         : [...reviewChoiceFieldSchema.options];
@@ -262,7 +253,6 @@ export function createSocialPosts(options: {
     );
   }
 
-  /** The post as stored: every revision, its decision, and each variant's own state and receipts (PRODUCT 18). */
   async function view(tx: AuthorizationTransaction, post: PostRow): Promise<Post> {
     const revisions = z.array(revisionRowSchema).parse(
       (
@@ -362,10 +352,6 @@ export function createSocialPosts(options: {
     });
   }
 
-  /**
-   * The source flags a revision stores. MCP output and private task results may not leave the workspace, so
-   * either flag blocks approval (PRODUCT 20). A revision without them must be readable by its author.
-   */
   async function sourceFlags(tx: AuthorizationTransaction, author: HumanActor, dependencies: SourceDependency[]) {
     const privateTaskDerived = dependencies.some(source => source.kind === 'private-task');
     let mcpDerived = false;
@@ -398,7 +384,6 @@ export function createSocialPosts(options: {
     errors: ValidationError[];
     required: ReviewChoiceField[] | null;
   };
-  /** Binds media for the author and adds the rules that need the Files (PRODUCT 13, 19). */
   async function draft(tx: AuthorizationTransaction, author: HumanActor, checked: Checked): Promise<Draft> {
     const content = checked.input.content;
     const bound = await bindMedia(tx, author, content.media);
@@ -422,7 +407,6 @@ export function createSocialPosts(options: {
     };
   }
 
-  /** Writes an immutable revision and its variants: `awaiting-approval` when every variant is valid (PRODUCT 13). */
   async function writeRevision(
     tx: AuthorizationTransaction,
     postId: string,
@@ -478,7 +462,6 @@ export function createSocialPosts(options: {
     return options.channels.principal(tx, principal);
   }
 
-  /** Applies a recorded decision to the revision's variants; replaying it changes nothing more. */
   async function applyDecision(
     tx: AuthorizationTransaction,
     postId: string,
@@ -500,11 +483,6 @@ export function createSocialPosts(options: {
   }
 
   return {
-    /**
-     * Prepares a post with one variant per channel (PRODUCT 13). The sources come from a trusted caller that
-     * resolved them from the origin; they are stored on the revision (PRODUCT 20). Repeating a command returns
-     * the same post; the same command with other content is refused.
-     */
     async prepare(
       workspaceId: string,
       principal: ChannelPrincipal,
@@ -556,11 +534,6 @@ export function createSocialPosts(options: {
       });
     },
 
-    /**
-     * Edits a post by writing revision `n + 1`, which needs its own approval. It covers only variants without
-     * an attempted step; those are superseded on revision `n`, and attempted variants stay there with their
-     * outcome (PRODUCT 16). Variants left out of the input are copied unchanged.
-     */
     async revise(
       workspaceId: string,
       principal: ChannelPrincipal,
@@ -630,10 +603,6 @@ export function createSocialPosts(options: {
       });
     },
 
-    /**
-     * Reads a post. Its author may always; anyone else needs `publish` on every current channel and must be able
-     * to read every source, as an approver must (PRODUCT 20).
-     */
     async get(workspaceId: string, principal: ChannelPrincipal, postId: string): Promise<Post> {
       return transaction(workspaceId, async tx => {
         const { sponsor } = await principalIn(tx, principal);
@@ -649,19 +618,12 @@ export function createSocialPosts(options: {
       });
     },
 
-    /**
-     * A person approves or rejects the exact current revision. Approval covers every variant together and the
-     * review choices only a person may set (PRODUCT 14, 15, 17). The approver must be able to read every source
-     * and every media File, and no source may be MCP output or a private task result (PRODUCT 19, 20). The
-     * decision is written through the confirmation role; agents cannot decide.
-     */
     async decide(workspaceId: string, principal: string | HumanActor, raw: unknown): Promise<Post> {
       if (typeof principal === 'object' && (principal as { kind?: unknown }).kind === 'agent') throw new AccessDenied();
       const input = decisionSubmitSchema.parse(raw);
       const submitted: DecisionReviewChoice[] = input.reviewChoices ?? [];
       const batch = batchDigest(input.contentDigest, input.decision === 'approve' ? submitted : null);
 
-      // TikTok choices also depend on the app's access tier, which may need a token refresh outside a transaction.
       const tiktok = await transaction(workspaceId, async tx => {
         const { sponsor } = await principalIn(tx, principal);
         const post = await loadPost(tx, input.postId);
@@ -747,7 +709,6 @@ export function createSocialPosts(options: {
                   ).rows[0],
                 );
               if (current.current_revision !== revision.number) throw new SocialError('revision-conflict');
-              // A concurrent decision is compared with this one below.
               if (await loadDecision(tx, post.id, revision.number)) return;
               await tx.client.query(
                 `INSERT INTO ${qualified(tx.schema, 'tf_social_decisions')}
@@ -785,7 +746,6 @@ export function createSocialPosts(options: {
 }
 export type SocialPosts = ReturnType<typeof createSocialPosts>;
 
-/** The member a variant publishes for: the approver of a chat or task post; a Workflow run names its own (PRODUCT 22). */
 function sponsorFor(origin: Origin, approver: HumanActor) {
   return origin.kind === 'workflow-run' ? null : approver.membershipId;
 }

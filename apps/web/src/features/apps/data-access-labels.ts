@@ -4,10 +4,8 @@ import type { AppSummary, DataView, DataViewAction, DataViewComparison, RuleOp }
 import { servingStatus } from './labels';
 
 export type TableField = TableDefinition['definition']['fields'][number];
-/** The view's table title and the fields it uses, or null when the table is gone. */
 export type ViewTable = { label: string; fields: TableField[] } | null;
 
-/** Kinds a view may list. Files and linked rows reach other assets, which a view does not grant. */
 export const listableKinds: readonly TableField['kind'][] = [
   'text',
   'numeric',
@@ -17,7 +15,6 @@ export const listableKinds: readonly TableField['kind'][] = [
   'single-select',
   'multi-select',
 ];
-/** Kinds a rule may compare. */
 export const comparableKinds: readonly TableField['kind'][] = listableKinds.filter(kind => kind !== 'multi-select');
 
 export const opLabels: Record<RuleOp, string> = {
@@ -40,7 +37,6 @@ export const actionLabels: Record<DataViewAction, string> = {
 
 const actionOrder: readonly DataViewAction[] = ['read', 'create', 'update', 'delete'];
 
-/** The actions as a phrase that fits "this app can … rows", such as "read and update". */
 export function actionPhrase(actions: readonly DataViewAction[]) {
   const words = actionOrder.filter(action => actions.includes(action));
   return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
@@ -63,7 +59,6 @@ export function viewSummary(view: DataView, table: ViewTable) {
 export const fieldLabel = (table: ViewTable, fieldId: string) =>
   table?.fields.find(field => field.id === fieldId)?.label ?? 'A removed field';
 
-/** A fixed value as people read it: an option's label, Yes or No, or the text itself. */
 export function valueText(table: ViewTable, comparison: Extract<DataViewComparison, { operand: unknown }>) {
   if (comparison.operand.kind !== 'value') return '';
   const value = comparison.operand.value;
@@ -75,10 +70,8 @@ export function valueText(table: ViewTable, comparison: Extract<DataViewComparis
 
 type ViewStatus = { badge: string; tone: BadgeVariant; sentence: string };
 
-/** Whether the view's table was deleted or changed so the view no longer matches it. Nothing else can fix that. */
 export const unresolvable = (view: DataView) => view.blockers.includes('view-unresolvable');
 
-/** What stops this view serving, a broken table first since no other step fixes it, or that the app can use it now. */
 export function viewStatus(view: DataView, app: AppSummary, table: ViewTable): ViewStatus {
   const notInUse = (sentence: string): ViewStatus => ({ badge: 'Not in use', tone: 'secondary', sentence });
   if (unresolvable(view)) {

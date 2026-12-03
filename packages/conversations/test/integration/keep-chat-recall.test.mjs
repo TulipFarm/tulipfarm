@@ -34,7 +34,6 @@ function compactor(window = 100_000) {
   };
 }
 
-/** A chat with three exchanges and a /compact, so the first two move out of the live context. */
 async function compactedChat(f) {
   const w = f.workspace,
     chatId = randomUUID();
@@ -199,7 +198,6 @@ test('a failed send is retried later and never fails the reply', { timeout: 60_0
   }
 });
 
-/** A runtime whose first transaction (the claim) waits for the returned `go` before handing back its rows. */
 function pausedAfterClaim(runtime) {
   let claimed, go;
   const signals = {
@@ -257,12 +255,10 @@ test(
     try {
       const w = f.workspace;
       const { chatId } = await compactedChat(f);
-      // Replica A claims the chat to send it, then the chat is deleted, which makes it due again at once.
       const a = pausedAfterClaim(f.runtime);
       const sending = createKeepChatRecallDelivery(a.runtime, compatibility).sync(w.id);
       await a.signals.claimed;
       await f.store.remove(w.id, w.userId, chatId, { commandId: randomUUID() });
-      // Replica B claims it to forget while nothing has been sent yet, then A sends before B finishes.
       const b = pausedAfterClaim(f.runtime);
       const forgetting = createKeepChatRecallDelivery(b.runtime, compatibility).sync(w.id);
       await b.signals.claimed;

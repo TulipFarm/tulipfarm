@@ -40,10 +40,6 @@ export const mcpCallbackSchema = z.union([
 
 export const mcpPastedSignInSchema = z.strictObject({ address: z.string().min(1).max(20000) });
 const callbackKeys = ['state', 'code', 'iss', 'error', 'error_description', 'error_uri'] as const;
-/**
- * Reads the address a provider redirected to when sign-in used a loopback redirect. It must be a loopback `http:`
- * address; its origin and path are returned so the attempt can check they match its own redirect.
- */
 export function parsePastedSignIn(workspaceId: string, address: string) {
   const invalid = new McpHttpError('mcp-sign-in-address-invalid', 400);
   const text = address.trim();
@@ -82,7 +78,6 @@ export function workspaceMcpHttp(
   });
   validation.install(routes, true);
   const sessions = new WeakMap<FastifyRequest, { userId: string; sessionId: string }>();
-  // The provider sends the browser here, so the callback answers with a page in the web app, never JSON.
   const isCallback = (request: FastifyRequest) =>
     request.routeOptions.schema?.operationId === 'completeWorkspaceMcpOAuthV1';
   routes.addHook('onRequest', async (request, reply) => {

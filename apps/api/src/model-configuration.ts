@@ -11,7 +11,6 @@ import { modelEnvironment } from './model-environment.ts';
 export function createModelConfiguration(input: {
   pool: Pool;
   env?: NodeJS.ProcessEnv;
-  /** Workspace storage, once registered, from which agent runs read their member's plans. */
   workspaces?: () => ConversationRuntime | undefined;
 }) {
   const environment = modelEnvironment(input.env);
@@ -43,14 +42,12 @@ export function createModelConfiguration(input: {
     modelFamilyPaused,
     modelFamilyEligibility: request => {
       if (!modelFamilyResolution(request)) return false;
-      // Paused and non-selectable models keep serving existing work but cannot be chosen anew.
       if (
         !request.existing &&
         (modelFamilyPaused(request.modelFamilyId) || !environment.catalog.model(request.modelFamilyId)?.selectable)
       )
         return false;
       if (request.fallbackFor === undefined) return true;
-      // A member's ChatGPT plan is never a fallback, and a ChatGPT reply never falls back to a deployment-paid model.
       if (isPlan(request.modelFamilyId) || isPlan(request.fallbackFor)) return false;
       return (
         request.fallbackFor !== request.modelFamilyId &&
@@ -58,8 +55,6 @@ export function createModelConfiguration(input: {
       );
     },
   };
-  // An agent runs on the plan of the member it works for. Policies, compaction and the rest run without a member, so
-  // they can never use a member's plan.
   const modelFamilyEligibility: ModelFamilyEligibility = async request =>
     (request.purpose === 'agent-model' || !isPlan(request.modelFamilyId)) && snapshot.modelFamilyEligibility(request);
   const bundles = modelBundleStore(input.pool);
@@ -75,7 +70,6 @@ export function createModelConfiguration(input: {
     bundles,
     plans,
   );
-  /** Records this server's bundle so runs admitted under it stay valid after a configuration change. */
   const registerModelBundle = async () => {
     await bundles.register(environment.bundle);
   };

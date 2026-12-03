@@ -202,10 +202,8 @@ test(
           await page.getByRole('button', { name: 'Check request status', exact: true }).click();
           const activity = page.locator('[data-slot="tool-activity"]');
           await activity.getByText('Searching Gmail messages', { exact: true }).waitFor();
-          // Sprout ToolActivity shows one spinner on its collapsed trigger while working (tool-activity.js), as on cloud.
           assert.equal(await activity.locator('[data-slot="spinner"]').count(), 1);
           state.turn.activityStatus = 'waiting';
-          // Cloud cd207363 (#983) states each row's status as screen-reader text and counts waiting tools in the trigger (tool-activity.tsx:154,170).
           await activity.getByRole('button', { name: '1 tool waiting', exact: true }).waitFor();
           await activity
             .getByRole('listitem')

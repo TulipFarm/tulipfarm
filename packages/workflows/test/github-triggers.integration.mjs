@@ -31,7 +31,6 @@ ${await migration('0009_github_workflow_trigger_subscriptions.sql')}`);
         databaseConnectionBudget: 20,
         resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(w) }),
       });
-      // Subscriptions take a pool and check out one client per replacement; the fixture's single client stands in for it.
       const pool = {
         query: (...args) => db.platform.query(...args),
         connect: async () => ({ query: (...args) => db.platform.query(...args), release() {} }),

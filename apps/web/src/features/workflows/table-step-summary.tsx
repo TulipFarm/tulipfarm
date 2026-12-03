@@ -15,7 +15,6 @@ const operators = {
   'not-null': 'is not empty',
 } as const;
 
-/** Describes a table step with the table and field names the viewer can read, falling back to short IDs. */
 export function TableStepSummary({
   workspaceId,
   step,

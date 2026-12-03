@@ -24,7 +24,6 @@ await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 const shipped = JSON.parse(readFileSync(shippedModelCatalogPath, 'utf8'));
 const model = id => shipped.models.find(entry => entry.id === id);
-// The shipped catalog declares no image reader yet; Sonnet becomes it, and Haiku stands in for a text-only family.
 const catalog = JSON.stringify({
   ...shipped,
   models: [
@@ -120,10 +119,6 @@ async function setup(t, { answer } = {}) {
     undefined,
     files,
   );
-  /**
-   * Sends one text message and runs its reply exactly as the worker does, returning the chat model requests. Each
-   * entry of `attempts` is the status one attempt must end with, at generations 0, 1 and so on.
-   */
   const say = async (chatId, text, familyId = 'claude-sonnet', attempts = ['completed']) => {
     const sent = await f.store.send(w.id, w.userId, chatId, {
       messageId: randomUUID(),
@@ -133,7 +128,6 @@ async function setup(t, { answer } = {}) {
     });
     const from = requests.length;
     for (const [generation, expected] of attempts.entries()) {
-      // A retry is due at once here instead of after its backoff.
       await f.db.platform.query(`UPDATE ${f.table('tf_conversation_turns')} SET retry_at=NULL WHERE id=$1`, [
         sent.turnId,
       ]);

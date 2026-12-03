@@ -159,7 +159,6 @@ test('a failing sweep backs off up to a minute and returns to every tick once it
     [60_000, 60_000],
   );
   await advance(150_000);
-  // 0 s, then 4, 8, 16, 32 and 60 s after each failure.
   assert.deepEqual(
     runs.map(at => at / 1000),
     [0, 4, 12, 28, 60, 120],

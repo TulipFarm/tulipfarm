@@ -14,7 +14,6 @@ import { authenticateRoutes } from './authenticated-routes.ts';
 import { routeValidation } from './route-validation.ts';
 import { requestBoundaryError } from './security.ts';
 
-/** What a saved agent learned from its earlier runs, for the people who can edit it. */
 export function registerAgentLessons(
   app: FastifyInstance,
   dependencies: { auth: ReturnType<typeof registerAuth>['auth']; lessons: AgentLessons },

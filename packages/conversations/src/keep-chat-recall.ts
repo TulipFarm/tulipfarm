@@ -12,14 +12,6 @@ import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { z } from 'zod';
 import type { ChatMessage } from './compaction.ts';
 
-/**
- * Chat recall on Keep: messages that compaction moves out of a chat's live context are sent to Keep as one knowledge
- * source per chat, and later replies search them for passages relevant to the newest message. TulipFarm's working
- * summary stays; recall only adds excerpts next to it. Nothing is sent or recalled when this deployment has no Keep
- * endpoint.
- */
-
-/** The common migration that adds tf_conversation_keep. */
 export const keepChatRecallVersion = 96;
 const recallTimeoutMs = 1500;
 const deliveryTimeoutMs = 30000;
@@ -27,16 +19,13 @@ const recallLimit = 4;
 const recallBudgetTokens = 1200;
 const recallMaximumCharacters = 6000;
 const queryMaximumCharacters = 2000;
-// Keep refuses request bodies over 1 MiB; one ingest stays well under it.
 const batchBytes = 512 * 1024;
 const batchEpisodes = 200;
 const episodeMaximumCharacters = 100_000;
 const deliveryBatch = 20;
-// Long enough for a full batch of sends to finish before another replica may claim the same chats.
 const leaseSeconds = 600;
 
 type Dependencies = {
-  /** The Keep client for one purpose, or undefined when this deployment has no Keep endpoint. */
   readonly client: (purpose: 'recall' | 'delivery') => KeepClient | undefined;
 };
 
@@ -62,7 +51,6 @@ function defaults(): Dependencies {
 
 let dependencies = defaults();
 
-/** Replaces how Keep is reached, for tests and local tools. Returns a function that restores the default. */
 export function configureKeepChatRecall(options: { client?: KeepClient | undefined }) {
   dependencies = { client: 'client' in options ? () => options.client : dependencies.client };
   return () => {
@@ -70,7 +58,6 @@ export function configureKeepChatRecall(options: { client?: KeepClient | undefin
   };
 }
 
-/** Whether chat recall is on: this deployment has a Keep endpoint. */
 export function keepChatRecallOn() {
   return dependencies.client('recall') !== undefined;
 }
@@ -80,7 +67,6 @@ const installed = (tx: Transaction) => (tx.commonVersion ?? 0) >= keepChatRecall
 const keepTable = (tx: Transaction) => qualified(tx.schema, 'tf_conversation_keep');
 const table = (tx: Transaction, name: string) => qualified(tx.schema, name);
 
-/** Queues the chat's messages through `coveredThrough` for Keep. Call in the transaction that commits the coverage. */
 export async function queueCompactedMessages(tx: Transaction, conversationId: string, coveredThrough: number) {
   if (!installed(tx)) return;
   await tx.client.query(
@@ -92,7 +78,6 @@ export async function queueCompactedMessages(tx: Transaction, conversationId: st
   );
 }
 
-/** Marks a deleted chat for Keep to forget. Call in the deleting transaction. */
 export async function forgetChatInKeep(tx: Transaction, conversationId: string) {
   if (!installed(tx)) return;
   await tx.client.query(
@@ -101,7 +86,6 @@ export async function forgetChatInKeep(tx: Transaction, conversationId: string) 
   );
 }
 
-/** How far Keep holds the chat, or 0 when it holds nothing. */
 export async function keepSentThrough(tx: Transaction, conversationId: string) {
   if (!installed(tx)) return 0;
   const row = (
@@ -122,7 +106,6 @@ function failure(result: Exclude<KeepMemoryResult<unknown>, { status: 'ok' }>) {
 }
 
 function logFailure(operation: string, result: Exclude<KeepMemoryResult<unknown>, { status: 'ok' }>) {
-  // The log names the operation and Keep's answer only: never message text, scope or token.
   log('warn', 'dependency', 'call_failed', {
     operation: `keep.chat.${operation}`,
     outcome: result.status,
@@ -133,11 +116,6 @@ function logFailure(operation: string, result: Exclude<KeepMemoryResult<unknown>
 
 export type RecalledExcerpt = { readonly messageId: string; readonly text: string };
 
-/**
- * Searches the chat's earlier messages in Keep for the newest message. Returns nothing when recall is off, the query is
- * empty, or Keep does not answer in time; a failure is logged and never reaches the reply. Hits are mapped back to
- * message ids in this chat through their episode ids, and the caller still checks the reader may see each message.
- */
 export async function searchEarlierMessages(input: {
   workspaceId: string;
   conversationId: string;
@@ -177,7 +155,6 @@ export async function searchEarlierMessages(input: {
 }
 
 export const recalledHeading = 'Excerpts recalled from earlier in this conversation.';
-/** Labels recalled passages as untrusted, possibly partial quotes of earlier messages, next to the working summary. */
 export function recalledBlock(excerpts: readonly (RecalledExcerpt & { role: 'user' | 'assistant' })[]): ChatMessage {
   const kept: string[] = [];
   let used = 0;
@@ -222,18 +199,10 @@ type Runtime = {
   ) => Promise<T>;
 };
 
-/**
- * Sends queued chat messages to Keep and forgets deleted chats. Runs in the background: a failure is recorded on the
- * chat's row and retried with backoff, and never touches a reply. Every send repeats the same episode ids, so a retried or concurrent send leaves Keep unchanged.
- */
 export function createKeepChatRecallDelivery(runtime: Runtime, compatibility: { minimum: number; maximum: number }) {
   const transaction = <T>(workspaceId: string, operation: (tx: Transaction) => Promise<T>) =>
     runtime.transaction(workspaceId, compatibility, operation);
 
-  /**
-   * Claims a batch of due chats by pushing their next attempt past a lease, so other replicas skip them until this one
-   * finishes or the lease runs out. Deleting a chat makes its row due at once, so a forget can still overlap a send.
-   */
   async function due(workspaceId: string, limit: number) {
     return transaction(workspaceId, async tx => {
       if (!installed(tx)) return [];
@@ -258,7 +227,6 @@ export function createKeepChatRecallDelivery(runtime: Runtime, compatibility: { 
     });
   }
 
-  /** The chat's turn messages through `through`, as their participants saw them: text and layout parts only. */
   async function messages(workspaceId: string, conversationId: string, after: number, through: number) {
     return transaction(workspaceId, async tx =>
       z.array(messageSchema).parse(
@@ -288,11 +256,6 @@ export function createKeepChatRecallDelivery(runtime: Runtime, compatibility: { 
     );
   }
 
-  /**
-   * Records that Keep may hold the chat, before and after every send, and counts the send so a forget that looked
-   * at the row earlier leaves it alone. If the row was forgotten and removed meanwhile, it comes back marked for
-   * forgetting, so a send that lands after a forget is forgotten too.
-   */
   async function hold(workspaceId: string, conversationId: string) {
     await settle(
       workspaceId,
@@ -303,7 +266,6 @@ export function createKeepChatRecallDelivery(runtime: Runtime, compatibility: { 
   }
 
   async function retry(workspaceId: string, row: z.infer<typeof dueSchema>, error: string) {
-    // One minute, doubling to about a day.
     await settle(
       workspaceId,
       `UPDATE $table SET attempts = attempts + 1, last_error = $2,
@@ -325,7 +287,6 @@ export function createKeepChatRecallDelivery(runtime: Runtime, compatibility: { 
         return false;
       }
     }
-    // A send that started since the claim may have put the chat back in Keep: keep the row for the next sweep.
     if (
       !(await settle(workspaceId, `DELETE FROM $table WHERE conversation_id = $1 AND hold_count = $2`, [
         row.conversation_id,
@@ -389,7 +350,6 @@ export function createKeepChatRecallDelivery(runtime: Runtime, compatibility: { 
     return true;
   }
 
-  /** Works through one batch of the workspace's due chats. Returns how many were sent, forgotten and failed. */
   async function sync(workspaceId: string, stopped: () => boolean = () => false) {
     const outcome = { sent: 0, forgotten: 0, failed: 0 };
     const keep = dependencies.client('delivery');

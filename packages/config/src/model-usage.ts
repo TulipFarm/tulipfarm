@@ -1,4 +1,3 @@
-// Kept free of the effective catalog so browser code can validate usage without Node built-ins.
 import { z } from 'zod';
 
 const tokenCount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);

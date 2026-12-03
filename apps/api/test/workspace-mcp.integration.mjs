@@ -81,7 +81,6 @@ test('workspace MCP HTTP uses real restricted domain storage and never dispatche
             if (!['get', 'post', 'put', 'delete'].includes(method)) continue;
             const response = await app.inject({ method: method.toUpperCase(), url, headers: { origin } });
             if (url.endsWith('/oauth/callback')) {
-              // The provider sends the browser here, so a signed-out visit lands on a web page instead.
               assert.equal(response.statusCode, 303, `${method} ${url}: ${response.body}`);
               assert.match(response.headers.location, /outcome=sign-in-required/);
             } else assert.equal(response.statusCode, 401, `${method} ${url}: ${response.body}`);

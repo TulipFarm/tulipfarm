@@ -9,29 +9,18 @@ import { publicGuideOrigins } from './public-guide-config.ts';
 
 declare module 'fastify' {
   interface FastifyContextConfig {
-    /** This route checks the app key and request handle that app servers send, so it receives both headers. */
     appServerHeaders?: boolean;
   }
 }
 
-/**
- * An app sandbox's egress proxy adds the release's app key to every call its server makes to this host, on any path,
- * and app code copies the visitor's request handle into its calls. Only the routes that check them may read either:
- * any other route, such as a webhook that copies headers into run input, could hand the key back to app code.
- */
 const appServerHeaders = ['tulipfarm-app-key', 'tulipfarm-request'];
 
 export function securityServerOptions(): FastifyServerOptions {
   const proxy = z
     .enum(['direct', 'reverse-proxy', 'azure-container-apps'])
     .parse(process.env.API_PROXY_MODE ?? 'direct');
-  // A proxy reuses idle upstream connections. If the API closes one first, the proxy can send the next
-  // request into the closing socket and answer 502 itself, so the API never sees or logs it. Behind a
-  // proxy, keep idle connections open longer than common proxy idle timeouts (AWS ALB and nginx: 60 s).
-  // Direct clients keep the short timeout so idle sockets cannot pile up.
   const proxied = proxy !== 'direct';
   return {
-    // The single trusted proxy appends the client address as the rightmost forwarded hop.
     trustProxy: proxied ? (_address, hop) => hop === 0 : false,
     bodyLimit: 1_048_576,
     requestTimeout: 30_000,
@@ -44,24 +33,14 @@ export function securityServerOptions(): FastifyServerOptions {
   };
 }
 
-/** Seconds a client waits before retrying a request that met a workspace still taking this release's migrations. */
 export const workspaceUpdatingRetrySeconds = 5;
 
-/**
- * Answers a request that met a workspace still taking this release's common migrations with a retryable 503.
- * The update usually finishes within minutes, so the client retries after Retry-After instead of failing.
- */
 export function workspaceUpdatingError(error: unknown, reply: FastifyReply): boolean {
   if (!(error instanceof StorageUnavailableError && error.code === 'updating')) return false;
   reply.code(503).header('Retry-After', workspaceUpdatingRetrySeconds).send({ error: 'workspace-updating' });
   return true;
 }
 
-/**
- * Answers a request whose source check could not reach its provider, such as GitHub timing out, with a retryable 503.
- * `SourceAuthorizationUnavailable` is an `AccessDenied`, so call this before mapping `AccessDenied` to not found: the
- * check proved nothing about access, and a 404 would tell the client the resource or its access is gone.
- */
 export function sourceCheckUnavailable(error: unknown, reply: FastifyReply, code: string): boolean {
   if (!(error instanceof SourceAuthorizationUnavailable)) return false;
   reply.code(503).header('Retry-After', 5).send({ error: code });
@@ -82,9 +61,6 @@ export function requestBoundaryError(error: unknown, reply: FastifyReply): boole
     reply.code(404).send({ error: 'not-found' });
     return true;
   }
-  // A lock wait, deadlock, serialization conflict, statement timeout or refused connection means Postgres rolled the
-  // work back, so the client can safely send it again. A connection lost mid-transaction may have committed and stays
-  // a server error. Each route keeps its own answer for a full or closed workspace queue.
   if (refusedBeforeChange(error)) {
     reply.code(503).header('Retry-After', '1').send({ error: 'temporarily-unavailable' });
     return true;
@@ -116,7 +92,6 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
     },
     referrerPolicy: { policy: 'no-referrer' },
     frameguard: { action: 'deny' },
-    // TLS and HTTPS redirects are owned by Container Apps ingress.
     hsts: false,
   });
   const max = z.coerce
@@ -128,11 +103,9 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
   app.register(rateLimit, { global: false, max, timeWindow: 60_000, cache: 10_000 });
   app.register(cors, {
     delegator: (request, callback) => {
-      // App servers call app data routes from their own process; a browser must never be granted them.
       if (request.url?.startsWith('/v1/app-data/')) return callback(null, { origin: false });
       const guide = /^\/v1\/public\/guide\/(?:options|session|messages|onboarding|signup)(?:\?|$)/.test(request.url);
       callback(null, {
-        // The app's own origin also uses the guide, for the onboarding chat after signup step 1.
         origin: guide ? [...new Set([...publicGuideOrigins(), new URL(webOrigin).origin])] : webOrigin,
         credentials: !guide,
         methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -143,7 +116,6 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
       });
     },
   });
-  // Public app servers share outbound addresses, so app data calls are limited per request and per app instead.
   const unlimited = new Set(['getLivenessV1', 'listAppDataV1', 'readAppDataV1', 'mutateAppDataV1']);
   app.after(() => {
     const general = app.createRateLimit();

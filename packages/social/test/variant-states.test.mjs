@@ -5,7 +5,6 @@ import { canTransition, finalVariantStates } from '../dist/variant-states.js';
 
 const states = variantStateSchema.options;
 const nonFinal = ['draft', 'awaiting-approval', 'scheduled', 'sending', 'processing', 'blocked', 'outcome-unknown'];
-// FORMAT "Variant states", row by row: [from, to, condition].
 const format = [
   ['draft', 'awaiting-approval'],
   ['awaiting-approval', 'scheduled'],
@@ -26,7 +25,6 @@ const format = [
   ['blocked', 'scheduled', 'no-receipt'],
   ['blocked', 'processing', 'receipt'],
   ['blocked', 'cancelled'],
-  // TECH "Revisions": a new revision copies only these states, and only without an attempted step.
   ...['draft', 'awaiting-approval', 'scheduled', 'blocked'].map(from => [from, 'superseded', 'no-receipt']),
   ...nonFinal.map(from => [from, 'cancelled', 'no-receipt']),
 ];

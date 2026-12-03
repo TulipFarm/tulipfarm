@@ -1,5 +1,3 @@
-// Every route's page code except sign-in's. Kept out of the entry so sign-in loads only what it needs.
-
 export const governance = () => import('@/pages/governance');
 export const workspace = () => import('@/pages/workspace');
 export const auth = () => import('@/pages/auth');

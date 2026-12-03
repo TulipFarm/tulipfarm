@@ -395,7 +395,6 @@ test('logins are on or off for chats and coding, and one at a time is primary fo
     assert.equal(await coding('person-3'), 'person-3');
     assert.equal(await coding('person-1'), null);
 
-    // When the primary account disconnects, the oldest remaining active one takes its place.
     await f.service.disconnect(f.one.id, f.member.userId, third);
     assert.deepEqual((await uses())[first], [true, false, true]);
     await assert.rejects(f.service.setUses(f.one.id, f.member.userId, third, { chat: true }), /reconnect-required/);

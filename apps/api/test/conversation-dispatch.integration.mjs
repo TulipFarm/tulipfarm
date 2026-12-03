@@ -346,7 +346,6 @@ test('a racing send and sweep start one workflow and write one reply', { timeout
   let sweeping;
   const replies = createReplyDispatch({
     runtime: f.runtime,
-    // The sweep runs while the send's start is still in flight, the window the prod race hit.
     temporal: fakeTemporal(async options => {
       starts.push(options.workflowId);
       if (starts.length === 1) await (sweeping = replies.dispatch(f.workspace.id));
@@ -456,7 +455,6 @@ test('a lease left by a crashed dispatcher lapses to the sweep', { timeout: 6000
   try {
     const chatId = await newChat(f);
     const sent = await quiet.send(chatId, 'crash');
-    // A dispatcher that leased the turn and then died before starting or releasing it.
     assert.equal((await executor.lease(f.workspace.id, chatId, 400)).length, 1);
     await replies.dispatch(f.workspace.id);
     assert.deepEqual(starts, []);
@@ -658,7 +656,6 @@ test('a start that outlives its bound fails the send dispatch with a timeout cod
   });
   const replies = createReplyDispatch({
     runtime: f.runtime,
-    // A lazy first connect waits outside `withDeadline`; a start that never settles models it ignoring the RPC deadline.
     temporal: fakeTemporal(() => new Promise(() => {})),
   });
   const route = await sendRoute(f, replies);

@@ -178,7 +178,6 @@ test(
       assert.equal(detail.run.input.from, 'Customer <customer@example.com>');
       assert.equal(detail.run.input.bodyText, 'Thanks! Can we schedule an onboarding call?');
 
-      // Poll again with cursor reset to null to prove durable DB deduplication by messageId.
       const secondPoll = await service.pollGmailTrigger(w.id, workflowId, 'inbox', { cursor: null });
       assert.equal(secondPoll.polled, true);
       assert.equal(secondPoll.admitted.length, 0);
@@ -187,7 +186,6 @@ test(
       const runs = await service.history(w.id, w.userId, workflowId);
       assert.equal(runs.runs.length, 1);
 
-      // Revoking sponsor access auto-disables the workflow on the next poll.
       accessRevoked = true;
       const revokedPoll = await service.pollGmailTrigger(w.id, workflowId, 'inbox');
       assert.equal(revokedPoll.polled, false);

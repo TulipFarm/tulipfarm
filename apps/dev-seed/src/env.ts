@@ -12,7 +12,6 @@ export function assertLoopback(key: string, value: string) {
     throw new SeedRefused(`Refusing to seed: ${key} does not point at a loopback host.`);
 }
 
-// Seeding writes real identities and workspaces, so it only ever targets the local `pnpm dev` stack.
 export function assertLocalTarget(env: NodeJS.ProcessEnv = process.env, root = repositoryRoot) {
   if (env.NODE_ENV === 'production') throw new SeedRefused('Refusing to seed with NODE_ENV=production.');
   if (!existsSync(`${root}.env.dev-setup.json`))

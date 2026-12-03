@@ -20,7 +20,6 @@ type Proposal = Extract<IntegrationCardView, { action: 'mcp' }>;
 type PackageProposal = Extract<IntegrationCardView, { action: 'mcp-package' }>;
 const owners: Record<Ownership, string> = { personal: 'Only you', shared: 'Everyone in this workspace' };
 
-/** A chat's suggestion to connect a remote MCP server. One click connects it and opens the provider's sign-in. */
 export function McpConnectCard({ workspaceId, slug, card }: { workspaceId: string; slug: string; card: Proposal }) {
   return (
     <McpGate workspaceId={workspaceId}>
@@ -173,7 +172,6 @@ function Connect({
   );
 }
 
-/** A connection that exists. It shows "Connected" once tools are on, and offers one click for anything else. */
 function Connected({
   api,
   slug,
@@ -262,10 +260,6 @@ function Connected({
   );
 }
 
-/**
- * A chat's suggestion to run an npm or PyPI MCP package in a sandbox. Nothing is installed until the person
- * reviews the package and its settings and submits the form.
- */
 export function McpPackageCard({
   workspaceId,
   slug,

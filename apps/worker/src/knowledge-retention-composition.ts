@@ -2,7 +2,6 @@ import { keepConfiguration } from '@tulipfarm/config/keep';
 import { createKnowledgeRetention, type KnowledgeRetentionDependencies } from '@tulipfarm/knowledge';
 import { createKnowledgeRetentionActivities } from './knowledge-retention-activities.ts';
 
-/** The Knowledge retention purge and its activities. */
 export function createKnowledgeRetentionParts(dependencies: {
   runtime: KnowledgeRetentionDependencies['runtime'];
   env?: NodeJS.ProcessEnv;

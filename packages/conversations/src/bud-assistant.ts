@@ -508,11 +508,6 @@ export function createBudAssistant(runtime: ConversationRuntime) {
         return next;
       });
     },
-    /**
-     * Carries the creator's onboarding chat into their Bud chat, once: the chat as it was, Bud's welcome, what they told
-     * the chat saved to their memory so every chat knows the business, then a request that starts Bud building the
-     * first agent they picked. Does nothing when Bud already has a chat.
-     */
     async continueOnboarding(workspaceId: string, userId: string, value: unknown) {
       const seed = budOnboardingSeedSchema.parse(value);
       return human(workspaceId, userId, true, async (tx, actor) => {
@@ -523,7 +518,6 @@ export function createBudAssistant(runtime: ConversationRuntime) {
           await append(tx, actor, chatId, message.content, message.role === 'user' ? 'human' : 'assistant');
         await append(tx, actor, chatId, seed.welcome);
         if (seed.memory) {
-          // Memory can be unavailable; the chat still continues without it.
           await tx.client.query('SAVEPOINT bud_onboarding_memory');
           try {
             const memory = await readPersonalMemory(tx, actor);

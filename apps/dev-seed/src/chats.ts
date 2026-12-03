@@ -6,7 +6,6 @@ import { recordEntity, type ManifestUser, type ManifestWorkspace } from './manif
 import { createRandom, stableId, topics } from './random.ts';
 import { workspaceUrl } from './workspace.ts';
 
-// Scripted replies stand in for the model, so seeding never calls a provider or spends credits.
 const scriptedReply: ConversationReply = async ({ messages }) => {
   const message = messages.at(-1);
   const last = !message
@@ -36,7 +35,6 @@ export async function ensureChats(
   const created: string[] = [];
   for (let index = 0; index < input.count; index++) {
     const chatId = stableId('chat', workspace.id, user.id, input.key ?? 'default', input.projectId ?? '', index);
-    // Each chat draws from its own stream so reruns resend identical commands no matter what else was seeded first.
     const random = createRandom(Number.parseInt(chatId.slice(0, 8), 16));
     const topic = random.pick(topics);
     await conversations.create(workspace.id, user.id, {

@@ -421,7 +421,6 @@ test('Google Drive browsing and viewing over mocked Google file routes', { timeo
     assert.equal(await button('Reconnect Google').isEnabled(), true);
 
     state.status = 'connected';
-    // The query tries a read three times and the HTTP layer retries each 503 once.
     fail('status', 503, 'integrations-unavailable', 6);
     await page.goto(`${files}?section=google`);
     await heading('Couldn’t check your Google integration').waitFor();
@@ -510,7 +509,6 @@ test('Google Drive browsing and viewing over mocked Google file routes', { timeo
     await link('Q3 plan').waitFor();
     assert.equal(await main.getByRole('searchbox', { name: 'Search Google Drive' }).inputValue(), '');
 
-    // A rate-limited read retries five times with backoff (about a minute) before the page reports it.
     fail('list', 429, 'transfer-busy', 6);
     await page.goto(`${files}?section=google&drive=projA`);
     await heading('Google is busy right now').waitFor({ timeout: 120_000 });
@@ -768,7 +766,6 @@ test('Google Drive browsing and viewing over mocked Google file routes', { timeo
 
     const shellReads = new Set([
       ...workspaceShellReads(workspace.id).map(([path]) => `GET ${path}`),
-      // The sidebar lists recent chats and agents on every page.
       ...['conversations/pinned', 'conversations', 'agents/recent'].map(
         path => `GET /v1/workspaces/${workspace.id}/${path}`,
       ),

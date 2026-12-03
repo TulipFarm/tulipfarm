@@ -11,7 +11,6 @@ export function safeRedirectPath(value: unknown) {
   return url.origin === 'http://local.invalid' ? `${url.pathname}${url.search}${url.hash}` : '/';
 }
 
-// Signs in through Better Auth's own magic-link verification, without email or a Turnstile challenge.
 export function createDevSessions(pool: Pool) {
   let pending: string | undefined;
   const auth = createAuth(

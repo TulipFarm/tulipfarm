@@ -1,6 +1,5 @@
 import { z } from 'zod';
 
-/** Why Keep could not answer. None of these is an empty result. */
 export type KeepUnavailableReason = 'timeout' | 'unreachable' | 'not_ready' | 'rejected' | 'invalid_response';
 
 export const keepErrorCodes = [
@@ -20,11 +19,9 @@ export type KeepErrorCode = (typeof keepErrorCodes)[number];
 export type KeepUnavailable = {
   readonly status: 'unavailable';
   readonly reason: KeepUnavailableReason;
-  /** Keep's error code, when it answered with one. */
   readonly code?: KeepErrorCode;
 };
 
-/** Whether Keep can be used for a workspace. Only `available` means Keep answered. */
 export type KeepDependencyState =
   | { readonly status: 'disabled' }
   | { readonly status: 'not_configured' }
@@ -35,17 +32,14 @@ export type KeepResult<T> = { readonly status: 'ok'; readonly value: T } | KeepU
 
 export type KeepScope = { readonly user: string; readonly project?: string };
 
-/** Keep's answer to a memory request. Every refusal is typed; none of them is an empty successful answer. */
 export type KeepMemoryResult<T> =
   | KeepResult<T>
-  /** The file changed since the expected revision, or exists when a create expected none. */
   | {
       readonly status: 'conflict';
       readonly reason?: string;
       readonly current?: KeepHead;
     }
   | { readonly status: 'not_found' }
-  /** Keep refused the request itself, such as a size limit or an invalid path. Retrying will not help. */
   | { readonly status: 'rejected'; readonly code: KeepErrorCode; readonly reason?: string };
 
 export type KeepHead = { readonly revisionId: string; readonly version: string };
@@ -63,7 +57,6 @@ export type KeepMemoryFile = {
 export type KeepWriteOutcome = {
   readonly memoryId: string;
   readonly head: KeepHead;
-  /** The ledger sequence of this change; it only grows. */
   readonly seq: number;
   readonly changed: boolean;
   readonly replayed: boolean;
@@ -110,7 +103,6 @@ export type KeepMetadataOutcome = KeepWriteOutcome & {
 
 export type KeepList = { readonly files: readonly KeepListedFile[]; readonly nextAfter: string | null };
 
-/** One file in a scope's memory tree, by path or by id. */
 export type KeepTarget = { readonly path: string } | { readonly memoryId: string };
 
 export type KeepMemoryContext = {
@@ -120,7 +112,6 @@ export type KeepMemoryContext = {
   readonly notes: readonly string[];
 };
 
-/** One part of a knowledge source, such as a section of a document. Episode ids are unique within the source. */
 export type KeepKnowledgeEpisode = {
   readonly id: string;
   readonly text: string;
@@ -138,7 +129,6 @@ export type KeepKnowledgeIngest = {
 export type KeepKnowledgeCitation = {
   readonly sourceId: string;
   readonly sourceTitle: string | null;
-  /** `<sourceId>#<episode id>`. */
   readonly episodeId: string | null;
   readonly charStart: number | null;
   readonly charEnd: number | null;
@@ -159,20 +149,15 @@ export type KeepKnowledgeSearch = { readonly hits: readonly KeepKnowledgeHit[]; 
 export type KeepForgetSourceReceipt = { readonly episodes: number; readonly chunks: number };
 export type KeepForgetSources = {
   readonly forgotten: readonly { readonly sourceId: string; readonly receipt: KeepForgetSourceReceipt }[];
-  /** Ids the scope does not hold. */
   readonly missing: readonly string[];
 };
 
-/** The most source ids one `forgetKnowledgeSources` call may list. */
 export const keepForgetSourcesLimit = 1000;
 
-/** The most source ids or collections one knowledge request may list. */
 export const keepKnowledgeAllowlistLimit = 1000;
 
 export type KeepClientOptions = {
-  /** Keep's origin, such as `http://keep:7357`. */
   readonly endpoint: URL;
-  /** Bearer token for Keep's memory routes. Never sent to the health route. */
   readonly token?: string | undefined;
   readonly timeoutMs?: number;
   readonly fetch?: typeof fetch;
@@ -299,10 +284,6 @@ const unavailable = (reason: KeepUnavailableReason, code?: KeepErrorCode): KeepU
 
 const timedOut = (error: unknown) => error instanceof Error && error.name === 'TimeoutError';
 
-/**
- * A small HTTP client for the open-source Keep memory service. Every failure is a typed `unavailable` state; nothing
- * throws for a missing, slow or refusing service, and the token never appears in a result.
- */
 export function createKeepClient(options: KeepClientOptions) {
   const call = options.fetch ?? fetch;
   const timeoutMs = options.timeoutMs ?? keepDefaultTimeoutMs;
@@ -342,7 +323,6 @@ export function createKeepClient(options: KeepClientOptions) {
   }
 
   return {
-    /** `GET /v1/health/ready`: available only when Keep's storage answers. */
     async health(): Promise<KeepDependencyState> {
       const result = await request('/v1/health/ready', { method: 'GET' });
       if ('status' in result) return result;
@@ -351,14 +331,11 @@ export function createKeepClient(options: KeepClientOptions) {
       return result.response.status === 503 ? unavailable('not_ready') : unavailable('invalid_response');
     },
 
-    /** `POST /v1/memory/context`: the standing memory block for a scope, within a token budget. */
     async memoryContext(input: {
       readonly scope: KeepScope;
       readonly query?: string;
       readonly budgetTokens?: number;
-      /** Whether workspace knowledge joins the block. Keep's default is true. */
       readonly includeKnowledge?: boolean;
-      /** Whether the user's personal memory joins a project's block. Keep's default is true. */
       readonly includePersonal?: boolean;
     }): Promise<KeepResult<KeepMemoryContext>> {
       const result = await request('/v1/memory/context', {
@@ -377,7 +354,6 @@ export function createKeepClient(options: KeepClientOptions) {
       return context.success ? { status: 'ok', value: context.data } : unavailable('invalid_response');
     },
 
-    /** `POST /v1/memory/read`: one file's head, or an exact earlier revision. A trashed file is `not_found`. */
     read: (input: { readonly scope: KeepScope; readonly revisionId?: string } & KeepTarget) =>
       memory('read', fileSchema, {
         scope: input.scope,
@@ -385,10 +361,6 @@ export function createKeepClient(options: KeepClientOptions) {
         ...(input.revisionId === undefined ? {} : { revision_id: input.revisionId }),
       }),
 
-    /**
-     * `POST /v1/memory/write`: replaces a file's text. Without `expectedRevisionId` it only creates a file; with one, it
-     * is compare-and-swap and a newer head is a `conflict`. A repeated `idempotencyKey` replays the first answer.
-     */
     write: (input: {
       readonly scope: KeepScope;
       readonly path: string;
@@ -406,7 +378,6 @@ export function createKeepClient(options: KeepClientOptions) {
         ...(input.idempotencyKey === undefined ? {} : { idempotency_key: input.idempotencyKey }),
       }),
 
-    /** `POST /v1/memory/update_metadata`: renames or redescribes a file under compare-and-swap, as a new revision. */
     updateMetadata: (
       input: {
         readonly scope: KeepScope;
@@ -423,11 +394,9 @@ export function createKeepClient(options: KeepClientOptions) {
         ...(input.description === undefined ? {} : { description: input.description }),
       }),
 
-    /** `POST /v1/memory/history`: retained revisions, including those of a trashed file. */
     history: (input: { readonly scope: KeepScope } & KeepTarget) =>
       memory('history', historySchema, { scope: input.scope, ...target(input) }),
 
-    /** `POST /v1/memory/undo`: writes an earlier text as a new revision (the previous one by default). */
     undo: (
       input: {
         readonly scope: KeepScope;
@@ -442,7 +411,6 @@ export function createKeepClient(options: KeepClientOptions) {
         ...(input.targetRevisionId === undefined ? {} : { target_revision_id: input.targetRevisionId }),
       }),
 
-    /** `POST /v1/memory/delete`: moves a file to the trash, where `restore` can bring it back for 7 days. */
     delete: (input: { readonly scope: KeepScope; readonly expectedRevisionId: string } & KeepTarget) =>
       memory('delete', writeSchema, {
         scope: input.scope,
@@ -450,14 +418,9 @@ export function createKeepClient(options: KeepClientOptions) {
         expected_revision_id: input.expectedRevisionId,
       }),
 
-    /** `POST /v1/memory/restore`: brings a file back from the trash. */
     restore: (input: { readonly scope: KeepScope } & KeepTarget) =>
       memory('restore', writeSchema, { scope: input.scope, ...target(input) }),
 
-    /**
-     * `POST /v1/memory/forget`: permanent erasure from every revision and the trash; it cannot be undone. Without
-     * `text`, the whole file goes. Without a target, `text` is erased everywhere in the scope.
-     */
     forget: (input: {
       readonly scope: KeepScope;
       readonly path?: string;
@@ -471,7 +434,6 @@ export function createKeepClient(options: KeepClientOptions) {
         ...(input.text === undefined ? {} : { text: input.text }),
       }).then(result => (result.status === 'ok' ? { status: 'ok', value: result.value.receipt } : result)),
 
-    /** `POST /v1/memory/list`: one page of a scope's files. */
     list: (input: {
       readonly scope: KeepScope;
       readonly includeTrashed?: boolean;
@@ -489,10 +451,6 @@ export function createKeepClient(options: KeepClientOptions) {
           : result,
       ),
 
-    /**
-     * `POST /v1/knowledge/ingest`: adds a source's episodes to the scope's corpus. With `replace`, the source's previous
-     * revision is swapped out atomically; without it, new episodes are appended and repeated ones are unchanged.
-     */
     ingestKnowledge: (input: {
       readonly scope: KeepScope;
       readonly sourceId: string;
@@ -531,11 +489,6 @@ export function createKeepClient(options: KeepClientOptions) {
           : result,
       ),
 
-    /**
-     * `POST /v1/knowledge/search`: ranked passages from the scope's corpus. Only sources in `sourceIds` (and
-     * `collections`, when given) can match; an empty list matches nothing. Each list holds at most
-     * {@link keepKnowledgeAllowlistLimit} entries.
-     */
     searchKnowledge: (input: {
       readonly scope: KeepScope;
       readonly query: string;
@@ -579,7 +532,6 @@ export function createKeepClient(options: KeepClientOptions) {
           : result,
       ),
 
-    /** `POST /v1/knowledge/forget_source`: erases a source and everything derived only from it. */
     forgetKnowledgeSource: (input: {
       readonly scope: KeepScope;
       readonly sourceId: string;
@@ -589,10 +541,6 @@ export function createKeepClient(options: KeepClientOptions) {
         source_id: input.sourceId,
       }).then(result => (result.status === 'ok' ? { status: 'ok' as const, value: result.value.receipt } : result)),
 
-    /**
-     * `POST /v1/knowledge/forget_sources`: erases up to {@link keepForgetSourcesLimit} sources in one pass. A Keep
-     * without this route answers `not_found`; it never does otherwise, since unknown ids are listed as `missing`.
-     */
     forgetKnowledgeSources: (input: {
       readonly scope: KeepScope;
       readonly sourceIds: readonly string[];

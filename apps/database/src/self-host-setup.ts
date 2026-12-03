@@ -57,7 +57,6 @@ const stateSchema = z
     roles: z.object({ owner: hex, application: hex, temporal: hex, email: hex }),
     releaseLogins: z.record(z.string(), hex),
     betterAuthSecret: hex,
-    // Added after the first release; setup generates it for older state files.
     keep: z.object({ password: hex, token: hex }).strict().optional(),
   })
   .strict();
@@ -88,7 +87,6 @@ const envSchema = z
 
 class SetupError extends Error {}
 
-// Encrypted workspace credentials depend on these keys, so they are generated once and reused.
 async function loadState(path: string): Promise<State> {
   try {
     const state = stateSchema.parse(JSON.parse(await readFile(path, 'utf8')));
@@ -229,7 +227,6 @@ async function main() {
     ),
     KEEP_API_TOKEN: state.keep.token,
   });
-  // Keep runs as its own non-root user, not the user that wrote this volume.
   await chmod(keepEnv, 0o644);
   const [temporalHost, temporalPort = '5432'] = endpoint.host.split(':');
   const tls = ['require', 'verify-ca', 'verify-full'].includes(admin.searchParams.get('sslmode') ?? '');

@@ -28,7 +28,6 @@ const subscriptionSchema = z.object({
   canShare: z.boolean(),
   grants: z.array(subscriptionGrantSchema).nullable(),
   plan: z.string().nullable(),
-  /** Whether its owner turned the connection on for chats, and for coding runs and Workflow coding steps. */
   useForChat: z.boolean(),
   useForCoding: z.boolean(),
   endpoint: z.string().nullable(),
@@ -62,10 +61,6 @@ function schema(operationId: string, response: z.ZodType) {
   };
 }
 
-/**
- * Routes for listing the AI plans a member can see, sharing them with members, teams or the workspace, and turning
- * their models on or off. `offered` says whether this server can run a plan model; others are not shown.
- */
 export function registerSubscriptions(
   app: FastifyInstance,
   auth: { api: Pick<ReturnType<typeof registerAuth>['auth']['api'], 'getSession'> },

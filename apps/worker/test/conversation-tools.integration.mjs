@@ -16,7 +16,6 @@ import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 import { useModelCatalog } from './model-catalog-fixture.mjs';
 
-// These tests exhaust workspace balances, so they fund work from the credit account as a billing extension would.
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 test('default worker composition offers tools, executes a model choice, and publishes its answer and receipt', async t => {
@@ -80,7 +79,6 @@ test('default worker composition offers tools, executes a model choice, and publ
       usage.map(row => row.provider_pico_usd),
       ['400000000', '400000000', '400000000', '200000000'],
     );
-    // Default pricing: 100 credit units per pico-USD on each call, no flow rounding.
     assert.deepEqual(
       usage.map(row => row.charged),
       ['40000000000', '40000000000', '40000000000', '20000000000'],
@@ -231,7 +229,6 @@ test('a sender removed after the turn started fails it visibly before any model 
       parts: [{ kind: 'text', text: 'Save my notes as a file.' }],
     });
     let removed = false;
-    // The reply's first transaction resolves the requester; removing the member just before it stands in for a removal mid-turn.
     const racing = {
       ...f.runtime,
       transaction: async (...args) => {

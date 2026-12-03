@@ -24,7 +24,6 @@ import { routeValidation } from './route-validation.ts';
 
 const labels: Record<TokenPlanProvider, string> = { claude: 'Claude', copilot: 'GitHub Copilot' };
 
-/** A vendor check failure as the sign-in error a member sees. A plan at its usage limit is still a working plan. */
 function vendorFailure(provider: TokenPlanProvider, error: unknown): 'limited' {
   if (error instanceof PlanSessionError) {
     if (error.code === 'plan_usage_limit') return 'limited';
@@ -34,7 +33,6 @@ function vendorFailure(provider: TokenPlanProvider, error: unknown): 'limited' {
   throw new TokenPlanError(provider, 'unavailable');
 }
 
-/** Fallback model slugs used only when a rate-limited Claude/Copilot sign-in cannot fetch its live list yet. */
 const rateLimitedFallbackModels: Record<TokenPlanProvider, readonly { slug: string; label: string }[]> = {
   claude: [
     { slug: 'claude-sonnet-5.5', label: 'Claude Sonnet 5.5' },
@@ -63,7 +61,6 @@ export function claudeVerifier(
     const models = fallback
       ? catalogModels('claude')
       : listed.map(model => ({ slug: model.id, label: planModelName(model.id, model.name) }));
-    // Listing works without a valid token, so one tiny request on the plan's cheapest model checks the sign-in.
     const probe = models.find(model => model.slug.includes('haiku'))?.slug;
     await check(token, probe).catch(error => vendorFailure('claude', error));
     return { models, ...(fallback ? { fallback } : {}) };
@@ -76,8 +73,6 @@ export function copilotVerifier(
 ): TokenPlanVerifier {
   return async token => {
     const listed = await list(token).catch(error => vendorFailure('copilot', error));
-    // Copilot names each model. A plan at its usage limit, or a member past GitHub's hourly API limit, can't list
-    // them, so it offers the catalog's until the next refresh.
     const fallback = listed === 'limited';
     const models = fallback
       ? catalogModels('copilot')
@@ -95,7 +90,6 @@ export function copilotVerifier(
   };
 }
 
-/** The member-facing connection for `provider`, or null without a workspace runtime. */
 export function tokenPlan(
   provider: TokenPlanProvider,
   runtime: TokenPlanRuntime | undefined,
@@ -125,17 +119,14 @@ const connectionSchema = z.object({
       connectionId: z.uuid(),
       state: z.enum(['not-connected', 'connected', 'reconnect-required', 'signed-out']),
       account: z.string().nullable(),
-      /** For Copilot, the personal GitHub account the connection uses instead of a token of its own. */
       githubAccountId: z.uuid().nullable().optional(),
       planUsage: z.boolean(),
       models: z.array(z.object({ slug: z.string(), label: z.string() })),
       createdAt: z.string(),
     }),
   ),
-  /** Whether members can sign in through GitHub instead of pasting a token. Always false for Claude. */
   deviceSignIn: z.boolean(),
 });
-/** Without `connectionId`, a sign-in adds an account or replaces the one with the same account. */
 const targetBody = z.strictObject({ connectionId: uuidSchema.optional() });
 const tokenBody = z.strictObject({ token: z.string().min(1).max(1000), connectionId: uuidSchema.optional() });
 const codeBody = z.strictObject({ code: z.string().min(1).max(4096) });
@@ -170,10 +161,6 @@ const statuses: Record<string, number> = {
   unavailable: 503,
 };
 
-/**
- * Routes for a member's own Claude or GitHub Copilot connection, under `/workspaces/:workspaceId/<provider>/connection`.
- * Without a service, they answer 404 `<provider>-plan-disabled`.
- */
 export function registerTokenPlan(
   app: FastifyInstance,
   auth: { api: Pick<ReturnType<typeof registerAuth>['auth']['api'], 'getSession'> },

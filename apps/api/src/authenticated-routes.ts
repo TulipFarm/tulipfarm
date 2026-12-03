@@ -34,7 +34,6 @@ export const sessionIndependentOperations: ReadonlySet<string> = new Set([
   'listAppDataV1',
   'readAppDataV1',
   'mutateAppDataV1',
-  // The public API and MCP server authenticate with access tokens and never read a session.
   'publicListTablesV1',
   'publicDescribeTableV1',
   'publicQueryRowsV1',

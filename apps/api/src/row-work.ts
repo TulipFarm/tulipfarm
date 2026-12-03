@@ -35,7 +35,6 @@ import { authenticateRoutes } from './authenticated-routes.ts';
 import { requestBoundaryError, sourceCheckUnavailable } from './security.ts';
 import { routeValidation } from './route-validation.ts';
 
-/** Row threads, Run now, the Inbox and assignment limits. */
 export function registerRowWork(
   app: FastifyInstance,
   dependencies: {

@@ -31,10 +31,8 @@ import {
   type PlanCredentials,
 } from './member-plans.ts';
 
-/** Coding runs for one chat runtime, with how a waiting run continues after its member's decision. */
 export type ChatCodingRuns = CodingRuns & { resume: ResumeCodingRun };
 export type CodingRunsFactory = (runtime: ConversationRuntime) => ChatCodingRuns | undefined;
-/** Starts the workflow that runs an approved run; starting it again while it runs changes nothing. */
 export type CodingRunStart = (workspaceId: string, runId: string) => Promise<void>;
 export type TaskCodingRunWorkflowInput = {
   workspaceId: string;
@@ -96,7 +94,6 @@ export function codingRunsFactory(
   return runtime => ({
     ...createCodingRuns(backend, configuration, codingRunServices(runtime)),
     async resume(context) {
-      // A failed start leaves the run waiting; the chat checks it again on its next wake.
       const resumed = await resumeCodingRun(context.runtime, context.workspaceId, context.callId, () =>
         start(context.workspaceId, context.callId).catch(() => undefined),
       );
@@ -105,7 +102,6 @@ export function codingRunsFactory(
   });
 }
 
-/** The activities that run approved coding runs, outside the chat reply and its shorter time limit. */
 export function createCodingRunActivities(
   runtime: ConversationRuntime,
   backend: ExecutionBackend,
@@ -212,7 +208,6 @@ export function createCodingRunActivities(
   };
 }
 
-/** Starts one `codingRun` or `taskCodingRun` workflow per run. */
 export function createCodingRunDispatcher() {
   const connection = Connection.lazy(temporalConnectionOptions());
   const client = new Client({ connection, namespace: process.env.TEMPORAL_NAMESPACE ?? 'default' });
@@ -224,7 +219,6 @@ export function createCodingRunDispatcher() {
         taskQueue,
         args: [workspaceId, runId],
         workflowIdConflictPolicy: 'USE_EXISTING',
-        // A run is claimed once, so starting again after a lost workflow is safe.
         workflowIdReusePolicy: 'ALLOW_DUPLICATE',
       }),
     );

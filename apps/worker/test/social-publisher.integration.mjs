@@ -48,7 +48,6 @@ after(async () => {
   await db?.close();
 });
 
-/** A workspace with one approved LinkedIn post due now, on a token that is inside its refresh window. */
 async function approvedPost(fake) {
   const ws = await db.create();
   const adapters = { linkedin: fake };
@@ -113,7 +112,6 @@ async function approvedPost(fake) {
     contentDigest: revision.contentDigest,
     decision: 'approve',
   });
-  // The token now nears its expiry, inside every refresh window.
   await db.platform.query(
     `UPDATE ${qualified(ws.names.schema, 'tf_social_accounts')} SET expires_at=clock_timestamp()+interval '30 seconds'`,
   );

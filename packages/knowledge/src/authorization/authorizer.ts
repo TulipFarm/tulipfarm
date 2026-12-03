@@ -188,7 +188,6 @@ export function bindKnowledgeAuthorization<X extends Transaction>(
     if (!row) throw new AccessDenied();
     return sourceDependenciesSchema.parse(row.sources);
   };
-  // A task retains its requester's authority only while bound to the current task.
   bound.requireKnowledgeSource = async (actor, dependency, context) => {
     const authorizer = createKnowledgeAuthorizer(bound, actor);
     requireAccess(await authorizer.decide('member', undefined));

@@ -173,7 +173,6 @@ export function useMcpActions(api: McpApi, kind: 'chat' | 'task' | 'integration'
   });
 }
 
-// Status recovery is deliberate and uses the same fenced REST query as the list.
 export function useMcpSetupRecovery(api: McpApi) {
   const { runtime, scope, current } = useFeatureContext();
   return useCallback(
@@ -191,7 +190,6 @@ export function useMcpSetupRecovery(api: McpApi) {
   );
 }
 
-// Reserving a draft chat is a write. It must never run in a retryable queryFn.
 export function useMcpPrepareChat(api: McpApi, origin: SelectionOrigin, prepareChat: PrepareMcpChat | undefined) {
   return useCallback(async () => {
     if (prepareChat) await api.prepareSelection(origin, AbortSignal.timeout(15000), prepareChat);

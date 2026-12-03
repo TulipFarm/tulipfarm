@@ -310,7 +310,6 @@ async function open(path, state = {}) {
   return { page, errors, close: () => context.close() };
 }
 
-// Records the screen even when an assertion fails, so a baseline run still produces its "before" evidence.
 async function evidence(page, name, check) {
   try {
     await check();
@@ -339,7 +338,6 @@ const waitForPrompt = (page, start, options) =>
 test('table chat handoffs name the table and its current revision instead of a raw ID to copy', async () => {
   const { page, errors, close } = await open(`/acme?intent=edit-table&tableId=${rid}`);
   await evidence(page, 'a02-edit-table-handoff', async () => {
-    // The first page compiles the app and chat module on the dev server, which can exceed the default wait.
     await waitForPrompt(page, 'Help me change the fields of', { timeout: 60000 });
     assert.equal(
       await composerText(page),
@@ -400,7 +398,6 @@ test('a table handoff whose table read fails says so, keeps the request, and rec
     await page.waitForURL(`${origin}/acme`);
     assert.equal(await failure.count(), 0);
   });
-  // Reads retry a 503 once, so each of the two failed attempts reads twice before the successful read.
   assert.equal(state.tableReads, 5);
   assert.deepEqual(errors, []);
   await close();
@@ -414,7 +411,6 @@ test('a table handoff whose table read fails says so, keeps the request, and rec
   await network.page.getByRole('textbox', { name: 'Message', exact: true }).fill('Start with the March orders.');
   await network.page.getByRole('button', { name: 'Continue without table details', exact: true }).click();
   await network.page.waitForURL(`${origin}/acme`);
-  // A suggested prompt only fills an empty composer and never joins typed text.
   assert.equal(
     await composerText(network.page),
     'Start with the March orders.',

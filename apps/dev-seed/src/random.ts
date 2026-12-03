@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 
-// Deterministic UUIDs keep reruns idempotent: the same seed key always names the same entity.
 export function stableId(...parts: readonly (string | number)[]) {
   const hex = createHash('sha256').update(parts.join('\u0000')).digest('hex');
   const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
@@ -18,7 +17,6 @@ export type Random = {
   chance: (probability: number) => boolean;
 };
 
-// mulberry32: small, fast, and reproducible across Node versions.
 export function createRandom(seed: number): Random {
   let state = seed >>> 0;
   const next = () => {

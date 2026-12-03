@@ -218,7 +218,6 @@ try {
     await page.goto(`${origin}/login`);
     await page.getByRole('heading', { name: 'Log in to TulipFarm' }).waitFor();
     if (!before && !mobile) {
-      // Cloud 41fccc94 (#747) restored the animated agent showcase that #204 had made static; it stays decorative and hidden from assistive tech.
       await page.getByText('How agents work in TulipFarm', { exact: true }).waitFor();
       assert.equal(await page.getByText('Live', { exact: true }).count(), 0);
       assert.equal(await page.locator('aside:not([aria-hidden="true"]) [role="progressbar"]').count(), 0);
@@ -252,8 +251,6 @@ try {
       continue;
     }
 
-    // Old sheet links open the integration's own page on its Accounts tab. GitHub has that tab only once a login is
-    // connected, so with none it stays on Overview.
     for (const [hash, id, name, selected] of [
       ['github-integrations', 'github', 'GitHub', 'Overview'],
       ['atlassian-heading', 'jira', 'Jira', 'Accounts'],
@@ -285,7 +282,6 @@ try {
     const send = page.getByRole('button', { name: 'Send message', exact: true });
     await modelPicker(page, 'Claude Sonnet').click();
     await modelOption(page, 'Gemini Flash').click();
-    // A starter card sends on click from a new chat (private-conversations.tsx); a draft still disables starters.
     const starters = page.getByRole('region', { name: 'Recommended for you', exact: true });
     const sendEnabled = enabled =>
       page.waitForFunction(
@@ -293,7 +289,6 @@ try {
         enabled,
       );
     await message.fill('My own draft');
-    // The editor registers typed text asynchronously; clearing it before then would act on the old, empty draft.
     await sendEnabled(true);
     assert.equal(
       await starters.getByRole('button', { name: /Draft a support reply/ }).isEnabled(),
@@ -323,7 +318,6 @@ try {
         : item,
     );
     await notifyChange(page, workspace.id, 'ada', 'catalog');
-    // A selection that becomes unavailable is replaced with an available model, keeping the draft.
     await modelPicker(page, 'Gemini Flash').waitFor();
     assert.equal(await message.textContent(), 'Keep this draft while checking models.');
     await screenshot('model-disabled');
@@ -373,7 +367,6 @@ try {
     assert.equal(await send.isEnabled(), false);
     catalogStatus = 503;
     await page.reload();
-    // A fresh page has no catalog to show while the failing read retries, so it reports the check in progress.
     await page.getByText('Checking available models…', { exact: true }).waitFor();
     assert.equal(await send.isEnabled(), false);
     await notifyChange(page, workspace.id, 'ada', 'catalog');
@@ -392,7 +385,6 @@ try {
     await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
     await page.getByLabel('Preferred model family', { exact: true }).waitFor();
     await notifyChange(page, workspace.id, 'ada', 'catalog');
-    // Cloud 3e124b0f (#1004) made this a Select (agent-model-picker.tsx:21-27) labelling unavailable families "(unavailable)" (model-option.tsx:11).
     const familyPicker = page.getByRole('combobox', { name: 'Preferred model family', exact: true });
     await familyPicker.click();
     assert.equal(

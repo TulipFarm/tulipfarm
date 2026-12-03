@@ -1,11 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createKnowledgeKeepFeed, createKnowledgeKeepIndex, createKnowledgeSearch } from '../dist/index.js';
 
-/**
- * An in-memory Keep knowledge corpus: per-scope sources of episodes, keyword search and forget. `state.timeouts` holds
- * source ids whose ingest times out, and `state.beforeIngest` runs before each ingest; a result it returns is answered
- * instead. With `state.batch` false, Keep has no batch forget route.
- */
 export function fakeKnowledgeKeep() {
   const corpora = new Map();
   const calls = [];
@@ -92,14 +87,8 @@ export function fakeKnowledgeKeep() {
   return { client, calls, state, corpora };
 }
 
-// One corpus per process: delivery state lives in each workspace's tables, so every search over the same workspace must
-// read the same Keep.
 const sharedKeep = fakeKnowledgeKeep();
 
-/**
- * Knowledge search backed by an in-memory Keep shared by the whole test process. `search.search` first delivers every
- * due document of the workspace, so tests can search right after writing documents; `query` runs a submitted search.
- */
 export function keepBackedSearch({ runtime, ...options }) {
   const keep = sharedKeep;
   const feed = createKnowledgeKeepFeed({ runtime, client: () => keep.client });

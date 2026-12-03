@@ -1,6 +1,5 @@
 import type { VariantState } from './contracts.ts';
 
-/** `no-receipt` and `receipt` gate a transition on whether the variant has an attempted mutating step. */
 export type TransitionCondition = 'no-receipt' | 'receipt';
 export type VariantTransition = {
   readonly from: VariantState;
@@ -17,7 +16,6 @@ export const finalVariantStates: ReadonlySet<VariantState> = new Set([
   'cancelled',
 ]);
 
-/** TECH: a new revision copies only these states, and only without an attempted step. */
 const supersedable = ['draft', 'awaiting-approval', 'scheduled', 'blocked'] as const;
 const nonFinal = [
   'draft',
@@ -95,7 +93,6 @@ export const variantTransitions: readonly VariantTransition[] = [
 
 export type TransitionContext = { readonly hasReceipt: boolean };
 
-/** Whether any listed transition from `from` to `to` holds for this variant. */
 export function canTransition(from: VariantState, to: VariantState, context: TransitionContext): boolean {
   return variantTransitions.some(
     transition =>

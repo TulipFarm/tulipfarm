@@ -1,9 +1,3 @@
-// Runs the browser tests. Many share fixed ports and Vite's dependency cache, so they run one at a time unless
-// --jobs is above 1. Then each test runs in its own Linux network namespace (unshare), where its ports cannot
-// collide, with its worker's own Vite cache, and reaches TEST_ADMIN_DATABASE_URL through a forwarded socket.
-// A test that fails beside others is retried, then tried once alone. A test that measures timings, or that cannot
-// share the machine, opts out of running beside others with a `// browser-tests: run alone` comment.
-// Usage: node test/run-browser-tests.mjs [--shard=<index>/<count>] [--jobs=<count>] [test/name.browser.mjs ...]
 import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
@@ -27,8 +21,6 @@ if (!files.length)
 const alone = new Set(
   files.filter(file => readFileSync(`${root}/${file}`, 'utf8').includes('// browser-tests: run alone')),
 );
-// Seconds each test took on CI with --jobs=4, so shards get similar totals and long tests start first. A test
-// that runs alone holds every worker. New tests count as the median until they are added.
 const durations = JSON.parse(readFileSync(`${root}/test/browser-test-durations.json`, 'utf8'));
 const known = Object.values(durations).sort((a, b) => a - b);
 const duration = file => durations[file] ?? known[Math.floor(known.length / 2)] ?? 1;
@@ -46,7 +38,6 @@ if (shard) {
 }
 
 const isolate = jobs > 1;
-// Chromium reports navigator.onLine false without a non-loopback route, which disables the app's send controls.
 const namespaceSetup =
   'ip link set lo up && ip link add tf0 type dummy && ip link set tf0 up && ip addr add 10.255.0.1/24 dev tf0 && ip route add default dev tf0';
 const isolation = isolate ? await isolatedNetwork() : undefined;
@@ -65,7 +56,6 @@ function killGroup(pid) {
   } catch {}
 }
 
-// Checks that unprivileged network namespaces work, and forwards the test database into them.
 async function isolatedNetwork() {
   const probe = spawnSync('unshare', ['--user', '--map-root-user', '--net', 'sh', '-c', namespaceSetup], {
     encoding: 'utf8',
@@ -120,7 +110,6 @@ function run(file, worker) {
   }
   return new Promise(resolve => {
     const output = [];
-    // Each test gets its own process group so its Vite servers and browsers stop with it.
     const child = spawn(command[0], command.slice(1), {
       cwd: root,
       env,
@@ -158,7 +147,6 @@ async function work(worker, once = false) {
       if (retried.has(file))
         console.log(`::warning file=apps/web/${file}::${file} failed beside other tests and passed on retry`);
     } else if (isolate && !once && !retried.has(file)) {
-      // Contention can push a test past its waits. Retrying it at once overlaps the retry with the other tests.
       retried.add(file);
       finished--;
       queue.unshift(file);
@@ -170,10 +158,8 @@ async function work(worker, once = false) {
     if (once) return;
   }
 }
-// Tests that run alone go first, one at a time, before the workers share the rest.
 while (alone.has(queue[0])) await work(1, true);
 await Promise.all(Array.from({ length: Math.min(jobs, queue.length) }, (_, worker) => work(worker + 1)));
-// A test that still failed gets one last try alone.
 if (isolate && failed.length) {
   const retries = failed.splice(0);
   for (const file of retries) {

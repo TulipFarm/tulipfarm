@@ -122,7 +122,6 @@ for (const edited of [false, true])
           },
         },
         reply: () => async input => {
-          // A channel reply compacts its own tool results with the workspace policy, like a private chat.
           assert.deepEqual(input.compactionPolicy, policy);
           const prompt = input.messages.at(-1).text;
           prompts.push(prompt);

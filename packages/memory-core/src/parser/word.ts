@@ -8,7 +8,6 @@ function* descendants(node: XmlElement): Generator<XmlElement> {
     yield* descendants(child);
   }
 }
-/** Text boxes keep the strict grammar; pictures, charts, diagrams and other drawings become media or gaps. */
 const isMediaDrawing = (node: XmlElement) =>
   ![...descendants(node)].some(
     child =>
@@ -20,21 +19,16 @@ const integer = /^\d{1,8}$/;
 const boolean = /^(?:true|false|0|1|on|off)$/;
 const string = /^\S(?:[^\r\n]*\S)?$/;
 const noteId = /^[1-9]\d{0,8}$/;
-/** Word's separator and continuation-separator notes use ids -1 and 0; normal notes are positive. */
 const separatorId = /^(?:-1|0|[1-9]\d{0,8})$/;
 const noteType = /^(?:normal|separator|continuationSeparator|continuationNotice)$/;
 const level = /^[0-8]$/;
 const anyValue = /^[^\r\n]*$/;
-/** Layout and typography that AnyDoc does not render and that cannot carry text. */
 const paragraphLayout =
   'w:rPr w:widowControl w:contextualSpacing w:shd w:pBdr w:tabs w:suppressAutoHyphens w:snapToGrid w:adjustRightInd w:autoSpaceDE w:autoSpaceDN w:textAlignment w:outlineLvl w:suppressLineNumbers w:mirrorIndents w:wordWrap w:overflowPunct w:topLinePunct w:kinsoku w:cnfStyle w:divId w:bidi w:textDirection w:framePr w:suppressOverlap w:sectPr w:spacing w:ind w:jc w:keepNext w:keepLines w:pageBreakBefore';
-/** Position markers for bookmarks, comments, moves, proofing and permissions; none holds text. */
 const markers =
   'w:bookmarkStart w:bookmarkEnd w:proofErr w:permStart w:permEnd w:commentRangeStart w:commentRangeEnd w:moveFromRangeStart w:moveFromRangeEnd w:moveToRangeStart w:moveToRangeEnd w:customXmlInsRangeStart w:customXmlInsRangeEnd w:customXmlDelRangeStart w:customXmlDelRangeEnd';
-/** Run containers: inserted and moved text, content controls and simple fields are unwrapped; deletions are dropped. */
 const runContent =
   'w:r w:hyperlink w:sdt w:ins w:del w:moveFrom w:moveTo w:fldSimple w:smartTag w:customXml w:dir w:bdo';
-/** An imported chunk (`w:altChunk`) holds another document AnyDoc cannot read; extraction records it as a gap. */
 const blockContent = 'w:p w:tbl w:sdt w:altChunk';
 const revision = { 'w:id': integer, 'w:author': anyValue, 'w:date': anyValue };
 const runTypography =
@@ -53,17 +47,14 @@ export const wordGrammar: OfficeGrammar = {
     attributes: { ...revision, 'w:initials': anyValue },
     requiredAttributes: 'w:id',
   },
-  // Content controls, such as a table of contents, a date picker or a checkbox, show their content as typed.
   'w:sdt': { children: 'w:sdtPr w:sdtEndPr w:sdtContent', required: 'w:sdtContent', wrapper: true },
   'w:sdtPr': { children: '', opaque: true },
   'w:sdtEndPr': { children: '', opaque: true },
   'w:sdtContent': { children: '', transparent: true },
-  // Tracked changes read as the current text: insertions and moved-in text stay, deletions and moved-out text go.
   'w:ins': { children: '', transparent: true, attributes: revision },
   'w:moveTo': { children: '', transparent: true, attributes: { ...revision, 'w:name': anyValue } },
   'w:del': { children: '', opaque: true },
   'w:moveFrom': { children: '', opaque: true },
-  // Right-to-left embedding and override wrappers read as their text, in stored order.
   'w:dir': { children: '', transparent: true, attributes: { 'w:val': /^(?:rtl|ltr)$/ }, requiredAttributes: 'w:val' },
   'w:bdo': { children: '', transparent: true, attributes: { 'w:val': /^(?:rtl|ltr)$/ }, requiredAttributes: 'w:val' },
   'w:altChunk': { children: '', ignored: 'w:altChunkPr', attributes: { 'r:id': string }, requiredAttributes: 'r:id' },
@@ -74,7 +65,6 @@ export const wordGrammar: OfficeGrammar = {
     ignored: 'w:customXmlPr',
     ignoredAttributes: /^w:(?:uri|element)$/,
   },
-  // A field reads as its cached result; its instruction is never text.
   'w:fldSimple': {
     children: '',
     transparent: true,
@@ -106,7 +96,6 @@ export const wordGrammar: OfficeGrammar = {
   'w:pict': { children: '', opaque: true },
   'w:object': { children: '', opaque: true },
   'mc:AlternateContent': { children: '', opaque: true },
-  // Underline, right-to-left and raised or lowered text read as plain text; hidden text is skipped and recorded as a gap.
   'w:rPr': {
     children: 'w:b w:i w:strike w:dstrike w:rtl w:cs w:u w:vertAlign w:position w:vanish',
     ignored: `${runTypography} w:webHidden w:rPrChange w:ins w:del`,
@@ -122,7 +111,6 @@ export const wordGrammar: OfficeGrammar = {
   },
   'w:position': { children: '', attributes: { 'w:val': /^-?\d{1,8}$/ }, requiredAttributes: 'w:val' },
   'w:t': { children: '', text: true, attributes: { 'xml:space': /^(?:preserve|default)$/ } },
-  // A symbol reads as its character; a non-breaking hyphen as `-`; an optional hyphen as nothing.
   'w:sym': {
     children: '',
     attributes: { 'w:font': string, 'w:char': /^[0-9A-Fa-f]{1,4}$/ },
@@ -132,7 +120,6 @@ export const wordGrammar: OfficeGrammar = {
   'w:softHyphen': { children: '' },
   'w:br': { children: '', attributes: { 'w:type': /^(?:textWrapping|page|column)$/ } },
   'w:tab': { children: '' },
-  // A link to a bookmark in the document reads as its text.
   'w:hyperlink': {
     children: runContent,
     repeated: runContent,
@@ -178,7 +165,6 @@ export const wordGrammar: OfficeGrammar = {
     ignored: markers,
   },
   'w:tblPrEx': { children: '', ignored: '*' },
-  // A deleted row is removed before conversion; an inserted row is current text.
   'w:trPr': {
     children: 'w:tblHeader w:del',
     ignored:
@@ -186,13 +172,11 @@ export const wordGrammar: OfficeGrammar = {
   },
   'w:tblHeader': { children: '' },
   'w:tc': { children: 'w:tcPr w:p w:sdt', repeated: 'w:p w:sdt', required: 'w:p', ignored: markers },
-  // AnyDoc keeps a merged cell's content in its first cell and leaves the cells it covers empty.
   'w:tcPr': {
     children: '',
     ignored:
       'w:tcW w:tcBorders w:shd w:vAlign w:noWrap w:tcMar w:hideMark w:cnfStyle w:textDirection w:tcFitText w:gridSpan w:vMerge w:hMerge w:tcPrChange w:cellIns w:cellDel',
   },
-  // AnyDoc renders false toggles as plain text and true bold, italic and single or double strike as Markdown emphasis.
   'w:b': { children: '', attributes: { 'w:val': boolean } },
   'w:i': { children: '', attributes: { 'w:val': boolean } },
   'w:strike': { children: '', attributes: { 'w:val': boolean } },

@@ -59,7 +59,6 @@ export type StatusResult =
   | { kind: 'failed'; code: string };
 
 export type ReconcileCandidate = { platformPostId: string; permalink: string | null; createdAt: string };
-/** Only `found` and `absent` settle a variant, and only with evidence tied to this attempt. */
 export type ReconcileResult =
   | { kind: 'found'; platformPostId: string; evidence: 'platform-ref' | 'idempotency-key' }
   | { kind: 'absent'; evidence: 'platform-ref' }
@@ -102,10 +101,8 @@ export type StepInput = {
   channel: Channel;
   token: TokenSet;
   attemptId: string;
-  /** Stable across retries of one attempt so a platform can deduplicate it. */
   idempotencyKey: string;
   platformRefs: PlatformRefs;
-  /** A short-lived URL for a bound File, valid for the adapter's `mediaUrlTtlSeconds`. */
   mediaUrl(fileId: string): Promise<URL>;
 };
 
@@ -142,12 +139,10 @@ export interface SocialPlatformAdapter {
   refreshPolicy: RefreshPolicy;
   mediaDelivery: MediaDelivery;
   mediaUrlTtlSeconds: number;
-  /** The reply and message text limit from the platform's documentation; engagement text is checked against it. */
   engagementTextLimit?: number;
   scopes(tier: AccessTier, capabilities: Capability[]): string[];
   authorizationUrl(input: AuthorizationInput): URL;
   exchangeCode(input: CodeExchangeInput): Promise<TokenSet>;
-  /** The platform account the token belongs to; a reconnect to a different one is refused. */
   identity(token: TokenSet): Promise<AccountIdentity>;
   refresh?(token: TokenSet, app: PlatformAppCredentials): Promise<TokenSet>;
   revoke?(token: TokenSet, app: PlatformAppCredentials): Promise<'revoked' | 'failed'>;

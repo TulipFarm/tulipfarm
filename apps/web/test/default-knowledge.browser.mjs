@@ -538,7 +538,6 @@ test('automatic integration Knowledge disclosure, status and controls in Chromiu
         accountKey: restAccount([]).id,
       }),
     ];
-    // Each Reconnect must start the provider's own repair for the account behind the intent, not focus a nearby panel.
     await fixture(
       async ({ page, open, writes }) => {
         const repairs = [
@@ -668,7 +667,6 @@ test('automatic integration Knowledge disclosure, status and controls in Chromiu
       },
     );
 
-    // Discovery can be finished while provider import is still pending or has failed source-wide.
     await fixture(
       async ({ page, open, writes }) => {
         const drive = (await open('google-drive')).getByRole('listitem', { name: 'Google Drive ada@example.test' });
@@ -741,7 +739,6 @@ test('automatic integration Knowledge disclosure, status and controls in Chromiu
       },
     );
 
-    // A failed Atlassian account check offers a check again in place, and the exact repair appears once it succeeds.
     await fixture(
       async ({ page, open, state }) => {
         const row = (await open('jira')).getByRole('listitem', { name: 'Jira Ada Lovelace' });
@@ -767,7 +764,6 @@ test('automatic integration Knowledge disclosure, status and controls in Chromiu
       },
     );
 
-    // Back from the provider can restore the page from the back/forward cache; Reconnect must be usable again.
     let releaseReconnect;
     await fixture(
       async ({ page, open, writes }) => {

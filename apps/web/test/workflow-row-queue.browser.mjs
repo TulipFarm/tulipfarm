@@ -212,7 +212,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         }),
       );
       await queue.getByRole('button', { name: 'Check queue status' }).click();
-      // Copy from cloud 4a3eb8e3 (#1021), src/pages/workflows.tsx:143.
       await page.getByText('Refresh failed. These are your last checked workflows.').waitFor();
       assert.equal(await queue.getByText(/119 pending · 1 blocked/).count(), 1);
       await page.unroute(listUrl);

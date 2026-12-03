@@ -7,7 +7,6 @@ import { AccessDenied, SourceAuthorizationUnavailable } from '@tulipfarm/access'
 import { registerConversations } from '../src/conversations.ts';
 import { registerSecurity } from '../src/security.ts';
 
-// The app serves the shipped model catalog, which needs a provider key.
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 
 const origin = 'http://localhost:5173';
@@ -256,7 +255,6 @@ test('temporary source authorization failures never replay cached private text',
 
 test('heartbeats keep a stream past the connection and request timeouts until its lifetime ends', async t => {
   const events = fakeHub();
-  // Fastify ignores its timeout options with a server factory, so the factory applies both and checks the request timeout often.
   const serverFactory = handler =>
     createServer({ requestTimeout: 120, connectionsCheckingInterval: 20 }, handler).setTimeout(120);
   const { url } = await start(t, {

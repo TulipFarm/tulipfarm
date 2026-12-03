@@ -24,7 +24,6 @@ test(
       await page.goto(`${origin}bud-mock/chat/12121212-1212-4212-8212-121212121212?start=${scenario}`);
       await page.getByRole('heading', { name: 'Who should send the Slack notification?' }).waitFor();
     };
-    // Saved results are chat cards that open in Canvas since cloud 51d9a255 (#1053), src/features/chat/workflow-canvas.tsx:48.
     const result = page
       .getByRole('region', { name: 'Workflow: TulipFarm pull request summaries to tech', exact: true })
       .getByRole('button', { name: 'View workflow', exact: true });
@@ -125,7 +124,6 @@ test(
       const retryWorkflow = canvas.getByRole('button', { name: 'Retry loading workflow', exact: true });
       await retryWorkflow.waitFor();
       for (let attempt = 0; attempt < 3 && (await retryWorkflow.isVisible()); attempt++) {
-        // An automatic re-read can recover between the visibility check and the click.
         await retryWorkflow.click({ timeout: 2000 }).catch(() => {});
         await page.waitForLoadState('networkidle');
       }

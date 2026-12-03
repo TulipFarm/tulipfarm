@@ -60,7 +60,6 @@ test('a reader sees the chat browser and clicks and types in it at any time', as
   const click = { type: 'mouse', event: 'mousePressed', x: 300, y: 440, button: 'left', clickCount: 1 };
   const sent = await as('POST', '/input', click);
   assert.equal(sent.statusCode, 200, sent.body);
-  // Keys typed while a request is out go together, in order.
   const keys = ['keyDown', 'keyUp'].map(event => ({ type: 'key', event, key: 'a', code: 'KeyA', modifiers: 0 }));
   assert.equal((await as('POST', '/input', keys)).statusCode, 200);
   assert.equal((await as('POST', '/input', [])).statusCode, 400);

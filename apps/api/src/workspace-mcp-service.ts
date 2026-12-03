@@ -40,14 +40,11 @@ type Options = {
   oauth?: ReturnType<typeof createWorkspaceMcpOAuth>;
   admissionEnabled: boolean;
   dispatchEnabled: boolean;
-  /** Whether this workspace may set up hosted packages: a host is registered. */
   hostedEnabled?: (workspaceId: string) => Promise<boolean>;
   permissions: Pick<ReturnType<typeof workspaceMcpPermissions>, 'permissions' | 'setPermissions' | 'permissionChoices'>;
   authorizeSelection: NonNullable<WorkspaceMcpOptions['authorizeSelection']>;
   authorizeSources: WorkspaceMcpOptions['authorizeSources'];
-  /** The platform users table, so access options show people by name instead of by id. */
   identity?: Pick<Pool, 'query'>;
-  /** Starts discovery in the worker, which alone may decrypt saved secrets. */
   queueDiscovery?: (input: {
     workspaceId: string;
     userId: string;
@@ -141,7 +138,6 @@ export function createWorkspaceMcpApi(options: Options) {
       .parse((await options.identity.query('SELECT id,name,email FROM app.users WHERE id=ANY($1)', [userIds])).rows);
     return new Map(rows.map(row => [row.id, row]));
   }
-  // A sign-in or discovery can change the integration mid-read; a read retries a fresh snapshot instead of failing.
   async function freshRead<T>(read: () => Promise<T>): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       try {
@@ -172,15 +168,16 @@ export function createWorkspaceMcpApi(options: Options) {
                   )
                 ).rows,
               );
-            const teams = z.array(z.object({ id: z.uuid(), name: z.string() })).parse(
-              (
-                await tx.client.query(
-                  // _admin and _everyone are internal teams, not teams people pick.
-                  `SELECT t.id,t.name FROM ${qualified(tx.schema, 'tf_teams')} t JOIN ${qualified(tx.schema, 'tf_member_teams')} mt ON mt.team_id=t.id WHERE mt.membership_id=$1 AND t.name NOT IN ('_admin','_everyone') ORDER BY t.name`,
-                  [actor.membershipId],
-                )
-              ).rows,
-            );
+            const teams = z
+              .array(z.object({ id: z.uuid(), name: z.string() }))
+              .parse(
+                (
+                  await tx.client.query(
+                    `SELECT t.id,t.name FROM ${qualified(tx.schema, 'tf_teams')} t JOIN ${qualified(tx.schema, 'tf_member_teams')} mt ON mt.team_id=t.id WHERE mt.membership_id=$1 AND t.name NOT IN ('_admin','_everyone') ORDER BY t.name`,
+                    [actor.membershipId],
+                  )
+                ).rows,
+              );
             return { members, teams };
           })
         : null;
@@ -273,7 +270,6 @@ export function createWorkspaceMcpApi(options: Options) {
       throw new McpHttpError('mcp-discovery-failed', 503);
     }
   }
-  // Saved secrets are decrypted, and hosted packages run, only in the worker.
   const usesWorker = (row: Metadata) =>
     row.authMethod === 'secret-bearer' || row.authMethod === 'secret-headers' || row.kind === 'hosted';
   return {

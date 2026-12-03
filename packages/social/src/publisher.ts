@@ -55,16 +55,12 @@ import { requireBoundMedia, type MediaGrant } from './media.ts';
 import { createOriginCheck, type WorkflowGrantCheck } from './origin.ts';
 import type { SourceCheck } from './posts.ts';
 
-/** How long a claimed mutating step may run before the sweep treats its outcome as unknown (TECH). */
 export const sendingLeaseSeconds = 120;
-/** A variant still blocked this long after `dueAt` is cancelled (PRODUCT 25). */
 export const blockedLifetimeMs = 7 * 24 * 60 * 60 * 1000;
-/** Failures that the platform reports before a request is sent are retried this many times, then fail. */
 export const beforeSendAttemptLimit = 5;
 export const rateLimitRecheckSeconds = 15 * 60;
 export const awaitBackoffSeconds = { minimum: 10, maximum: 5 * 60 } as const;
 export const reconcileBackoffSeconds = { minimum: 60, maximum: 6 * 60 * 60 } as const;
-/** FORMAT daily caps: the capped step kind and its limit in 24 hours. YouTube's project quota is counted per workspace. */
 export const dailyCaps: Partial<Record<Platform, { step: StepKind; limit: number; scope: 'channel' | 'platform' }>> = {
   instagram: { step: 'publish-container', limit: 100, scope: 'channel' },
   threads: { step: 'publish-container', limit: 250, scope: 'channel' },
@@ -73,7 +69,6 @@ export const dailyCaps: Partial<Record<Platform, { step: StepKind; limit: number
 const sweepBatch = 50;
 const stepsPerVariant = 16;
 
-/** Thrown by `StepInput.mediaUrl` when no pull URL can be issued; nothing was sent, and the variant is blocked. */
 export class MediaUrlUnavailable extends Error {
   readonly phase: FailurePhase = 'before-send';
   constructor() {
@@ -82,7 +77,6 @@ export class MediaUrlUnavailable extends Error {
   }
 }
 
-/** Issues a short-lived pull URL for one bound File of a claimed step (TECH, Media). */
 export type MediaUrlSigner = (grant: MediaGrant) => Promise<URL>;
 
 const uuid = z.uuid();
@@ -149,7 +143,6 @@ type Ready = Passed & { token: TokenSet };
 const iso = (value: Date | null) => (value === null ? null : value.toISOString());
 const clamp = (value: number, bounds: { minimum: number; maximum: number }) =>
   Math.min(bounds.maximum, Math.max(bounds.minimum, Math.round(value)));
-/** A platform code safe to store: never a response body or a token. */
 const safeCode = (value: unknown) =>
   typeof value === 'string' && /^[a-z0-9._-]{1,64}$/i.test(value) ? value : 'platform-error';
 const phaseOf = (error: unknown): FailurePhase =>
@@ -159,10 +152,8 @@ const phaseOf = (error: unknown): FailurePhase =>
 const asError = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
 const isBlocked = (value: object): value is Blocked => 'blocked' in value;
 const isSkip = (value: object): value is Skip => 'skip' in value;
-/** Stable for every request about one step of a variant, so a platform can deduplicate it. */
 const idempotencyKey = (variantId: string, step: StepKind | 'await') => `${variantId}:${step}`;
 
-/** The channel check's refusals as a blocked reason; a transient account state is retried later. */
 function blockedFor(error: unknown): Blocked | Skip {
   if (error instanceof AccessDenied) return { blocked: 'grant-removed' };
   if (error instanceof SocialError) {
@@ -175,16 +166,11 @@ function blockedFor(error: unknown): Blocked | Skip {
   throw error;
 }
 
-/**
- * The step sweep and the commands on a variant once it is approved (PRODUCT 22–26). Each variant is moved in its
- * own transactions, timed by the database clock, and a mutating step is sent at most once.
- */
 export function createSocialPublisher(options: {
   runtime: SocialRuntime;
   accounts: Pick<SocialAccounts, 'accessToken' | 'tokenRejected'>;
   channels: Pick<SocialChannels, 'authorizeWithin' | 'checkTarget'>;
   adapters: Partial<Record<Platform, SocialPlatformAdapter>>;
-  /** The chat source check, `requireDraftSources` in the composition. */
   requireSources: SourceCheck;
   workflowGrant?: WorkflowGrantCheck;
   mediaUrl?: MediaUrlSigner;
@@ -244,7 +230,6 @@ export function createSocialPublisher(options: {
     return { ...row, receipts } satisfies Context;
   }
 
-  /** The variant as FORMAT describes it, with its receipts (PRODUCT 26). */
   function toVariant(context: Context): Variant {
     return variantSchema.parse({
       id: context.id,
@@ -281,11 +266,6 @@ export function createSocialPublisher(options: {
     });
   }
 
-  /**
-   * Every check that the database can answer, for the variant's sponsor, before a mutating step (PRODUCT 22): the
-   * origin, the channel `publish` grant at the approved channel version and the account generation, the sources,
-   * the media, the decision binding and the daily cap.
-   */
   async function databaseChecks(tx: AuthorizationTransaction, context: Context): Promise<Passed | Blocked | Skip> {
     if (context.decision !== 'approve' || !context.decision_id) return { blocked: 'review-choices-changed' };
     const origin = await originCheck(tx, context.origin, context.sponsor_membership_id);
@@ -322,7 +302,6 @@ export function createSocialPublisher(options: {
     return { sponsor, authorized };
   }
 
-  /** Receipts of the capped step in the last 24 hours that may have reached the platform. */
   async function capReached(tx: AuthorizationTransaction, context: Context) {
     const cap = dailyCaps[context.platform];
     if (!cap) return false;
@@ -341,7 +320,6 @@ export function createSocialPublisher(options: {
     return count >= cap.limit;
   }
 
-  /** The recheck time of a temporary reason: the cap's oldest counted receipt plus 24 hours, or 15 minutes. */
   async function recheckSeconds(tx: AuthorizationTransaction, context: Context, reason: BlockedReason) {
     if (!temporaryBlockedReasons.has(reason)) return null;
     const cap = dailyCaps[context.platform];
@@ -362,7 +340,6 @@ export function createSocialPublisher(options: {
     return Math.max(1, Math.ceil(row.seconds ?? rateLimitRecheckSeconds));
   }
 
-  /** Moves a waiting variant to `blocked`; `processing` and `scheduled` both may (FORMAT). */
   async function block(tx: AuthorizationTransaction, context: Context, reason: BlockedReason) {
     const seconds = await recheckSeconds(tx, context, reason);
     await tx.client.query(
@@ -373,10 +350,6 @@ export function createSocialPublisher(options: {
     );
   }
 
-  /**
-   * The checks that need the platform, for the sponsor: a usable token for the bound account, the target's live
-   * rules (PRODUCT 12) and, for TikTok, the review choices the person made against the creator's current fields.
-   */
   async function platformChecks(
     workspaceId: string,
     context: Context,
@@ -466,7 +439,6 @@ export function createSocialPublisher(options: {
     };
   }
 
-  /** The step the variant is at in its adapter's plan, or null when the stored step no longer matches it. */
   function planned(context: Context, adapter: SocialPlatformAdapter) {
     const plan: Step[] = adapter.plan(toVariant(context));
     const index = context.step?.index ?? 0;
@@ -507,7 +479,6 @@ export function createSocialPublisher(options: {
     );
   }
 
-  /** A mutating step: every check, then a receipt and `sending`, then one adapter call, then the settlement. */
   async function mutate(workspaceId: string, variantId: string, expected: Context, adapter: SocialPlatformAdapter) {
     const first = await transaction(workspaceId, async tx => {
       const context = await load(tx, variantId, 'skip');
@@ -580,7 +551,6 @@ export function createSocialPublisher(options: {
       const context = await load(tx, variantId, 'wait');
       if (!context || context.attempt_id !== claimed.attemptId) return;
       if (context.state === 'outcome-unknown') {
-        // The lease expired while the step ran: only a confirmed post or new references settle it now.
         if ('result' in outcome && outcome.result.kind === 'published') {
           const id = platformPostIdSchema.safeParse(outcome.result.platformPostId);
           if (id.success)
@@ -621,7 +591,6 @@ export function createSocialPublisher(options: {
               `UPDATE ${relation(tx, 'variants')} SET state='processing',step=$2,next_attempt_at=clock_timestamp() WHERE id=$1`,
               [context.id, JSON.stringify(next)],
             );
-          // A final step that returns only references cannot say whether a post exists.
           else await unknown(tx, context.id);
           return;
         }
@@ -665,7 +634,6 @@ export function createSocialPublisher(options: {
         return;
       }
       if (kind === 'rate-limited' || kind === 'reconnect') {
-        // The platform refused the request, so it did not take effect.
         await settleReceipt(tx, claimed.receiptId, 'failed', { error: { class: kind, code } });
         await toProcessing(tx, context.id);
         await block(tx, context, kind === 'rate-limited' ? 'rate-limited' : 'account-reconnect');
@@ -689,7 +657,6 @@ export function createSocialPublisher(options: {
         );
         return;
       }
-      // Sent, and the platform did not say what happened: never retried automatically (PRODUCT 24).
       await settleReceipt(tx, claimed.receiptId, 'outcome-unknown', { error: { class: 'unknown', code } });
       await unknown(tx, context.id);
     });
@@ -710,7 +677,6 @@ export function createSocialPublisher(options: {
         context.next_attempt_at !== null &&
         context.next_attempt_at.getTime() <= context.db_now.getTime();
 
-  /** An await step only reads the platform, so it is polled with backoff until it ends (PRODUCT 23). */
   async function poll(workspaceId: string, variantId: string, expected: Context, adapter: SocialPlatformAdapter) {
     const leased = await transaction(workspaceId, async tx => {
       const context = await load(tx, variantId, 'skip');
@@ -724,7 +690,6 @@ export function createSocialPublisher(options: {
       const started = (last?.settled_at ?? last?.started_at ?? context.db_now).getTime();
       const elapsed = (context.db_now.getTime() - started) / 1000;
       if (elapsed > target.step.maxSeconds) {
-        // Processing took longer than the platform's maximum.
         await unknown(tx, context.id);
         return null;
       }
@@ -855,7 +820,6 @@ export function createSocialPublisher(options: {
     };
   }
 
-  /** Reads the platform for a variant whose outcome is unknown, by the latest attempt's references (PRODUCT 24). */
   async function reconcileRead(workspaceId: string, context: Context, adapter: SocialPlatformAdapter) {
     const last = context.receipts.at(-1);
     if (!last) return { kind: 'unknown' } satisfies ReconcileResult;
@@ -886,7 +850,6 @@ export function createSocialPublisher(options: {
     return observe(() => adapter.reconcile(input));
   }
 
-  /** Settles `outcome-unknown` only on authoritative evidence; candidates wait for a person (PRODUCT 24). */
   async function reconcile(workspaceId: string, variantId: string, adapter: SocialPlatformAdapter) {
     const leased = await transaction(workspaceId, async tx => {
       const context = await load(tx, variantId, 'skip');
@@ -927,7 +890,6 @@ export function createSocialPublisher(options: {
     });
   }
 
-  /** Runs the variant's due steps in order; each step has its own transactions. */
   async function advance(workspaceId: string, variantId: string) {
     for (let index = 0; index < stepsPerVariant; index++) {
       const context = await transaction(workspaceId, tx => load(tx, variantId, 'none'));
@@ -942,7 +904,6 @@ export function createSocialPublisher(options: {
     }
   }
 
-  /** Applies `update` to each selected variant in its own transaction; variants of one post never share one. */
   async function eachVariant(
     workspaceId: string,
     select: (tx: AuthorizationTransaction) => string,
@@ -962,10 +923,6 @@ export function createSocialPublisher(options: {
     return ids;
   }
 
-  /**
-   * Caller checks for a command: the caller holds `publish` on the variant's channel. A channel or connection
-   * that cannot be used now still lets its publishers cancel or settle (grants are checked before state).
-   */
   async function requirePublisher(tx: AuthorizationTransaction, userId: string, channelId: string) {
     try {
       const authorized = await options.channels.authorizeWithin(tx, userId, channelId, 'publish');
@@ -1000,10 +957,6 @@ export function createSocialPublisher(options: {
   }
 
   return {
-    /**
-     * One pass over a workspace: expire undecided revisions, cancel variants blocked for 7 days, recheck temporary
-     * blocks, expire `sending` leases, run due steps and reconcile unknown outcomes (TECH, The step sweep).
-     */
     async sweep(workspaceId: string) {
       const failures: unknown[] = [];
       const guarded = async (call: () => Promise<unknown>) => {
@@ -1114,10 +1067,6 @@ export function createSocialPublisher(options: {
       if (failures.length) throw new AggregateError(failures, 'Social publisher sweep incomplete');
     },
 
-    /**
-     * Reruns every check for a blocked variant, for its sponsor. If they pass it is due again; otherwise it stays
-     * blocked with the current reason (PRODUCT 25). The caller needs `publish` on the channel.
-     */
     async resume(workspaceId: string, userId: string, raw: unknown): Promise<Variant> {
       const input = variantCommandSchema.parse(raw);
       if (input.expectedState !== 'blocked') throw new SocialError('variant-conflict');
@@ -1152,7 +1101,6 @@ export function createSocialPublisher(options: {
       return view(workspaceId, context.id);
     },
 
-    /** Cancels a blocked variant (PRODUCT 25). The caller needs `publish` on the channel. */
     async cancel(workspaceId: string, userId: string, raw: unknown): Promise<Variant> {
       const input = variantCommandSchema.parse(raw);
       if (input.expectedState !== 'blocked') throw new SocialError('variant-conflict');
@@ -1170,7 +1118,6 @@ export function createSocialPublisher(options: {
       return view(workspaceId, input.variantId);
     },
 
-    /** The platform's current answer for a variant whose outcome is unknown, for a person to review (PRODUCT 24). */
     async candidates(workspaceId: string, userId: string, variantId: string): Promise<ReconcileResult> {
       const { context } = await command(workspaceId, userId, variantId, 'outcome-unknown');
       const adapter = adapterFor(context.platform);
@@ -1178,10 +1125,6 @@ export function createSocialPublisher(options: {
       return reconcileRead(workspaceId, context, adapter);
     },
 
-    /**
-     * A person settles an unknown outcome: `published` confirms a candidate or found post by its `platformPostId`;
-     * `not-published` rejects every candidate (PRODUCT 24). The caller needs `publish` on the channel.
-     */
     async settle(workspaceId: string, userId: string, raw: unknown): Promise<Variant> {
       const input = settleCommandSchema.parse(raw);
       const { context, actor } = await command(workspaceId, userId, input.variantId, 'outcome-unknown');

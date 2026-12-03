@@ -17,7 +17,6 @@ export async function nonTableAssetIds(tx: AuthorizationTransaction) {
       table(tx, 'tf_slack_destinations'),
     ])
   ).rows[0]?.readable;
-  // Older activation roles can see existing non-table grants, but not ungranted Slack destinations.
   return `SELECT id FROM ${table(tx, 'tf_teams')}
     UNION ALL SELECT asset_id FROM ${table(tx, 'tf_grants')} WHERE permission NOT LIKE 'table.%'
     ${destinations ? `UNION ALL SELECT id FROM ${table(tx, 'tf_slack_destinations')}` : ''}`;

@@ -11,8 +11,6 @@ const adf = text =>
   JSON.stringify({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
 const doc = text => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
 
-// A local Confluence v2 and Jira v3 REST API with per-token visibility. No live Atlassian site or OAuth exchange is involved.
-// `secondSite` adds a site with the same content, so one site can refuse access while the other works.
 export function atlassianProviderFixture({ secondSite = false } = {}) {
   const keyring = { activeKeyId: 'fixture', keys: { fixture: 'ab'.repeat(32) } };
   const cipher = accountCredentialCipher(keyring);
@@ -232,7 +230,6 @@ export function atlassianProviderFixture({ secondSite = false } = {}) {
     );
     return { accountId: id, token };
   }
-  // Stands for a completed reconnect of the same Atlassian account: a new token under the next generation, as the account service stores it.
   async function reauthorize(f, accountId, atlassianAccountId) {
     const token = `atl-${atlassianAccountId}-${randomUUID()}`;
     tokens.set(token, atlassianAccountId);

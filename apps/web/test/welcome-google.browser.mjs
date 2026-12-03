@@ -199,12 +199,10 @@ try {
       await page.goto(`${origin}/${fixture.workspace.slug}/chat/${id}`);
       await page.reload();
       const activity = page.locator('[data-slot="tool-activity"]');
-      // Cloud 856d6a73 (#1026) titles finished transcript activity 'Tool activity · N tools' (tool-activity.tsx:153).
       await activity.getByRole('button', { name: 'Tool activity · 1 tool', exact: true }).click();
       await activity.getByText(label, { exact: true }).waitFor();
       assert.equal(await activity.locator(`[data-brand="${brand}"]`).count(), 1);
     }
-    // Old #gmail links now open Gmail's own integration page.
     await page.goto(`${origin}/${fixture.workspace.slug}/integrations#gmail`);
     await page.waitForURL(`${origin}/${fixture.workspace.slug}/integrations/gmail`);
     const summary = page.getByRole('region', { name: 'Gmail summary', exact: true });

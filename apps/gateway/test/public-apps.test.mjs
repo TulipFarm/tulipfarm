@@ -15,10 +15,6 @@ const releaseId = '44444444-4444-4444-8444-444444444444';
 const host = 'acme-api.apps.tulipfarm.test';
 const browser = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Safari/605.1.15';
 
-/**
- * Stands in for the forwarding layer in front of a sandbox: it checks the key and target the gateway was given,
- * wakes a stopped sandbox for any request that allows it, and answers with what the app received.
- */
 async function sandbox(t, options = {}) {
   const state = {
     running: options.running === true,
@@ -68,7 +64,6 @@ async function sandbox(t, options = {}) {
         JSON.stringify({ method: incoming.method, url: incoming.url, body: Buffer.concat(chunks).toString('utf8') }),
       );
   });
-  // A WebSocket server that echoes each short text frame.
   server.on('upgrade', async (incoming, socket) => {
     const refused = await admit(incoming);
     if (refused) return socket.end(`HTTP/1.1 503 Service Unavailable\r\nX-Spawnbox-Error: ${refused}\r\n\r\n`);
@@ -85,7 +80,6 @@ async function sandbox(t, options = {}) {
       const mask = frame.subarray(2, 6);
       const payload = Buffer.from(frame.subarray(6, 6 + length).map((byte, index) => byte ^ mask[index % 4]));
       const reply = Buffer.concat([Buffer.from([0x81, length]), payload]);
-      // `slow` arrives in two writes with a pause inside the frame.
       if (payload.toString() !== 'slow') return socket.write(reply);
       socket.write(reply.subarray(0, 4));
       await new Promise(resolve => setTimeout(resolve, 300));
@@ -150,10 +144,6 @@ async function gatewayFor(t, options = {}) {
   return { port: gateway.server.address().port, upstream: upstream.state, calls };
 }
 
-/**
- * Stands in for the live request store, keeping handles in memory: each expires `ttlMs` after it was minted or last
- * renewed, as the database's would after a minute.
- */
 function liveStore(options = {}) {
   const ttlMs = options.ttlMs ?? 60_000;
   const open = new Map();
@@ -246,7 +236,6 @@ test('a burst of requests to a stopped app wakes it once', async t => {
   assert.equal(upstream.requests, 20);
 });
 
-/** Starts a POST whose body arrives in two parts; `finish` sends the rest and resolves with the response. */
 function trickle(port) {
   let settled = false;
   const outgoing = request({ host: '127.0.0.1', port, method: 'POST', path: '/orders', headers: { host } });
@@ -409,7 +398,6 @@ test('a stale endpoint is replaced once and the request sent again', async t => 
   assert.equal(calls.connects, 3);
 });
 
-/** Opens a WebSocket by hand, since a browser-style client cannot name the app's host, and sends one text frame. */
 function echo(port, text, headers = {}) {
   return new Promise((resolve, reject) => {
     const outgoing = request({
@@ -454,7 +442,6 @@ test('a WebSocket reaches the app and echoes', async t => {
   assert.equal(upstream.seen[0].cookie, undefined);
 });
 
-/** Opens a WebSocket, optionally sends one text frame, and resolves with every byte the client received in `ms`. */
 function listen(port, ms, text) {
   return new Promise((resolve, reject) => {
     const outgoing = request({
@@ -586,7 +573,6 @@ test('one client is limited to 1,200 requests a minute', async t => {
   assert.deepEqual(limited.json(), { error: 'rate-limit-exceeded' });
 });
 
-/** What the load balancer sends when a client that forged its own hop reaches it through a CloudFront edge. */
 const throughEdge = client => ({ 'x-forwarded-for': `198.51.100.66, ${client}, 192.0.2.10` });
 
 test('behind CloudFront and a load balancer the client is the second forwarded hop', async t => {
@@ -748,7 +734,6 @@ test('a WebSocket holds a handle until it closes', async t => {
   assert.equal(live.open.size, 0);
 });
 
-/** Holds the route lookup's data view read until `release` is called, so a client can leave while it is pending. */
 function holdLookup(live) {
   let release;
   live.state.held = new Promise(resolve => (release = resolve));

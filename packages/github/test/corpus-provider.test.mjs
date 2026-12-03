@@ -439,7 +439,6 @@ test('rate limits carry retry-after and credential rejection invalidates the acc
       error.retryAfterMs > 60000 &&
       error.retryAfterMs <= 91000,
   );
-  // The exhausted budget is remembered: the next request pauses without spending a call.
   const spent = github.calls.length;
   github.state.failure = null;
   await assert.rejects(
@@ -657,7 +656,6 @@ test('a file keeps all its parts on one listing page, and a cursor inside a file
   );
 });
 
-// Wraps blob responses so the test sees how many bytes the provider has pulled from GitHub at any moment.
 function countingBlobs() {
   const blobs = { downloads: 0, pulled: 0, cut: Infinity };
   const wrap = fetcher => async (input, init) => {
@@ -713,7 +711,6 @@ test('a file is read in parts from one blob download, holding about one part at 
     parts.map(part => part.nativeId),
     ids,
   );
-  // Each part is handed over as soon as its end is known: no more than the line-break search and a chunk ahead.
   assert.ok(Math.max(...ahead) <= 16 * 1024 + 2 * 4096, `pulled ahead ${Math.max(...ahead)} bytes`);
   const contents = parts.map(part => /\n(`{3,})\n([\s\S]*)\n\1\n$/.exec(part.read.markdown)[2]);
   assert.equal(contents.join('\n'), text, 'parts join back into the file');
@@ -940,11 +937,9 @@ test('a repository whose only commit has an empty tree lists no files and moves 
     items.map(item => item.nativeId),
     ['issue:7001:1', 'pull:7001:2', 'discussion:7001:5', `commit:7001:${only.sha}`],
   );
-  // A walk resumed at the empty root, and a path read through it, find nothing rather than a bad cursor.
   const walked = await provider.list(workspaceId, 'reader', binding, '7001', code, `code:${only.sha}:w0`);
   assert.deepEqual(walked, { observations: [], nextCursor: null });
   await assert.rejects(readAs(provider, binding, 'code:7001:src/index.ts'), error => error.code === 'not-found');
-  // A missing root tree that is not the empty tree is still an invalid cursor.
   await assert.rejects(
     provider.list(workspaceId, 'reader', binding, '7001', code, `code:${'b'.repeat(40)}:0`),
     error => error.code === 'invalid-cursor',
@@ -987,7 +982,6 @@ test('commits are listed last, through the whole default-branch history in pages
   assert.equal(newest.title, `acme/handbook@${head.slice(0, 7)}: Change 204`);
   assert.equal(newest.canonicalURL, `https://github.com/acme/handbook/commit/${head}`);
   assert.equal(newest.sourceRevision, `commit:${head}`);
-  // A selection without commits never lists them, and an empty repository has no history to record.
   assert.ok((await listAll(provider, binding, '7001')).every(item => item.kind !== 'commit'));
   const empty = setup();
   const emptyPages = await listPages(empty.provider, empty.binding, commitsOnly, { commitHead: null });
@@ -1018,7 +1012,6 @@ test('later passes list only commits newer than the indexed head, and the whole 
   assert.equal(newer.length, 2);
   assert.match(newer[0].nextCursor, new RegExp(`^commits:${indexed}\\.\\.${head}:2$`));
   assert.ok(github.calls.every(call => call.path !== '/repositories/7001/commits'));
-  // A rewritten branch no longer extends the indexed head, so its whole history is listed again.
   repo.history = repo.history.slice(0, 2);
   github.push(repo, { message: 'Rewritten' });
   const rewritten = await listPages(provider, binding, commitsOnly, { commitHead: head });
@@ -1027,7 +1020,6 @@ test('later passes list only commits newer than the indexed head, and the whole 
     [...repo.history].reverse().map(item => `commit:7001:${item.sha}`),
   );
   assert.deepEqual(rewritten.at(-1).commits, { head: repo.history.at(-1).sha, retained: false });
-  // A comparison GitHub cannot return also falls back to the whole history; rate limits still stop the pass.
   github.state.failure = (_user, path) =>
     path.includes('/compare/') ? new Response('x'.repeat(9 * 1024 * 1024)) : null;
   const tooLarge = await listPages(provider, binding, commitsOnly, { commitHead: repo.history[0].sha });
@@ -1045,7 +1037,6 @@ test('later passes list only commits newer than the indexed head, and the whole 
       provider.list(workspaceId, 'reader', binding, '7001', commitsOnly, cursor),
       error => error.code === 'invalid-cursor',
     );
-  // A listing pinned to a head GitHub no longer has restarts from the current head.
   await assert.rejects(
     provider.list(workspaceId, 'reader', binding, '7001', commitsOnly, `commits:${'a'.repeat(40)}:2`),
     error => error.code === 'invalid-cursor',
@@ -1130,7 +1121,6 @@ test('a commit over GitHub file limits records the gap instead of failing', asyn
   assert.ok(fallback.markdown.includes('authored by Octo Cat at '));
   assert.ok(fallback.markdown.includes('## Message\n\nHuge diff\n\nBody text\n'));
   assert.ok(fallback.markdown.includes("_GitHub could not return this commit's changed files._"));
-  // A later page of files GitHub cannot return keeps the files already read.
   github.state.failure = (_user, path, url) =>
     path === `/repositories/7001/commits/${many.sha}` && url.searchParams.get('page') === '3'
       ? new Response('x'.repeat(9 * 1024 * 1024))
@@ -1274,8 +1264,6 @@ test('issue listings request the GitHub maximum page size', async () => {
   assert.ok(issues.every(call => call.query.per_page === '100'));
 });
 
-// Lists one repository to the end the way the sync engine does: the head read for the files is passed on to later
-// phases, and `mark` is the previous listing's mark.
 async function listPass(provider, binding, mark, value = selection) {
   const pass = { observations: [], removed: [], mark: {}, reconcile: false };
   let cursor = null;
@@ -1421,7 +1409,6 @@ test('incremental issue and discussion listings start from the previous listing 
   const value = { ...selection, kinds: ['discussions', 'issues'] };
   const first = await listPass(provider, binding, undefined, value);
   assert.deepEqual(ids(first), ['discussion:7001:5', 'issue:7001:1']);
-  // Nothing changed since the last listing started, beyond the overlap.
   const old = new Date(Date.now() - 10 * 60000).toISOString();
   repo.issues.get(1).updated_at = old;
   repo.discussions.get(5).updatedAt = old;
@@ -1444,7 +1431,6 @@ test('without a cutoff or mark, issues are listed from the beginning', async () 
   assert.equal(github.calls.find(call => call.path === '/repositories/7001/issues').query.since, undefined);
 });
 
-// Serves a repository's issues from a list sorted once, the way GitHub's ascending update-time listing pages them.
 function manyIssues(issues) {
   const sorted = issues.toSorted((a, b) => a.updated_at.localeCompare(b.updated_at) || a.number - b.number);
   const requests = [];
@@ -1495,7 +1481,6 @@ const second = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 test('issue listings page by update time past 50,000 issues without large page numbers', async () => {
   const base = Date.parse(`${after}T00:00:00Z`) + 86400000;
-  // Three issues share each update second, so ties straddle most page boundaries.
   const issues = Array.from({ length: 60000 }, (_, i) => ({
     number: i + 1,
     updated_at: second(base + Math.floor(i / 3) * 1000),
@@ -1516,7 +1501,6 @@ test('issues sharing one update second are paged through without skipping or rep
   const base = Date.parse(`${after}T00:00:00Z`) + 86400000;
   const issues = [
     ...Array.from({ length: 98 }, (_, i) => ({ number: i + 1, updated_at: second(base + i * 1000) })),
-    // 250 issues share one second across three pages, and the group starts two issues before a page boundary.
     ...Array.from({ length: 250 }, (_, i) => ({ number: 1000 + i, updated_at: second(base + 500000) })),
     ...Array.from({ length: 5 }, (_, i) => ({ number: 2000 + i, updated_at: second(base + 600000 + i * 1000) })),
   ];

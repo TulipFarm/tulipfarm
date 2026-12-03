@@ -20,11 +20,6 @@ type WorkspaceRuntime = {
 const credit = 1_000_000_000_000;
 const credits = (units: bigint) => Number(units) / credit;
 
-/**
- * Emails a workspace's admins when its credits run low (10% of granted credits left), when grace credits start, and
- * when work stops. Each level is sent once per crossing and re-arms after a top-up lifts the balance back above it.
- * Present only when the credit gate reports a balance, email is configured and `WEB_ORIGIN` is set.
- */
 export function createCreditAlerts(options: {
   readonly runtime: WorkspaceRuntime;
   readonly discover: (after: string | null) => Promise<string[]>;
@@ -65,7 +60,6 @@ export function createCreditAlerts(options: {
           supportEmail: env.SUPPORT_EMAIL || null,
         },
       });
-      // A failed send rolls the recorded level back, so the next check sends it again.
       for (const { email } of recipients) await send(email, message);
     });
   }

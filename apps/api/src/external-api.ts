@@ -32,21 +32,14 @@ export const deleteRowSchema = z.strictObject({ expectedToken: z.uuid() });
 export const queryRowsSchema = recordQuerySchema;
 export const runAgentSchema = z.strictObject({ text: z.string().trim().min(1).max(8000) });
 
-/**
- * A stable UUID for one part of one client request. Retrying with the same idempotency key gives the same request
- * IDs, and so the same receipts, and also the same row IDs for rows the client did not name. IDs that outlive the
- * request (rows, files, tasks) include the member, so two members who happen to pick the same key never collide.
- */
 export function derivedId(...parts: string[]) {
   const hex = createHash('sha256')
     .update(JSON.stringify(['tulipfarm-public-v1', ...parts]))
     .digest('hex');
-  // RFC 9562 version 8 (custom) with the RFC variant bits.
   const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-/** Postgres `timestamptz` text or an ISO string, as ISO 8601. */
 function iso(value: string) {
   const parsed = Date.parse(value.replace(' ', 'T').replace(/([+-]\d\d)$/, '$1:00'));
   return Number.isNaN(parsed) ? value : new Date(parsed).toISOString();
@@ -62,16 +55,11 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     });
   });
 
-/**
- * What a token can do, shared by the REST routes and the MCP tools so the two cannot drift. Every method acts as the
- * token's member through the same services the web app uses; this layer adds only the token's scopes and table list.
- */
 export function createExternalApi(dependencies: {
   runtime: WorkspaceRuntime;
   files: ReturnType<typeof createFiles> | null;
   wakeTask: (workspaceId: string, taskId: string) => Promise<void>;
   claimMcpSelection?: Parameters<typeof createAgentTasks>[1];
-  /** The web app's origin, for links a person opens to approve or follow a task. */
   appOrigin: string;
   workspaceSlug: (workspaceId: string) => Promise<string | null>;
 }) {
@@ -99,11 +87,6 @@ export function createExternalApi(dependencies: {
   const revision = async (principal: TokenPrincipal, tableId: string) =>
     (await tables.describe(principal.workspaceId, principal.userId, { tableId })).revision;
 
-  /**
-   * A task's status and its latest agent message. With `waitSeconds`, waits up to that long (at most 60) while the
-   * task is still pending. A task that needs approval stops at `waiting-approval`; only a person in the app can
-   * approve it, so the result links there.
-   */
   async function task(principal: TokenPrincipal, taskId: string, waitSeconds = 0, signal?: AbortSignal) {
     scope(principal, 'agents:run');
     const id = rowIdSchema.parse(taskId);
@@ -193,12 +176,6 @@ export function createExternalApi(dependencies: {
       return row;
     },
 
-    /**
-     * Creates up to 100 rows, each as its own idempotent request, so a retry with the same key replays every row
-     * that was written and writes only the ones that were not. A row's outcome never depends on the others, except
-     * that reusing a key for different rows is refused as a whole: rows are written in order, so the first row that
-     * differs from the earlier request comes before any row that request did not have, and nothing new is written.
-     */
     async createRows(principal: TokenPrincipal, tableId: string, key: string, input: unknown) {
       scope(principal, 'tables:write');
       const id = table(principal, tableId);
@@ -264,7 +241,6 @@ export function createExternalApi(dependencies: {
       });
     },
 
-    /** Whether an earlier write with this key was applied. `index` names one row of a create. */
     async requestStatus(
       principal: TokenPrincipal,
       tableId: string,
@@ -301,7 +277,6 @@ export function createExternalApi(dependencies: {
       return files().download(principal.workspaceId, principal.userId, rowIdSchema.parse(fileId), signal);
     },
 
-    /** Uploads a new file. The ID comes from the idempotency key, so a retried upload cannot make a second copy. */
     async uploadFile(
       principal: TokenPrincipal,
       key: string,
@@ -333,7 +308,6 @@ export function createExternalApi(dependencies: {
       return { agents: page.agents.map(agent => ({ id: agent.id, name: agent.name })), nextCursor: page.nextCursor };
     },
 
-    /** Queues a task for an agent, as the token's member and paid from the workspace's credits. */
     async runAgent(principal: TokenPrincipal, agentId: string, key: string, input: unknown) {
       scope(principal, 'agents:run');
       const { text } = runAgentSchema.parse(input);
@@ -352,10 +326,6 @@ export function createExternalApi(dependencies: {
 }
 export type ExternalApi = ReturnType<typeof createExternalApi>;
 
-/**
- * A failed row's code, message and field. Only errors this API maps are described; anything else is a bare
- * `write-failed`, so no detail that could carry another row's data reaches the caller.
- */
 function rowError(error: unknown) {
   const mapped = publicError(error);
   return mapped && mapped.status < 500

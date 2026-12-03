@@ -5,7 +5,6 @@ import { TurnstileChallenge } from '@/components/turnstile-challenge';
 import { useEffect } from 'react';
 import { useAuthOptions } from './public-query';
 
-/** The token when the API has no Turnstile site key: nothing to solve, nothing to send. */
 export const noChallenge = '';
 
 export function AuthVerification({

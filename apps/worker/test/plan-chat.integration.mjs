@@ -94,7 +94,6 @@ test(
         verify: async () => ({ models: [{ slug: 'claude-sonnet-5', label: 'Claude Sonnet' }] }),
       });
       await plan.connectToken(w.id, w.userId, token);
-      // The plan refused an earlier reply for its usage limit; answering this one shows it is available again.
       const limitedAt = async () =>
         (await f.db.platform.query(`SELECT usage_limited_at FROM ${f.table('tf_subscription_connections')}`)).rows.map(
           row => row.usage_limited_at,
@@ -134,7 +133,6 @@ test(
       assert.equal(summary.used, 0);
       assert.equal(summary.held, 0);
       assert.deepEqual(await limitedAt(), [null]);
-      // Each plan call is recorded for the Usage page against the plan, under the metered model it stands in for.
       const [connection] = (await f.db.platform.query(`SELECT id FROM ${f.table('tf_subscription_connections')}`)).rows;
       const recorded = (
         await f.db.platform.query(

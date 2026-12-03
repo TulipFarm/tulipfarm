@@ -40,7 +40,6 @@ test(
           workflowsPath: fileURLToPath(new URL('../dist/workflows.js', import.meta.url)),
           activities: {
             ...createConversationActivities(f.runtime, reverseReply),
-            // The real title step without a model: it records what the chat showed when it ran, and fails once.
             generateConversationTitle: async ({ attempt, final, ...work }) => {
               const history = await store.history(w.id, w.userId, id);
               titleRuns.push({
@@ -80,7 +79,6 @@ test(
       await startWorker();
       assert.equal(await handles[0].handle.result(), 'completed');
       await dispatch(w.id);
-      // The reply was saved and completed before the title step ran, which retried once and then saved.
       assert.deepEqual(titleRuns, [
         { attempt: 1, final: false, title: privateText, messages: ['human', 'assistant'], status: 'completed' },
         { attempt: 2, final: false, title: privateText, messages: ['human', 'assistant'], status: 'completed' },

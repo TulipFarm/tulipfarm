@@ -17,7 +17,6 @@ import {
 import { HostError, type BrowserHost } from './host.ts';
 
 const maxBody = 64 * 1024;
-// A browser login's cookies and storage, which the service caps at 2 MB.
 const maxLoginBody = 4 * 1024 * 1024;
 
 function send(response: ServerResponse, status: number, body?: unknown) {
@@ -65,7 +64,6 @@ function authorized(request: IncomingMessage, token: string) {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-/** The browser host's HTTP API. Every route except `/health` needs the bearer token. */
 export function createBrowserHostServer(host: BrowserHost, token: string): Server {
   return createServer((request, response) => {
     void handle(request, response).catch(error => {
@@ -94,7 +92,6 @@ export function createBrowserHostServer(host: BrowserHost, token: string): Serve
 
     if (url.pathname === '/v1/sessions' && method === 'POST') {
       const { sessionId, allowedSites, workspaceId } = parse(browserOpenSchema, await readJson(request));
-      // A request that ends while it waits for a browser gives up its place in line.
       const ended = new AbortController();
       response.once('close', () => ended.abort());
       return send(response, 200, await host.open(sessionId, allowedSites, workspaceId, ended.signal));
@@ -174,7 +171,6 @@ export function createBrowserHostServer(host: BrowserHost, token: string): Serve
   async function frames(sessionId: string, request: IncomingMessage, response: ServerResponse) {
     let unsubscribe: (() => void) | undefined;
     let started = false;
-    // While a slow viewer catches up, only the newest state and frame wait, so nothing piles up in memory.
     const pending = new Map<string, string>();
     const write = (event: string, data: unknown) => {
       if (!started) {

@@ -15,7 +15,6 @@ export function registerAuth(app: FastifyInstance) {
   const config = authConfig();
   const turnstile = turnstileConfig();
   if (process.env.NODE_ENV === 'production' && emailTransportConfigured()) emailDeliveryKeys();
-  // Local development has no mail transport; keep the latest link per email so the login page can offer it.
   const devLinks = devSessionsAllowed() ? new Map<string, string>() : undefined;
   const { magicLink } = config;
   const devAutoSignIn = devAutoSignInAllowed();
@@ -51,7 +50,6 @@ export function registerAuth(app: FastifyInstance) {
       turnstileSiteKey: turnstile?.siteKey ?? null,
       google: Boolean(config.google),
       magicLink,
-      // A global flag needs no subject, so signed-out visitors on /register get the same answer.
       chatOnboarding: await isFeatureEnabled('chat-onboarding', null),
       ...(devAutoSignIn && { devAutoSignIn: true }),
       ...(config.emailPassword && { emailPassword: true, passwordResetEmail }),
@@ -67,7 +65,6 @@ export function registerAuth(app: FastifyInstance) {
       return reply.header('Cache-Control', 'no-store').send({ link });
     });
 
-  // One-click local sign-in for agents and UI verification; see docs/mock-data.md.
   if (devLinks) {
     const devSessions = createDevSessions(pool);
     app.get('/dev/session', { schema: { hide: true } }, async (request, reply) => {
@@ -91,7 +88,6 @@ export function registerAuth(app: FastifyInstance) {
     schema: { hide: true },
     logLevel: 'silent',
     async handler(request, reply) {
-      // Without a mail transport the link would sit in the outbox and never arrive.
       if (!magicLink && request.url.split('?')[0]?.endsWith('/auth/sign-in/magic-link'))
         return reply
           .code(404)

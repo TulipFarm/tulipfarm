@@ -127,9 +127,7 @@ try {
     else if (path.endsWith('/governance')) {
       status = admin ? 200 : 404;
       json = admin ? governance : { error: 'governance-not-found' };
-    }
-    // Grant recipients come from the integrations collaborators read plus the directory since cloud e445ed86 (#478), lib/integrations.ts:26-29.
-    else if (path.endsWith('/integrations/collaborators')) {
+    } else if (path.endsWith('/integrations/collaborators')) {
       status = admin ? 200 : 404;
       json = admin
         ? { members: [{ id: memberId, name: 'user-ada' }], teams: [{ id: teamId, name: 'Engineering' }] }
@@ -371,7 +369,6 @@ try {
   await page.goto(`${origin}/atlassian/callback?outcome=error`);
   await page.getByRole('heading', { name: 'Could not confirm your integration' }).waitFor();
   await page.goto(`${origin}/acme/integrations#confluence`);
-  // Confluence has its own page; connecting your account lives on its Accounts tab.
   await page
     .getByRole('tablist', { name: 'Confluence sections', exact: true })
     .getByRole('tab', { name: 'Accounts', exact: true })
@@ -979,7 +976,6 @@ try {
   await button('Connect account').click();
   admin = false;
   await refreshIntegrations();
-  // Shared business accounts are no longer admin-only (cloud e445ed86 #478, features/atlassian/accounts.tsx:41,51), so admin loss does not stop consent.
   await page.getByRole('heading', { name: 'Atlassian sign-in' }).waitFor();
   await page.goto(`${origin}/acme/integrations#atlassian-heading`);
   await button('Advanced setup').click();

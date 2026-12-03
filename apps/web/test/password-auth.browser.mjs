@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 
-// Screenshots go to PASSWORD_SCREENSHOTS when set, for reviewing the screens by eye.
 const screenshots = process.env.PASSWORD_SCREENSHOTS;
 const destination = '/acme/settings?tab=general';
 
@@ -21,7 +20,6 @@ function destinationPage() {
   };
 }
 
-// A small stand-in for the Better Auth routes the screens call.
 async function mockAuth(context, options) {
   const users = new Map([['pat@example.test', 'correct horse battery']]);
   const calls = [];
@@ -54,7 +52,6 @@ async function mockAuth(context, options) {
         : json({ code: 'INVALID_TOKEN', message: 'Invalid token' }, 400);
     throw new Error(`Unexpected auth request: ${path}`);
   });
-  // Signup checks that the workspace URL is free before the account step.
   await context.route('**/v1/onboarding/availability', route => route.fulfill({ json: { available: true } }));
   return calls;
 }
@@ -150,7 +147,6 @@ test('sign-in methods without server credentials stay hidden', { timeout: 120000
     for (const expected of cases) {
       const { context, page, errors } = await open(browser, 'light', { turnstileSiteKey: null, ...expected.options });
       await page.goto(`${origin}/login`);
-      // The early page index.html paints shows the default methods until the app takes over.
       await page.locator('#tf-sign-in').waitFor({ state: 'detached' });
       await page.getByText(expected.subtitle).waitFor();
       assert.equal(await page.getByRole('button', google).count(), expected.google, JSON.stringify(expected));
@@ -220,7 +216,6 @@ test('password sign-in, sign-up, forgot and reset screens', { timeout: 240000 },
         ['not the password', 'still not it', 'correct horse battery'],
       );
 
-      // The secondary button still sends a magic link and ignores the password field.
       await password.fill('');
       await page.getByRole('button', { name: 'Email me a sign-in link' }).click();
       await page.getByText('Check your email').waitFor();
@@ -259,7 +254,6 @@ test('password sign-in, sign-up, forgot and reset screens', { timeout: 240000 },
         password: 'a long new password',
       });
 
-      // Forgot password without an email transport points to the administrator.
       await page.goto(`${origin}/login?redirect=${redirect}`);
       await page.getByRole('link', { name: 'Forgot password?' }).click();
       await page.waitForURL(`${origin}/login/forgot-password?redirect=${redirect}`);
@@ -299,7 +293,6 @@ test('password sign-in, sign-up, forgot and reset screens', { timeout: 240000 },
       assert.deepEqual(errors, []);
       await context.close();
 
-      // With an email transport, forgot password sends a link.
       const mail = await open(browser, colorScheme, { ...options, passwordResetEmail: true });
       await mail.page.goto(`${origin}/login/forgot-password`);
       await mail.page.getByRole('button', { name: 'Email me a reset link' }).click();
@@ -346,7 +339,6 @@ test('account settings change a password, or explain how to set one', { timeout:
       );
       await shot(page, 'account-no-password', colorScheme);
 
-      // Instances without password sign-in show no password row.
       await page.goto(`${origin}/memory-mock/settings/account`);
       await page.getByText('Sign-in methods', { exact: true }).waitFor();
       await page.waitForLoadState('networkidle');

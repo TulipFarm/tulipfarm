@@ -35,7 +35,6 @@ export {
 export type { WorkspaceId } from './names.ts';
 export type { SqlClient } from './transactions.ts';
 
-// Readers must accept every shipped common migration; the migrations test pins this to the common/ file count.
 export const commonCompatibility = Object.freeze({ minimum: 1, maximum: 128 });
 
 export const runtimeCredentialSchema = z.object({
@@ -48,11 +47,8 @@ const configSchema = z.object({
   maxPools: z.number().int().min(1).max(100).default(8),
   connectionsPerPool: z.number().int().min(1).max(20).default(2),
   maxConcurrentTransactions: z.number().int().min(1).default(8),
-  // Most admission slots scheduled jobs may hold (default: all but one), so a request is admitted at once.
   maxBackgroundTransactions: z.number().int().min(1).optional(),
-  // Slots a waiting job gets ahead of queued requests (default: 1 when at least 2 slots), so jobs never starve.
   reservedBackgroundTransactions: z.number().int().nonnegative().optional(),
-  // A waiter leaves after waitTimeoutMs, so the queue bound only caps memory.
   maxQueue: z.number().int().nonnegative().default(1000),
   waitTimeoutMs: z.number().int().min(1).default(5_000),
   connectionTimeoutMs: z.number().int().min(1).default(5_000),
@@ -94,13 +90,8 @@ export class StorageUnavailableError extends Error {
   }
 }
 
-// Undefined table, column, object and function: what new code meets in a schema that lacks a newer common migration.
 const missingSchemaCodes = new Set(['42P01', '42703', '42704', '42883']);
 
-/**
- * Whether a workspace cannot serve this work yet, either because its schema is outside the release's window or
- * because it is still waiting for the release's common migrations. Background work skips the workspace until then.
- */
 export function workspaceSchemaPending(
   error: unknown,
 ): error is StorageUnavailableError & { code: 'incompatible_version' | 'updating' } {
@@ -109,7 +100,6 @@ export function workspaceSchemaPending(
   );
 }
 
-/** Whether a storage failure is transient, so the same work can succeed on a later attempt. */
 export function transientStorageError(error: unknown): boolean {
   return transientStorageFailure(error);
 }
@@ -118,11 +108,6 @@ type CallerScope = { signal: AbortSignal };
 const callerScopes = new AsyncLocalStorage<CallerScope>();
 const credentialReuseMs = 1000;
 
-/**
- * Runs `call` for a caller that can leave, such as an HTTP request. When `signal` aborts, its transactions that still
- * wait for a turn or a connection give up their place; a transaction that already started runs to its end. Within one
- * caller, a workspace credential read is reused for a moment, so a request's transactions don't each reread it.
- */
 export function withCallerSignal<T>(signal: AbortSignal, call: () => T): T {
   return callerScopes.run({ signal }, call);
 }
@@ -158,7 +143,6 @@ class TransactionDeadline {
     if (this.signal.aborted) throw unavailable(this.signal.reason);
   }
 
-  /** The transaction holds a connection now, so the caller leaving no longer stops it. */
   started() {
     this.caller?.removeEventListener('abort', this.callerLeft);
   }
@@ -212,7 +196,6 @@ const versionSchema = z.object({ version: z.number().int() });
 const missingSchemaObject = (error: unknown): error is Error & { code: string } =>
   error instanceof Error && 'code' in error && typeof error.code === 'string' && missingSchemaCodes.has(error.code);
 
-/** The missing TulipFarm table, or the table of a missing column. Customer tables (g_<id>) and other objects are not named. */
 function missingTableName(error: Error) {
   const name = (/of relation "([^"]+)"/.exec(error.message) ?? /^relation "([^"]+)"/.exec(error.message))?.[1];
   const table = name?.split('.').at(-1) ?? '';
@@ -222,7 +205,6 @@ function missingTableName(error: Error) {
 const fenceInstalled =
   "EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'app' AND p.proname = 'workspace_access')";
 
-/** `installed` skips the lookup of `app.workspace_access` when the caller already read it in the same transaction. */
 export async function fenceWorkspaceAccess(
   client: SqlClient,
   workspaceId: string,
@@ -247,7 +229,6 @@ export async function fenceWorkspaceAccess(
 export function createWorkspaceRuntime(
   options: z.input<typeof configSchema> & {
     resolveCredential: (workspaceId: string, signal: AbortSignal) => Promise<RuntimeCredential>;
-    /** Whether the calling work is a scheduled job; such work yields admission and pool connections to requests. */
     background?: () => boolean;
   },
 ) {
@@ -266,7 +247,6 @@ export function createWorkspaceRuntime(
     throw new Error('Reserved background transactions exceed the background transaction limit');
   const reserve =
     config.reservedBackgroundTransactions ?? Math.min(maxBackground, config.maxConcurrentTransactions >= 2 ? 1 : 0);
-  // Jobs never get preference for a pool's last connection.
   const connectionReserve = Math.min(reserve, config.connectionsPerPool - 1);
   const entries = new Map<string, Entry>();
   const generations = new Map<string, number>();
@@ -321,8 +301,6 @@ export function createWorkspaceRuntime(
   function admit(deadline: TransactionDeadline, background: boolean): Promise<void> {
     deadline.check();
     if (closed) return Promise.reject(new StorageUnavailableError('closed'));
-    // Requests skip ahead of queued jobs; a job admits only while no job waits ahead of it and either no request
-    // waits or fewer than the reserved jobs are active.
     if (
       admissible(background) &&
       (background ? !backgroundQueue.length && (!queue.length || activeBackground < reserve) : !queue.length)
@@ -330,7 +308,6 @@ export function createWorkspaceRuntime(
       take(background);
       return Promise.resolve();
     }
-    // Queued jobs never fill the queue for requests.
     if ((background ? queue.length + backgroundQueue.length : queue.length) >= config.maxQueue) {
       recordWorkspaceAdmissionRejection('queue_full', background);
       return Promise.reject(new StorageUnavailableError('queue_full'));
@@ -410,8 +387,6 @@ export function createWorkspaceRuntime(
     );
   }
 
-  // pg queues checkouts first come, first served; this gate hands a freed connection to a waiting request before a job,
-  // unless the pool's jobs hold fewer connections than their reserve. A handed-over connection stays counted.
   function releaseConnection(entry: Entry, background: boolean) {
     if (background) entry.backgroundConnections--;
     const toBackground =
@@ -426,7 +401,6 @@ export function createWorkspaceRuntime(
   }
 
   async function credentialFor(workspaceId: string, deadline: TransactionDeadline) {
-    // Every transaction still checks the workspace's kill switch itself, so a just-read credential is safe to reuse.
     const scope = callerScopes.getStore();
     const shared = scope && callerCredentials.get(scope)?.get(workspaceId);
     if (shared && Date.now() - shared.at < credentialReuseMs) {
@@ -442,7 +416,6 @@ export function createWorkspaceRuntime(
     return read;
   }
 
-  /** Starts reading a workspace's credential early, so the request's later storage calls share that one read. */
   function prefetchCredential(workspaceIdInput: string) {
     const parsed = workspaceIdSchema.safeParse(workspaceIdInput);
     if (!parsed.success || closed) return;
@@ -559,8 +532,6 @@ export function createWorkspaceRuntime(
       await acquireConnection(entry, deadline, background);
       pooled = true;
       deadline.started();
-      // Takes no admission slot, so a saturated transaction queue cannot block it; pool connections bound it.
-      // This unlocked read only admits requests to their normal, fully fenced authorization transaction.
       return (
         (
           await entry.pool.query(
@@ -644,8 +615,6 @@ export function createWorkspaceRuntime(
           const names = workspaceNames(workspaceId);
           const exclusive = compatibility.access === 'exclusive';
           const versionQuery = `SELECT count(*)::integer AS version FROM ${qualified(names.schema, commonTables.migrations)}`;
-          // The fence function never goes away once installed, so after one sighting the fence and the version
-          // check join the setup round trip. Postgres still runs them in order, the version count after the fence.
           const fenceKnown = fenceSeen;
           const result = await deadline.wait(() =>
             inPipelinedTransaction(
@@ -695,12 +664,9 @@ export function createWorkspaceRuntime(
                     operation({ client: connection, schema: names.schema, workspaceId, commonVersion: version }),
                   );
                 } catch (error) {
-                  // A release starts its code before the common migrations reach every workspace. Until they do,
-                  // a table or column the release added is missing here: report a retryable update instead.
                   if (missingSchemaObject(error)) {
                     if (version < commonCompatibility.maximum)
                       throw new StorageUnavailableError('updating', { cause: error });
-                    // An up-to-date workspace should have every object the code uses, so this one alerts.
                     log('error', 'dependency', 'call_failed', {
                       operation: 'workspace.schema-missing',
                       outcome: 'error',
@@ -727,7 +693,6 @@ export function createWorkspaceRuntime(
             throw new StorageUnavailableError('wait_timeout');
           throw error;
         } finally {
-          // Without the flag, pg drops a connection that still runs a query instead of waiting for it to finish.
           if (destroy) (client as { pipeline?: boolean }).pipeline = false;
           client.release(destroy);
           client.removeListener('error', onError);

@@ -43,12 +43,10 @@ export function workspaceMcpCatalog(
   let restored: z.infer<typeof publicMcpSnapshotSchema> | null = null;
   let publishedAt: string | null = null;
   let loaded: Promise<void> | undefined;
-  // Hashing and sorting the whole catalog took about 200 ms per search, so both run once per catalog version.
   type Index = { key: unknown; snapshotVersion: string; sorted: readonly CatalogEntry[] };
   let searchIndex: Index | undefined;
   function indexed(syncedAt: string | null, entries: readonly CatalogEntry[], key: unknown): Index {
     if (searchIndex && searchIndex.key === key) return searchIndex;
-    // Streams the same bytes as JSON.stringify([syncedAt, entries]) without building the whole string.
     const hash = createHash('sha256').update(`[${JSON.stringify(syncedAt)},[`);
     entries.forEach((entry, position) => hash.update(`${position ? ',' : ''}${JSON.stringify(publicEntry(entry))}`));
     searchIndex = {
@@ -69,7 +67,6 @@ export function workspaceMcpCatalog(
       await load();
       await catalog.refreshIfDue();
       const snapshot = catalog.snapshot();
-      // Search only serves the cached copy while it is newer than the live catalog, so drop it once that ends.
       if (restored && snapshot.syncedAt && snapshot.syncedAt >= restored.syncedAt) restored = null;
       if (searchIndex && searchIndex.key !== restored && searchIndex.key !== snapshot.syncedAt) searchIndex = undefined;
       if (
@@ -78,7 +75,6 @@ export function workspaceMcpCatalog(
         !snapshot.refreshInProgress &&
         (!publishedAt || snapshot.syncedAt > publishedAt)
       ) {
-        // publish validates the snapshot itself; checking it here too held a second copy of the catalog.
         await cache?.publish({
           policyVersion: 'latest-usable-v1',
           syncedAt: snapshot.syncedAt,

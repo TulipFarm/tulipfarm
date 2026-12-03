@@ -40,10 +40,6 @@ export const laneStatus: Record<Lane, StatusState> = {
 };
 export const cardStatus = (card: TaskCard): StatusState => (card.state === 'failed' ? 'error' : laneStatus[card.lane]);
 
-/**
- * A column's mark. Working is a still, half-filled ring like Linear's In progress, so a column header never spins;
- * a card's own mark still shows its run moving.
- */
 function LaneIcon({ lane }: { lane: Lane }) {
   if (lane !== 'working') return <Status state={laneStatus[lane]} size="sm" aria-hidden="true" tooltip={false} />;
   return (
@@ -60,7 +56,6 @@ function LaneIcon({ lane }: { lane: Lane }) {
   );
 }
 
-/** The built-in Tasks table as a live board: who is doing what, and how far each agent has got. */
 export function TaskBoard({
   workspace,
   tableId,
@@ -89,7 +84,6 @@ export function TaskBoard({
   const seen = useRef<string | null>(null);
   const signature = progress?.tasks.map(task => `${task.rowId}:${task.runState}:${task.updatedAt}`).join('|') ?? null;
   useEffect(() => {
-    // An agent's run can change the row itself, such as its Run state, so reread rows when progress moves.
     if (signature !== null && seen.current !== null && seen.current !== signature) void changes.records(tableId);
     seen.current = signature;
   }, [signature, tableId, changes]);
@@ -100,7 +94,6 @@ export function TaskBoard({
       params: { workspaceSlug: workspace.slug, key },
       search: { show: search.show, q: search.q },
     });
-  // Old links name a task by row ID; send them to the task's own page.
   const legacy = search.task ? keyOf.get(search.task) : undefined;
   useEffect(() => {
     if (legacy)
@@ -111,13 +104,11 @@ export function TaskBoard({
       });
   }, [legacy, navigate, workspace.slug]);
   const records = rows.state.kind === 'ready' ? rows.state.data.records : [];
-  // Shows a dropped card in its new column until the board has reread it.
   const [moved, setMoved] = useState<{ id: string; lane: Lane } | null>(null);
   const cards = useMemo(
     () => taskCards(records, progress).map(card => (moved?.id === card.id ? { ...card, lane: moved.lane } : card)),
     [records, progress, moved],
   );
-  // Someone else's new task has no key here yet, so reread the keys once when one is missing.
   const keyless = keys.state.kind === 'ready' && cards.some(card => !keyOf.has(card.id));
   const rereadKeys = keys.refresh;
   useEffect(() => {
@@ -343,7 +334,6 @@ export function TaskBoard({
   );
 }
 
-/** Holds the board's shape while its first read loads: header, filters and the five lanes with a few cards. */
 export function TaskBoardSkeleton() {
   return (
     <SkeletonGroup label="Loading tasks" gap="lg" data-task-board-skeleton="">
@@ -392,7 +382,6 @@ export function TaskBoardSkeleton() {
 
 const hasFooter = (card: TaskCard) => !!card.assignee || card.comments > 0 || card.state === 'failed';
 
-/** Whether a card has anything to show under its title; Sprout leaves out a null body. */
 const hasCardBody = (card: TaskCard) => {
   const activity = card.activity;
   return (
@@ -404,7 +393,6 @@ const hasCardBody = (card: TaskCard) => {
   );
 };
 
-/** What a card shows under its title: live progress, the reason it waits, who has it. */
 function TaskCardBody({
   card,
   codeSession,
@@ -469,7 +457,6 @@ function TaskCardBody({
   );
 }
 
-/** A one-line preview of a Markdown note. */
 const plain = (markdown: string) =>
   markdown
     .replace(/```[\s\S]*?```/g, ' ')

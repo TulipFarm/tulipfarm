@@ -183,12 +183,9 @@ export const inferenceRouteSchema = z
     z.strictObject({ provider: z.literal('openai'), ...routeFields, apiKey: credentialSchema }),
     z.strictObject({ provider: z.literal('xai'), ...routeFields, apiKey: credentialSchema }),
     z.strictObject({ provider: z.literal('google'), ...routeFields, apiKey: credentialSchema }),
-    // A member's ChatGPT plan: the worker adds the member's OAuth access token per reply; routes without one fail.
     z.strictObject({ provider: z.literal('chatgpt'), ...routeFields, accessToken: credentialSchema.optional() }),
-    // A member's Claude or GitHub Copilot plan, answered through the vendor's agent SDK with the member's token.
     z.strictObject({ provider: z.literal('claude'), ...routeFields, accessToken: credentialSchema.optional() }),
     z.strictObject({ provider: z.literal('copilot'), ...routeFields, accessToken: credentialSchema.optional() }),
-    // A member's BYOK API keys: the worker adds the member's decrypted API key (and custom endpoint) per reply.
     z.strictObject({ provider: z.literal('byok-anthropic'), ...routeFields, accessToken: credentialSchema.optional() }),
     z.strictObject({ provider: z.literal('byok-openai'), ...routeFields, accessToken: credentialSchema.optional() }),
     z.strictObject({ provider: z.literal('byok-xai'), ...routeFields, accessToken: credentialSchema.optional() }),
@@ -207,7 +204,6 @@ export const inferenceRouteSchema = z
     z.strictObject({
       provider: z.literal('openai-compatible'),
       ...routeFields,
-      // Self-hosted and gateway ids such as `meta-llama/Llama-3.3-70B-Instruct` or `llama3.3:70b`; sent only in the body.
       model: z.string().regex(/^[a-zA-Z0-9._:/@-]{1,200}$/),
       apiKey: credentialSchema,
     }),
@@ -220,14 +216,12 @@ export const inferenceRouteSchema = z
       ]),
     }),
   ])
-  // Checked on every parse, so a credential only ever goes to a built-in or MODEL_ENDPOINT_HOSTS host.
   .refine(
     route =>
       modelEndpointProblem(route.provider, route.endpoint, process.env) === null &&
       modelApiSupported(route.provider, route.capabilities?.api),
   );
 
-/** Provider defaults, then the catalog entry of `route.model`, then the route's own `capabilities`. */
 export function routeCapabilities(
   route: Pick<z.output<typeof inferenceRouteSchema>, 'provider' | 'model' | 'capabilities'>,
 ): ModelCapabilities {
@@ -237,7 +231,6 @@ type CapableRoute = Parameters<typeof routeCapabilities>[0];
 
 export type InferenceRoute = z.input<typeof inferenceRouteSchema>;
 type ParsedRoute = z.output<typeof inferenceRouteSchema>;
-/** Azure Foundry, OpenAI, xAI and OpenAI-compatible endpoints share the chat-completions and responses wire format. */
 export type OpenAiShapedRoute = Extract<
   ParsedRoute,
   {
@@ -253,7 +246,6 @@ export type OpenAiShapedRoute = Extract<
       | 'byok-openai-compatible';
   }
 >;
-/** Routes that run on a member's own plan or BYOK API key and carry that member's credential per reply. */
 export const planRouteProviders = [
   'chatgpt',
   'claude',
@@ -272,7 +264,6 @@ export function isPlanRoute<T extends { provider: string }>(
 }
 const planSessionRoute = (route: { provider: string }): route is { provider: PlanSessionProvider } =>
   route.provider === 'claude' || route.provider === 'copilot';
-/** The Anthropic key header; a Claude plan route answers through the SDK and sends none. */
 const anthropicKey = (config: Extract<ParsedRoute, { provider: 'anthropic' | 'claude' | 'byok-anthropic' }>) =>
   config.provider === 'claude'
     ? {}
@@ -280,10 +271,6 @@ const anthropicKey = (config: Extract<ParsedRoute, { provider: 'anthropic' | 'cl
 const googleKey = (config: Extract<ParsedRoute, { provider: 'google' | 'byok-google' }>) =>
   config.provider === 'byok-google' ? (config.accessToken ?? '') : config.apiKey;
 
-/**
- * Base URL of the OpenAI-shaped APIs and the credential header of the route. An endpoint without a path gets `v1/`;
- * one with a path, such as a gateway's `https://gateway.example/openai/`, is the API base itself.
- */
 export function openAiWire(config: OpenAiShapedRoute) {
   if (config.provider === 'chatgpt' || config.provider === 'copilot')
     return { base: config.endpoint, auth: { authorization: 'Bearer ' + (config.accessToken ?? '') } };
@@ -328,14 +315,12 @@ type UsageReport = {
   usageUnknown(reason: 'missing' | 'invalid', providerUsage?: unknown): void;
 };
 
-/** The usage object a provider response carries, if any: `usage`, or Gemini's `usageMetadata`. */
 function providerUsage(body: unknown): unknown {
   if (body === null || typeof body !== 'object') return undefined;
   const value = body as { usage?: unknown; usageMetadata?: unknown };
   return value.usage ?? value.usageMetadata ?? undefined;
 }
 
-/** Reports a parsed call's tokens, or why they are unknown, to the call's telemetry. */
 function reportUsage(report: UsageReport, value: InferenceUsage, body: unknown) {
   if (value.kind === 'known') {
     report.usage(
@@ -366,7 +351,6 @@ export type InferenceFailure =
   | 'transport'
   | 'provider-error'
   | PlanRouteFailure;
-/** Why a subscription plan could not answer, so the next plan the requester may use is tried. */
 export type PlanFailure = 'usage-limit' | 'reconnect' | 'not-eligible';
 const planFailurePattern =
   /^model-(?:chatgpt|claude|copilot|byok-anthropic|byok-openai|byok-google|byok-xai|byok-openai-compatible)-(usage-limit|reconnect|not-eligible)$/;
@@ -374,16 +358,13 @@ export function planFailure(error: unknown): PlanFailure | undefined {
   return error instanceof Error ? (planFailurePattern.exec(error.message)?.[1] as PlanFailure | undefined) : undefined;
 }
 
-/** The plan failure an inference failure reason names, such as `claude-usage-limit`, for trying the next plan. */
 export const planRouteFailure = (reason: string) => planFailure(new Error(`model-${reason}`));
 
-/** Failures of a member's plan route; the conversation shows each with its own recovery action. */
 export type PlanRouteFailure = `${PlanRouteProvider}-${PlanFailure | 'member-required'}`;
 export type ChatGptFailure = Extract<PlanRouteFailure, `chatgpt-${string}`>;
 const memberRequired = (provider: PlanRouteProvider): PlanRouteFailure => `${provider}-member-required`;
 type Attribution = { actualModel: string | null; requestId: string | null; usage: InferenceUsage };
 export type InferenceResult = Attribution & {
-  /** The member's plan connection that took the call, for usage records; absent off a plan. */
   planConnectionId?: string | null;
 } & (
     | { kind: 'success'; decision: z.infer<typeof modelDecisionSchema> }
@@ -396,7 +377,6 @@ export type InferenceResult = Attribution & {
       }
   );
 
-// Claude models under a forced tool choice sometimes emit the nested decision object as a JSON string.
 function unwrapDecision(value: unknown): unknown {
   const wrapped = z.object({ decision: z.string() }).safeParse(value);
   if (!wrapped.success) return value;
@@ -427,15 +407,12 @@ const errorSchema = z.union([
       param: z.string().nullish(),
     }),
   }),
-  // ChatGPT plan admission answers `{ detail }` before a Responses request starts.
   z.object({ detail: z.string() }).transform(({ detail }) => ({
     error: { code: undefined, message: detail, type: undefined, status: undefined, param: undefined },
   })),
-  // xAI reports `{ code, error: "<message>" }`.
   z.object({ error: z.string(), code: z.union([z.string(), z.number()]).optional() }).transform(({ error, code }) => ({
     error: { code, message: error, type: undefined, status: undefined, param: undefined },
   })),
-  // Azure Foundry rejects a prompt its content filter blocks with a completion whose choice carries the error.
   z
     .object({
       choices: z
@@ -499,7 +476,6 @@ function azureTools(capabilities: ModelCapabilities, description: string, parame
 }
 
 const azureSchemas = new WeakMap<object, unknown>();
-/** Tool schemas are reused across every request in a run, so each one is converted once. */
 function azureToolSchema(parameters: object) {
   let converted = azureSchemas.get(parameters);
   if (converted === undefined) {
@@ -597,11 +573,6 @@ const anthropicUsageSchema = z.object({
     cache_creation: z.object({ ephemeral_5m_input_tokens: count, ephemeral_1h_input_tokens: count }).nullish(),
   }),
 });
-/**
- * Chat Completions usage as OpenAI, xAI, Azure AI Foundry, DeepSeek and Kimi send it, on the response or on a stream's
- * usage chunk. Detail objects and their counts may be absent or null. DeepSeek also reports cache hits as
- * `prompt_cache_hit_tokens`.
- */
 const chatUsageSchema = z.object({
   usage: z.object({
     prompt_tokens: count,
@@ -621,11 +592,6 @@ const responsesUsageSchema = z.object({
   }),
 });
 
-/**
- * Billable usage from an OpenAI-shaped Chat Completions or Responses body, or unknown when it is absent or does not
- * add up. Providers disagree on whether `completion_tokens` already counts reasoning tokens: when the response has a
- * total, the total decides; without one, `reasoningTokensInOutput` does.
- */
 export function openAiUsage(
   capabilities: Pick<ModelCapabilities, 'api' | 'reasoningTokensInOutput'>,
   body: unknown,
@@ -792,13 +758,11 @@ function googleQuotaSignal(body: unknown, message: string): boolean {
   });
 }
 
-/** The provider's own error code and message, when the body has them. Callers sanitise the message before logging it. */
 export function providerErrorDetail(body: unknown): { code?: string; message?: string } {
   const error = errorSchema.safeParse(body);
   if (!error.success) return {};
   const { code, type, status, message, param } = error.data.error;
   const named = [code, type, status].find(value => value !== undefined && value !== '');
-  // `param` names the unsupported input of a ChatGPT plan request.
   const text = param ? `${message ?? ''} (param ${param})`.trim() : message;
   return {
     ...(named === undefined ? {} : { code: String(named) }),
@@ -806,7 +770,6 @@ export function providerErrorDetail(body: unknown): { code?: string; message?: s
   };
 }
 
-/** A provider's HTTP rejection as a classified model error carrying the provider's own code and message for logs. */
 export function modelHttpError(
   response: { status: number; headers: Headers },
   body: unknown,
@@ -829,7 +792,6 @@ export function modelHttpError(
   });
 }
 
-/** ChatGPT plan codes with their own recovery; others fall through to the general mapping. */
 function chatGptFailure(status: number, codes: readonly string[]): InferenceFailure | undefined {
   const has = (...values: string[]) => values.some(value => codes.includes(value));
   if (has('subscription_sharing_usage_limit_exceeded')) return 'chatgpt-usage-limit';
@@ -838,7 +800,6 @@ function chatGptFailure(status: number, codes: readonly string[]): InferenceFail
   if (has('subscription_sharing_unsupported_capability')) return 'invalid-request';
   if (has('subscription_sharing_route_not_supported') || codes.some(code => code.startsWith('chatpass_v2_')))
     return 'permission';
-  // Admission answers `{"detail": "..."}` without a code; a 401 there is a rejected sign-in.
   if (has('subscription_sharing_invalid_user') || status === 401) return 'chatgpt-reconnect';
   return undefined;
 }
@@ -861,7 +822,6 @@ export function httpFailure(
     const failure = chatGptFailure(status, codes);
     if (failure) return failure;
   }
-  // Claude and Copilot plan sessions answer their failures with these codes.
   if (provider === 'claude' || provider === 'copilot') {
     if (has('plan_usage_limit')) return `${provider}-usage-limit`;
     if (has('plan_reconnect')) return `${provider}-reconnect`;
@@ -875,7 +835,6 @@ export function httpFailure(
     return wire;
   }
   if (status === 401 || has('authentication_error', 'unauthenticated', 'invalid_api_key')) return 'authentication';
-  // xAI answers a wrong key with 400 "Incorrect API key provided".
   if (provider === 'xai' && status === 400 && /api key/i.test(message)) return 'authentication';
   if (has('insufficient_quota', 'billing_hard_limit_reached', 'billing_error', 'quota_exceeded') || status === 402)
     return 'quota';
@@ -889,10 +848,7 @@ export function httpFailure(
   if (has('content_filter', 'content_policy_violation')) return 'refusal';
   if (has('context_length_exceeded', 'model_context_window_exceeded', 'request_too_large')) return 'context-overflow';
   if (status === 403) return 'permission';
-  // Azure answers a deployment it serves with an occasional plain-text 404 (route_not_found) that a retry gets past.
-  // A deployment that does not exist answers with a JSON DeploymentNotFound error instead.
   if (provider === 'azure' && status === 404 && !error.success) return 'unavailable';
-  // A missing deployment or model, whatever status the provider sends with it.
   if (
     [301, 302, 303, 307, 308, 404].includes(status) ||
     has('deploymentnotfound', 'model_not_found', 'not_found_error', 'notfound', 'not_found')
@@ -924,7 +880,6 @@ export function httpFailure(
   if (has('internal', 'internal_error', 'internal_server_error', 'server_error', 'api_error', 'service_unavailable'))
     return 'unavailable';
   if ([400, 413, 422].includes(status)) return 'invalid-request';
-  // An error inside an accepted stream, such as xAI's "Internal error during token generation", failed at the provider.
   if (status >= 200 && status < 300) return 'unavailable';
   return 'provider-error';
 }
@@ -997,7 +952,6 @@ function decision(
 ): { kind: 'decision'; value: unknown } | { kind: 'failure'; reason: InferenceFailure } {
   const invalid = { kind: 'failure', reason: 'invalid-decision' } satisfies ReturnType<typeof decision>;
   const capabilities = routeCapabilities(route);
-  // Under automatic tool choice the model may answer in plain text instead of selecting an action.
   const answer = (text: string) =>
     text.trim() ? { kind: 'decision' as const, value: { decision: { kind: 'answer', text } } } : invalid;
   switch (route.provider) {
@@ -1296,10 +1250,6 @@ export async function inferDecision(
   });
 }
 
-/**
- * A decision on a member's plan, sent as plan chats send their rounds. Without the member's token it fails with the
- * plan's member-required reason; plan failures keep their own reasons so the caller can try the member's next plan.
- */
 async function inferPlanDecision(
   config: Extract<z.output<typeof inferenceRouteSchema>, { provider: PlanRouteProvider }>,
   input: z.output<typeof agentModelInputSchema>,
@@ -1317,7 +1267,6 @@ async function inferPlanDecision(
         wire,
         body => {
           const meta = metadataSchema.safeParse(body);
-          // Plan sessions answer on the requested model without naming it.
           attribution = {
             ...attribution,
             actualModel: (meta.success && meta.data.model) || config.model,
@@ -1353,17 +1302,11 @@ async function inferPlanDecision(
 export type ChatTextTurn = RowReviewTurn;
 export const chatImageMediaTypes = Object.freeze(['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const);
 export type ChatImageMediaType = (typeof chatImageMediaTypes)[number];
-/** Image `data` is raw bytes or their base64 encoding. */
 export type ChatImagePart = { type: 'image'; mediaType: ChatImageMediaType; data: Uint8Array | string };
 export type ChatContentPart = { type: 'text'; text: string } | ChatImagePart;
-/** A user message with images, for models whose capabilities declare `imageInput`. */
 export type ChatContentTurn = { role: 'user'; content: readonly ChatContentPart[] };
 export type ChatTurn = ChatTextTurn | ChatContentTurn;
 
-/**
- * A tool's result together with images for the model to see. The result carries `value`; the images follow in a user
- * message introduced by `label`, because the tool results of most provider APIs cannot hold images.
- */
 export class ToolResultImages {
   readonly value: unknown;
   readonly label: string;
@@ -1388,7 +1331,6 @@ const imageByteLength = (part: ChatImagePart) =>
   typeof part.data === 'string'
     ? Math.floor((part.data.length * 3) / 4) - (part.data.match(/=+$/)?.[0].length ?? 0)
     : part.data.byteLength;
-/** The turn as text, with each image named by a short placeholder instead of its data. */
 function textTurn(turn: ChatTurn): ChatTextTurn {
   if ('text' in turn) return turn;
   return {
@@ -1398,10 +1340,6 @@ function textTurn(turn: ChatTurn): ChatTextTurn {
       .join('\n'),
   };
 }
-/**
- * A JSON replacer that writes an image part's data as its size. It replaces the part, not the data, because
- * `JSON.stringify` turns a `Buffer` into a number array through `toJSON` before a replacer sees it.
- */
 const imageDataSize = (_key: string, value: unknown) =>
   typeof value === 'object' && value !== null && 'type' in value && value.type === 'image' && 'mediaType' in value
     ? { ...value, data: `[${imageByteLength(value as ChatImagePart)} bytes]` }
@@ -1409,10 +1347,6 @@ const imageDataSize = (_key: string, value: unknown) =>
 const turnImages = (turns: Iterable<ChatTurn>) =>
   [...turns].flatMap(turn => ('content' in turn ? turn.content.filter(part => part.type === 'image') : []));
 const loopTurns = (items: readonly LoopItem[]) => items.flatMap(item => (item.kind === 'turn' ? [item.turn] : []));
-/**
- * A request's input size for credit holds and context estimates. `inputBytes` leaves out image data, whose base64 is
- * far larger than the tokens it costs; `imageInputTokens` adds the model's catalog bound for each image instead.
- */
 type RequestMeasure = { inputBytes: number; imageInputTokens: number };
 function measureRequest(route: CapableRoute, serialized: string, turns: Iterable<ChatTurn>): RequestMeasure {
   const images = turnImages(turns);
@@ -1421,26 +1355,17 @@ function measureRequest(route: CapableRoute, serialized: string, turns: Iterable
     imageInputTokens: images.length && images.length * modelImageLimits(route.provider, route.model).imageInputTokens,
   };
 }
-/**
- * A reply round's request as two parts: everything sent but the loop items and the forced tool (route, system blocks,
- * reminder and tools), and the loop items, which later rounds only append to. `items` counts them and `prefix` digests them.
- */
 type RoundShape = { fixed: string; items: number; prefix: string };
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('base64url');
 function roundShape(route: CapableRoute, fixed: unknown, items: readonly LoopItem[]): RoundShape {
   return { fixed: digest([route.provider, route.model, fixed]), items: items.length, prefix: digest(items) };
 }
-/**
- * Whether a round's request is the earlier round's request with loop items appended and nothing else changed, so the
- * tokens reported for the earlier one still count every byte the two share.
- */
 function extendsRound(earlier: RoundShape, later: RoundShape, items: readonly LoopItem[]) {
   if (earlier.fixed !== later.fixed || items.length < earlier.items) return false;
   return items.length === earlier.items
     ? earlier.prefix === later.prefix
     : earlier.prefix === digest(items.slice(0, earlier.items));
 }
-/** The provider wire content of a turn. A text turn keeps its plain string. */
 function turnContent(route: CapableRoute, turn: ChatTurn): string | object[] {
   if ('text' in turn) return turn.text;
   const { api, imageInput } = routeCapabilities(route);
@@ -1556,148 +1481,66 @@ function chatWire(
     }
   }
 }
-/**
- * `provider` and `model` name the route of this request; a fallback retry may use a different route from the chat
- * steps. Every dispatched call settles once. Answered calls settle known usage, estimated when the provider reported
- * none. Unknown usage means the provider refused the request or never answered, so it charged nothing; `rejected`
- * is then true.
- */
 export type ToolModelMeter = (attempt: {
   step: number;
   inputBytes: number;
-  /** The catalog bound on the tokens of the request's images, which `inputBytes` leaves out. */
   imageInputTokens: number;
   maxOutputTokens: number;
   provider: string;
   model: string;
-  /** Why the chat model failed, when this call is on the fallback model that took over. */
   fallbackReason?: ModelFallbackReason;
-  /**
-   * The reply's previous round request, which this one extends, with the prompt tokens the provider reported for it.
-   * Only set for a reply round whose request strictly extends the previous one: the same provider and model, system
-   * blocks, reminder and tools, with every earlier item unchanged and only new items appended.
-   */
   previous?: { inputBytes: number; imageInputTokens: number; inputTokens: number };
 }) => Promise<(usage: InferenceUsage, outcome?: { rejected: boolean }) => Promise<void>>;
 export type ToolInferenceContext = {
-  /**
-   * The model answers with a layout: `reply_render` A2UI for the web, or `slack_render` Block
-   * Kit for a Slack reply. `interactive` allows follow-up buttons, choices and forms, which only the default agent handles.
-   */
   layout?: boolean | { slack: { interactive: boolean } };
   readWorkspaceInventory?: (() => Promise<WorkspaceInventory | undefined>) | undefined;
-  /** Runtime-owned, ephemeral read for each model step; never retained in loop history. */
   readPersonalMemory?: (() => Promise<PersonalMemoryContext | undefined>) | undefined;
   catalog?: () => Promise<McpModelCatalog | undefined>;
-  /**
-   * Read before each round: true when the reply's context holds data from a connected MCP integration, so the web tools,
-   * which send data to outside services and would be refused, are not offered that round.
-   */
   webWithheld?: (() => Promise<boolean>) | undefined;
   priorCalls?: number;
   priorToolCalls?: readonly unknown[];
   priorFileResults?: readonly { call: unknown; result: unknown }[];
   priorToolResults?: readonly { call: unknown; output: unknown }[];
-  /** Loads a reauthorized people-and-teams receipt from this chat, never from message text. */
   readWorkspaceDirectory?: (() => Promise<unknown>) | undefined;
   priorReviewCards?: readonly ReviewCardReference[];
   reviewCards?: ((references: readonly ReviewCardReference[]) => Promise<readonly ReviewCardState[]>) | undefined;
-  /** The working context holds a compaction summary, so the model may reread earlier messages. */
   earlierMessages?: boolean;
-  /** The workspace reads chat files with the images reader, so the model may call `files.read`. */
   chatFiles?: boolean;
-  /** The person may run coding agents here, so the model may call `coding.run`. */
   codingRuns?: boolean;
-  /** This chat has a cloud browser, so the model may call `browser.*`. */
   browser?: boolean;
-  /** The kind of app this chat edits, when the person may edit it, so the model may call that kind's `apps.*` tools. */
   apps?: AppKind | undefined;
-  /** Deferred chat tools, by framework name, offered from the first round without a `tools_search`. */
   preloadedTools?: readonly string[];
-  /** Loads reviewed workspace skills selected by the decision model before round 1. */
   loadPreloadedSkills?:
     | ((
         skills: readonly { id: string; revision: string }[],
       ) => Promise<readonly { id: string; name: string; description?: string | undefined; instructions: string }[]>)
     | undefined;
-  /** Built-in procedures resolved by the server for this request, not names extracted from message text. */
   builtinSkills?: readonly string[] | undefined;
   agentBuilderUrl?: string;
-  /** Receives the full visible answer so far whenever it changes while a step streams. `step` matches the meter's step. */
   answerText?: (update: { step: number; text: string }) => void;
-  /** Receives the `reply_render` arguments streamed so far, as incomplete JSON, whenever they grow. */
   layoutPreview?: (update: { step: number; json: string }) => void;
-  /**
-   * Reports what the reply is doing: before each model decision (`thinking`), while work tools run (`tool`, with the
-   * tool's display name), after an answer (`finishing`), and once the checked answer is final (`done`). `round` counts
-   * decisions from 1; `step` is the meter step of the decision the status belongs to. `toolRounds` counts finished
-   * rounds of work tools; tools in `nonWorkToolNames`, format corrections and the completion check never count.
-   */
   progress?: (update: { step: number; round: number; status: ReplyStatus; tool?: string; toolRounds: number }) => void;
-  /** Instructions of the chat's project. They follow the platform prompt as a second system block. */
   projectInstructions?: string | undefined;
-  /** The requester's chosen reply style. It follows the platform prompt and any project instructions. */
   outputStyle?: OutputStyle | undefined;
-  /**
-   * Runs before each round reads the catalog, memory and inventory, so the runtime can save the previous tool round
-   * and refresh only what that round changed. The reads themselves may then return cached values.
-   */
   beforeRound?: (() => Promise<void>) | undefined;
-  /**
-   * A model that retries a reply step once when the chat model fails before the turn produced any output, with a failure
-   * another model can fix. `label` names it in the result. Absent, failures are not retried on another model.
-   */
   fallback?: { route: InferenceRoute; label: string } | undefined;
-  /**
-   * For a subscription plan route: the access token of the next plan the requester may use, after the current one hit
-   * its usage limit, lost its sign-in or was refused, before the step produced output. Null when no plan is left; the
-   * configured `fallback` then answers as for any other failure.
-   */
   nextPlanCredential?:
     | ((
         failure: PlanFailure,
         retryAfterMs?: number,
       ) => Promise<string | { token: string; endpoint?: string | null; model?: string | null } | null>)
     | undefined;
-  /**
-   * Counts the requester's undecided review and approval cards in this chat, read fresh from storage. A reply may point
-   * to such a card without a tool call; without this read, every card claim needs a card made in the reply.
-   */
   waitingCards?: (() => Promise<number>) | undefined;
-  /** The requester's undecided row cards from earlier turns in this chat, newest first, so a reply can say what each one holds. */
   waitingRowCards?: (() => Promise<{ table: string; input: unknown }[]>) | undefined;
-  /** An optional catalog-role model for the stopping check. Without it, use the active chat route. */
   completionCheck?: InferenceRoute | undefined;
-  /**
-   * The input window, in tokens, of the model that runs the stopping check. Its evidence is trimmed, oldest first, to
-   * fit. Defaults to `context.window`; without either, the evidence is sent whole.
-   */
   completionCheckWindow?: number | undefined;
-  /** Fast decision-model shortcuts turned on for this workspace. Each one falls back to the default behavior. */
   decisions?: ChatDecisions | undefined;
-  /**
-   * The chat model's input window and the compaction thresholds. With it, each tool result is cut to a tenth of the
-   * window, full outputs stay readable through `tool_result_read`, and before every model round whose estimated input
-   * reaches `triggerPercent` the loop compacts this reply's older tool results and prunes unused loaded tools. When the
-   * provider still rejects a round as too long, the loop treats that request as at least the window, compacts harder
-   * toward `targetPercent` and retries the round, at most twice, before ending with `conversation-context-overflow`.
-   * Without it, nothing is cut or compacted.
-   */
   context?: ReplyContextLimits | undefined;
-  /**
-   * Summarises older tool results of this reply with the compaction model and returns its raw reply. `round` is the
-   * reply's model round, so each call is its own metered step. When absent or failing, results become stubs.
-   */
   compactToolResults?: ((input: { round: number; system: string; text: string }) => Promise<string>) | undefined;
-  /**
-   * Ends the reply when aborted: a pending model request stops, no further request starts, and the reply rejects
-   * with the signal's reason.
-   */
   signal?: AbortSignal | undefined;
 };
 
 type CardReceipt = Readonly<{ id?: string; status?: string }>;
-/** `ref` names a stored full output for `tool_result_read`; `compacted` marks a result already summarised or stubbed. */
 type ToolResult = {
   id: string;
   name: string;
@@ -1710,16 +1553,13 @@ type ToolResult = {
   reviewCard?: ReviewCardReference;
   reviewPending?: boolean;
 };
-/** One entry of the in-turn tool loop. Only the final answer text outlives the turn. */
 type LoopItem =
   | { kind: 'turn'; turn: ChatTurn }
   | { kind: 'model'; text: string; calls: NativeCall[]; raw: unknown }
   | { kind: 'results'; results: ToolResult[] };
-/** Every framework tool's native name, including tools a chat has not loaded yet. */
 const nativeFrameworkToolNames = new Set(toolNameSchema.options.map(nativeToolName));
 const presentChoiceName = nativeToolName('present.choice');
 const skillsReadName = nativeToolName('skills.read');
-/** One skill file: its instructions, or one of its reference resources. */
 const skillReadKey = (skillId: string, resource?: string) => JSON.stringify([skillId, resource ?? '']);
 const webToolNames = new Set(['web.search', 'web.fetch'].map(nativeToolName));
 const webResultNames = new Set(['web.search', 'web.fetch']);
@@ -1730,7 +1570,6 @@ const rowAnswerReadTools = new Set(
     nativeToolName,
   ),
 );
-/** Why the reply loop returned a tool request unrun, as logged. */
 type ToolRejection =
   | 'render-batch'
   | 'unknown-tool'
@@ -1744,11 +1583,9 @@ type NativeStep =
       kind: 'failure';
       reason: InferenceFailure;
       rejection?: ResponseRejection;
-      /** On an output limit: whether the response had begun a tool call before it was cut off. */
       callStarted?: boolean;
     };
 
-/** A successful response the reply loop cannot use: malformed or empty, or tool requests written as text. */
 const unusableStep = (step: NativeStep) =>
   step.kind === 'failure' ? step.reason === 'invalid-decision' : containsToolEnvelope(step.text);
 
@@ -1827,7 +1664,6 @@ function parseArguments(text: string): { ok: true; value: unknown } | { ok: fals
   }
 }
 
-/** The provider's own finish or stop reason, whatever its shape, for diagnosing a rejected response. */
 function responseFinishReason(body: unknown): string | undefined {
   if (!body || typeof body !== 'object') return undefined;
   const value = body as {
@@ -1977,7 +1813,6 @@ function nativeStep(route: CapableRoute, body: unknown): NativeStep {
             ]
           : [],
       );
-      // Gemini requires its thought signatures back on later requests, so the raw parts are replayed unchanged.
       return step(
         parts.flatMap(part => (!part.thought && typeof part.text === 'string' ? [part.text] : [])).join(''),
         calls,
@@ -1987,14 +1822,9 @@ function nativeStep(route: CapableRoute, body: unknown): NativeStep {
   }
 }
 
-/** The reasoning tokens a forced round may use before its call, by reasoning effort. Higher efforts are not capped. */
 const forcedReasoningTokens: Partial<Record<ReasoningEffort, number>> = { none: 0, minimal: 2048, low: 2048 };
 type ReasoningEffort = NonNullable<ReturnType<typeof routeCapabilities>['reasoningEffort']>;
 
-/**
- * `blocks[0]` is the stable platform prompt; later blocks vary per project. Anthropic caches the first block on its own.
- * `required` names an offered tool the model must call in this response; without it the model chooses.
- */
 function nativeRequest(
   config: z.output<typeof inferenceRouteSchema>,
   blocks: readonly string[],
@@ -2004,12 +1834,10 @@ function nativeRequest(
 ) {
   const forced = required !== undefined && tools.some(tool => tool.name === required) ? required : undefined;
   const capabilities = routeCapabilities(config);
-  // Reasoning tokens count toward the limit, so a route only gets a small one when its reasoning is off or kept low.
   const effort = capabilities.reasoningEffort ?? (capabilities.reasoningOffForTools ? 'none' : undefined);
   const reasoning = effort && forcedReasoningTokens[effort];
   const bound =
     forced && reasoning !== undefined ? argumentTokenBound(tools.find(tool => tool.name === forced)!.parameters) : 0;
-  // A forced round only needs room for its call, so text a route writes before the call cannot run to the full limit.
   const capped =
     bound && reasoning !== undefined
       ? { ...config, maxOutputTokens: Math.min(config.maxOutputTokens, bound + 1024 + reasoning) }
@@ -2017,7 +1845,6 @@ function nativeRequest(
   return { ...nativeWire(capped, blocks, items, tools, forced), turns: loopTurns(items) };
 }
 
-/** The most tokens a call's arguments can take under `schema`, or undefined when any value is unbounded. */
 function argumentTokenBound(schema: unknown): number | undefined {
   if (!isPlainRecord(schema)) return undefined;
   if (Array.isArray(schema.enum) || 'const' in schema) return 16;
@@ -2028,7 +1855,6 @@ function argumentTokenBound(schema: unknown): number | undefined {
   }
   switch (schema.type) {
     case 'string':
-      // A character can take more than one token, such as in escaped or non-Latin text.
       return typeof schema.maxLength === 'number' ? schema.maxLength * 2 + 4 : undefined;
     case 'number':
     case 'integer':
@@ -2265,7 +2091,6 @@ function nativeWire(
   }
 }
 
-// The model must not read a correction as a decision about an action that an earlier tool prepared.
 const formatOnly =
   'Nothing in that response ran or was prepared. This is a response format error only. It is not a decision on any proposal or action from earlier tools in this turn, and their results still stand as reported. Do not repeat tools that already completed.';
 const notRun =
@@ -2300,10 +2125,6 @@ const toolErrorCode = (output: string) => {
     return undefined;
   }
 };
-/**
- * Ends a reply that stopped early in plain words: the steps whose latest run failed and why, whether anything was
- * saved, and what the person can do next.
- */
 function unfinishedReplyFor(items: readonly LoopItem[]): string {
   const outcomes = new Map<string, string | undefined>();
   let changed = false;
@@ -2342,7 +2163,6 @@ function unfinishedReplyFor(items: readonly LoopItem[]): string {
           : "Ask me again and I'll continue from here.",
   ].join(' ');
 }
-/** Ends an app chat's reply that claimed an edit or build it did not make; nothing in the app changed in it. */
 const appUnchangedReply =
   "I stopped before changing or building the app, so nothing in it changed in this reply. Ask me to continue when you're ready.";
 const agentAuthoringRefusal = (text: string) =>
@@ -2352,7 +2172,6 @@ const agentAuthoringRefusal = (text: string) =>
   /\b(?:agents[._](?:context|draft)|(?:drafting|authoring) tools?)\b`?(?: tool| function)?(?:\s+|:\s*)(?:(?:(?:is|are)\s+)?(?:currently\s+)?(?:unavailable|not (?:available|offered|enabled|provided))|(?:isn't|isn’t|aren't|aren’t)\s+(?:currently\s+)?(?:available|offered|enabled|provided))\b|\b(?:i|we) (?:do not|don't|don’t) have (?:access to )?(?:the )?`?(?:agents[._](?:context|draft)|(?:drafting|authoring) tools?)\b/i.test(
     text,
   );
-/** Agent setup lookups change nothing, so they may share a response with reads like any read-only call. */
 const setupLookups = new Set(['agents.context', 'agents.status', 'slack.resolve']);
 const batchesWithReads = (call: FrameworkCall) => readOnlyCall(call) || setupLookups.has(call.tool);
 const writeAlone =
@@ -2449,9 +2268,7 @@ async function checkTaskCompletion(
         if (!parsed?.success) return;
         const checked = parsed.data.decision;
         incomplete = checked.status === 'continue' && !checked.hasAnswerContent && !checked.hasToolBackedResult;
-      } catch {
-        // A failed check must not replace the primary result or bypass the runtime's existing fallback.
-      }
+      } catch {}
     }),
   );
   const primary = result.usage;
@@ -2480,7 +2297,6 @@ async function checkTaskCompletion(
 
 const outcomeVerb = String.raw`(?:denied|refused|rejected|approved|created|added|imported|saved|updated|deleted|archived|restored|sent|posted|scheduled|proposed|applied)`;
 const writeVerb = String.raw`(?:created|added|imported|saved|updated|deleted|archived|restored)`;
-// Adverbs such as "now", "just" or "successfully" may sit between an auxiliary verb and the outcome.
 const adverbs = String.raw`(?: (?:now|just|already|also|all|both|each|\w+ly))*`;
 const countWord = String.raw`(?:[1-9][\d,]*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a few|several|many|some)`;
 const recordNoun = String.raw`(?:new )?(?:rows?|records?|items?|entries|entry|fields?|columns?)`;
@@ -2516,7 +2332,6 @@ const writeClaim = new RegExp(
 const dataNoun = /\b(?:rows?|records?|entries|entry|items?|fields?|columns?|tables?|values?|data|files?)\b/i;
 const earlierOutcome =
   /\b(?:earlier|previous(?:ly)?|before|already|last (?:reply|message|turn)|(?:after|when|once) you (?:approved|confirmed|accepted))\b/i;
-// "No rows have been added" negates before the claim; "I added no rows" right after it.
 const negatedClaim = (clause: string, claim: RegExpExecArray) =>
   claimNegated.test(clause.slice(0, claim.index + claim[0].length)) ||
   /^\s+(?:no|none|nothing|zero|0)\b/i.test(clause.slice(claim.index + claim[0].length));
@@ -2525,11 +2340,6 @@ const unverifiedOutcome = {
   reason:
     'The reply reports an outcome, but no tool call in this reply produced it and it could not be checked. Do the work with a tool, or say plainly what was and was not done.',
 };
-/**
- * Whether a reply reports an action outcome, such as a review card, a denial or created rows. Such a reply is checked
- * even when it used no work tool, so it cannot report work that no tool call did. A clause that negates the outcome
- * before naming it, such as "No rows have been added yet", reports none.
- */
 export function claimsActionOutcome(text: string) {
   return clauses(text.split(/(?<=[.!?])\s+|\n+/)).some(clause => {
     const claim = outcomeClaim.exec(clause);
@@ -2537,10 +2347,6 @@ export function claimsActionOutcome(text: string) {
   });
 }
 
-/**
- * Why a reply that says it wrote data must do more work: no tool call in this reply wrote anything. Decided without
- * the completion model, which has accepted such replies. A reply may still restate an earlier change as earlier.
- */
 export function unbackedWriteClaim(candidate: string, wrote: boolean, fileClaims = true) {
   if (wrote) return undefined;
   const claim = clauses(
@@ -2570,7 +2376,6 @@ const appTools = {
   public: `apps.status, apps.files.list, apps.files.read, apps.files.write, apps.files.delete and ${buildTool}`,
   private: 'apps.page.read, apps.page.replace and apps.page.check',
 } satisfies Record<AppKind, string>;
-/** What an app's chat is for. Earlier turns' tool results may be gone, so the model reads the app instead of asking for it. */
 export const appChatPrompt = {
   public: `This chat edits one app. Tool results from earlier turns may not be shown here, so check the app itself before answering about it: apps.status for the draft, its files and its newest build, apps.files.list for one folder's files and apps.files.read for a file's current contents. Make changes with apps.files.write and apps.files.delete, and run ${buildTool} when a change needs a build or the person asks for one. Never ask the person to paste or upload this app's files, and never say you cannot read, edit or build it.`,
   private:
@@ -2584,26 +2389,21 @@ const buildClaim =
 const conditional = /\b(?:if|when|once|after|whether|unless|until)\b/i;
 const editVerb = String.raw`(?:updated|edited|changed|modified|rewrote|wrote|replaced|inserted|deleted|removed|added|created|implemented|fixed|corrected|put(?! together)|renamed|moved|set|swapped|switched|hid|hidden|appended|restyled|translated|enabled|disabled|made(?! sure\b)|tweaked|adjusted|increased|decreased|styled|bolded)`;
 const editClaim = new RegExp(String.raw`\b(?:i|we)(?:'|’)?(?:ve| have)?${adverbs} ${editVerb}\b`, 'i');
-/** "The heading was changed" or "Updated the heading": an edit with no one named, so only a change request makes it a claim. */
 const unnamedEditClaim = new RegExp(
   String.raw`\b(?:has|have|was|were)${adverbs} (?:been${adverbs} )?${editVerb}\b|^(?:and |then )?(?:(?:also|just|now|\w+ly) )?${editVerb}\b`,
   'i',
 );
 const savedClaim =
   /^(?:and |so )?(?:the |your )?(?:[\w-]+ )?(?:changes?|edits?|updates?|fix(?:es)?) (?:is|are|was|were|has been|have been) (?:saved|applied|made|done|in place|complete|completed|finished|live)\b/i;
-/** A clause that says how the app reads now: a change claim when the person asked for one, otherwise a state report. */
 const nowClaim =
   /\b(?:is|are) now (?!(?:being|going|about|able|ready to|waiting)\b)|\bnow (?:reads?|says?|shows?|displays?|returns?|responds?|renders?|contains?|includes?|has|uses?|serves?)\b/i;
-/** A clause that says the app already holds something, which only reading its files in this reply could show. */
 const alreadyClaim =
   /\balready (?:has|have|contains?|includes?|serves?|returns?|responds?|exposes?|defines?|handles?|reads?|says?|shows?|uses?)\b/i;
-// After "the" or "latest", "update" or "edit" names a thing; "build it" asks for a build, not new code.
 const editRequest = new RegExp(
   // eslint-disable-next-line tulipfarm/product-copy -- A pattern over the person's words, not product copy.
   String.raw`(?<!\b(?:the|a|an|last|latest|newest|new|this|that|my|your|our|its) )\b(?:add|change|create|write|rewrite|implement|put|include|insert|make|turn|set|rename|replace|remove|delete|fix|move|swap|update|edit|switch|restyle|style|redesign|refactor|convert|hook|wire|drop|hide|enable|disable|translate|resize|cent(?:er|re)|align|bold|capitali[sz]e|recolou?r|build(?! (?:it|this|that|again|the (?:app|site|preview|draft|page)\b)))\b`,
   'i',
 );
-/** A reply that says the edit was not made, or hands a choice back to the person instead of making it. */
 const noEditMade = new RegExp(
   [
     String.raw`\b(?:i|we)(?: \w+)? (?:did not|didn(?:'|’)t|could not|couldn(?:'|’)t|cannot|can(?:'|’)t|can not|will not|won(?:'|’)t|have not|haven(?:'|’)t|was unable|am unable|stopped)\b`,
@@ -2614,14 +2414,11 @@ const noEditMade = new RegExp(
   'i',
 );
 const toReader = /\b(?:below|for you|here(?:'|’)?s|here is|here are)\b/i;
-/** Verbs that ask for a change, in any inflection. */
 const changeVerb = String.raw`(?:add(?:s|ed|ing)?|chang(?:e|es|ed|ing)|creat(?:e|es|ed|ing)|writ(?:e|es|ing)|wrote|written|rewrit(?:e|es|ing)|rewrote|implement(?:s|ed|ing)?|turn(?:s|ed|ing)?|mak(?:e|es|ing)|made|(?:re)?build(?:s|ing)?|(?:re)?built|set(?:s|ting)?|renam(?:e|es|ed|ing)|replac(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|delet(?:e|es|ed|ing)|fix(?:es|ed|ing)?|insert(?:s|ed|ing)?|mov(?:e|es|ed|ing)|swap(?:s|ped|ping)?|publish(?:es|ed|ing)?|deploy(?:s|ed|ing)?|updat(?:e|es|ed|ing)|edit(?:s|ed|ing)?|switch(?:es|ed|ing)?|(?:re)?styl(?:e|es|ed|ing)|redesign(?:s|ed|ing)?|refactor(?:s|ed|ing)?|convert(?:s|ed|ing)?|hook(?:s|ed|ing)?|wir(?:e|es|ed|ing)|drop(?:s|ped|ping)?|hid(?:e|es|ing)|hidden|enabl(?:e|es|ed|ing)|disabl(?:e|es|ed|ing)|translat(?:e|es|ed|ing)|resiz(?:e|es|ed|ing)|cent(?:er|re)(?:s|ed|ing)?|align(?:s|ed|ing)?|put(?:s|ting)?|includ(?:e|es|ed|ing)|giv(?:e|es|ing)|gave|given|get(?:s|ting)?|got|us(?:e|es|ed|ing)|show(?:s|ed|ing|n)?)`;
-// After "the" or "latest", "change" or "build" names a thing, not a request.
 const changeWord = new RegExp(
   String.raw`(?<!\b(?:the|a|an|last|latest|newest|new|this|that|my|your|our|its) )\b${changeVerb}\b`,
   'i',
 );
-// "Did you add it?" asks about earlier work, and "show me" asks to see; neither asks for a change.
 const notAsked = new RegExp(
   String.raw`\b(?:did|have|has|had) (?:you|we|i|it|they|that)(?: already| just)? ${changeVerb}\b|\b(?:show|tell) (?:me|us)\b`,
   'gi',
@@ -2629,12 +2426,10 @@ const notAsked = new RegExp(
 const subject = String.raw`(?:it|this|that|these|those|the|my|our|your|its|there|they|we|you|i|he|she|any|anything|everything|all|a|an)`;
 const person = String.raw`(?:you|we|i|they)`;
 const auxiliary = String.raw`(?:is|are|was|were|does|do|did|has|have|can|could|will|would|should)`;
-/** The opening of a question that reads the app: an allowlist, so any other message may ask for a change. */
 const readQuestion = new RegExp(
   [
     String.raw`^(?:what|which|who|whose)\s+(?!if\b|about\b)\w|^(?:what|who)(?:'|’)s\b`,
     String.raw`^(?:is|are|was|were|does|did|has)\s+${subject}\b`,
-    // "Do it" and "Have the heading say…" ask for changes; "Do you…" and "Have you…" ask about them.
     String.raw`^(?:do|have)\s+${person}\b`,
     String.raw`^how\s+(?:is|are|does|do|did|many|much|long)\b`,
     String.raw`^(?:where|when|why)\s+${auxiliary}\b`,
@@ -2642,17 +2437,10 @@ const readQuestion = new RegExp(
   ].join('|'),
   'i',
 );
-// A second clause can ask for a change in any words ("check the heading and capitalize it"), and asking whether
-// something is possible asks for it, so neither reads as a plain question.
 const clauseAfter = /\b(?:and|then|if|so that)\b|,\s*\w|;/i;
 const possibleAsk =
   /\b(?:is it possible to|is there a way to|(?:are|am|is) (?:we|you|i|it) able to|(?:can|could) (?:we|i) have|would it be possible)\b/i;
 const pleasantry = /^(?:(?:thanks|thank you|ok(?:ay)?|great|cool|nice|perfect|hi|hello|hey)(?:[\s,!.]+|$))+/i;
-/**
- * Whether the person's latest message only asks about the app: every sentence is a single read question, and none asks
- * for a change. Anything else, "go ahead" or "can you put a footer on it?" included, may ask for a change, so a reply saying
- * the app now reads some way must have made one.
- */
 export const appQuestionAsked = (request: string) => {
   const sentences = request
     .trim()
@@ -2670,14 +2458,8 @@ export const appQuestionAsked = (request: string) => {
 const codeObject =
   /\b(?:files?|code|server|routes?|handlers?|html|css|scripts?|components?|pages?|forms?|buttons?|headings?|headers?|footers?|sections?|banners?|links?|images?|styles?|layout|nav(?:igation)?|menus?|endpoints?|login|dark mode|features?|titles?|text|copy|colou?rs?|fonts?)\b|[\w-]+\/[\w./-]+|\b[\w-]+\.(?:m?js|tsx?|jsx|html|css|json)\b/i;
 
-/**
- * Why an app chat's reply must do more work: it says its own tools are missing, which they never are in the app's chat,
- * or it reports a build or file change that no successful app tool call in this reply made. `ran` names those calls.
- */
 export function unbackedAppClaim(candidate: string, apps: AppKind | undefined, ran: ReadonlySet<string>, request = '') {
   if (!apps) return undefined;
-  // A sentence can end inside a quote or bracket, as in: The heading now reads 'Orders.' The build succeeded.
-  // "I went ahead and updated it" is one claim, not a clause ending at "and".
   const sentences = candidate
     .split(/(?<=[.!?]['"’”)\]]?)\s+|\n+/)
     .filter(sentence => !sentence.trim().endsWith('?'))
@@ -2692,11 +2474,9 @@ export function unbackedAppClaim(candidate: string, apps: AppKind | undefined, r
   const changed = ran.has('apps.files.write') || ran.has('apps.files.delete');
   const looked = changed || ran.has(buildTool) || ran.has('apps.status') || ran.has('apps.files.read');
   const asked = !appQuestionAsked(request);
-  // Only an edit verb asks for an edit that a build of unchanged files can't back; "rebuild and show it" asks for a build.
   const editAsked = asked && editRequest.test(request.replace(notAsked, ''));
   const unconditional = sentences.filter(sentence => !conditional.test(sentence));
   const settled = unconditional.filter(sentence => !earlierOutcome.test(sentence));
-  // 'edit' is an explicit edit claim, the only kind a forced write can back; 'change' says the app reads as asked.
   const missing = (clause: string): 'edit' | 'change' | 'build' | 'read' | undefined => {
     if (toReader.test(clause)) return undefined;
     const build = buildClaim.exec(clause);
@@ -2707,7 +2487,6 @@ export function unbackedAppClaim(candidate: string, apps: AppKind | undefined, r
     const now = nowClaim.exec(clause);
     if (now && !negatedClaim(clause, now)) {
       if (changed || ran.has(buildTool)) return undefined;
-      // Without a change asked for, "now reads" reports the app's state, which reading it backs.
       if (asked) return 'change';
       return looked ? undefined : 'read';
     }
@@ -2717,7 +2496,6 @@ export function unbackedAppClaim(candidate: string, apps: AppKind | undefined, r
   };
   const claims = [
     ...clauses(settled).map(clause => ({ clause, missing: missing(clause) })),
-    // "Already has" names the app's current files, so a read of them in this reply backs it.
     ...clauses(unconditional).map(clause => {
       const already = alreadyClaim.exec(clause);
       return {
@@ -2729,8 +2507,6 @@ export function unbackedAppClaim(candidate: string, apps: AppKind | undefined, r
       };
     }),
   ];
-  // An edit request answered after only checking, reading or building changed nothing, whatever the reply says.
-  // Claims come in endless wordings, so nothing short of saying no edit was made counts as an answer.
   const untouched =
     editAsked && !changed && !candidate.includes('?') && !alreadyClaim.test(candidate) && !noEditMade.test(candidate)
       ? { clause: candidate.trim(), missing: 'edit' as const }
@@ -2758,10 +2534,6 @@ const pendingWork = new RegExp(
   ].join('|'),
   'im',
 );
-/**
- * Whether a reply announces work it has not done yet, or asks whether to start work already requested. Such a reply is
- * checked even when it used no work tool, so narrating a step does not end the reply in place of doing it.
- */
 export function promisesWork(text: string) {
   return pendingWork.test(text);
 }
@@ -2777,10 +2549,6 @@ const importReviewClaim = new RegExp(
   'i',
 );
 const proposeTool = nativeToolName('tables.propose');
-/**
- * Why a reply that presents an import for review must do more work: it has no pending `tables.propose` receipt in
- * this reply, so no review card exists. Decided without the completion model, which has accepted such replies.
- */
 export function unbackedImportClaim(candidate: string, items: readonly LoopItem[]) {
   if (!importReviewClaim.test(candidate)) return undefined;
   const pending = items.some(
@@ -2821,21 +2589,14 @@ const clauses = (sentences: string[]) =>
     .flatMap(sentence => sentence.split(/[;:,–—]|\s(?:but|and|so|then|while|because|until|unless|once)\s/i))
     .map(clause => clause.trim());
 
-/** Clauses of a reply that present a review or approval card as ready, pending or about to appear. */
 export function cardClaims(text: string) {
   return clauses(
     text.split(/(?<=[.!?])\s+|\n+/).filter(sentence => !sentence.trim().endsWith('?') && !earlierCard.test(sentence)),
   ).filter(clause => cardClaim.test(clause) && !claimNegated.test(clause) && !fileCard.test(clause));
 }
-/** A saved file's download card, which is not a review or approval card. */
 const fileCard = /\b(?:file|download)s? cards?\b/i;
 
 const existingCard = /\b(?:still|already|same|earlier|previous|existing|remains?)\b/i;
-/**
- * Whether a reply only points the person to a card that still waits from earlier in this chat: it says a card is still
- * or already waiting, never says this reply made one, and reports no other outcome. The server's count of waiting cards
- * backs such a reply.
- */
 export function pointsToWaitingCard(candidate: string, waiting: number) {
   if (!waiting) return false;
   const all = clauses(candidate.split(/(?<=[.!?])\s+|\n+/));
@@ -2870,7 +2631,6 @@ const authoringReviewTools = new Set(
 const skillImportReviewTools = new Set(
   ['skills.draft', 'skills.import', 'skills.import.status', 'skills.import.select'].map(nativeToolName),
 );
-/** Validate the raw tool value, before serialization or context reduction can replace it. */
 export function reviewCardReceipt(name: string, value: unknown): CardReceipt | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value) || 'error' in value) return undefined;
   const receipt = value as Record<string, unknown>;
@@ -2936,9 +2696,7 @@ const cardResult = (result: ToolResult) =>
   result.error || result.reviewPending === false ? undefined : result.cardReceipt;
 const madeCard = (result: ToolResult) => cardResult(result) !== undefined;
 
-// A row write refused because an earlier card for that table is still undecided: that card exists, so naming it is true.
 const pendingCard = (result: ToolResult) => /^[^{]*\{"error":"approval-pending"/.test(result.output);
-/** Whether a tool call in this reply succeeded at something other than reading. */
 const wroteInReply = (items: readonly LoopItem[]) =>
   items.some(
     item =>
@@ -2952,7 +2710,6 @@ const wroteInReply = (items: readonly LoopItem[]) =>
       ),
   );
 
-/** The app tools that succeeded in this reply, by framework name. */
 const appToolsRan = (items: readonly LoopItem[]) =>
   new Set(
     items.flatMap(item =>
@@ -2966,28 +2723,18 @@ const appToolsRan = (items: readonly LoopItem[]) =>
     ),
   );
 
-// A clause that says this reply just made a card, as opposed to pointing at one that already waits.
 const newCardClaim =
   /\b(?:new|just|prepar\w*|creat\w*|made|make|drafted|generat\w*|sent|submitted|put together|set up|raised|here(?:'|’)?s|here (?:is|are))\b|\b(?:should|will|would) (?:now )?(?:appear|show)\b|\bnow (?:waits?|waiting|pending|shows?|appears?|sits?|(?:is |are )?(?:in|on) (?:the |this )?chat)\b/i;
 
-/** Whether a tool result in this reply made a card. */
 export function cardInReply(items: readonly LoopItem[]) {
   return items.some(item => item.kind === 'results' && item.results.some(madeCard));
 }
 
-/** Undecided cards from earlier in this chat: the server's count, or at least one when a row write said one waits. */
 export function waitingCardCount(items: readonly LoopItem[], counted = 0) {
   const refused = items.some(item => item.kind === 'results' && item.results.some(pendingCard));
   return Math.max(counted, refused ? 1 : 0);
 }
 
-/**
- * Why a reply that says a review or approval card is ready, pending or about to appear must do more work: no tool call
- * in this reply made one, so the person would look for a card that does not exist. Decided without the completion
- * model, which has accepted such replies after failed or direct writes. `waiting` counts the person's undecided cards
- * from earlier in this chat: while one waits, a reply may point to it, and only a claim that this reply made a new card
- * is unbacked.
- */
 export function unbackedCardClaim(candidate: string, items: readonly LoopItem[], counted = 0) {
   const waiting = waitingCardCount(items, counted);
   const claims = cardClaims(candidate).filter(claim => !waiting || newCardClaim.test(claim));
@@ -3002,10 +2749,6 @@ export function unbackedCardClaim(candidate: string, items: readonly LoopItem[],
   };
 }
 
-/**
- * Whether the reply stops at a review card that its last tool batch just made: the card is the person's next step, so
- * the stopping check, which has misread such receipts and asked for more work, is not needed.
- */
 function presentsNewCard(candidate: string, items: readonly LoopItem[]) {
   const last = [...items].reverse().find(item => item.kind === 'results');
   return (
@@ -3016,10 +2759,6 @@ function presentsNewCard(candidate: string, items: readonly LoopItem[]) {
   );
 }
 
-/**
- * The reply when chat keeps presenting a card that no tool call made. It never says nothing waits while the person
- * still has an undecided card from earlier in this chat.
- */
 export function noCardReply(waiting = 0, card?: { table: string; summary: string }) {
   if (card && waiting)
     return `No new approval card was made. An earlier card to ${card.summary} "${card.table.slice(0, 80)}" is still waiting for your approval in this chat. Approve or dismiss it there.`;
@@ -3027,7 +2766,6 @@ export function noCardReply(waiting = 0, card?: { table: string; summary: string
   return `No new approval card was made. ${waiting === 1 ? 'An earlier card' : `${waiting} earlier cards`} in this chat ${waiting === 1 ? 'is' : 'are'} still waiting for your approval. Approve or dismiss ${waiting === 1 ? 'it' : 'them'} there.`;
 }
 
-/** A row write refused in this reply because a card for its table still waits, with what that card holds. */
 type HeldBackWrite = { table: string; summary: string; rows: number; sample: string[]; notAdded: string[] };
 const heldBackSchema = z.object({
   error: z.literal('approval-pending'),
@@ -3037,7 +2775,6 @@ const heldBackSchema = z.object({
     .optional(),
   notAdded: z.array(z.string()).optional(),
 });
-/** Row writes refused in this reply behind a waiting card, newest first. */
 export function heldBackWrites(items: readonly LoopItem[]): HeldBackWrite[] {
   return items
     .flatMap(item => (item.kind === 'results' ? item.results.filter(pendingCard) : []))
@@ -3058,7 +2795,6 @@ export function heldBackWrites(items: readonly LoopItem[]): HeldBackWrite[] {
     .reverse();
 }
 
-/** The reply when chat keeps misdescribing a row write it held back behind a waiting card. */
 export function heldBackReply(held: HeldBackWrite, request = '') {
   const asked = askedRows(held, request);
   return `Nothing new was added. A card to ${held.summary} "${held.table.slice(0, 80)}" is still waiting for your approval in this chat. Approve or dismiss it, then ask again for ${asked.length ? asked.join(', ') : 'this change'}.`;
@@ -3090,10 +2826,6 @@ const shownValue = (value: unknown) => {
   const plain = value && typeof value === 'object' && 'value' in value ? value.value : value;
   return typeof plain === 'string' || typeof plain === 'number' || typeof plain === 'boolean' ? String(plain) : '';
 };
-/**
- * The rows this reply wrote without a card, one sentence per table change, such as `Rose 3 was added to "Ledger".` A
- * fixed reply about a waiting card names them, so it never hides a change that did happen.
- */
 export function writtenRows(items: readonly LoopItem[]) {
   const names = new Map<string, string>();
   const sentences: string[] = [];
@@ -3127,11 +2859,6 @@ export function writtenRows(items: readonly LoopItem[]) {
 }
 
 const rowKey = (row: string) => row.toLowerCase().split(/\s+/).filter(Boolean).sort().join(' ');
-/**
- * The rows a held-back write did not add, for the reply to name: those the refused call sent that the request lists,
- * once each and never one the waiting card already holds. A call that repeated the card's rows or sent other rows falls
- * back to the rows the request lists.
- */
 function askedRows(held: HeldBackWrite, request: string) {
   const requested = requestedRows(request);
   const listed = new Set(requested.map(rowKey));
@@ -3146,7 +2873,6 @@ function askedRows(held: HeldBackWrite, request: string) {
   return sent.length ? sent : requested;
 }
 
-/** How many rows a row request asks for: the rows it lists, a count it names, or one for "a row" or "one more row". */
 function requestedCount(request: string, asked: readonly string[]) {
   if (asked.length) return asked.length;
   if (!rowRequest.test(request)) return 0;
@@ -3155,7 +2881,6 @@ function requestedCount(request: string, asked: readonly string[]) {
   return /\b(?:a|an|another)\s+(?:new\s+|more\s+|extra\s+)?(?:row|item|record|entry)\b/i.test(request) ? 1 : 0;
 }
 
-/** The rows a request lists after its colon, such as "Lime 10" in "Add one more row: Lime 10." */
 export function requestedRows(request: string) {
   const listed = request.includes(':') ? request.slice(request.lastIndexOf(':') + 1) : '';
   return listed
@@ -3193,26 +2918,16 @@ const accessFailure =
   /\b(?:access (?:error|denied|issue|problem)s?|permissions?|not (?:allowed|permitted|authori[sz]ed)|(?:was|were|is|are|been) denied|contact (?:an? |your |the )?(?:admin\w*|owner|someone)|someone with access)\b/i;
 const reportedFailure = /access-denied|access denied|permission|"error":"(?!approval-pending)/i;
 
-/**
- * Why a reply about a row write held back behind a waiting card must be rewritten: it says the waiting card holds the
- * new rows or a combined count, that approving it adds them, or that the earlier rows failed or were denied. Decided
- * without the completion model, which has accepted such replies. The waiting card holds only its own change.
- */
 export function heldBackMisdescribed(candidate: string, items: readonly LoopItem[], request = '') {
   const held = heldBackWrites(items)[0];
   return held ? cardMisdescribed(candidate, [held], request) : undefined;
 }
 
-/** Undecided row cards from earlier in this chat, described as a held-back write that took nothing new. */
 export function waitingRowChanges(cards: readonly { table: string; input: unknown }[]): HeldBackWrite[] {
   return cards.map(card => ({ table: card.table, ...waitingCardChange(card.input), notAdded: [] }));
 }
 
 const namesOtherTable = /\p{Lu}[\p{L}\d'&-]*\s+tables?\b|\b(?:to|into|in|from|on)\s+(?:the\s+)?\p{Lu}/u;
-/**
- * The waiting cards a row request is about: those for the table it names, or all of them when it names no table and
- * so means the table already under discussion. A request for another table is not held back by these cards.
- */
 export function cardsForRequest(cards: readonly HeldBackWrite[], request: string) {
   if (!rowRequest.test(request)) return [...cards];
   const text = request.toLowerCase();
@@ -3220,10 +2935,6 @@ export function cardsForRequest(cards: readonly HeldBackWrite[], request: string
   return named.length || namesOtherTable.test(request) ? named : [...cards];
 }
 
-/**
- * Why a reply about waiting row cards must be rewritten: it gives a card a count or rows it does not hold, says
- * approving it adds something else, blames a failure, or mentions the card without saying what it is for.
- */
 export function waitingCardMisdescribed(candidate: string, cards: readonly HeldBackWrite[], request = '') {
   if (!cards.length) return undefined;
   const wrong = cardMisdescribed(candidate, cards, request);
@@ -3248,10 +2959,6 @@ export function waitingCardMisdescribed(candidate: string, cards: readonly HeldB
       };
 }
 
-/**
- * A reply must not let the waiting card take on the new request: by naming its rows on the card, by a count that adds
- * them to the card's rows ("all 10 rows" for a 9-row card and one more row), or by saying approving it writes them.
- */
 function cardMisdescribed(candidate: string, cards: readonly HeldBackWrite[], request = '') {
   const held = cards[0]!;
   const asked = askedRows(held, request);
@@ -3361,11 +3068,6 @@ const commonWords = new Set(
 );
 const coveredByCard =
   /\b(?:both|as well|too|also|all \d+|all (?:the )?(?:rows|items|of them)|in total|altogether|together)\b/i;
-/**
- * Why a reply that says a card from earlier in the chat already holds the person's new row request must be rewritten:
- * no row tool ran for it, so the request is on no card, and the waiting card holds only its own earlier change.
- * Decided without the completion model, which has accepted such replies.
- */
 export function waitingCardStretched(candidate: string, items: readonly LoopItem[], request: string, earlier: string) {
   if (heldBackWrites(items).length || cardInReply(items) || !rowRequest.test(request)) return undefined;
   const before = earlier.toLowerCase();
@@ -3397,14 +3099,8 @@ export function waitingCardStretched(candidate: string, items: readonly LoopItem
 }
 
 const rowWriteName = /^rows_(?:create|update|delete)/;
-/** Whether this reply tried a row change, whatever its result. */
 const rowWriteTried = (items: readonly LoopItem[]) =>
   items.some(item => item.kind === 'results' && item.results.some(result => rowWriteName.test(result.name)));
-/**
- * Why a reply to a row request must do more work while a row card from earlier in the chat waits: it never tried the
- * change, so it can only guess why the change did not happen. Trying it returns what the waiting card holds. A request
- * for another table than the waiting cards' is not held back by them, so it is sent back to be made.
- */
 export function rowRequestSkipped(
   items: readonly LoopItem[],
   request: string,
@@ -3412,7 +3108,6 @@ export function rowRequestSkipped(
   waiting: readonly HeldBackWrite[] = cards,
 ) {
   const card = cards[0];
-  // A table card answers a request for a new table; for a row request it does not stand in for the row change.
   if (!waiting.length || !rowRequest.test(request) || rowWriteTried(items)) return undefined;
   if (tableRequest.test(request) && cardInReply(items)) return undefined;
   if (!card)
@@ -3437,11 +3132,6 @@ const rowVerbs = [
     tools: ['rows.create.batch', 'rows.create'],
   },
 ];
-/**
- * The table tools a row request's next rounds must call, one per round, after its reply made no tool call and was sent
- * back: the table's schema, then the row change the request names first. A change or removal looks up the live rows
- * first, since it needs their tokens. Only offered tools are listed.
- */
 export function forcedRowTools(request: string, offered: readonly string[]) {
   if (!rowRequest.test(request) || tableRequest.test(request)) return [];
   const first = rowVerbs
@@ -3503,7 +3193,6 @@ async function pastedCsvFileQuestion(request: string, candidate: string) {
   return false;
 }
 
-/** Whether a row write's result says its table ID was wrong and names the one table the person meant. */
 function tableIdCorrected(output: string) {
   try {
     const value: unknown = JSON.parse(output.slice(output.indexOf('{')));
@@ -3516,10 +3205,6 @@ function tableIdCorrected(output: string) {
   }
 }
 
-/**
- * Why a reply that blames a failure or missing access must be rewritten: a card from earlier in this chat still waits
- * and no tool result in this reply reported a failure or a denial. Decided without the completion model.
- */
 export function inventedFailure(candidate: string, items: readonly LoopItem[], waiting: number) {
   if (!waiting) return undefined;
   const reported = items.some(
@@ -3539,7 +3224,6 @@ export function inventedFailure(candidate: string, items: readonly LoopItem[], w
     : undefined;
 }
 
-/** Whether a reply blames a failure or missing access, so the waiting cards are read before it is accepted. */
 export const blamesFailure = (candidate: string) =>
   accessFailure.test(candidate) || (earlierFailed.test(candidate) && earlierRows.test(candidate));
 
@@ -3563,10 +3247,6 @@ function toolNamePattern(offered: readonly NativeTool[] = []) {
 const toolNameMention = toolNamePattern();
 const internalWording =
   /\bconcrete blocker\b|\bcompletion[- ]check\b|\b(?:tool|write) receipts?\b|\breceipts? (?:show|shows|from|in this)\b|\btool calls?\b|\bthis reply\b|\bapologi[sz]e for the confusion\b|\bstopping point\b/i;
-/**
- * Why a reply that shows the person internal wording must be rewritten: tool names, receipts, or the wording of the
- * reply checks and their corrections. A person who asked about tools may still read tool names.
- */
 export function leakedWording(candidate: string, request: string, toolMention = toolNameMention) {
   const asksTools = /\btools?\b|\b\w+[._]\w+\b/i.test(request);
   const leak = internalWording.exec(candidate)?.[0] ?? (asksTools ? undefined : toolMention.exec(candidate)?.[0]);
@@ -3580,10 +3260,6 @@ export function leakedWording(candidate: string, request: string, toolMention = 
 
 const idWord = /\b(?:IDs?|Ids?)\b|\b(?:table|row) ids?\b|\bidentifiers?\b/;
 const asksPerson = /\?\s*$|\b(?:provide|share|give|send|tell|paste|enter|supply|need)\b/i;
-/**
- * Why a reply that asks the person for a table ID must do more work: people know tables by name, and chat can find
- * one by name. Decided without the completion model, which accepts such a question as a necessary clarification.
- */
 export function tableIdQuestion(candidate: string) {
   if (!/\btables?\b/i.test(candidate)) return undefined;
   const asked = candidate
@@ -3610,10 +3286,6 @@ const tableLookupTools = new Set(
 const tableReplyPrefilter =
   /\b(?:tables?|schema|revisions?|versions?|definitions?|fields?|columns?|applying|ready|exist\w*|missing|found|available|provision\w*)\b/i;
 const rowRecoveryPrefilter = /\b(?:rows?|records?|add|insert|append|put|include|create)\b/i;
-/**
- * Why a reply that asks the person about a table must do more work: no tool in this reply looked any table up, so the
- * question may be about a table chat could have found by the name the person used.
- */
 export function uncheckedTableQuestion(candidate: string, items: readonly LoopItem[]) {
   if (!asksAboutTable(candidate) || lookedUpTable(items)) return undefined;
   return {
@@ -3641,16 +3313,10 @@ function uncheckedTableStateClaim(candidate: string, items: readonly LoopItem[],
 
 const noInvitees =
   /\b(?:no|zero|not any)\s+(?:other\s+|more\s+)?(?:pending\s+|open\s+|outstanding\s+)?(?:invit\w*|invitees?)\b(?!\s+(?:are|is)\s+visible)|\binvit\w*[^.\n]{0,40}?\b(?:none|empty|no one|nobody)\b|\bno one is waiting to join\b|\bpendingInvitationCount\W+(?:is\s+|as\s+)?(?:0|zero)\b/i;
-// A short "There are none." answers an invitation question as surely as one that names invitations.
 const bareNone = /\b(?:none|no one|nobody|zero)\b|\bthere (?:are|is) no\b/i;
 const checkedInvitees = /\b(?:double[- ]?check\w*|re-?check\w*|I(?: have|'ve)? (?:checked|verified|looked again))\b/i;
 const membersFindName = nativeToolName('members.find');
 const listedInvitations = /"pendingInvitations"\s*:\s*\[/;
-/**
- * Why a reply that says nobody (else) is invited, or that it checked the invitations, must do more work: only an
- * invitation list from members.find in this reply shows that, and a person who can't see invitations must be told so,
- * not that there are none.
- */
 export function uncheckedInvitationClaim(candidate: string, items: readonly LoopItem[]) {
   if (invitationRecheckAsked(items))
     return {
@@ -3688,7 +3354,6 @@ export function uncheckedInvitationClaim(candidate: string, items: readonly Loop
       };
 }
 
-/** The person's latest message in the reply's history. */
 function latestRequest(items: readonly LoopItem[]) {
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]!;
@@ -3714,7 +3379,6 @@ function invitationsHidden(items: readonly LoopItem[]) {
   );
 }
 
-/** The invitee emails members.find listed in this reply, when there are few enough to name each one. */
 function listedInvitees(items: readonly LoopItem[]) {
   const emails = new Set<string>();
   for (const item of items)
@@ -3731,17 +3395,14 @@ function listedInvitees(items: readonly LoopItem[]) {
 
 const confirmRequest =
   /\b(?:are you (?:sure|certain)|sure about|double[- ]?check|re-?check|check again|confirm|verify|really)\b/i;
-/** Whether the person's latest message asks to confirm something about invitations. */
 function confirmsInvitations(items: readonly LoopItem[]) {
   return asksAboutInvitations(items) && confirmRequest.test(latestRequest(items));
 }
 
-/** Whether the person asked to confirm invitations and this reply has not looked them up again yet. */
 function invitationRecheckAsked(items: readonly LoopItem[]) {
   return confirmsInvitations(items) && !foundInvitations(items);
 }
 
-/** Whether members.find reported pending invitations, listed or not visible, in this reply. */
 function foundInvitations(items: readonly LoopItem[]) {
   return items.some(
     item =>
@@ -3750,11 +3411,9 @@ function foundInvitations(items: readonly LoopItem[]) {
   );
 }
 
-/** The reply when chat keeps saying nobody is invited without members.find showing it. */
 export const uncheckedInvitationReply =
   "I couldn't check pending invitations just now. Ask again, or a workspace admin can see them on Members.";
 
-/** The last-resort invitation reply: the invitees members.find listed, when it listed any. */
 function invitationFallback(items: readonly LoopItem[]) {
   const invitees = listedInvitees(items);
   return invitees.length ? `Pending invitations: ${invitees.join(', ')}.` : uncheckedInvitationReply;
@@ -3766,12 +3425,6 @@ type EvidenceEntry =
   | { kind: 'results'; results: { id: string; name: string; output: string; error: boolean }[] }
   | { kind: 'omitted'; entries: number };
 
-/**
- * The stopping check's evidence: the conversation, this reply's calls and results, and the candidate answer. Skill
- * instructions prove no outcome, so only a marker of each skill read stays. With `maxBytes`, it is trimmed to fit, never
- * refused: tool outputs are cut to a short preview oldest first, then the oldest entries are dropped except the
- * person's latest request, and finally every remaining text is cut evenly.
- */
 export function completionCheckEvidence(
   items: readonly LoopItem[],
   candidate: string,
@@ -3785,7 +3438,6 @@ export function completionCheckEvidence(
       for (const result of item.results)
         if (madeCard(result)) reviewCards[result.name] = (reviewCards[result.name] ?? 0) + 1;
   const skillRead = 'Skill instructions read; they prove no outcome.';
-  // A failed read keeps its error, which the check may need; only instruction bodies are replaced.
   const failedRead = (payload: string) => {
     try {
       const parsed: unknown = JSON.parse(payload.slice(payload.indexOf('{')));
@@ -3857,7 +3509,6 @@ export function completionCheckEvidence(
     evidence = render();
   }
   if (fits()) return evidence;
-  // The person's latest request: the last user turn before this reply's own work began.
   let request = items.findIndex(item => item.kind !== 'turn');
   if (request < 0) request = items.length;
   while (
@@ -3875,7 +3526,6 @@ export function completionCheckEvidence(
     evidence = render();
   }
   if (fits()) return evidence;
-  // Only the request and candidate are left and still too long: cut every remaining text to an even, shrinking share.
   const full = { history, candidate };
   for (
     let share = Math.floor(maxBytes / (full.history.length + 1));
@@ -3930,11 +3580,6 @@ function timedOut(error: unknown) {
   return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
 }
 
-/**
- * The usage to bill for a call the provider answered. The provider charges for every answered call, so when it
- * reports no usage, or the stream breaks, the call bills an estimate: the request's size, and the output's size or one
- * token per streamed event. Calls the provider refused or never answered keep their unknown usage and bill nothing.
- */
 export function billedUsage(
   answered: boolean,
   reported: InferenceUsage,
@@ -3969,13 +3614,11 @@ async function observeProviderResponse<T>(call: () => Promise<T>, failed: (resul
       return result;
     });
   } catch (error) {
-    // HTTP and decoded stream failures must still reach the original usage settlement before they are surfaced.
     if (error === marker) return rejected!;
     throw error;
   }
 }
 
-/** Responses fields a ChatGPT plan request must not send. */
 const chatGptOmittedFields = [
   'background',
   'conversation',
@@ -3994,7 +3637,6 @@ const chatGptOmittedFields = [
   'truncation',
   'user',
 ];
-/** ChatGPT plan requests group function tools in one namespace. */
 export const chatGptToolNamespace = 'tulipfarm';
 const recordOf = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -4007,11 +3649,6 @@ function messageText(content: unknown): string {
     .join('\n');
 }
 
-/**
- * A Responses body as a ChatGPT plan request: system text moves to `instructions`, unsupported fields go, function
- * tools sit in the `tulipfarm` namespace, and the request is unstored and streamed. A forced function becomes the only
- * tool with `tool_choice: "required"`, as a function choice cannot name a namespace.
- */
 export function chatGptRequestBody(body: object): Record<string, unknown> {
   const { input, tools, tool_choice: choice, parallel_tool_calls: parallel, ...rest } = body as Record<string, unknown>;
   for (const field of chatGptOmittedFields) delete rest[field];
@@ -4054,7 +3691,6 @@ export function chatGptRequestBody(body: object): Record<string, unknown> {
   };
 }
 
-/** A ChatGPT plan response with function calls named as the tools were declared, whether or not it qualified them. */
 function chatGptResponse(body: unknown): unknown {
   const response = recordOf(body);
   if (!response || !Array.isArray(response.output)) return body;
@@ -4108,7 +3744,6 @@ async function sendChatRequest<T>(
     }),
   );
   return observeInference({ provider: target.provider, model: target.model, operation: 'chat' }, async report => {
-    // The streamed answer is a preview; a failing consumer must not affect the turn.
     let held = false;
     let published = false;
     const streamed = streamTrace();
@@ -4148,7 +3783,6 @@ async function sendChatRequest<T>(
             ? planSessionFetch(target.provider, target.accessToken ?? '', serialized, deadline)
             : providerFetch(streamFormat ? streamUrl(streamFormat, wire.url) : wire.url, {
                 method: 'POST',
-                // The ChatGPT plan streams without a content type, so ask for an event stream outright.
                 headers:
                   target.provider === 'chatgpt' ? { ...wire.headers, accept: 'text/event-stream' } : wire.headers,
                 body: serialized,
@@ -4192,7 +3826,6 @@ async function sendChatRequest<T>(
             },
             { cause },
           );
-          // An error event that arrived before the break still names the failure.
           return { body: null, error: error instanceof StreamReadError ? error.partial.error : null };
         });
         return { response, ...result };
@@ -4207,7 +3840,6 @@ async function sendChatRequest<T>(
     onSettled?.(measure, response.ok ? value : { kind: 'unknown' });
     if (!response.ok || error)
       throw modelHttpError(response, error ?? json, target.provider, published, serialized, streamed.trace);
-    // A ChatGPT plan failure can arrive mid-stream as `response.failed` with the same error codes.
     const failed = target.provider === 'chatgpt' ? recordOf(json) : undefined;
     if (failed?.status === 'failed')
       throw modelHttpError(
@@ -4218,11 +3850,8 @@ async function sendChatRequest<T>(
         serialized,
         streamed.trace,
       );
-    // A ChatGPT plan stream that broke fails the call so the plan retry sends it again; other providers keep the
-    // malformed-reply correction.
     if (readFailure && target.provider === 'chatgpt') throw readFailure;
     if (readFailure) report.error(readFailure);
-    // A plan stream that closed before `response.completed` broke in transit; the plan retry sends it again.
     if (target.provider === 'chatgpt' && received === null)
       throw new ModelCallError('transport', {
         status: response.status,
@@ -4246,7 +3875,6 @@ async function sendChatRequest<T>(
   });
 }
 
-// Some models answer with a Markdown document despite the prompt; keep its first line.
 const firstTitleLine = (text: string) =>
   (text.split('\n').find(line => line.trim()) ?? '')
     .trim()
@@ -4254,7 +3882,6 @@ const firstTitleLine = (text: string) =>
     .replace(/^["'“”*_]+|["'“”*_.]+$/gu, '')
     .trim();
 
-// A title is the summary itself; drop a "Title:" prefix or a "summary" label the model adds unless the request asked for one.
 const unlabeledTitle = (title: string, request: string) => {
   const unprefixed = title.replace(/^(?:chat\s+)?(?:title|summary)\s*[:：]\s*/iu, '');
   return /summar/iu.test(request)
@@ -4262,10 +3889,6 @@ const unlabeledTitle = (title: string, request: string) => {
     : unprefixed.replace(/\s*(?:[:：\-–—]\s*summary|\(summary\))$/iu, '').replace(/\s+summary$/u, '');
 };
 
-/**
- * Titles a new chat from the requester's message alone, after its reply was delivered.
- * Returns undefined when the model gives no usable title; transport, timeout and credit failures throw.
- */
 export async function inferChatTitle(
   route: InferenceRoute,
   request: string,
@@ -4293,9 +3916,7 @@ export async function inferChatTitle(
 
 export type ContentInferenceResult =
   | { kind: 'answer'; text: string }
-  /** The provider refused or filtered the request or the answer. */
   | { kind: 'refused' }
-  /** The answer stopped at the output token limit. */
   | { kind: 'truncated'; text: string };
 
 function contentAnswer(route: CapableRoute, body: unknown): ContentInferenceResult | undefined {
@@ -4374,11 +3995,6 @@ function contentAnswer(route: CapableRoute, body: unknown): ContentInferenceResu
   }
 }
 
-/**
- * Answers one user message that may include images, on a model whose capabilities declare `imageInput`. A refusal
- * or content filter, whether reported in the answer or as a provider error, returns `refused`. Transport, timeout,
- * credit and provider failures throw, as does a response with no readable answer.
- */
 export async function inferWithContent(
   route: InferenceRoute,
   system: string,
@@ -4411,7 +4027,6 @@ export async function inferWithContent(
   return result;
 }
 
-/** The saved step text must fit the `narration` column of `tf_conversation_tool_calls`. */
 const narrationLimit = 2000;
 
 const invitationTopic = /\b(?:invitations?|invitees?|invites?|invited)\b/i;
@@ -4439,7 +4054,6 @@ function invitationTopicChange(text: string) {
   );
 }
 
-/** Whether the conversation is on workspace invitations, from the latest question about them until the topic changes. */
 function invitationLookup(messages: readonly ChatTurn[]) {
   let active = false;
   for (const turn of messages) {
@@ -4452,7 +4066,6 @@ function invitationLookup(messages: readonly ChatTurn[]) {
   return active;
 }
 
-/** Provider failures that a moment later, or another model, usually does not repeat. */
 const transientModelErrors: ReadonlySet<ModelErrorClass> = new Set([
   'network',
   'server_error',
@@ -4460,13 +4073,8 @@ const transientModelErrors: ReadonlySet<ModelErrorClass> = new Set([
   'rate_limited',
 ]);
 const transientRetryPauseMs = 1_500;
-/** Plan failures retried once on the same plan before any fallback; see withFallback. */
 const planRetryClasses: ReadonlySet<ModelErrorClass> = new Set(['timeout', 'server_error', 'network']);
 
-/**
- * Receives each completion decision of a chat reply, last one final. Only eval runs set it, to grade the completion
- * status of a reply; production replies never do.
- */
 export const completionStatusObserver = new AsyncLocalStorage<
   (status: 'completed' | 'waiting' | 'refused' | 'blocked' | 'continue') => void
 >();
@@ -4487,12 +4095,9 @@ export async function inferWithTools(
   layout?: ReplyRenderInput;
   layoutFailed?: true;
 }> {
-  // After a fallback answers a step, the rest of the turn uses its route.
   let config = inferenceRouteSchema.parse(route);
   let answeredBy: string | undefined;
-  // Why the chat model failed when the fallback took over, for the chat's note; unknown causes leave it unset.
   let fallbackReason: ModelFallbackReason | undefined;
-  // Any model output in this turn, streamed or stepped, makes a later fallback unsafe: its history is provider-native.
   let outputProduced = false;
   const items: LoopItem[] = messages.map(turn => ({ kind: 'turn', turn }));
   const latest = [...messages].reverse().find(turn => turn.role === 'user');
@@ -4500,11 +4105,6 @@ export async function inferWithTools(
   let request = rowReviewCandidate ?? (latest ? textTurn(latest).text : '');
   let rowReviewRequested = false;
   const fileRequest = latest ? textTurn(latest).text : '';
-  /**
-   * An app chat shows no model text until a reply passes the app claim check. Text written before a tool call, or a reply
-   * the check sends back, can report an edit or build no tool has made, or think aloud about the prompt. Such text is
-   * neither streamed, which would also keep it as a stopped reply, nor saved as a step's note.
-   */
   const appChat = Boolean(tools?.apps);
   const fileJob = createFileJobGuard(fileRequest, tools?.priorFileResults, appChat);
   const fileQuery = fileListingQuery(fileRequest);
@@ -4512,7 +4112,6 @@ export async function inferWithTools(
     .filter(turn => turn !== latest)
     .map(turn => textTurn(turn).text)
     .join('\n');
-  // An answer about workspace invitations is held back until the invitation checks have run, so a wrong "none" never streams.
   const directoryListing = directoryListingExpected(sourceMessages.map(textTurn));
   let directoryExpected =
     directoryListing || (!invitationLookup(sourceMessages) && directoryAnswerExpected(sourceMessages.map(textTurn)));
@@ -4576,42 +4175,28 @@ export async function inferWithTools(
   const guard = createChatToolGuard(tools?.priorToolCalls, tools?.priorToolResults);
   let apiStopped = false;
   let corrections = 0;
-  // Three rejected tool requests end tool use for the reply; the model then answers in plain text.
   let rejectionsSpent = false;
   let lastRejection: ToolRejection | undefined;
   let completionCorrections = 0;
   let readOnlyFileRecovery = false;
   let fileSaveRequested = false;
-  // Whether any answer in this reply named a card that no tool call in it made.
   let cardClaimed = false;
-  // Receipts from an earlier attempt of this same turn count as work in this reply.
   let workToolUsed = calls > 0 || Boolean(tools?.priorToolCalls?.length);
   let planCreationAttempted = false;
   let planCreated = false;
   const priorRowWrite = tools?.priorToolCalls?.some(
     call => z.object({ tool: z.string().regex(/^rows\.(?:create|update|delete)/) }).safeParse(call).success,
   );
-  // Text from steps that ran no work tool waits here and is saved with the next work tool call.
   let carried = '';
   let requestStep = 0;
   let budgetSpent = false;
   let layoutFailures = 0;
   let layoutAsked = false;
-  // The next request must call the layout tool, after an answer came back as text instead of a layout call.
   let forceRender = false;
-  /** A tool the model must call in its next round, where the route accepts a forced tool choice. */
   let forceTool: string | undefined;
-  /**
-   * Earlier turns reach the model as text alone, so an app chat's reply first reads the app's state: its files and
-   * newest build. That puts a real tool exchange at the start of every turn, rather than a run of text-only replies.
-   */
   let appStateRead = !(tools?.apps === 'public' && !tools.priorToolCalls?.length);
   let appStateForced = false;
   let appClaimReplaced = false;
-  /**
-   * Table tools the next rounds must call, one per round, until a row change is tried. They are set once per model,
-   * when a row request's reply made no tool call and was sent back.
-   */
   let rowTools: string[] = [];
   let rowToolsForced = false;
   let inventoryRecovery = false;
@@ -4620,18 +4205,14 @@ export async function inferWithTools(
   let rowWriteRetried = false;
   let pastedFileRetried = false;
   const slackLayout = typeof tools?.layout === 'object' ? tools.layout.slack : undefined;
-  // A request for a chart, report or comparison gets the full layout reference in the runtime context up front.
   const visualAsked = latest ? visualRequest(textTurn(latest).text) : false;
   type Renderer = {
     name: string;
     tool: NativeTool;
     prompt: string;
-    /** The rest of the layout reference is in the runtime context. */
     extras?: boolean;
     parse: (input: unknown, options?: { design?: boolean }) => ReturnType<typeof parseReplyRender>;
-    /** Reads back a layout call written as text as the tool's input, when the text holds one. */
     recover?: (text: string) => unknown;
-    /** A plain-text answer as layout input, for surfaces that must not post bare text. */
     wrap?: (text: string) => unknown;
   };
   const renderer: Renderer | undefined = !tools?.layout
@@ -4660,13 +4241,11 @@ export async function inferWithTools(
           parse: (input: unknown, options?: { design?: boolean }) =>
             parseReplyRender(input, { ...options, extras: !visualAsked }),
         };
-  /** The layout from `input`, checked like a real call; `undefined` when it is not a valid layout. */
   const layoutFrom = (input: unknown) => {
     if (!renderer || input === undefined) return undefined;
     const parsed = renderer.parse(input);
     return parsed.ok ? parsed : undefined;
   };
-  // A canvas report is sent back once for a visual redesign; a second text-heavy one is kept.
   let designAsked = false;
   const reviewReferences = new Map(
     (tools?.priorReviewCards ?? []).map(reference => [`${reference.kind}:${reference.id}`, reference]),
@@ -4770,7 +4349,6 @@ export async function inferWithTools(
     const next = [...pending.keys()].some(key => key.startsWith('table:')) ? setupAfterTable() : undefined;
     return next ? `${receipt}\n\n${next}` : receipt;
   };
-  /** The agent and workflow this turn set out to prepare but did not, which a pending table card ends the reply before. */
   const setupAfterTable = () => {
     const drafted = (name: string) =>
       items.some(item => item.kind === 'results' && item.results.some(entry => entry.name === name && madeCard(entry)));
@@ -4798,11 +4376,8 @@ export async function inferWithTools(
   const report = (status: ReplyStatus, tool?: string) => {
     try {
       tools?.progress?.({ ...decisionAt, status, ...(tool ? { tool } : {}), toolRounds });
-    } catch {
-      /* Progress is a preview. */
-    }
+    } catch {}
   };
-  // Only a checked answer is final. Other endings are not on screen until the turn saves.
   const completeReply = (
     text: string,
     checked = false,
@@ -4879,7 +4454,6 @@ export async function inferWithTools(
     } while (after);
     return completeReply(names.size ? [...names.values()].join('\n') : fileListingEmpty, true);
   };
-  // Reaching the budget ends the turn with a reply. It is expected, so it logs one warning rather than a failed reply.
   const toolBudgetSpent = (reason: 'tool-limit' | 'tool-loop' | 'tool-rejections') => {
     if (budgetSpent) return;
     budgetSpent = true;
@@ -4926,7 +4500,6 @@ export async function inferWithTools(
         renderer?.name === replyRenderToolName && !appChat ? tools?.layoutPreview : undefined,
       );
     } catch (error) {
-      // An aborted request fails as a transport error; the reply ends with the reason it was stopped instead.
       signal?.throwIfAborted();
       throw error;
     }
@@ -4990,12 +4563,6 @@ export async function inferWithTools(
       return outcome;
     }
   };
-  /**
-   * Runs a reply step on the chat route and, when it fails before the turn produced any output with a failure another model
-   * can fix, once more on the configured fallback, which then answers the rest of the turn. A step `invalid` marks as an
-   * unreadable response counts as such a failure. The chat model's failure is rethrown (or its invalid step returned) when
-   * no fallback answers, so the turn reports what happened to the model the person chose.
-   */
   async function withFallback<T>(
     call: (target: typeof config) => Promise<T>,
     invalid?: (value: T) => boolean,
@@ -5014,7 +4581,6 @@ export async function inferWithTools(
       diagnostics = modelCallDiagnostics(error);
       if (!diagnostics) throw error;
     }
-    // A plan that ran out or lost its sign-in hands the step to the next plan the requester may use, before any fallback.
     const baseConfig = config;
     let planFailed = 'error' in first ? planFailure(first.error) : undefined;
     while (
@@ -5029,7 +4595,6 @@ export async function inferWithTools(
       const token = typeof nextCredential === 'string' ? nextCredential : nextCredential.token;
       const endpoint = typeof nextCredential === 'string' ? null : (nextCredential.endpoint ?? null);
       const nextModel = typeof nextCredential === 'string' ? null : (nextCredential.model ?? null);
-      // Rebuild from the original route and re-validate so a previous attempt's endpoint can never leak into the next.
       config = inferenceRouteSchema.parse({
         ...baseConfig,
         endpoint: endpoint ?? baseConfig.endpoint,
@@ -5050,7 +4615,6 @@ export async function inferWithTools(
         planFailed = planFailure(error);
       }
     }
-    // A rate limit that asks for only a short wait is retried once on the same model; any other goes to the fallback now.
     if (
       tools?.fallback &&
       diagnostics.errorClass === 'rate_limited' &&
@@ -5097,9 +4661,6 @@ export async function inferWithTools(
       recordModelFallback('not_eligible', primary, target, reason);
       return recoverInTurn(call, failed, failure, giveUp, invalid);
     }
-    // A plan that timed out or failed on the provider's side is asked once more, on a fresh session, before the
-    // fallback answers: these failures rarely repeat, and the person chose their own plan. Usage limits and models the
-    // plan doesn't offer would only fail again, and a step that already streamed words can't be repeated unseen.
     if ('error' in failed && isPlanRoute(config) && planRetryClasses.has(failure.errorClass)) {
       const retried = await retryPlan(call, failure.errorClass, invalid);
       if ('value' in retried && (outputProduced || !invalid?.(retried.value))) return retried.value;
@@ -5122,7 +4683,6 @@ export async function inferWithTools(
     } catch (second) {
       recordModelFallback('failed', primary, target, reason);
       const secondFailure = modelCallDiagnostics(second);
-      // Credit and admission failures of the retry are the turn's real outcome; another model failure is secondary.
       if (!secondFailure) throw second;
       if (transientModelErrors.has(secondFailure.errorClass))
         return recoverInTurn(call, { error: second }, secondFailure, giveUp, invalid, [config, fallback]);
@@ -5136,10 +4696,6 @@ export async function inferWithTools(
     recordModelFallback('used', primary, target, reason);
     return result;
   }
-  /**
-   * Runs a plan step once more on the same plan after a short pause. The failed request closed its session, so this one
-   * starts a fresh session that replays the conversation. Returns the step, or the retry's own model failure.
-   */
   async function retryPlan<T>(
     call: (target: typeof config) => Promise<T>,
     errorClass: ModelErrorClass,
@@ -5168,27 +4724,16 @@ export async function inferWithTools(
     return outcome;
   }
   const sameRoute = (a: typeof config, b: typeof config) => a.provider === b.provider && a.model === b.model;
-  /**
-   * Whether the turn can move to `target` after earlier steps of this reply ran: their history is sent again as plain
-   * messages, except Gemini's, which carries provider-native parts only Gemini reads.
-   */
   const switchable = (target: typeof config) =>
     !items.some(item => item.kind === 'model') ||
     (config.provider !== 'google' && target.provider !== 'google') ||
     config.provider === target.provider;
-  /** Makes `target` answer the rest of the turn; the person's own model clears the fallback label. */
   const switchTo = (target: typeof config, reason?: ModelFallbackReason) => {
     const chosen = inferenceRouteSchema.parse(route);
     config = target;
     answeredBy = sameRoute(target, chosen) ? undefined : tools?.fallback?.label;
     fallbackReason = answeredBy === undefined ? undefined : reason;
   };
-  /**
-   * A step that failed with a transient provider error (connection reset, 5xx, an error inside the stream, timeout, 429)
-   * does not end the turn: the model that failed is asked once more after a short pause, then the other model of the
-   * chat's pair (the fallback, or the person's model when the fallback was answering), within the same turn. Text the
-   * failed step had streamed is cleared first; no tool of that step ran. Any other failure gives up as before.
-   */
   async function recoverInTurn<T>(
     call: (target: typeof config) => Promise<T>,
     failed: { error: unknown } | { value: T },
@@ -5202,9 +4747,7 @@ export async function inferWithTools(
       if (!started) return;
       try {
         answerText?.({ step: requestStep - 1, text: '' });
-      } catch {
-        /* Progress is a preview. */
-      }
+      } catch {}
     };
     clearPreview(failure.outputStarted);
     const chosen = inferenceRouteSchema.parse(route);
@@ -5252,16 +4795,7 @@ export async function inferWithTools(
     });
     throw failed.error;
   }
-  /**
-   * Returns the model's rejected tool request with a correction. After the third correction in a reply the model
-   * gets no more tools and states in plain text what it could not do, so the reply still ends with an answer.
-   */
-  /** Writes held back from this round's batch while its reads run; every result list of the round includes them. */
   let heldWrites: ToolResult[] = [];
-  /**
-   * Answers the latest response with `results` and every held result, once each and in the order of its calls: Gemini
-   * calls without provider IDs are matched to their results by position.
-   */
   const answer = (results: readonly ToolResult[], ...after: LoopItem[]) => {
     const response = [...items].reverse().find(item => item.kind === 'model');
     const order = new Map<string, number>(
@@ -5289,15 +4823,11 @@ export async function inferWithTools(
   let previousInventory: string | undefined;
   let catalog: ReturnType<typeof nativeChatTools> | undefined;
   let webWithheld = false;
-  /** The round offers connected MCP tools, so their server-written descriptions are in the model's context. */
   let mcpOffered = false;
   const earlierCalls = (tools?.priorToolCalls ?? []).flatMap(call => {
     const parsed = z.object({ tool: z.string(), skillId: z.string().optional() }).safeParse(call);
     return parsed.success ? [parsed.data] : [];
   });
-  // A resumed turn keeps the skills and tools its earlier steps loaded, so it neither searches again nor changes the
-  // tool list it was cached with.
-  /** Skills read in this turn whose instructions are still in context. */
   const skillsRead = new Set<string>();
   const activeBuiltinSkills = new Set([
     ...(tools?.builtinSkills ?? []),
@@ -5354,7 +4884,6 @@ export async function inferWithTools(
       ),
     ].map(nativeToolName),
   );
-  // Deferred tools the decision model expects this request to need, asked in parallel with the first round's reads.
   let toolPreload: Promise<string[]> | undefined =
     tools?.decisions?.preloadTools && request
       ? tools.decisions
@@ -5383,7 +4912,6 @@ export async function inferWithTools(
   };
   let reminder: ChatTextTurn | undefined;
   const replyStarted = new Date();
-  // The person's last few messages name what this reply needs from the workspace inventory.
   const matchRequest = sourceMessages
     .filter(turn => turn.role === 'user')
     .slice(-4)
@@ -5391,7 +4919,6 @@ export async function inferWithTools(
     .join('\n');
   const limits = tools?.context;
   const capBytes = limits ? resultCapBytes(limits.window) : 0;
-  /** Full outputs of this reply's shortened results, by the reference `tool_result_read` takes. Never persisted. */
   const stored = new Map<string, string>();
   const chunksRead = new Set<string>();
   let rereadOffered = false;
@@ -5403,7 +4930,6 @@ export async function inferWithTools(
     }
     return undefined;
   };
-  /** What grounds an outbound address while MCP tools are offered: the people's messages and web results only. */
   const outboundEvidence = () => ({
     person: sourceMessages
       .filter(turn => turn.role === 'user')
@@ -5426,18 +4952,10 @@ export async function inferWithTools(
       ),
     ].join('\n'),
   });
-  /** The provider's prompt tokens for the last reply round, and that request's measure. */
   let baseline: (RequestMeasure & { tokens: number; provider: string; model: string; shape: RoundShape }) | undefined;
-  /** The last reply-round request's measure, so a rejected one can recalibrate the estimate. */
   let lastRequest: RequestMeasure = { inputBytes: 0, imageInputTokens: 0 };
-  /**
-   * How many real tokens one estimated token turned out to be. It starts at 1 and only grows when the provider rejects
-   * a request as too long: that request was at least the window, so later estimates are scaled up to match. Only its
-   * text is rescaled; its image bounds are already the most each image can cost.
-   */
   let tokenScale = 1;
   const scaled = (bytes: number) => Math.ceil(estimateInputTokens(bytes) * tokenScale);
-  /** The last round each loaded tool was loaded or called, so compaction unloads only idle ones. */
   const lastUsed = new Map<string, number>();
   const referTo = (entry: ToolResult, step: number) => {
     if (entry.ref) return entry.ref;
@@ -5466,14 +4984,12 @@ export async function inferWithTools(
     finalizing
       ? []
       : [
-          // Slack asks with buttons and choices in slack_render; the web-only choice bar is not shown there.
           ...active.tools.filter(
             tool =>
               (!slackLayout || tool.name !== presentChoiceName) &&
               (!activeBuiltinSkills.has('agent-authoring') || tool.name !== 'agents_delegate') &&
               (!webWithheld || !webToolNames.has(tool.name)),
           ),
-          // Offered no later than the first tool load, which already changes the list, so compaction never changes it again.
           ...(rereadOffered || (limits && loaded.size) ? [toolResultReadTool] : []),
           ...(renderer ? [renderer.tool] : []),
         ];
@@ -5491,10 +5007,6 @@ export async function inferWithTools(
       : []),
     ...(renderer ? [renderer.prompt] : []),
   ];
-  /**
-   * Estimated input tokens: the last round's reported prompt plus a quarter of the text bytes and the image bounds
-   * added since, else text bytes / 4 plus the image bounds.
-   */
   const estimateRound = (finalizing: boolean) =>
     observeChatDetailSync('context-measure', () => {
       const wire = nativeRequest(
@@ -5508,14 +5020,6 @@ export async function inferWithTools(
         ? baseline.tokens + scaled(inputBytes - baseline.inputBytes) + imageInputTokens - baseline.imageInputTokens
         : scaled(inputBytes) + imageInputTokens;
     });
-  /**
-   * Shrinks this reply's older tool results so the next request fits, keeping the latest round verbatim: summaries
-   * from the compaction model, else stubs. Loaded tools stay loaded so the tool list is stable. Never fails the reply.
-   *
-   * `force` follows a provider rejection for size. At 1 the goal drops to `targetPercent`, every older result is
-   * summarised or stubbed (earlier summaries included), every loaded tool not called in the latest round is unloaded,
-   * and the latest round is stubbed too if still needed. At 2 everything is stubbed without the summariser.
-   */
   const compactContext = async (
     step: number,
     triggerTokens: number,
@@ -5523,7 +5027,6 @@ export async function inferWithTools(
     finalizing: boolean,
     force: 0 | 1 | 2 = 0,
   ) => {
-    // A plan session's vendor keeps its own transcript and compacts it, so rewriting ours only spends summaries.
     if (!limits || planSessionRoute(route)) return;
     const goal = Math.floor((limits.window * (force ? limits.targetPercent : limits.triggerPercent)) / 100);
     const reply = items.slice(messages.length);
@@ -5534,12 +5037,10 @@ export async function inferWithTools(
         .flatMap(item => (item.kind === 'results' ? item.results : []))
         .filter(entry => !entry.compacted && entry.output.length > stubCharacters * 2);
     const earlier = reply.filter((_, index) => index !== lastRound);
-    // Skill instructions guide every later step; stubbing them only makes the model read them back in pieces.
     const older = resultsOf(earlier).filter(entry => force || entry.name !== skillsReadName);
     const summaries = force
       ? earlier.flatMap(item => (item.kind === 'results' ? item.results : [])).filter(e => e.compacted === 'summary')
       : [];
-    // Unloading changes the tool list, which voids the provider's cached prefix, so it waits for a forced compaction.
     const idle = force ? [...loaded].filter(name => (lastUsed.get(name) ?? -1) < step - 1) : [];
     if (!force && !older.length && !idle.length) return;
     if (force) skillsRead.clear();
@@ -5565,7 +5066,6 @@ export async function inferWithTools(
           ),
         );
       } catch {
-        // The summariser is optional: its failure leaves stubs, and lost access or credit fails the next model round.
         notes = new Map();
       }
     }
@@ -5609,8 +5109,6 @@ export async function inferWithTools(
       summarised = 0;
       afterTokens = estimateRound(finalizing);
     }
-    // Near the hard limit, or still past the goal after a rejection, the latest round is stubbed too; its full output
-    // stays readable.
     if (force === 2 || afterTokens >= (force ? goal : Math.floor(limits.window * 0.9))) {
       const latest = lastRound < 0 ? [] : resultsOf([reply[lastRound]!]);
       for (const entry of latest) {
@@ -5618,7 +5116,6 @@ export async function inferWithTools(
         stub(entry);
         stubbed++;
       }
-      // A stubbed skill no longer gives its instructions, so it can be read again.
       if (latest.some(entry => entry.name === skillsReadName)) skillsRead.clear();
       if (latest.length) {
         rereadOffered = true;
@@ -5647,13 +5144,7 @@ export async function inferWithTools(
   }
   const replyStart = items.length;
   const workBefore = workToolUsed;
-  // The reply starts again on the fallback at most once, even if a provider error later hands it back to the chat model.
   let restarted = false;
-  /**
-   * Starts the reply again on the configured fallback model, after a row request's forced table tools still left it
-   * without the change. Only reads ran so far in this reply, so its rounds are dropped and the fallback answers the
-   * person's request from the start, under the same checks.
-   */
   const restartOnFallback = () => {
     if (!tools?.fallback || answeredBy !== undefined || restarted || tools.priorToolCalls?.length) return false;
     const fallback = inferenceRouteSchema.parse(tools.fallback.route);
@@ -5756,8 +5247,6 @@ export async function inferWithTools(
             ? toolLoopReply
             : toolLimitReply;
     if (finalizing && planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
-    // A forced table tool runs only while no row change has been tried, and the change only after a schema that read.
-    // A forced change that used a wrong table ID is forced once more, with the ID its result names.
     const lastResults = [...items].reverse().find(item => item.kind === 'results');
     const readBlocked =
       lastResults?.kind === 'results' &&
@@ -5927,7 +5416,6 @@ export async function inferWithTools(
               replyStarted,
             ),
           );
-          // An unchanged reminder keeps its identity, so the provider's prompt cache and the plan session carry on.
           if (text !== reminder?.text) reminder = { role: 'user', text };
         }
         return mcp;
@@ -5968,7 +5456,6 @@ export async function inferWithTools(
           });
         }
       }
-      // A forced tool choice is sent only to routes whose deployment accepts one; others are asked in the message alone.
       let required =
         !finalizing && routeCapabilities(config).toolChoice !== 'auto'
           ? forceRender && renderer
@@ -5991,8 +5478,6 @@ export async function inferWithTools(
           served = target;
           const blocks = roundBlocks();
           const forced = required && routeCapabilities(target).toolChoice !== 'auto' ? required : undefined;
-          // The forced tool changes only the request's tool choice, whose few bytes the next round's bound counts, so
-          // a round that forces a tool, or stops forcing one, still extends the previous round.
           const shape = roundShape(target, [blocks, currentReminder, offered], items);
           const previous =
             baseline && extendsRound(baseline.shape, shape, items)
@@ -6038,11 +5523,6 @@ export async function inferWithTools(
           );
         }, unusableStep);
       };
-      /**
-       * A provider that rejects the round as too long, or stops it at its context window, does not end the reply: the
-       * rejected request counts as at least the window, the loop compacts harder and sends the round again, at most
-       * twice. A rejected call reports no usage, so its credit settles as refused rather than charged.
-       */
       const sendRound = async () => {
         for (let overflows = 0; ; overflows++) {
           let overflow: unknown;
@@ -6071,11 +5551,6 @@ export async function inferWithTools(
         }
       };
       let selected = await sendRound();
-      /**
-       * Some routes write plain text before a forced call and can repeat it until the output limit without ever making
-       * the call. That text is never the answer, so the round is sent once more with the choice left to the model. A
-       * round cut off inside its call needed more room than the limit gives, and is not sent again.
-       */
       if (
         required &&
         !rowTool &&
@@ -6083,8 +5558,6 @@ export async function inferWithTools(
         selected.reason === 'output-limit' &&
         selected.callStarted === false
       ) {
-        // The app state read takes no arguments, so the reply makes that call itself rather than leave the round to a
-        // text answer about an app nothing read. A Google round replays its provider parts, which this call has none of.
         const statusCall = required === nativeToolName('apps.status') && served?.provider !== 'google';
         log('warn', 'activity', 'call_failed', {
           operation: 'chat.forced-tool-overrun',
@@ -6093,9 +5566,7 @@ export async function inferWithTools(
         });
         try {
           answerText?.({ step: answerStep, text: '' });
-        } catch {
-          /* Progress is a preview. */
-        }
+        } catch {}
         if (statusCall)
           selected = {
             kind: 'step',
@@ -6133,7 +5604,6 @@ export async function inferWithTools(
       return finish(authoringStoppedReply(), true);
     }
     if (selected.kind === 'failure') {
-      // A forced table tool round that ran away or came back unreadable goes to the fallback, else back to the model.
       if (rowTool && (selected.reason === 'output-limit' || selected.reason === 'invalid-decision')) {
         rowTools = [];
         if (restartOnFallback()) continue;
@@ -6161,7 +5631,6 @@ export async function inferWithTools(
       continue;
     }
     if (containsToolEnvelope(selected.text)) {
-      // After the budget is spent, a textual tool request means more work remained, not a broken reply.
       if (finalizing) return finish(stoppingReply);
       if (corrections++ >= 2) throw new ModelCallError('invalid-decision', { outputStarted: outputProduced });
       if (selected.calls.length)
@@ -6222,10 +5691,8 @@ export async function inferWithTools(
           operation: 'chat.layout-invalid',
           'error.type': 'layout-invalid',
           attempt: layoutFailures + 1,
-          // Quoted values are removed: the reason names the broken rule, not the reply's content.
           'layout.reason': parsed.error.replace(/"[^"]*"|'[^']*'/g, '"…"').slice(0, 240),
         });
-        // After two retries the reply is saved as its summary, with a notice that the layout could not be shown.
         if (layoutFailures++ >= 2) {
           const summary = z.object({ summary: z.string().trim().min(1) }).safeParse(only.input);
           return finish(summary.success ? summary.data.summary : selected.text.trim() || layoutFailedReply, true, {
@@ -6240,8 +5707,6 @@ export async function inferWithTools(
       }
       rendered = parsed;
     }
-    // A layout call written out as text is never posted. Its input is read back when it holds a valid layout; otherwise
-    // it counts as a failed layout and the real call is required.
     if (renderer && !rendered && !selected.calls.length && writesLayoutCall(selected.text, renderer.name)) {
       const recovered = layoutFrom(renderer.recover?.(selected.text));
       log('warn', 'activity', 'call_failed', {
@@ -6266,9 +5731,6 @@ export async function inferWithTools(
       );
       continue;
     }
-    // On a surface that needs a layout (Slack), a plain-text answer is sent back once with a required layout call. A
-    // second one is laid out as a plain answer, so it is never posted bare. Elsewhere a plain-text answer is final as
-    // streamed: asking again would hold the finished reply on screen while the model writes it a second time.
     if (renderer?.wrap && !rendered && !selected.calls.length && !finalizing && !layoutAsked && selected.text.trim()) {
       layoutAsked = true;
       forceRender = true;
@@ -6284,7 +5746,6 @@ export async function inferWithTools(
       );
       continue;
     }
-    // Still plain text after the required call: where the surface needs a layout, the answer is laid out as it stands.
     if (renderer?.wrap && !rendered && !selected.calls.length && selected.text.trim()) {
       const wrapped = layoutFrom(renderer.wrap(selected.text));
       if (wrapped) {
@@ -6309,7 +5770,6 @@ export async function inferWithTools(
         }
         return finish(directory ? directoryReply(directory) : directoryUnavailableReply, true);
       }
-      // Some routes accept only automatic tool choice. A skipped read still uses the normal, authorized dispatcher.
       if (
         directoryExpected &&
         directoryRecovery &&
@@ -6348,9 +5808,7 @@ export async function inferWithTools(
       const preview = (text: string, checked = false) => {
         try {
           (checked || !text ? tools?.answerText : answerText)?.({ step: answerStep, text });
-        } catch {
-          /* Progress is a preview. */
-        }
+        } catch {}
       };
       const accept = () => {
         if (rowReviewCandidate && !rowReviewRequested) {
@@ -6430,9 +5888,6 @@ export async function inferWithTools(
         return completeReply(answer, true);
       }
       if (rendered && !fileCheckNeeded) preview(rendered.input.summary);
-      // The check catches unfinished tool work. A first-try answer that used no work tool has nothing to catch,
-      // unless it reports an outcome that only a tool call could have produced.
-      // Undecided cards from earlier in the chat are read only once an answer claims a card this reply did not make.
       const importUnbacked = unbackedImportClaim(candidate, items);
       cardClaimed ||= cardClaims(candidate).length > 0 && !cardInReply(items);
       const waiting = waitingCardCount(
@@ -6451,10 +5906,8 @@ export async function inferWithTools(
           ? waitingRowChanges(await tools.waitingRowCards())
           : [];
       const rowCards = cardsForRequest(waitingRows, request);
-      // A row request for another table than the waiting cards' is made, whatever the reply says about those cards.
       const otherTableSkipped = rowCards.length ? undefined : rowRequestSkipped(items, request, rowCards, waitingRows);
       const unbacked = otherTableSkipped ? undefined : (importUnbacked ?? unbackedCardClaim(candidate, items, waiting));
-      // A resumed turn's earlier receipts are in its history, not in this reply's items.
       const claimChecked = !(otherTableSkipped || tools?.priorCalls || tools?.priorToolCalls?.length);
       const dataUnbacked = claimChecked
         ? unbackedWriteClaim(candidate, wroteInReply(items), !fileCheckNeeded)
@@ -6489,7 +5942,6 @@ export async function inferWithTools(
               ? undefined
               : uncheckedTableQuestion(candidate, items)) ??
             invitesUnchecked);
-      // A held-back row write, a failure nothing reported, or internal wording gets a rewrite, never the person.
       const misdescribed: ReturnType<typeof tableIdQuestion> =
         unbacked || writeUnbacked || idAsked
           ? undefined
@@ -6534,7 +5986,6 @@ export async function inferWithTools(
         recordChatCompletionCheck('done', 'review card receipt');
         return accept();
       }
-      // A form whose buttons send the person's input back is waiting for that input, like a review card.
       if (
         rendered &&
         !rowReviewCheckNeeded &&
@@ -6568,7 +6019,6 @@ export async function inferWithTools(
         !inventoryCheckNeeded() &&
         !planCreationAttempted
       ) {
-        // The decision model may only accept a reply it is sure of; anything else gets the full model check below.
         const status = await observeChatDetail('completion-decision', () =>
           acceptedCompletion(
             completionCheckEvidence(
@@ -6591,9 +6041,7 @@ export async function inferWithTools(
         report('finishing');
         try {
           checked = await withChatModelRequest('completion', () => {
-            // Reasoning models spend output tokens before deciding, so the check keeps the route's full output budget.
             const route = inferenceRouteSchema.parse(tools?.completionCheck ?? config);
-            // The check's request stays within its model's window, with a tenth spare for the estimate's error.
             const window = tools?.completionCheckWindow ?? limits?.window;
             const tableFacts = tableCheckNeeded ? JSON.stringify(tableInventory) : '';
             const fixed = scaled(
@@ -6682,8 +6130,6 @@ export async function inferWithTools(
             });
             return accept();
           }
-          // A check model that fails must not discard a finished answer; admission, authorization and cancellation still end the turn.
-          // An answer that reports an outcome no tool in this reply produced is never sent unchecked.
           if (!wordingCheck && !directoryLookup && safeUnchecked) return accept();
           checked =
             wordingCheck ??
@@ -6732,7 +6178,6 @@ export async function inferWithTools(
             'The person explicitly requested rows for review, but this turn has no saved readable row-review receipt. Inspect the table and prepare the requested rows now. Reading the schema needs no extra approval. An unrelated card cannot replace the row review.',
         };
       if (tableCheckNeeded) {
-        // Local corrections carry no row intent; only a checker decision may change it.
         if (intentChecked) {
           rowWriteRequested = checked.rowWriteRequested === true;
           smallRowBatchRequested = checked.smallRowBatchRequested === true;
@@ -6834,7 +6279,6 @@ export async function inferWithTools(
         });
         continue;
       }
-      // Asked to confirm invitations, the next round must look them up again rather than restate the earlier answer.
       if (invitesUnchecked && invitationRecheckAsked(items)) forceTool = membersFindName;
       if (finalizing)
         return finish(
@@ -6842,8 +6286,6 @@ export async function inferWithTools(
             ? [stoppingReply, writtenRows(items), noCardReply(waiting)].filter(Boolean).join(' ')
             : stoppingReply,
         );
-      // A row request whose reply made no tool call is sent back with table tools it must call. If the reply still
-      // makes no row change, the fallback model answers the request before the reply gives up.
       const rowUntried =
         !tableCheckNeeded &&
         (!inventoryRecovery || rowWriteRequested) &&
@@ -6902,16 +6344,13 @@ export async function inferWithTools(
         });
       }
       if (completionCorrections++ >= 2) {
-        // Corrections are spent, so the reply ends with an answer rather than failing after its tools ran.
         recordChatCompletionCheck('exhausted');
         if (planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
         if (rowReviewMissing) return finish(rowReviewStoppedReply, true);
-        // A row write held back behind a waiting card ends by naming that card's change and the request it did not take.
         const heldWrite = heldBackWrites(items)[0];
         const held =
           heldWrite ??
           (rowRequest.test(request) && (misdescribed || unbacked || cardClaimed) ? rowCards[0] : undefined);
-        // A write held back with nothing else written is finished: approval is what it waits on.
         if (
           held &&
           ((heldWrite && !writtenRows(items)) ||
@@ -6922,7 +6361,6 @@ export async function inferWithTools(
             leakedWording(candidate, request, chatToolNameMention))
         )
           return finish(heldBackReply(held, request), true);
-        // A reply that keeps naming a card it did not make ends by pointing at the card that does wait, if any.
         if (
           !otherTableSkipped &&
           (unbacked || (cardClaimed && waiting && !cardInReply(items)) || (misdescribed && waiting))
@@ -6932,10 +6370,8 @@ export async function inferWithTools(
             true,
           );
         if (invitesUnchecked) return finish(invitationFallback(items), true);
-        // Asking the person which table, after looking tables up, writes nothing and is a safe place to stop.
         if (checked.tableLookupRequired !== true && (idAsked || (asksAboutTable(candidate) && lookedUpTable(items))))
           return accept();
-        // An app reply that still claims an edit or build no tool made ends without the claim, never above a note.
         if (appUnbacked && appUnbacked.missing !== 'tools') {
           appClaimReplaced = true;
           const ran = appToolsRan(items);
@@ -6946,7 +6382,6 @@ export async function inferWithTools(
             true,
           );
         }
-        // The last answer is kept only when it neither promises work nor reports an outcome no tool produced.
         const answer = candidate.trim();
         const grounded =
           answer &&
@@ -6956,15 +6391,11 @@ export async function inferWithTools(
           checked.tableLookupRequired !== true &&
           !promisesWork(answer) &&
           (workToolUsed || !claimsActionOutcome(answer));
-        // Tool activity is only shown once a tool ran in this turn.
         if (!calls) return finish(grounded ? `${answer}\n\n${unfinishedNoToolsReply}` : unfinishedNoToolsReply, true);
         return finish(grounded ? `${answer}\n\n${unfinishedNote}` : unfinishedReplyFor(items), true);
       }
-      // An app reply that claimed work no tool did must call the next app tool that work needs.
       if (appUnbacked && !forceTool) {
         const ran = appToolsRan(items);
-        // A claimed build runs the build, which saves the draft first. Any other claim reads the files first; only an
-        // explicit edit claim, on a turn that asked for a change, is then made to write them.
         const next =
           appUnbacked.missing === 'build'
             ? buildTool
@@ -7112,8 +6543,6 @@ export async function inferWithTools(
     const active = activeCatalog;
     let stepCalls = selected.calls;
     if (selected.calls.some(call => call.name === toolSearchName)) {
-      // A search loads schemas for the next step, so only calls to tools this request did not offer wait; the rest of
-      // the response runs as usual.
       const offered = new Set(active.tools.map(tool => tool.name));
       const searched = observeChatDetailSync('discovery', () =>
         selected.calls.flatMap(call => {
@@ -7152,14 +6581,12 @@ export async function inferWithTools(
     }
     if (stepCalls.some(call => call.name === toolResultReadName)) {
       const readInBatch = new Set<string>();
-      // Rereads run nothing, so they are answered here and the rest of the response runs as usual.
       const rereads = stepCalls.flatMap(call => {
         if (call.name !== toolResultReadName) return [];
         const read = toolResultReadSchema.safeParse(call.input);
         const output = read.success ? stored.get(read.data.callId) : undefined;
         if (!read.success || output === undefined)
           return [result(call, 'No stored tool result of this reply has that callId.', true)];
-        // Each chunk already runs to the size limit, so a second read of one result in a response only repeats it.
         if (readInBatch.has(read.data.callId))
           return [
             result(
@@ -7184,11 +6611,9 @@ export async function inferWithTools(
     }
     if (stepCalls.some(call => call.name === skillsReadName)) {
       const readInBatch = new Set<string>();
-      // A skill's instructions stay in this turn's context, so reading it again only repeats them.
       const repeats = new Set(
         stepCalls.filter(call => {
           if (call.name !== skillsReadName) return false;
-          // Only a call that runs reserves its file; an invalid one is answered with its error further down.
           const read = active.resolve(call);
           if (!read.ok || read.call.tool !== 'skills.read') return false;
           const key = skillReadKey(read.call.skillId, read.call.resource);
@@ -7213,7 +6638,6 @@ export async function inferWithTools(
         heldWrites.push(...answers);
       }
     }
-    // Tool search can load agents_draft without the skill; a draft call still means agent setup is under way.
     if (stepCalls.some(call => call.name === 'agents_draft')) activeBuiltinSkills.add('agent-authoring');
     if (activeBuiltinSkills.has('agent-authoring') && stepCalls.some(call => call.name === 'agents_delegate')) {
       if (authoringRecoveryAttempted) return finish(authoringStoppedReply(), true);
@@ -7270,11 +6694,9 @@ export async function inferWithTools(
         continue;
       }
       const unresolved = resolved.filter(entry => !entry.resolved.ok).map(entry => entry.native.name);
-      // Only a real tool's name is logged, never a name the model made up.
       const offered = unresolved.filter(
         name => nativeFrameworkToolNames.has(name) || active.tools.some(tool => tool.name === name),
       );
-      // Valid reads still run beside a call with bad arguments, so the model fixes one call instead of redoing all.
       const readsAlongside = resolved.flatMap(({ resolved }) => (resolved.ok ? [resolved.call] : []));
       if (
         offered.length === unresolved.length &&
@@ -7309,7 +6731,6 @@ export async function inferWithTools(
     let valid = resolved.flatMap(({ native, resolved }) =>
       resolved.ok ? [{ native, call: resolved.call, activity: resolved.activity }] : [],
     );
-    // A write must be the only call of its response, counting calls answered above, such as a tool search.
     if (selected.calls.length > 1 && valid.some(({ call }) => !batchesWithReads(call))) {
       const reads = valid.filter(({ call }) => batchesWithReads(call));
       if (!reads.length) {
@@ -7358,7 +6779,6 @@ export async function inferWithTools(
       );
       continue;
     }
-    // With MCP data in context the web tools are withheld and every send is refused as MCP egress instead.
     const ungrounded = mcpOffered && !webWithheld ? outboundRefusals(valid) : undefined;
     if (ungrounded) {
       reject(
@@ -7529,11 +6949,6 @@ export async function inferWithTools(
     if (work.length) toolRounds++;
   }
 }
-/**
- * A bounded tool loop for a plan specialist. It offers only the named read-only tools and `images.generate`, whose
- * calls each add their own images, so calls of one response run together. The loop stops with the model's report, or
- * fails once it exceeds `maxCalls` or keeps sending invalid calls.
- */
 export async function inferSpecialist(
   route: InferenceRoute,
   system: string,
@@ -7543,10 +6958,6 @@ export async function inferSpecialist(
   meter: ToolModelMeter,
   maxCalls: number,
   resume?: { nextStep: number; spentCalls: number; receipts: readonly { call: FrameworkCall; result: unknown }[] },
-  /**
-   * A chat sub-agent stops on `signal`, and reports each activity and interim text so it can return partial output. Its
-   * `fallback` answers the model calls of the chat model that fail, as in the chat reply, for the rest of the task.
-   */
   live?: {
     signal?: AbortSignal;
     onActivity?: (activity: string) => void;
@@ -7586,14 +6997,12 @@ export async function inferSpecialist(
     if (corrections++ >= 2) throw new ModelCallError('invalid-decision', { outputStarted: false });
   };
   let fallbackUsed = false;
-  // A retried or fallback call holds credits under its own step, after the steps before it.
   let extraRequests = 0;
   for (let step = resume?.nextStep ?? 0; step <= maxCalls + 3; step++) {
     live?.signal?.throwIfAborted();
     const request = (config: z.infer<typeof inferenceRouteSchema>) =>
       withChatModelRequest('reply', async () => {
         const wire = observeChatDetailSync('serialize', () => nativeRequest(config, [system], items, catalog.tools));
-        // A helper of a plan reply sends its request the way the plan's main loop does.
         if (isPlanRoute(config))
           return sendChatRequest(
             config,
@@ -7661,7 +7070,6 @@ export async function inferSpecialist(
       let diagnostics = modelCallDiagnostics(error);
       if (!diagnostics || fallbackUsed) throw error;
       const fallback = live?.fallback && inferenceRouteSchema.parse(live.fallback.route);
-      // A rate limit that asks for only a short wait is retried once on the same model; any other goes to the fallback now.
       if (fallback && diagnostics.errorClass === 'rate_limited' && retryRateLimitedModel(diagnostics.retryAfterMs)) {
         await sleep(diagnostics.retryAfterMs ?? 0, undefined, live?.signal ? { signal: live.signal } : undefined);
         extraRequests++;
@@ -7692,7 +7100,6 @@ export async function inferSpecialist(
           selected = await request(fallback);
         } catch (second) {
           recordModelFallback('failed', primary, target);
-          // Credit and admission failures of the fallback are the task's real outcome; another model failure is secondary.
           if (modelCallDiagnostics(second)) throw failure;
           throw second;
         }
@@ -7771,7 +7178,6 @@ function toolResultImages(value: unknown) {
     ? { value: value.value, shown: value.images.length ? value : undefined }
     : { value, shown: undefined };
 }
-/** The user message that shows a round's tool images after its results, labelled per tool in call order. */
 function imagesTurn(shown: readonly (ToolResultImages | undefined)[]): LoopItem[] {
   const content = shown.flatMap(entry =>
     entry ? [{ type: 'text' as const, text: entry.label }, ...entry.images] : [],
@@ -7820,7 +7226,6 @@ const textResponseSchema = z.union([
     ),
 ]);
 
-/** Bytes of the first tool-selection request the chat responder would send for these messages, without the MCP catalog. */
 export function measureToolRequest(
   route: InferenceRoute,
   messages: readonly ChatTurn[],
@@ -7864,7 +7269,6 @@ export function measureToolRequest(
   });
 }
 
-/** One metered text completion under a caller-supplied system prompt. The meter admits the request before dispatch. */
 export async function inferWithSystem(
   route: InferenceRoute,
   system: string,

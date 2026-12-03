@@ -467,7 +467,6 @@ export function registerWorkspaceMcp(
         return mcpCallbackRedirect(reply, { outcome: 'connected', ...result });
       },
     );
-    // Servers that only register loopback redirects send the member to a page that can't load; they paste its address.
     routes.post(
       `${base}/oauth/complete`,
       {
@@ -487,7 +486,6 @@ export function registerWorkspaceMcp(
         try {
           return await api().oauth.complete(session.userId, session.sessionId, pasted.input, pasted.landedAt);
         } catch (error) {
-          // An unknown, used or expired sign-in reads as "not found" elsewhere, which would hide the whole page.
           if (error instanceof McpError && error.code === 'oauth-conflict')
             throw new McpHttpError('mcp-sign-in-expired', 410);
           throw error;

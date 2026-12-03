@@ -57,7 +57,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       const scheduled = async id =>
         (await service.history(w.id, w.userId, id).then(page => page.runs)).filter(run => run.source === 'schedule');
       const nextRunAt = async id => (await service.list(w.id, w.userId)).find(item => item.id === id)?.nextRunAt;
-      // Unattended triggers run for an explicit sponsor; the creator sponsors each revision and receives its history.
       const sponsor = id =>
         service.sponsorship(w.id, w.userId, id, {
           sponsorMembershipId: w.membershipId,

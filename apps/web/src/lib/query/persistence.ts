@@ -1,10 +1,8 @@
-/** Persisted query data older than this, by its original read time, is never shown. */
 export const persistedMaxAge = 24 * 60 * 60_000;
 
 export const persistedAgeValid = (updatedAt: number, now = Date.now()) =>
   updatedAt <= now && now - updatedAt < persistedMaxAge;
 
-/** Opens one IndexedDB database lazily and shares the connection. */
 export function indexedDatabase(
   factory: IDBFactory | undefined | (() => IDBFactory | undefined),
   name: string,

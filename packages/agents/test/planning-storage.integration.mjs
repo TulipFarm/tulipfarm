@@ -12,7 +12,6 @@ import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { registerExtension } from '@tulipfarm/extensions';
 import { hostedCreditPricingExtension } from '../../workspace-storage/test/hosted-credit-pricing.mjs';
 
-// Budget and balance assertions here count whole credits, so they use the hosted price.
 await registerExtension(hostedCreditPricingExtension, { app: 'worker', env: {} });
 
 test(
@@ -86,7 +85,6 @@ test(
       );
       return { callId: id, summary: 'Read the live prerequisite.' };
     }
-    // Chat steps carry the memory their turn loaded; the member's own memory is evidence they may cite.
     const good = await receipt(chat, 1, { available: true, channel: 'C_SYNTHETIC' }, 'slack.resolve', [
       { kind: 'personal-memory', membershipId: w.membershipId },
     ]);

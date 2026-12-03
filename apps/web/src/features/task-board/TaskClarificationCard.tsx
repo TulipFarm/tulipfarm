@@ -81,9 +81,7 @@ export function TaskClarificationCard({
         }
         return next;
       });
-    } catch {
-      // Best-effort polling; task page continues rendering normally if clarifications fail to load.
-    }
+    } catch {}
   }, [workspaceId, tableId, rowId]);
 
   useEffect(() => {

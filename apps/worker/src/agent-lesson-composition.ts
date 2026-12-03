@@ -5,10 +5,8 @@ import { createBackgroundJob } from '@tulipfarm/observability';
 import { workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 import { learnedKnowledge } from './conversation-maintenance-activities.ts';
 
-/** Learns lessons for saved agents from their finished task runs, a few tasks per workspace at a time. */
 export function createAgentLessonComposition(options: {
   runtime: Parameters<typeof createAgentLessonLearning>[0]['runtime'];
-  /** Ready workspaces after a cursor, one page at a time. */
   discover(after: string | null): Promise<string[]>;
 }) {
   const environment = modelEnvironment();
@@ -38,7 +36,6 @@ export function createAgentLessonComposition(options: {
 
   function tick() {
     if (running) return;
-    // The job records its own failure; the next tick tries again.
     running = job
       .run(sweep)
       .catch(() => {})

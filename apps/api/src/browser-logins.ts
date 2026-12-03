@@ -65,10 +65,6 @@ function schema(
   };
 }
 
-/**
- * Browser logins: a member saves a chat browser's signed-in state for a site, loads saved logins they may use into
- * a chat's browser, and renames, shares and deletes them. Nobody can read a saved state back.
- */
 export function registerBrowserLogins(
   app: FastifyInstance,
   dependencies: {
@@ -109,10 +105,6 @@ export function registerBrowserLogins(
       return reply.code(503).send({ error: 'browser-logins-unavailable' });
     });
 
-    /**
-     * Authorizes the chat's owner and returns its browser session. Project members can watch a project chat's browser,
-     * so logins are saved and loaded only in a member's own chats outside projects.
-     */
     async function session(request: FastifyRequest, params: { workspaceId: string; chatId: string }) {
       const chat = await chats.read(params.workspaceId, user(request), params.chatId);
       if (chat.projectId) throw new BrowserLoginError('project-chat');
@@ -213,8 +205,6 @@ export function registerBrowserLogins(
         if (!current) throw new BrowserHostError('session-not-found', 'The browser has closed');
         const state = await client.siteState(sessionId, input.site);
         if (!state.cookies.length && !state.origins.length) throw new BrowserLoginError('invalid-input');
-        // Saving copies the session's sign-in. A login loaded here whose cookies or storage are in the copy, including
-        // a parent domain's shared with a sibling site, may only be copied by its managers.
         const domains = [
           ...state.cookies.map(cookie => cookie.domain),
           ...state.origins.map(o => new URL(o.origin).hostname),
@@ -232,7 +222,6 @@ export function registerBrowserLogins(
           if (copied.some(login => !manageable.has(login.id))) throw new BrowserLoginError('unavailable');
         }
         const saved = await logins.save(params.workspaceId, userId, input, state);
-        // The session now holds this login, so its later refreshes and sign-outs are saved back to it.
         await client.loadLogin(sessionId, { id: saved.id, site: saved.site, state });
         return saved;
       },

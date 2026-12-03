@@ -4,10 +4,6 @@ import { secretsServices } from './secrets-composition.ts';
 
 const PAGES_PER_RUN = 20;
 
-/**
- * Expires overdue secret requests, resuming their chats, and deletes expired secrets (P11, P46). It runs even
- * when the encryption key is missing, so losing the key never keeps an expired value.
- */
 export function createSecretsSweep(
   runtime: SecretsRuntime,
   discover: (after: string | null) => Promise<string[]>,
@@ -28,7 +24,6 @@ export function createSecretsSweep(
         try {
           await requests.sweep(workspaceId);
         } catch (error) {
-          // A workspace still waiting for this release's migrations is swept on a later run.
           if (workspaceSchemaPending(error)) continue;
           log(workspaceId, error);
           failures.push(error);

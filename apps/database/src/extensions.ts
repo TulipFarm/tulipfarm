@@ -49,7 +49,6 @@ export async function installExtensions(client: Client, azureManaged: boolean) {
   process.stdout.write(`Verified ${extensions.length} configured extensions.\n`);
 }
 
-// pg_stat_statements grants its views to PUBLIC, which the release privilege audits reject for every role.
 export async function restrictQueryStatistics(client: Client) {
   const members = await client.query<{ object: string; relation: boolean }>(
     `SELECT CASE WHEN d.classid='pg_catalog.pg_class'::regclass THEN d.objid::regclass::text

@@ -12,11 +12,7 @@ import { escapeIdentifier, type Client } from 'pg';
 import { configureStorageReleaseLogin } from './storage-release-production.ts';
 import { releaseLogins } from './storage-release.ts';
 
-// Shared by pnpm dev:setup and pnpm self-host:setup. Both generate the same service
-// environment shape; only endpoints, credentials, and output locations differ.
-
 export type SetupKeys = Record<'runtime' | 'migration' | 'confirmation' | 'email' | 'integration', string>;
-// Endpoint and keys are optional so AWS S3 can use its regional endpoint and a task role.
 export type ObjectStorage = {
   endpoint?: string | undefined;
   region?: string | undefined;
@@ -50,7 +46,6 @@ function releaseLoginUrl(
   return databaseUrl(endpoint, role, passwords[role]!);
 }
 
-// Production revokes PUBLIC database access at bootstrap; the release login checks require the same.
 export async function configureReleaseLogins(admin: Client, database: string, passwords: Record<string, string>) {
   await admin.query(`REVOKE ALL ON DATABASE ${escapeIdentifier(database)} FROM PUBLIC`);
   for (const login of releaseLogins) await configureStorageReleaseLogin(admin, login, passwords[login.role]!);
@@ -66,7 +61,6 @@ function connection(storage: ObjectStorage): Record<string, string> {
   return Object.fromEntries(Object.entries(values).filter((entry): entry is [string, string] => Boolean(entry[1])));
 }
 
-// Checks first so deployments whose buckets are managed elsewhere need no CreateBucket permission.
 export async function ensureBuckets(storage: ObjectStorage) {
   const s3 = objectStorageClient(connection(storage));
   try {
@@ -121,7 +115,6 @@ export function serviceEnvironments(input: {
       ...files,
       WORKSPACE_AUTHORING_DATABASE_URL: releaseLoginUrl(endpoint, passwords, 'authoring'),
     },
-    // The render worker draws plan documents. It holds no database or encryption keys, only the files bucket.
     renderWorker: { ...connection(objectStorage), ...files },
     storageWorker: {
       ...shared,

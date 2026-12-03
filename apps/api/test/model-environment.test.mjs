@@ -11,7 +11,6 @@ import { shippedModelCatalogPath } from '@tulipfarm/config';
 
 const credential = 'synthetic-private-credential';
 const shipped = JSON.parse(readFileSync(shippedModelCatalogPath, 'utf8'));
-/** An inline catalog of shipped models `ids`, with `defaultId` as the default. */
 const catalogOf = (ids, defaultId = ids[0], change = model => model) =>
   JSON.stringify({
     ...shipped,

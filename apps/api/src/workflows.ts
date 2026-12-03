@@ -116,7 +116,6 @@ export function registerWorkflows(
   app.register(async routes => {
     const rejections = new WeakMap<FastifyRequest, WebhookRejected>();
     validation.install(routes, true);
-    // Raw webhooks accept any JSON value, so a text body must not become a string input.
     routes.removeContentTypeParser('text/plain');
     const user = authenticateRoutes(routes, dependencies.auth, {
       origin: () => authConfig().webOrigin,
@@ -744,12 +743,9 @@ export function registerWorkflows(
       },
     );
     routes.register(async receiver => {
-      // HMAC signatures cover the exact bytes sent, so the parsed body keeps its raw source beside it.
       const raw = new WeakMap<FastifyRequest, Buffer>(),
         parse = receiver.getDefaultJsonParser('error', 'error');
       const admitted = new WeakMap<FastifyRequest, { runId: string; replayed: boolean }>();
-      // Only verified deliveries spend a workflow's budget, so its 429 names a workflow that exists; it is logged once a minute so a flood adds no write per request.
-      // Source and workspace budgets refuse before any key check, so logging those would let anyone write to workspace storage with made-up workflow IDs.
       const quietUntil = new Map<string, number>();
       receiver.addHook('onSend', async (request, reply, payload) => {
         const operation = request.routeOptions.schema?.operationId ?? '',
@@ -762,7 +758,6 @@ export function registerWorkflows(
           status = reply.statusCode,
           refusal = webhookRefusal(request);
         if (refusal && refusal !== 'workflow-webhook') return payload;
-        // A test send is the workflow's delivery once a manager's request reached admission: it started a run, was refused there, or failed.
         if (test && status !== 200 && status !== 409 && status < 500) return payload;
         const { workspaceId, workflowId } = target.data;
         if (status === 429) {
@@ -779,7 +774,6 @@ export function registerWorkflows(
             ? 'duplicate'
             : 'accepted'
           : (rejections.get(request)?.reason ?? errorCode(payload) ?? `http-${status}`);
-        // Unavailable storage would refuse the log write too, and the sender would wait for it.
         if (outcome === 'workflows-unavailable') return payload;
         const length = Number(request.headers['content-length']);
         try {

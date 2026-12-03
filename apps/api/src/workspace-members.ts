@@ -252,11 +252,9 @@ export function registerWorkspaceMembers(
         const p = photoParams.parse(request.params);
         const image = await service.photo(p.workspaceId, user(request), p.memberId, p.digest);
         reply
-          // The digest in the URL changes whenever the photo does, so a cached copy is never stale.
           .header('Cache-Control', 'private, max-age=31536000, immutable')
           .header('Referrer-Policy', 'no-referrer')
           .header('X-Content-Type-Options', 'nosniff')
-          // The web app is on a sibling origin, such as app. beside api., and shows this in an <img>.
           .header('Cross-Origin-Resource-Policy', 'same-site');
         if (image.startsWith('https://')) return reply.redirect(image);
         const [, mime, body] = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(image) ?? [];

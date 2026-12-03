@@ -503,7 +503,6 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         await page.clock.runFor(200);
         const reads = state.historyReads;
         await page.getByLabel('Message', { exact: true }).fill('Keep this draft');
-        // Only failed history reads leave a reply unconfirmed; a read that shows it running confirms it.
         state.historyStatus = 503;
         const notice = page.getByRole('alert').filter({ hasText: "We couldn't confirm whether this reply finished." });
         for (let second = 0; second < 60 && (await notice.count()) === 0; second++) {
@@ -961,7 +960,6 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
           turn: null,
         });
         await open();
-        // Questions sit inline in the conversation, labelled by their prompt.
         const dock = page.getByRole('region', { name: 'Which day works?', exact: true });
         await dock.getByRole('radio', { name: /Tuesday/ }).waitFor();
         let accept;

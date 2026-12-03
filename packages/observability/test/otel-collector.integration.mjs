@@ -1,6 +1,3 @@
-// Opt-in: `pnpm --filter @tulipfarm/observability test:integration` (needs Docker).
-// Runs an OpenTelemetry Collector and checks that traces, metrics and logs from the real export path
-// arrive with the configured headers and only allowlisted attributes.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';

@@ -90,7 +90,6 @@ import { workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 
 const role = workerRole();
 const service = workerTelemetryService(role);
-// Bare package names in TULIPFARM_EXTENSIONS resolve from this app.
 await startExtensions('worker', { resolve: specifier => import.meta.resolve(specifier), service });
 let chatExecution: ChatExecution | undefined;
 let coding: { backend: ExecutionBackend; configuration: Exclude<ExecutionConfiguration, { mode: 'off' }> } | undefined;
@@ -121,9 +120,7 @@ async function run() {
     if (!isolatedStorageEnabled()) throw new Error('GitHub requires isolated workspace storage');
     integrationCredentialKeyring();
   }
-  // Fails startup on an invalid model catalog or provider environment.
   for (const warning of loadModelCatalog().warnings) console.warn(JSON.stringify({ level: 'warn', msg: warning }));
-  // Fails startup on removed Firecrawl settings, an invalid public web endpoint or private host list.
   publicWebConfiguration();
   apiCallPrivateHosts();
   const emailEnabled = emailDeliveryEnabled();
@@ -172,9 +169,7 @@ async function run() {
     resources = isolatedStorageEnabled() ? createTableAuthoringComposition() : undefined;
     if (role === 'knowledge' && !resources) throw new Error('The knowledge worker requires isolated workspace storage');
     if (resources) registerFlagSubjectResolver(resources.flagContext);
-    // Core: chats, tasks, plans, Slack, email, scheduled sweeps and the health-check workflow.
     const coreResources = role === 'knowledge' ? undefined : resources;
-    // Knowledge: source sync, document parsing and delivery to Keep.
     const knowledgeResources = role === 'core' ? undefined : resources;
     if (coreResources) {
       memberProfiles = createMemberProfileComposition({
@@ -334,7 +329,6 @@ async function run() {
       !resources
     )
       throw new Error('Slack requires isolated workspace storage');
-    // Retained knowledge citations are rechecked in every agent, Slack and task transaction.
     const guarded = coreResources ? withKnowledgeSourceAuthorization(coreResources.runtime) : undefined;
     modelBundles = coreResources ? createModelBundleRegistry() : undefined;
     codingDispatch = coreResources && coding ? createCodingRunDispatcher() : undefined;

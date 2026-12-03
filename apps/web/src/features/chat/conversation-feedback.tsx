@@ -51,7 +51,6 @@ export function ConversationRead<T>({
   );
 }
 
-// The timeline already shows the result of these commands.
 const quietCommands = new Set(['send', 'layout-action', 'retry', 'cancel', 'resume-maintenance']);
 
 export function CommandFeedback({
@@ -129,7 +128,6 @@ export function CommandFeedback({
   );
 }
 
-// Replaying the same command never applies it twice, so trying again is always safe.
 function uncertainCopy(message: boolean, offline: boolean, updating = false) {
   if (updating)
     return message

@@ -127,7 +127,6 @@ before(async () => {
   });
 });
 
-// Each test gets its own workspace, so account limits and grants never leak between tests.
 beforeEach(async () => {
   ws = await db.create();
   raw = await connect(db.login(ws));

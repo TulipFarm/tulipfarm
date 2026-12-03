@@ -175,7 +175,6 @@ test('a renewal still running at its deadline ends the lease with a storage time
     renewedAt: startedAt,
     renew: deadlineAt => {
       deadlines.push(deadlineAt);
-      // Storage stalls past expiry, then reports the expired lease as a denial.
       return new Promise((_, reject) => {
         deny = () => reject(new AccessDenied());
       });
@@ -238,7 +237,6 @@ test('a pending reply rejects with the storage failure as soon as the lease is l
   });
   try {
     assert.equal(await lease.guard(Promise.resolve('answered')), 'answered');
-    // The model call never settles on its own; only the lost lease ends the reply.
     const reply = new Promise(() => undefined);
     await assert.rejects(lease.guard(reply), error => error === timeout);
     assert.equal(lease.signal.reason, timeout);
@@ -258,7 +256,6 @@ test('a lease that aged before the keeper started renews at once and keeps its d
     intervalMilliseconds: 150,
     leaseMilliseconds: 400,
     marginMilliseconds: 100,
-    // The start transaction outlasted the renewal interval and took half the lease.
     renewedAt: startedAt - 200,
     renew: deadlineAt => {
       renewals.push({ at: Date.now(), deadlineAt });
@@ -320,7 +317,6 @@ test('a deadline watched between renewals ends the lease even when no renewal is
     renew: async () => assert.fail('No renewal is due yet'),
   });
   try {
-    // Time jumps past the deadline while the next renewal is still far off.
     clock = 51;
     await until(() => lease.lost !== undefined);
     assert.equal(lease.lost.code, 'wait_timeout');

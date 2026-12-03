@@ -274,7 +274,6 @@ async function open(path) {
   return { page, errors, state, close: () => context.close() };
 }
 
-// Records the screen even when an assertion fails, so a baseline run still produces its "before" evidence.
 async function evidence(page, name, check) {
   try {
     await check();
@@ -283,8 +282,6 @@ async function evidence(page, name, check) {
   }
 }
 
-// New agents are set up step by step; choosing tables in Basics suggests their read actions
-// (agent-builder-defaults.browser.mjs), and the Access step lists every other action inside its app.
 test('new agents choose other actions inside their app, and apps they do not use stay closed', async () => {
   const { page, errors, close } = await open('/acme/agents/new');
   const form = page.getByRole('form', { name: 'Agent setup', exact: true });
@@ -342,7 +339,6 @@ for (const [name, path, title] of [
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
           `${width}px has no horizontal page scroll`,
         );
-        // Beside page actions on a phone, the page title takes the room and the navigation sheet names the workspace.
         if (width >= 375 && width < 768)
           assert.equal(
             await header.getByText(workspace.name, { exact: true }).isVisible(),

@@ -16,11 +16,6 @@ import { defaultKnowledgeStarter } from './knowledge-defaults-dispatch.ts';
 import { slackDependencies } from './slack-composition.ts';
 import { createStorageServices, registerStorageSweeps } from './storage-services.ts';
 
-/**
- * The `jobs` role: the scheduled background sweeps and the health routes, without the request routes. It builds the
- * sweeps' services exactly as `buildApp` does, so it does not load, register or compile the routes it never serves.
- * `agentModel` replaces the configured chat model, as in `buildApp`, for tests without a database.
- */
 export function buildJobsApp(options: { agentModel?: ModelContinuity | null } = {}) {
   const app = Fastify(apiServerOptions());
   registerObservability(app);

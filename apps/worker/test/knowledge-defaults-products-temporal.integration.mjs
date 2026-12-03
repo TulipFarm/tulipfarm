@@ -30,10 +30,6 @@ async function eventually(operation, message) {
 
 const automatic = { record: recordDefaultKnowledgeIntent };
 
-/**
- * Runs one product family through real Temporal: the API sweep dispatches the intent, the knowledge worker's
- * defaults activities configure sources and its provider activities publish. No HTTP read opens Knowledge.
- */
 async function journey(name, setup, body) {
   const priorQueue = process.env.TEMPORAL_TASK_QUEUE;
   const queue = `default-products-${name}-${randomUUID()}`;
@@ -65,7 +61,6 @@ async function journey(name, setup, body) {
       await item.running;
     };
     const engine = setup.engine({ f });
-    // One knowledge worker serves the provider and defaults activities together, as in production.
     const defaults = (engines = { [setup.kind]: engine.service }) =>
       createKnowledgeWorker({
         connection,
@@ -98,7 +93,6 @@ async function journey(name, setup, body) {
   }
 }
 
-/** Every automatic source is owner-only, and every document is published. */
 async function published(q, kind, product) {
   const sources = await q(
     `SELECT s.source_id,ks.owner_membership_id FROM tf_knowledge_default_sources s JOIN tf_knowledge_default_intents i ON i.id=s.intent_id
@@ -124,10 +118,6 @@ async function published(q, kind, product) {
   return true;
 }
 
-/**
- * The account behind published automatic sources is reauthorized, so their old bindings fail. Automatic Retry through the API
- * must rebind the same sources to the current authorization; they publish again with no new source.
- */
 async function recoversAfterReauthorization({ f, q, kind, products, fenced = true }, reauthorize, current) {
   const ids = async () =>
     (
@@ -156,7 +146,6 @@ async function recoversAfterReauthorization({ f, q, kind, products, fenced = tru
       async () => (await states()).every(s => s.sync_state === 'failed'),
       'the old bindings fail after reauthorization',
     );
-    // Without a rebind, the provider's own backoff retries keep failing.
     await q(
       `UPDATE tf_knowledge_${kind}_sources SET next_attempt_at=clock_timestamp() WHERE source_id=ANY($1::uuid[])`,
       [sources],
@@ -264,7 +253,6 @@ test(
       async ({ f, q, defaults, start }) => {
         await start(await defaults());
         await slack.link(f, f.signed.owner, f.workspace.membershipId, 'UOWNER');
-        // Fixture linking writes the identity directly; this is the record call member consent makes in the same transaction.
         await f.runtime.transaction(f.workspace.id, commonCompatibility, tx =>
           recordDefaultKnowledgeIntent(tx, {
             product: 'slack',
@@ -310,7 +298,6 @@ test(
       async ({ f, q, defaults, start }) => {
         await start(await defaults());
         const owner = await atlassian.link(f, f.workspace.membershipId, 'owner-aaid');
-        // Fixture linking writes the account directly; these are the record calls consent makes for each granted product.
         for (const product of ['jira', 'confluence'])
           await f.runtime.transaction(f.workspace.id, commonCompatibility, tx =>
             recordDefaultKnowledgeIntent(tx, {
@@ -345,7 +332,6 @@ test(
   async () => {
     const atlassian = atlassianProviderFixture({ secondSite: true });
     let refused = true;
-    // Discovery lists both sites; the second refuses the per-project inspection that configuration runs.
     atlassian.state.failure = (_user, path, cloudId) =>
       refused && cloudId === atlassian.secondCloudId && /^\/rest\/api\/3\/project\/\d+$/.test(path)
         ? new Response('{}', { status: 403 })
@@ -391,7 +377,6 @@ test(
         assert.deepEqual(intent.group_failures, [{ title: 'beta', failure: 'forbidden' }]);
 
         refused = false;
-        // Skip the hourly rediscovery wait.
         await q(`UPDATE tf_knowledge_default_intents SET next_attempt_at=clock_timestamp()`);
         const searchable = async () =>
           (
@@ -428,7 +413,6 @@ test(
       },
       async ({ f, q, engine, defaults, start, stop }) => {
         let lost = 0;
-        // The source commit succeeds, then the worker dies before the defaults service learns the result.
         const crashing = await start(
           await defaults({
             slack: {
@@ -459,7 +443,6 @@ test(
           1,
           'the source committed before the crash',
         );
-        // The restarted worker retries after backoff; skip the wait.
         await q(`UPDATE tf_knowledge_default_intents SET next_attempt_at=clock_timestamp()`);
         await start(await defaults());
         await eventually(
@@ -478,7 +461,6 @@ test(
           await q(`SELECT id,lexical_publication_id FROM tf_knowledge_documents WHERE source_id=$1 ORDER BY id`, [
             planned.source_id,
           ]);
-        // Discovery may still be adding documents; wait until the source finishes syncing.
         await eventually(
           async () =>
             (await q(`SELECT sync_state FROM tf_knowledge_slack_sources WHERE source_id=$1`, [planned.source_id]))[0]
@@ -490,7 +472,6 @@ test(
           before.documents.every(d => d.lexical_publication_id),
           'each document has one publication',
         );
-        // A second replay of the same configuration changes nothing.
         await q(`UPDATE tf_knowledge_default_intents SET next_attempt_at=clock_timestamp()`);
         await q(`UPDATE tf_knowledge_default_sources SET state='planned'`);
         await eventually(
@@ -577,7 +558,6 @@ test(
         await recoversAfterReauthorization(
           { f, q, kind: 'google', products: ['google-drive', 'gmail'] },
           async () => {
-            // The stored grant expires, as the service records it, and the owner consents again with the same Google account.
             await q(
               `UPDATE tf_google_integrations SET status='reconnect-required',credential=NULL,generation=generation+1 WHERE membership_id=$1`,
               [f.workspace.membershipId],
@@ -671,7 +651,6 @@ test(
           }),
         );
         await eventually(async () => await published(q, 'atlassian', 'jira'), 'Jira defaults publish');
-        // An Atlassian binding names the account, not its generation, so the failure comes from the revoked token before the reconnect.
         await recoversAfterReauthorization(
           { f, q, kind: 'atlassian', products: ['jira'], fenced: false },
           async () => {

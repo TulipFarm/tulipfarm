@@ -83,7 +83,6 @@ export type ExecutionAccess = {
     conversationId: string | null,
   ): Promise<void>;
   requireFiles?: FileAccess;
-  // Binds host checks for retained sources, such as knowledge documents, to an admission transaction.
   bindSourceAuthorization?: <X extends TableTransaction>(tx: X, requester: HumanActor) => X;
   requireImportReference?: (
     tx: TableTransaction,
@@ -104,7 +103,6 @@ export type PrepareTableDefinition = (input: {
 
 async function load(tx: TableTransaction, proposalId: string, writeCreationAccess = false) {
   z.uuid().parse(proposalId);
-  // Choose the write lock before taking any shared authorization lock, so first activation never upgrades it.
   const createsTable =
     writeCreationAccess &&
     !!(
@@ -226,11 +224,6 @@ async function selected(tx: TableTransaction, manifest: ProposalManifest) {
   return null;
 }
 
-/**
- * The latest control when it is a resume that this blocked execution has not consumed yet. The dispatch
- * sweep restarts a proposal for as long as such a resume exists, so every attempt that ends blocked must
- * consume it.
- */
 async function pendingResume(tx: TableTransaction, proposalId: string, resumedSequence: number) {
   const control = z
     .object({ sequence: z.int(), operation: z.string() })
@@ -1090,12 +1083,7 @@ export function createTableExecution(
                 ])
               ).rows[0],
             );
-            // A new integration holds the same execution fence. An aborted xid proves
-            // all record writes rolled back; the checkpoint proves no successor ran.
             if (status !== 'aborted' || canonicalJson(current) !== canonicalJson(failed.job)) throw error;
-            // A blocked execution only does work while clearing state for a resume. Its timeouts count
-            // like any other phase, so a resume that keeps timing out is consumed instead of re-dispatched.
-            // Blocking resets the count so that each resume gets the full timeout budget.
             if (current.phase === 'blocked' && !(await pendingResume(tx, proposalId, current.resumed_sequence)))
               return 'blocked';
             const failures = current.timeout_failures + 1;
@@ -1153,7 +1141,6 @@ export function createTableExecution(
           ['proposal-redacted', 'proposal-not-approved', 'dependency-unfinished'].includes(error.code)
         )
           return 'blocked';
-        // The receipt only says storage-fault; keep the database's own code and the throwing frame for operators.
         if (storageFault)
           log('warn', 'activity', 'call_failed', {
             operation: 'tables.execution',
@@ -1223,9 +1210,6 @@ export function createTableExecution(
       throw error;
     }
   };
-  // 'wait' means this attempt made no progress because of other work, such as another proposal's live
-  // execution on the same table or a lock held past lock_timeout; callers must back off rather than retry
-  // at once. Every attempt holds the workspace authorization lock, so quick retries delay people's requests.
   return async (workspaceId: string, proposalId: string) => {
     try {
       return await attempt(workspaceId, proposalId);

@@ -15,7 +15,6 @@ import { schemaRevertLinks } from './table-schema-revert.ts';
 import { pipelinedAll } from '@tulipfarm/workspace-storage/runtime';
 
 const phaseSchema = z.enum(['publishing', 'copying', 'reconciling', 'completed', 'blocked']);
-/** Why an entry's definition is not shown. Null when the definition is shown. */
 const definitionWithheldSchema = z.enum(['blocked-before-save', 'retention', 'source-access']);
 export const schemaHistoryEntrySchema = z.object({
   id: z.uuid(),
@@ -26,15 +25,11 @@ export const schemaHistoryEntrySchema = z.object({
   appliedAt: z.iso.datetime().nullable(),
   definition: definitionSchema.nullable(),
   definitionWithheld: definitionWithheldSchema.nullable(),
-  /** Plain-language lines describing what the change did; null when its definition is withheld. */
   changes: z.array(z.string()).nullable(),
   approval: z.object({ name: z.string(), formerMember: z.boolean(), approvedAt: z.iso.datetime() }).nullable(),
   receipt: executionReceiptSchema.nullable(),
-  /** Whether the person can propose reverting this change now, or must first revert later changes. */
   revert: z.enum(['available', 'later-changes']).nullable(),
-  /** The earlier change this change reverted. */
   reverts: z.uuid().nullable(),
-  /** The summary of the change this change reverted. */
   revertedChanges: z.array(z.string()).nullable(),
 });
 export const schemaHistorySchema = z.object({
@@ -56,7 +51,6 @@ export const definitionStateSchema = z.object({
 
 export function createTableSchemaHistory(
   options: TableProposalOptions & {
-    /** Resolves approver names. */
     identity?: Pick<Pool, 'query'>;
   },
 ) {
@@ -129,7 +123,6 @@ export function createTableSchemaHistory(
     ]);
     const result = [];
     for (const row of rows) {
-      // A saved definition was published to the Soul, so it is table schema rather than proposal content.
       let definition = row.published_definition;
       let changes = null;
       const redacted = 'redactedAt' in row.manifest;
@@ -200,7 +193,6 @@ export function createTableSchemaHistory(
     },
     state(workspaceId: string, userId: string, tableId: string) {
       return authorized(workspaceId, userId, tableId, async (tx, actor) => {
-        // A new table has executions before its catalog row; an address with neither is not a table.
         const exists = !!(
           await tx.client.query(
             `SELECT 1 FROM "${tx.schema}".tf_table_catalog WHERE id=$1 UNION ALL SELECT 1 FROM "${tx.schema}".tf_table_executions WHERE table_id=$1 LIMIT 1`,

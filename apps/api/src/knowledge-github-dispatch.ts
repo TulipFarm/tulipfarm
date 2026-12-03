@@ -39,7 +39,6 @@ export function registerGitHubKnowledgeDispatch(
     pool: Pick<Pool, 'query'>;
     service: Pick<GitHubKnowledge, 'due' | 'health'>;
     temporal: ReturnType<typeof createTemporalClient>;
-    // Webhook deliveries naming changed repositories. Each scan applies the deliveries pending when it began.
     events?: Pick<GitHubKnowledgeEvents, 'pending' | 'settle'> | null;
   },
 ) {
@@ -84,8 +83,6 @@ export function registerGitHubKnowledgeDispatch(
         after = row.workspace_id;
       }
       if (rows.length < 100) {
-        // A delivery closes once every workspace was scanned. A workspace that failed is left to polling rather than
-        // re-applying the delivery on every scan, which would keep its sources syncing back to back.
         if (deliveries.length) await dependencies.events?.settle(deliveries);
         deliveries = [];
         changes = undefined;

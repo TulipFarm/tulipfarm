@@ -25,7 +25,6 @@ const reasons: Record<string, string> = {
   'definition-conflict': `This agent changed before it could be saved. ${review}`,
 };
 
-// Something changed after review, so retrying the same reviewed setup fails the same way.
 const reviewAgain = new Set([
   'saved-revision-conflict',
   'policy-version-conflict',
@@ -35,7 +34,6 @@ const reviewAgain = new Set([
   'definition-conflict',
 ]);
 
-/** Readable text for a stored setup error code. Unknown codes are shown as they are, so the person can report them. */
 export function setupErrorText(code: string) {
   return (
     reasons[code] ??
@@ -43,7 +41,6 @@ export function setupErrorText(code: string) {
   );
 }
 
-/** Whether retrying the same reviewed setup can succeed. */
 export function setupRetryable(code: string | null) {
   return !code || !reviewAgain.has(code);
 }

@@ -29,7 +29,6 @@ export async function readSourceBundles(tx: AppTransaction, appId: AppId): Promi
   }));
 }
 
-// Matching the lease id keeps a save that outlived its lease from freeing the lease another chat took since.
 const releaseLease = (tx: AppTransaction, appId: AppId, leaseId: string) =>
   tx.client.query(
     `UPDATE ${table(tx, 'tf_app_drafts')} SET lease_id = NULL, lease_conversation_id = NULL,
@@ -38,11 +37,6 @@ const releaseLease = (tx: AppTransaction, appId: AppId, leaseId: string) =>
     [appId, leaseId],
   );
 
-/**
- * Saves the lease holder's staged changes as one commit. The bundle is stored before the transaction that records it,
- * so an acknowledged save can always be restored; a crash in between leaves only an unreferenced object, and the
- * staged changes stay in place for the next save.
- */
 export async function saveDraft(
   transact: AppTransactions,
   repositories: AppRepositories,
@@ -52,7 +46,6 @@ export async function saveDraft(
     readonly leaseId: string;
     readonly expectedRevision: number;
     readonly coAuthor: { readonly name: string; readonly email: string };
-    /** Frees the lease after saving, as at the end of a turn. */
     readonly endLease: boolean;
   },
 ): Promise<AppResult<{ readonly commit: GitCommit | null; readonly revision: number }>> {

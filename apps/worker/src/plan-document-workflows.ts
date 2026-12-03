@@ -37,10 +37,6 @@ const record = proxyActivities<Pick<Main, 'failPlanDocument'>>({
   retry: { initialInterval: '2 seconds', maximumInterval: '1 minute' },
 });
 
-/**
- * Renders a plan's current revision as a page and a PDF and files the PDF in the starter's `plans` folder. Drawing and
- * printing run on the render worker, which has a browser and no database.
- */
 export async function planDocument(
   workspaceId: string,
   planId: string,

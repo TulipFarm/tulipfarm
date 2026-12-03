@@ -1608,7 +1608,6 @@ test('a catalog model with api=responses and toolChoice=auto gets the Responses 
   assert.deepEqual(result.usage, known);
   body = nativeReply('responses', { text: answer.text });
   assert.deepEqual(
-    // Receipts from this turn's earlier attempt keep the completion check, whose wire this test covers.
     await inferWithTools(
       custom,
       [{ role: 'user', text: 'Answer' }],
@@ -3114,7 +3113,6 @@ for (const [model, effort] of [
     );
     const route = { ...routes.azure, model };
     assert.equal((await inferDecision(route, input)).kind, 'success');
-    // Receipts from this turn's earlier attempt keep the completion check, so its effort is covered too.
     assert.deepEqual(
       await inferWithTools(route, [{ role: 'user', text: 'Hello' }], async () => ({}), undefined, false, null, {
         priorCalls: 1,
@@ -3195,7 +3193,6 @@ test('each prompt mode composes its own sections from one stable base', () => {
   ]);
   for (const prompt of [systemPrompt, toolSystemPrompt, agentToolSystemPrompt]) {
     assert.match(prompt, /1\. safety, permissions and approvals; 2\. honesty about results/);
-    // Rules for one tool live in that tool's description, and replies use a plain voice rather than a fixed dialect.
     assert.doesNotMatch(
       prompt,
       /ASD-STE100|hangoutsMeet|rows\.create\.batch|pendingInvitations|tells the user what you will do next/,
@@ -3286,7 +3283,6 @@ test('an app chat tells the model which app tools read and change the app', asyn
   assert.equal(plain.includes('This chat edits one'), false);
 });
 
-/** Runs one app chat turn against a scripted model; `script` answers each reply round, by round index. */
 async function appTurn(t, script, request = 'Now change it to Orders v3 and rebuild.', route = routes.azure, meter) {
   const rounds = [];
   const ran = [];
@@ -3425,7 +3421,6 @@ test('a forced app write cut off inside its arguments is not sent again', async 
 
 test('every app chat turn starts by reading the app, so later turns call app tools instead of restating', async t => {
   const claim = "I updated the heading in index.html to 'Orders v3'.";
-  // The scripted model complies with each forced tool; its claim stands once a write in this reply backs it.
   const compliant = await appTurn(
     t,
     round =>

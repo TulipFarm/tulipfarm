@@ -81,13 +81,11 @@ test('the Knowledge page lists every automatic source and manages it in Chromium
     intent(3, 'google-drive', 'ada@example.test', 3, { counts: counts(8) }),
     intent(5, 'jira', 'Ada Lovelace', 2, { syncState: 'failed', failure: 'provider', counts: counts(3) }),
   ];
-  // The automatic source is already counted by its intent, and removed sources stay hidden.
   const github = [
     githubSource(1, 'All repositories', 0, { repositories: null }),
     githubSource(2, 'acme/repo-0 and 9 more', 10),
     githubSource(3, 'acme/old', 1, { state: 'removed' }),
   ];
-  // Hand-picked sources from other products join their product's row.
   const manual = {
     github,
     google: [githubSource(4, 'Design folder', 0, { selection: { kind: 'drive-folder', folderId: 'f1' } })],
@@ -186,7 +184,6 @@ test('the Knowledge page lists every automatic source and manages it in Chromium
   try {
     await page.goto(`${origin}/${workspace.slug}/knowledge`);
     const main = page.getByRole('main');
-    // The automatic GitHub source and the hand-picked one share one row: 26 of 33 items are searchable.
     await main.getByText('ada-dev · all repositories', { exact: true }).waitFor();
     await main.getByText('78%', { exact: true }).waitFor();
     assert.equal(await main.getByRole('button', { name: 'Actions for GitHub' }).count(), 1);

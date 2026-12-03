@@ -112,7 +112,6 @@ try {
   await page.getByText('Page 1', { exact: true }).waitFor();
   const revisitMilliseconds = Math.round(performance.now() - revisitStarted);
   assert.deepEqual(reads, beforeRevisit, 'Fresh cursor revisit performs no agent reads');
-  // Fresh navigation reuses the original page. A new filter requests new totals.
   await page.getByRole('searchbox', { name: 'Find agents' }).fill('Public guide');
   await page.getByText('1 matching agents', { exact: true }).waitFor();
   mode = 'error';

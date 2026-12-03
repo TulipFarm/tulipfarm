@@ -60,7 +60,6 @@ export const secretHistorySchema = z.strictObject({
 });
 export const secretDeletedSchema = z.strictObject({ deleted: z.literal(true) });
 
-/** Settings always add saved secrets; temporary ones come only from a chat form. */
 export const createSecretBody = createSecretInputSchema.omit({ lifetime: true, placementSource: true });
 export const replaceSecretBody = z.strictObject({ requestId: z.uuid(), expectedVersion: version, value: z.unknown() });
 export const secretDestinationsBody = z.strictObject({

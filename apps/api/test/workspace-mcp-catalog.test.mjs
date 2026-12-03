@@ -404,7 +404,6 @@ test('scheduled catalog failures retain safe diagnostics in job spans and clear 
   });
   const adapter = workspaceMcpCatalog(registry);
   const settle = () => new Promise(resolve => setImmediate(resolve));
-  // InMemorySpanExporter acknowledges exports with setTimeout(0), which only runs when mocked time advances.
   const flushSpans = () => {
     t.mock.timers.tick(0);
     return provider.forceFlush();

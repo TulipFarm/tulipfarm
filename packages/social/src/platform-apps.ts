@@ -12,13 +12,11 @@ import {
   type PlatformAvailability,
 } from './contracts.ts';
 
-/** The actions each declared access tier is approved for (PRODUCT 2). A tier is a declaration, not a platform check. */
 export const tierCapabilities = {
   linkedin: {
     share: ['publish', 'publish-public'],
     'community-management': ['publish', 'publish-public', 'analytics', 'comments'],
   },
-  // Uploads from an unverified Google project are locked to private.
   youtube: {
     unverified: ['publish', 'analytics', 'comments'],
     verified: ['publish', 'publish-public', 'analytics', 'comments'],
@@ -35,7 +33,6 @@ export const tierCapabilities = {
     standard: ['publish', 'publish-public', 'analytics', 'comments'],
     advanced: ['publish', 'publish-public', 'analytics', 'comments'],
   },
-  // Trial Pins and unaudited TikTok posts are visible only to their creator.
   pinterest: { trial: ['publish'], standard: ['publish', 'publish-public', 'analytics'] },
   tiktok: { unaudited: ['publish'], audited: ['publish', 'publish-public'] },
   x: { paid: ['publish', 'publish-public', 'analytics', 'comments', 'messages'] },
@@ -47,7 +44,6 @@ export function capabilitiesFor(platform: Platform, tier: AccessTier): Capabilit
   return isAccessTierFor(platform, tier) ? [...(byTier[tier] ?? [])] : [];
 }
 
-/** Platforms that a hosted deployment never serves through its own app (PRODUCT 4). */
 export const workspaceAppOnlyWhenHosted: ReadonlySet<Platform> = new Set(['x', 'reddit']);
 
 export const operatorPrefixes = {
@@ -71,7 +67,6 @@ const appCredentialsSchema = z.strictObject({
 export type OperatorPlatformApp = z.infer<typeof appCredentialsSchema>;
 export type OperatorPlatformApps = Partial<Record<Platform, OperatorPlatformApp>>;
 
-/** Operator apps from `SOCIAL_<PLATFORM>_*`. A platform with an incomplete or mismatched setting has no app. */
 export function operatorPlatformApps(env: NodeJS.ProcessEnv = process.env): OperatorPlatformApps {
   const apps: OperatorPlatformApps = {};
   for (const platform of platforms) {
@@ -90,13 +85,11 @@ export function operatorPlatformApps(env: NodeJS.ProcessEnv = process.env): Oper
 export type ResolvedPlatformApp = {
   source: AppSource;
   platformAppId: string | null;
-  /** The workspace or hosted app generation; operator apps have none. */
   generation: number | null;
   clientId: string;
   clientSecret: string;
   accessTier: AccessTier;
   redirectUri: string;
-  /** Identifies a hosted or operator app, so replacing it is detected (PRODUCT 6). Null for workspace apps. */
   fingerprint: string | null;
 };
 
@@ -129,10 +122,6 @@ const hostedResolutionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('unavailable') }),
 ]);
 
-/**
- * Hosted apps change by `generation`; operator apps have none, so any change to their settings counts,
- * as for Atlassian's operator configuration.
- */
 export function appFingerprint(platform: Platform, app: Omit<ResolvedPlatformApp, 'fingerprint' | 'platformAppId'>) {
   const identity =
     app.source === 'operator'
@@ -144,19 +133,15 @@ export function appFingerprint(platform: Platform, app: Omit<ResolvedPlatformApp
 }
 
 export function createPlatformApps(options: {
-  /** The `socialPlatformApps` extension slot; set only on hosted TulipFarm. */
   hosted: SocialPlatformApps | undefined;
   operator: OperatorPlatformApps;
-  /** TulipFarm's social OAuth callback, used by workspace and hosted apps. */
   callbackUrl: string;
 }) {
   const callbackUrl = z.url().parse(options.callbackUrl);
   return {
     hosted: options.hosted !== undefined,
-    /** The hosted or operator app for a platform when the person chose no workspace app. */
     async resolveDefault(platform: Platform, workspaceId: string): Promise<PlatformAppResolution> {
       if (options.hosted) {
-        // Resolution stops here on hosted TulipFarm: operator settings are never consulted.
         if (workspaceAppOnlyWhenHosted.has(platform)) return { kind: 'workspace-app-required' };
         let resolution;
         try {
@@ -199,10 +184,6 @@ export function createPlatformApps(options: {
 }
 export type PlatformApps = ReturnType<typeof createPlatformApps>;
 
-/**
- * What the workspace can connect for one platform. The hosted or operator app comes first; a workspace's
- * own app makes a platform available when no other app does (PRODUCT 3–5).
- */
 export function platformAvailability(
   platform: Platform,
   resolution: PlatformAppResolution,

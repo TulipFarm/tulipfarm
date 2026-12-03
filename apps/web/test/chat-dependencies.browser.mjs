@@ -108,7 +108,6 @@ for (const change of ['selection', 'provider authority']) {
           await page.evaluate(() => window.proof.begin());
           await page.waitForFunction(() => !!window.proof.release);
         }
-        // Hold replacement chat reads so immediate concealment remains observable after dispatch.
         await pages[0].evaluate(change => {
           const p = window.proof;
           p.changed = change === 'selection' ? p.changes.selection(p.scope.workspaceId) : p.changes.authority('google');

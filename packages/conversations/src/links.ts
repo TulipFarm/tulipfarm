@@ -5,23 +5,14 @@ import { attribute } from './file-references.ts';
 import type { FetchPublicFile, PublicFile, PublicFileFailure } from './public-web.ts';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 
-/** Links of one message read before a reply; later links are named, not read. */
 export const linksPerMessage = 5;
-/** Link fetches in flight at once for one message. */
 export const linkFetchConcurrency = 3;
-/** The first common migration with `tf_conversation_link_reads`. */
 const linksMigration = 14;
 
-/**
- * The https links in a message's text, in order and without repeats: the first five to read and the rest. Slack's
- * `<url|label>` form and trailing punctuation are not part of a link.
- */
 export function messageLinks(text: string): { read: string[]; extra: string[] } {
   const links: string[] = [];
   for (const match of text.matchAll(/https:\/\/[^\s<>"'`|\\^{}[\]]+/gi)) {
     let link = match[0];
-    // Trailing punctuation ends the sentence, not the link; a closing parenthesis belongs to the link only when the
-    // link opened one, as in Wikipedia titles.
     for (;;) {
       const last = link.at(-1);
       const unbalanced = last === ')' && (link.match(/\(/g) ?? []).length < (link.match(/\)/g) ?? []).length;
@@ -41,28 +32,23 @@ export function messageLinks(text: string): { read: string[]; extra: string[] } 
   return { read: links.slice(0, linksPerMessage), extra: links.slice(linksPerMessage) };
 }
 
-/** What reading one link of a message produced, as kept in `tf_conversation_link_reads`. */
 export type LinkRead =
   | { url: string; outcome: 'file'; attachmentId: string; filename: string; mediaType: string; size: number }
   | { url: string; outcome: 'page' }
   | { url: string; outcome: 'failed'; reason: PublicFileFailure };
 
-/** What the link notice needs of a read; a task keeps its links in object storage, not as attachments. */
 export type NoticedLink =
   | { url: string; outcome: 'file'; filename: string }
   | { url: string; outcome: 'page' }
   | { url: string; outcome: 'failed'; reason: PublicFileFailure };
 
-/** Keeps one link's outcome for its message, a file as a bound attachment, and returns what is kept. */
 export type KeepLink = (
   workspaceId: string,
   input: { conversationId: string; messageId: string; ordinal: number; result: PublicFile },
 ) => Promise<LinkRead>;
 
-/** How chat reads shared links while the images reader is on: fetched once per message, kept as attachments. */
 export type LinkReader = { fetch: FetchPublicFile; keep: KeepLink };
 
-/** Whether this workspace's storage has link reads; a workspace not yet rolled out reads no links. */
 export async function linkReadsInstalled(tx: AuthorizationTransaction & { commonVersion?: number }) {
   if (typeof tx.commonVersion === 'number') return tx.commonVersion >= linksMigration;
   return Boolean(await relationInstalled(tx.client, qualified(tx.schema, 'tf_conversation_link_reads')));
@@ -93,7 +79,6 @@ export function linkReadFromRow(value: unknown): LinkRead {
   return { url: row.url, outcome: 'failed', reason: z.string().parse(row.reason) as PublicFileFailure };
 }
 
-/** The kept link reads of one message, in link order. */
 export async function messageLinkReads(
   tx: AuthorizationTransaction,
   conversationId: string,
@@ -110,10 +95,6 @@ export async function messageLinkReads(
   ).rows.map(linkReadFromRow);
 }
 
-/**
- * Reads the links of one message: kept outcomes are reused, the rest are fetched at most three at a time and kept.
- * A failed fetch is a named outcome and never fails the turn; with web access off nothing is fetched or kept.
- */
 export async function readMessageLinks(input: {
   workspaceId: string;
   conversationId: string;
@@ -136,7 +117,6 @@ export async function readMessageLinks(input: {
       try {
         result = await input.reader.fetch(url, input.signal);
       } catch {
-        // A link that fails in an unexpected way is named unavailable; it never fails the turn.
         input.signal.throwIfAborted();
         result = { kind: 'failed', url, reason: 'unavailable' };
       }
@@ -174,11 +154,6 @@ const failureWording = {
 
 const escapeLinks = (text: string) => text.replace(/<\/chat-links/gi, '<\\/chat-links');
 
-/**
- * The notice telling the model what happened to each link of the current message: which were read as files (their
- * content is in the attachment blocks with that source URL), which are web pages left for `web.fetch`, which failed
- * and why, and which were not read because the message has more than five.
- */
 export function linkNotice(
   reads: readonly NoticedLink[],
   extra: readonly string[],

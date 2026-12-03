@@ -32,7 +32,6 @@ import { SlackSignatureError, verifySlackRequest } from './slack-request.ts';
 import { requestSession } from './request-session.ts';
 import { sourceCheckUnavailable } from './security.ts';
 
-// Tells only the person who pressed a button what happened; the thread itself stays unchanged.
 async function respondEphemeral(responseUrl: string | undefined, text: string) {
   await respond(responseUrl, { response_type: 'ephemeral', replace_original: false, text });
 }
@@ -47,9 +46,7 @@ async function respond(responseUrl: string | undefined, body: Record<string, unk
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-  } catch {
-    // The retry is already recorded; a missed confirmation only hides the status from the person who pressed it.
-  }
+  } catch {}
 }
 
 const rowDraftReplies = {
@@ -315,7 +312,6 @@ export function registerSlackActions(
           return result;
         },
       });
-    // Presses on a laid-out reply: follow-up buttons, choices, forms, modals, links and feedback.
     const clicker = (team: string, user: string) => ({ appId: config.appId, teamId: team, slackUserId: user });
     const workspaceFor = async (team: string) =>
       z
@@ -339,7 +335,6 @@ export function registerSlackActions(
       if (!workspaceId) return 'This Slack workspace is no longer connected to TulipFarm.';
       try {
         const outcome = await defaults.followUp(workspaceId, reply, clicker(team, user), text.slice(0, 4000));
-        // A started follow-up shows its progress in the thread, so it needs no confirmation.
         return outcome === 'busy' ? 'Wait for the current reply to finish, then try again.' : undefined;
       } catch (error) {
         if (!(error instanceof AccessDenied)) throw error;
@@ -622,7 +617,6 @@ export function registerSlackActions(
                 teamId: payload.team.id,
                 slackUserId: payload.user.id,
               });
-              // A started retry removes the failure notice; its progress and answer then appear in the thread.
               if (outcome === 'retrying') await respond(payload.response_url, { delete_original: true });
               else text = 'This request was already retried.';
             } catch (error) {

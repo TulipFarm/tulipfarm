@@ -1,5 +1,6 @@
 import { authorizationLockMode } from './authorization-lock-lint.mjs';
 import { memoryCoreBoundary } from './memory-core-lint.mjs';
+import { noComments } from './no-comments-lint.ts';
 
 const nativeControls = new Map([
   ['button', 'Button'],
@@ -27,6 +28,7 @@ export default {
   rules: {
     'authorization-lock-mode': authorizationLockMode,
     'memory-core-boundary': memoryCoreBoundary,
+    'no-comments': noComments,
     'product-copy': {
       meta: { type: 'problem', schema: [] },
       create(context) {

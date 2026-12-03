@@ -16,7 +16,6 @@ const author = {
 };
 const maxBundleBytes = 16 * 1024 * 1024;
 
-/** An S3 double that fsyncs each object to disk before acknowledging the PUT. */
 async function startObjectStore(root) {
   let failNextPut = false;
   const server = createServer(async (request, response) => {
@@ -98,7 +97,6 @@ async function createAppRepository(root, storage, appId) {
   let sequence = 0;
   return {
     repository,
-    /** Resolves only after the bundle holding this save is stored. */
     async save(files, message) {
       for (const [name, content] of Object.entries(files)) {
         const path = join(workTree, name);
@@ -148,7 +146,6 @@ async function restoreAppRepository(root, storage, appId) {
     const bundlePath = join(root, `restore-${sequence}.bundle`);
     await writeFile(bundlePath, body);
     await git(repository, ['bundle', 'verify', '--quiet', bundlePath]);
-    // Each bundle lands as its own pack; a detached auto gc would repack them under the final fsck.
     await git(repository, ['fetch', '--quiet', '--no-auto-gc', bundlePath, 'refs/heads/*:refs/heads/*']);
     await rm(bundlePath);
   }

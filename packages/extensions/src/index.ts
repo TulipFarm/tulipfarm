@@ -42,7 +42,6 @@ export {
 } from './loader.ts';
 import type { ServerExtension } from './slots.ts';
 
-/** Typed identity helper for an extension module's default export. */
 export function defineExtension(extension: ServerExtension): ServerExtension {
   return extension;
 }

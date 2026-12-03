@@ -22,7 +22,6 @@ for (const [mode, api] of [
   ['source', source],
   ['compiled', compiled],
 ]) {
-  /** Text of a file that was read completely. */
   const extract = async (filename, bytes) => {
     const result = await api.extractKnowledge(filename, bytes);
     assert.equal(result.gaps, null, filename);

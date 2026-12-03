@@ -66,7 +66,6 @@ function memoryObjects() {
   };
 }
 
-/** A publisher whose routes live in a key-value store apart from the database, as an edge network's would. */
 function edgePublisher() {
   const routes = new Map();
   const staged = new Map();
@@ -1013,12 +1012,10 @@ test('app builds, publishes, reconciles and meters converge however often they r
     },
   );
 
-  /** Fresh workspaces whose transactions are fenced like the runtime's, and a way to make them fail. */
   const opened = new Map();
   const openWorkspace = async () => {
     const created = await db.create();
     const client = await connect(db.login(created));
-    // Later runs still meter this workspace, so it stays open until the database is dropped.
     client.on('error', () => {});
     t.after(() => client.end());
     const ledger = `"${created.names.schema}".test_credit_entries`;

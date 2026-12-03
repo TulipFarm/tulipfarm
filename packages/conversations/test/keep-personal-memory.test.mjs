@@ -19,7 +19,6 @@ import { fakeKeep } from './fake-keep.mjs';
 const workspaceId = randomUUID();
 const schema = `ws_${workspaceId.replaceAll('-', '')}`;
 
-/** A transaction that answers membership checks and records every statement. */
 function storage() {
   const state = { statements: [] };
   const actor = { kind: 'human', userId: 'member', membershipId: randomUUID() };

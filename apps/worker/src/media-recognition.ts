@@ -28,7 +28,6 @@ import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/run
 import { z } from 'zod';
 import { conversationModel, type ConversationModel } from './conversation-model.ts';
 
-/** Changes whenever the prompt or the response format changes; part of the parser profile and the cache key. */
 const mediaRecognitionPromptVersion = 'media-v1';
 export const mediaRecognitionOutputTokens = 4096;
 
@@ -66,7 +65,6 @@ const answerSchema = z.object({
   description: z.string().nullish(),
 });
 
-/** Reads the model's JSON answer, tolerating a code fence or prose around the object. */
 export function parseMediaAnswer(answer: string): MediaRecognition | undefined {
   const unfenced = answer
     .trim()
@@ -89,16 +87,13 @@ export function parseMediaAnswer(answer: string): MediaRecognition | undefined {
   return text || description ? { kind: 'recognized', text, description } : { kind: 'empty' };
 }
 
-/** A served model together with its catalog id, which names it in parser profiles and recognitions. */
 export type DocumentVisionModel = ConversationModel & { id: string };
 
-/** The served model with the catalog role `document-vision`, with a bounded output; undefined when none has it. */
 export function documentVisionModel(env: NodeJS.ProcessEnv = process.env): DocumentVisionModel | undefined {
   const holder = loadModelCatalog(env).role('document-vision');
   return holder ? recognitionModel(holder.id, env) : undefined;
 }
 
-/** `familyId` as the model that reads images, with a bounded output; undefined when the catalog does not serve it. */
 export function recognitionModel(
   familyId: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -110,27 +105,17 @@ export function recognitionModel(
     route: {
       ...model.route,
       maxOutputTokens: Math.min(mediaRecognitionOutputTokens, model.price.maxOutputTokens),
-      // The catalog and image settings only accept a model that reads images here.
       capabilities: { ...model.route.capabilities, imageInput: true },
     },
     price: model.price,
   };
 }
 
-/**
- * The workspace whose Knowledge credits pay for recognition, the source or member the spend is attributed to, and the
- * flow (the document, or the chat turn) usage is recorded under.
- */
 export type MediaRecognizerScope = { workspaceId: string; flowId: string } & (
   | { sourceId: string }
   | { memberId: string }
 );
 
-/**
- * Recognizes document images with the `document-vision` model. Each image is one Knowledge ingestion credit attempt
- * of the scope's workspace, reserved before the call and settled from its usage. Returns undefined when no served
- * model has the role.
- */
 export function createMediaRecognizer(
   runtime: ConversationRuntime,
   scope: MediaRecognizerScope,
@@ -198,11 +183,6 @@ export function createMediaRecognizer(
   });
 }
 
-/**
- * Records one recognition model call in the workspace's receipts: who asked, the model, the file it read, the unit's
- * kind, type, size and hash, its outcome and the credit attempt that charged it. A failed write is logged and does not
- * fail the read, whose charge is already in the credit ledger.
- */
 async function writeRecognitionReceipt(
   runtime: ConversationRuntime,
   scope: MediaRecognizerScope,
@@ -243,22 +223,12 @@ async function writeRecognitionReceipt(
   }
 }
 
-/** The common migration that adds `tf_recognition_receipts`. */
 const recognitionReceiptsVersion = 16;
 
-/**
- * An upper bound on the image's prompt tokens. Providers tile or patch images at 14 px or more per token side, so
- * one token per 196 pixels plus a fixed allowance stays above what they report.
- */
 export function imageTokenBound(width: number, height: number) {
   return Math.ceil((width * height) / 196) + 1024;
 }
 
-/**
- * Meters one recognition call through the Knowledge credit ledger: reserve and mark dispatched before the request,
- * then settle from the reported usage. `abandon` leaves an unsettled attempt unknown when the call failed before any
- * usage arrived, so its reservation stays held for reconciliation rather than silently released.
- */
 function recognitionMeter(
   runtime: ConversationRuntime,
   scope: MediaRecognizerScope,
@@ -275,7 +245,6 @@ function recognitionMeter(
       modelId: priced.modelId,
       pricingRevision: priced.pricingRevision,
       rates: priced.rates,
-      // The serialized request carries the image as base64, far more bytes than the tokens it costs.
       maxInputTokens: Math.min(
         priced.maxInputTokens,
         input.textBytes + 4096 + imageTokenBound(input.width, input.height),
@@ -346,10 +315,8 @@ function recognitionMeter(
   };
 }
 
-/** The model that reads a workspace's files; undefined when none can. */
 export type WorkspaceRecognitionModel = (workspaceId: string) => Promise<DocumentVisionModel | undefined>;
 
-/** The workspace recognition model from image settings. */
 export function workspaceRecognitionModel(
   runtime: ConversationRuntime,
   env: NodeJS.ProcessEnv = process.env,
@@ -360,7 +327,6 @@ export function workspaceRecognitionModel(
   };
 }
 
-/** Knowledge recognition ports: usage is recorded under the document and charged to its workspace. */
 export function knowledgeMediaRecognition(
   runtime: ConversationRuntime,
   model: WorkspaceRecognitionModel = workspaceRecognitionModel(runtime),

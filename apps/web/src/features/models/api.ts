@@ -60,7 +60,6 @@ export function modelApi(workspaceId: string) {
   return {
     catalog: async (signal: AbortSignal) => {
       const catalog = modelCatalogSchema.parse(await request('/model-catalog', signal));
-      // Families the platform cannot serve are hidden from every view; saved choices that point to them read as unset.
       return {
         ...catalog,
         families: catalog.families.filter(family => family.unavailableReason !== 'model-family-unavailable'),

@@ -9,22 +9,13 @@ export function gatewayServerOptions(env: NodeJS.ProcessEnv): FastifyServerOptio
   return serverOptions(proxyMode.parse(env.GATEWAY_PROXY_MODE ?? 'direct'));
 }
 
-/**
- * Server options for preview hosts, which a deployment may route past the proxy in front of public app hosts. They
- * follow `GATEWAY_PROXY_MODE` unless `GATEWAY_PREVIEW_PROXY_MODE` is set.
- */
 export function previewServerOptions(env: NodeJS.ProcessEnv): FastifyServerOptions {
   return serverOptions(proxyMode.parse(env.GATEWAY_PREVIEW_PROXY_MODE ?? env.GATEWAY_PROXY_MODE ?? 'direct'));
 }
 
 function serverOptions(mode: z.infer<typeof proxyMode>): FastifyServerOptions {
   const proxied = mode !== 'direct';
-  // Each trusted proxy appends the address it received from as the rightmost forwarded hop. Behind CloudFront and a load
-  // balancer, the balancer appends the CloudFront edge and CloudFront appends the client, so the client is the second
-  // hop from the right. Anything further left is whatever the client sent and is never trusted.
   const trustedHops = { direct: 0, 'reverse-proxy': 1, cloudfront: 2 }[mode];
-  // Behind a load balancer, idle connections outlive its idle timeout (AWS ALB: 60 s) so it never reuses a socket the
-  // gateway is closing.
   return {
     trustProxy: proxied ? (_address, hop) => hop < trustedHops : false,
     bodyLimit: 1_048_576,
@@ -47,7 +38,6 @@ export function registerObservability(app: FastifyInstance) {
       telemetry.finish(reply.statusCode, false, codes.get(request), errors.get(request));
       if (reply.statusCode >= 500 && errors.has(request)) captureException(errors.get(request));
     });
-    // A client that leaves frees its place in the workspace storage queue.
     const sender = new AbortController();
     reply.raw.once('close', () => {
       if (reply.raw.writableFinished) return;
@@ -86,10 +76,6 @@ function refusedBeforeChange(error: unknown) {
   return (typeof code === 'string' && refusedCodes.has(code)) || message === 'timeout exceeded when trying to connect';
 }
 
-/**
- * Answers errors that the client can act on: a workspace still taking migrations or a storage refusal that is safe to
- * retry, a disabled workspace, and malformed or rate limited requests. Returns false for every other error.
- */
 export function requestBoundaryError(error: unknown, reply: FastifyReply): boolean {
   if (error instanceof StorageUnavailableError && error.code === 'updating') {
     reply.code(503).header('Retry-After', workspaceUpdatingRetrySeconds).send({ error: 'workspace-updating' });

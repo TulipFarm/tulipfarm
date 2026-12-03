@@ -12,7 +12,6 @@ import { previewGatewayFromEnvironment } from './preview-environment.ts';
 import { publicAppsFromEnvironment } from './public-apps-environment.ts';
 
 const buildInfo = readBuildInfo('gateway', new URL('../version.json', import.meta.url));
-// Bare package names in TULIPFARM_EXTENSIONS resolve from this app.
 await startExtensions('gateway', { resolve: specifier => import.meta.resolve(specifier) });
 const telemetry = startTelemetry(buildInfo);
 

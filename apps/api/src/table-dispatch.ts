@@ -101,7 +101,6 @@ export function registerTableDispatch(
         app.log.error({ workspaceId: row.workspace_id, ...errorAttributes(error) }, 'Agent dispatch will retry');
       }
       try {
-        // Each agent's older per-trigger Workflows become its one linked Workflow.
         await agentWorkflows.combine(row.workspace_id, (agentId, error) =>
           app.log.error(
             { workspaceId: row.workspace_id, agentId, ...errorAttributes(error) },

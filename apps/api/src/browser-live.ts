@@ -40,10 +40,8 @@ const validation = routeValidation({
   invalid: () => new Error('invalid-request'),
 });
 const { json } = validation;
-// The ingress ends a request after 240 s, so the live view ends first and the panel reconnects.
 const liveLifetimeMs = 180_000;
 
-/** What owns a browser session: a chat, or an agent's run. */
 type Owner = {
   base: string;
   params: z.ZodType<{ workspaceId: string; id: string }>;
@@ -53,18 +51,12 @@ type Owner = {
   noun: string;
   notFound: string;
   unavailable: string;
-  /** Throws `AccessDenied` unless the member may see the chat or run. */
   read(workspaceId: string, userId: string, id: string): Promise<unknown>;
   sessionId(workspaceId: string, id: string): string;
 };
 
-/** Records that a person used or watched a browser session, so its open time is charged. Never throws. */
 type BrowserUsage = (workspaceId: string, sessionId: string, state: BrowserSessionState) => Promise<void>;
 
-/**
- * Records a person's use of a session the agent opened, extending its charged time; it never starts a charge itself.
- * Absent without a resource meter, as nothing is charged then.
- */
 export function browserUsage(
   runtime: {
     transaction<T>(
@@ -94,10 +86,6 @@ export function browserUsage(
   };
 }
 
-/**
- * Closes a chat's or run's browser session at once and stops its billing, without saving login state back. Best effort:
- * a failure is logged and never blocks deleting the chat or stopping the run.
- */
 export function browserDiscard(
   client: Pick<BrowserHostClient, 'close'> | undefined,
   runtime: {
@@ -169,7 +157,6 @@ function registerLiveRoutes(
       request.log.error(errorAttributes(error), 'browser_live_failed');
       return reply.code(503).send({ error: 'browser-unavailable' });
     });
-    /** Authorizes the reader and returns the host and this owner's browser session. */
     async function session(params: unknown, userId: string) {
       const { workspaceId, id } = owner.params.parse(params);
       await owner.read(workspaceId, userId, id);
@@ -186,7 +173,6 @@ function registerLiveRoutes(
       async request => {
         const { workspaceId, id } = owner.params.parse(request.params);
         await owner.read(workspaceId, user(request), id);
-        // Without a browser host there is simply no browser.
         if (!client) return { browser: null };
         const sessionId = owner.sessionId(workspaceId, id);
         const browser = await client.state(sessionId);
@@ -253,8 +239,6 @@ function registerLiveRoutes(
         reply.raw.once('close', end);
         body.once('error', end);
         timers.push(setTimeout(end, liveLifetimeMs));
-        // A member who loses access stops seeing it within half a minute.
-        // Watching keeps the browser open, so each check records that open time too.
         const recheck = () =>
           timers.push(
             setTimeout(async () => {
@@ -282,11 +266,6 @@ function registerLiveRoutes(
   });
 }
 
-/**
- * The live view of a chat's or an agent run's cloud browser. Whoever can read the chat or see the run can watch it and
- * click and type in it, even while the agent works. The session is derived from the chat or run, so no other browser
- * is reachable.
- */
 export function registerBrowserLive(
   app: FastifyInstance,
   dependencies: {
@@ -296,7 +275,6 @@ export function registerBrowserLive(
       read(workspaceId: string, userId: string, taskId: string): Promise<unknown>;
     };
     client: BrowserHostClient | undefined;
-    /** Records a person's use of a browser for its charge; absent when resources are not metered. */
     usage?: BrowserUsage | undefined;
   },
 ) {

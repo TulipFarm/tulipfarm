@@ -10,8 +10,6 @@ import { readBuildInfo } from '@tulipfarm/build-info/node';
 import { resolveApiOrigin } from './src/lib/api-origin.ts';
 import { signInPages } from './src/lib/sign-in-pages.ts';
 
-// Opens the API integration while the entry bundle downloads. The session check uses
-// credentials, so the hint must use the credentialed connection pool to be reused.
 function apiPreconnect(): Plugin {
   let origin: string | undefined;
   return {
@@ -33,8 +31,6 @@ function apiPreconnect(): Plugin {
   };
 }
 
-// A stylesheet in <head> holds the first paint until it downloads; after the early composer
-// in <body> it lets that composer paint at once. Scripts still wait for it, so the app never shows unstyled.
 function stylesAfterEarlyComposer(): Plugin {
   return {
     name: 'styles-after-early-composer',
@@ -50,9 +46,6 @@ function stylesAfterEarlyComposer(): Plugin {
   };
 }
 
-// The router finds a page's code, and asks for the session, only after the entry bundle runs.
-// An inline script starts the session check at once (lib/auth.ts takes it) and, on sign-in
-// pages, preloads the page's chunks and starts the options request (public-query.tsx takes it).
 function earlyRequests(): Plugin {
   let base = '/';
   let origin = '';
@@ -80,7 +73,6 @@ function earlyRequests(): Plugin {
           return seen;
         };
         const loaded = closure([entry.fileName]);
-        // Builds without a page, such as the build-info tests' stub app, preload nothing for it.
         const files = Object.fromEntries(
           Object.entries(signInPages).flatMap(([path, modules]) => {
             const roots = modules.map(
@@ -100,7 +92,6 @@ function earlyRequests(): Plugin {
               `var f=${JSON.stringify(files)}[location.pathname.replace(/\\/+$/,'')];if(!f)return;` +
               `f.forEach(function(h){var l=document.createElement('link');l.rel='modulepreload';l.href=h;document.head.appendChild(l)});` +
               `try{var a=g('/v1/auth/options',{credentials:'omit',cache:'no-store'});window.__tfAuthOptions=a;` +
-              // The parsed body lets the form render with its sign-in methods on the first paint.
               `a.response.then(function(r){return r.ok?r.clone().json():null}).then(function(d){a.data=d},function(){})}catch(e){}})()`,
             injectTo: 'head',
           },
@@ -110,12 +101,6 @@ function earlyRequests(): Plugin {
   };
 }
 
-// Sprout's stylesheet is most of the CSS, and sign-in pages use a handful of its components.
-// Those pages load src/sign-in.css, which imports only their component styles, then the full
-// stylesheet once the page has loaded; the router waits for it before leaving them. Every rule
-// in sign-in.css repeats, in the same order, later in the full stylesheet, so once both load
-// the cascade is the full stylesheet's. The build fails if sign-in pages use a Sprout class
-// whose file sign-in.css doesn't import, or if its imports leave Sprout's order.
 function signInStyles(): Plugin {
   const input = 'src/sign-in.css';
   let root = '';
@@ -159,7 +144,6 @@ function signInStyles(): Plugin {
   };
 }
 
-// Code the sign-in pages load up front (lazy parts, like the showcase, wait for the full stylesheet).
 function checkSignInStyles(root: string, bundle: Rollup.OutputBundle) {
   const chunks = Object.values(bundle).filter(item => item.type === 'chunk');
   const loaded = new Map<string, Rollup.OutputChunk>();
@@ -177,14 +161,11 @@ function checkSignInStyles(root: string, bundle: Rollup.OutputBundle) {
   const order = names(read(resolve(styles, 'index.css')), /@import '\.\/([\w-]+)\.css';/g);
   const imported = names(read(resolve(root, 'src/sign-in.css')), /@tulipfarm\/sprout\/styles\/([\w-]+)\.css/g);
 
-  // A file styles an element when the first part of a selector names only classes the page uses:
-  // `.sprout-form .sprout-button` needs forms, `.sprout-button.sprout-board-add` needs boards.
   const withoutArguments = (text: string): string => {
     const next = text.replace(/\([^()]*\)/g, '');
     return next === text ? text : withoutArguments(next);
   };
   const tokens = new Set([...loaded.values()].flatMap(chunk => names(chunk.code, /(sprout-[a-z0-9-]+)/g)));
-  // Class names built at runtime, such as `sprout-button-size-${size}`, appear as a prefix ending in `-`.
   const used = (className: string) =>
     tokens.has(className) || [...tokens].some(token => token.endsWith('-') && className.startsWith(token));
   const needed = order.filter(file =>
@@ -201,9 +182,6 @@ function checkSignInStyles(root: string, bundle: Rollup.OutputBundle) {
     throw new Error(`src/sign-in.css must import Sprout styles in Sprout's order: ${expected.join(', ')}`);
 }
 
-// Web extensions are chosen at build time: VITE_TULIPFARM_WEB_EXTENSIONS is a comma-separated
-// list of module specifiers (package names, or paths relative to apps/web), each default-exporting
-// a web extension. `virtual:tulipfarm-web-extensions` imports them in order; unset means none.
 function webExtensions(): Plugin {
   const id = 'virtual:tulipfarm-web-extensions';
   let specifiers: string[] = [];
@@ -226,8 +204,6 @@ function webExtensions(): Plugin {
   };
 }
 
-// `virtual:emoji-glyphs` maps each Slack emoji short name, including `name::skin-tone-N`, to its
-// character. Built from emoji-datasource so the browser loads about 15 KB instead of its full JSON.
 function emojiGlyphs(): Plugin {
   const id = 'virtual:emoji-glyphs';
   type Emoji = { unified: string; short_names: string[]; skin_variations?: Record<string, { unified: string }> };
@@ -252,14 +228,12 @@ function emojiGlyphs(): Plugin {
 }
 
 export default defineConfig(({ command }) => {
-  // Release builds come from the publication controller, which allocates a version.
   const identity =
     command === 'build' && process.env.TULIPFARM_RELEASE_BUILD === '1'
       ? readBuildInfo('web', new URL('./version.json', import.meta.url), true)
       : developmentBuild('web');
   const browserTestBuild = command === 'build' && process.env.TULIPFARM_BROWSER_TEST_BUILD === '1';
   return {
-    // Parallel browser tests give each worker its own dependency cache, so one server's re-optimize can't break another's.
     ...(process.env.TULIPFARM_VITE_CACHE_DIR ? { cacheDir: process.env.TULIPFARM_VITE_CACHE_DIR } : {}),
     define: {
       __BUILD_INFO__: JSON.stringify(identity),
@@ -285,14 +259,11 @@ export default defineConfig(({ command }) => {
         },
       },
     ],
-    // Lazy chunks can import each other in a cycle (recharts split across `chart` and `surface`).
-    // Without strict order, the chunk loaded first runs before its dependency and throws.
     build: {
       ...(browserTestBuild ? { outDir: 'dist-test', minify: false } : {}),
       rolldownOptions: {
         output: {
           strictExecutionOrder: true,
-          // The auth screens page and the sign-in client chunk would both be named `auth`.
           chunkFileNames: chunk =>
             chunk.moduleIds.some(id => id.endsWith('/src/pages/auth.tsx'))
               ? 'assets/auth-screens-[hash].js'
@@ -300,8 +271,6 @@ export default defineConfig(({ command }) => {
         },
       },
     },
-    // Web extensions live in other packages, where pnpm can install a second Sprout or React
-    // copy. A second copy has its own React contexts, so its sidebar parts crash outside <Sidebar>.
     resolve: {
       dedupe: ['@tulipfarm/sprout', 'react', 'react-dom'],
       alias: {

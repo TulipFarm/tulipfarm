@@ -32,13 +32,11 @@ export const accessTokenSchema = z.object({
 });
 export type AccessTokenView = z.infer<typeof accessTokenSchema>;
 
-/** Who a valid token acts for, and how far its authority reaches. */
 export type TokenPrincipal = {
   tokenId: string;
   workspaceId: string;
   userId: string;
   scopes: ReadonlySet<AccessTokenScope>;
-  /** Null when the token can use every table its owner can. */
   tableIds: ReadonlySet<string> | null;
 };
 
@@ -78,11 +76,6 @@ const view = (row: Row): AccessTokenView => ({
   revokedAt: iso(row.revoked_at),
 });
 
-/**
- * Personal access tokens. A token acts as one member of one workspace. It is accepted only while the workspace has
- * external access turned on, the `external-access` flag is on for it, the member still belongs to it, and the token is
- * neither expired nor revoked. Every request checks all four again, so none of them is cached past a minute.
- */
 export function createAccessTokens(dependencies: {
   pool: Pick<Pool, 'query'>;
   runtime: Pick<WorkspaceRuntime, 'transaction'>;
@@ -93,7 +86,6 @@ export function createAccessTokens(dependencies: {
   const flag = dependencies.flag ?? (id => isFeatureEnabled('external-access', null, { id }));
   const now = dependencies.now ?? (() => new Date());
 
-  /** The caller's membership in the workspace, or a denial when they have none. */
   const member = (workspaceId: string, userId: string) =>
     runtime.transaction(workspaceId, commonCompatibility, async tx =>
       currentMember(tx, await resolveHuman(tx, userId)),
@@ -124,7 +116,6 @@ export function createAccessTokens(dependencies: {
     return settings(workspaceId, userId);
   }
 
-  /** The caller's own tokens, or every token in the workspace for an admin who asks for `all`. */
   async function list(workspaceId: string, userId: string, all = false) {
     const membership = await member(workspaceId, userId);
     if (all && membership.role !== 'admin') throw new AccessDenied();
@@ -170,7 +161,6 @@ export function createAccessTokens(dependencies: {
     return { token: minted.token, accessToken: view(result.rows[0]!) };
   }
 
-  /** The owner revokes their own token; an admin can revoke anyone's. Revoking twice keeps the first time. */
   async function revoke(workspaceId: string, userId: string, tokenId: string) {
     z.uuid().parse(tokenId);
     const membership = await member(workspaceId, userId);
@@ -188,10 +178,6 @@ export function createAccessTokens(dependencies: {
     return view(result.rows[0]);
   }
 
-  /**
-   * The principal a presented bearer value acts for, or null when it is not a live token. A token whose owner has left
-   * the workspace is refused here too, so removal takes effect on the next request.
-   */
   async function authenticate(presented: string): Promise<TokenPrincipal | null> {
     const parsed = parseAccessToken(presented);
     if (!parsed) return null;

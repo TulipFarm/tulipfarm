@@ -21,7 +21,6 @@ export const executionResourcesSchema = z.discriminatedUnion('kind', [
 export const executionProfileSchema = z.strictObject({
   id: name,
   resources: executionResourcesSchema,
-  /** A backend machine image to start from instead of the profile's own; only a backend that lists it runs it. */
   template: name.optional(),
 });
 export type ExecutionProfile = z.infer<typeof executionProfileSchema>;
@@ -38,7 +37,6 @@ export const executionCapabilitiesSchema = z.strictObject({
   hardDeadlines: z.boolean(),
   reconnect: z.boolean(),
   previews: z.boolean(),
-  /** Whether `prepare` accepts held secrets. Backends without it reject an allocation that names any. */
   secrets: z.boolean().optional(),
 });
 export type ExecutionCapabilities = z.infer<typeof executionCapabilitiesSchema>;
@@ -46,7 +44,6 @@ export type ExecutionCapabilities = z.infer<typeof executionCapabilitiesSchema>;
 export const executionDescriptorSchema = z.strictObject({
   capabilities: executionCapabilitiesSchema,
   profiles,
-  /** The machine images a profile's `template` may name. */
   templates: z
     .array(name)
     .max(64)
@@ -111,11 +108,6 @@ const secretHost = z
   .string()
   .max(253)
   .regex(/^(?:\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/);
-/**
- * A credential the backend holds outside the machine. The machine sees only a placeholder, in `env` when set; the
- * backend's egress puts the value into the `header` of HTTPS requests to `hosts`, replacing the placeholder or, when
- * the request lacks the header, writing `format` with `{value}` replaced.
- */
 export const executionSecretSchema = z.strictObject({
   name: z.string().regex(/^[a-z][a-z0-9-]{0,15}$/),
   value: z
@@ -222,7 +214,6 @@ export const executionOutputBytes = (output: ExecutionOutput) =>
 
 type Operation = { readonly signal: AbortSignal };
 
-/** Only logical IDs cross this boundary. Adapters retain their own provider and host identifiers. */
 export interface ExecutionBackend {
   readonly descriptor: ExecutionDescriptor;
   prepare(
@@ -231,14 +222,8 @@ export interface ExecutionBackend {
       readonly baseRevision: string;
       readonly policyRevision: string;
       readonly deadline: string;
-      /** Only for a backend with `capabilities.secrets`; it deletes them when the allocation is destroyed. */
       readonly secrets?: readonly ExecutionSecret[];
-      /** The workspace that pays for the machine, so a backend can report its compute per workspace. */
       readonly workspaceId?: string;
-      /**
-       * The caller keeps the allocation between jobs and may never destroy it, so the backend destroys it after this
-       * many seconds without a request. `deadline` still caps the time it runs.
-       */
       readonly idleSeconds?: number;
     },
     operation: Operation,

@@ -52,7 +52,6 @@ test('recent endpoints return the newest three accessible items, not UUID order'
     taskIds = [],
     workflowIds = [],
     fileIds = [];
-  // Pin fixture times without the production rename trigger preserving its own stamp.
   await f.db.platform.query(`ALTER TABLE ${f.table('tf_files')} DISABLE TRIGGER tf_files_stamp_modified`);
   for (let index = 0; index < 5; index++) {
     const agent = await savedTaskAgent(f.db, w, f.runtime, owner.id, w.membershipId);

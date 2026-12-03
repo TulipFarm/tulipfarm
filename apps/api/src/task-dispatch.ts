@@ -7,7 +7,6 @@ import { errorAttributes } from '@tulipfarm/observability';
 import type { PlanDocumentMode } from '@tulipfarm/agents/plan-document-store';
 import { planDocumentRenderQueue } from '@tulipfarm/plan-documents';
 
-/** Signals a task's runner, rejecting when Temporal can't take the signal. */
 export function deliverTaskWake(temporal: Pick<ReturnType<typeof createTemporalClient>, 'connection' | 'client'>) {
   return async (workspaceId: string, taskId: string) => {
     await temporal.connection.withDeadline(Date.now() + 5000, () =>
@@ -38,7 +37,6 @@ export function taskWake(app: FastifyInstance, temporal: ReturnType<typeof creat
   };
 }
 
-/** Wakes a plan's scheduler. Its workflow ID and signal match the worker's plan dispatcher. */
 export function planWake(app: FastifyInstance, temporal: ReturnType<typeof createTemporalClient>) {
   return async (workspaceId: string, planId: string) => {
     try {
@@ -62,7 +60,6 @@ export function planWake(app: FastifyInstance, temporal: ReturnType<typeof creat
   };
 }
 
-/** Starts a plan's document rendering. Its workflow ID matches the worker's plan document dispatcher. */
 export function planDocumentStart(app: FastifyInstance, temporal: ReturnType<typeof createTemporalClient>) {
   return async (workspaceId: string, planId: string, mode: PlanDocumentMode) => {
     try {

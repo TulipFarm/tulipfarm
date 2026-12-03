@@ -1,4 +1,3 @@
-// FNV-1a: small, stable, and spreads similar ids apart.
 export function hash(value: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < value.length; i++) {

@@ -4,7 +4,6 @@ import { MessageRichText } from '@tulipfarm/sprout/message-rich-text';
 import type { RichTextValue } from '@tulipfarm/sprout/rich-text-editor';
 import { PackagePill, packageLinkParts } from './package-reference';
 
-/** A sent message with file chips and package pills. Plain text shows as typed. */
 export function RichMessage({
   content,
   text,
@@ -40,7 +39,6 @@ function packageNodes(text: string, marks?: RichTextValue['marks']): RichTextVal
   );
 }
 
-// Marketplace package links in a sent message show as package pills, as they did in the composer.
 function withPackages(node: RichTextValue): RichTextValue {
   if (node.type === 'codeBlock' || !node.content) return node;
   return {

@@ -150,9 +150,7 @@ export function slackKnowledgeApi(workspaceId: string) {
       let filename = 'slack-thread.md';
       try {
         if (encoded) filename = decodeURIComponent(encoded);
-      } catch {
-        /* The server name is optional; keep the safe default. */
-      }
+      } catch {}
       return { blob, filename };
     },
   };

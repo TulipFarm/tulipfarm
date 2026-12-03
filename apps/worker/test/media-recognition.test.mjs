@@ -72,7 +72,6 @@ const model = {
   },
 };
 
-/** A runtime whose transactions run against an in-memory Knowledge credit ledger. */
 function ledger({ fail } = {}) {
   const attempts = new Map();
   const observations = new Map();

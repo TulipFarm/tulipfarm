@@ -53,7 +53,6 @@ export function AuthoringDraftCard({
   api: ConversationApi;
   chatId: string;
   id: string;
-  /** In the canvas the review is already in view, so it never points back to the chat. */
   inCanvas?: boolean;
 }) {
   const { workspace } = workspaceRoute.useRouteContext();
@@ -62,7 +61,6 @@ export function AuthoringDraftCard({
   const submitted = useRef(false);
   const [activateOnSave, setActivateOnSave] = useState(false);
   const [savedWorkflowActive, setSavedWorkflowActive] = useState<boolean | null>(null);
-  // Set when this card activates the saved revision, so its status names the next run.
   const [activatedNextRun, setActivatedNextRun] = useState<string | null | undefined>(undefined);
   const onWorkflowActive = useCallback((active: boolean, nextRunAt?: string | null) => {
     setSavedWorkflowActive(active);
@@ -128,7 +126,6 @@ export function AuthoringDraftCard({
   ) => {
     if (locked || (decision === 'save' && slackUnchecked)) return;
     submitted.current = true;
-    // Checks made while the draft waited for review must not use up the budget for saving it.
     read.restart();
     void write.submit({
       kind: 'draft-decision',
@@ -342,7 +339,6 @@ export function AuthoringDraftCard({
     proposal.kind === 'workflow' || proposal.kind === 'workflow-activation' ? proposal : null;
   const noun = workflow ? 'workflow' : proposal.kind === 'agent' ? 'agent' : 'skill';
   const brands = proposal.kind === 'agent' ? toolBrands(proposal.input.definition.tools) : [];
-  // Only a new agent starts off. Saving over an existing agent leaves its on or off state and active revision as they were.
   const updating = proposal.kind === 'agent' && proposal.input.expectedSavedRevision !== null;
   const activeWorkflow =
     savedWorkflowActive ??
@@ -704,7 +700,6 @@ function activeLine(nextRunAt: string | null, proposal: WorkflowProposal) {
           : 'Active.';
 }
 
-/** The one status line for a saved workflow revision that is not active. */
 function workflowResult(outcome: Extract<DraftOutcome, { kind: 'workflow' }>) {
   const previous = outcome.enabled ? ' The previous version keeps running until then.' : '';
   switch (outcome.activation) {

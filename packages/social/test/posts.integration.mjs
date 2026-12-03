@@ -103,7 +103,6 @@ let teamId;
 const table = name => qualified(ws.names.schema, name);
 const admin = () => ({ userId: ws.userId, membershipId: ws.membershipId });
 
-/** The chat source check built from the same access primitives as `requireDraftSources`. */
 async function requireSources(tx, actor, sources) {
   await currentMember(tx, actor);
   for (const source of await protectedSourceClosure(tx, sources)) await requireProtectedSource(tx, actor, source);
@@ -152,7 +151,6 @@ function service({ now, validate } = {}) {
       engagement: none,
       ...grants,
     });
-  /** A channel on the person's own connection that only they may publish to and manage. */
   const personal = async (platform, person = admin()) => {
     const accountId = await connectAccount({ platform }, person.userId);
     const [first] = discovered[platform];
@@ -163,7 +161,6 @@ function service({ now, validate } = {}) {
     });
     return grant(person.userId, channel, { publish: only(person), manage: only(person) });
   };
-  /** The Marketing page: `member` and `other` both publish to it; `member` manages it. */
   const sharedPage = async () => {
     const accountId = await connectAccount(
       { platform: 'linkedin', ownership: { kind: 'business', owningTeamId: teamId } },
@@ -196,7 +193,6 @@ async function chat(person = admin()) {
   );
   return id;
 }
-/** A ready File the person created. */
 async function file(person = admin(), mediaType = 'image/png', size = 10) {
   const id = randomUUID();
   const sha256 = createHash('sha256').update(id).digest('hex');
@@ -275,7 +271,6 @@ const submit = (post, decision = 'approve', reviewChoices) => ({
 const count = async name =>
   Number((await db.platform.query(`SELECT count(*)::int AS n FROM ${table(`tf_social_${name}`)}`)).rows[0].n);
 
-/** What the publisher (slice 5) does when it claims a variant: an attempted step leaves a receipt. */
 async function attempt(variant, decisionId) {
   const attemptId = randomUUID();
   await db.platform.query(
@@ -305,7 +300,6 @@ before(async () => {
   });
 });
 
-// `member` is in the Marketing team; `other` is a member outside it.
 beforeEach(async () => {
   ws = await db.create();
   raw = await connect(db.login(ws));
@@ -343,7 +337,6 @@ test('PRODUCT 13: each variant is checked against its channel’s rules before i
   const conversationId = await chat();
   const image = await file();
 
-  // One variant per channel, each with its platform's fields, checked by the adapter and the content rules.
   const prepared = await posts.prepare(
     ws.id,
     admin().userId,
@@ -366,7 +359,6 @@ test('PRODUCT 13: each variant is checked against its channel’s rules before i
   );
   assert.equal(prepared.post.authorMembershipId, admin().membershipId);
 
-  // A variant that fails its channel's rules keeps every variant in draft, so the revision cannot be approved.
   const failing = await posts.prepare(
     ws.id,
     admin().userId,
@@ -377,7 +369,6 @@ test('PRODUCT 13: each variant is checked against its channel’s rules before i
     failing.variants.map(item => [item.channelId, item.valid, item.errors.map(error => error.code)]),
     [
       [profile.id, false, ['fake-rule']],
-      // The standard 280 limit: no channel reports an X Premium subscription yet.
       [handle.id, false, ['text-too-long']],
     ],
   );
@@ -387,7 +378,6 @@ test('PRODUCT 13: each variant is checked against its channel’s rules before i
   );
   await assert.rejects(posts.decide(ws.id, admin().userId, submit(failing.post)), code('variant-invalid'));
 
-  // A media type the platform cannot take is reported from the File's media type, not the item.
   const pdf = await file(admin(), 'application/pdf');
   const shaped = await posts.prepare(
     ws.id,
@@ -401,7 +391,6 @@ test('PRODUCT 13: each variant is checked against its channel’s rules before i
   assert.equal(mediaKind('application/pdf'), 'document');
   assert.equal(mediaKind('text/plain'), null);
 
-  // Malformed content and a stale channel version write nothing.
   const before = await count('posts');
   await assert.rejects(
     posts.prepare(
@@ -421,14 +410,12 @@ test('PRODUCT 13: each variant is checked against its channel’s rules before i
     ),
     code('channel-conflict'),
   );
-  // Publishing needs the channel's publish grant.
   await assert.rejects(
     posts.prepare(ws.id, member.userId, prepare(await chat(member), [linkedin(profile)]), sourcesOf(conversationId)),
     deniedAccess,
   );
   assert.equal(await count('posts'), before);
 
-  // Repeating a command returns its post; the same command with other content is refused.
   const commandId = randomUUID();
   const first = await posts.prepare(
     ws.id,
@@ -461,7 +448,6 @@ test('PRODUCT 14: publishing needs a person’s approval of the exact content, e
   const agentId = await savedAgent(admin());
   const agent = { kind: 'agent', agentId, sponsor: admin().userId };
 
-  // An agent prepares through its sponsor's publish grant; the sponsor is the author.
   const { post } = await posts.prepare(
     ws.id,
     agent,
@@ -472,7 +458,6 @@ test('PRODUCT 14: publishing needs a person’s approval of the exact content, e
   const variant = variantFor(post, profile);
   assert.equal(variant.state, 'awaiting-approval');
 
-  // No path moves a variant towards publishing without an approve decision.
   await assert.rejects(
     db.platform.query(`UPDATE ${table('tf_social_variants')} SET state='scheduled',due_at=now() WHERE id=$1`, [
       variant.id,
@@ -484,7 +469,6 @@ test('PRODUCT 14: publishing needs a person’s approval of the exact content, e
     `INSERT INTO ${table('tf_social_decisions')} (id,post_id,revision,content_digest,batch_digest,decision,decider_membership_id)
      VALUES ('${randomUUID()}','${post.id}',1,'${current(post).contentDigest}','${'a'.repeat(64)}','approve','${admin().membershipId}')`,
   );
-  // An agent cannot approve, not even its own sponsor's post.
   await assert.rejects(posts.decide(ws.id, agent, submit(post)), deniedAccess);
   assert.equal(await count('decisions'), 0);
 
@@ -494,7 +478,6 @@ test('PRODUCT 14: publishing needs a person’s approval of the exact content, e
   assert.equal(decision.deciderMembershipId, admin().membershipId);
   const scheduled = variantFor(approved, profile);
   assert.equal(scheduled.state, 'scheduled');
-  // `dueAt` is the approval time when there is no publish time.
   assert.equal(scheduled.dueAt, decision.decidedAt);
 });
 
@@ -513,7 +496,6 @@ test('PRODUCT 15: the variants are approved together as one fixed revision, boun
     sourcesOf(conversationId),
   );
   const revision = current(post);
-  // The digest covers each variant's text, media, target, channel version and publish time.
   assert.equal(
     revision.contentDigest,
     contentDigest(
@@ -526,10 +508,8 @@ test('PRODUCT 15: the variants are approved together as one fixed revision, boun
       })),
     ),
   );
-  // A revision waits at most until its earliest publish time.
   assert.equal(revision.expiresAt, new Date(publishAt).toISOString());
 
-  // A decision must name the exact current revision and its content digest.
   await assert.rejects(
     posts.decide(ws.id, admin().userId, { ...submit(post), contentDigest: 'f'.repeat(64) }),
     code('revision-conflict'),
@@ -538,7 +518,6 @@ test('PRODUCT 15: the variants are approved together as one fixed revision, boun
     posts.decide(ws.id, admin().userId, { ...submit(post), expectedRevision: 2 }),
     code('revision-conflict'),
   );
-  // An expired revision cannot be decided.
   const expired = service({ now: () => later });
   await assert.rejects(expired.posts.decide(ws.id, admin().userId, submit(post)), code('revision-expired'));
 
@@ -550,13 +529,11 @@ test('PRODUCT 15: the variants are approved together as one fixed revision, boun
     ['scheduled', 'scheduled'],
   );
   assert.equal(variantFor(approved, profile).dueAt, new Date(publishAt).toISOString());
-  // The same decision again changes nothing; a different one is refused.
   const repeated = await posts.decide(ws.id, admin().userId, submit(post));
   assert.equal(current(repeated).decision.id, decision.id);
   await assert.rejects(posts.decide(ws.id, admin().userId, submit(post, 'reject')), code('post-conflict'));
   assert.equal(await count('decisions'), 1);
 
-  // Every publish attempt records the revision and approval it ran under.
   await attempt(variantFor(approved, handle), decision.id);
   const receipt = variantFor(await posts.get(ws.id, admin().userId, post.id), handle).receipts[0];
   assert.equal(receipt.revision, 1);
@@ -583,7 +560,6 @@ test('exit check, PRODUCT 16: revisions are immutable', async () => {
   const approved = await posts.decide(ws.id, admin().userId, submit(post));
   const first = current(approved);
 
-  // The runtime can only add revisions, never change or remove one.
   await denied(
     raw,
     `UPDATE ${table('tf_social_revisions')} SET content_digest='${'a'.repeat(64)}' WHERE post_id='${post.id}'`,
@@ -592,7 +568,6 @@ test('exit check, PRODUCT 16: revisions are immutable', async () => {
   await denied(raw, `DELETE FROM ${table('tf_social_revisions')} WHERE post_id='${post.id}'`);
   await denied(raw, `UPDATE ${table('tf_social_decisions')} SET decision='reject' WHERE post_id='${post.id}'`);
 
-  // Changing an approved post writes revision 2, which needs its own approval.
   const edited = await posts.revise(ws.id, admin().userId, post.id, {
     expectedRevision: 1,
     variants: [linkedin(profile, 'Launching tomorrow')],
@@ -608,13 +583,11 @@ test('exit check, PRODUCT 16: revisions are immutable', async () => {
   assert.notEqual(two.contentDigest, one.contentDigest);
   assert.equal(two.variants[0].state, 'awaiting-approval');
   assert.equal(two.variants[0].content.text, 'Launching tomorrow');
-  // The old revision can no longer be decided, and a stale edit is refused.
   await assert.rejects(posts.decide(ws.id, admin().userId, submit(post, 'reject')), code('revision-conflict'));
   await assert.rejects(
     posts.revise(ws.id, admin().userId, post.id, { expectedRevision: 1, variants: [linkedin(profile, 'Again')] }),
     code('revision-conflict'),
   );
-  // Only the author edits.
   await assert.rejects(
     posts.revise(ws.id, member.userId, post.id, { expectedRevision: 2, variants: [linkedin(profile, 'Mine')] }),
     deniedAccess,
@@ -637,10 +610,8 @@ test('exit check, PRODUCT 16: an edit after partial publishing leaves attempted 
   );
   const approved = await posts.decide(ws.id, admin().userId, submit(post));
   const decision = current(approved).decision;
-  // The X variant has been sent; the LinkedIn variant is still scheduled.
   await attempt(variantFor(approved, handle), decision.id);
 
-  // Editing the sent variant is refused.
   await assert.rejects(
     posts.revise(ws.id, admin().userId, post.id, { expectedRevision: 1, variants: [x(handle, 'Fixed typo')] }),
     code('variant-not-editable'),
@@ -650,24 +621,20 @@ test('exit check, PRODUCT 16: an edit after partial publishing leaves attempted 
     variants: [linkedin(profile, 'Launching tomorrow')],
   });
   const [one, two] = edited.post.revisions;
-  // The new revision covers only the unattempted variant.
   assert.deepEqual(
     two.variants.map(item => [item.channelId, item.state]),
     [[profile.id, 'awaiting-approval']],
   );
-  // The sent variant keeps its revision, approval, state and receipt.
   const sent = variantFor(edited.post, handle, 1);
   assert.equal(sent.state, 'sending');
   assert.equal(sent.receipts.length, 1);
   assert.equal(sent.receipts[0].decisionId, decision.id);
   assert.equal(one.decision.id, decision.id);
   assert.equal(variantFor(edited.post, profile, 1).state, 'superseded');
-  // An attempted variant can never be superseded.
   await assert.rejects(
     db.platform.query(`UPDATE ${table('tf_social_variants')} SET state='superseded' WHERE id=$1`, [sent.id]),
     /attempted step/,
   );
-  // With every variant attempted, there is nothing left to edit.
   const reapproved = await posts.decide(ws.id, admin().userId, submit(edited.post));
   await attempt(variantFor(reapproved, profile), current(reapproved).decision.id);
   await assert.rejects(
@@ -688,12 +655,10 @@ test('PRODUCT 17: only a person makes TikTok’s review choices, from the creato
     sourcesOf(conversationId),
   );
   const variant = variantFor(post, account);
-  // Every choice is required and none is preselected.
   assert.deepEqual(current(post).reviewChoices, [
     { variantId: variant.id, platform: 'tiktok', required: everyChoice, values: null },
   ]);
   await assert.rejects(posts.decide(ws.id, admin().userId, submit(post)), code('review-choices-invalid'));
-  // An agent cannot choose them.
   const agentId = await savedAgent(admin());
   await assert.rejects(
     posts.decide(
@@ -703,7 +668,6 @@ test('PRODUCT 17: only a person makes TikTok’s review choices, from the creato
     ),
     deniedAccess,
   );
-  // A choice the creator did not offer, or a disabled interaction, is refused.
   await assert.rejects(
     posts.decide(
       ws.id,
@@ -720,7 +684,6 @@ test('PRODUCT 17: only a person makes TikTok’s review choices, from the creato
     ),
     zod,
   );
-  // An unaudited app may only post privately.
   await assert.rejects(
     posts.decide(
       ws.id,
@@ -729,7 +692,6 @@ test('PRODUCT 17: only a person makes TikTok’s review choices, from the creato
     ),
     code('review-choices-invalid'),
   );
-  // Choices for a variant that is not in the revision are refused.
   await assert.rejects(
     posts.decide(
       ws.id,
@@ -741,7 +703,6 @@ test('PRODUCT 17: only a person makes TikTok’s review choices, from the creato
     ),
     code('review-choices-invalid'),
   );
-  // A rejection carries no choices.
   await assert.rejects(
     posts.decide(ws.id, admin().userId, submit(post, 'reject', [{ variantId: variant.id, values: tiktokChoices() }])),
     zod,
@@ -753,7 +714,6 @@ test('PRODUCT 17: only a person makes TikTok’s review choices, from the creato
   const decision = current(approved).decision;
   assert.deepEqual(decision.reviewChoices, choices);
   assert.equal(decision.batchDigest, batchDigest(current(post).contentDigest, choices));
-  // Other choices are a different approval.
   await assert.rejects(
     posts.decide(
       ws.id,
@@ -777,7 +737,6 @@ test('PRODUCT 18: each variant keeps its own state and outcome', async () => {
   );
   const approved = await posts.decide(ws.id, admin().userId, submit(post));
   const decision = current(approved).decision;
-  // The LinkedIn variant fails; the X variant is published; neither changes the other.
   await attempt(variantFor(approved, profile), decision.id);
   await db.platform.query(`UPDATE ${table('tf_social_variants')} SET state='failed' WHERE id=$1`, [
     variantFor(approved, profile).id,
@@ -791,7 +750,6 @@ test('PRODUCT 18: each variant keeps its own state and outcome', async () => {
   assert.deepEqual([variantFor(shown, profile).state, variantFor(shown, handle).state], ['failed', 'published']);
   assert.equal(variantFor(shown, handle).platformPostId, 'x-1');
 
-  // Rejecting a revision cancels only its own unsent variants.
   const second = await posts.prepare(
     ws.id,
     admin().userId,
@@ -817,7 +775,6 @@ test('PRODUCT 19: attaching a file does not widen access to it, and the approval
   const { posts, sharedPage } = service();
   const page = await sharedPage();
   const conversationId = await chat(member);
-  // A File only `other` can read cannot be attached by `member`.
   const hidden = await file(other);
   const prepared = await posts.prepare(
     ws.id,
@@ -827,7 +784,6 @@ test('PRODUCT 19: attaching a file does not widen access to it, and the approval
   );
   assert.deepEqual(prepared.variants[0].errors[0], { path: ['content', 'media', 0], code: 'media-unreadable' });
   assert.equal(current(prepared.post).variants[0].state, 'draft');
-  // An item whose digest is not the File's current bytes is refused.
   const image = await file(member);
   const stale = await posts.prepare(
     ws.id,
@@ -844,11 +800,9 @@ test('PRODUCT 19: attaching a file does not widen access to it, and the approval
     sourcesOf(conversationId),
   );
   assert.equal(current(post).variants[0].state, 'awaiting-approval');
-  // The bytes changed after preparing: approval is refused.
   await db.platform.query(`UPDATE ${table('tf_files')} SET sha256=$2 WHERE id=$1`, [image.fileId, 'd'.repeat(64)]);
   await assert.rejects(posts.decide(ws.id, member.userId, submit(post)), code('media-changed'));
   await db.platform.query(`UPDATE ${table('tf_files')} SET sha256=$2 WHERE id=$1`, [image.fileId, image.contentDigest]);
-  // Approving does not reach a File the approver cannot read.
   await db.platform.query(
     `UPDATE ${table('tf_conversations')} SET owner_user_id=$2,owner_membership_id=$3 WHERE id=$1`,
     [conversationId, other.userId, other.membershipId],
@@ -863,7 +817,6 @@ test('Images 49-50: a generated image attaches like any Files image, and each pl
   const account = await personal('tiktok');
   const handle = await personal('x');
   const conversationId = await chat();
-  // Saved the way images.generate saves an image: a derived File holding the provider's PNG bytes.
   const bytes = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
     'base64',
@@ -898,12 +851,10 @@ test('Images 49-50: a generated image attaches like any Files image, and each pl
     sourcesOf(conversationId),
   );
   assert.deepEqual(variants[0].errors, []);
-  // The approval covers the exact bytes: the variant carries their digest, and approving checks it against the File.
   const approved = await posts.decide(ws.id, admin().userId, submit(post));
   assert.ok(current(approved).decision);
   assert.equal(variantFor(approved, profile).content.media[0].contentDigest, generated.contentDigest);
 
-  // TikTok takes no PNG, and X takes at most 5 MB: the same rules images.generate checks for a channel.
   const big = await file(admin(), 'image/png', 5_000_001);
   const checked = await posts.prepare(
     ws.id,
@@ -938,11 +889,9 @@ test('PRODUCT 20: a post is approved only by a person who can read every source'
     mcpDerived: false,
     privateTaskDerived: false,
   });
-  // `other` may publish to the page but cannot read `member`'s chat: they can neither see nor approve the post.
   await assert.rejects(posts.get(ws.id, other.userId, post.id), deniedAccess);
   await assert.rejects(posts.decide(ws.id, other.userId, submit(post)), code('source-unreadable'));
   assert.equal(await count('decisions'), 0);
-  // A source the author cannot read is refused when preparing.
   await assert.rejects(
     posts.prepare(ws.id, other.userId, prepare(conversationId, [linkedin(page)]), sourcesOf(conversationId)),
     code('source-unreadable'),
@@ -962,7 +911,6 @@ test('exit check, PRODUCT 20: an MCP-derived source blocks approval', async () =
   assert.equal(current(post).sources.mcpDerived, true);
   assert.equal(current(post).variants[0].state, 'awaiting-approval');
   await assert.rejects(posts.decide(ws.id, admin().userId, submit(post)), code('source-blocked'));
-  // An edit keeps the MCP source, so no later revision can be approved either.
   const edited = await posts.revise(ws.id, admin().userId, post.id, {
     expectedRevision: 1,
     variants: [linkedin(profile, 'Rewritten by hand')],
@@ -971,13 +919,11 @@ test('exit check, PRODUCT 20: an MCP-derived source blocks approval', async () =
   await assert.rejects(posts.decide(ws.id, admin().userId, submit(edited.post)), code('source-blocked'));
   assert.equal(await count('decisions'), 0);
 
-  // A private task result blocks approval the same way.
   const task = await posts.prepare(ws.id, admin().userId, prepare(conversationId, [linkedin(profile)]), {
     dependencies: [{ kind: 'private-task', taskId: randomUUID() }],
   });
   assert.equal(current(task.post).sources.privateTaskDerived, true);
   await assert.rejects(posts.decide(ws.id, admin().userId, submit(task.post)), code('source-blocked'));
-  // Such a post can still be rejected.
   const rejected = await posts.decide(ws.id, admin().userId, submit(edited.post, 'reject'));
   assert.deepEqual(
     current(rejected).variants.map(item => item.state),
@@ -995,7 +941,6 @@ test('PRODUCT 21: the sources are checked again at approval, and kept on every r
     prepare(conversationId, [linkedin(profile)]),
     sourcesOf(conversationId),
   );
-  // An edit adds its own sources to those already recorded.
   const later = await chat();
   const edited = await posts.revise(
     ws.id,
@@ -1008,7 +953,6 @@ test('PRODUCT 21: the sources are checked again at approval, and kept on every r
     { kind: 'private-conversation', conversationId },
     { kind: 'private-conversation', conversationId: later },
   ]);
-  // The approver lost access to a source after the post was prepared.
   await db.platform.query(`UPDATE ${table('tf_conversations')} SET deleted_at=now() WHERE id=$1`, [conversationId]);
   await assert.rejects(posts.decide(ws.id, admin().userId, submit(edited.post)), code('source-unreadable'));
   assert.equal(await count('decisions'), 0);

@@ -3,7 +3,6 @@ import type { ConversationMessage } from './conversation-api.ts';
 import { replyModel } from './reply-failure-copy.ts';
 import { modelName } from '../models/model-name.ts';
 
-/** Stats for the reply at `index`: they live on the turn of the person's message that asked for it. */
 export function replyStats(
   messages: readonly ConversationMessage[],
   index: number,

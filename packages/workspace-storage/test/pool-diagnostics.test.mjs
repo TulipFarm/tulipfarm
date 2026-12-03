@@ -147,7 +147,6 @@ for (const stage of ['callback', 'COMMIT', 'ROLLBACK', 'DISCARD ALL']) {
       [
         'workspace.connection.hold',
         'error',
-        // DISCARD ALL is sent with COMMIT, so a failed COMMIT still counts its reset before the ROLLBACK.
         { callback: 1150, ROLLBACK: 1150, COMMIT: 1350, 'DISCARD ALL': 1250 }[stage],
         1,
       ],

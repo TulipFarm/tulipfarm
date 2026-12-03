@@ -73,7 +73,6 @@ async function setup(t) {
     createApp(tx, { id: randomUUID(), kind: 'private', slug: 'deals', title: 'Deals', createdBy: admin }),
   );
   const app = created.app;
-  /** Saves pages into the shared draft, as an edit run does, and returns the new draft revision. */
   async function saveDraft(definition) {
     const { rows } = await db.platform.query(
       `UPDATE "${schema}".tf_app_drafts SET definition = $2, revision = revision + 1 WHERE app_id = $1

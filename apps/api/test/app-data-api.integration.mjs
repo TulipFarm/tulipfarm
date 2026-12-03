@@ -106,7 +106,6 @@ test('an app server reaches an approved view only while a visitor request is ope
   const denied = { status: 403, body: { error: 'denied' } };
   const closed = { status: 401, body: { error: 'request-closed' } };
   const tooMany = { status: 429, body: { error: 'rate-limit-exceeded' } };
-  // Every app sandbox reaches the API from its stack's NAT address.
   const nat = { 'x-forwarded-for': '198.51.100.20' };
   const outcome = ({ status, body }) => ({ status, body });
   const rows = response => response.body.records.map(({ id, values }) => ({ id, values }));
@@ -639,7 +638,6 @@ test('an app server reaches an approved view only while a visitor request is ope
     url.port = String(server.address().port);
     return {
       url: url.toString(),
-      // The connections open now stop passing bytes but stay open, as half-dead connections do. New ones work.
       stall: () => {
         for (const socket of sockets) socket.unpipe().pause();
       },

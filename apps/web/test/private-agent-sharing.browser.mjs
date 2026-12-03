@@ -76,7 +76,6 @@ test('personal agent creation and manager sharing retain inputs across failures'
           teams: [],
         };
       } else if (path.includes('/agents/setup-commands/')) json = receipt;
-      // New agents are created through the setup builder: stage a draft, then publish it (cloud 3e124b0f #1004, features/agents/builder.tsx:69-73, api.ts:59-62).
       else if (path.endsWith('/setup-draft') && request.method() === 'GET') {
         await route.fulfill({ status: 404, json: { error: 'setup-draft-not-found' } });
         return;
@@ -128,7 +127,6 @@ test('personal agent creation and manager sharing retain inputs across failures'
     await page.getByLabel('Agent name', { exact: true }).fill('Personal helper');
     await page.getByRole('textbox', { name: 'Instructions', exact: true }).fill('Use only my permitted data.');
     await page.getByRole('button', { name: 'Save draft', exact: true }).click();
-    // A saved draft offers Continue editing rather than a link to the agent (cloud builder.tsx:37,179,184).
     await page
       .getByText('Draft saved. Slack channels and workflow triggers are not started.', { exact: true })
       .waitFor();

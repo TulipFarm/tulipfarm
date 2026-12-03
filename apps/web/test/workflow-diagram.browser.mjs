@@ -7,7 +7,6 @@ import { chromium } from 'playwright';
 test('workflow page and chat show inspectable, immutable diagrams', async t => {
   const port = process.env.WORKFLOW_DIAGRAM_PORT ?? '5877';
   const origin = `http://127.0.0.1:${port}`;
-  // Agent artwork is opt-in; configure the origin this test routes.
   const server = spawn(
     process.execPath,
     [new URL('./serve-built-app.mjs', import.meta.url).pathname, '--host', '127.0.0.1', '--port', port, '--strictPort'],
@@ -88,7 +87,6 @@ test('workflow page and chat show inspectable, immutable diagrams', async t => {
       assert.equal(await page.locator('.react-flow__edgeupdater').count(), 0);
       await page.getByRole('button', { name: /^Inspect .*Notify engineering/ }).click();
       assert.equal(await inspect.locator('[data-brand="slack"]').count(), 1);
-      // Workflow Slack messages post without a per-send approval, so the step names who it posts as.
       await inspect.getByText('Posts as', { exact: true }).waitFor();
       await inspect.getByText('TulipFarm app', { exact: true }).waitFor();
       assert.equal(await inspect.locator('pre').count(), 0, 'raw configuration starts collapsed');

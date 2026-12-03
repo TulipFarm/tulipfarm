@@ -98,8 +98,6 @@ try {
       await page.waitForTimeout(1500);
     }
     if (failure === 'workspace-api') {
-      // Admission retries an unavailable API for a minute before it gives up, so skip ahead past that budget.
-      // The transport resends a failed read once, so a third read is admission trying again.
       for (const deadline = Date.now() + 10_000; workspaceReads < 3; await page.waitForTimeout(100))
         assert.ok(Date.now() < deadline, 'Admission retries the workspace read');
       assert.equal(await failed.count(), 0, 'Admission keeps retrying while the API is briefly unavailable');
@@ -113,7 +111,6 @@ try {
         documentsBeforeRetry <= 3,
         `Automatic reloads stop for a persistently missing chunk (${documentsBeforeRetry} documents)`,
       );
-      // The network connection, not an integration: #1143's rename over-reached this copy (cloud ca83e935 apps/web/src/router.tsx:190 still says connection).
       await page
         .getByText(
           'Page code could not load. TulipFarm may have been updated, or the connection dropped. Try again will reload this page.',

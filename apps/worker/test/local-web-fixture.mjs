@@ -3,11 +3,6 @@ import { connect } from 'node:net';
 import { publicNetwork } from '@tulipfarm/agents/web-fetch';
 import { Agent } from 'undici';
 
-/**
- * Serves `routes` on a local port and routes every public link there. DNS answers come from `dns`; each connection
- * goes through the production pinned lookup, and the address it returned is recorded. Only these two network
- * functions are replaced; the address checks, redirects and bounds are production code.
- */
 export async function localWeb(t, routes, dns = () => ['93.184.216.34']) {
   const requests = [];
   const server = createServer((request, response) => {

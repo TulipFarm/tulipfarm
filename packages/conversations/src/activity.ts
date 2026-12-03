@@ -6,7 +6,6 @@ import { notifyConversationChange } from './event-publisher.ts';
 const unavailableReviewMessage =
   'The review request could not be opened, so I closed it. No pending change was approved. Send a new message to continue.';
 
-/** The chat row is the shared serialization point for messages and maintenance. */
 export async function recordConversationActivity(tx: AuthorizationTransaction, conversationId: string, message = true) {
   if ('commonVersion' in tx && typeof tx.commonVersion === 'number' && tx.commonVersion < 1) {
     if (message)
@@ -69,7 +68,6 @@ export async function finishUnavailableReview(
   await notifyConversationChange(tx, { ...work, settled: true });
 }
 
-/** Records a system failure, never a member's approval or dismissal. */
 export async function closeUnavailableDraft(
   tx: AuthorizationTransaction,
   work: { workspaceId: string; conversationId: string; turnId: string },

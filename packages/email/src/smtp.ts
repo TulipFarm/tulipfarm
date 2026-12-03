@@ -5,9 +5,7 @@ export interface SmtpEmailSenderConfig {
   provider: 'smtp';
   host: string;
   port: number;
-  /** Implicit TLS from connection start, usually port 465. */
   secure: boolean;
-  /** Refuse to send unless the server upgrades with STARTTLS. Ignored when `secure` is true. */
   requireTLS: boolean;
   auth?: { user: string; pass: string };
   senderAddress: string;

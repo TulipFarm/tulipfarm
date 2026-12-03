@@ -51,7 +51,6 @@ test(
           return response;
         };
       });
-      // The Members table has no table page: it opens the Members list.
       await page.goto(`${origin}/members-table-mock/tables/${memberTableId}`);
       await page.waitForURL(`${origin}/members-table-mock/members`);
       const list = page.getByRole('table', { name: 'Workspace members', exact: true });
@@ -117,7 +116,6 @@ test(
       }, `${root}/recommendations/events`);
       assert.deepEqual(stream, { opened: true, callbackOpened: true, closed: true, withCredentials: true });
 
-      // Add person keeps someone without an account, with the workspace's own fields.
       await page.getByRole('button', { name: 'Add person', exact: true }).click();
       let dialog = page.getByRole('dialog', { name: 'Add person', exact: true });
       assert.equal(await dialog.getByRole('textbox', { name: 'Account email', exact: true }).count(), 0);
@@ -153,7 +151,6 @@ test(
         'repair keeps the reserved identity',
       );
 
-      // Removing someone without an account deletes their Members row.
       await page.getByRole('button', { name: 'Actions for Robin Shah', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Remove Robin Shah', exact: true }).click();
       await page.getByRole('alertdialog').getByRole('button', { name: 'Remove', exact: true }).click();
@@ -167,7 +164,6 @@ test(
       await search.fill('');
       await person('Maya Rao').waitFor();
 
-      // An account member's page shows their Members profile; their name follows their own profile.
       await person('mira.patel@example.test').getByRole('link').first().click();
       await page.waitForURL(`${origin}/members-table-mock/members/87654321-4321-4321-8321-000000000004`);
       await page.getByRole('heading', { name: 'Profile', exact: true }).waitFor();
@@ -210,7 +206,6 @@ test(
       assert.ok(await dialog.getByRole('textbox', { name: 'Workday ID', exact: true }).isEnabled());
       await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 
-      // Tables leaves Members out, but other tables still link to people.
       await page.goto(`${origin}/members-table-mock/tables`);
       await page.getByRole('listitem', { name: 'Tickets', exact: true }).click();
       const tickets = page.getByRole('region', { name: 'Tickets rows', exact: true });
@@ -247,7 +242,6 @@ test(
       assert.equal(await tickets.getByRole('row').count(), 4);
       await tickets.getByRole('cell', { name: 'Mira Patel, Sam Lee and 3 more', exact: true }).waitFor();
 
-      // A ticket's link to a hand-added person opens their person page, where their photo can change.
       await tickets.getByRole('link', { name: 'Jordan Chen', exact: true }).first().click();
       await page.waitForURL(/\/members-table-mock\/members\/people\/[0-9a-f-]{36}$/);
       const memberId = new URL(page.url()).pathname.split('/').at(-1);

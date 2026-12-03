@@ -4,7 +4,6 @@ import { workflowSource } from './workflow-source.ts';
 
 type Activities = Record<string, (...args: never[]) => unknown>;
 
-/** Activity slots each part had when it polled its own task queue; the shared worker keeps the same total. */
 const slotsPerPart = 2;
 
 export function knowledgeTaskQueue(env: NodeJS.ProcessEnv = process.env) {
@@ -25,10 +24,6 @@ function mergeActivities(parts: Record<string, Activities>) {
   return merged;
 }
 
-/**
- * One Temporal worker serves every knowledge workflow and the activities of each configured part, such as ingest,
- * a provider sync, default sources or Keep delivery. One worker means one workflow bundle and one workflow thread.
- */
 export async function createKnowledgeWorker(dependencies: {
   connection: NativeConnection;
   parts: Record<string, Activities>;

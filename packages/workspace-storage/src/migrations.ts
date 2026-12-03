@@ -118,8 +118,6 @@ export async function applyCommonMigrations(
   const authorized = Boolean(
     (await client.query('SELECT to_regclass($1) AS relation', [authorizationLock])).rows[0]?.relation,
   );
-  // Joins lockAuthorization's arrival-order queue before any table lock. A bare FOR UPDATE starves behind
-  // overlapping shared holders, and queueing after the ledger lock could deadlock with a reader of the ledger.
   if (authorized) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 518204))', [names.schema]);
   const ledger = qualified(names.schema, 'tf_common_migrations');
   await client.query(
@@ -229,11 +227,8 @@ export async function connectMaintenance(connectionString: string) {
 export type RolloutResult = { workspaceId: string; status: 'applied' | 'failed' | 'blocked'; errorCode: string | null };
 
 const rolloutLockAttempts = 3;
-// A busy workspace's authorization holders finish within their own 30s statement and idle limits, so a rollout
-// waiting this long in the arrival-order queue always gets its turn.
 const rolloutTransactionSettings = { lockTimeoutMs: 60_000, statementTimeoutMs: 120_000 };
 
-/** Whether the workspace ledger already matches `migrations`, read without taking any rollout locks. */
 async function commonMigrationsCurrent(client: SqlClient, workspaceId: string, migrations: readonly Migration[]) {
   const ledger = qualified(workspaceNames(workspaceId).schema, 'tf_common_migrations');
   if (!(await client.query('SELECT to_regclass($1) AS relation', [ledger])).rows[0]?.relation) return false;
@@ -248,7 +243,6 @@ async function commonMigrationsCurrent(client: SqlClient, workspaceId: string, m
   );
 }
 
-/** Retries a workspace's rollout when a busy workspace keeps it waiting past the lock timeout or deadlocks it. */
 async function retryLockWaits(apply: () => Promise<void>) {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -311,7 +305,6 @@ export async function rolloutCommonMigrations(options: {
                       async transaction => {
                         if (current) await lockWorkspaceMigration(transaction, workspaceId);
                         else await applyCommonMigrations(transaction, workspaceId, options.migrations);
-                        // Workspaces provisioned before the gate was registered, or by an older gate, get its state.
                         await gate.provision?.({ client: transaction, schema: workspaceNames(workspaceId).schema });
                         await applied(transaction);
                       },

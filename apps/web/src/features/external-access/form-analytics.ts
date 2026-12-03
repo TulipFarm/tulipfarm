@@ -2,11 +2,6 @@ import { useEffect, useRef } from 'react';
 import { analytics } from '@/lib/analytics';
 import type { AccessTokenScope, Expiry } from './api';
 
-/**
- * The Create token form as a funnel: one event when it opens, one per field a person changes, and one when it ends,
- * as created, failed or abandoned. Abandoned says how far they got and which field they touched last, so drop-off
- * can be read per field. The token name is free text and is never sent: only whether it was filled and its length.
- */
 export const tokenFormEvents = {
   opened: 'access_token_form_opened',
   fieldChanged: 'access_token_form_field_changed',
@@ -45,11 +40,9 @@ export function useTokenFormAnalytics(read: () => Form) {
   });
 
   useEffect(() => {
-    // Development runs effects twice; each run is a fresh form.
     ended.current = false;
     started.current = Date.now();
     analytics.capture(tokenFormEvents.opened, shape(readRef.current()));
-    // Leaving the page or the route with the form open is a drop-off too.
     const abandon = (how: 'navigated' | 'page-closed') => {
       if (ended.current) return;
       ended.current = true;
@@ -64,10 +57,6 @@ export function useTokenFormAnalytics(read: () => Form) {
   }, []);
 
   return {
-    /**
-     * A field was changed. `next` is the change itself, since state set in the same handler isn't readable yet. Text
-     * fields report on blur, so typing doesn't send an event per keystroke.
-     */
     changed(field: TokenFormField, next: Partial<Form> = {}, detail: Record<string, unknown> = {}) {
       touched.current.add(field);
       lastField.current = field;
@@ -93,7 +82,6 @@ export function useTokenFormAnalytics(read: () => Form) {
     copied(result: 'copied' | 'failed') {
       analytics.capture(tokenFormEvents.copied, { result });
     },
-    /** Closed without creating a token: Cancel, Escape or a click outside. */
     abandoned(how: 'cancel' | 'dismissed') {
       if (ended.current) return;
       ended.current = true;

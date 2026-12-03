@@ -59,7 +59,6 @@ await app.register(
   async routes => {
     registerGitHubAccounts(routes, auth, f.service, f.reads);
     registerGitHubTasks(routes, { auth, reads: f.reads, batches, decide });
-    // The task page reads the task's GitHub investigation before offering accounts (cloud agent-tasks.tsx GitHubTaskSourceCard, app.ts composition).
     registerGitHubInvestigation(routes, auth, createGitHubInvestigation({ runtime: f.runtime, accounts: f.service }));
     registerAgentTasks(routes, { auth, runtime: f.runtime });
   },
@@ -129,7 +128,6 @@ try {
   await page.goto(`${origin}/github-tasks/agent-tasks/${task.id}`);
   await page.getByText('Loading GitHub accounts…').waitFor();
   assert.equal(await page.getByText('No personal GitHub accounts connected.').count(), 0);
-  // The chosen account reads "· Selected" since cloud fddafcd4 (#390), features/chat/github-account-card.tsx:53.
   await page.getByRole('button', { name: 'person-123', exact: true }).click();
   await page.getByRole('button', { name: 'person-123 · Selected', exact: true, pressed: true }).waitFor();
   assert.equal((await f.reads.selection(f.one.id, actor.userId, { taskId: task.id })).accountId, accountId);

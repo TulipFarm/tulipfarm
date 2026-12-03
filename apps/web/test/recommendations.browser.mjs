@@ -205,7 +205,6 @@ try {
 
     await page.goto(`${origin}/acme`);
     await region.getByRole('button', { name: /Connect Slack, Google, or GitHub/ }).waitFor();
-    // The home shows three suggested tasks as bento cards, then the first setup step as one more card.
     const cards = region.getByRole('button');
     const chipLabels = () =>
       cards.evaluateAll(buttons =>

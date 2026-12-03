@@ -16,7 +16,6 @@ test(
     assert.ok(address, 'Owned Temporal is required');
     const taskQueue = `conversation-workflows-${randomUUID()}`;
     const activities = {
-      // Like a worker process that died mid-reply: no result and no heartbeat reach Temporal. It ends only at shutdown.
       deliverConversationReply: work =>
         work.turnId === 'stopped'
           ? new Promise((_, reject) =>

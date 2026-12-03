@@ -26,7 +26,6 @@ import { TableRequestError } from '@/features/tables/request-state';
 import type { TableValues } from '@/features/tables/review-contracts';
 
 const coreFields: readonly string[] = Object.values(workspaceMemberFields);
-// The dialog asks only for what a person without an account needs; the server keeps the rest.
 const hiddenOnAdd: readonly string[] = [
   workspaceMemberFields.photo,
   workspaceMemberFields.accountEmail,
@@ -48,7 +47,6 @@ export const memberName = (values: TableValues) =>
   memberText(values, workspaceMemberFields.accountEmail) ||
   'Unnamed person';
 
-/** Deletes one hand-added person's Members row; resolves to the reason it failed, or null. */
 export function useRemovePerson(api: TableApi, members: MembersTable | null) {
   const changes = useTableChanges();
   return async (row: TableDataRow): Promise<string | null> => {
@@ -73,7 +71,6 @@ export function useRemovePerson(api: TableApi, members: MembersTable | null) {
   };
 }
 
-/** Adds someone without an account: a Members row with a name, a contact email and an optional photo. */
 export function AddPersonDialog({
   workspace,
   api,
@@ -85,13 +82,11 @@ export function AddPersonDialog({
   api: TableApi;
   members: MembersTable;
   close: () => void;
-  /** `photoSaved` is false when the person was added but their photo wasn't. */
   added: (name: string, photoSaved: boolean) => void;
 }) {
   const { table } = members;
   const changes = useTableChanges();
   const [recordId] = useState(() => crypto.randomUUID());
-  // Kept across retries after an unconfirmed save, so trying again never adds the person twice.
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [values, setValues] = useState<TableValues>({
     [workspaceMemberFields.active]: { kind: 'boolean', value: true },
@@ -215,10 +210,6 @@ export function AddPersonDialog({
   );
 }
 
-/**
- * A person's Members profile: photo, name, emails and every field the workspace added.
- * Account name and photo follow the person's own profile, so only business fields change here for them.
- */
 export function MemberProfileCard({
   workspace,
   api,

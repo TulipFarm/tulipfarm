@@ -16,7 +16,6 @@ import {
 const endpoint = process.env.TEST_KEEP_ENDPOINT;
 const token = process.env.TEST_KEEP_TOKEN;
 
-/** A workspace transaction that answers membership checks without a database. */
 function storage() {
   const workspaceId = randomUUID();
   const actor = { kind: 'human', userId: 'member', membershipId: randomUUID() };

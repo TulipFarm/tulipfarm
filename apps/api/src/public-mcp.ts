@@ -67,7 +67,6 @@ const run = async (work: () => Promise<unknown>): Promise<Result> => {
   }
 };
 
-/** The MCP server one request sees. Only the tools the token's scopes allow are listed. */
 export function publicMcpServer(api: ExternalApi, principal: TokenPrincipal, signal: AbortSignal) {
   const server = new McpServer({ name: 'tulipfarm', title: 'TulipFarm', version: '1.0.0' }, { instructions });
   const can = (scope: AccessTokenScope) => principal.scopes.has(scope);
@@ -152,7 +151,6 @@ export function publicMcpServer(api: ExternalApi, principal: TokenPrincipal, sig
       async ({ tableId, idempotencyKey: key, rows }) => {
         const result = await run(() => api.createRows(principal, tableId, key, { rows }));
         const outcome = result.structuredContent as { results?: { status: string }[] } | undefined;
-        // Every row failing is an error the model should notice; a partial failure is reported row by row.
         if (outcome?.results?.length && outcome.results.every(row => row.status === 'failed')) result.isError = true;
         return result;
       },
@@ -285,10 +283,6 @@ export function publicMcpServer(api: ExternalApi, principal: TokenPrincipal, sig
   return server;
 }
 
-/**
- * `POST /v1/mcp`: TulipFarm as a stateless Streamable HTTP MCP server. The access token chooses the workspace and
- * member, so each request builds its own server with only the tools the token may use.
- */
 export function registerPublicMcp(
   app: FastifyInstance,
   dependencies: { tokens: Pick<AccessTokens, 'authenticate'>; api: ExternalApi; limiter: TokenLimiter },
@@ -297,7 +291,6 @@ export function registerPublicMcp(
     admitAccessTokens(routes, dependencies.tokens, dependencies.limiter);
     routes.setErrorHandler((error, request, reply) => {
       const mapped = publicError(error);
-      // A body that is not JSON gets the JSON-RPC parse error an MCP client expects.
       if (mapped?.body.error.code === 'invalid-json')
         return reply.code(400).send({
           jsonrpc: '2.0',
@@ -331,7 +324,6 @@ export function registerPublicMcp(
         const closed = new AbortController();
         reply.raw.once('close', () => closed.abort());
         const server = publicMcpServer(dependencies.api, principal, closed.signal);
-        // Stateless: no session id. The SDK's types predate exactOptionalPropertyTypes, hence the casts.
         const transport = new StreamableHTTPServerTransport({
           enableJsonResponse: true,
         } as ConstructorParameters<typeof StreamableHTTPServerTransport>[0]);

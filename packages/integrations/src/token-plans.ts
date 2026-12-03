@@ -12,12 +12,6 @@ import type { IntegrationKeyring } from './credentials.ts';
 import { planTokenCipher } from './plan-cipher.ts';
 import { hasPlanAccounts, maxPlanAccounts, nextGeneration } from './plan-accounts.ts';
 
-/**
- * Claude and GitHub Copilot plans. A member connects with a long-lived token: a Claude token from Claude Code's own
- * sign-in (the member pastes the code Claude shows) or `claude setup-token`, or a GitHub token from the device sign-in
- * below or one they paste. The token is checked with the vendor, encrypted, and stored on one of the member's
- * connections. A member may connect several accounts of each provider.
- */
 export const tokenPlanProviders = ['claude', 'copilot'] as const;
 export type TokenPlanProvider = (typeof tokenPlanProviders)[number];
 
@@ -53,21 +47,13 @@ export type TokenPlanModel = { slug: string; label: string };
 export type TokenPlanStatus = {
   connectionId: string;
   state: 'not-connected' | 'connected' | 'reconnect-required' | 'signed-out';
-  /** The account the token belongs to when the vendor names it, such as a GitHub login. */
   account: string | null;
-  /** For Copilot, the personal GitHub account the connection uses instead of a token of its own. */
   githubAccountId?: string | null;
   planUsage: boolean;
   models: TokenPlanModel[];
   createdAt: string;
 };
 export type TokenPlanAttemptStatus = { status: 'pending' | 'completed' | 'failed'; errorCode: string | null };
-/**
- * Checks a token with the vendor and returns the models it may use and the account it belongs to. It throws a
- * `TokenPlanError` with `token-rejected`, `not-eligible`, `rate-limited` or `unavailable`. A plan that has reached its
- * usage limit still connects: `verify` returns normally for it, with `fallback` set when the vendor couldn't list the
- * plan's own models and `models` are the catalog's instead.
- */
 export type TokenPlanVerifier = (
   token: string,
 ) => Promise<{ models: TokenPlanModel[]; account?: string | null; fallback?: boolean }>;
@@ -75,14 +61,11 @@ export type TokenPlanRuntime = Pick<ReturnType<typeof createWorkspaceRuntime>, '
 
 const uuid = z.uuid();
 const tokenFormats: Record<TokenPlanProvider, RegExp> = {
-  // `claude setup-token` prints an OAuth token; a Claude API key is not a plan and belongs under API keys.
   claude: /^sk-ant-oat[0-9]{2}-[A-Za-z0-9_-]{20,500}$/,
-  // OAuth, GitHub App user and fine-grained tokens. Classic personal access tokens cannot use Copilot.
   copilot: /^(gho_|ghu_|github_pat_)[A-Za-z0-9_]{20,500}$/,
 };
 const attemptMinutes = 15;
 const modelsMaxAgeMs = 60 * 60_000;
-// Fallback models are dated back so the plan's own list is fetched again after this long, not after an hour.
 const fallbackRetryMs = 5 * 60_000;
 const fetchedAgoSeconds = (fallback: boolean | undefined) => (fallback ? (modelsMaxAgeMs - fallbackRetryMs) / 1000 : 0);
 const deviceCodeEndpoint = 'https://github.com/login/device/code';
@@ -116,7 +99,6 @@ const attemptRow = z.object({
   connection_id: z.uuid().nullish(),
 });
 const storedModels = z.array(z.object({ slug: z.string(), label: z.string() })).max(200);
-// A GitHub App's sign-in also returns a refresh token; its access token expires after a few hours.
 const credentialSchema = z.object({
   token: z.string(),
   refreshToken: z.string().optional(),
@@ -148,10 +130,6 @@ const renewedToken = z.object({
   expires_in: z.coerce.number().int().positive(),
 });
 
-/**
- * The GitHub app members sign in to Copilot with: a dedicated OAuth app when one is set, otherwise the GitHub App the
- * integrations use, whose client secret renews its expiring tokens.
- */
 export function copilotGitHubClient(env: NodeJS.ProcessEnv = process.env) {
   if (env.COPILOT_GITHUB_CLIENT_ID) return { githubClientId: env.COPILOT_GITHUB_CLIENT_ID };
   if (env.GITHUB_OAUTH_CLIENT_ID && env.GITHUB_OAUTH_CLIENT_SECRET)
@@ -159,19 +137,16 @@ export function copilotGitHubClient(env: NodeJS.ProcessEnv = process.env) {
   return {};
 }
 
-// Claude Code's own sign-in. Claude's callback page shows `code#state` for the member to copy back.
 const claudeClientId = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
 const claudeAuthorizeEndpoint = 'https://claude.com/cai/oauth/authorize';
 const claudeTokenEndpoint = 'https://platform.claude.com/v1/oauth/token';
 const claudeRedirectUri = 'https://platform.claude.com/oauth/code/callback';
 const claudeAttemptMinutes = 10;
-// The same one-year, inference-only token `claude setup-token` prints.
 const claudeTokenSeconds = 31_536_000;
 const claudeSecretSchema = z.object({ verifier: z.string(), state: z.string() });
 const claudeTokenResponse = z.object({ access_token: z.string().min(1) }).loose();
 const pastedCode = /^[A-Za-z0-9._~-]{1,2000}$/;
 
-/** The code and, when present, the state from what a member pasted: `code#state`, a bare code, or a callback URL. */
 export function parseClaudeCode(input: string): { code: string; state: string | null } | null {
   const trimmed = input.replace(/\s+/g, '');
   let code: string | null = trimmed;
@@ -196,14 +171,8 @@ export function createTokenPlan(options: {
   runtime: TokenPlanRuntime;
   keyring: IntegrationKeyring;
   verify: TokenPlanVerifier;
-  /** The GitHub OAuth app that runs the Copilot device sign-in; without it, members paste a token. */
   githubClientId?: string;
-  /** Renews tokens from a GitHub App sign-in, which expire; an OAuth app's tokens don't. */
   githubClientSecret?: string;
-  /**
-   * For Copilot: reads the current token of a member's personal GitHub account, renewing it when needed. It throws a
-   * `TokenPlanError` with `reconnect-required` when the account needs signing in again.
-   */
   githubAccountToken?: (workspaceId: string, membershipId: string, accountId: string) => Promise<string>;
   fetcher?: typeof fetch;
 }) {
@@ -238,7 +207,6 @@ export function createTokenPlan(options: {
         a.state AS account_state,a.identity->>'login' AS account_login,COALESCE(a.expires_at<=clock_timestamp(),false) AS account_expired
       FROM ${table(tx, 'connections')} c LEFT JOIN ${qualified(tx.schema, 'tf_github_accounts')} a ON a.id=c.github_account_id`;
 
-  /** One connection of this provider by id, optionally only when `membershipId` owns it. */
   async function loadConnection(
     tx: AuthorizationTransaction,
     connectionId: string,
@@ -257,7 +225,6 @@ export function createTokenPlan(options: {
       );
   }
 
-  /** The member's connections of this provider, oldest first, including signed-out ones. */
   async function loadConnections(tx: AuthorizationTransaction, membershipId: string, lock = false) {
     return (
       await tx.client.query(
@@ -267,7 +234,6 @@ export function createTokenPlan(options: {
     ).rows.map(row => connectionRow.parse(row));
   }
 
-  /** A connection that uses a personal GitHub account follows that account: signed out with it, reconnecting with it. */
   function effectiveState(row: ConnectionRow): ConnectionRow['state'] {
     if (!row.github_account_id || row.state !== 'connected') return row.state;
     if (row.account_state === 'disconnected' || row.account_state === null) return 'signed-out';
@@ -297,18 +263,11 @@ export function createTokenPlan(options: {
     const models = storedModels.parse(
       checked.models.filter(model => model.slug.length <= 200 && model.label.length <= 200).slice(0, 200),
     );
-    // A Copilot token that lists no models can't run anything, most often because the account has no Copilot plan.
     if (provider === 'copilot' && !models.length) throw failure('not-eligible');
     const account = checked.account && checked.account.length <= 320 ? checked.account : null;
     return { models, account, fallback: checked.fallback === true };
   }
 
-  /**
-   * Verifies `token` and stores it, starting a new credential generation. It replaces the sign-in of `target`, or of
-   * the member's connection with the same GitHub account or vendor account, and otherwise adds a connection. With
-   * `githubAccountId`, the connection uses that personal GitHub account and stores no token of its own. Returns the
-   * connection's id.
-   */
   async function store(
     workspaceId: string,
     membershipId: string,
@@ -321,7 +280,6 @@ export function createTokenPlan(options: {
     const saved = await options.runtime.transaction(uuid.parse(workspaceId), commonCompatibility, async tx => {
       const rows = await loadConnections(tx, membershipId, true);
       const accounts = hasPlanAccounts(tx);
-      // Live connections come first, so a match revives a signed-out one only when no live one matches.
       const ordered = [...rows].sort((a, b) => Number(a.state === 'signed-out') - Number(b.state === 'signed-out'));
       let row: ConnectionRow | undefined;
       if (target) {
@@ -381,7 +339,6 @@ export function createTokenPlan(options: {
     renew = false,
   ): Promise<{ token: string; row: ConnectionRow }> {
     const outcome = await options.runtime.transaction(uuid.parse(workspaceId), commonCompatibility, async tx => {
-      // A refresh token is single-use, so a renewal holds the row lock and checks again whether it is still needed.
       const row = await loadConnection(tx, connectionId, null, renew);
       const state = row && effectiveState(row);
       if (!row || state === 'signed-out') return { error: 'not-connected' as const };
@@ -402,7 +359,6 @@ export function createTokenPlan(options: {
               }),
             )
           : null;
-      // GitHub answers a spent or revoked refresh token with HTTP 200 and an `error` field.
       if (!renewed?.success) {
         await tx.client.query(
           `UPDATE ${table(tx, 'connections')} SET state='reconnect-required',credential=NULL,updated_at=clock_timestamp() WHERE id=$1`,
@@ -443,7 +399,6 @@ export function createTokenPlan(options: {
     });
   }
 
-  /** Fetches the plan's models again. While the vendor can't list them, the last list it gave stays. */
   async function refreshModels(workspaceId: string, connectionId: string, current: TokenPlanModel[]) {
     const { token } = await storedToken(workspaceId, connectionId);
     let models: TokenPlanModel[];
@@ -505,10 +460,8 @@ export function createTokenPlan(options: {
 
   const service = {
     provider,
-    /** Whether members can sign in through GitHub instead of pasting a token. */
     deviceSignIn: githubClientId !== null,
 
-    /** The member's signed-in connections of this provider, oldest first. */
     async status(workspaceId: string, userId: string): Promise<{ connections: TokenPlanStatus[] }> {
       const rows = await authorized(workspaceId, userId, async (tx, actor) =>
         (await loadConnections(tx, actor.membershipId)).filter(row => effectiveState(row) !== 'signed-out'),
@@ -534,12 +487,7 @@ export function createTokenPlan(options: {
       return { connections };
     },
 
-    /**
-     * Connects the member with a token they pasted. The token never leaves the server again. With `connectionId`, it
-     * replaces that connection's sign-in; otherwise it adds an account or replaces the one with the same account.
-     */
     async connectToken(workspaceId: string, userId: string, token: string, connectionId?: string) {
-      // Terminals wrap a long token across lines, so a pasted token keeps no whitespace.
       const trimmed = token.replace(/\s+/g, '');
       if (!tokenFormats[provider].test(trimmed)) throw failure('token-invalid');
       const membershipId = await authorized(workspaceId, userId, async (_tx, actor) => actor.membershipId, 'write');
@@ -547,10 +495,6 @@ export function createTokenPlan(options: {
       return service.status(workspaceId, userId);
     },
 
-    /**
-     * Starts Claude Code's sign-in for Claude. The member approves TulipFarm at `authorizeUrl` in a new tab, then pastes
-     * the code Claude shows into `completeSignIn`. With `connectionId`, it reconnects that connection.
-     */
     async beginSignIn(workspaceId: string, userId: string, connectionId?: string) {
       if (provider !== 'claude') throw failure('unavailable');
       const state = randomBytes(32).toString('base64url');
@@ -600,10 +544,6 @@ export function createTokenPlan(options: {
       return { attemptId, authorizeUrl: url.toString(), expiresInSeconds: claudeAttemptMinutes * 60 };
     },
 
-    /**
-     * Finishes a Claude sign-in with what the member pasted: `code#state`, a bare code for their latest sign-in, or the
-     * callback URL. Each sign-in can be used once.
-     */
     async completeSignIn(workspaceId: string, userId: string, input: string) {
       if (provider !== 'claude') throw failure('unavailable');
       const pasted = parseClaudeCode(input);
@@ -667,7 +607,6 @@ export function createTokenPlan(options: {
         }
         if (response.status === 429) throw failure('rate-limited');
         if (response.status >= 500) throw failure('unavailable');
-        // Claude answers a wrong, used or expired code with a 4xx.
         const token = claudeTokenResponse.safeParse(response.ok ? await response.json().catch(() => null) : null);
         if (!token.success || !tokenFormats.claude.test(token.data.access_token)) throw failure('authorization-failed');
         await store(workspaceId, membershipId, token.data.access_token, undefined, null, attempt.connection_id ?? null);
@@ -684,7 +623,6 @@ export function createTokenPlan(options: {
       return service.status(workspaceId, userId);
     },
 
-    /** Starts a GitHub device sign-in for Copilot. The member enters `userCode` at `verificationUri`. */
     async beginDevice(workspaceId: string, userId: string, connectionId?: string) {
       if (!githubClientId) throw failure('device-sign-in-unavailable');
       const started = deviceCodeResponse.safeParse(
@@ -735,10 +673,6 @@ export function createTokenPlan(options: {
       );
     },
 
-    /**
-     * The state of a device sign-in. While it is pending, each read asks GitHub once, at most as often as GitHub
-     * allows, and finishes the connection when the member has approved it.
-     */
     async attempt(workspaceId: string, userId: string, attemptId: string): Promise<TokenPlanAttemptStatus> {
       const claimed = await authorized(
         workspaceId,
@@ -848,11 +782,6 @@ export function createTokenPlan(options: {
       return { status: 'completed', errorCode: null };
     },
 
-    /**
-     * Connects Copilot with the member's personal GitHub account `accountId`, sharing its sign-in, as its own Copilot
-     * connection. With `onlyIfFree`, it adds nothing when the member already has a working Copilot connection of
-     * another credential or has no room for another, and reports whether it connected.
-     */
     async useGitHubAccount(workspaceId: string, userId: string, accountId: string, onlyIfFree = false) {
       if (provider !== 'copilot') throw failure('unavailable');
       const { membershipId, free } = await authorized(
@@ -882,10 +811,6 @@ export function createTokenPlan(options: {
       return true;
     },
 
-    /**
-     * Clears one connection's stored token and ends its shares; connecting that account later starts private again.
-     * Its chat and coding choices stay, but a signed-out connection is not used.
-     */
     async disconnect(workspaceId: string, userId: string, connectionId: string) {
       await authorized(
         workspaceId,
@@ -905,11 +830,9 @@ export function createTokenPlan(options: {
         },
         'write',
       );
-      // Neither vendor offers a revocation endpoint for these tokens; the member revokes them with the vendor.
       return { revoked: false };
     },
 
-    /** The model slugs a member may pick on their own plan, or an empty list when they can't use it. */
     async memberModels(workspaceId: string, userId: string) {
       try {
         const { connections } = await service.status(workspaceId, userId);
@@ -922,12 +845,10 @@ export function createTokenPlan(options: {
       }
     },
 
-    /** For a reply worker: the stored token of one connection. */
     async accessToken(workspaceId: string, connectionId: string) {
       return (await storedToken(workspaceId, uuid.parse(connectionId))).token;
     },
 
-    /** Marks a connection whose token the vendor rejected so the owner is asked to connect again. */
     requireReconnect: markReconnect,
   };
   return service;

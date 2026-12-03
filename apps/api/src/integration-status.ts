@@ -23,10 +23,6 @@ const configured = (read: () => unknown) => {
   }
 };
 
-/**
- * Integrations the integrations page will show as unavailable, using the same readers as the routes.
- * `missing` means none of the provider's settings are present; `invalid` means some are, but not a usable set.
- */
 export function unconfiguredIntegrations(env: NodeJS.ProcessEnv = process.env): UnconfiguredIntegration[] {
   const atlassian = accountConfigurations(env);
   const ready: Record<Provider, boolean> = {
@@ -45,7 +41,6 @@ export function unconfiguredIntegrations(env: NodeJS.ProcessEnv = process.env): 
     }));
 }
 
-/** One log line per unavailable integration, so a deploy that drops provider settings is visible. */
 export function logUnconfiguredIntegrations(env: NodeJS.ProcessEnv = process.env) {
   for (const { provider, status } of unconfiguredIntegrations(env))
     log('info', 'lifecycle', 'integration_unconfigured', { provider, status });

@@ -29,7 +29,6 @@ import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { conversationFamilyPaused, conversationModel, roleModel } from './conversation-model.ts';
 import { createPlanRecoveryBackoff } from './plan-recovery-backoff.ts';
 
-/** Failure codes a specialist may record. Anything else is reported as `specialist-failed`, so no provider text reaches the plan. */
 const failureCodes = new Set([
   'model-unavailable',
   'model-unpriced',
@@ -81,9 +80,7 @@ export function createPlanComposition(options: {
   wakePlan: (workspaceId: string, planId: string) => Promise<void>;
   wakeTask: (workspaceId: string, taskId: string) => Promise<unknown>;
   knowledge?: KnowledgeToolsFactory;
-  /** Saves the images of specialists that hold `images.generate`; without it, that tool is refused. */
   files?: ImageOutputStore | undefined;
-  /** Renders plan documents after a revision or approval, and starts lost renderings again. */
   documents?: {
     dispatch(workspaceId: string, planId: string): Promise<void>;
     recover(workspaceId: string): Promise<void>;
@@ -97,7 +94,6 @@ export function createPlanComposition(options: {
   const backoff = createPlanRecoveryBackoff();
 
   async function runSpecialist(assignment: SpecialistAssignment & { workspaceId: string }, usage: { calls: number }) {
-    // A step that names a family runs on it and never falls back to another; others use the plan role's model.
     const resolved = assignment.modelFamilyId
       ? conversationFamilyPaused(assignment.modelFamilyId, env)
         ? null
@@ -110,13 +106,11 @@ export function createPlanComposition(options: {
     const images = options.files && imageGenerationOffered(assignment.tools) ? options.files : null;
     const { actor, imageModels } = await runtime.transaction(assignment.workspaceId, commonCompatibility, async tx => {
       await lockAuthorization(tx, 'read');
-      // The workspace may have turned the step's family off since the plan was composed.
       if (assignment.modelFamilyId && !(await stepFamilyAvailable(tx, assignment.modelFamilyId, catalog)))
         throw new Error('model-unavailable');
       const human = await resolveHuman(tx, assignment.starterUserId);
       if (human.membershipId !== assignment.starterMembershipId) throw new AccessDenied();
       await agentTasks.requireSources(tx, human, assignment.inputSources);
-      // The step's image model is its family's pair, pinned for the attempt as a turn's is at admission.
       return {
         actor: human,
         imageModels: images ? await pinTurnImageModels(tx, price.familyId, catalog) : null,
@@ -141,7 +135,6 @@ export function createPlanComposition(options: {
         ? {
             images: {
               files: images,
-              // A plan runs without its starter watching, so its images go only into a folder the step names.
               autonomous: true,
               ledger: runtime,
               choose: tx => pinnedImageChoice(tx, imageModels, env, catalog),
@@ -265,7 +258,6 @@ export function createPlanComposition(options: {
           sources = mergeSources([...sources, ...replay.sources]);
           return replay.result;
         }
-        // Image requests outlast a model step's lease, so each beat renews it; they stop once the attempt loses it or its plan stops.
         const live = new AbortController();
         let beating = false;
         const heartbeat =
@@ -391,7 +383,6 @@ export function createPlanComposition(options: {
         );
         if (!admitted) throw new Error('step-not-admitted');
         return async usage => {
-          // Unknown usage means the provider refused the request or never answered, so it charged nothing.
           if (usage.kind !== 'known') {
             await runtime.transaction(assignment.workspaceId, commonCompatibility, tx => settleCredits(tx, id, '0'));
             return;
@@ -429,7 +420,6 @@ export function createPlanComposition(options: {
     activities: {
       async advanceAgentPlan(workspaceId: string, planId: string) {
         const progress = await plans.step(workspaceId, planId, options.wakeTask);
-        // Every edit and approval wakes the plan, so its step starts the document; recovery retries a lost start.
         await options.documents?.dispatch(workspaceId, planId).catch(error => {
           log('warn', 'activity', 'dispatch_failed', {
             ...errorAttributes(error),
@@ -470,14 +460,12 @@ export function createPlanComposition(options: {
       },
       async recoverAgentPlanPage(workspaceId: string, after?: string) {
         try {
-          // Image holds of a specialist whose worker died settle here, without waiting for a chat reply.
           if (!after) await runtime.transaction(workspaceId, commonCompatibility, tx => recoverImageHolds(tx));
           if (!after) await options.documents?.recover(workspaceId);
           let page;
           try {
             page = await plans.due(workspaceId, after);
           } catch (error) {
-            // A workspace without the plan migrations yet has no plan to recover; later sweeps find it once migrated.
             if (workspaceSchemaPending(error)) return null;
             throw error;
           }

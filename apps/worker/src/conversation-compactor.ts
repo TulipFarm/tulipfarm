@@ -34,10 +34,6 @@ export function projectReminder(project: ProjectContext | undefined): ChatMessag
     : [];
 }
 
-/**
- * Compaction model access for chat turns. A measure estimates tokens as a quarter of the request bytes, plus room for the
- * MCP catalog; the reply loop compacts by the same estimate. Summaries use only the policy's approved budget families, in order.
- */
 export function conversationCompactor(
   runtime: ConversationRuntime,
   resolve: (family: string) => ConversationModel | null,
@@ -143,7 +139,6 @@ export function conversationCompactor(
               });
               if (!admitted) throw new CreditAttemptAlreadyDispatched();
               return async usage => {
-                // Unknown usage means the provider refused the request or never answered, so it charged nothing.
                 if (usage.kind !== 'known') {
                   await runtime.transaction(fence.workspaceId, commonCompatibility, tx => settleCredits(tx, id, '0'));
                   return;

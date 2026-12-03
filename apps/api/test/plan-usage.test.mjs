@@ -9,7 +9,6 @@ test("Copilot's premium requests come from the plan's quota snapshot, and only a
     remaining: 212,
     entitlement: 300,
   });
-  // Overdrawn plans and stray values stay inside 0..entitlement.
   assert.deepEqual(await copilotPremiumRequests('t', quota({ entitlement: 300, remaining: -4 })), {
     remaining: 0,
     entitlement: 300,
@@ -88,7 +87,6 @@ test("plan usage reads one Copilot count per plan with that connection's token a
     ['https://api.github.com/copilot_internal/user', 'token token-c2'],
   ]);
 
-  // Other plans have no count to read.
   const [chatgpt] = await usage('w', 'chatgpt', [{ slug: 'gpt-6.1-sol', label: 'GPT-6.1 Sol', plan: shared }]);
   assert.equal(chatgpt.usage.premiumRequests, null);
   assert.equal(tokens.length, 2);
@@ -122,6 +120,5 @@ test('a Copilot count that fails or is slow leaves the learned status without ho
   assert.equal((await slow('w', 'copilot', model))[0].usage.premiumRequests, null);
   assert.ok(Date.now() - started < 5_000);
   release();
-  // The count that arrives late shows on the next request.
   assert.deepEqual((await slow('w', 'copilot', model))[0].usage.premiumRequests, { remaining: 7, entitlement: 50 });
 });

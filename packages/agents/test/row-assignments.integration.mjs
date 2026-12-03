@@ -230,8 +230,6 @@ test(
     const [{ flow }] = await query(`SELECT flow_id::text AS flow FROM ${s}.tf_agent_tasks WHERE id=$1`, [earlierTask]);
     await query(`UPDATE ${s}.tf_agent_tasks SET status='completed' WHERE id=$1`, [earlierTask]);
     await spend(flow, 40);
-    // 30 credits spent just before whichever midnight, UTC or Kiritimati, came later. They count only when that was
-    // the UTC midnight, which proves the cap uses the workspace's day.
     const [{ utc, local }] = await query(
       `SELECT date_trunc('day',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS utc,
       date_trunc('day',clock_timestamp() AT TIME ZONE 'Pacific/Kiritimati') AT TIME ZONE 'Pacific/Kiritimati' AS local`,

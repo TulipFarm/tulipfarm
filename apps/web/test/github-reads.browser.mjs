@@ -123,8 +123,6 @@ try {
   await page.goto(`${origin}/${workspace.slug}/chat/${chatId}`);
   await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'GitHub account selection' }).count(), 0);
-  // The workspace shell's reauthorization banner reads the account list. Chat loads no selection, batches,
-  // investigations or other GitHub data of its own until an account card appears.
   const githubReads = requests.filter(request => request.path.includes('/github/'));
   const accountReads = githubReads.filter(request => request.path.endsWith('/github/accounts'));
   const selectionReads = githubReads.filter(request => request.path.endsWith(`/github/chats/${chatId}/selection`));
@@ -142,7 +140,6 @@ try {
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Read my GitHub repository.');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await page.getByText('Pick a GitHub account below.', { exact: true }).waitFor();
-  // The shell already read the accounts, and the account card reads the chat selection once when it appears.
   await cards.last().getByRole('button', { name: 'person-123', exact: true }).waitFor();
   delay = 0;
   const beforeFocus = requests.length;
@@ -161,7 +158,6 @@ try {
   await clearEditor(page.getByRole('textbox', { name: 'Message', exact: true }));
   assert.equal(f.providerCalls.length, 0);
   assert.equal((await f.reads.selection(f.one.id, f.member.userId, chatId)).accountId, null);
-  // The account card reads the chat selection once when it appears.
   assert.equal(requests.filter(request => request.method === 'GET' && request.path.endsWith('/selection')).length, 1);
   assert.equal(
     requests.filter(request => request.method === 'GET' && request.path.endsWith('/github/accounts')).length,

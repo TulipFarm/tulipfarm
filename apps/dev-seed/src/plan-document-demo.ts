@@ -14,7 +14,6 @@ Creates a plan with a document in an owner chat of a seeded workspace through th
 workflow like a chat edit does, and waits until the worker and render worker have saved the document. Run again with
 --revise to save revision 2 of the document. Needs the stack from \`pnpm dev\` and a workspace from \`pnpm seed\`.`;
 
-// Section text supports only bold, italic, inline code, links and lists, so the approach has no headings.
 const defaultTitle = 'Launch the Q1 customer onboarding revamp';
 
 const document = {
@@ -236,7 +235,6 @@ async function main() {
         log('Saved revision 2 of the document.');
       }
     }
-    // The same wake a chat edit sends; the plan step then starts the document rendering.
     await temporal.workflow.signalWithStart('agentPlanStep', {
       workflowId: `agent-plan-v1-${workspace.id}-${planId}`,
       taskQueue: process.env.TEMPORAL_TASK_QUEUE ?? 'tulipfarm',

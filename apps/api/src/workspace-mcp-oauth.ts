@@ -31,7 +31,6 @@ const clientSchema = z.strictObject({
   issuer: z.url(),
   redirectUri: z.string().refine(isLoopbackRedirectUri).optional(),
 });
-// Attempts saved before loopback sign-in have no client `redirectUri`, which means the hosted callback.
 const materialSchema = z
   .strictObject({
     binding: bindingSchema,
@@ -41,7 +40,6 @@ const materialSchema = z
     scopes: z.array(z.string()),
   })
   .refine(material => material.redirectUri === (material.client.redirectUri ?? MCP_OAUTH_REDIRECT_URI));
-/** Where a sign-in landed: a redirect's origin and path, without its query. */
 const landing = (redirectUri: string) => {
   const url = new URL(redirectUri);
   return `${url.origin}${url.pathname}`;
@@ -126,15 +124,10 @@ export function createWorkspaceMcpOAuth(
       const attempt = await service.beginOAuth(workspaceId, userId, integrationId, { sessionId, material });
       const url = new URL(authorization.authorizationUrl);
       url.searchParams.set('state', `${mcpHttpId.parse(workspaceId)}_${attempt.state}`);
-      // A loopback redirect lands on a page that can't load, so the member pastes its address back instead.
       return client.redirectUri
         ? { kind: 'oauth-paste' as const, authorizationUrl: url.href }
         : { kind: 'oauth' as const, authorizationUrl: url.href };
     },
-    /**
-     * Finishes a sign-in from the address the provider redirected to. `landedAt` is that address's origin and path; it
-     * must match the attempt's redirect, so a hosted callback can't finish a loopback sign-in or the reverse.
-     */
     async complete(
       userId: string,
       sessionId: string,

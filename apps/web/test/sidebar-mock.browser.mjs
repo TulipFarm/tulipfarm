@@ -39,10 +39,8 @@ test('sidebar mock has four independent three-item sections and keeps normal lin
     page.on('request', request => {
       if (new URL(request.url()).pathname.startsWith('/v1/')) requests.push(request.url());
     });
-    // Chats and Integrations are plain links; the sections with recent items live in Automate and Data.
     const sections = ['Agents', 'Workflows', 'Tables', 'Files'];
     const nav = page.getByRole('navigation', { name: 'Workspace navigation', exact: true });
-    // Sprout's section list is unnamed, so find it inside the menu item that owns the section's toggle.
     const list = label =>
       nav
         .getByRole('listitem')
@@ -54,7 +52,6 @@ test('sidebar mock has four independent three-item sections and keeps normal lin
     };
     await open();
     const sectionToggle = nav.getByRole('button', { name: 'Collapse Workflows', exact: true });
-    // Sprout keeps section chevrons visible rather than revealing them on hover.
     const chevronOpacity = () => sectionToggle.evaluate(element => getComputedStyle(element).opacity);
     await page.mouse.move(1000, 500);
     assert.equal(await chevronOpacity(), '1', 'chevron is visible at rest');
@@ -119,7 +116,6 @@ test('sidebar mock has four independent three-item sections and keeps normal lin
       [],
       'icon rail hides section expansion controls',
     );
-    // Base UI unmounts the closing panels a frame after the rail state changes.
     await nav.locator('.sprout-sidebar-sub-button').first().waitFor({ state: 'hidden' });
     assert.equal(await nav.locator('.sprout-sidebar-sub-button:visible').count(), 0);
     await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).click();

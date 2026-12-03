@@ -51,14 +51,8 @@ const validation = routeValidation({
 const errors = Object.fromEntries(
   [400, 401, 403, 404, 409, 429, 500, 503].map(status => [status, validation.json(errorSchema)]),
 );
-// Action names come from the model, so only plain identifiers are logged.
 const loggedName = (name: string) => (/^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(name) ? name : 'custom');
 
-/**
- * Buttons and lookups in assistant layouts. An action sends the person's next message, with the action stored beside
- * it, and starts a reply like the composer. A lookup reads tables or members under the viewer's own access; it never
- * starts a reply or calls a model.
- */
 export function registerLayoutInteractions(
   app: FastifyInstance,
   dependencies: {

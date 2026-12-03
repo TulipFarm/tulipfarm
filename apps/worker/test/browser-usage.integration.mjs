@@ -86,7 +86,6 @@ test(
     const chatId = randomUUID();
     const chatSession = browserSessionId(w.id, { conversationId: chatId });
     const chat = chatBrowserMeter(runtime)({ workspaceId: w.id, conversationId: chatId, sessionId: chatSession });
-    // Opened a minute and a half ago and left: charged for the one minute until the host closed it idle.
     await chat.record({
       sessionId: chatSession,
       url: 'about:blank',
@@ -104,14 +103,12 @@ test(
     const { rows } = await db.platform.query(
       `SELECT flow_id, model_id, charged::text FROM ${table('tf_credit_usage')} WHERE model_id='compute-browser' ORDER BY charged, flow_id`,
     );
-    // A browser costs four run steps: 240,000,000,000 pico-USD an hour, so 4,000,000,000 a minute.
     const minute = 4_000_000_000n * creditRates().compute;
     assert.deepEqual(rows, [
       { flow_id: chatId, model_id: 'compute-browser', charged: (minute * 1n).toString() },
       { flow_id: flowId, model_id: 'compute-browser', charged: (minute * 2n).toString() },
     ]);
 
-    // The run's own charges reach its one-credit allowance: no new browser opens.
     await db.platform.query(
       `INSERT INTO ${table('tf_credit_usage')} (id,flow_id,model_id,activity,reserved,charged,pricing_revision) VALUES ($1,$2,'model','agent',$3,$3,'test')`,
       [randomUUID(), flowId, '1000000000000'],

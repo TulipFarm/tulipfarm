@@ -105,7 +105,6 @@ async function harness({ withPosts = true } = {}) {
     if (expected !== undefined) assert.deepEqual(value, expected);
     return value;
   };
-  /** The admin's own LinkedIn profile, which only they may publish to. */
   const channel = async () => {
     const started = await accounts.begin(ws.id, ws.userId, 'admin-session', {
       platform: 'linkedin',

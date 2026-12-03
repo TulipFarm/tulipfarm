@@ -42,8 +42,6 @@ test(
       page.setDefaultTimeout(10000);
       const errors = [];
       page.on('pageerror', error => errors.push(String(error)));
-      // Leaving a chat with an unsent draft asks to confirm (cloud private-conversations.tsx:377); switching scenarios leaves on purpose.
-      // Chromium may finish the navigation before the accept arrives, which reports "No dialog is showing".
       page.on('dialog', dialog =>
         (dialog.type() === 'beforeunload' ? dialog.accept() : dialog.dismiss()).catch(error => {
           if (!String(error).includes('No dialog is showing')) throw error;
@@ -164,7 +162,6 @@ test(
             await canvas().getByText('Check invoice totals', { exact: true }).waitFor();
             await page.goBack();
           } else if (await page.getByRole('dialog', { name: 'Canvas', exact: true }).isVisible()) {
-            // A split narrower than 720px opens the canvas as a sheet beside the sidebar (cloud 51d9a255 #1053, ui canvas.tsx:13,26).
             await canvas().getByRole('button', { name: 'Back to chat', exact: true }).click();
           } else await canvas().getByRole('button', { name: 'Close canvas', exact: true }).click();
           await canvas().waitFor({ state: 'detached' });
@@ -247,7 +244,6 @@ test(
         'Waiting',
         'In progress',
       ]);
-      // Status words are announced but visually hidden; sprout hides them with its own clip rule rather than Tailwind's sr-only class.
       assert.ok(
         await conversation()
           .locator('[data-slot="tool-status-label"]')
@@ -320,7 +316,6 @@ test(
         assert.equal(await canvas().count(), 0);
         await expand();
         await conversation().locator(`[data-tool-id][data-status="${scenario}"]`).waitFor();
-        // The failed reply kept a completed tool, so retrying resumes from it.
         if (scenario === 'failed')
           await conversation().getByRole('button', { name: 'Continue', exact: true }).waitFor();
       }

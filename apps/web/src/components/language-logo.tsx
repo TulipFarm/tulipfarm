@@ -1,4 +1,3 @@
-// Glyphs from Simple Icons (CC0-1.0), https://simpleicons.org.
 const logos = {
   javascript: {
     name: 'JavaScript',
@@ -26,7 +25,6 @@ const logos = {
 
 export type LogoLanguage = keyof typeof logos;
 
-/** A language's logo in its brand colors. The JavaScript and TypeScript squares cut their letters out, so a backing fills them. */
 export function LanguageLogo({ language, size = 18 }: { language: LogoLanguage; size?: number }) {
   const logo = logos[language];
   return (

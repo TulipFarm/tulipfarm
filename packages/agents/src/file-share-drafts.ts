@@ -37,10 +37,6 @@ export function createFileShareDrafts(storage: AgentStorage, workspaceId: string
     return (id: string) => byId.get(id) ?? 'Unnamed member';
   }
 
-  /**
-   * Builds the card for sharing one item with people and teams. People and teams who cannot read every source of the
-   * plan this file documents are left off; anyone who can already open it at the role needs no grant.
-   */
   const read = <T>(actor: HumanActor, operation: (tx: AgentTransaction) => Promise<T>) =>
     storage.transaction(workspaceId, agentCompatibility, async tx => {
       await lockAuthorization(tx, 'read');
@@ -124,10 +120,6 @@ export function createFileShareDrafts(storage: AgentStorage, workspaceId: string
     await requireFileManager(tx, actor, proposal.input.file.id);
   }
 
-  /**
-   * Stale once the item's sharing, the people or teams involved, or anyone's access to the plan's sources changed since
-   * the card was drafted.
-   */
   async function stale(tx: AgentTransaction, actor: HumanActor, proposal: FileShareProposal) {
     const { file, subjects, role, fingerprint, planId } = proposal.input;
     const targets = subjects.map(({ kind, id }) => ({ kind, id }));

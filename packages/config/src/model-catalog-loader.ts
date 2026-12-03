@@ -23,10 +23,6 @@ import {
 import { modelPriceSchema, type ModelPrice } from './model-continuity.ts';
 import { planCatalogModel, planModelOfFamily } from './plan-models.ts';
 
-// Reads the model catalog (MODEL_CATALOG_FILE, MODEL_CATALOG, or the shipped catalog) and works out which of its
-// models this deployment serves with the provider keys it has.
-
-/** The catalog a deployment serves when neither MODEL_CATALOG_FILE nor MODEL_CATALOG is set. */
 export const shippedModelCatalogPath = fileURLToPath(new URL('../catalog/models.json', import.meta.url));
 
 export class ModelCatalogError extends Error {
@@ -36,7 +32,6 @@ export class ModelCatalogError extends Error {
   }
 }
 
-/** Settings the catalog replaced, and what replaces each. Startup fails while one is set. */
 export const removedModelSettings = Object.freeze({
   MODEL_FAMILIES: 'list the models to serve in "models"',
   MODEL_PAUSED_FAMILIES: 'set "paused": true on the model',
@@ -70,7 +65,6 @@ const describeIssues = (error: z.ZodError) =>
 type ReadCatalog = { source: string; catalog: ModelCatalogFile };
 const readCatalogs = new Map<string, ReadCatalog>();
 
-/** The validated catalog the environment names, read once per file path or inline value. */
 export function readModelCatalog(env: Env = process.env): ReadCatalog {
   rejectRemovedSettings(env);
   const file = value(env, 'MODEL_CATALOG_FILE');
@@ -102,58 +96,36 @@ export function readModelCatalog(env: Env = process.env): ReadCatalog {
 
 type BaseUrlProvider = keyof typeof defaultModelEndpoints;
 type BuiltInType = keyof typeof modelProviderDefaults;
-// Paths the request URLs append to these base URLs; a base URL that already ends in one would double it.
 const appendedPaths: Partial<Record<BaseUrlProvider, string>> = { anthropic: '/v1/', google: '/v1beta/' };
 
 export type ServedModelRoute = {
-  /** The route's key in `providers`, or a built-in provider name. */
   readonly provider: string;
   readonly type: ModelProvider;
   readonly model: string;
   readonly apiKeyEnv: string;
   readonly endpointEnv: string;
-  /** Normalized API base URL, checked against MODEL_ENDPOINT_HOSTS. */
   readonly endpoint: string;
 };
 export type ServedModel = Omit<ModelCatalogFileModel, 'pricing'> & {
   readonly pricing: ModelCatalogFileModel['pricing'];
-  /** The first route whose key (and endpoint, where one is required) is set. */
   readonly route: ServedModelRoute;
-  /** Rates of `pricing`; unmetered models record every token category at zero. */
   readonly rates: readonly ModelPrice[];
 };
 export type ServedImageModel = ModelCatalogFileImageModel & {
-  /** The first route whose key (and endpoint, where one is required) is set. */
   readonly route: ServedModelRoute & { readonly api: ImageModelApi };
 };
 export type ServedModelCatalog = {
-  /** Where the catalog came from: `MODEL_CATALOG_FILE=<path>`, `MODEL_CATALOG` or `shipped catalog`. */
   readonly source: string;
   readonly catalog: ModelCatalogFile;
-  /** Served models, in catalog order. */
   readonly models: readonly ServedModel[];
-  /** Models of the catalog left out because no route has its key (`"missingKeys": "skip"`). */
   readonly skipped: readonly string[];
-  /** New chats, new agents and features without a model of their own use this model. */
   readonly defaultModel: ServedModel;
-  /**
-   * The served model `id`: a catalog model, or a model a member's plan lists under the id `planModelFamilyId` derives
-   * (served when the catalog lists a route for that plan; whether the member has it is checked when it runs).
-   */
   model(id: string): ServedModel | undefined;
-  /** The served model with `role`, or null when none has it. */
   role(role: ModelCatalogRole): ServedModel | null;
-  /**
-   * The models that may answer for model `id` when its call fails, in the order to try them: its `fallback`, that
-   * model's `fallback` and so on, then the model with the `fallback` role. Only served, unpaused models other than `id`.
-   */
   fallbacks(id: string): readonly ServedModel[];
-  /** Served image models, in catalog order. */
   readonly imageModels: readonly ServedImageModel[];
   imageModel(id: string): ServedImageModel | undefined;
-  /** The served `"default": true` image model, or null. Another image model never replaces it. */
   readonly defaultImageModel: ServedImageModel | null;
-  /** Startup notes about skipped models and a moved default. */
   readonly warnings: readonly string[];
 };
 
@@ -167,7 +139,6 @@ const unmeteredRates: readonly ModelPrice[] = Object.freeze([
 ]);
 
 function providerOf(catalog: ModelCatalogFile, key: string) {
-  // Plan routes read no variable: each request uses the plan of a member who connected it.
   if (isPlanProvider(key)) return { type: key as ModelProvider, apiKeyEnv: '', endpointEnv: '' };
   const declared = catalog.providers[key];
   const type = (declared?.type ?? key) as ModelProvider;
@@ -180,7 +151,6 @@ function providerOf(catalog: ModelCatalogFile, key: string) {
   };
 }
 
-/** Variable names the catalog reads: provider keys and endpoints, including built-in defaults. */
 export function modelCatalogEnvNames(catalog: ModelCatalogFile): readonly string[] {
   const providers = new Set(
     [...catalog.models, ...catalog.imageModels].flatMap(model => model.routes.map(route => route.provider)),
@@ -199,11 +169,6 @@ const builtInModelVariable =
 
 const servedCatalogs = new WeakMap<ModelCatalogFile, Map<string, ServedModelCatalog>>();
 
-/**
- * The models this deployment serves: every model of the catalog that has a route with its key set (and endpoint, for
- * Azure and OpenAI-compatible providers). Throws when the catalog is invalid, a removed setting is set, a key sits in a
- * public variable, an endpoint is not allowed, or no model can be served.
- */
 export function loadModelCatalog(env: Env = process.env): ServedModelCatalog {
   const { source, catalog } = readModelCatalog(env);
   const names = modelCatalogEnvNames(catalog);
@@ -231,7 +196,6 @@ export function loadModelCatalog(env: Env = process.env): ServedModelCatalog {
     throw new Error(`Invalid server model configuration: ${(error as Error).message}`);
   }
   const fail = (detail: string) => new ModelCatalogError(source, detail);
-  /** The first route of `routes` whose provider has its key (and endpoint) set, and the variables it needs. */
   function firstRoute(at: string, routes: readonly { provider: string; model: string }[]) {
     let route: ServedModelRoute | undefined;
     let routeIndex = -1;
@@ -314,7 +278,6 @@ export function loadModelCatalog(env: Env = process.env): ServedModelCatalog {
     else if (catalog.missingKeys === 'skip') skipped.push(image.id);
     else throw missing(`imageModels.${index}`, image.id, needed);
   }
-  // A plan model runs only for a member who connected that plan, so it cannot be the only model.
   if (!served.some(model => !isPlanProvider(model.route.type)))
     throw fail(
       `no model has a route with its key set; set a provider key such as ${[...new Set(catalog.models.flatMap(model => model.routes.filter(route => !isPlanProvider(route.provider)).map(route => providerOf(catalog, route.provider).apiKeyEnv)))].join(', ')}`,
@@ -359,10 +322,6 @@ export function loadModelCatalog(env: Env = process.env): ServedModelCatalog {
   return result;
 }
 
-/**
- * Capabilities of a provider model (deployment): provider defaults, the catalog model it serves, then `overrides`.
- * Reads the catalog of `process.env`.
- */
 export function modelCapabilities(
   provider: ModelProvider,
   providerModelId: string,
@@ -371,7 +330,6 @@ export function modelCapabilities(
   return resolveModelCapabilities(provider, catalogModel(provider, providerModelId)?.capabilities, ...overrides);
 }
 
-/** Image input limits of a provider model: those of the catalog model it serves, else the defaults. */
 export function modelImageLimits(provider: ModelProvider, providerModelId: string) {
   const limits = catalogModel(provider, providerModelId)?.limits;
   return {

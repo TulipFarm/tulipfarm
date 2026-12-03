@@ -56,11 +56,6 @@ const chat = {
   projectId: null,
 };
 
-/**
- * Opens the chat with a mocked API. `browser` is the browser's state, `started` whether it is running yet, and
- * `handle(path, method, request)` answers extra requests; return `undefined` to fall through. The live stream sends
- * the current state and reconnects after `retry` milliseconds.
- */
 async function openChat(
   {
     browser: initial,
@@ -88,7 +83,6 @@ async function openChat(
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
-  // A blank 1280x800 page stands in for a screencast frame.
   const pixel = await page.evaluate(() => {
     const canvas = Object.assign(document.createElement('canvas'), { width: 1280, height: 800 });
     return canvas.toDataURL('image/jpeg').split(',')[1];
@@ -150,14 +144,12 @@ async function openChat(
       }
       if (path === base && method === 'GET') {
         live.stateReads++;
-        // The browser starts while the panel is waiting for it.
         if (live.refusedStreams.length > 0) live.started = true;
         return route.fulfill({ json: { browser: live.started ? live.state : null } });
       }
       if (path === `${base}/input` && method === 'POST') {
         live.inputRequests++;
         live.inputs.push(...[request.postDataJSON()].flat());
-        // A round trip to the host, during which later inputs wait to go together.
         await new Promise(resolve => setTimeout(resolve, 100));
         return route.fulfill({ json: { ok: true } });
       }
@@ -227,7 +219,6 @@ test(
       const screen = page.getByRole('application', { name: 'Browser screen. Click and type to use the page.' });
       await screen.waitFor();
 
-      // A click at the centre of the screen lands at the centre of the page.
       const box = await screen.boundingBox();
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       await expectInputs(live.inputs, 2);
@@ -237,7 +228,6 @@ test(
       assert.equal(release.event, 'mouseReleased');
       assert.ok(Math.abs(press.x - 640) <= 2 && Math.abs(press.y - 400) <= 2, JSON.stringify(press));
 
-      // Fast typing goes in a few requests, in order, rather than two per key.
       await page.keyboard.type('orchids are lovely', { delay: 5 });
       await expectInputs(live.inputs, 2 + 2 * 'orchids are lovely'.length);
       const typed = live.inputs.filter(input => input.type === 'key' && input.event === 'keyDown');
@@ -321,7 +311,6 @@ test(
 
 test('saved logins sharing a name say who saved them and when', { timeout: 120000 }, async () => {
   const grace = governance.members[1];
-  // Twenty minutes apart at midday UTC, so the same local date in every time zone.
   const mine = { ...savedLogin, createdAt: '2026-11-24T12:00:00.000Z' };
   const mineLater = { ...savedLogin, id: crypto.randomUUID(), createdAt: '2026-11-24T12:20:00.000Z' };
   const graces = {
@@ -446,7 +435,6 @@ for (const running of ['browser.act', 'browser.handoff'])
       };
       await openChat({ browser, started: false, history, opens: false }, async ({ page, live }) => {
         await page.getByText('All browsers for this workspace are in use. I’ll try again shortly.').waitFor();
-        // While the agent waits for a browser, none is open: the chat checks for one but shows nothing.
         await new Promise(resolve => setTimeout(resolve, 4000));
         assert.ok(live.stateReads >= 2, `the chat checked for an open browser (${live.stateReads})`);
         assert.equal(live.refusedStreams.length, 0, 'the panel did not open');
@@ -466,7 +454,6 @@ test(
   'a hand-off streamed for a turn not yet in the history opens the browser only once one exists',
   { timeout: 120000 },
   async () => {
-    // The refusal's receipt hasn't been saved, so the completed event alone says nothing about whether a browser opened.
     const handoff = {
       turnId: '6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9d',
       generation: 0,
@@ -530,7 +517,6 @@ test(
         await expectInputs(live.inputs, 2);
         assert.equal(await page.getByRole('dialog').count(), 0, 'no save prompt while the sign-in is still asked for');
 
-        // The agent sees the member signed in and moves on.
         live.state = {
           ...live.state,
           url: 'https://shop.example/account',

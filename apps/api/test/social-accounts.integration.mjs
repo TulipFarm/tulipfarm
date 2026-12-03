@@ -153,7 +153,6 @@ test('PRODUCT 1-11 routes require a session and the trusted origin', async () =>
 test('PRODUCT 1-11 routes fail closed without a configured service', async () => {
   assert.equal(socialAccounts(undefined, {}), null);
   assert.equal(socialChannels(null, runtime), null);
-  // No INTEGRATION_CREDENTIAL keyring: no credentials can be sealed, so no service.
   assert.equal(socialAccounts(runtime, {}), null);
   const ws = await db.create();
   const app = Fastify();
@@ -216,7 +215,6 @@ test('PRODUCT 7 and 8: begin, callback, reconnect and disconnect over HTTP', asy
     const started = await request({ method: 'POST', url: `${base}/accounts/begin`, payload: begin }, 200);
     const state = new URL(started.authorizationUrl).searchParams.get('state');
     assert.ok(state.startsWith(ws.id));
-    // A different session cannot complete the attempt.
     await request(
       { url: `/v1/social/oauth/callback?code=c&state=${state}`, headers: { cookie: 'session=outsider' } },
       404,
@@ -233,7 +231,6 @@ test('PRODUCT 7 and 8: begin, callback, reconnect and disconnect over HTTP', asy
     assert.equal(location.searchParams.get('outcome'), 'connected');
     assert.equal(location.searchParams.get('platform'), 'linkedin');
     assert.equal(browser.body.includes('access-token'), false);
-    // The state is single use, and a replay reveals nothing about the attempt.
     await request({ url: `/v1/social/oauth/callback?code=platform-code&state=${state}` }, 404, {
       error: 'account-not-found',
     });
@@ -279,7 +276,6 @@ test('exit check, PRODUCT 9-11: channels are added by managers, granted separate
     const state = new URL(started.authorizationUrl).searchParams.get('state');
     await request({ url: `/v1/social/oauth/callback?code=platform-code&state=${state}` }, 200);
     const accountId = started.attemptId;
-    // A personal connection has no shared grants to edit.
     await request({ url: `${base}/accounts/${accountId}/grants` }, 404, { error: 'account-not-found' });
 
     const reachable = await request({ url: `${base}/accounts/${accountId}/channels` }, 200);
@@ -287,7 +283,6 @@ test('exit check, PRODUCT 9-11: channels are added by managers, granted separate
       reachable.map(item => item.platformChannelId),
       ['linkedin-profile'],
     );
-    // Discovery adds nothing.
     await request({ url: `${base}/channels` }, 200, []);
     await request({ url: `${base}/accounts/${accountId}/channels`, headers: { cookie: 'session=outsider' } }, 404, {
       error: 'account-not-found',
@@ -325,7 +320,6 @@ test('exit check, PRODUCT 9-11: channels are added by managers, granted separate
     );
     assert.equal(updated.version, channel.version + 1);
     assert.deepEqual(updated.grants.publish, grants.publish);
-    // The same edit from a stale read is refused.
     await request({ method: 'PUT', url: `${base}/channels/${channel.id}/grants`, payload: grants }, 409, {
       error: 'channel-conflict',
     });

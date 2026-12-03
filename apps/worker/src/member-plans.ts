@@ -10,7 +10,6 @@ export {
   type PlanCredentials,
 } from '@tulipfarm/agents/member-plans';
 
-/** The member a turn's model calls run for; null for Slack and other turns without a member, which use workspace shares. */
 export async function turnCaller(runtime: ConversationRuntime, fence: ReplyFence) {
   try {
     const requester = await runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
@@ -23,7 +22,6 @@ export async function turnCaller(runtime: ConversationRuntime, fence: ReplyFence
   }
 }
 
-/** The plan account the turn's member picked to answer first, if any. */
 export function turnPreferredPlan(runtime: ConversationRuntime, fence: ReplyFence) {
   return runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
     turnPlanConnection(tx, fence.conversationId, fence.turnId),

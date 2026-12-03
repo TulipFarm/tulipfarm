@@ -13,7 +13,6 @@ import {
 
 const id = '22222222-2222-4222-8222-222222222222';
 const session = { user: { id, email: 'reader@example.test' }, session: { id: 'current-session' } };
-// Token-authenticated: the public REST API and MCP server, registered only with workspace storage.
 const publicApiOperations = [
   'publicListTablesV1',
   'publicDescribeTableV1',

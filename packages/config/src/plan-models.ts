@@ -8,10 +8,6 @@ import {
   type PlanProvider,
 } from './model-catalog-file.ts';
 
-// Every model a member's plan or BYOK API key lists is offered as its own model family, without needing a static
-// entry in models.json. Its id is derived from the provider and model id, so chats and preferences keep it across
-// restarts and deployments.
-
 const familyPrefixes: Readonly<Record<PlanProvider, string>> = Object.freeze({
   chatgpt: 'chatgpt-',
   claude: 'claude-plan-',
@@ -23,10 +19,6 @@ const familyPrefixes: Readonly<Record<PlanProvider, string>> = Object.freeze({
   'byok-openai-compatible': 'byok-compat-',
 });
 
-/**
- * Historical short family IDs from before plan models moved off models.json. Kept so existing chats and saved agents
- * stored with these IDs continue to resolve to their plan and model.
- */
 const legacyPlanFamilies: Readonly<Record<string, { readonly provider: PlanProvider; readonly model: string }>> =
   Object.freeze({
     'chatgpt-sol': { provider: 'chatgpt', model: 'gpt-6.1-sol' },
@@ -41,7 +33,6 @@ const legacyPlanFamilies: Readonly<Record<string, { readonly provider: PlanProvi
     'copilot-gpt-luna': { provider: 'copilot', model: 'gpt-6-luna' },
   });
 
-/** Limits for a plan or BYOK model when neither the provider nor the catalog reports limits. */
 export const planModelDefaultLimits: Readonly<
   Record<PlanProvider, { readonly maxInputTokens: number; readonly maxOutputTokens: number }>
 > = Object.freeze({
@@ -55,10 +46,7 @@ export const planModelDefaultLimits: Readonly<
   'byok-openai-compatible': Object.freeze({ maxInputTokens: 128_000, maxOutputTokens: 16_384 }),
 });
 
-// Provider model ids a subscription family id can carry: lowercase words joined by single dots or hyphens. A dot
-// becomes "--", which such an id never contains, so the family id decodes back to exactly one model id.
 const encodableModel = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
-// BYOK model slugs can also contain "/", "_", ":" (e.g. OpenRouter "anthropic/claude-sonnet-4:beta").
 const encodableByokModel = /^[a-z0-9][a-z0-9./_:-]*$/;
 const maxFamilyId = 100;
 
@@ -85,10 +73,6 @@ function connectionTag(connectionId: string | null | undefined): string | null {
   return /^[0-9a-f]{8}$/.test(hex) ? hex : null;
 }
 
-/**
- * The family id of `model` on `provider`, or null when the id can't carry it, such as Copilot's `auto`.
- * For `byok-openai-compatible`, pass `connectionId` so models from different custom endpoints stay distinct families.
- */
 export function planModelFamilyId(provider: PlanProvider, model: string, connectionId?: string | null): string | null {
   if (model === 'auto') return null;
   if (isByokProvider(provider)) {
@@ -104,10 +88,6 @@ export function planModelFamilyId(provider: PlanProvider, model: string, connect
   return id.length <= maxFamilyId ? id : null;
 }
 
-/**
- * The provider, model, and optional 8-hex custom connection prefix a family id from `planModelFamilyId` (or a legacy
- * plan id) names, or null for any other id.
- */
 export function planModelOfFamily(
   familyId: string,
 ): { provider: PlanProvider; model: string; connectionPrefix?: string } | null {
@@ -133,10 +113,6 @@ export function planModelOfFamily(
   return null;
 }
 
-/**
- * Returns all equivalent family IDs for `familyId` (itself plus any legacy short alias or derived canonical ID),
- * so workspace availability / disable policies apply consistently across legacy and derived plan family IDs.
- */
 export function equivalentPlanFamilyIds(familyId: string): readonly string[] {
   const ids = new Set<string>([familyId]);
   const legacy = legacyPlanFamilies[familyId];
@@ -155,10 +131,6 @@ export function equivalentPlanFamilyIds(familyId: string): readonly string[] {
   return [...ids];
 }
 
-/**
- * A provider model id in the form plans and the model's own API both reduce to; they differ in small ways, such as
- * `claude-sonnet-4.5` and `claude-sonnet-4-5-20250929`.
- */
 export const comparableProviderModel = (model: string) =>
   model
     .toLowerCase()
@@ -167,14 +139,12 @@ export const comparableProviderModel = (model: string) =>
 
 const acronyms: Readonly<Record<string, string>> = Object.freeze({ gpt: 'GPT', ai: 'AI', gemini: 'Gemini' });
 
-/** A readable, versioned name from a provider model id: `claude-opus-5-5` is Claude Opus 5.5, `gpt-6.1-sol` GPT-6.1 Sol. */
 export function planModelNameFromId(model: string): string {
   const words: string[] = [];
   const tokens = model.split('-').filter(token => token && !/^\d{8}$/.test(token));
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index]!;
     if (/^\d{1,2}$/.test(token) && words.length && /^\d+(?:\.\d+)*$/.test(words.at(-1)!.split('-').at(-1)!)) {
-      // A version split by hyphens, such as 5-5 in claude-opus-5-5.
       words[words.length - 1] += `.${token}`;
       continue;
     }
@@ -188,10 +158,6 @@ export function planModelNameFromId(model: string): string {
   return words.join(' ') || model;
 }
 
-/**
- * The name people see for a plan model: the provider's own name without notes in parentheses, such as "(Internal
- * only)", or one derived from the model id when the provider gave none or a name without its version.
- */
 export function planModelName(model: string, label?: string | null): string {
   const named = (label ?? '')
     .replace(/\s*\([^()]*\)/g, '')
@@ -220,12 +186,10 @@ const planVendors: Readonly<Record<PlanProvider, string>> = Object.freeze({
   'byok-openai-compatible': 'openai-compatible',
 });
 
-/** Member plans and BYOK API key providers are always offered dynamically without needing static entries in models.json. */
 export function catalogOffersPlan(_catalog: ModelCatalogFile, provider: PlanProvider) {
   return isPlanProvider(provider);
 }
 
-/** The catalog family that runs `model` on `provider`'s plan, if the catalog names one. */
 export function catalogPlanFamily(catalog: ModelCatalogFile, provider: PlanProvider, model: string) {
   return catalog.models.find(
     family =>
@@ -240,11 +204,6 @@ export type DiscoveredModelMetadata = {
   connectionId?: string | null;
 };
 
-/**
- * The catalog entry for `model` on `provider` (a member's subscription plan or BYOK API key). Uses provider-reported
- * metadata when present, borrows ratings/vision from any matching deployment entry, and falls back to per-provider
- * safe defaults. Always unmetered and selectable.
- */
 export function planCatalogModel(
   catalog: ModelCatalogFile,
   provider: PlanProvider,

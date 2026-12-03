@@ -232,7 +232,6 @@ test(
         });
         await page.mouse.move(0, 0);
         await manual.hover();
-        // :hover restarts the animation on a later style recalculation, so wait for it instead of reading once.
         await shine.evaluate(
           element =>
             new Promise((resolve, reject) => {

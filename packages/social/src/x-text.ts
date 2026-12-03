@@ -1,8 +1,3 @@
-// X counts posts with its published twitter-text v3 configuration
-// (https://github.com/twitter/twitter-text/blob/master/config/v3.json and
-// https://docs.x.com/fundamentals/counting-characters): text is NFC-normalized,
-// each link counts as 23, each emoji (including ZWJ and modifier sequences) as 2,
-// code points in the ranges below as 1, and every other code point as 2.
 export const xTextWeights = {
   scale: 100,
   defaultWeight: 200,
@@ -17,9 +12,6 @@ export const xTextWeights = {
 
 export const xTextLimits = { standard: 280, premium: 25000 } as const;
 
-// twitter-text recognises bare domains against a TLD list. This matches any
-// dotted host with an alphabetic TLD instead, so a token such as `notes.txt`
-// counts as a link here; that can only make the count stricter than X's.
 const link =
   /(?:https?:\/\/|www\.)[^\s]+|(?<![\p{L}\p{N}@._-])(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+[a-z]{2,63}(?:\/[^\s]*)?(?![\p{L}\p{N}@_-])/giu;
 const trailing = /[.,;:!?'")\]]+$/u;
@@ -43,7 +35,6 @@ function plainWeight(text: string) {
   return weight;
 }
 
-/** The weighted length X applies to `text`, in characters. */
 export function xWeightedLength(text: string): number {
   const normalized = text.normalize('NFC');
   let weight = 0;

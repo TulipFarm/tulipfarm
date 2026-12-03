@@ -44,7 +44,6 @@ try {
     activityAt: workspace.createdAt,
     createdAt: workspace.createdAt,
   };
-  // One membership for the whole session: a changed membership id means access was revoked.
   const membershipId = randomUUID();
   const messages = [];
   const sends = [];
@@ -60,7 +59,6 @@ try {
     else if (path === '/v1/auth/update-user') json = { status: true };
     else if (path === '/v1/workspaces') json = [workspace];
     else if (path === '/v1/workspaces/acme') json = workspace;
-    // The workspace route reads the caller's membership and treats a 404 as not found (cloud router.tsx:402-409).
     else if (path.endsWith('/governance/me'))
       json = {
         membershipId,
@@ -74,7 +72,6 @@ try {
     else if (request.method() === 'PUT' && path.includes('/messages/')) {
       const body = request.postDataJSON();
       sends.push(body);
-      // The dropped send never reaches the server, so a re-read can't confirm it and the outcome stays uncertain.
       if (drop) {
         drop = false;
         await route.abort('failed');
@@ -110,7 +107,6 @@ try {
   await modelOption(page, 'DeepSeek V4 Flash').click();
   await page.getByLabel('Message', { exact: true }).fill('Show my events for today.');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
-  // An unconfirmed send keeps the exact command; checking its status finds it missing and replays it unchanged.
   await page
     .getByText(
       "We couldn't confirm your message was sent. Check your connection, then try again. Trying again won't send it twice.",
@@ -125,7 +121,6 @@ try {
     'The model could not produce a valid answer or tool request. Retry uses the original model. To use another model, select it and send a new message.';
   assert.equal(await page.getByRole('alert').filter({ hasText: error }).count(), 1);
   await modelPicker(page).click();
-  // Chat composer model options show only the family label, without credit rates (cloud 9725b0ba features/chat/composer.tsx:296).
   await modelOption(page, 'Kimi K2.6').click();
   await page.getByRole('button', { name: 'Retry reply', exact: true }).click();
   await page.getByRole('button', { name: 'Stop reply', exact: true }).waitFor();

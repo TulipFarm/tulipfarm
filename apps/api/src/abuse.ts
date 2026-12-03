@@ -16,7 +16,6 @@ const authPolicy: Policy = { name: 'auth', max: 120, windowMs: 60_000 };
 const authWritePolicy: Policy = { name: 'auth-write', max: 30, windowMs: 60_000 };
 const emailIpPolicy: Policy = { name: 'email-ip', max: 5, windowMs: 60_000 };
 const emailPolicy: Policy = { name: 'email-recipient', max: 3, windowMs: 900_000 };
-// Password sign-in and sign-up send no email; these bound password guessing per address and per client.
 const passwordIpPolicy: Policy = { name: 'password-ip', max: 10, windowMs: 60_000 };
 const passwordPolicy: Policy = { name: 'password-account', max: 10, windowMs: 900_000 };
 const passwordPaths = new Set(['/v1/auth/sign-in/email', '/v1/auth/sign-up/email']);
@@ -26,7 +25,6 @@ const webhookWorkspacePolicy: Policy = { name: 'workflow-webhook-workspace', max
 const webhookPolicy: Policy = { name: 'workflow-webhook', max: 120, windowMs: 60_000 };
 const webhookSourcePolicy: Policy = { name: 'workflow-webhook-source', max: 60, windowMs: 60_000 };
 const webhookTarget = z.object({ workspaceId: idSchema, workflowId: idSchema });
-/** Public webhook receivers: the workflow URL kept for a migrated webhook trigger, and each trigger's own URL. */
 export const workflowWebhookOperations: ReadonlySet<string> = new Set([
   'receiveWorkflowWebhookV1',
   'receiveWorkflowTriggerWebhookV1',
@@ -74,7 +72,6 @@ function staleSignature(status: number, payload: unknown) {
   }
 }
 const refused = new WeakMap<FastifyRequest, string>();
-/** The webhook budget that refused a delivery before its handler ran, if any. Only the per-workflow budget is spent by verified deliveries alone. */
 export const webhookRefusal = (request: FastifyRequest) => refused.get(request);
 
 export function createAbuseLimiter(pool: Pool, secret: string) {
@@ -173,7 +170,6 @@ export function registerAbuseHooks(
       return true;
     } catch {
       app.log.error({ policy: policy.name, failOpen }, 'Abuse protection unavailable');
-      // Session reads must not block public entry when the limiter store is unavailable; writes stay fail-closed.
       if (failOpen) {
         refused.delete(reply.request);
         return true;
@@ -192,8 +188,6 @@ export function registerAbuseHooks(
     if (workflowWebhookOperations.has(request.routeOptions.schema?.operationId ?? '')) {
       const target = webhookTarget.safeParse(request.params);
       if (!target.success) return;
-      // Only a delivery whose key passed spends the workflow and workspace budgets, so a sender without the key cannot exhaust them.
-      // Every attempt spends its source budget before the authorization lock and gets it back once the key is accepted.
       const delivery = {
         workflow: `${target.data.workspaceId}:${target.data.workflowId}`,
         workspace: target.data.workspaceId,
@@ -234,8 +228,6 @@ export function registerAbuseHooks(
   app.addHook('onSend', async (request, reply, payload) => {
     const delivery = deliveries.get(request);
     deliveries.delete(request);
-    // The handler answers 404 for a wrong key or an unknown workflow; a body rejected before the handler never reached the key check.
-    // A captured signed request keeps a valid signature, so an expired or replayed one is no more trusted than a wrong key.
     if (
       !delivery?.reachedHandler ||
       reply.statusCode === 404 ||

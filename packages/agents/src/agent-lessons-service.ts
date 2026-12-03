@@ -28,7 +28,6 @@ export class AgentLessonError extends Error {
   }
 }
 
-/** The view of a book, without the source run of each lesson: that run may belong to another member. */
 function view(book: AgentLessonBook): AgentLessonsView {
   return {
     lessons: book.lessons.map(({ id, kind, text, at }) => ({ id, kind, text, confirmedAt: at })),
@@ -37,7 +36,6 @@ function view(book: AgentLessonBook): AgentLessonsView {
   };
 }
 
-/** The Lessons tab: people who can edit a saved agent read, edit and delete what it learned, and dismiss suggestions. */
 export function createAgentLessons(runtime: AgentStorage) {
   async function editable(workspaceId: string, user: string | HumanActor, agentId: string) {
     try {
@@ -68,7 +66,6 @@ export function createAgentLessons(runtime: AgentStorage) {
   return {
     read: (workspaceId: string, user: string | HumanActor, agentId: string) =>
       keep(async () => view(await (await editable(workspaceId, user, agentId)).read())),
-    /** Replaces a lesson's text. Edited text gets the same privacy check as learned text. */
     async edit(workspaceId: string, user: string | HumanActor, agentId: string, lessonId: string, input: unknown) {
       const text = cleanLessonText(agentLessonEditSchema.parse(input).text);
       if (lessonLeak(text)) throw new AgentLessonError('lesson-private');

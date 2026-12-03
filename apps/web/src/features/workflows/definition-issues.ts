@@ -76,7 +76,6 @@ function problem(issue: z.core.$ZodIssue, stepLabel: (index: number) => string |
   return `${where}: ${fix}`;
 }
 
-/** Turns schema issues into one readable line per problem, naming the step and what to fix. */
 export function definitionProblems(
   error: unknown,
   stepLabel: (index: number) => string | undefined = () => undefined,

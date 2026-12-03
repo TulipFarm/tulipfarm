@@ -112,7 +112,6 @@ try {
           grants: [],
         });
       else if (path.endsWith('/invitations')) json = [];
-      // The archived shelf loads alongside the list; these states exercise the current list only.
       else if (path.endsWith('/workflows') && new URL(route.request().url()).searchParams.has('archived')) json = [];
       else if (path.endsWith('/workflows')) {
         if (workflowsState === 'loading')
@@ -214,7 +213,6 @@ try {
       const box = await page.getByRole('heading', { level: 1 }).evaluate(node => {
         const rect = node.getBoundingClientRect();
         const css = getComputedStyle(node);
-        // The top bar title starts with the page's back link when it has one.
         const lead = node.closest('[aria-label="Workspace header"] > div')?.firstElementChild ?? node;
         return {
           left: lead.getBoundingClientRect().left,
@@ -225,7 +223,6 @@ try {
       });
       layout.push({ path, ...box });
       if (!before) {
-        // DESIGN.md: inside the shell, PageHeader puts a 13px title in the 44px top bar.
         assert.equal(box.fontSize, '13px', `${path} page title`);
         assert.equal(box.fontWeight, '500', `${path} title weight`);
         assert.equal(box.left, layout[0].left, `${path} shares the standard column`);
@@ -244,7 +241,6 @@ try {
       await page.getByRole('heading', { name: 'Workflows could not load' }).waitFor();
       const failedBeforeRetry = failedWorkflowReads;
       await page.getByRole('button', { name: 'Retry loading', exact: true }).click();
-      // A retried read makes three attempts (lib/query/policy.ts:16); the next answer must not reach this retry.
       for (const deadline = Date.now() + 10_000; failedWorkflowReads < failedBeforeRetry + 3;) {
         assert.ok(Date.now() < deadline, `Retry made ${failedWorkflowReads - failedBeforeRetry} of 3 workflow reads`);
         await new Promise(resolve => setTimeout(resolve, 50));
@@ -252,8 +248,6 @@ try {
       await page.getByRole('heading', { name: 'Workflows could not load' }).waitFor();
       workflowsState = 'ready';
       await page.getByRole('button', { name: 'Retry loading', exact: true }).click();
-      // Cloud 4a3eb8e3 #1021 moved workflow drafts to chat; a failed refresh keeps the last checked list (pages/workflows.tsx:142-143).
-      // Reads no longer refetch on window focus (lib/query/client.ts:40).
       await page.getByRole('heading', { name: 'No workflows yet' }).waitFor();
       workflowsState = 'error';
       await page.getByRole('button', { name: 'Refresh workflows', exact: true }).click();

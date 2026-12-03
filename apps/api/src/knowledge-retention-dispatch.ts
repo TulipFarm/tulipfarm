@@ -7,7 +7,6 @@ import { isFeatureEnabled, recordDispatchSkip } from '@tulipfarm/observability';
 import { backgroundSweep, readyWorkspaces } from './background-sweep.ts';
 import type { createTemporalClient } from './temporal.ts';
 
-/** Retention is measured in days, so each workspace is checked for expired Knowledge only every 15 minutes. */
 export const knowledgeRetentionIntervalMs = 15 * 60_000;
 const page = 100;
 
@@ -30,7 +29,6 @@ export async function startKnowledgeRetentionWorkflow(
   }
 }
 
-/** Starts a workspace's retention purge when it has removed Knowledge whose retention has passed. */
 export function registerKnowledgeRetentionDispatch(
   app: FastifyInstance,
   dependencies: {

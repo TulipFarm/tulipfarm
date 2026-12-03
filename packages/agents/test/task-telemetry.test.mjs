@@ -321,7 +321,6 @@ test('task telemetry reports actual transitions without private data or replay d
         failCommit = true;
         await assert.rejects(operation(), /resume commit rollback/);
         assert.equal(events.length, before);
-        // Restore the fixture state to model the database's transaction rollback.
         receipt = undefined;
         digest = undefined;
         task.status = initialStatus;

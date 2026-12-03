@@ -18,7 +18,6 @@ import { fakeKeep } from '../fake-keep.mjs';
 import { applyCommonMigrations, inTransaction } from '../../../workspace-storage/src/provisioning.ts';
 import { workspaceTableMigrations } from '../../../workspaces/src/table-migrations.ts';
 
-// These tests exhaust workspace balances, so they fund work from the credit account as a billing extension would.
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 test('Bud persists one private thread, consent, undo, and quiet nudges per membership', { timeout: 60000 }, async t => {
@@ -404,7 +403,6 @@ test('a preference saved in the earlier memory can no longer be undone over Keep
   const { conversationId } = await bud.command(w.id, w.userId, { kind: 'open' });
   const live = await memory.save(w.id, w.userId, { content: 'Kept in Keep.', expectedRevision: 0 });
   const id = randomUUID();
-  // The earlier memory counted revisions 1, 2, 3, so a saved receipt's revision can match a live Keep revision.
   await db.platform.query(
     `INSERT INTO ${table('tf_bud_preferences')}
       (id,membership_id,conversation_id,turn_id,topic,question,value,status,expected_revision,saved_revision,previous_content)

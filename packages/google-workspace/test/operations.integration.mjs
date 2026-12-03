@@ -360,7 +360,6 @@ test('provider credential reflections never enter persisted outcomes', async () 
   }
 });
 
-// #509 commits `succeeded` inside the credential transaction, so only a credential rollback leaves the outcome unknown.
 test('provider success followed by credential rollback is outcome-unknown, while a later result transaction failure keeps the committed success', async () => {
   const f = await fixture();
   try {
@@ -908,7 +907,6 @@ const sheetWrite = {
   values: [['Reviewed']],
   valueInputOption: 'RAW',
 };
-/** A created spreadsheet whose Drive `version` the test moves, standing in for a person editing it in Google Sheets. */
 async function versionedSheet(f) {
   const state = { version: '10', reads: [], writes: 0, onRead: null, onWrite: null };
   f.provider(async () => Response.json({ spreadsheetId: 'sheet-made' }));

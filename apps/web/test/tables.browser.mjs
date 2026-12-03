@@ -402,7 +402,6 @@ try {
           proposalControlSchema.parse(body);
         }
         await delay(150);
-        // A lost request that was never recorded keeps the proposal pending, so the outcome stays unknown.
         if (dropDecision) {
           dropDecision = false;
           return route.abort('failed');
@@ -685,7 +684,6 @@ try {
         activityAt: workspace.createdAt,
         createdAt: workspace.createdAt,
       };
-    // Links to people open Members; this workspace's Members table holds none of the rows these tests link to.
     else if (path === `/v1/workspaces/${workspace.id}/workspace-members`)
       json = {
         tableId: membersTableId,
@@ -697,7 +695,6 @@ try {
     else return route.fulfill({ status: 404, json: { error: 'unavailable' } });
     return route.fulfill({ json });
   });
-  // At phone width the header actions collapse into the ⋯ menu instead of covering the table name.
   await page.goto(`${origin}/acme/tables/${tableId}`);
   const headerViews = page.getByRole('tablist', { name: 'Views', exact: true });
   await page.setViewportSize({ width: 375, height: 812 });
@@ -734,7 +731,6 @@ try {
     if (process.env.TABLE_UI_SCREENSHOTS)
       await page.screenshot({ path: `${process.env.TABLE_UI_SCREENSHOTS}/table-header-375-${view.toLowerCase()}.png` });
   }
-  // The table remembers its last view, so return to the grid the later steps use.
   await headerViews.getByRole('tab', { name: 'Table', exact: true }).click();
   await page.getByRole('button', { name: 'More table options', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Change fields in chat', exact: true }).waitFor();
@@ -746,7 +742,6 @@ try {
   await page.keyboard.press('Escape');
   await page.goto(`${origin}/acme/chat/${chatId}`);
   const card = page.getByRole('region', { name: 'Table change proposal' });
-  // A proposal whose status is unknown stays compact in the transcript until it is opened for review.
   await page.getByRole('button', { name: 'Review changes', exact: true }).click();
   await card.getByText('Could not load tables', { exact: true }).waitFor();
   assert.equal(await card.getByRole('button', { name: /^Approve/ }).count(), 0);
@@ -769,7 +764,6 @@ try {
   assert.deepEqual(effectRequests.slice(0, 2), [-1, 19]);
   await card.getByRole('button', { name: 'Previous effects' }).click();
   await card.getByText('First subject', { exact: true }).last().waitFor();
-  // Pending schema proposals stay in chat until the user clicks Open schema.
   assert.equal(
     await page.getByRole('button', { name: 'Close canvas' }).count(),
     0,
@@ -778,7 +772,6 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await card.getByRole('button', { name: 'Open schema' }).click();
   const schema = page.getByRole('figure', { name: 'Schema diagram for Change Support tickets table' });
-  // Sprout's schema diagram names each table node as a group (@tulipfarm/sprout/schema-diagram), not a region.
   await schema.getByRole('group', { name: 'Support tickets table' }).waitFor();
   await schema.getByRole('group', { name: 'Customers table' }).getByText('Existing', { exact: true }).waitFor();
   assert.equal(await schema.locator('.react-flow__edge').count(), 1, 'The relationship draws one link');
@@ -972,7 +965,6 @@ try {
   assert.equal(await card.getByText('First subject', { exact: true }).count(), 0);
   assert.equal(await card.getByText(digest, { exact: true }).count(), 1);
   await page.reload();
-  // A decided proposal stays compact in the transcript until it is opened for review.
   await page.getByRole('button', { name: 'Review changes', exact: true }).click();
   await card.getByText(/History values expired/).waitFor();
   assert.equal(effectRequests.length, effectCountBeforeRedaction);
@@ -1048,7 +1040,6 @@ try {
   await page.getByText('No archived tables match “missing”', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Archived', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.equal(await sortTables.textContent(), 'Most records', 'Reload keeps the sort');
-  // An archived table's page says so; only people who can manage its fields are offered Unarchive.
   await page.goto(`${origin}/acme/tables/${archivedTableId}`);
   const archivedPanel = page.getByText('This table is archived', { exact: true });
   await archivedPanel.waitFor();
@@ -1073,7 +1064,6 @@ try {
     { method: 'PUT', body: { expectedRevision: 'e'.repeat(40) } },
     { method: 'GET', body: null },
   ]);
-  // An address that names no table, or is not a table id at all, is not found rather than pending or offline.
   await page.goto(`${origin}/acme/tables/${randomUUID()}`);
   const tableNotFound = page.getByText('Table not found', { exact: true });
   await tableNotFound.waitFor();
@@ -1154,7 +1144,6 @@ try {
     await page.getByRole('menuitem', { name, exact: true }).click();
     await page.getByRole('dialog', { name, exact: true }).waitFor();
   };
-  // The grid holds this one record, and its actions are named after its changing values.
   const rowAction = async item => {
     await page
       .getByRole('region', { name: 'Support tickets', exact: true })
@@ -1192,7 +1181,6 @@ try {
   assert.equal(schemaCursors.at(-1), executionId);
   await schemas.getByRole('button', { name: 'Previous schema history', exact: true }).click();
   schemaSecondPage = false;
-  // Only the latest completed change offers a revert; older ones explain the order, and a revert links to its original.
   schemaEntries = [
     {
       ...schemaEntry,
@@ -1235,7 +1223,6 @@ try {
   await page.goto(`${origin}/acme/tables`);
   await page.getByText('Support tickets', { exact: true }).click();
   await page.getByRole('heading', { name: 'Support tickets', exact: true }).waitFor();
-  // A refused archive keeps the table open and says what blocks it.
   await page.getByRole('button', { name: 'More table options', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Archive table', exact: true }).click();
   const archiveDialog = page.getByRole('alertdialog', { name: /^Archive .+\?$/ });
@@ -1495,7 +1482,6 @@ try {
   const retryDeletedRefresh = deletedPanel.getByRole('button', { name: 'Retry refresh', exact: true });
   await deletedPanel.getByRole('button', { name: 'Refresh deleted rows', exact: true }).click();
   await retryDeletedRefresh.click();
-  // Retry stays hidden while the read and its automatic retries run; the server recovers only after they fail.
   await retryDeletedRefresh.waitFor({ state: 'hidden' });
   await retryDeletedRefresh.waitFor();
   deletedStatus = 200;
@@ -1546,7 +1532,6 @@ try {
   await deletedPanel.getByRole('button', { name: 'Check access again', exact: true }).click();
   await deletedPanel.getByText('No deleted rows on this page', { exact: true }).waitFor();
   await closePanel();
-  // Distinct saved/applied revisions and source-redacted metadata remain honest.
   savedDefinition = {
     ...schemaEntry,
     revision: 'b'.repeat(40),
@@ -1739,7 +1724,6 @@ try {
     /^Help me change the fields of the “[^”]+” table \(table ID [0-9a-f-]{36}, current revision [^)]+\)\. /,
     'The edit handoff names the table and its current revision without copy and paste',
   );
-  // An accepted archive waits for the worker, then leaves the table for the list.
   archiveRefusal = null;
   await page.goto(`${origin}/acme/tables/${tableId}`);
   await page.getByRole('button', { name: 'More table options', exact: true }).click();

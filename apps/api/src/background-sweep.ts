@@ -11,14 +11,9 @@ type Sweep = {
   intervalMs?: number | undefined;
 };
 
-/**
- * Every tick reads each ready workspace, so the database load grows with tick rate times workspace count.
- * Use the default only where a person waits on the sweep to start work; recovery and sync sweeps use the slower tiers.
- */
 export const sweepIntervals = { waiting: 2000, recovery: 10_000, sync: 30_000 } as const;
 const maxFailureBackoffMs = 60_000;
 
-/** Wait after `failures` consecutive failed runs: 4 s, 8 s, 16 s, 32 s, then 60 s at the default interval. */
 export function sweepFailureBackoffMs(failures: number, intervalMs: number = sweepIntervals.waiting) {
   return failures < 1 ? 0 : Math.min(intervalMs * 2 ** failures, maxFailureBackoffMs);
 }
@@ -40,8 +35,6 @@ export function backgroundSweeps(app: FastifyInstance, sweeps: readonly Sweep[],
     const intervalMs = sweep.intervalMs ?? sweepIntervals.waiting;
     const observation = createBackgroundJob(sweep.job, intervalMs / 1000);
     let pending: Promise<void> | undefined;
-    // While the database is failing, a sweep that retried every tick would keep queueing for
-    // pool connections that requests need, so consecutive failures back off.
     let failures = 0;
     let resumeAt = 0;
     function tick() {

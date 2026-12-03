@@ -1,4 +1,3 @@
-// Drives a real Chromium against a local site. Needs Playwright's Chromium, or CHROMIUM_EXECUTABLE_PATH.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
@@ -16,7 +15,6 @@ const pages = {
     </form>
     <a href="/popup" target="_blank">Open help</a>`,
   '/popup': `<!doctype html><title>Help</title><p>Help centre</p>`,
-  // Adds and removes many iframes, and starts a slow download in one that is removed once the file starts.
   '/churn': `<!doctype html><title>Churn</title>
     <button onclick="churn()">Churn frames</button>
     <button onclick="framedPopup()">Open framed popup</button>
@@ -40,7 +38,6 @@ const pages = {
     </script>`,
   '/framed-popup': `<!doctype html><title>Framed popup</title>
     ${Array.from({ length: 10 }, (_, i) => `<iframe srcdoc="frame ${i}"></iframe>`).join('')}`,
-  // Starts a download in an iframe and removes the iframe as soon as the server starts sending the file.
   '/frame-download': `<!doctype html><title>Frame download</title>
     <button onclick="start()">Download in a frame</button>
     <script>
@@ -77,12 +74,9 @@ const pages = {
 
 let site;
 let origin;
-/** Responses held until a framed download starts. */
 const downloadStarted = [];
-/** Endless downloads the browser stopped, by path. */
 const stopped = [];
 let internal;
-// Requests that reached the site under its other name, localhost, which limited sessions must never reach.
 const otherSiteHits = [];
 before(async () => {
   internal = createServer((_request, response) => {
@@ -110,7 +104,6 @@ before(async () => {
         </script>`,
       );
     }
-    // An allowed site that sends the page, or one of its images, on to another site.
     if (url.pathname === '/to-other' || url.pathname === '/to-other-image') {
       response.writeHead(302, { location: `http://localhost:${site.address().port}${url.pathname}-landing` });
       return response.end();
@@ -188,7 +181,6 @@ before(async () => {
       });
       return response.end(Buffer.alloc(4096, 1));
     }
-    // Endless downloads with no length, one fast and one slow, that stop only when the browser does.
     if (url.pathname === '/stream.bin' || url.pathname === '/slow.bin') {
       response.writeHead(200, {
         'content-type': 'application/octet-stream',
@@ -198,8 +190,6 @@ before(async () => {
       const stream = () => setInterval(() => response.write(Buffer.alloc(fast ? 64 * 1024 : 1, 1)), fast ? 5 : 200);
       let timer;
       if (url.search === '?frame') {
-        // Removing the iframe before the browser turns the response into a download cancels the load instead,
-        // so the page waits, as with /trickle.bin, and the stream stays small until then.
         response.write(Buffer.alloc(1024, 1));
         timer = setTimeout(() => {
           for (const waiting of downloadStarted.splice(0)) waiting.end();
@@ -215,7 +205,6 @@ before(async () => {
       });
       return;
     }
-    // A download that sends a kilobyte at once and then one every 200 ms, so it passes 8 KiB after about 1.5 s.
     if (url.pathname === '/trickle.bin') {
       response.writeHead(200, {
         'content-type': 'application/octet-stream',
@@ -225,7 +214,6 @@ before(async () => {
       let sent = 1;
       const timer = setInterval(() => {
         response.write(Buffer.alloc(1024, 1));
-        // The page removes the iframe once the browser has had time to turn the response into a download.
         if (++sent === 2) for (const waiting of downloadStarted.splice(0)) waiting.end();
       }, 200);
       response.on('close', () => {
@@ -234,7 +222,6 @@ before(async () => {
       });
       return;
     }
-    // One address that streams endlessly to a browser with the "big" cookie and sends a small file to any other.
     if (url.pathname === '/shared.bin') {
       response.writeHead(200, {
         'content-type': 'application/octet-stream',
@@ -317,9 +304,7 @@ test('the agent fills a form and the person takes over to tick a box', async t =
 
   const events = [];
   const unsubscribe = await host.subscribe(sessionId, event => events.push(event.type));
-  // The person clicks the terms label through the live view, in viewport pixels.
   const [x, y] = [300, 440];
-  // Inputs sent together run in order: the press, then the release.
   await host.input(
     sessionId,
     ['mousePressed', 'mouseReleased'].map(event => ({
@@ -337,7 +322,6 @@ test('the agent fills a form and the person takes over to tick a box', async t =
   assert.ok(events.includes('state'));
   assert.ok(events.includes('frame'));
 
-  // The agent's next step ends the wait and learns a person used the page.
   result = await host.act(sessionId, { action: 'snapshot' });
   assert.equal(result.state.needsPerson, null);
   assert.match(result.notice, /A person clicked or typed in this browser/);
@@ -390,7 +374,6 @@ test('a session limited to listed sites opens only their pages, while their page
     `Blocked http://localhost:${site.address().port}: this browser can only open 127.0.0.1.`,
   );
   assert.notEqual(blocked.state.title, 'Sign up');
-  // Opening the session again does not lift the limit.
   await host.open(sessionId);
   const again = await host.act(sessionId, { action: 'navigate', url: `http://localhost:${site.address().port}/` });
   assert.match(again.notice ?? '', /can only open/);
@@ -501,7 +484,6 @@ test('a workspace’s extra sessions wait in line, first come first served, whil
   const order = [];
   const third = host.open(session(3), undefined, workspace).then(state => order.push(state.sessionId));
   const fourth = host.open(session(4), undefined, workspace).then(state => order.push(state.sessionId));
-  // Another workspace and an open session never wait.
   await host.open(session(5), undefined, other);
   assert.equal((await host.open(session(1), undefined, workspace)).sessionId, session(1));
   assert.deepEqual(order, []);
@@ -529,7 +511,6 @@ test('a session that waits too long is told its place in line, and leaving the l
     assert.equal(error.message, 'All 2 browsers for this workspace are in use. This step is number 1 in line.');
     return true;
   });
-  // Nobody is left in line, so the next session opens as soon as a browser closes.
   await host.close(session(1));
   assert.equal((await host.open(session(5), undefined, workspace)).sessionId, session(5));
   assert.equal(host.size(), 2);
@@ -578,11 +559,9 @@ test('a saved login carries a site’s cookies and storage into a new session', 
   const exported = await host.siteState(next, site);
   assert.deepEqual(exported.origins[0].localStorage, [{ name: 'cart', value: '3 items' }], 'the load marker stays out');
 
-  // Asked to sign in again, the loaded login has signed out until a person uses the browser.
   let state = await host.needsPerson(next, { reason: 'Sign in again to continue.', signIn: site });
   assert.equal(state.signIn, site);
   assert.deepEqual(state.logins, [{ id: login, site, signedOut: true }]);
-  // An agent step with no one using the browser ends the wait, but the login stays signed out.
   result = await host.act(next, { action: 'snapshot' });
   assert.equal(result.state.signIn, null);
   assert.deepEqual(result.state.logins, [{ id: login, site, signedOut: true }]);
@@ -644,7 +623,6 @@ test('a secret is typed only into sign-in fields on its own site and never shown
   const notes = ref(page.snapshot, /textbox "Notes"/);
   const framed = ref(page.snapshot, /textbox "Frame password"/);
   const submit = ref(page.snapshot, /button "Sign in"/);
-  // Quotes, a backslash, an apostrophe, non-ASCII letters, a run of spaces and " #" make the snapshot escape it.
   const secret = { username: 'ada@example.com', password: `"DUMMY\\Secret" it's é ü  #x` };
   const fields = (username, password) => [
     { ref: username, kind: 'username', value: secret.username },
@@ -690,7 +668,6 @@ test('a secret is typed only into sign-in fields on its own site and never shown
   const later = await host.act(sessionId, { action: 'snapshot' });
   assert.equal(later.snapshot.includes('DUMMY'), false);
   assert.equal(later.screenshot, undefined);
-  // A page can draw the secret anywhere, such as in CSS content, so screenshots stay off for the whole session.
   const away = await host.act(sessionId, { action: 'navigate', url: `${origin}/account` });
   assert.equal(away.screenshot, undefined);
   assert.match(away.notice, /accessibility snapshot still works/);
@@ -748,7 +725,6 @@ test('a download is held for the agent once, and one over the size limit is refu
   result = await host.act(sessionId, { action: 'click', ref: ref(result.snapshot, /link "Download archive"/) });
   assert.equal(result.downloads, undefined);
   assert.match(result.notice ?? '', /"big.bin" was not saved: files are limited to 0 MiB/);
-  // Opening a file's address directly downloads it instead of failing the step.
   result = await host.act(sessionId, { action: 'navigate', url: `${origin}/report.csv` });
   assert.equal(result.downloads?.[0]?.name, 'report.csv');
 });
@@ -796,7 +772,6 @@ test('the agent uploads a file only into a file input', async t => {
     Buffer.from('Total: 42'),
   );
   assert.match(result.snapshot, /invoice: invoice.txt text\/plain Total: 42/);
-  // A styled upload button with its input hidden inside it.
   result = await host.upload(
     sessionId,
     { name: 'photo.txt', mediaType: 'text/plain', ref: ref(result.snapshot, /button "Upload photo"/) },
@@ -886,7 +861,6 @@ test('removed frames are forgotten after a minute while a download one started i
   assert.match(done.notice ?? '', /"trickle.bin" was not saved: files are limited to 0 MiB/);
   assert.ok(stopped.includes('/trickle.bin'), 'the browser stopped receiving it');
 
-  // A closed tab's own iframes get no removal events of their own, and are forgotten with it.
   const opened = await host.act(sessionId, { action: 'navigate', url: `${origin}/churn` });
   await host.act(sessionId, { action: 'click', ref: ref(opened.snapshot, /button "Open framed popup"/) });
   while (host.trackedFrames() < before + 11) await new Promise(resolve => setTimeout(resolve, 10));

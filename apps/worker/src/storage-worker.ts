@@ -17,7 +17,6 @@ import { createTableExecution } from '@tulipfarm/tables/execution';
 import { tableExecutionAccess } from './table-access.ts';
 import { createTableCleanupMaintenance } from './table-cleanup.ts';
 
-// Bare package names in TULIPFARM_EXTENSIONS resolve from this app.
 await startExtensions('storage-worker', { resolve: specifier => import.meta.resolve(specifier) });
 const telemetry = startTelemetry(readBuildInfo('storage-maintenance', new URL('../version.json', import.meta.url)));
 

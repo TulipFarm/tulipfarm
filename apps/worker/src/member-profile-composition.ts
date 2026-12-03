@@ -27,7 +27,6 @@ export function createMemberProfileComposition(options: Parameters<typeof create
   function tick() {
     if (running) return;
     running = (async () => {
-      // Each job records its own failure; an unavailable fan-out must not stop admission catch-up.
       await Promise.allSettled([dispatchJob.run(projection.dispatch), projectionJob.run(sweep)]);
     })().finally(() => {
       running = undefined;

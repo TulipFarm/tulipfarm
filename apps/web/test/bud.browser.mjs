@@ -28,7 +28,6 @@ test(
     try {
       const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
       page.setDefaultTimeout(30000);
-      // The Bud launcher sits bottom-right over Send on mobile; move it as a user would by dragging.
       await page.addInitScript(() => localStorage.setItem('tulipfarm:bud-corner', 'bottom-left'));
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -37,7 +36,6 @@ test(
       const launcher = page.getByRole('button', { name: /Open quick chat$/ }).locator('[data-slot="agent-mark"]');
       const portrait = marks.and(page.locator(':not(button) > span > [data-slot="agent-mark"]'));
       await page.getByRole('heading', { level: 2 }).waitFor();
-      // A new chat greets with text only; Bud is the launcher until the chat has a reply.
       assert.equal(await marks.count(), 1, 'only the launcher Bud');
       assert.equal(await launcher.count(), 1);
       assert.equal(await portrait.count(), 0);

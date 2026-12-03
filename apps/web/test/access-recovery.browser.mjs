@@ -117,7 +117,6 @@ try {
   await installTurnstileFixture(context);
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
-  // Vite compiles the app on first load, which can take longer than any later step.
   page.setDefaultNavigationTimeout(60000);
   page.on('pageerror', error => errors.push(String(error)));
   page.on('dialog', dialog => dialog.accept());
@@ -151,7 +150,6 @@ try {
     }
   anonymous = false;
   await page.goto(`${origin}/${workspace.slug}/members`);
-  // Teams is the inactive tab while All members is open.
   const tab = page.getByRole('tablist', { name: 'Members sections' }).getByRole('tab', { name: 'Teams', exact: true });
   await tab.waitFor();
   for (const theme of ['light', 'dark']) {
@@ -168,7 +166,6 @@ try {
         ctx.fillRect(0, 0, 1, 1);
         return [...ctx.getImageData(0, 0, 1, 1).data];
       };
-      // The tab list is transparent, so measure against the nearest painted background behind it.
       let painted = el.parentElement;
       while (painted && rgb(getComputedStyle(painted).backgroundColor)[3] === 0) painted = painted.parentElement;
       const foreground = rgb(getComputedStyle(el).color),
@@ -226,7 +223,6 @@ try {
   await page.getByRole('button', { name: 'Actions for Ben', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Make Ben an admin', exact: true }).click();
   await dialog.getByRole('button', { name: 'Make admin', exact: true }).click();
-  // An unconfirmed role change must not claim that nothing changed.
   await dialog.getByText('We couldn’t confirm this change. Close this to see why.', { exact: true }).waitFor();
   const roleAttempt = writes().at(-1);
   assert.deepEqual(
@@ -240,7 +236,6 @@ try {
   await page.getByLabel('New team name').fill('Draft operations');
   await page.getByRole('button', { name: 'Create team', exact: true }).click();
   const create = page.getByRole('dialog', { name: 'Create a team' });
-  // The dialog covers the page's explanation, so it says where to find it.
   await create.getByText('We couldn’t confirm Draft operations was created. Close this to see why.').waitFor();
   const attempt = writes().at(-1);
   await create.getByRole('button', { name: 'Cancel', exact: true }).click();

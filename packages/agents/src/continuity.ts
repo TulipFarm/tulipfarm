@@ -38,10 +38,8 @@ import { recordModelUsage } from '@tulipfarm/workspace-storage/model-usage';
 import { modelCallTimeoutMs } from '@tulipfarm/config/timeouts';
 
 type Input = Parameters<AgentModel>[0];
-/** The member a run works for, whose plan a plan model answers on; null when the run works for no member. */
 export type RunMember = { workspaceId: string; membershipId: string | null };
 export type ModelContinuity = {
-  /** The bundle to admit `familyId` under: the server's, or a plan model's own. */
   activeBundle: (
     workspaceId: string,
     familyId?: string,
@@ -65,18 +63,10 @@ export type ModelContinuity = {
     member: RunMember,
   ) => Promise<InferenceResult>;
   budgetPicoUsd: (workspaceId: string) => string | Promise<string>;
-  /** The family of an agent that has none, or whose family the server no longer serves: the catalog default. */
   defaultFamily?: (workspaceId: string, agentId: string, definitionRevision: string) => string | undefined;
-  /** True for a family the operator paused: closed to new agents and chats, still served for existing ones. */
   paused?: (familyId: string) => boolean;
-  /**
-   * The catalog's fallback chain for a family, in the order to try: used when the workspace has never set a fallback
-   * rule for it. Without it, only workspace rules name a fallback.
-   */
   fallbacks?: (familyId: string) => readonly string[];
-  /** What an image costs a resolution that reads images, or null when it does not; absent, no route reads images. */
   imageInput?: (resolution: ResolvedModel) => { imageInputTokens: number; maxImageBytes: number } | null;
-  /** The served catalog that admission pins a run's image models from; without it, runs are admitted unpinned. */
   imageCatalog?: ServedModelCatalog;
 };
 const amount = z.string().regex(/^(0|[1-9]\d{0,29})$/);
@@ -88,7 +78,6 @@ const bindingSchema = z.object({
   policyRevision: z.number().int().nonnegative(),
   primaryLastDisabledRevision: z.number().int().nonnegative().default(0),
   fallbackLastDisabledRevision: z.number().int().nonnegative().default(0),
-  /** Whether the fallback came from the workspace rule or, with no rule, the catalog's fallback chain. */
   fallbackSource: z.enum(['workspace', 'catalog']).default('workspace'),
 });
 const generationSchema = z.object({
@@ -127,10 +116,6 @@ const errorClass = (reason: string | undefined): ModelErrorClass =>
       ? modelFailureClasses[reason as keyof typeof modelFailureClasses]
       : 'unknown';
 const fallbackEligible = (reason: string | undefined) => fallbackEligibleClasses.has(errorClass(reason));
-/**
- * A failure of the primary model that goes to the fallback straight away: one retrying this model cannot fix, or a rate
- * limit that asks for more than a short wait. Other transient failures are first retried once on the same model.
- */
 const switchNow = (reason: string | undefined, retryAfterMs: number | null | undefined) =>
   reason === 'rate-limit'
     ? !retryRateLimitedModel(retryAfterMs)
@@ -171,7 +156,6 @@ export async function admitGeneration(
   const active = await config.activeBundle(workspaceId, family);
   const bundle = modelBundleSchema.parse(active.bundle);
   const activationRevision = z.number().int().nonnegative().parse(active.activationRevision);
-  // An agent on a family the server no longer serves moves to the default family.
   const requested =
     family !== undefined && bundle.mapping.families.some(item => item.id === family)
       ? family
@@ -185,10 +169,8 @@ export async function admitGeneration(
   let primary = resolve(requested);
   if (primary.familyId !== requested || !(await config.allowed(workspaceId, primary)))
     throw new AgentError('model-route-unavailable', 503);
-  // A plan model runs on the member's plan or not at all: it has no fallback and no paused replacement.
   const plan = isPlanProvider(primary.route.provider);
   const policy = await rule(tx, requested);
-  // A paused family hands an existing agent to its workspace fallback, when that family can run it, for the whole run.
   const replacementAvailability =
     !plan && config.paused?.(requested)
       ? availability.find(
@@ -223,7 +205,6 @@ export async function admitGeneration(
       !(await config.allowed(workspaceId, fallback)))
   )
     throw new AgentError('model-route-unavailable', 503);
-  // A workspace that never set a rule for the family uses the first available model of the catalog's fallback chain.
   const catalogFallback = !plan && policy.revision === 0 && primary.familyId === requested;
   if (catalogFallback)
     for (const familyId of config.fallbacks?.(requested) ?? []) {
@@ -327,7 +308,6 @@ export async function permitted(
   if (role === 'primary') return true;
   const current = await rule(tx, generation.binding.primary.familyId);
   if (current.revision !== generation.binding.policyRevision) return false;
-  // A catalog fallback stays valid until the workspace sets a rule of its own for the family.
   return generation.binding.fallbackSource === 'catalog'
     ? generation.binding.fallback?.familyId === resolution.familyId
     : current.target_family_id === resolution.familyId;
@@ -360,11 +340,6 @@ function reservation(resolution: ResolvedModel, date: string, trustedBundle: Mod
   return maximum.toString();
 }
 
-/**
- * An input's size for context fit and credit holds. Instruction bytes count as tokens, as before. A task's file content
- * counts as chat counts it: text at the estimate for fit and its bytes for the hold, and each image at the model's
- * catalog bound rather than its base64. Null when the input has images and the resolution does not read them.
- */
 function inputSize(config: ModelContinuity, resolution: ResolvedModel, input: Input) {
   const { files, ...rest } = input;
   const bytes = Buffer.byteLength(JSON.stringify(rest), 'utf8');
@@ -415,7 +390,6 @@ export async function claimAttempt(
     return null;
   }
   if (generation.next_at > now) return null;
-  // A failure another model can fix, but retrying this one cannot, goes to the fallback straight away.
   const skip =
     previous?.role === 'primary' &&
     switchNow(previous.outcome?.reason, previous.outcome?.retryAfterMs) &&
@@ -519,12 +493,10 @@ export async function claimAttempt(
   return { attempt: attemptSchema.parse(result.rows[0]), dispatchDeadline: lease.getTime() - 2000 };
 }
 
-/** Reports usage metered by `settleAttempt` to the registered usage sinks, after its transaction commits. */
 export function reportUsage(workspaceId: string, usage: MeteredUsage | null) {
   if (usage) void recordUsage({ ...usage, workspaceId, at: new Date() });
 }
 
-/** Settles a model attempt. `onMetered` receives the usage once the attempt settles at a known cost; report it after the transaction commits. */
 export async function settleAttempt(
   tx: AgentTransaction,
   config: ModelContinuity,
@@ -569,7 +541,6 @@ export async function settleAttempt(
     usage = { kind: 'unknown', reason: 'invalid' };
     cost = { kind: 'unknown', reason: 'invalid' };
   }
-  // A request the provider never answered was not charged by it.
   const definitiveCharge =
     result.kind === 'failure' && (result.dispatch === 'not-started' || result.status === null)
       ? '0'
@@ -659,7 +630,6 @@ export async function settleAttempt(
   return true;
 }
 
-/** Records a call on a member's plan as a plan call for the Usage page, as chats record theirs. It costs no credits. */
 async function recordPlanUsage(
   tx: AgentTransaction,
   attempt: Attempt,
@@ -688,7 +658,6 @@ async function recordPlanUsage(
       id: attempt.id,
       activity: row.activity,
       flowId: row.flow_id,
-      // The member comes from the run's flow, as for other agent calls.
       membershipId: null,
       agentId: row.agent_id,
       modelId: attempt.resolution.modelId,
@@ -705,10 +674,6 @@ async function recordPlanUsage(
   ]);
 }
 
-/**
- * Records what the fallback did for a run's model call, with the chat reply's `model_fallback` outcomes: `used` or
- * `failed` when a fallback attempt settles, `not_configured` or `not_eligible` when a primary failure ends the run.
- */
 async function noteFallback(tx: AgentTransaction, generation: Generation, attempt: Attempt, result: InferenceResult) {
   const { binding } = generation;
   if (attempt.role === 'fallback') {
@@ -733,7 +698,6 @@ async function noteFallback(tx: AgentTransaction, generation: Generation, attemp
   if (result.kind === 'success' || result.reason === 'cancelled') return;
   const primary = { ...telemetryRoute(binding.primary), errorClass: errorClass(result.reason) };
   if (!binding.fallback) {
-    // A transient failure of the first attempt is retried on the same model before the run gives up.
     if (!transient.has(result.reason) || attempt.ordinal >= 2) recordModelFallback('not_configured', primary);
   } else if (!transient.has(result.reason) && !fallbackEligible(result.reason))
     recordModelFallback('not_eligible', primary, telemetryRoute(binding.fallback));

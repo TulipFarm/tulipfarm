@@ -8,10 +8,6 @@ import { objectStorageClient } from '@tulipfarm/workspaces/object-storage';
 import type { AppRouteDependencies } from './apps.ts';
 import type { createTemporalClient } from './temporal.ts';
 
-/**
- * App storage, source cache and publisher from the environment, or null without an apps bucket. The platform pool is
- * read late because the API opens it while it registers routes.
- */
 export function appHostingFromEnvironment(env: NodeJS.ProcessEnv, platform: () => Pick<Pool, 'query'> | undefined) {
   const bucket = env.TULIPFARM_OBJECT_STORAGE_APPS_BUCKET;
   if (!bucket) return null;
@@ -28,7 +24,6 @@ export function appHostingFromEnvironment(env: NodeJS.ProcessEnv, platform: () =
   return {
     publisher,
     repositories: appRepositories({ root: join(tmpdir(), 'tulipfarm-api-apps'), storage: { client, bucket } }),
-    // A registered publisher can serve its sites elsewhere, so the domain is known without a host-header publisher.
     domain: publisher ? domain : undefined,
     sites: sites && domain ? { publisher: sites, domain } : undefined,
   };

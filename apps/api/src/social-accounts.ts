@@ -107,7 +107,6 @@ const statuses = {
   'settlement-unconfirmed': 409,
 } as const satisfies Record<SocialError['code'], number>;
 
-/** The workspace a request concerns: from the path, or from the OAuth state on the callback. */
 function requestWorkspace(request: FastifyRequest) {
   const params = z.object({ workspaceId: z.uuid() }).safeParse(request.params);
   if (params.success) return params.data.workspaceId;
@@ -115,7 +114,6 @@ function requestWorkspace(request: FastifyRequest) {
   return query.success ? query.data.state.slice(0, 36) : null;
 }
 
-/** Social connection routes, including the OAuth callback. */
 export function registerSocialAccounts(
   app: FastifyInstance,
   auth: Pick<ReturnType<typeof registerAuth>['auth'], 'api'>,
@@ -492,7 +490,6 @@ export function registerSocialAccounts(
       async (request, reply) => {
         const { posts, userId } = postContext(request);
         const body = prepareBodySchema.parse(request.body);
-        // Only a chat origin reaches this route; its conversation is the post's source.
         if (body.origin.kind !== 'conversation') return reply.code(400).send({ error: 'invalid-request' });
         return posts.prepare(workspaceParams.parse(request.params).workspaceId, userId, body, {
           dependencies: [{ kind: 'private-conversation', conversationId: body.origin.conversationId }],

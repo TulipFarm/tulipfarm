@@ -18,7 +18,6 @@ import { securityServerOptions } from '../src/security.ts';
 import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 
-// The credits route reads the balance through the registered gate.
 await registerExtension(creditAccountExtension, { app: 'api', env: {} });
 
 test(

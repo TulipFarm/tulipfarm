@@ -65,7 +65,6 @@ test(
     await assert.rejects(b.session('192.0.2.80'), error => error.statusCode === 429);
     await first.query('DELETE FROM app.api_rate_limits');
     for (let i = 0; i < 30; i++) {
-      // Expire only the minute bucket; the daily bucket survives both processes.
       await first.query(
         "UPDATE app.api_rate_limits SET expires_at = now() WHERE expires_at < now() + interval '2 minutes'",
       );

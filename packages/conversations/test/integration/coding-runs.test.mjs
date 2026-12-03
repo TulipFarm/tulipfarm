@@ -18,7 +18,6 @@ import { conversationFixture } from '../fixture.mjs';
 const call = { tool: 'coding.run', repository: 'octo/app', task: 'Fix the failing test', agent: 'codex' };
 const digest = 'd'.repeat(64);
 
-/** A chat whose reply asks for one coding run, with an executor that resumes it the way the worker does. */
 async function codingChat(t) {
   const f = await conversationFixture();
   t.after(() => f.close());
@@ -124,7 +123,6 @@ test(
     assert.equal((await decide(actor, runId, decision)).view.status, 'approved', 'a retried command replays');
     await assert.rejects(decide(actor, runId, { ...decision, commandId: randomUUID() }), CodingRunDecisionConflict);
 
-    // The worker that saw the decision is gone; a new runtime and executor read it from the database.
     const restarted = f.createRuntime();
     t.after(() => restarted.close());
     assert.equal(await executor(restarted).process(work), 'idle');

@@ -64,7 +64,6 @@ function missingAccessMessage(missingScopes: readonly string[]) {
   );
 }
 
-/** The Drive upload a document proposal reviews; contentBase64 is empty when only the operation kind matters. */
 export function documentUpload(document: z.infer<typeof googleDocumentSchema>, contentBase64 = ''): GoogleOperation {
   return {
     kind: 'drive.files.upload',
@@ -82,7 +81,6 @@ const invalidProposal = (message: string) =>
   googleToolErrorSchema.parse({ provider: 'google-workspace', untrusted: true, error: 'invalid-operation', message });
 const maximumUploadBytes = 1_048_576;
 
-/** A rendered upload stays out of model context; the review card offers the file itself. */
 function withoutUploadContent(data: unknown): unknown {
   const parsed = z
     .object({ operation: z.object({ contentBase64: z.string() }).loose() })
@@ -228,7 +226,6 @@ export async function requireGoogleAgentOwner(
   return actor;
 }
 
-/** `files` reads the images a document spec places; without it, a spec with images is refused. */
 export async function invokeGoogleTool(
   runtime: Runtime,
   factory: GoogleOperationsFactory | undefined,

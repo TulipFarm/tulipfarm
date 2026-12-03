@@ -77,7 +77,6 @@ function fakeFeed(workspaceId, ids, fail, { action = 'deliver', batch = true } =
       },
       recordFailure: async (workspace, document, error, kind) => {
         failures.push({ document, error, kind });
-        // Like the feed: a timeout counts as Keep being busy until it repeats on the same document.
         if (kind !== 'busy') return kind;
         const count = (timeouts.get(document) ?? 0) + 1;
         timeouts.set(document, count);

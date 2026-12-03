@@ -13,23 +13,17 @@ export const guideLimits = {
   concurrent: 8,
 } as const;
 
-/**
- * The per-turn budget of the guide's model, priced from the model catalog: the model with the public-guide role, else
- * the default model. It does not depend on provider keys; without a served guide model the guide is off anyway.
- */
 export function guideBudget(env: NodeJS.ProcessEnv = process.env) {
   const { models } = readModelCatalog(env).catalog;
   const model = models.find(item => item.roles.includes('public-guide')) ?? models.find(item => item.default);
   if (model?.pricing === 'unmetered') return { turnMicroUsd: 0, dailyTurns: 2000 };
   const prices = model?.pricing;
   if (!prices?.length) return { turnMicroUsd: 0, dailyTurns: 0 };
-  // UTF-8 bytes bound text tokens; reserve overhead for message framing. Never refund an attempted turn.
   const turnMicroUsd = Math.ceil(
     2 * (guideLimits.modelInputBytes + 1024) * Math.max(...prices.map(rate => rate.usdPerMillionTokens.input)) +
       (guideLimits.outputTokens + guideLimits.classifierTokens) *
         Math.max(...prices.map(rate => rate.usdPerMillionTokens.output)),
   );
-  // An unmetered family costs nothing, so only the turn cap applies.
   const dailyTurns = turnMicroUsd ? Math.min(2000, Math.floor(guideLimits.dailyBudgetMicroUsd / turnMicroUsd)) : 2000;
   return { turnMicroUsd, dailyTurns };
 }

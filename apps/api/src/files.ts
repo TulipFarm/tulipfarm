@@ -64,7 +64,6 @@ const shareBody = z.strictObject({ subject: fileSubjectSchema, role: fileRoleSch
 const destinationBody = z.strictObject({ parentId: uuidSchema.nullable() });
 const moveBody = destinationBody.extend({ fingerprint: moveFingerprintSchema });
 const trashBody = z.strictObject({ trashed: z.boolean() });
-/** The HTTP status of each Files domain error, shared by every route that calls the Files service. */
 export const fileErrorStatus: Record<FileError['code'], number> = {
   conflict: 409,
   'invalid-move': 409,
@@ -127,8 +126,6 @@ export function registerFiles(
     routes.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_request, body, done) =>
       done(null, body),
     );
-    // The response's `close` fires whether it finished or the sender left. Fastify's onRequestAbort misses a sender
-    // that leaves after its body arrived, and onResponse never runs for a destroyed socket, so neither can free the slot.
     const transfers = new Set<FastifyRequest>();
     const transferOperations = new Set([
       'uploadFileV1',
@@ -342,7 +339,6 @@ export function registerFiles(
         const { workspaceId, fileId } = itemParams.parse(request.params);
         const input = uploadQuery.parse(request.query);
         if (!Buffer.isBuffer(request.body)) throw new FileError('size');
-        // A sender that disconnects before the response cancelled the upload, so the file must not commit.
         const sender = new AbortController();
         if (reply.raw.destroyed || request.raw.aborted) sender.abort();
         else

@@ -346,7 +346,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       },
       [{ id: 'review', kind: 'human', prompt: 'Review imported row', timeoutSeconds: 3600 }],
     );
-    // An import page writes its rows in one transaction, so their history entries share one change time.
     await runtime.transaction(w.id, { minimum: migrations.length, maximum: migrations.length }, async tx => {
       const generation = await activeGeneration(tx, tableId);
       for (let index = 0; index < 130; index++)
@@ -806,7 +805,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       'an update leaves file values and changed file fields out of the run',
     );
 
-    // JSON escapes each control character as six bytes, so a 10,000-character body outgrows the 32 KiB run input.
     const huge = '\u0001'.repeat(10000);
     const titled = await launch({
       kind: 'row',

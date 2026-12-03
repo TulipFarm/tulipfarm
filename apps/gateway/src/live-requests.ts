@@ -1,28 +1,18 @@
 import type { AppId, AppReleaseId } from '@tulipfarm/apps';
 import type { LiveAppRequest, RequestHandle } from '@tulipfarm/apps/store';
 
-/** The app a visitor request is for. */
 export type ServedApp = { readonly workspaceId: string; readonly appId: AppId };
 
-/** Where the gateway records the visitor requests it is serving, so an app's server can read data during one. */
 export type LiveRequestStore = {
-  /** The release serving the app now when an admin has approved at least one of its data views, otherwise null. */
   readonly dataRelease: (app: ServedApp) => Promise<AppReleaseId | null>;
   readonly mint: (request: LiveAppRequest) => Promise<RequestHandle>;
-  /** False once the request has expired or closed. */
   readonly renew: (handle: RequestHandle) => Promise<boolean>;
   readonly close: (handle: RequestHandle) => Promise<void>;
   readonly sweep: () => Promise<number>;
 };
 
-/** One visitor request's handle. `handle` settles before the request is relayed; null means relay without one. */
 export type LiveRequest = { readonly handle: Promise<RequestHandle | null>; readonly close: () => void };
 
-/**
- * Opens a live request for a visitor request: reads the serving release, mints a handle for it and renews it every
- * `renewMs` until `close` or until `gone` reports the visitor's connection has ended. A failure leaves the request
- * without a handle. A request closed or gone before the mint settles gets no handle, and the minted one is closed.
- */
 export function openLiveRequest(
   store: LiveRequestStore,
   app: ServedApp,

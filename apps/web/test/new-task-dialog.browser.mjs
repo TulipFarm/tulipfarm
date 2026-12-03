@@ -5,8 +5,6 @@ import { membership } from './chat-query.fixture.mjs';
 import { startBuiltApp, builderBrowserOptions, captureBrowserFailure } from './built-app.fixture.mjs';
 import { tableId, tasksApi, teammate, teammatePhoto, until } from './tasks.fixture.mjs';
 
-// The new task dialog: compact chips with the creator as Reporter, a reminder for the assignee set right after the
-// task is created, Create more to keep the dialog open for the next task, and ⌘/Ctrl+Enter to create.
 const server = await startBuiltApp();
 const { origin } = server;
 const api = tasksApi();
@@ -38,12 +36,10 @@ try {
   const title = dialog.getByRole('textbox', { name: 'Task title' });
   const description = dialog.getByRole('textbox', { name: 'Description' });
 
-  // A reminder goes to a person assignee.
   await chip('Reminder: Reminder').click();
   await page.getByText('Reminders go to the assignee. Assign the task to a person first.').waitFor();
   await page.keyboard.press('Escape');
   await chip('Assignee: Assignee').click();
-  // Every member is listed, not only the person assigning, each with their Members table photo.
   const teammateOption = page.getByRole('option', { name: teammate.name });
   await teammateOption.locator(`img[src$="${teammatePhoto}"]`).waitFor();
   await page.getByRole('option', { name: 'Ada' }).click();
@@ -76,7 +72,6 @@ try {
   assert.deepEqual(reminder.schedule, { kind: 'weekdays', time: '08:30' });
   assert.equal(reminder.timeZone, await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone));
 
-  // Create more keeps the dialog open and empty for the next task.
   await until(async () => (await title.inputValue()) === '', 'The title clears for the next task');
   assert.equal(await description.inputValue(), '');
   assert.equal(await dialog.isVisible(), true);

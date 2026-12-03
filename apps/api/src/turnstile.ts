@@ -38,7 +38,6 @@ export function turnstileConfig() {
   return siteKey && secretKey ? { siteKey, secretKey } : null;
 }
 
-// A null config means Turnstile is not configured: challenges are skipped.
 export function createTurnstileVerifier(
   config: ReturnType<typeof turnstileConfig>,
   webOrigin: string,

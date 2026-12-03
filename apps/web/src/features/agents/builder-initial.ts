@@ -5,7 +5,6 @@ import { TableRequestError } from '@/features/tables/request-state';
 import type { agentApi } from './api';
 import type { BuilderInitial } from './builder-draft';
 
-/** Loads the setup to continue: a chat draft handed to the builder, or the agent's own saved setup draft. */
 export function useBuilderInitial(
   api: ReturnType<typeof agentApi>,
   workspaceId: string,
@@ -52,7 +51,6 @@ export function useBuilderInitial(
   });
 }
 
-/** Records that the requester continued an undecided chat setup draft in the builder, so the chat stops offering it for review. */
 export async function continueChatDraft(workspaceId: string, handoff: { chatId: string; draftId: string }) {
   const chat = conversationApi(workspaceId, () => {});
   const view = await chat.draft(handoff.chatId, handoff.draftId, AbortSignal.timeout(15000));

@@ -1,6 +1,3 @@
-// Prints a one-time password reset link for an instance without an email transport.
-// Source checkout: pnpm auth:reset-password <email>
-// Self-host: docker compose exec api node --env-file=/run/tulipfarm/api.env dist/auth-reset-password.js <email>
 import '@tulipfarm/config/load-secret-files';
 import { parseArgs } from 'node:util';
 import { Pool } from 'pg';

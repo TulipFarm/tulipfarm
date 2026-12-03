@@ -29,10 +29,6 @@ const copilotUser = z
   })
   .loose();
 
-/**
- * The premium requests left on the GitHub Copilot plan of `token` this period, from the Copilot user endpoint GitHub's
- * own clients read. Null when GitHub does not say, the plan is unlimited, or it bills by usage instead of a count.
- */
 export async function copilotPremiumRequests(
   token: string,
   fetcher: typeof fetch = fetch,
@@ -50,11 +46,6 @@ export async function copilotPremiumRequests(
   return { remaining: Math.min(Math.max(Math.floor(snapshot.remaining), 0), entitlement), entitlement };
 }
 
-/**
- * Adds each plan model's usage status: what replies last said about its plan's usage limit and, for Copilot, the
- * premium requests left. Copilot's count is read with the plan owner's token, kept for five minutes, and never holds
- * the model list for long: a count not back in time shows on a later request.
- */
 export function createPlanUsage(options: {
   copilotToken?: ((workspaceId: string, connectionId: string) => Promise<string>) | undefined;
   fetcher?: typeof fetch;
@@ -107,6 +98,5 @@ export function createPlanUsage(options: {
       }),
     );
   };
-  /** The model choices of a plan with their usage status, and the Copilot premium requests left on one connection. */
   return Object.assign(choices, { premiumRequests });
 }

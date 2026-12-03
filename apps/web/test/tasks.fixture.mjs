@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { runStateOptions, taskFields } from '@tulipfarm/tables/tasks-table';
 import { membership, credits, governance } from './chat-query.fixture.mjs';
 
-// A workspace whose Tasks API is mocked: three tasks with keys, one teammate and one agent.
 export const workspace = {
   id: '11111111-1111-4111-8111-111111111111',
   slug: 'acme',
@@ -17,7 +16,6 @@ export const membersTableId = '55555555-5555-4555-8555-555555555556';
 export const agentId = '66666666-6666-4666-8666-666666666666';
 export const teammate = governance.members[1];
 export const teammatePhoto = `${base}/workspace-members/77777777-7777-4777-8777-777777777777/photos/${'b'.repeat(64)}`;
-// A 1×1 PNG, served for the teammate's Members table photo.
 const photoPng = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
   'base64',
@@ -57,7 +55,6 @@ export const rowId = n => `77777777-7777-4777-8777-${String(n).padStart(12, '0')
 export const keyOf = n => `TUL-${String(n).padStart(3, '0')}`;
 const token = '88888888-8888-4888-8888-888888888888';
 
-/** Mocks the API for the Tasks pages and records the requests that change something. */
 export function tasksApi() {
   const rows = new Map(
     [
@@ -248,7 +245,6 @@ export function tasksApi() {
     });
   }
 
-  // A row create or update; the reply carries the saved record.
   function handleRowWrite(json, body) {
     const id = body.recordId ?? body.id;
     let row = rows.get(id);

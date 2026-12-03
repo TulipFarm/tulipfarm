@@ -364,7 +364,6 @@ export function createRetrievalEngine<Context, Source extends { kind: string }>(
         ...new Map(collected.flatMap(item => item.sources).map(source => [source.documentId, source])).values(),
       ],
     };
-    // JSON escaping and headings also consume the result ceiling; keep each remaining passage independently citable.
     while (JSON.stringify(output).length > limits.resultCharacters) {
       const documents = output.result.branches.flatMap(branch => branch.documents);
       const document = documents.reduce<KnowledgeRetrievalDocument | undefined>(

@@ -17,7 +17,6 @@ type Dependency = Extract<SourceDependency, { kind: 'knowledge-document' }>;
 type Search = Pick<ReturnType<typeof createKnowledgeSearch>, 'search'>;
 const providers = ['note', 'file', 'google', 'slack', 'github', 'confluence', 'jira', 'conversation'] as const;
 
-/** How a model names a passage's place in its original, for example "slide 4". */
 export function knowledgeLocationText(location: KnowledgeLocation | undefined) {
   if (!location) return undefined;
   if (location.kind === 'page') return `page ${location.page}`;
@@ -57,7 +56,6 @@ const dependency = (citation: z.infer<typeof citationSchema>): Dependency => ({
   accessEpoch: citation.accessEpoch,
 });
 const clip = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
-// Notes, Files and conversations use internal revision ids, which mean nothing to a reader.
 const externalProviders = new Set<string>(['google', 'slack', 'github', 'confluence', 'jira']);
 const freshnessInstruction =
   'indexedAt is when the cited revision was indexed and sourceSyncedAt is the last completed sync of its source; when recency matters or sources may have changed, say the evidence is indexed as of that time.';
@@ -71,7 +69,6 @@ export const githubReconnectHref = '#github-reconnect';
 const githubStaleNotice = 'github-access-needs-attention';
 const githubStaleInstruction = `GitHub knowledge may be out of date because GitHub access needs attention. Tell the user and include the Markdown link [Reconnect GitHub](${githubReconnectHref}).`;
 
-// A GitHub source the actor reads needs reconnection, or a selected repository is unreadable.
 async function githubStale(
   client: { query: (sql: string, values: unknown[]) => Promise<{ rows: unknown[] }> },
   schema: string,
@@ -99,8 +96,6 @@ async function githubStale(
   return rows.length > 0;
 }
 
-// Wraps a runtime so retained knowledge dependencies are checked through the knowledge
-// eligibility gate in every transaction, including chat history, retries and Slack delivery.
 export function withKnowledgeSourceAuthorization<T extends Runtime>(runtime: T): T {
   const store = createKnowledgeStore({ runtime, ...sqlExternalAuthority() });
   return {
@@ -110,8 +105,6 @@ export function withKnowledgeSourceAuthorization<T extends Runtime>(runtime: T):
   };
 }
 
-// Model-facing knowledge search and evidence reads. The actor is resolved by the server;
-// a skill, tool grant or citation id never adds read authority.
 export function createKnowledgeAgentTools({
   runtime,
   search,
@@ -146,7 +139,6 @@ export function createKnowledgeAgentTools({
     const deadlineAt = Math.min(context.deadlineAt ?? Infinity, clock.now() + callTimeoutMs);
     const actor = humanActorSchema.parse(actorInput);
     const input = knowledgeToolSearchSchema.parse(value);
-    // Query text is sent to Keep; MCP-derived context cannot leave.
     knowledgeEgressPolicy.deny();
     await admit(workspaceId, actor, context, deadlineAt);
     const filters = knowledgeSearchFiltersSchema.parse(input.kind ? { kinds: [input.kind] } : {});
@@ -237,7 +229,6 @@ export function createKnowledgeAgentTools({
     };
   }
 
-  // A string actor is an authenticated session user id resolved to its current membership.
   async function readKnowledge(
     workspaceId: string,
     actorInput: HumanActor | string,

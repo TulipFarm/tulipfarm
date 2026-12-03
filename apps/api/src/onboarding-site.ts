@@ -1,16 +1,11 @@
-// Reads the website a visitor gave in signup step 1 so TulipFarm's first message can be about their business. The
-// homepage goes through the same public page reader as agents (Huntsman, public addresses only, https only). Its text
-// is untrusted: it only shapes the opening and never becomes instructions.
 import { fetchPublicText } from '@tulipfarm/agents/web-fetch';
 
 export type OnboardingSite = { title: string; description: string; text: string };
 
-/** How long the chat's first message waits for the homepage before going on without it. */
 export const siteReadLimits = { deadlineMs: 12_000, textChars: 4000 };
 
 const clean = (value: string, length: number) => value.replace(/\s+/g, ' ').trim().slice(0, length);
 
-/** Page Markdown as plain lines: images dropped, links reduced to their text, heading and list marks removed. */
 function plainLines(markdown: string) {
   return markdown
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
@@ -47,10 +42,6 @@ export async function readOnboardingSite(website: string, signal: AbortSignal): 
   return Promise.race([read, timeout]);
 }
 
-/**
- * The short line the rules quote back when no model is available: the page's description, else its first sentence-like
- * line that is not a cookie banner or navigation. A bare title says too little to quote.
- */
 export function siteLine(site: OnboardingSite | null) {
   if (!site) return null;
   if (site.description.length >= 30) return clean(site.description, 200);

@@ -15,22 +15,17 @@ import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { z } from 'zod';
 import { knowledgeTenantRuntime, type KnowledgeRuntime, type KnowledgeTransaction } from '../storage-ports.ts';
 
-/** The common migration that adds tf_keep_knowledge. */
 export const keepKnowledgeVersion = 93;
-/** The common migration that records how far a document's batches have reached Keep, so a retry resumes there. */
 export const keepKnowledgeResumeVersion = 116;
 const deliveryTimeoutMs = 30000;
 const searchTimeoutMs = 5000;
 const searchLimit = 30;
 const searchBudgetTokens = 8000;
-// Keep refuses request bodies over 1 MiB and embeds every chunk before it answers, so a document's chunks
-// are sent in small batches: each call must finish within the delivery timeout even while Keep is busy.
 const batchBytes = 128 * 1024;
 const batchEpisodes = 32;
 const metadataValueBytes = 1024;
 
 export type KnowledgeKeepDependencies = {
-  /** The Keep client, or undefined when this deployment has no Keep endpoint. */
   readonly client?: () => KeepClient | undefined;
 };
 
@@ -55,12 +50,6 @@ function failure(result: Exclude<KeepMemoryResult<unknown>, { status: 'ok' }>) {
       : result.status;
 }
 
-/**
- * Searches a workspace's Knowledge in Keep. Keep answers only for documents whose current publication it has received;
- * documents it has not indexed yet are absent from results until delivery catches up. Keep sees only the document
- * ids passed in, which the search engine takes from the actor's current authorization, and every hit is mapped back to
- * the TulipFarm publication it came from.
- */
 export function createKnowledgeKeepIndex({
   client = defaultClient(searchTimeoutMs),
 }: KnowledgeKeepDependencies = {}): KnowledgeIndexSearch<KnowledgeTransaction> {
@@ -141,62 +130,29 @@ const stateSchema = z.object({
 const chunkSchema = z.object({ ordinal: z.number().int(), heading: z.string(), passage: z.string() });
 const dueSchema = z.object({ document_id: z.uuid(), action: z.enum(['deliver', 'forget']) });
 
-/** Transient failures of one document before its publication is pinned and not sent again until it changes. */
 export const keepKnowledgeMaxAttempts = 8;
-/**
- * Keep timeouts in a row on one publication, with no batch acknowledged in between, before the document is treated as
- * failing rather than Keep as busy: it then backs off like any failing document and the run moves on.
- */
 export const keepKnowledgeMaxTimeouts = 3;
-// One sync holds a document's lease, so a timed-out attempt and its retry never send the same document at once. Each
-// Keep call is bounded by the client timeout, well inside the lease, and the lease is renewed before every call.
 const leaseSeconds = 180;
 
 export type KnowledgeKeepWork = z.infer<typeof dueSchema>;
 export type KnowledgeKeepOutcome =
-  /** Keep now holds the document's current publication. */
   | { status: 'delivered'; publicationId: string }
-  /** Keep already held the current publication. */
   | { status: 'current' }
-  /** Keep no longer holds the document. */
   | { status: 'forgotten' }
-  /** Nothing to send: the document is unpublished, derived, or never reached Keep. */
   | { status: 'skipped' }
-  /** Another sync of this document is still running; the document stays due. */
   | { status: 'busy' }
-  /** The deployment has no Keep endpoint. */
   | { status: 'disabled' }
-  /** Keep refused this publication itself. It is recorded and not sent again until the document changes. */
   | { status: 'rejected'; error: string };
 
-/** How a batch forget ended. */
 export type KnowledgeKeepBatchOutcome =
-  /** Keep no longer holds these documents. Listed documents left out were busy or searchable again. */
   | { status: 'forgotten'; documentIds: string[] }
-  /** Keep has no batch route; forget the documents one at a time. */
   | { status: 'unsupported' }
-  /** The deployment has no Keep endpoint. */
   | { status: 'disabled' };
 
-/**
- * How far a failure reaches:
- * - `keep`: Keep cannot be reached or is not ready, which affects every document.
- * - `busy`: Keep timed out. A timeout almost always means Keep is overloaded, so sending the next document would only add
- *   to its load; the workflow waits as for an outage and retries the same document, which resumes where it stopped.
- *   After {@link keepKnowledgeMaxTimeouts} timeouts in a row on one publication it is recorded as `document` instead.
- * - `document`: only this document's call failed.
- */
 export type KnowledgeKeepFailureScope = 'keep' | 'busy' | 'document';
-/** How a failed sync is reported: a Keep outage, Keep busy, a transient failure of this document, or a permanent one. */
 export type KnowledgeKeepFailureKind = KnowledgeKeepFailureScope | 'permanent';
-/** How a failure was recorded. `busy` becomes `keep` while Keep may only be overloaded, and `document` after that. */
 export type KnowledgeKeepRecordedFailure = Exclude<KnowledgeKeepFailureKind, 'busy'>;
 
-/**
- * Keep did not answer. The delivery is safe to retry: a retry of the same publication resends only the batches Keep
- * has not acknowledged, and re-sending an episode Keep already stores is a no-op; any other retry starts over with
- * `replace`.
- */
 export class KnowledgeKeepUnavailable extends Error {
   readonly scope: KnowledgeKeepFailureScope;
   constructor(readonly reason: string) {
@@ -211,12 +167,6 @@ export class KnowledgeKeepUnavailable extends Error {
   }
 }
 
-/**
- * Keeps Keep's copy of a workspace's Knowledge in step with what TulipFarm has published. TulipFarm stays the owner of
- * documents: Keep receives the published chunks of each searchable document and forgets any document that is no
- * longer searchable, whether removed, tombstoned, disconnected, unpublished or waiting for a new revision to parse.
- * A document that is published again is sent again with `replace`.
- */
 export function createKnowledgeKeepFeed({
   runtime,
   client = defaultClient(deliveryTimeoutMs),
@@ -226,17 +176,10 @@ export function createKnowledgeKeepFeed({
   const keepTable = (tx: KnowledgeTransaction) => qualified(tx.schema, 'tf_keep_knowledge');
   const installed = (tx: KnowledgeTransaction) => tx.commonVersion >= keepKnowledgeVersion;
   const resumable = (tx: KnowledgeTransaction) => tx.commonVersion >= keepKnowledgeResumeVersion;
-  // Searchable is the same publication test the eligibility filter applies. Anything else, including a cleared
-  // publication without a tombstone (lost access, unsupported content, a revision still parsing), is forgotten.
   const deliverable = `d.tombstoned_at IS NULL AND s.state IN ('active','paused') AND r.sources='[]'::jsonb`;
   const searchable = `d.id IS NOT NULL AND p.id IS NOT NULL AND ${deliverable}`;
   const ready = `(k.next_attempt_at IS NULL OR k.next_attempt_at <= clock_timestamp())`;
 
-  /**
-   * The next documents, in id order after `after`, that Keep must receive or forget. Every published document Keep
-   * does not hold yet is due, so the first run is the backfill. A document waiting out the backoff of an earlier
-   * failure is not due yet.
-   */
   async function due(workspaceId: string, after: string | null, limit: number): Promise<KnowledgeKeepWork[]> {
     if (!client()) return [];
     return tenant.transaction(workspaceId, {}, async tx => {
@@ -298,10 +241,6 @@ export function createKnowledgeKeepFeed({
     );
   }
 
-  /**
-   * Runs `work` while holding the document's lease. Returns `busy` when another sync holds it. `renew` extends the lease
-   * before each Keep call and throws when the lease was lost, so a stale attempt stops before sending anything more.
-   */
   async function leased(
     workspaceId: string,
     documentId: string,
@@ -337,18 +276,6 @@ export function createKnowledgeKeepFeed({
     }
   }
 
-  /**
-   * Brings Keep's copy of one document up to date: sends its current publication, or forgets it once it is no longer
-   * searchable. Reads current state each time, so a repeated or late call is harmless. `progress` is called before
-   * each Keep call, and `signal` stops the sync between calls. Throws `KnowledgeKeepUnavailable` when Keep does not
-   * answer.
-   *
-   * A publication is sent in batches of its chunks in ordinal order; the first batch replaces whatever Keep held and
-   * the rest append. Each acknowledged batch is recorded, so when a sync stops part way, a later sync of the same
-   * publication sends only the chunks after the last acknowledged one, all without `replace`, rather than making Keep
-   * purge and embed the document again. A different publication, or one whose chunk count no longer matches the record,
-   * starts over with `replace`.
-   */
   async function sync(
     workspaceId: string,
     documentId: string,
@@ -428,8 +355,7 @@ export function createKnowledgeKeepFeed({
       await write(
         workspaceId,
         current.resumable && !resume
-          ? // Timeouts keep counting across restarts of the same publication; a new publication counts afresh.
-            `UPDATE $table SET held=true, sending_publication_id=$2, sending_chunks=$3, sent_ordinal=NULL,
+          ? `UPDATE $table SET held=true, sending_publication_id=$2, sending_chunks=$3, sent_ordinal=NULL,
                 timeouts=CASE WHEN sending_publication_id IS DISTINCT FROM $2 THEN 0 ELSE timeouts END
               WHERE document_id=$1`
           : `UPDATE $table SET held=true WHERE document_id=$1`,
@@ -437,7 +363,6 @@ export function createKnowledgeKeepFeed({
       );
       for (const [index, batch] of batches.entries()) {
         await before(renew);
-        // Only the first batch of a fresh send replaces any earlier revision; every other batch appends.
         const result = await keep.ingestKnowledge({
           scope: keepWorkspaceKnowledgeScope(workspaceId),
           sourceId: documentId,
@@ -486,13 +411,6 @@ export function createKnowledgeKeepFeed({
     });
   }
 
-  /**
-   * Forgets many documents with one Keep call. Leases every listed document that Keep holds, that is no longer
-   * searchable, and that no other sync holds, all under one token; asks Keep to forget them; and deletes their records.
-   * Documents it could not lease, or that are searchable again, are left for a later sync. Returns `unsupported` when
-   * Keep has no batch route, so the caller forgets one document at a time instead. Throws `KnowledgeKeepUnavailable`
-   * when Keep does not answer; nothing is recorded then, and the documents stay due.
-   */
   async function forget(
     workspaceId: string,
     documentIds: readonly string[],
@@ -532,7 +450,6 @@ export function createKnowledgeKeepFeed({
       });
       if (result.status === 'not_found') return { status: 'unsupported' };
       if (result.status !== 'ok') throw new KnowledgeKeepUnavailable(failure(result));
-      // Keep holds none of them now: each was either forgotten or already missing.
       await write(workspaceId, `DELETE FROM $table WHERE document_id = ANY($1::uuid[]) AND lease_token=$2`, [
         leasedIds,
         token,
@@ -547,17 +464,6 @@ export function createKnowledgeKeepFeed({
     }
   }
 
-  /**
-   * Records a failed sync so it stays visible until a later run succeeds, and returns how it was recorded.
-   * - `keep`: Keep itself was down. Recorded without backoff; the workflow waits for Keep instead.
-   * - `busy`: Keep timed out. Recorded as `keep` and counted against the document; the
-   *   {@link keepKnowledgeMaxTimeouts}th timeout in a row is recorded as `document`. Storage that cannot count
-   *   timeouts records every one as `document`.
-   * - `document`: this document's call failed. It backs off exponentially (1 minute doubling to 6 hours), and after
-   *   {@link keepKnowledgeMaxAttempts} failures its current publication is pinned instead, until the document changes.
-   * - `permanent`: the current publication is pinned at once.
-   * Forgetting is never pinned: has no publication to pin, so it keeps retrying with backoff.
-   */
   async function recordFailure(
     workspaceId: string,
     documentId: string,
@@ -609,12 +515,6 @@ export function createKnowledgeKeepFeed({
     }
   }
 
-  /**
-   * Whether the workspace has any Keep work due: the same documents {@link due} returns, counted rather than listed.
-   * Nothing is due most of the time, and proving that visits every document. Without a limit Postgres hashes the narrow
-   * tables and reads only the publication and revision indexes, instead of walking every document in id order and
-   * loading its wide publication and revision rows.
-   */
   async function pending(workspaceId: string) {
     if (!client()) return false;
     return tenant.transaction(workspaceId, {}, async tx => {

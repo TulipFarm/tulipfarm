@@ -27,8 +27,6 @@ await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 const shipped = JSON.parse(readFileSync(shippedModelCatalogPath, 'utf8'));
 const model = id => shipped.models.find(entry => entry.id === id);
-// Sonnet reads images for the workspace; Haiku answers without reading images, so its files are recognised, and draws
-// with GPT Image.
 const catalog = JSON.stringify({
   ...shipped,
   models: [
@@ -69,7 +67,6 @@ const catalog = JSON.stringify({
   ],
 });
 
-// Content that must never reach telemetry: the prompt, a file name, recognised text and a link's query.
 const sentinels = {
   prompt: 'SENTINELPROMPT tulips over a canal at dusk',
   filename: 'SENTINELNAME whiteboard.png',
@@ -107,7 +104,6 @@ test(
       ANTHROPIC_API_KEY: 'synthetic-test-key',
       OPENAI_API_KEY: 'openai-test-key',
       MODEL_CATALOG: catalog,
-      // Huntsman turns link reads on; links are fetched directly, not through it.
       HUNTSMAN_ENDPOINT: 'https://huntsman.example.com',
     });
     delete process.env.MODEL_CATALOG_FILE;
@@ -125,7 +121,6 @@ test(
     t.mock.method(globalThis, 'fetch', async (url, options) => {
       if (new URL(url).host === 'api.openai.com') {
         images.push(JSON.parse(options.body));
-        // The first image is rejected with an error that quotes the prompt; the second is drawn.
         if (images.length === 1)
           return Response.json(
             { error: { code: 'invalid_value', message: `Cannot draw ${sentinels.prompt} right now` } },
@@ -188,7 +183,6 @@ test(
     ).processConversationReply({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 });
     assert.equal(status, 'completed');
 
-    // The turn ran as a user sees it: both images recognised, one image drawn and one failed.
     assert.equal(recognitions, 2);
     assert.match(JSON.stringify(chat[0].messages), new RegExp(sentinels.text));
     assert.deepEqual(
@@ -201,18 +195,15 @@ test(
     });
     assert.deepEqual(result.images.map(image => image.state).toSorted(), ['failed', 'saved']);
 
-    // Nothing sent to telemetry carries the prompt, a file name, recognised text, a link's query or image bytes.
     const sent_ = telemetry.sent();
     assert.doesNotMatch(sent_, sentinelPattern);
     for (const bytes of [board, chart, drawn])
       assert.ok(!sent_.includes(Buffer.from(bytes).toString('base64').slice(0, 64)), 'no image bytes are sent');
-    // The image and recognition spans never hold content even before the exporter's allowlist.
     const own = telemetry
       .raw()
       .filter(span => span.name.startsWith('image_generation ') || span.name === 'media.recognize');
     assert.doesNotMatch(JSON.stringify(own.map(span => span.attributes)), sentinelPattern);
 
-    // What is recorded: counts, sizes, media types, outcomes and model ids.
     const exported = telemetry.exported();
     const generation = exported
       .filter(span => span.name === 'image_generation gpt-image-1')
@@ -266,7 +257,6 @@ test(
         { kind: 'image', type: 'image/png', bytes: 'number', outcome: 'recognized' },
       ],
     );
-    // The provider's error is logged with the quoted prompt redacted.
     const failure = telemetry
       .logs()
       .find(line => line.event === 'call_failed' && line['gen_ai.operation.name'] === 'image_generation');
@@ -274,7 +264,6 @@ test(
     assert.equal(failure['media.outcome'], 'failed');
     assert.match(failure['provider.error_message'], /\[text\]/);
 
-    // Each recognition is a receipt: who asked, the model, the file, the unit's outcome and the attempt that charged it.
     const membership = (
       await f.db.platform.query(`SELECT id FROM ${f.table('tf_memberships')} WHERE user_id=$1`, [w.userId])
     ).rows[0].id;
@@ -287,7 +276,6 @@ test(
         ORDER BY r.source`,
       )
     ).rows;
-    // A link in a message is kept as an attachment of it, so its receipt names that attachment, never the address.
     const linked = receipts.find(row => row.source !== `attachment:${attachmentId}`);
     assert.match(linked?.source ?? '', /^attachment:[0-9a-f-]{36}$/);
     const expected = (source, bytes) => ({
@@ -309,7 +297,6 @@ test(
       [expected(`attachment:${attachmentId}`, board), expected(linked.source, chart)],
     );
 
-    // The credits summary names image work as its own activities.
     const summary = () =>
       f.runtime.transaction(w.id, commonCompatibility, tx => creditSummary(tx, { kind: 'workspace' }));
     const activities = breakdown =>

@@ -9,15 +9,10 @@ export type EmailSender = (to: string, email: RenderedEmail) => Promise<string>;
 const emailProviders = ['acs', 'smtp'] as const;
 const address = /^[^\s<>@]+@[^\s<>@]+$/;
 
-/** True when the environment selects or configures a real email transport. */
 export function emailSenderConfigured(env: NodeJS.ProcessEnv = process.env) {
   return Boolean(env.EMAIL_PROVIDER || env.ACS_CONNECTION_STRING || env.SMTP_HOST);
 }
 
-/**
- * Reads `EMAIL_PROVIDER` (`acs` or `smtp`). When unset, ACS is used if
- * `ACS_CONNECTION_STRING` is present, otherwise SMTP if `SMTP_HOST` is present.
- */
 export function emailSenderConfigFromEnv(env: NodeJS.ProcessEnv = process.env): EmailSenderConfig {
   const selected = env.EMAIL_PROVIDER || (env.ACS_CONNECTION_STRING ? 'acs' : env.SMTP_HOST ? 'smtp' : undefined);
   if (selected === 'smtp') return smtpConfigFromEnv(env);

@@ -9,11 +9,6 @@ export type SubagentStops = (target: Target, listener: Listener) => () => void;
 
 const keyOf = (target: Target) => `${target.workspaceId}:${target.conversationId}:${target.turnId}:${target.id}`;
 
-/**
- * Delivers per-card Stop requests to the worker that runs a reply's sub-agents. The API sends them as `subagent-stop`
- * notifications; one connection listens only while a delegation runs. Without a database URL, per-card Stop is
- * unavailable, and stopping the reply still stops every sub-agent.
- */
 export function createSubagentStops(
   env: NodeJS.ProcessEnv = process.env,
   connect: (url: string) => Pick<Client, 'connect' | 'query' | 'on' | 'end'> = url =>

@@ -17,7 +17,6 @@ const params = z.strictObject({ workspaceId: z.uuid(), runId: z.uuid() });
 
 export type CodingRunsService = ReturnType<typeof createCodingRunReviews>;
 
-/** Reads and decides coding runs waiting for their member, then wakes the chat that waits on them. */
 export function createCodingRunReviews(options: {
   runtime: WorkspaceRuntime;
   resolveConfirmationCredential: (workspaceId: string) => Promise<string>;
@@ -42,7 +41,6 @@ export function createCodingRunReviews(options: {
         capability: 'confirmation',
         operation: tx => decideCodingRun(tx, actor, runId, input),
       });
-      // The decision is saved; a failed wake only delays the run until the chat's next check.
       await options.runtime
         .transaction(workspaceId, commonCompatibility, tx =>
           tx.client.query(
@@ -57,7 +55,6 @@ export function createCodingRunReviews(options: {
   };
 }
 
-/** Only the member who asked for a run can read or decide it; anyone else gets `404`. */
 export function registerCodingRuns(app: FastifyInstance, auth: ApiCallsHttpAuth, service: CodingRunsService) {
   app.register(async routes => {
     const validation = routeValidation({

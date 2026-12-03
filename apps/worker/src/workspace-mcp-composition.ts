@@ -74,8 +74,6 @@ export function createMcpExecution(
         ownership,
         toolsOn,
       })),
-      // Reading the catalog needs access to each bound integration, but tool names, descriptions and schemas are not
-      // data from it, so these sources never make the reply MCP-derived. Only a tool that ran returns MCP data.
       sources: sourceDependenciesSchema.parse(selected.sources.map(source => ({ ...source, catalog: true }))),
     };
   }
@@ -178,7 +176,6 @@ function workerSecrets(runtime: WorkspaceMcpOptions['runtime'], env: NodeJS.Proc
   });
 }
 
-/** Lets MCP requests send saved secrets. Only the worker decrypts them, inside the dispatch transaction. */
 export function mcpSecretsPort(
   runtime: WorkspaceMcpOptions['runtime'],
   env: NodeJS.ProcessEnv = process.env,
@@ -187,7 +184,6 @@ export function mcpSecretsPort(
   return { bind: (tx, input) => bindMcpSecrets(secrets, tx, input), ...mcpSecretSends(secrets) };
 }
 
-/** Lets hosted packages read saved secrets as settings, decrypted only here, just before their sandbox starts. */
 export function mcpHostedSecretsPort(
   runtime: WorkspaceMcpOptions['runtime'],
   env: NodeJS.ProcessEnv = process.env,
@@ -253,14 +249,12 @@ function mcpOptionsFromEnvironment(env: NodeJS.ProcessEnv): McpServiceOptions | 
   };
 }
 
-/** The extension's package host, when one is registered. Without it hosted integrations stay unavailable. */
 function hostedOptions(): Pick<McpServiceOptions, 'host' | 'hostedEnabled'> {
   const host = mcpHost();
   if (!host) return {};
   return { host, hostedEnabled: () => true };
 }
 
-/** Removes sandboxes whose integration was deleted, disabled, replaced or lost a secret's permission. */
 export function createWorkspaceMcpHostedSweep(
   runtime: WorkspaceMcpOptions['runtime'],
   env: NodeJS.ProcessEnv = process.env,
@@ -287,7 +281,6 @@ const failureReasons: Partial<Record<string, string>> = {
     'A saved secret is not shared with everyone who uses this integration, or does not name its endpoint.',
 };
 
-/** Discovers tools for integrations that send saved secrets, which the API cannot decrypt. */
 export function createWorkspaceMcpDiscoveryActivities(
   runtime: WorkspaceMcpOptions['runtime'],
   env: NodeJS.ProcessEnv = process.env,

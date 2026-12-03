@@ -60,7 +60,6 @@ test(
       const [signedOut] = await connections(db);
       assert.equal(signedOut.state, 'signed-out');
       assert.equal(signedOut.credential, null);
-      // A signed-out connection is no longer listed.
       assert.deepEqual(await plan.status(db.workspaceId, db.actor.userId), { connections: [] });
       await assert.rejects(
         plan.accessToken(db.workspaceId, connectionId),

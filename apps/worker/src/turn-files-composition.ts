@@ -18,12 +18,10 @@ import {
   type WorkspaceRecognitionModel,
 } from './media-recognition.ts';
 
-/** Recognitions in flight at once for one chat turn or task step, across all of its file reads. */
 export const turnRecognitionConcurrency = 4;
 
 const turns = new Map<string, { active: number; waiting: (() => void)[] }>();
 
-/** Wraps a recognizer so every recognizer of one turn or task shares one `turnRecognitionConcurrency` bound. */
 function turnLimited(turn: string, recognizer: MediaRecognizer): MediaRecognizer {
   return {
     modelId: recognizer.modelId,
@@ -31,7 +29,6 @@ function turnLimited(turn: string, recognizer: MediaRecognizer): MediaRecognizer
     async recognize(request) {
       let slot = turns.get(turn);
       if (!slot) turns.set(turn, (slot = { active: 0, waiting: [] }));
-      // A released slot passes straight to the next waiter, so a newcomer can never take it in between.
       if (slot.active < turnRecognitionConcurrency) slot.active += 1;
       else await new Promise<void>(resolve => slot.waiting.push(resolve));
       try {
@@ -45,11 +42,6 @@ function turnLimited(turn: string, recognizer: MediaRecognizer): MediaRecognizer
   };
 }
 
-/**
- * How chat reads attached, referenced and linked files. Recognition reuses the Knowledge
- * media recognizer and the workspace recognition cache on the turn's pinned recognition model, and is charged as the
- * requester's Knowledge credits. Files shared as links are fetched once and kept as attachments of their message.
- */
 export function chatTurnFiles(runtime: ConversationRuntime, objects: { attachments: AttachmentBytes }): TurnFiles {
   const attachments = createAttachments(runtime, objects.attachments);
   const rowFiles = createRowAttachments(runtime, commonCompatibility, objects.attachments);
@@ -89,10 +81,6 @@ export function chatTurnFiles(runtime: ConversationRuntime, objects: { attachmen
   };
 }
 
-/**
- * How a task recognises the images in its files and links: the chat recognizer on the workspace recognition model,
- * sharing the recognition cache and one concurrency bound per task, charged to the owner as Knowledge credits.
- */
 export function taskFileRecognition(
   runtime: ConversationRuntime,
   model: WorkspaceRecognitionModel = workspaceRecognitionModel(runtime),

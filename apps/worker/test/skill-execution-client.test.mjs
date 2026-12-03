@@ -61,10 +61,6 @@ function makeJob(overrides = {}) {
   };
 }
 
-/**
- * Local subprocess-backed ExecutionBackend for testing skill staging, execution, and output collection
- * end-to-end without Docker or Spawnbox.
- */
 function createLocalExecutionBackend(scratchRoot) {
   const allocations = new Map();
   const jobs = new Map();
@@ -91,7 +87,6 @@ function createLocalExecutionBackend(scratchRoot) {
         const dir = allocations.get(input.allocationId);
         allocations.delete(input.allocationId);
         if (dir) {
-          // Make read-only package files writable again so cleanup succeeds.
           spawnSync('chmod', ['-R', 'u+w', dir]);
           await rm(dir, { recursive: true, force: true });
         }
@@ -242,24 +237,20 @@ test('validates package files before touching the backend', async t => {
   const local = createLocalExecutionBackend(scratch);
   const client = createExecutionSkillClient(local.backend, configuration);
 
-  // Tampered digest
   const tampered = makeJob();
   tampered.files[0].digest = 'f'.repeat(64);
   assert.deepEqual(await client.submit(tampered), { kind: 'failed', error: 'invalid-input' });
 
-  // Path traversal
   assert.deepEqual(await client.submit(makeJob({ entrypoint: '../escape.sh' })), {
     kind: 'failed',
     error: 'invalid-input',
   });
 
-  // Missing entrypoint
   assert.deepEqual(await client.submit(makeJob({ entrypoint: 'scripts/missing.sh' })), {
     kind: 'failed',
     error: 'invalid-input',
   });
 
-  // Case-insensitive duplicate package paths
   assert.deepEqual(
     await client.submit(
       makeJob({
@@ -282,7 +273,6 @@ test('enforces output file budgets, non-regular file rejection, log limits and n
   const local = createLocalExecutionBackend(scratch);
   const client = createExecutionSkillClient(local.backend, configuration);
 
-  // Non-zero exit preserves exitCode and stderr without collecting outputs
   const nonZero = await client.submit(
     makeJob({
       entrypoint: 'fail.sh',
@@ -291,7 +281,6 @@ test('enforces output file budgets, non-regular file rejection, log limits and n
   );
   assert.deepEqual(nonZero, { kind: 'completed', exitCode: 42, stdout: '', stderr: 'err msg', files: [] });
 
-  // Symlink in output dir is rejected
   const symlink = await client.submit(
     makeJob({
       entrypoint: 'sym.sh',
@@ -300,7 +289,6 @@ test('enforces output file budgets, non-regular file rejection, log limits and n
   );
   assert.deepEqual(symlink, { kind: 'failed', error: 'invalid-output' });
 
-  // Too many output files (>64)
   const tooMany = await client.submit(
     makeJob({
       entrypoint: 'many.sh',
@@ -309,7 +297,6 @@ test('enforces output file budgets, non-regular file rejection, log limits and n
   );
   assert.deepEqual(tooMany, { kind: 'failed', error: 'output-limit' });
 
-  // Combined stdout+stderr exceeding 128 KiB
   const hugeLog = await client.submit(
     makeJob({
       language: 'python',
@@ -319,7 +306,6 @@ test('enforces output file budgets, non-regular file rejection, log limits and n
   );
   assert.deepEqual(hugeLog, { kind: 'failed', error: 'output-limit' });
 
-  // Exact 128 KiB stdout boundary is accepted
   const exactLog = await client.submit(
     makeJob({
       language: 'python',
@@ -330,7 +316,6 @@ test('enforces output file budgets, non-regular file rejection, log limits and n
   assert.equal(exactLog.kind, 'completed');
   assert.equal(exactLog.stdout.length, 131072);
 
-  // Non-NFC output path rejected by skillRuntimePathSchema
   const nfd = await client.submit(
     makeJob({
       language: 'python',

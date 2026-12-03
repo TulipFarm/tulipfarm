@@ -115,10 +115,6 @@ export const approvalDecisionSchema = z.strictObject({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   decision: z.enum(['approve', 'reject']),
 });
-/**
- * What a Sheets write on a created or copied spreadsheet checked. Sheets has no write precondition, so TulipFarm reads
- * the Drive `version` just before the write; an edit landing after that read is not detected.
- */
 export const googleVersionGuardSchema = z.object({
   requiredVersion: z.string(),
   versionAfterWrite: z.string().nullable(),

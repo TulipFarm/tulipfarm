@@ -8,7 +8,6 @@ import { knowledgeFixture } from '../../api/test/knowledge-fixture.mjs';
 import { shellRead } from './shell-reads.mjs';
 import { createWorkspaceFixture, serveWorkspaceShellEvent, workspaceShellReads } from './workspace.fixture.mjs';
 
-/** The API origin of the development build. Every tab of one browser context shares its cookie jar, as tabs of one profile do. */
 const api = 'http://localhost:3001';
 let server, browser, origin;
 
@@ -30,10 +29,6 @@ after(async () => {
   await server?.close();
 });
 
-/**
- * Two members of one workspace, Ann (the owner) and Ben (an admin), with real sessions against the real Files API.
- * Requests carry whatever cookie the shared jar holds when they start, so replacing it in one tab changes who every tab sends as.
- */
 async function profile(t) {
   const f = await knowledgeFixture();
   t.after(() => f.close());
@@ -206,13 +201,11 @@ async function profile(t) {
     swapAfterNextSessionRead: cookie => {
       afterSessionRead = () => signIn(cookie);
     },
-    /** Names in a member's My files, read straight from the API. */
     mine: async cookie =>
       (await f.call(`${files}/library?${new URLSearchParams({ section: 'mine' })}`, { cookie }))
         .json()
         .items.map(item => item.name)
         .sort(),
-    /** Holds the named upload after its request starts, until released. */
     hold(name) {
       let reached, release;
       const gate = {
@@ -226,7 +219,6 @@ async function profile(t) {
       held.set(name, { reached, released: gate.released });
       return { reached: gate.reached, release };
     },
-    /** Opens My files and waits for its listing: Ann sees her Readme, Ben has nothing yet. */
     async openFiles(page, ready = 'link') {
       await page.goto(`${origin}/${workspace.slug}/files`);
       await (
@@ -244,12 +236,10 @@ async function profile(t) {
       const list = page.getByRole('region', { name: 'My files' });
       for (const type of ['dragenter', 'dragover', 'drop']) await list.dispatchEvent(type, { dataTransfer: transfer });
     },
-    /** Opens a file in the same document, so the Files page that queued uploads unmounts while the queue keeps running. */
     async openReadme(page) {
       await page.getByRole('link', { name: 'Readme.txt' }).click();
       await page.getByRole('heading', { name: 'Readme.txt', level: 1 }).waitFor({ state: 'attached' });
     },
-    /** Resolves once the named upload's response has been delivered to the browser, or after a bounded wait. */
     async settled(name, timeout = 20000) {
       const start = Date.now();
       while (!sent.some(entry => entry.name === name)) {
@@ -260,7 +250,6 @@ async function profile(t) {
   };
 }
 
-/** Lets a settled upload's response reach the queue, then gives a following dispatch time to start. */
 const quiet = page => page.evaluate(() => new Promise(resolve => setTimeout(resolve, 1500)));
 
 test('queued uploads keep sending while the same session moves between Files pages', { timeout: 240000 }, async t => {

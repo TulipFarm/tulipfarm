@@ -276,7 +276,6 @@ async function readOutputFile(
   return bytes;
 }
 
-/** Runs reviewed skill scripts in fresh isolated machines from the configured execution backend. */
 export function createExecutionSkillClient(
   backend: ExecutionBackend,
   configuration: RunnableConfiguration,

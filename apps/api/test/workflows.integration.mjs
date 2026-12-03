@@ -120,7 +120,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         (await app.inject({ method: 'POST', url: `${base}/${id}/activation`, headers, payload: enable })).statusCode,
         200,
       );
-      // A table names the enabled workflows that use it.
       const tableId = randomUUID(),
         user = randomUUID(),
         userRevision = randomUUID();

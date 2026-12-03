@@ -15,7 +15,6 @@ const appId = '22222222-2222-4222-8222-222222222222';
 const session = { workspaceId: '11111111-1111-4111-8111-111111111111', appId, membershipId: 'm' };
 const cookie = '__Host-tf_preview=token-1; theme=dark';
 const policyClose = Buffer.from([0x88, 0x02, 0x03, 0xf0]);
-// What the draft's WebSocket server sends after the handshake: one whole text frame, or the start of a 256-byte frame.
 const appFrames = { '/whole': Buffer.from('81026869', 'hex'), '/partial': Buffer.from('827e0100010203', 'hex') };
 const draftCookies = [
   'cart=3; Path=/; Secure',
@@ -25,7 +24,6 @@ const draftCookies = [
 ];
 const cookieLines = draftCookies.map(line => `Set-Cookie: ${line}\r\n`).join('');
 
-/** Stands in for the forwarding layer in front of the draft's host: it answers only for the host it was given. */
 async function draftServer(t) {
   const state = { requests: 0, seen: [], streams: 0, sockets: 0 };
   const server = createServer(async (incoming, response) => {
@@ -53,7 +51,6 @@ async function draftServer(t) {
         JSON.stringify({ method: incoming.method, url: incoming.url, body: Buffer.concat(chunks).toString('utf8') }),
       );
   });
-  // A WebSocket server that accepts the handshake and keeps the socket open, except on /refused.
   server.on('upgrade', (incoming, socket) => {
     state.sockets += 1;
     state.seen.push(incoming.headers);
@@ -135,7 +132,6 @@ function call(port, { method = 'GET', path = '/', headers = {}, body } = {}) {
   });
 }
 
-/** Opens a WebSocket by hand and resolves with the handshake status and headers, plus the socket once it switched. */
 function connect(port, headers = {}, path = '/live') {
   return new Promise((resolve, reject) => {
     const outgoing = request({
@@ -168,7 +164,6 @@ function connect(port, headers = {}, path = '/live') {
   });
 }
 
-/** Resolves with everything the socket received once it is closed. */
 function closed(socket) {
   const chunks = [];
   socket.on('data', chunk => chunks.push(chunk));
@@ -472,7 +467,6 @@ test('without a way to reach a draft host the preview is unavailable', async t =
 });
 
 test('preview hosts trust the forwarded hops of their own proxy chain', async t => {
-  // A client reaching the load balancer directly forged a hop; the balancer appended the client's real address.
   const forged = { 'x-forwarded-for': '198.51.100.66, 203.0.113.7' };
   const env = { GATEWAY_PROXY_MODE: 'cloudfront', GATEWAY_PREVIEW_PROXY_MODE: 'reverse-proxy' };
   for (const [name, previewOptions, forwardedFor] of [

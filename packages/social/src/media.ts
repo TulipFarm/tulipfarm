@@ -6,7 +6,6 @@ import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { stepKindSchema, type ContentIssue, type MediaItem, type MediaKind, type StepKind } from './contracts.ts';
 import { SocialError } from './credentials.ts';
 
-/** A media item's kind comes from its File's media type, never from the item (FORMAT, media item). */
 export function mediaKind(mediaType: string): MediaKind | null {
   const type = mediaType.split(';')[0]!.trim().toLowerCase();
   if (type === 'image/gif') return 'gif';
@@ -20,10 +19,6 @@ type Bound =
   | { kind: MediaKind | null; mediaType: string; size: number }
   | { problem: 'media-unreadable' | 'media-changed' };
 
-/**
- * Binds one media item to its File for `reader`. Attaching a file never widens access to it: the reader must
- * be able to read the File now, and its bytes must still have the item's digest (PRODUCT 19).
- */
 async function bind(tx: AuthorizationTransaction, reader: HumanActor, item: MediaItem): Promise<Bound> {
   let file;
   try {
@@ -45,7 +40,6 @@ async function bind(tx: AuthorizationTransaction, reader: HumanActor, item: Medi
   return { kind: mediaKind(row.media_type), mediaType: row.media_type, size: row.size };
 }
 
-/** The kind, type and size of each readable item's File, and an issue for each item the reader cannot use. */
 export async function bindMedia(tx: AuthorizationTransaction, reader: HumanActor, media: readonly MediaItem[]) {
   const kinds = new Map<string, MediaKind>();
   const files = new Map<string, { mediaType: string; size: number }>();
@@ -61,7 +55,6 @@ export async function bindMedia(tx: AuthorizationTransaction, reader: HumanActor
   return { kinds, files, issues };
 }
 
-/** Refuses unless `reader` can read every item's File with the bound digest. */
 export async function requireBoundMedia(tx: AuthorizationTransaction, reader: HumanActor, media: readonly MediaItem[]) {
   for (const item of media) {
     const bound = await bind(tx, reader, item);
@@ -69,7 +62,6 @@ export async function requireBoundMedia(tx: AuthorizationTransaction, reader: Hu
   }
 }
 
-/** What a media pull URL serves: one bound File, for one claimed step of one attempt (TECH, Media). */
 export type MediaGrant = {
   variantId: string;
   attemptId: string;
@@ -94,7 +86,6 @@ const mediaKey = (key: string | Buffer) => {
 const mac = (key: Buffer, payload: string) =>
   createHmac('sha256', key).update(`social-media-url:${payload}`).digest('base64url');
 
-/** The token in `GET /social/media/:token`: the grant and an HMAC over it, valid until `expiresAt`. */
 export function signMediaToken(key: string | Buffer, grant: MediaGrant): string {
   const payload = Buffer.from(
     JSON.stringify(
@@ -111,7 +102,6 @@ export function signMediaToken(key: string | Buffer, grant: MediaGrant): string 
   return `${payload}.${mac(mediaKey(key), payload)}`;
 }
 
-/** The grant a token carries, or null when it is forged, malformed or expired. */
 export function verifyMediaToken(key: string | Buffer, token: string, now = new Date()): MediaGrant | null {
   const [payload, signature, ...rest] = token.split('.');
   if (!payload || !signature || rest.length) return null;

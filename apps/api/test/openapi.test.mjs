@@ -35,7 +35,6 @@ after(() => {
   syncBuiltinESMExports();
 });
 
-// The app serves the shipped model catalog, which needs a provider key.
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 
 test('saved-agent and chat routes compile with the aggregate integration tool contracts', async () => {

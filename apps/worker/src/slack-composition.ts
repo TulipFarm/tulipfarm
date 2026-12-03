@@ -74,7 +74,6 @@ export async function createSlackPromptComposition(
         ...settings,
         appId: settings.config.appId,
         ...(modelFamilyId ? { modelFamilyId } : {}),
-        // Files shared in a direct message become its attachments.
         ...(attachments ? { files: { bytes: attachments } } : {}),
       })
     : undefined;
@@ -98,7 +97,6 @@ export async function createSlackPromptComposition(
   };
   const channels =
     process.env.SLACK_CHANNEL_AGENTS_ENABLED === 'true' ? createSlackChannelAgents(channelOptions) : undefined;
-  // Channel replies compact a long reply's tool results with the workspace policy and summary models, as a chat does.
   const compactor = conversationCompactor(runtime, family => conversationModel(family));
   const pool = new Pool({
     connectionString: z.url().parse(process.env.WORKSPACE_AUTHORING_DATABASE_URL),
@@ -117,7 +115,6 @@ export async function createSlackPromptComposition(
         (await pool.query('SELECT slug FROM app.workspace_flag_context($1)', [workspaceId]).catch(() => null))?.rows[0]
           ?.slug,
       );
-  // Row cards link to the row in the web app; a workspace whose address cannot be read gets unlinked cards.
   const rowLink = async (workspaceId: string, tableId: string, recordId: string) => {
     const slug = await workspaceSlug(workspaceId);
     if (!slug) return undefined;
@@ -164,7 +161,6 @@ export async function createSlackPromptComposition(
     const failures: unknown[] = [];
     const report = (error: unknown, stage: string) => {
       failures.push(error);
-      // A lock or connection wait is retried by the next tick two seconds later; the stored event is not lost.
       log(transientFailure(error) ? 'warn' : 'error', 'dependency', 'dispatch_failed', {
         ...errorAttributes(error),
         operation: 'slack.dispatch',
@@ -217,7 +213,6 @@ export async function createSlackPromptComposition(
           try {
             const admission = await direct.admitPending(workspaceId);
             for (const error of admission.failures) report(error, 'direct-admission');
-            // Files are downloaded by each message's own workflow, so a slow download holds up no other message.
             for (const work of admission.files) {
               try {
                 await connection.withDeadline(Date.now() + 5000, () =>

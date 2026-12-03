@@ -67,7 +67,6 @@ export async function startFixture() {
       nextBefore: before ? null : 2,
       hasGitHubProposals: false,
     });
-    // Chat history windows are read in one POST since cloud 26c5e10b (#1007), features/chat/conversation-api.ts:210.
     if (req.method === 'POST' && path === `${base}/conversations/${id}/messages/pages`) {
       let raw = '';
       for await (const chunk of req) raw += chunk;
@@ -159,7 +158,6 @@ export async function startFixture() {
           admin: false,
           activations: [],
         };
-      // The agent page reads any unreviewed setup draft; none exists (cloud 3e124b0f features/agents/api.ts:59).
       else if (path === `${base}/agents/${id}/setup-draft`) {
         status = 404;
         json = { error: 'setup-draft-not-found' };
@@ -183,17 +181,12 @@ export async function startFixture() {
       else if (path === `${base}/conversations/${id}/messages`) {
         json = history(url.searchParams.has('before') ? Number(url.searchParams.get('before')) : null);
         row.turnStatus = state.status;
-      }
-      // The live event stream is unavailable here, so the chat falls back to the measured polling (cloud features/chat/conversation-api.ts:131).
-      else if (path === `${base}/conversations/${id}/events`) {
+      } else if (path === `${base}/conversations/${id}/events`) {
         status = 503;
         json = { error: 'events-unavailable' };
-      }
-      // Chat plans and the project picker read their lists on every chat (cloud features/chat/plans.tsx:53).
-      else if (path === `${base}/conversations/${id}/plans`) json = { plans: [] };
+      } else if (path === `${base}/conversations/${id}/plans`) json = { plans: [] };
       else if (path === `${base}/projects`) json = [];
       else if (path === `${base}/integrations`) json = { integrations: [] };
-      // Model settings read the compaction tab's policy with access (cloud ecd7b787 features/models/compaction-api.ts:21).
       else if (path === `${base}/compaction-policy`)
         json = {
           automatic: true,
@@ -215,9 +208,7 @@ export async function startFixture() {
       else if (path === `${base}/google-workspace/operations/proposals`) json = { proposals: [], nextCursor: null };
       else if (path === `${base}/google-workspace/availability`) json = { configured: true };
       else if (path === `${base}/google-workspace`) json = { status: 'disconnected' };
-      // The chat lists its package installations; none are pending.
       else if (path === `${base}/system-package-installations`) json = { installations: [], nextCursor: null };
-      // Settings reads secret, knowledge and model-plan access for its tabs.
       else if (path === `${base}/secrets/capabilities`) json = { enabled: false };
       else if (path === `${base}/knowledge/settings`) json = { mediaRecognition: false, canManage: false };
       else if (path === `${base}/governance/directory`) json = { members: [] };

@@ -1,14 +1,5 @@
 export const busy = Symbol('busy');
 
-/**
- * Runs at most `slots` lookups at once in this process, at most `perKey` of them for one key. A call that finds no
- * slot waits up to `waitMs`. A freed slot goes to the key that has waited longest for a turn, and that key then waits
- * behind every other waiting key, so a key with many waiting calls delays another key by one turn per waiting key.
- *
- * At most `queue` calls wait at once. When the queue is full, a call from the key with the most waiting calls is
- * refused at once, and a call from any other key takes the place of that key's newest waiting call, so a key that
- * fills the queue cannot keep another key out of it.
- */
 export function createFairSlots({
   slots,
   perKey,
@@ -80,7 +71,6 @@ export function createFairSlots({
       queued++;
     });
   return {
-    /** Runs `work` in a slot for `key`, or returns `busy` when no slot frees up within `waitMs` or the queue is full. */
     async run<T>(key: string, work: () => Promise<T>): Promise<T | typeof busy> {
       if (free > 0 && (held.get(key) ?? 0) < perKey) take(key);
       else if (!(await queue(key))) return busy;

@@ -110,7 +110,6 @@ test('chat row writes after untrusted content become member-approved review draf
     values: { [note.id]: text(value) },
   });
 
-  /** Runs one chat turn whose tool call carries the given turn sources, as the worker does after web.fetch; `before` tools run first in the same turn. */
   async function chatTool(
     call,
     sources = [web],
@@ -162,7 +161,6 @@ test('chat row writes after untrusted content become member-approved review draf
       await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
       failWith ? 'failed' : 'completed',
     );
-    // The person cancels the failed reply, as they must before the chat answers anything else.
     if (failWith) {
       const { generation } = (
         await f.db.platform.query(`SELECT generation FROM ${f.table('tf_conversation_turns')} WHERE id=$1`, [
@@ -1062,7 +1060,6 @@ test('chat row writes after untrusted content become member-approved review draf
     for (const sources of [
       [{ kind: 'unknown' }],
       [{ kind: 'unavailable' }],
-      // Without Slack action settings nothing can recheck the thread, so a Slack draft could never be decided.
       [web, { kind: 'shared-slack-turn', eventId: randomUUID() }],
     ]) {
       for (const call of [

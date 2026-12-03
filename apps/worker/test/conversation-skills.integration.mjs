@@ -20,7 +20,6 @@ import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 import { modelCatalogOf, useModelCatalog } from './model-catalog-fixture.mjs';
 
-// These tests exhaust workspace balances, so they fund work from the credit account as a billing extension would.
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 const reminder = `<system-reminder>
@@ -129,7 +128,6 @@ test('an Azure Foundry model prepares a package through chat, meters its review,
   const azure = {
     AZURE_FOUNDRY_API_KEY: 'synthetic-test-key',
     AZURE_FOUNDRY_ENDPOINT: 'https://example.services.ai.azure.com/',
-    // The only model is the default, so it also reviews skills.
     MODEL_CATALOG: modelCatalogOf(['gpt-sol']),
   };
   const previous = Object.fromEntries(Object.keys(azure).map(key => [key, process.env[key]]));

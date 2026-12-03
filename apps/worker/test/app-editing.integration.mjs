@@ -88,7 +88,6 @@ test('an app chat turn edits its app, and only a turn that completes saves', { t
       await f.db.platform.query(`UPDATE ${f.table('tf_conversations')} SET app_id = $2 WHERE id = $1`, [chatId, app]);
     return chatId;
   }
-  /** Runs one turn of `chatId`; `answer` gives the model's response to its nth chat request. */
   async function turn(chatId, answer) {
     const requests = [];
     const sent = await f.store.send(w.id, w.userId, chatId, {

@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-// An operator catalog of only OpenAI models on the Azure route, replacing the shipped catalog. Its models declare
-// every role except compaction.
 process.env.MODEL_CATALOG_FILE = fileURLToPath(
   new URL('../../../packages/config/test/fixtures/model-catalog-openai-only.json', import.meta.url),
 );
@@ -21,7 +19,6 @@ const env = {
   AZURE_FOUNDRY_API_KEY: 'synthetic-key',
 };
 
-/** Answers every Azure chat-completions request with `text`, recording the requests. */
 function azure(t, text) {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -44,7 +41,6 @@ async function roundTrip(t, model) {
   return requests[0].body.model;
 }
 
-// The credit meter and model availability of one workspace with no stored policy or availability rows.
 function workspace() {
   const usage = new Map();
   const client = {

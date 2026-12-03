@@ -76,7 +76,6 @@ test(
       page.setDefaultNavigationTimeout(60000);
       const errors = [];
       page.on('pageerror', error => errors.push(String(error)));
-      // Hold the first read until loading is observed; the agent page can start it before the Execution tab renders.
       let destinations = { status: 404, hold: true };
       let release = () => {};
       await page.route('**/v1/**', async route => {
@@ -106,7 +105,6 @@ test(
         else if (path.endsWith(`/agents/${agentId}/policy`)) json = policy;
         else if (path.endsWith(`/agents/${agentId}/schedules`)) json = [];
         else if (path.endsWith(`/agents/${agentId}/chat`)) json = { configured: true };
-        // No unfinished setup: cloud pages/agents.tsx:190 treats only this code as an empty draft (3e124b0f #1004).
         else if (path.endsWith(`/agents/${agentId}/setup-draft`))
           return route.fulfill({ status: 404, json: { error: 'setup-draft-not-found' } });
         else if (path.endsWith('/tables')) json = { tables: [], nextCursor: null };

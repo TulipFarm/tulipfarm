@@ -297,7 +297,6 @@ test('cards made after a chat loses a table it used still open, approve and writ
       [chatId],
     )
   ).rows[0];
-  // The question now depends on a table the person can't open, as after losing access to it.
   await f.db.platform.query(`UPDATE ${f.table('tf_conversation_execution_steps')} SET output=$2 WHERE call_id=$1`, [
     request.call_id,
     { ...request.output, sources: [{ kind: 'table-rows', tableId: randomUUID(), revision: 'a'.repeat(40) }] },
@@ -308,7 +307,6 @@ test('cards made after a chat loses a table it used still open, approve and writ
       .rows[0].status,
     'expired',
   );
-  // The turn ends with a plain reply, without asking the model again.
   assert.equal(await executor.process({ ...work, generation: 1 }), 'idle');
   assert.match(await lastReply(), /^The review request could not be opened, so I closed it\./);
 
@@ -337,7 +335,6 @@ test('cards made after a chat loses a table it used still open, approve and writ
       chatId,
     ])
   ).rows[0];
-  // Another table the chat read changes before the card is approved; the card still opens and writes.
   const revision = randomUUID().replaceAll('-', '').padEnd(40, '0');
   await f.db.platform.query(
     `UPDATE ${f.table('tf_table_catalog')} SET target_revision=$2,applied_revision=$2 WHERE id=$1`,

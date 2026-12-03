@@ -8,7 +8,6 @@ const env = {
   INTEGRATION_CREDENTIAL_KEY: '33'.repeat(32),
 };
 
-// A release starts its jobs before workspace-rollout migrates every workspace; until then the sweep passes over it.
 test('the secrets sweep skips a workspace still waiting for the secrets migration', { timeout: 60000 }, async t => {
   const f = await requestFixture(stream => stream.filter(migration => migration.name < '0032'));
   t.after(() => f.close());

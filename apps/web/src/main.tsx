@@ -32,14 +32,12 @@ startAnalytics();
 router.subscribe('onResolved', trackPage);
 router.subscribe('onResolved', () => {
   const { matches } = router.state;
-  // A denied re-check keeps the home's earlier successful match under the workspace's not-found page.
   if (
     matches.some(match => match.status === 'notFound' || match.status === 'error') ||
     !matches.some(match => match.routeId === workspaceHomeRoute.id && match.status === 'success')
   )
     takeEarlyComposer();
 });
-// The login form takes over the early login page; anywhere else, such as a signed-in redirect, drops it.
 router.subscribe('onResolved', ({ toLocation }) => {
   if (
     toLocation.pathname.replace(/\/+$/, '') !== '/login' ||

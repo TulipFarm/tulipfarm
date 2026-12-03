@@ -18,8 +18,6 @@ const keep = fakeKeep();
 configureKeepPersonalMemory({ client: keep.client });
 (await import('@tulipfarm/conversations/personal-memory')).configureKeepPersonalMemory({ client: keep.client });
 
-// Slack does not hand back the text a bot posted. A blocks-backed post comes back from conversations.replies with its
-// newlines flattened, and plain text can come back with bare URLs auto-linked. The fake does both, like production.
 const slackStoredText = text => text.replace(/\n/g, ' ').replace(/(^|\s)(https?:\/\/[^\s<>]+)/g, '$1<$2>');
 
 const answer = [
@@ -183,7 +181,6 @@ test('a tagged message that is rejected still gets a visible reply; an untagged 
     messages.shift();
     const [first] = await defaults.due(f.workspace.id);
     assert.equal(await defaults.process(first), 'sent');
-    // Our reply can no longer be matched to what we published, so the thread is not safe to build on.
     messages.find(message => message.user === 'UBOT').text = 'Something we never said';
     const untagged = await send({ thread_ts: '1.000001', text: '<@UMOHIT> does this look good to you' }, 'message');
     const tagged = await send({ thread_ts: '1.000001', text: '<@UBOT> can you raise a PR?' }, 'message');
@@ -220,7 +217,6 @@ test('a tagged message that is rejected still gets a visible reply; an untagged 
       assert.match(line['slack.event_id'], /^[0-9a-f-]{36}$/);
       assert.equal(JSON.stringify(line).includes('PR'), false, 'logs carry no message content');
     }
-    // The notice is posted once; a later dispatch does not repeat it.
     await defaults.due(f.workspace.id);
     assert.equal(posts.length, 2);
   } finally {
@@ -361,7 +357,6 @@ test('dismissing a Slack row draft changes nothing', async () => {
   }
 });
 
-/** Saves a workflow from a private chat that read the workspace user's personal memory. */
 async function memoryDerivedWorkflow(f) {
   const { workspace: w, store, runtime } = f;
   await createPersonalMemoryService(runtime).save(w.id, w.userId, {

@@ -53,49 +53,34 @@ import { appManifest, untar, type AppBuiltFile } from './app-files.ts';
 const execute = promisify(execFile);
 
 const hour = 3_600_000;
-/** Delivery logs arrive late, and the hosted publisher reads an hour's usage only once it ended this long ago. */
 export const APP_USAGE_SETTLE_MS = 2 * hour;
-/** The end of the newest hour whose usage can be read at `now`. */
 const settledBefore = (now: number) => Math.floor((now - APP_USAGE_SETTLE_MS) / hour) * hour;
-/**
- * Keeps the names `h` of workspaces whose storage still exists. A deleted workspace's storage is unavailable for good,
- * the same test `app.workspace_access` refuses it by, while its names stay behind.
- */
 const inLiveWorkspace = `JOIN app.workspace_storage s ON s.workspace_id = h.workspace_id AND s.stage <> 'unavailable'`;
 
 type UsageWindow = { readonly start: string; readonly end: string };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 type Traffic = { requests: number; bytes: number; units: bigint };
-/** Server compute per app id in one window, or undefined while the host cannot report it. */
 type Compute = Map<string, bigint> | undefined;
-/** An app's share of a window: its traffic, or undefined when the window's traffic was charged by an earlier run. */
 type AppUsage = { readonly workspaceId: string; readonly appId: string; readonly traffic?: Traffic };
 
 export type PlatformClient = {
   query(text: string, values?: unknown[]): Promise<{ rows: any[]; rowCount: number | null }>;
 };
 
-/** The workspaces that hold an app name and have not been deleted. */
 export async function namedWorkspaces(platform: PlatformClient) {
   const { rows } = await platform.query(`SELECT DISTINCT h.workspace_id FROM app.app_hostnames h ${inLiveWorkspace}`);
   return (rows as { workspace_id: string }[]).map(row => row.workspace_id);
 }
 
 export type AppWork = {
-  /** Runs an action in one transaction on a workspace schema, as the workspace runtime role. */
   readonly transact: <T>(workspaceId: string, action: (tx: AppTransaction) => Promise<T>) => Promise<T>;
-  /** The platform database, which holds `app.app_hostnames`. */
   readonly platform: PlatformClient;
-  /** The apps bucket: `blobs/<sha256>` and `builds/<buildId>/manifest.json`. */
   readonly objects: AppSiteStorage;
-  /** A local Git repository that holds the commit. */
   readonly source: (workspaceId: string, appId: AppId, commit: string) => Promise<string>;
   readonly publisher: AppPublisher | undefined;
   readonly builder: AppBuilder | undefined;
-  /** Runs server apps; `unavailableAppHost` when this server cannot. */
   readonly host: AppHost;
   readonly credits: CreditGate;
-  /** Every workspace id, so cleanup can tell an unreferenced release from one it has not looked at. */
   readonly workspaces: () => AsyncIterable<string>;
 };
 
@@ -114,7 +99,6 @@ function activityContext() {
   }
 }
 
-/** Heartbeats every 10 seconds while work runs inside a Temporal activity, and stops when the activity is cancelled. */
 export async function heartbeating<T>(work: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal) {
   const context = activityContext();
   const timer = context ? setInterval(() => context.heartbeat(), 10_000) : undefined;
@@ -134,7 +118,6 @@ async function gitBlob(repository: string, object: string) {
   return stdout;
 }
 
-/** Lists a commit's tree below `root` without running anything from it. Links and submodules fail the build. */
 async function copyTree(
   repository: string,
   commit: string,
@@ -194,14 +177,8 @@ export async function collect(stream: AsyncIterable<Uint8Array>, limit: number) 
   return Buffer.concat(chunks);
 }
 
-/** Where a server build's output is kept: the artifact and the contract that starts it, as JSON. */
 export const serverOutputKey = (buildId: string) => `builds/${buildId}/server.json`;
 
-/**
- * SQL true for a release `r` of app `a` that rollback no longer needs. A release is kept while it is live, the target
- * of an unfinished operation, among the newest `retained` (a query parameter) switched releases of its app, or recently
- * created.
- */
 export const releaseUnretained = (tx: AppTransaction, retained: string) => {
   const releases = table(tx, 'tf_app_releases');
   const operations = table(tx, 'tf_app_operations');
@@ -233,7 +210,6 @@ export function createAppActivities(work: AppWork) {
     return JSON.parse((await collect(object.body, Number.MAX_SAFE_INTEGER))!.toString('utf8')) as T;
   }
 
-  /** Records a build's outcome and its cost once, however many times the activity runs. */
   async function settleBuild(
     workspaceId: string,
     build: AppBuild,
@@ -250,7 +226,6 @@ export function createAppActivities(work: AppWork) {
         return { status: status === 'succeeded' ? ('succeeded' as const) : ('failed' as const), now: false };
       await finishBuild(tx, build.id, outcome);
       if (units > 0n) await work.credits.debit(tx, units, { id: `app-build:${build.id}`, activity: 'app-build' });
-      // A file draft previews its build's files. A server build has none; its draft previews through a draft host.
       if (outcome.ok && build.recipe.kind !== 'server') await setPreviewBuild(tx, build.id);
       return { status: outcome.ok ? ('succeeded' as const) : ('failed' as const), now: true };
     });
@@ -301,7 +276,6 @@ export function createAppActivities(work: AppWork) {
           result.code === 'build-timeout' ? 'The build ran longer than 10 minutes' : 'The build command failed',
         ),
       };
-    // Tar adds a header and padding per file; anything beyond that allowance is over the artifact limit.
     const tar = await collect(result.output(), appLimits.artifactBytes + (appLimits.artifactFiles + 2) * 1024);
     if (!tar)
       return {
@@ -382,7 +356,6 @@ export function createAppActivities(work: AppWork) {
     return { route };
   }
 
-  /** Whether a credit pause holds: the workspace has no credits, or the app passed its limit in the UTC month of `at`. */
   async function overBudget(tx: AppTransaction, app: AppRecord, at: string) {
     const available = await work.credits.available(tx);
     if (available !== null && available <= 0n) return true;
@@ -396,7 +369,6 @@ export function createAppActivities(work: AppWork) {
     return BigInt((rows[0] as { units: string }).units) > limit;
   }
 
-  /** Clears the credit pause of each app whose cause is gone as of the newest settled hour, and serves it again. */
   async function liftBudgetPauses(workspaceId: string, appIds: readonly string[], now: number, signal: AbortSignal) {
     const at = new Date(settledBefore(now) - hour).toISOString();
     const lifted = await transact(workspaceId, async tx => {
@@ -428,7 +400,6 @@ export function createAppActivities(work: AppWork) {
     return traffic;
   }
 
-  /** A host that cannot report the window is logged and counted, not thrown, so traffic billing goes on without it. */
   async function readCompute(window: UsageWindow, signal: AbortSignal): Promise<Compute> {
     const compute = new Map<string, bigint>();
     if (!work.host.usage) return compute;
@@ -446,10 +417,6 @@ export function createAppActivities(work: AppWork) {
     }
   }
 
-  /**
-   * The apps traffic billing charges for a window: each app with traffic on any of its names, and each app served now,
-   * so the next run knows where to resume.
-   */
   async function trafficByApp(traffic: Map<string, Traffic>) {
     const { rows: owners } = await platform.query(
       `SELECT h.name, h.workspace_id, h.app_id FROM app.app_hostnames h ${inLiveWorkspace}
@@ -474,12 +441,6 @@ export function createAppActivities(work: AppWork) {
     return perApp;
   }
 
-  /**
-   * Records an app's traffic for a window with its compute when the host reported it, and debits both at once. Once
-   * the traffic is recorded, only compute still unsettled is charged, so a window's compute only ever lands on an app
-   * traffic billing charged. Each part is charged once however often this runs. An app whose workspace runs out of
-   * credits or passes its monthly limit is paused.
-   */
   async function chargeApp(window: UsageWindow, used: AppUsage, compute: Compute, signal: AbortSignal) {
     const computed = compute && (compute.get(used.appId) ?? 0n);
     if (!used.traffic && computed === undefined) return;
@@ -525,7 +486,6 @@ export function createAppActivities(work: AppWork) {
     if (paused) await projectEdge(used, signal);
   }
 
-  /** Charges each app outside the skipped workspaces, and returns the workspaces that failed with their errors. */
   async function chargeWindow(
     window: UsageWindow,
     apps: Iterable<AppUsage>,
@@ -558,7 +518,6 @@ export function createAppActivities(work: AppWork) {
   }
 
   return {
-    /** Builds a queued build once. A build that already finished returns its outcome. */
     async buildApp(input: { readonly workspaceId: string; readonly buildId: string }): Promise<AppBuildOutcome> {
       const id = input.buildId as AppBuildId;
       const build = await transact(input.workspaceId, async tx => {
@@ -641,7 +600,6 @@ export function createAppActivities(work: AppWork) {
       });
     },
 
-    /** Copies the operation's release into delivery. Returns false when the operation has already ended. */
     async stageAppRelease(input: { readonly workspaceId: string; readonly operationId: string }): Promise<boolean> {
       const id = input.operationId as AppOperationId;
       if (!publisher) {
@@ -680,7 +638,6 @@ export function createAppActivities(work: AppWork) {
       return true;
     },
 
-    /** Ends an operation whose staging kept failing. The live release keeps serving. */
     async failAppOperation(input: {
       readonly workspaceId: string;
       readonly operationId: string;
@@ -691,7 +648,6 @@ export function createAppActivities(work: AppWork) {
       );
     },
 
-    /** Points the app at the operation's release unless a newer operation has. Returns the app to project, if any. */
     async switchAppRelease(input: { readonly workspaceId: string; readonly operationId: string }) {
       const { operation, edgeVersion } = await transact(input.workspaceId, tx =>
         switchRelease(tx, input.operationId as AppOperationId),
@@ -703,10 +659,6 @@ export function createAppActivities(work: AppWork) {
       return heartbeating(signal => projectEdge(input, signal));
     },
 
-    /**
-     * Repairs publisher routes, edge projections, stale name claims, names held by deleted workspaces and staged
-     * releases nothing refers to.
-     */
     async reconcileApps(signal: AbortSignal, now = Date.now()) {
       type NameRow = {
         name: string;
@@ -729,7 +681,6 @@ export function createAppActivities(work: AppWork) {
         ).rows as NameRow[];
       const failures: unknown[] = [];
 
-      // A deleted workspace's storage never comes back, so its names are retired and their routes removed below.
       const { rowCount: orphaned } = await platform.query(
         `UPDATE app.app_hostnames h SET state = 'retired', retired_at = clock_timestamp()
          FROM app.workspace_storage s
@@ -739,7 +690,6 @@ export function createAppActivities(work: AppWork) {
 
       const held = new Map<string, AppRoute>();
       if (publisher) for await (const route of publisher.list(signal)) held.set(route.name, route);
-      // Read after listing, so a rename that went live during the listing is seen as current. Retired is final.
       const names = await readNames();
       const byName = new Map(names.map(row => [row.name, row]));
       if (publisher) {
@@ -804,7 +754,6 @@ export function createAppActivities(work: AppWork) {
       }
 
       if (publisher) {
-        // Listed before releases are marked, so a release created during this reconcile is not discarded.
         const staged: string[] = [];
         for await (const { releaseId } of publisher.releases(signal)) staged.push(releaseId);
         const known = new Set<string>();
@@ -814,12 +763,10 @@ export function createAppActivities(work: AppWork) {
           try {
             const { found, discarded } = await transact(workspaceId, async tx => {
               const releases = table(tx, 'tf_app_releases');
-              // Locked in its own statement so the next one reads every rollback admitted before the lock was taken.
               const { rows: found } = await tx.client.query(
                 `SELECT id FROM ${releases} WHERE id::text = ANY($1::text[]) ORDER BY id FOR UPDATE`,
                 [staged],
               );
-              // Clearing staged_at stops a rollback from choosing the release.
               const { rows: discarded } = await tx.client.query(
                 `UPDATE ${releases} r SET staged_at = NULL FROM ${table(tx, 'tf_apps')} a
                  WHERE a.id = r.app_id AND r.id::text = ANY($1::text[]) AND ${releaseUnretained(tx, '$2')}
@@ -853,24 +800,11 @@ export function createAppActivities(work: AppWork) {
 
     meterAppUsage: meterWindow,
 
-    /**
-     * Meters the newest settled hour, so traffic on a name retired in it is charged, and each earlier one a served app
-     * has not recorded, resuming after its newest recorded hour and reaching back at most 48 hours. Metering stops at
-     * the first hour whose traffic the publisher cannot read, so no later hour is recorded ahead of it, and returns
-     * that hour; the next run reads it again. Compute the host cannot report holds nothing back: its hours stay
-     * unsettled and a later run within the same 48 hours charges them, even once the app is no longer served. A
-     * workspace that fails is left out of the rest of the run and the others are still charged; the run then throws.
-     * Its cursor in `app.app_usage_cursors` stays where this run started, so the next run reads its missed hours
-     * again, even when it serves no app and owes only for traffic on retired names. A deleted workspace is not
-     * metered, so what it had not been charged is dropped.
-     */
     async meterAppTraffic(now: number, signal: AbortSignal) {
       if (!publisher) return undefined;
       const settled = settledBefore(now);
       let from = settled - hour;
       const floor = settled - 48 * hour;
-      // Usage windows are only recorded for apps that hold a name, and names are never deleted, so every unsettled
-      // window is in a workspace listed here, whether or not it serves an app now.
       const { rows: named } = await platform.query(
         `SELECT h.workspace_id, MIN(c.metered_before) AS metered_before,
            COALESCE(array_agg(h.app_id) FILTER (WHERE h.state = 'current' AND h.status IS NOT NULL), '{}') AS apps
@@ -880,7 +814,6 @@ export function createAppActivities(work: AppWork) {
       );
       const pending = new Map<number, Map<string, AppUsage>>();
       const failures: unknown[] = [];
-      // Hours other workspaces already recorded are not charged again when a failed workspace holds the start back.
       const failed = new Set<string>();
       type Named = { workspace_id: string; metered_before: Date | null; apps: string[] };
       for (const { workspace_id: workspaceId, metered_before: cursor, apps } of named as Named[]) {
@@ -933,7 +866,6 @@ export function createAppActivities(work: AppWork) {
           }
           for (const [key, used] of await trafficByApp(traffic)) apps.set(key, used);
         }
-        // A host that cannot report one hour is not asked for the next in the same run, so an outage logs once a run.
         const compute: Compute = hostReports ? await readCompute(window, signal) : undefined;
         hostReports &&= compute !== undefined;
         for (const { workspaceId, error } of await chargeWindow(window, apps.values(), compute, signal, failed)) {

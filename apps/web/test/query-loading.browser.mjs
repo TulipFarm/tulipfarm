@@ -155,11 +155,9 @@ try {
       await page.waitForFunction(() => document.querySelector('button[aria-label="Send message"]')?.disabled === false);
     }
     async function clearDraft() {
-      // Editor keys keep ProseMirror's selection in step; a DOM select-all fill can race it and delete nothing under load.
       await input.focus();
       await page.keyboard.press('ControlOrMeta+A');
       await page.keyboard.press('Backspace');
-      // The leave-edits guard reads the committed draft, so navigate only after the cleared draft disables sending (a running reply shows Stop instead).
       await page.waitForFunction(() => document.querySelector('button[aria-label="Send message"]')?.disabled ?? true);
     }
     async function measure(name, action, usable, minimumWindowMs = 0) {
@@ -199,7 +197,6 @@ try {
         .waitFor();
     }
     async function navigateLink(path) {
-      // Use a real router link, including the collapsed mobile sidebar and its More section, without a document reload.
       const link = page.locator(`a[href="/${workspace.slug}${path}"]`).first();
       if (!(await link.isVisible()) && mobile)
         await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).first().click();
@@ -213,7 +210,6 @@ try {
         count(fixture.state.requests.slice(-result.phases[0].requests), '/model-catalog') === 1,
         'one chat model catalog GET',
       );
-      // The reauthorization banner reads GitHub accounts and the composer reads the chat's repository selection.
       const github = cold.rows.filter(row => row.path.includes('/github/')).map(row => row.path);
       check(
         'ordinary chat reads GitHub accounts and its selection once each',
@@ -244,7 +240,6 @@ try {
         650,
       );
       result.observations.draftAfterFocus = await input.textContent();
-      // Returning resumes the chat stream, which rereads the chat's durable state once, and Bud refreshes its nudge.
       const focusReads = {
         [`/conversations/${id}`]: 1,
         [`/conversations/${id}/messages`]: 1,
@@ -320,7 +315,6 @@ try {
           await page.getByText('Claude Sonnet 5 is available.', { exact: true }).waitFor();
           await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
           await page.getByLabel('Preferred model family', { exact: true }).waitFor();
-          // The family is a custom Select whose trigger shows the chosen family (cloud 9be14feb features/models/agent-model-picker.tsx:21-25).
           assert.equal(
             (await page.getByLabel('Preferred model family', { exact: true }).innerText()).trim(),
             'Claude Sonnet 5',
@@ -378,8 +372,6 @@ try {
       });
       const chatRows = resumed.rows.filter(row => row.path.endsWith('/messages'));
       result.observations.resumedChatDelaysMs = chatRows.map(row => rounded(row.startedAt - resumed.start));
-      // Without a live stream, returning rereads the chat at once, then follows the bounded 1 s, 2 s, 5 s
-      // recovery schedule: rereads stay at least 2 s apart and stop well before the 17 s window ends.
       const resumedDelays = chatRows.map(row => row.startedAt - resumed.start);
       check(
         'return rereads at once then follows the bounded recovery schedule',

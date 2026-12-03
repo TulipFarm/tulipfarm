@@ -1,4 +1,3 @@
-// browser-tests: run alone, since it measures timings that other tests running beside it would slow.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
@@ -161,7 +160,6 @@ test('five-page chat request and payload budgets', { timeout: 60000 }, async () 
           const node = document.body.appendChild(document.createElement('div')),
             root = f.createRoot(node);
           p.completed = 0;
-          // Without a live stream, the pending reply is checked by polling saved history.
           const stream = { status: 'unavailable', previews: new Map(), progress: new Map() };
           function App() {
             const read = f.useConversationHistory(p.api, p.chatId, 5, stream);

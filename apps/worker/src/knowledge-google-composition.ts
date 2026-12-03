@@ -26,7 +26,6 @@ export function createWorkerGoogleKnowledge(dependencies: {
   });
 }
 
-/** The Google sync service and the activities the knowledge worker runs for it. */
 export function createGoogleKnowledgeParts(dependencies: Parameters<typeof createWorkerGoogleKnowledge>[0]) {
   const service = createWorkerGoogleKnowledge(dependencies);
   return { service, activities: createGoogleKnowledgeActivities(service) };

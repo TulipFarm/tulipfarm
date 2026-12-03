@@ -60,7 +60,6 @@ test('a GitHub intent left on a removed account row follows its GitHub user', { 
       return id;
     };
 
-    // One stuck intent whose login still matches the member's new account row.
     const owner = ws.membershipId;
     const fresh = await account(owner, 'octo', '101');
     const stuck = await intent(owner, randomUUID(), 'octo');
@@ -70,7 +69,6 @@ test('a GitHub intent left on a removed account row follows its GitHub user', { 
       githubUserId: '101',
       login: 'octo',
     });
-    // A renamed user is found through the sources the intent created; two stuck intents for that user keep only the oldest.
     const renamed = await member();
     const renamedAccount = await account(renamed, 'new-name', '303');
     const older = await intent(renamed, randomUUID(), 'old-name', "now()-interval '2 days'");
@@ -82,7 +80,6 @@ test('a GitHub intent left on a removed account row follows its GitHub user', { 
         githubUserId: '303',
         login: 'old-name',
       });
-    // A stuck intent whose user already has a working intent stops.
     const both = await member();
     const working = await account(both, 'hubot', '202');
     const healthy = await intent(both, working, 'hubot');
@@ -132,7 +129,6 @@ test('a GitHub intent left on a removed account row follows its GitHub user', { 
       resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(ws) }),
     });
     try {
-      // The next pass retries the source still bound to the removed row.
       const retried = [];
       const github = {
         discover: async () => ({ items: [], nextCursor: null }),
@@ -143,7 +139,6 @@ test('a GitHub intent left on a removed account row follows its GitHub user', { 
       for (const work of (await defaults.due(ws.id)).filter(w => w.intentId === stuck)) await defaults.process(work);
       assert.deepEqual(retried, [{ sourceId: oldSource, action: 'retry' }]);
 
-      // A later account row for the same GitHub user takes the intent over instead of adding one.
       const record = input =>
         runtime.transaction(ws.id, commonCompatibility, tx => recordDefaultKnowledgeIntent(tx, input));
       const other = await account(owner, 'octo-alt', '102');

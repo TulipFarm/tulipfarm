@@ -58,7 +58,6 @@ test('cold admission overlaps discovery and membership without admitting partial
             });
           if (path === '/v1/user/visit') return route.fulfill({ json: { firstSession: false } });
           if (path === '/v1/feature-flags') return route.fulfill({ json: {} });
-          // The sidebar lists recent chats on every page.
           if (path === `/v1/workspaces/${workspace.id}/conversations`)
             return route.fulfill({ json: { chats: [], nextCursor: null } });
           const shell = shellRead(route.request().method(), path, workspace);
@@ -81,7 +80,6 @@ test('cold admission overlaps discovery and membership without admitting partial
           list.resolve();
           if (status === 200) await page.getByRole('heading', { name: 'Help and support', exact: true }).waitFor();
           else if (status === 503) {
-            // A busy API keeps the page opening and checks membership again instead of failing at once.
             const retried = () =>
               page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/governance/me'));
             await retried();
@@ -92,7 +90,6 @@ test('cold admission overlaps discovery and membership without admitting partial
             memberStatus = 200;
             await page.getByRole('heading', { name: 'Help and support', exact: true }).waitFor();
           } else {
-            // Cold-entry denial renders the workspace not-found boundary at the requested URL.
             await page.getByRole('heading', { name: 'Page not found', exact: true }).waitFor();
             assert.equal(page.url(), `${origin}/${workspace.slug}/help`);
             assert.equal(await page.getByRole('heading', { name: 'Help and support', exact: true }).count(), 0);
@@ -164,7 +161,6 @@ test('cold chat routes read during admission, reuse those reads and never show t
         await discovery;
         return route.fulfill({ json: workspace });
       }
-      // Reads made with the stale hinted id fail as the API would for an unknown workspace.
       if (path.startsWith(`/v1/workspaces/${staleId}/`))
         return route.fulfill({ status: 404, json: { error: 'not-found' } });
       if (path.endsWith('/governance/me')) {
@@ -183,16 +179,13 @@ test('cold chat routes read during admission, reuse those reads and never show t
         );
       }
       const base = `/v1/workspaces/${workspace.id}`;
-      // A 404 here conceals chats as a lost integration would, so answer with the neutral state.
       if (path === `${base}/workspace-mcp/capabilities`) return route.fulfill({ json: { enabled: false } });
       if (path === `${base}/google-workspace/operations/proposals`)
         return route.fulfill({ json: { proposals: [], nextCursor: null } });
       const shell = shellRead(request.method(), path, workspace);
       if (shell) return route.fulfill(shell);
       const chat = chats.find(chat => path.startsWith(`${base}/conversations/${chat.id}`));
-      // Left open so the chat stream never connects and refreshes the history it would reread.
       if (chat && path.endsWith('/events')) return;
-      // An open chat reads which GitHub account it uses; without an answer it conceals and rereads the chat.
       if (chats.some(chat => path === `${base}/github/chats/${chat.id}/selection`))
         return route.fulfill({ json: { accountId: null, generation: null, version: 0 } });
       if (chat && path.endsWith('/messages'))
@@ -212,10 +205,7 @@ test('cold chat routes read during admission, reuse those reads and never show t
       return route.fulfill({ status: 404, json: { error: 'not-found' } });
     });
     const count = suffix => requests.filter(path => path === `/v1/workspaces/${workspace.id}${suffix}`).length;
-    // The sidebar's recent chats share the page's first list read, so a page that reuses its
-    // admission read makes one list read in all.
     const listReads = () => count('/conversations');
-    // Resolves once the reads have started while membership is still unanswered.
     const started = (...suffixes) =>
       Promise.all(
         suffixes.map(suffix =>
@@ -306,7 +296,6 @@ test('cold chat routes read during admission, reuse those reads and never show t
           [chats[0], button => button.hover()],
           [chats[1], button => button.focus()],
         ]) {
-          // The chat list's row; the sidebar's recent-chat link preloads the same way.
           const button = run.page.getByRole('main').getByRole('link', { name: chat.title, exact: true });
           await button.waitFor();
           const prefetched = run.started(`/conversations/${chat.id}/messages`, `/conversations/${chat.id}`);
