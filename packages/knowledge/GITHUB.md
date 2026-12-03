@@ -525,27 +525,27 @@ active account, so existing accounts get their all-repositories source.
 
 ## Verification
 
-`test/github-access.integration.mjs` covers the missing `repo` scope, a denied kind,
+`test/github-access.integration.ts` covers the missing `repo` scope, a denied kind,
 lost access, a rename or transfer, and reconnecting a rejected credential.
-`test/github-opt-out.integration.mjs` covers automatic creation, new repositories
+`test/github-opt-out.integration.ts` covers automatic creation, new repositories
 on later passes, repository, kind, path and cutoff opt-outs, full history and the
-1,000-repository bound. `test/github-ownership.integration.mjs` covers handover in both directions,
+1,000-repository bound. `test/github-ownership.integration.ts` covers handover in both directions,
 webhook dispatch for owned repositories, shared and disconnected exceptions,
 duplicate-free search, and migration 0010 (idempotence, narrowed sources, cleared
-commit heads and a full commit history afterwards). `test/github.integration.mjs` uses restricted PostgreSQL logins, the actual parser,
+commit heads and a full commit history afterwards). `test/github.integration.ts` uses restricted PostgreSQL logins, the actual parser,
 the search coordinator and an in-memory Keep with a fixture provider.
 `packages/github/test/corpus-provider.test.mjs` covers REST and GraphQL mapping
-against `packages/github/test/corpus-fixture.mjs`, including head-unchanged skips,
+against `packages/github/test/corpus-fixture.ts`, including head-unchanged skips,
 compare listings with renames, removals and opt-outs, compare fallbacks and
 since-marks. `packages/github/test/knowledge-events.test.mjs` covers the
-event-to-repository mapping, and `knowledge-events.integration.mjs` signature
+event-to-repository mapping, and `knowledge-events.integration.ts` signature
 checks, deduplication, capacity and expiry against PostgreSQL.
-`apps/api/test/knowledge-github-all-files.integration.mjs` runs the real provider and
+`apps/api/test/knowledge-github-all-files.integration.ts` runs the real provider and
 engine across head changes: formerly excluded files, a file in parts read from one
 blob download, a binary placeholder, a hashed long path, a truncated tree walk and
 deletions. The provider test covers one download per file with bounded buffering,
 issue listings past 50,000 items and update-time ties.
-`apps/api/test/knowledge-github-commits.integration.mjs` runs both across a growing
+`apps/api/test/knowledge-github-commits.integration.ts` runs both across a growing
 and force-pushed history. The integration test also covers rate-limit pauses, item
 and repository isolation, lease renewal, time-boxed runs and uncapped cursors; the
 provider test covers retries, backoff and pacing. Live GitHub, GitHub rate limits

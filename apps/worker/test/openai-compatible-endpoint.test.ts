@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { isCompletionRequest } from './native-chat-fixture.mjs';
+import { isCompletionRequest } from './native-chat-fixture.ts';
 
 const received = [];
 const answerFragments = ['Local ', 'model ', 'answer.'];

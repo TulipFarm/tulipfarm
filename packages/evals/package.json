@@ -24,8 +24,8 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.ts",
-    "test:integration": "node --test test/*.integration.mjs",
-    "eval": "node suites/run.mjs"
+    "test:integration": "node --test test/*.integration.ts",
+    "eval": "node suites/run.ts"
   },
   "dependencies": {
     "@tulipfarm/access": "workspace:*",

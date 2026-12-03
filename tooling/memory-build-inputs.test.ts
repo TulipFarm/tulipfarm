@@ -14,7 +14,7 @@ const packages = [
   ['@tulipfarm/api', 'apps/api'],
   ['@tulipfarm/worker', 'apps/worker'],
 ];
-const buildSteps = { '@tulipfarm/worker': ['scripts/bundle-workflows.mjs'] };
+const buildSteps = { '@tulipfarm/worker': ['scripts/bundle-workflows.ts'] };
 
 function sourceFiles(directory, prefix = 'src') {
   return readdirSync(join(directory, prefix), { withFileTypes: true }).flatMap(entry => {

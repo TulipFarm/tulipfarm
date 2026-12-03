@@ -12,7 +12,7 @@ import {
   offeredTools,
   toolResults,
   use,
-} from './native-fixture.mjs';
+} from './native-fixture.ts';
 
 function withUsage(format, body, tokens) {
   if (format === 'anthropic') Object.assign(body.usage, { input_tokens: tokens, cache_read_input_tokens: 0 });

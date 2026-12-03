@@ -19,7 +19,7 @@ import {
   nativeRoutes,
   selectReply,
   useCall,
-} from './native-fixture.mjs';
+} from './native-fixture.ts';
 
 const messages = [{ role: 'user', text: 'PRIVATE PROMPT' }];
 const input = {

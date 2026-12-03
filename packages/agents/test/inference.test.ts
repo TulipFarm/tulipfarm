@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { chatGptEndpoint, claudePlanEndpoint, copilotPlanEndpoint } from '@tulipfarm/config';
 import { fitFileImportSelection, parseImportFile } from '@tulipfarm/tables/imports';
-import { importWorkbook } from '../../tables/test/import-object-fixture.mjs';
+import { importWorkbook } from '../../tables/test/import-object-fixture.ts';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { test } from 'node:test';
@@ -33,16 +33,16 @@ import {
   toolResults,
   use,
   useCall,
-} from './native-fixture.mjs';
+} from './native-fixture.ts';
 import { dispatchGoogleOperation } from '../../google-workspace/src/operation-provider.ts';
-import { freshPresentation, slidesFake } from '../../google-workspace/test/slides-fixture.mjs';
+import { freshPresentation, slidesFake } from '../../google-workspace/test/slides-fixture.ts';
 import {
   projectOperations,
   fieldDefinitions,
   fieldValues,
   projectTarget,
   draftTarget,
-} from '../../github/test/project-provider-fixture.mjs';
+} from '../../github/test/project-provider-fixture.ts';
 
 const answer = { kind: 'answer', text: 'Synthetic answer.' };
 const tool = {

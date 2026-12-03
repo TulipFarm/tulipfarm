@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { checkPrerequisites, slackPrerequisites, localServiceUrl } from './verification-preflight.mjs';
-import { runLogged } from './check-logged.mjs';
+import { checkPrerequisites, slackPrerequisites, localServiceUrl } from './verification-preflight.ts';
+import { runLogged } from './check-logged.ts';
 
 test('preflight reports all missing settings without echoing their values', async () => {
   await assert.rejects(
@@ -27,7 +27,7 @@ test('preflight reports all missing settings without echoing their values', asyn
 });
 
 test('task journey refuses missing foundation tools before spawning Temporal', () => {
-  const result = spawnSync(process.execPath, ['tooling/verify-task-journey.mjs'], {
+  const result = spawnSync(process.execPath, ['tooling/verify-task-journey.ts'], {
     encoding: 'utf8',
     env: { PATH: process.env.PATH, TEMPORAL_BINARY: process.execPath },
     timeout: 5000,

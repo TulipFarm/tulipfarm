@@ -6,13 +6,13 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { fixture } from '../../../packages/workspace-storage/test/integration/fixture.mjs';
+import { fixture } from '../../../packages/workspace-storage/test/integration/fixture.ts';
 import { workspaceTableMigrations } from '../../../packages/workspaces/src/table-migrations.ts';
 import { createWorkspaceRuntime } from '../../../packages/workspace-storage/src/runtime.ts';
 import { createWorkflows } from '../../../packages/workflows/src/service.ts';
 import { registerWorkflows } from '../../api/src/workflows.ts';
 import { protectBusinessRequests } from '../../api/src/business.ts';
-import { savedTaskAgent } from '../../../packages/agents/test/task-fixture.mjs';
+import { savedTaskAgent } from '../../../packages/agents/test/task-fixture.ts';
 
 const requireApi = createRequire(new URL('../../api/package.json', import.meta.url));
 const Fastify = requireApi('fastify'),

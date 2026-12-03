@@ -41,10 +41,10 @@ jobs:
         working-directory: packages/mcp-catalog
         run: |
           {
-            node scripts/probe.mjs
+            node scripts/probe.ts
             echo
-            node scripts/icon-keys.mjs
-            node scripts/discover.mjs 8
+            node scripts/icon-keys.ts
+            node scripts/discover.ts 8
           } > "$RUNNER_TEMP/report.md"
           pnpm exec oxfmt apps icon-keys
           pnpm test

@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { MediaRecognitionFailed, MediaRecognitionUnavailable } from '@tulipfarm/memory-core/parser/media-contracts';
 import { AttachmentError } from '../src/attachments.ts';
 import { readChatFile, readFile, readTurnFiles, withImages } from '../src/turn-files.ts';
-import { docx, officeParts, xlsx, zip } from '../../memory-core/test/fixtures/parser-documents.mjs';
-import { mediaPdf, png } from '../../memory-core/test/fixtures/parser-media.mjs';
+import { docx, officeParts, xlsx, zip } from '../../memory-core/test/fixtures/parser-documents.ts';
+import { mediaPdf, png } from '../../memory-core/test/fixtures/parser-media.ts';
 
 const imageFamily = { imageInput: true, maxImageBytes: 5 * 1024 * 1024 };
 const textFamily = { imageInput: false, maxImageBytes: 5 * 1024 * 1024 };

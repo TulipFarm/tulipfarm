@@ -75,14 +75,14 @@ pnpm --filter @tulipfarm/integrations test:integration
 pnpm --filter @tulipfarm/agents test
 pnpm --filter @tulipfarm/agents test:integrations
 TEST_ADMIN_DATABASE_URL=postgresql://postgres:local-postgres@127.0.0.1:5432/postgres pnpm --filter @tulipfarm/access test:integration
-TEST_ADMIN_DATABASE_URL=postgresql://postgres:local-postgres@127.0.0.1:5432/postgres pnpm --filter @tulipfarm/agents exec node --test test/store.integration.mjs
+TEST_ADMIN_DATABASE_URL=postgresql://postgres:local-postgres@127.0.0.1:5432/postgres pnpm --filter @tulipfarm/agents exec node --test test/store.integration.ts
 pnpm exec oxlint --deny-warnings packages/access packages/agents packages/integrations
 git diff --check
 ```
 
 Integration tests cover encrypted generation binding, previous keys, provider restrictions, human permissions, creation, rotation, deletion, FK enforcement, restricted capability denial, dispatch races, retries, and stale dispatch. Agent tests cover persisted call validation, ordering, concurrent execution, current limits, run scope, delegated membership incarnation, scheduled revocation, and sanitized results.
 
-The review-fix regressions in `test/service.integration.mjs` cover uppercase creation, rotation, replay, canonical PostgreSQL advisory locks, stale and concurrent grant versions, rollback after invalid grants, and historical dispatch retention after team deletion. `../agents/test/integrations.integration.mjs` covers uppercase agent scopes and persisted calls, retry exhaustion, and stale ambiguity. Its local Temporal test observes a durable timer after provider failure, resumes with a rotated credential, and verifies that activation revocation prevents a later dispatch. The provider remains a deterministic test dependency.
+The review-fix regressions in `test/service.integration.ts` cover uppercase creation, rotation, replay, canonical PostgreSQL advisory locks, stale and concurrent grant versions, rollback after invalid grants, and historical dispatch retention after team deletion. `../agents/test/integrations.integration.ts` covers uppercase agent scopes and persisted calls, retry exhaustion, and stale ambiguity. Its local Temporal test observes a durable timer after provider failure, resumes with a rotated credential, and verifies that activation revocation prevents a later dispatch. The provider remains a deterministic test dependency.
 
 On 28 September 2026, `pnpm check` passed all 39 tasks. The focused integration, agent integration, access, and agent-store integration commands also passed. The local Temporal test uses the existing server at `127.0.0.1:7233` and creates isolated workflow IDs and a task queue.
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inferWithTools } from '../src/inference.ts';
-import { completionReply, nativeReply, offeredTools, selectReply, useCall } from './native-fixture.mjs';
+import { completionReply, nativeReply, offeredTools, selectReply, useCall } from './native-fixture.ts';
 
 const routes = [
   { provider: 'anthropic', endpoint: 'https://api.anthropic.com/', model: 'claude-sonnet-5', apiKey: 'synthetic' },

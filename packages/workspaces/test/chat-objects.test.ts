@@ -39,7 +39,7 @@ test('default private object configuration is full or disabled without Soul fall
 test('default adapter sends signed API and read-only worker requests through a subprocess-only local transport', async () => {
   const result = await promisify(execFile)(
     process.execPath,
-    [fileURLToPath(new URL('./fixtures/chat-object-default.mjs', import.meta.url))],
+    [fileURLToPath(new URL('./fixtures/chat-object-default.ts', import.meta.url))],
     {
       timeout: 30000,
       env: { PATH: process.env.PATH },

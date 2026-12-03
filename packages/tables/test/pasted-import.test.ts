@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { importLimits, preparePastedImport, TableImportError } from '../dist/imports.js';
 import { proposeTableSchema } from '../dist/proposal-contracts.js';
-import { tableDefinition, textField } from './fixture.mjs';
+import { tableDefinition, textField } from './fixture.ts';
 
 const name = textField('Name');
 const status = {

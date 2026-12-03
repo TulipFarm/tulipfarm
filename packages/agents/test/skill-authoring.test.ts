@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { readSkill } from '../dist/skills.js';
 import { chatCallSchema, createChatTools } from '../dist/tools.js';
 import { inferWithTools } from '../src/inference.ts';
-import { nativeRoutes, nativeReply, use, offeredTools, isCompletionRequest, selectReply } from './native-fixture.mjs';
+import { nativeRoutes, nativeReply, use, offeredTools, isCompletionRequest, selectReply } from './native-fixture.ts';
 
 for (const model of ['grok-4.3', 'Kimi-K2.6'])
   test(`${model} drafts a plain procedure in one turn after reading the authoring guide`, async t => {

@@ -10,7 +10,7 @@ import { registerAbuseHooks } from '../src/abuse.ts';
 import { AccessDenied, SourceAuthorizationUnavailable } from '@tulipfarm/access';
 import { ConversationRequestDenied } from '@tulipfarm/conversations/requests';
 import { registerObservability } from '../src/observability.ts';
-import { useModelCatalog } from '../../worker/test/model-catalog-fixture.mjs';
+import { useModelCatalog } from '../../worker/test/model-catalog-fixture.ts';
 
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 

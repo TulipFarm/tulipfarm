@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { dispatchGitHubWrite, reconcileGitHubWrite, requireWriteTarget } from '../dist/write-provider.js';
 import { githubBatchInputSchema } from '../dist/batch-contracts.js';
 import { releaseResult } from '../dist/release-writes.js';
-import { releaseProviderFixture, releaseOperations, upload, binary } from './release-provider-fixture.mjs';
+import { releaseProviderFixture, releaseOperations, upload, binary } from './release-provider-fixture.ts';
 
 const credential = {
   accessToken: 'synthetic-release-credential',

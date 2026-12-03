@@ -17,7 +17,7 @@ The implementation is uncommitted on `resources-v2-storage`.
 - `src/store.ts` owns physical generations, typed record persistence, logical identities, exact unique-key reservations, relationship edges, and history retention.
 - `src/service.ts` owns authorized logical reads, mutations, history, and reverse reads.
 - `common/0077_resource_generations.sql` adds the storage tables and role grants.
-- `test/integration/generations.test.mjs` runs the full common stream in a randomized local database with restricted roles.
+- `test/integration/generations.test.ts` runs the full common stream in a randomized local database with restricted roles.
 - `package.json` exports the definition, store, and service modules. No dependencies changed.
 
 The following files are dependency copies from `tulipfarm-cloud-resources-design-interview`, copied with `apply_patch`. They are not this worker's implementation.
@@ -128,7 +128,7 @@ It also checks the unchanged v1 reader against a legacy table on the complete st
 Run the proof from the worktree root.
 
 ```sh
-TEST_ADMIN_DATABASE_URL=postgres://postgres@127.0.0.1:55483/postgres node --test packages/tables/test/integration/generations.test.mjs
+TEST_ADMIN_DATABASE_URL=postgres://postgres@127.0.0.1:55483/postgres node --test packages/tables/test/integration/generations.test.ts
 pnpm --filter @tulipfarm/tables typecheck
 pnpm --filter @tulipfarm/tables build
 pnpm --filter @tulipfarm/tables test

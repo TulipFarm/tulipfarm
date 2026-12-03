@@ -3,7 +3,7 @@
 ## Resolved: local and Azure qualification passed
 
 The parent parameterized the actual helpers after the initial inspection below.
-The new [standalone probe](qualification-release-provisioner.mjs) passed all 14
+The new [standalone probe](qualification-release-provisioner.ts) passed all 14
 grouped checks locally and on Azure, with a separate NOLOGIN database owner and
 a nonowner release provisioner. Each run also passed cleanup. The earlier blocker
 is resolved at the hashes recorded here. The historical inspection below remains
@@ -54,10 +54,10 @@ Working directory: `/Users/dhruv/dev/tulipfarm/tulipfarm-cloud-storage-release-t
 Both probe invocations used tool timeout `1800000` ms.
 
 ```sh
-DATABASE_ADMIN_URL=postgresql://postgres:local-postgres@127.0.0.1:5432/postgres node apps/database/test/qualification-release-provisioner.mjs local --create-disposable-database
-pnpm secrets run --env production --identity cli --keys DATABASE_ADMIN_URL -- node apps/database/test/qualification-release-provisioner.mjs azure --create-disposable-database
+DATABASE_ADMIN_URL=postgresql://postgres:local-postgres@127.0.0.1:5432/postgres node apps/database/test/qualification-release-provisioner.ts local --create-disposable-database
+pnpm secrets run --env production --identity cli --keys DATABASE_ADMIN_URL -- node apps/database/test/qualification-release-provisioner.ts azure --create-disposable-database
 pnpm check
-shasum -a 256 apps/database/test/qualification-release-provisioner.mjs apps/database/test/qualification-release-provisioner-local-54e70649fa99a87c9ebfad82.json apps/database/test/qualification-release-provisioner-azure-8b9b3d21f7eb828087844d73.json apps/database/src/storage-release.ts apps/database/src/storage-release-production.ts apps/database/src/storage-release-access.ts
+shasum -a 256 apps/database/test/qualification-release-provisioner.ts apps/database/test/qualification-release-provisioner-local-54e70649fa99a87c9ebfad82.json apps/database/test/qualification-release-provisioner-azure-8b9b3d21f7eb828087844d73.json apps/database/src/storage-release.ts apps/database/src/storage-release-production.ts apps/database/src/storage-release-access.ts
 git diff --check
 ```
 
@@ -125,7 +125,7 @@ automatic ADMIN membership granted by a superuser from the provisioner's
 self-granted custom-owner INHERIT/SET membership. These are source observations,
 not Azure runtime proof.
 
-[storage-release-local.mjs](storage-release-local.mjs) uses the actual helper with
+[storage-release-local.ts](storage-release-local.ts) uses the actual helper with
 a separate NOLOGIN database owner, then provisions a workspace and opens all
 three capability logins with PUBLIC CONNECT revoked. It uses the fixed release
 role names inside a fresh isolated Docker server. Reusing those names on the
@@ -163,7 +163,7 @@ queried in this follow-up.
 
 ## Intended probe after the parent change
 
-The new `qualification-release-provisioner.mjs` can then create a random private
+The new `qualification-release-provisioner.ts` can then create a random private
 database with a separately marked owner and four randomly prefixed release
 logins. It should use `configureStorageReleaseLogin` with that explicit list,
 prove that the provisioner is a nonowner, provision one workspace with the six
@@ -175,7 +175,7 @@ their allowed ciphertext columns and denied cross-capability access.
 The intended Azure command, not executed in this follow-up, is:
 
 ```sh
-pnpm secrets run --env production --identity cli --keys DATABASE_ADMIN_URL -- node apps/database/test/qualification-release-provisioner.mjs azure --create-disposable-database
+pnpm secrets run --env production --identity cli --keys DATABASE_ADMIN_URL -- node apps/database/test/qualification-release-provisioner.ts azure --create-disposable-database
 ```
 
 The runner must allow enough time for serial Azure queries within the requested
@@ -193,14 +193,14 @@ files were untracked parent work at inspection. SHA-256 values:
 | `apps/database/src/storage-release-production.ts` | `e87d42984e5263671734f20bd259d3aab03aee7d5f7868da2f80794c05a7b855` |
 | `apps/database/src/storage-release-access.ts`     | `1a7c175dd3e51cf90fe1f582a7d389de35a5a393035d98e8ab76884a45ad691a` |
 | `apps/database/src/storage-release.ts`            | `1b6924e389ca5ecb3befbe516ea19301ade9f2b901f12b49111b466c3bef3a34` |
-| `apps/database/test/storage-release-local.mjs`    | `d6d8cf26bea7e4bc414e768e5dfdbd5590e329e681303b77d5f784b2ac21f219` |
+| `apps/database/test/storage-release-local.ts`     | `d6d8cf26bea7e4bc414e768e5dfdbd5590e329e681303b77d5f784b2ac21f219` |
 
 Executed checks:
 
 ```sh
 git status --short
 git rev-parse HEAD
-shasum -a 256 apps/database/src/storage-release-production.ts apps/database/src/storage-release-access.ts apps/database/src/storage-release.ts apps/database/test/storage-release-local.mjs
+shasum -a 256 apps/database/src/storage-release-production.ts apps/database/src/storage-release-access.ts apps/database/src/storage-release.ts apps/database/test/storage-release-local.ts
 git diff --check
 ```
 

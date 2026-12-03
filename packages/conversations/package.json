@@ -216,7 +216,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.ts",
-    "test:integration": "node --test test/integration/*.test.mjs"
+    "test:integration": "node --test test/integration/*.test.ts"
   },
   "dependencies": {
     "@tulipfarm/access": "workspace:*",

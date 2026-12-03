@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { memberProvider } from '../src/member-provider.ts';
 import { slackLinkFailure } from '../src/link-diagnostics.ts';
-import { memberProviderFixture } from './member-provider-fixture.mjs';
+import { memberProviderFixture } from './member-provider-fixture.ts';
 
 const config = {
   clientId: 'client',

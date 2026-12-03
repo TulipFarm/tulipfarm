@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { inferWithTools } from '../dist/inference.js';
 import { readModelResponse, serverSentEvents } from '../dist/inference-stream.js';
 import { withoutReasoningMarkup } from '../dist/reasoning-markup.js';
-import { selectReply } from './native-fixture.mjs';
+import { selectReply } from './native-fixture.ts';
 
 const encoder = new TextEncoder();
 

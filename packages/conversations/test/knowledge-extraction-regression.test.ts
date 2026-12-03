@@ -10,7 +10,7 @@ import {
   relationship,
   relationships,
   textStream,
-} from './knowledge-extraction-fixtures.mjs';
+} from './knowledge-extraction-fixtures.ts';
 
 for (const [name, api] of [
   ['source', source],

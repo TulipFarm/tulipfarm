@@ -8,7 +8,7 @@ import {
   providerResponse,
   workspaceId,
   userId,
-} from './authoring-assistance-fixture.mjs';
+} from './authoring-assistance-fixture.ts';
 
 test('authoring telemetry records model and usage but never draft, answer, or provider error text', async () => {
   const spans = new InMemorySpanExporter();

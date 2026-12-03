@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseKnowledgeDocument, recognise, KnowledgeParseError, MediaRecognitionUnavailable } from '../dist/parser.js';
-import { png as realPng } from './fixtures/parser-media.mjs';
+import { png as realPng } from './fixtures/parser-media.ts';
 import { mediaPlaceholder } from '../dist/parser/media-contracts.js';
 
 const input = { bytes: new Uint8Array([1]), filename: 'deck.pptx', mediaType: 'application/octet-stream' };

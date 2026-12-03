@@ -2,7 +2,7 @@
 
 S1.3 passed on 27 September 2026 against foundation commit `bd4bc33`,
 cherry-picked as `04f5c87`. The operator script is
-[`qualify-workspace-storage.mjs`](qualify-workspace-storage.mjs).
+[`qualify-workspace-storage.ts`](qualify-workspace-storage.ts).
 It imports the foundation provisioning and maintenance transaction functions.
 
 ## Reproduction commands
@@ -13,8 +13,8 @@ or the exact documented Azure server and requires the `postgres` admin database.
 Azure integrations require `sslmode=verify-full`.
 
 ```sh
-DATABASE_ADMIN_URL=postgresql://postgres:local-postgres@127.0.0.1:5432/postgres node apps/database/test/qualify-workspace-storage.mjs local --create-disposable-database
-pnpm secrets run --env production --identity cli --keys DATABASE_ADMIN_URL -- node apps/database/test/qualify-workspace-storage.mjs azure --create-disposable-database
+DATABASE_ADMIN_URL=postgresql://postgres:local-postgres@127.0.0.1:5432/postgres node apps/database/test/qualify-workspace-storage.ts local --create-disposable-database
+pnpm secrets run --env production --identity cli --keys DATABASE_ADMIN_URL -- node apps/database/test/qualify-workspace-storage.ts azure --create-disposable-database
 ```
 
 The credential source is the [database runbook](../../../docs/database.md#databases-and-credentials)

@@ -137,7 +137,7 @@ offers **Allow Knowledge access** when REST consent is missing or insufficient.
 
 ## Verification
 
-`test/atlassian.integration.mjs` uses restricted PostgreSQL logins, the actual parser,
+`test/atlassian.integration.ts` uses restricted PostgreSQL logins, the actual parser,
 the search coordinator and an in-memory Keep with a fixture provider.
 `packages/atlassian/test/corpus-provider.test.mjs` covers the REST mapping and the
 ADF serializer. Live Confluence and Jira, their rate limits, and throughput remain

@@ -10,7 +10,7 @@ import {
   nativeRoutes,
   selectReply,
   use,
-} from './native-fixture.mjs';
+} from './native-fixture.ts';
 
 const directory = {
   scope: 'workspace',

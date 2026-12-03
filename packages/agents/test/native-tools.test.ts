@@ -9,7 +9,7 @@ import {
 } from '../src/native-tools.ts';
 import { createMcpCatalog } from '../src/mcp-catalog.ts';
 import { chatCallSchema, discoverTools, toolDescription } from '../src/tools.ts';
-import { mcpName } from './native-fixture.mjs';
+import { mcpName } from './native-fixture.ts';
 
 const entry = {
   handle: 'selected_opaque_handle_1',

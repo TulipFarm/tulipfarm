@@ -71,7 +71,7 @@ jobs:
           REQUESTED: ${{ github.event.client_payload.version || inputs.version }}
           FORCE: ${{ inputs.force }}
         run: |
-          current=$(node .github/sprout-upgrade/pin.mjs current)
+          current=$(node .github/sprout-upgrade/pin.ts current)
           target=${REQUESTED:-$(gh release view --repo TulipFarm/sprout --json tagName --jq .tagName)}
           target=${target#v}
           if ! [[ $target =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -145,7 +145,7 @@ jobs:
             [ "$attempt" = 30 ] && { echo "::error::@tulipfarm/sprout@$SPROUT_TARGET is not on npm"; exit 1; }
             sleep 20
           done
-          node .github/sprout-upgrade/pin.mjs set "$SPROUT_TARGET"
+          node .github/sprout-upgrade/pin.ts set "$SPROUT_TARGET"
           pnpm install --no-frozen-lockfile
 
       - name: Install Copilot CLI

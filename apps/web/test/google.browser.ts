@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { startBuiltApp } from './built-app.fixture.ts';
-import { googleFixture } from '../../../packages/google-workspace/test/fixture.mjs';
+import { googleFixture } from '../../../packages/google-workspace/test/fixture.ts';
 import { createGmailHeartbeat } from '@tulipfarm/google-workspace/heartbeat';
 import { createGoogleOperations } from '@tulipfarm/google-workspace/operations';
 import { createGoogleApproval } from '@tulipfarm/google-workspace/operation-approval';

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { applyFileEdits, listMemoryFiles, parseFileEdits, readMemoryFile } from '../src/memory-files.ts';
 import { applyMemoryEdit } from '../src/memory-learning.ts';
-import { fakeKeep } from './fake-keep.mjs';
+import { fakeKeep } from './fake-keep.ts';
 
 const id = randomUUID();
 const messages = [{ id, text: 'Please use emojis in your replies. I lead the Falcon launch.' }];

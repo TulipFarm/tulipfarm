@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { appRepositories } from '../src/store/index.ts';
 import { git } from '../src/store/repository.ts';
-import { startObjectStore } from './object-store.mjs';
+import { startObjectStore } from './object-store.ts';
 
 const workspaceId = '5f0c2a8e-7b1d-4c3e-9a6f-2d8b4e1c7a90';
 const appId = '0b5e3c2a-8d4f-4e1b-9c7a-6f2d1e0a3b4c';

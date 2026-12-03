@@ -38,7 +38,7 @@ test('zero configured extensions registers nothing', async () => {
 
 test('loads a fixture extension from TULIPFARM_EXTENSIONS by relative path, file URL, and bare specifier', async () => {
   const names = await loadConfiguredExtensions('worker', {
-    env: { TULIPFARM_EXTENSIONS: './recording-extension.mjs' },
+    env: { TULIPFARM_EXTENSIONS: './recording-extension.ts' },
     cwd: fixtures,
   });
   assert.deepEqual(names, ['fixture-recording']);
@@ -78,7 +78,7 @@ test('a role that reports as its own service passes that name to extensions', as
   resetExtensions();
   const { received } = await import(fixture('recording-extension'));
   received.services.length = 0;
-  const options = { env: { TULIPFARM_EXTENSIONS: './recording-extension.mjs' }, cwd: fixtures };
+  const options = { env: { TULIPFARM_EXTENSIONS: './recording-extension.ts' }, cwd: fixtures };
   await loadConfiguredExtensions('api', { ...options, service: 'tulipfarm-api-jobs' });
   resetExtensions();
   await loadConfiguredExtensions('api', options);
@@ -112,9 +112,9 @@ test('bad modules fail with a clear error naming the specifier', async () => {
     /extension "@tulipfarm\/no-such-extension" could not be imported/,
   );
   assert.deepEqual(loadedExtensions(), []);
-  await loadExtensions(['./recording-extension.mjs'], { app: 'api', env: {} }, { cwd: fixtures });
+  await loadExtensions(['./recording-extension.ts'], { app: 'api', env: {} }, { cwd: fixtures });
   await assert.rejects(
-    loadExtensions(['./second-gate.mjs'], { app: 'api', env: {} }, { cwd: fixtures }),
+    loadExtensions(['./second-gate.ts'], { app: 'api', env: {} }, { cwd: fixtures }),
     /extension "\.\/second-gate\.mjs" failed to register: Extension "fixture-second-gate" cannot set the credit gate: "fixture-recording" already set it/,
   );
 });
@@ -130,7 +130,7 @@ test('startExtensions exits 1 with one JSON error line on a bad module, and is s
   assert.equal(none.status, 0);
   assert.equal(none.stdout, 'loaded=[]\n');
   assert.equal(none.stderr, '');
-  const good = run('./recording-extension.mjs');
+  const good = run('./recording-extension.ts');
   assert.equal(good.status, 0);
   assert.deepEqual(
     good.stdout
@@ -142,7 +142,7 @@ test('startExtensions exits 1 with one JSON error line on a bad module, and is s
       'loaded=["fixture-recording"]',
     ],
   );
-  const bad = run('./not-an-extension.mjs');
+  const bad = run('./not-an-extension.ts');
   assert.equal(bad.status, 1);
   assert.equal(bad.stdout, '');
   assert.deepEqual(JSON.parse(bad.stderr), {
@@ -150,6 +150,6 @@ test('startExtensions exits 1 with one JSON error line on a bad module, and is s
     event: 'extensions_load_failed',
     app: 'api',
     message:
-      'TULIPFARM_EXTENSIONS: extension "./not-an-extension.mjs" must default-export { name, register() } (use defineExtension)',
+      'TULIPFARM_EXTENSIONS: extension "./not-an-extension.ts" must default-export { name, register() } (use defineExtension)',
   });
 });

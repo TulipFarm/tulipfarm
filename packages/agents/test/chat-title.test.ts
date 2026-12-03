@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inferChatTitle, inferWithTools } from '../src/inference.ts';
 import { titleSystemPrompt } from '../src/prompts.ts';
-import { completionReply, conversation, formats, nativeReply, nativeRoutes, use } from './native-fixture.mjs';
+import { completionReply, conversation, formats, nativeReply, nativeRoutes, use } from './native-fixture.ts';
 
 for (const format of formats) {
   test(`${format} replies never wait for a title request`, async t => {

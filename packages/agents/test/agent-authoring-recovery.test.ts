@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inferWithTools } from '../src/inference.ts';
-import { nativeReply, nativeRoutes, use, isCompletionRequest, selectReply } from './native-fixture.mjs';
+import { nativeReply, nativeRoutes, use, isCompletionRequest, selectReply } from './native-fixture.ts';
 
 const member = '11111111-1111-4111-8111-111111111111';
 const agentId = '22222222-2222-4222-8222-222222222222';

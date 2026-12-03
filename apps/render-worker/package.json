@@ -6,7 +6,7 @@
     "dev": "node --env-file-if-exists=.env.local src/worker.ts",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "smoke": "node scripts/smoke.mjs",
+    "smoke": "node scripts/smoke.ts",
     "start": "node dist/worker.js"
   },
   "dependencies": {

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import sharp from 'sharp';
 import { sniffMediaType } from '../src/index.ts';
-import { bigEndianTiff, bmp24 } from './encoders.mjs';
+import { bigEndianTiff, bmp24 } from './encoders.ts';
 
 const fixture = name => readFile(new URL(`fixtures/${name}`, import.meta.url));
 const bytes = (...parts) =>

@@ -263,30 +263,30 @@ jobs:
           ) & pids+=($!)
           (
             set -euo pipefail
-            pnpm --filter @tulipfarm/api exec node --experimental-test-module-mocks --test --test-concurrency=1 test/agent-tasks.integration.mjs
+            pnpm --filter @tulipfarm/api exec node --experimental-test-module-mocks --test --test-concurrency=1 test/agent-tasks.integration.ts
             pnpm --filter @tulipfarm/api run test:external-access
-            pnpm --filter @tulipfarm/access exec node --test --test-concurrency=1 test/authorization-lock.integration.mjs
-            pnpm --filter @tulipfarm/workspaces exec node --test --test-concurrency=1 test/discovery-lock.integration.mjs
-            pnpm --filter @tulipfarm/api exec node --test --test-name-pattern='workspace HTTP conceals' test/governance.integration.mjs
-            pnpm --filter @tulipfarm/workspace-storage exec node --test --test-name-pattern='membership admission' test/integration/runtime.test.mjs
+            pnpm --filter @tulipfarm/access exec node --test --test-concurrency=1 test/authorization-lock.integration.ts
+            pnpm --filter @tulipfarm/workspaces exec node --test --test-concurrency=1 test/discovery-lock.integration.ts
+            pnpm --filter @tulipfarm/api exec node --test --test-name-pattern='workspace HTTP conceals' test/governance.integration.ts
+            pnpm --filter @tulipfarm/workspace-storage exec node --test --test-name-pattern='membership admission' test/integration/runtime.test.ts
           ) & pids+=($!)
           (
             set -euo pipefail
-            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/row-drafts.integration.mjs test/project-drafts.integration.mjs
+            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/row-drafts.integration.ts test/project-drafts.integration.ts
             pnpm --filter @tulipfarm/evals run test:integration
-            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/skill-imports.integration.mjs
-            pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 --test-name-pattern='skill failures name|skill reads retry' test/integration/tool-errors.test.mjs
+            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/skill-imports.integration.ts
+            pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 --test-name-pattern='skill failures name|skill reads retry' test/integration/tool-errors.test.ts
           ) & pids+=($!)
           (
             set -euo pipefail
-            pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 test/integration/api-calls.test.mjs
-            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/api-calls-task.integration.mjs
-            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/table-approval.integration.mjs
-            pnpm --filter @tulipfarm/tables exec node --test --test-concurrency=1 test/integration/activation-retry.test.mjs
-            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/task-data-scope.integration.mjs
-            pnpm --filter @tulipfarm/agents exec node --test --test-name-pattern='table enrollment' test/setup.integration.mjs
-            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/activation-replacement.integration.mjs
-            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/tasks.integration.mjs
+            pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 test/integration/api-calls.test.ts
+            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/api-calls-task.integration.ts
+            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/table-approval.integration.ts
+            pnpm --filter @tulipfarm/tables exec node --test --test-concurrency=1 test/integration/activation-retry.test.ts
+            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/task-data-scope.integration.ts
+            pnpm --filter @tulipfarm/agents exec node --test --test-name-pattern='table enrollment' test/setup.integration.ts
+            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/activation-replacement.integration.ts
+            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/tasks.integration.ts
           ) & pids+=($!)
           status=0
           for pid in "${pids[@]}"; do
@@ -300,25 +300,25 @@ jobs:
           pids=()
           (
             set -euo pipefail
-            pnpm --filter @tulipfarm/tables exec node --test --test-concurrency=1 test/integration/data-views.test.mjs
-            pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/apps.test.mjs test/integration/app-credits.test.mjs
-            pnpm --filter @tulipfarm/database exec node --test test/integration/app-hostnames.test.mjs
+            pnpm --filter @tulipfarm/tables exec node --test --test-concurrency=1 test/integration/data-views.test.ts
+            pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/apps.test.ts test/integration/app-credits.test.ts
+            pnpm --filter @tulipfarm/database exec node --test test/integration/app-hostnames.test.ts
             pnpm --filter @tulipfarm/apps run test:integration
             pnpm --filter @tulipfarm/worker run test:apps
             pnpm --filter @tulipfarm/api run test:apps
           ) & pids+=($!)
           (
             set -euo pipefail
-            pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/model-usage.test.mjs test/integration/credit-alerts.test.mjs
-            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/plan-chat.integration.mjs
-            pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/resource-credits.test.mjs
-            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/browser-usage.integration.mjs
+            pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/model-usage.test.ts test/integration/credit-alerts.test.ts
+            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/plan-chat.integration.ts
+            pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/resource-credits.test.ts
+            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/browser-usage.integration.ts
           ) & pids+=($!)
           (
             set -euo pipefail
-            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/app-tools.integration.mjs
-            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/app-page-tools.integration.mjs
-            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/app-editing.integration.mjs
+            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/app-tools.integration.ts
+            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/app-page-tools.integration.ts
+            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/app-editing.integration.ts
           ) & pids+=($!)
           status=0
           for pid in "${pids[@]}"; do

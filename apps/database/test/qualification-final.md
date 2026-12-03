@@ -1,6 +1,6 @@
 # Final six-stream database qualification
 
-The extended [qualification script](qualify-workspace-storage.mjs) passed 680 checks
+The extended [qualification script](qualify-workspace-storage.ts) passed 680 checks
 on local PostgreSQL 18.3 and 680 checks on Azure PostgreSQL 18.6. Both runs used
 script SHA-256 `13c54cfd72a2777ad2038c25949124632dbddae7a8e9296f657fb9c2d9d7135b`
 and the same helper and common-stream hashes. The base revision was
@@ -42,12 +42,12 @@ Commands ran from `/Users/dhruv/dev/tulipfarm/tulipfarm-cloud-storage-release-to
 
 ```sh
 pnpm check
-DATABASE_ADMIN_URL=postgresql://postgres:local-postgres@127.0.0.1:5432/postgres node apps/database/test/qualify-workspace-storage.mjs local --create-disposable-database
-pnpm secrets run --env production --identity cli --keys DATABASE_ADMIN_URL -- node apps/database/test/qualify-workspace-storage.mjs azure --create-disposable-database
-pnpm secrets run --env production --identity cli --keys DATABASE_ADMIN_URL -- node apps/database/test/qualification-final-interrupted-cleanup.mjs --cleanup-interrupted-qualification
-pnpm exec oxlint --deny-warnings apps/database/test/qualify-workspace-storage.mjs
+DATABASE_ADMIN_URL=postgresql://postgres:local-postgres@127.0.0.1:5432/postgres node apps/database/test/qualify-workspace-storage.ts local --create-disposable-database
+pnpm secrets run --env production --identity cli --keys DATABASE_ADMIN_URL -- node apps/database/test/qualify-workspace-storage.ts azure --create-disposable-database
+pnpm secrets run --env production --identity cli --keys DATABASE_ADMIN_URL -- node apps/database/test/qualification-final-interrupted-cleanup.ts --cleanup-interrupted-qualification
+pnpm exec oxlint --deny-warnings apps/database/test/qualify-workspace-storage.ts
 git diff --check
-shasum -a 256 apps/database/test/qualify-workspace-storage.mjs apps/database/test/qualification-final-*.json apps/database/test/qualification-final-interrupted-cleanup.mjs
+shasum -a 256 apps/database/test/qualify-workspace-storage.ts apps/database/test/qualification-final-*.json apps/database/test/qualification-final-interrupted-cleanup.ts
 ```
 
 Build package dependencies before running the script. The first attempted local
@@ -80,7 +80,7 @@ The first Azure attempt was interrupted by the tool's 120,000 ms timeout at
 `2026-09-27T18:25:06.404Z`. It reported `BLOCKED / INTERRUPTED` during the original
 direct-login probes and terminated before writing its final report. Its terminal
 record therefore does not constitute a passing qualification. The exact-object
-[cleanup script](qualification-final-interrupted-cleanup.mjs) checked the database
+[cleanup script](qualification-final-interrupted-cleanup.ts) checked the database
 owner, absence of active database sessions, and workspace role markers before
 removing remaining objects. It used no forced drop or session termination.
 

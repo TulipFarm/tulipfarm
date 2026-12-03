@@ -12,15 +12,15 @@ import {
   splitPaintPdf,
   symbolDocx,
   nativeHeading,
-} from './fixtures/parser-completeness.mjs';
-import { pdf, textStream } from './fixtures/knowledge-extraction-fixtures.mjs';
-import { docx, pptx, officeParts, zip } from './fixtures/parser-documents.mjs';
+} from './fixtures/parser-completeness.ts';
+import { pdf, textStream } from './fixtures/knowledge-extraction-fixtures.ts';
+import { docx, pptx, officeParts, zip } from './fixtures/parser-documents.ts';
 import {
   numberedList,
   drawingTextBox,
   strictAdmissionFixtures,
   rewriteDocx,
-} from './fixtures/knowledge-extraction-admission-fixtures.mjs';
+} from './fixtures/knowledge-extraction-admission-fixtures.ts';
 
 const parse = (bytes, filename) => parseKnowledgeDocument({ bytes, filename, mediaType: 'application/octet-stream' });
 const failure = code => error => error instanceof KnowledgeParseError && error.code === code;

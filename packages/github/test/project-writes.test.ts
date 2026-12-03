@@ -14,7 +14,7 @@ import {
   draftTarget,
   fieldDefinitions,
   fieldValues,
-} from './project-provider-fixture.mjs';
+} from './project-provider-fixture.ts';
 
 const credential = {
   accessToken: 'synthetic-project-token',

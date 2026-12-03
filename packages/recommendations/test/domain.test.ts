@@ -12,7 +12,7 @@ import {
   validateGeneratedRecommendations,
 } from '../dist/index.js';
 import { configureKeepPersonalMemory } from '@tulipfarm/conversations/personal-memory';
-import { fakeKeep } from '../../conversations/test/fake-keep.mjs';
+import { fakeKeep } from '../../conversations/test/fake-keep.ts';
 
 const fresh = {
   slack: false,

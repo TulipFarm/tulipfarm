@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dispatchGitHubWrite, writeBindingsSchema } from '../dist/write-provider.js';
-import { discussionOperations } from './discussion-provider-fixture.mjs';
-import { mcpWriteFixture } from './mcp-write-fixture.mjs';
+import { discussionOperations } from './discussion-provider-fixture.ts';
+import { mcpWriteFixture } from './mcp-write-fixture.ts';
 
 const credential = {
   accessToken: 'synthetic-discussion-token',

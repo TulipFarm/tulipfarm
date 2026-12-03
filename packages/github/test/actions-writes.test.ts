@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dispatchGitHubWrite, reconcileGitHubWrite, requireWriteTarget } from '../dist/write-provider.js';
 import { githubBatchInputSchema } from '../dist/batch-contracts.js';
-import { actionsProviderFixture, actionsOperations } from './actions-provider-fixture.mjs';
+import { actionsProviderFixture, actionsOperations } from './actions-provider-fixture.ts';
 
 const credential = {
   accessToken: 'synthetic-actions-credential',

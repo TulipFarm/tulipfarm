@@ -10,7 +10,7 @@ import {
   githubWriteBindings,
 } from '../dist/write-provider.js';
 import { githubBatchInputSchema } from '../dist/batch-contracts.js';
-import { mcpWriteCases } from './mcp-write-fixture.mjs';
+import { mcpWriteCases } from './mcp-write-fixture.ts';
 
 const credential = {
   accessToken: 'synthetic-private-credential',

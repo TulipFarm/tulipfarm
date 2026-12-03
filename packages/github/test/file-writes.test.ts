@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dispatchGitHubWrite, reconcileGitHubWrite, requireWriteTarget } from '../dist/write-provider.js';
 import { githubBatchInputSchema } from '../dist/batch-contracts.js';
-import { fileProviderFixture, fileTarget, headSha, blob, forkOperation } from './file-provider-fixture.mjs';
+import { fileProviderFixture, fileTarget, headSha, blob, forkOperation } from './file-provider-fixture.ts';
 
 const credential = {
   accessToken: 'synthetic-file-credential',

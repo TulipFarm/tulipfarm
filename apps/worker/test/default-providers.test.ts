@@ -10,7 +10,7 @@ import { conversationModel } from '../src/conversation-model.ts';
 import { chatTitleModel } from '../src/conversation-activities.ts';
 import { respondToConversation } from '../src/conversation-responder.ts';
 import { inferChatTitle } from '@tulipfarm/agents/inference';
-import { isCompletionRequest } from './native-chat-fixture.mjs';
+import { isCompletionRequest } from './native-chat-fixture.ts';
 
 const shippedCatalog = JSON.parse(readFileSync(shippedModelCatalogPath, 'utf8'));
 const planOff = {

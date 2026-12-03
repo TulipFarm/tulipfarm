@@ -16,7 +16,7 @@ test('tulipfarm/no-comments bans comments, preserves directives, and enforces ra
     await writeFile(ratchetFile, JSON.stringify({ 'src/ratcheted.ts': 1 }));
 
     const config = {
-      jsPlugins: [path.join(root, 'tooling/design-system-lint.mjs')],
+      jsPlugins: [path.join(root, 'tooling/design-system-lint.ts')],
       rules: {
         'tulipfarm/no-comments': ['error', { ratchetFile, rootDir: directory }],
       },

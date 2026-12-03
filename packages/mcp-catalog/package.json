@@ -11,12 +11,12 @@
     "./app.v1.schema.json": "./schemas/app.v1.json"
   },
   "scripts": {
-    "bundle": "node scripts/bundle.mjs",
-    "build": "node scripts/bundle.mjs && tsc -p tsconfig.json",
-    "typecheck": "node scripts/bundle.mjs && tsc -p tsconfig.json --noEmit",
+    "bundle": "node scripts/bundle.ts",
+    "build": "node scripts/bundle.ts && tsc -p tsconfig.json",
+    "typecheck": "node scripts/bundle.ts && tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.ts",
-    "probe": "node scripts/probe.mjs",
-    "icon-keys": "node scripts/icon-keys.mjs"
+    "probe": "node scripts/probe.ts",
+    "icon-keys": "node scripts/icon-keys.ts"
   },
   "dependencies": {
     "zod": "4.6.6"

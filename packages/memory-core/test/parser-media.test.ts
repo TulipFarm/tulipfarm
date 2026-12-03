@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import { loadImage } from '@napi-rs/canvas';
 import { KnowledgeParseError } from '../dist/parser.js';
 import { extractKnowledgeDocument, readKnowledgeMedia } from '../dist/parser/process.js';
-import { mediaPdf, mediaPptx, pictureDocx, pictureXlsx, png, storedPng } from './fixtures/parser-media.mjs';
-import { zip } from './fixtures/parser-documents.mjs';
+import { mediaPdf, mediaPptx, pictureDocx, pictureXlsx, png, storedPng } from './fixtures/parser-media.ts';
+import { zip } from './fixtures/parser-documents.ts';
 
 const input = (bytes, extension) => ({ bytes, filename: `media.${extension}`, mediaType: 'application/octet-stream' });
 const placeholder = id => `\uE000media:${id}\uE001`;
@@ -235,7 +235,7 @@ test('the parser sandbox runs at the lowest CPU priority', { skip: process.platf
   const run = extractKnowledgeDocument(
     { bytes: Buffer.from('text'), filename: 'note.txt', mediaType: 'text/plain' },
     {
-      worker: new URL('./fixtures/idle-parser.mjs', import.meta.url),
+      worker: new URL('./fixtures/idle-parser.ts', import.meta.url),
       signal: controller.signal,
       onSpawn: pid =>
         setTimeout(() => {

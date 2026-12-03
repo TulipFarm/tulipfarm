@@ -405,13 +405,13 @@
     }
   },
   "scripts": {
-    "generate:system-package-schema": "node scripts/generate-system-package-schema.mjs",
-    "generate:system-package-examples": "node scripts/generate-system-package-examples.mjs",
+    "generate:system-package-schema": "node scripts/generate-system-package-schema.ts",
+    "generate:system-package-examples": "node scripts/generate-system-package-examples.ts",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.ts",
-    "test:integration": "node --test test/*.integration.mjs",
-    "test:integrations": "node --test test/integrations.integration.mjs"
+    "test:integration": "node --test test/*.integration.ts",
+    "test:integrations": "node --test test/integrations.integration.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.322",

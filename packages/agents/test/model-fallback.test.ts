@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { inferSpecialist, inferWithTools } from '../dist/inference.js';
 import { PlanSessionError, planSessionsForTest } from '../dist/plan-sessions.js';
-import { completionReply, isCompletionRequest, nativeReply, nativeRoutes } from './native-fixture.mjs';
+import { completionReply, isCompletionRequest, nativeReply, nativeRoutes } from './native-fixture.ts';
 
 const messages = [{ role: 'user', text: 'PRIVATE PROMPT hey' }];
 const primary = nativeRoutes.azure;

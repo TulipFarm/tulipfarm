@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { dispatchGitHubWrite } from '../dist/write-provider.js';
-import { mcpWriteCases, mcpWriteFixture } from './mcp-write-fixture.mjs';
+import { mcpWriteCases, mcpWriteFixture } from './mcp-write-fixture.ts';
 
 const credential = {
   accessToken: 'synthetic-private-credential',

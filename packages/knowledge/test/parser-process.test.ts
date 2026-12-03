@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { residentBytesFromProcStatus, runParserProcess } from '../dist/internal/parser/process.js';
 import { parseKnowledgeDocument, KnowledgeParseError, KnowledgeParserBusy } from '../dist/parser.js';
 
-const worker = new URL('./fixtures/parser-process.mjs', import.meta.url);
+const worker = new URL('./fixtures/parser-process.ts', import.meta.url);
 const input = filename => ({ bytes: Buffer.from('content'), filename, mediaType: 'text/plain' });
 const failure = code => error => error instanceof KnowledgeParseError && error.failure === code;
 const processFailure = (reason, retryable) => error => {

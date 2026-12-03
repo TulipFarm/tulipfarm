@@ -22,7 +22,7 @@ checks. In-flight work drains before rejection, so this is not a strict
 statement, and lock timeouts still bound individual checks. The runtime's pool and
 deployment integration budgets remain in force.
 
-[`discovery.integration.mjs`](../../../workspaces/test/discovery.integration.mjs)
+[`discovery.integration.ts`](../../../workspaces/test/discovery.integration.ts)
 uses a restricted registry login and 200 distinct workspace runtime logins. It checks
 102 and 200 candidates, two users, empty access, revocation during discovery, SQL
 denial, credential failure, recovery, ordering, and four-integration limits.
@@ -43,7 +43,7 @@ row remains `pending`, with no incremented attempt, while committed siblings ret
 whole rollout. A later rollout can revisit them. Callback failures also reject after
 draining, even when the workspace migration has already committed.
 
-[`rollout-draining.test.mjs`](rollout-draining.test.mjs) exercises multiple callback
+[`rollout-draining.test.ts`](rollout-draining.test.ts) exercises multiple callback
 failures, integration rejection, and an intentionally terminated PostgreSQL backend
 with delayed sibling migrations. The termination is a controlled failure fixture.
 It does not explain the separate integration termination reported by the capacity run.
@@ -55,6 +55,6 @@ Use the disposable local database URL described in
 [development](../../../../docs/development.md), then run:
 
 ```sh
-node --test packages/workspaces/test/discovery.test.mjs packages/workspaces/test/discovery.integration.mjs packages/workspace-storage/test/integration/rollout-draining.test.mjs packages/workspace-storage/test/integration/rollout.test.mjs
+node --test packages/workspaces/test/discovery.test.mjs packages/workspaces/test/discovery.integration.ts packages/workspace-storage/test/integration/rollout-draining.test.ts packages/workspace-storage/test/integration/rollout.test.ts
 pnpm check
 ```

@@ -5,7 +5,7 @@
     "event": "sources",
     "sources": [
       {
-        "path": "apps/database/test/qualification-release-provisioner.mjs",
+        "path": "apps/database/test/qualification-release-provisioner.ts",
         "sha256": "9539b53719813ef9710f3c21fb994bc55cda842232e5fa8d9ae254a5d3e6abf2"
       },
       {

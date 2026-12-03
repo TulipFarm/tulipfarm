@@ -21,8 +21,8 @@ import {
   docxFeature,
   prefixedPdf,
   officeParts,
-} from './fixtures/parser-documents.mjs';
-import { strictAdmissionFixtures, rewriteDocx } from './fixtures/knowledge-extraction-admission-fixtures.mjs';
+} from './fixtures/parser-documents.ts';
+import { strictAdmissionFixtures, rewriteDocx } from './fixtures/knowledge-extraction-admission-fixtures.ts';
 
 const encoding = getEncoding('cl100k_base');
 const parse = (bytes, filename = 'policy.md', mediaType = 'text/markdown') =>

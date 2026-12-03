@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { fixture } from '../../../packages/workspace-storage/test/integration/fixture.mjs';
+import { fixture } from '../../../packages/workspace-storage/test/integration/fixture.ts';
 import { workspaceTableMigrations } from '../../../packages/workspaces/src/table-migrations.ts';
 import { createWorkspaceRuntime } from '../../../packages/workspace-storage/src/runtime.ts';
 import { registerWorkflows } from '../../api/src/workflows.ts';

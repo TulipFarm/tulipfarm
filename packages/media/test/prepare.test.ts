@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
 import sharp from 'sharp';
-import { bigEndianTiff, bmp24, bmp8Palette } from './encoders.mjs';
+import { bigEndianTiff, bmp24, bmp8Palette } from './encoders.ts';
 import { ImagePreparationError, prepareImageForModel, sniffMediaType } from '../src/index.ts';
 
 const fixture = name => readFile(new URL(`fixtures/${name}`, import.meta.url));

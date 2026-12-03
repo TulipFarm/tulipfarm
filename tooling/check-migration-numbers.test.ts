@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { migrationProblems, streams } from './check-migration-numbers.mjs';
+import { migrationProblems, streams } from './check-migration-numbers.ts';
 
-const script = fileURLToPath(new URL('check-migration-numbers.mjs', import.meta.url));
+const script = fileURLToPath(new URL('check-migration-numbers.ts', import.meta.url));
 
 test('a stream must be numbered from 0001 without duplicates or gaps', () => {
   assert.deepEqual(migrationProblems('s', ['0001_a.sql', '0002_b.sql', 'LATEST', 'README.md'], '0002_b.sql\n'), []);
