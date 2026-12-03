@@ -826,7 +826,7 @@ test(
         },
       ]);
       const proposalId = proposed.id;
-      const { proveTableBrowser } = await import('../../web/test/tables-e2e.browser.mjs');
+      const { proveTableBrowser } = await import('../../web/test/tables-e2e.browser.ts');
       await proveTableBrowser({
         app,
         cookie,
