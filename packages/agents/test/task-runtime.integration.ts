@@ -801,6 +801,53 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.match(prompts[1].rejectedSteps.reasons[0], /tool call or a reply/);
     assert.equal((await service.read(w.id, user, next.id)).status, 'completed');
   });
+  await t.test(
+    'invalid-decision failures carry structured rejection reason and detail to the retry prompt',
+    async () => {
+      const next = await start();
+      const prompts = [];
+      const recovering = createTaskRuntime(runtime, {
+        ...model,
+        infer: async (_resolution, input) => {
+          prompts.push(JSON.parse(input.prompt));
+          if (prompts.length === 1) {
+            return {
+              kind: 'failure',
+              reason: 'invalid-decision',
+              decisionRejection: {
+                code: 'invalid-tool-call',
+                detail: 'github_personal_read: Invalid arguments: [{"path":["activity"],"code":"invalid_type"}]',
+                issues: ['github_personal_read:activity:invalid_type'],
+              },
+              status: 200,
+              retryAfterMs: null,
+              actualModel: route.modelId,
+              requestId: randomUUID(),
+              usage: {
+                kind: 'known',
+                input: 10,
+                output: 2,
+                cacheRead: 0,
+                cacheWrite: 0,
+                cacheWrite5m: 0,
+                cacheWrite1h: 0,
+              },
+            };
+          }
+          return success({ kind: 'answer', text: 'Recovered with specific tool error.' });
+        },
+      });
+      await recovering.process(w.id, next.id);
+      assert.equal(prompts.length, 1);
+      assert.equal((await service.read(w.id, user, next.id)).status, 'pending');
+      await recovering.process(w.id, next.id);
+      assert.equal(prompts.length, 2);
+      assert.match(prompts[1].rejectedSteps.reasons[0], /did not match the tool's input/);
+      assert.match(prompts[1].rejectedSteps.reasons[0], /github_personal_read/);
+      assert.match(prompts[1].rejectedSteps.reasons[0], /activity/);
+      assert.equal((await service.read(w.id, user, next.id)).status, 'completed');
+    },
+  );
   await t.test('settleTaskCodingRun resumes waiting-approval task without missing column errors', async () => {
     const codingAgent = await savedTaskAgent(db, w, runtime, user, member, [], ['coding.run']);
     const executor = createAgentExecutor({ runtime }),

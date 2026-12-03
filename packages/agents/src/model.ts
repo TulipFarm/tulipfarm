@@ -9,7 +9,7 @@ import { mcpModelCatalogSchema, isMcpCall } from './mcp-contracts.ts';
 import { validateMcpCall } from './mcp-catalog.ts';
 import { agentRuntimeToolNames, taskDirectToolNames, withBrowserGrant } from './tool-capabilities.ts';
 import { skillDefinitionRevision } from './skill-packages.ts';
-import { nativeAgentTools, type NativeCall } from './native-tools.ts';
+import { nativeAgentTools, type NativeCall, type ResolvedCall } from './native-tools.ts';
 import { readOnlyCall, type ToolName } from './tools.ts';
 import { withKnowledgeRetrieveGrant } from './knowledge-tool-contracts.ts';
 
@@ -157,17 +157,103 @@ export function modelNativeTools(input: ModelInput) {
   return nativeAgentTools(allowed, input.mcp, input.task === true);
 }
 
+export type DecisionRejectionCode =
+  | 'tool-not-admitted'
+  | 'mcp-origin-denied'
+  | 'invalid-tool-call'
+  | 'parallel-write'
+  | 'tool-limit'
+  | 'invalid-decision';
+
+export type DecisionRejectionInfo = {
+  code: DecisionRejectionCode;
+  detail?: string;
+  issues?: string[];
+};
+
+const decisionRejectionCodes = new Set<string>([
+  'tool-not-admitted',
+  'mcp-origin-denied',
+  'invalid-tool-call',
+  'parallel-write',
+  'tool-limit',
+  'invalid-decision',
+]);
+
+export class DecisionParseError extends Error {
+  readonly code: DecisionRejectionCode;
+  readonly detail?: string;
+  readonly issues?: string[];
+  constructor(code: DecisionRejectionCode, detail?: string, issues?: string[]) {
+    super(code);
+    this.code = code;
+    if (detail) this.detail = detail;
+    if (issues?.length) this.issues = issues;
+  }
+}
+
+function compactDetail(value: string) {
+  return value.replace(/\s+/gu, ' ').trim().slice(0, 400);
+}
+
+export function decisionRejectionFromError(error: unknown): DecisionRejectionInfo {
+  if (error instanceof DecisionParseError) {
+    return {
+      code: error.code,
+      ...(error.detail ? { detail: error.detail } : {}),
+      ...(error.issues?.length ? { issues: error.issues } : {}),
+    };
+  }
+  if (error instanceof z.ZodError) {
+    const issues = error.issues.slice(0, 12).map(issue => `${issue.path.join('.') || '_'}:${issue.code}`);
+    return {
+      code: 'invalid-decision',
+      detail: compactDetail(`Invalid decision shape: ${issues.join(', ')}`),
+      issues,
+    };
+  }
+  if (error instanceof Error && decisionRejectionCodes.has(error.message)) {
+    return { code: error.message as DecisionRejectionCode };
+  }
+  return { code: 'invalid-decision' };
+}
+
 export function parseNativeAgentDecision(
   value: { text: string; calls: NativeCall[] },
   input: ModelInput,
   catalog = modelNativeTools(input),
 ) {
   if (!value.calls.length) return parseModelDecision({ kind: 'answer', text: value.text }, input);
-  if (value.calls.length > 8) throw new Error('tool-limit');
-  const resolved = value.calls.map(call => catalog.resolve(call));
-  if (resolved.some(result => !result.ok)) throw new Error('invalid-tool-call');
-  const calls = resolved.flatMap(result => (result.ok ? [{ activity: result.activity, call: result.call }] : []));
-  if (calls.length > 1 && calls.some(item => !readOnlyCall(item.call))) throw new Error('parallel-write');
+  if (value.calls.length > 8)
+    throw new DecisionParseError('tool-limit', `Made ${value.calls.length} tool calls in one step.`, [
+      `calls:${value.calls.length}`,
+    ]);
+  const resolved = value.calls.map(call => ({ name: call.name, result: catalog.resolve(call) }));
+  const invalid = resolved.filter(
+    (entry): entry is { name: string; result: Extract<ResolvedCall, { ok: false }> } => !entry.result.ok,
+  );
+  if (invalid.length) {
+    const detail = compactDetail(invalid.map(entry => `${entry.name}: ${entry.result.error}`).join('; '));
+    const issues = invalid
+      .flatMap(entry =>
+        entry.result.issues?.length
+          ? entry.result.issues.map(issue => `${entry.name}:${issue.path.join('.') || '_'}:${issue.code}`)
+          : [`${entry.name}:invalid`],
+      )
+      .slice(0, 12);
+    throw new DecisionParseError('invalid-tool-call', detail, issues);
+  }
+  const calls = resolved.flatMap(entry =>
+    entry.result.ok ? [{ activity: entry.result.activity, call: entry.result.call }] : [],
+  );
+  if (calls.length > 1 && calls.some(item => !readOnlyCall(item.call))) {
+    const tools = [...new Set(calls.map(item => item.call.tool))];
+    throw new DecisionParseError(
+      'parallel-write',
+      compactDetail(`Combined ${tools.join(', ')} in one step.`),
+      tools.slice(0, 12),
+    );
+  }
   const text = value.text.trim() || calls.map(item => item.activity).join('\n');
   if (input.task && calls.every(item => taskMutationTools.has(item.call.tool))) {
     return parseModelDecision({ kind: 'propose', text, calls: calls.map(item => item.call) }, input);

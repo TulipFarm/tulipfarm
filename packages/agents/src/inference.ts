@@ -69,10 +69,12 @@ import { apiRefusedReply } from './api-call-guard.ts';
 import { isOwnServiceUrl, ownServiceCorrection, ownServiceDomains, ownServiceRefusal } from './own-service.ts';
 import {
   agentModelInputSchema,
+  decisionRejectionFromError,
   modelDecisionSchema,
   modelNativeTools,
   parseNativeAgentDecision,
   type AgentModel,
+  type DecisionRejectionInfo,
 } from './model.ts';
 import { discoverToolNames, readOnlyCall, readOnlyTools, type FrameworkCall } from './tools.ts';
 import { toolNameSchema } from './tool-capabilities.ts';
@@ -374,6 +376,7 @@ export type InferenceResult = Attribution & {
         status: number | null;
         retryAfterMs: number | null;
         dispatch?: 'not-started';
+        decisionRejection?: DecisionRejectionInfo;
       }
   );
 
@@ -435,8 +438,16 @@ function failure(
   status: number | null,
   attribution: Attribution = { actualModel: null, requestId: null, usage: { kind: 'unknown' } },
   retryAfterMs: number | null = null,
+  decisionRejection?: DecisionRejectionInfo,
 ): Extract<InferenceResult, { kind: 'failure' }> {
-  return { kind: 'failure', reason, status, retryAfterMs, ...attribution };
+  return {
+    kind: 'failure',
+    reason,
+    status,
+    retryAfterMs,
+    ...(decisionRejection ? { decisionRejection } : {}),
+    ...attribution,
+  };
 }
 
 function googleSchema(value: unknown): unknown {
@@ -1193,15 +1204,19 @@ export async function inferDecision(
             return observeChatDetailSync<InferenceResult>('decision-parse', () => {
               const selected = nativeStep(config.data, body);
               if (selected.kind === 'failure') return failure(selected.reason, status, attribution);
-              if (unusableStep(selected)) return failure('invalid-decision', status, attribution);
+              if (unusableStep(selected))
+                return failure('invalid-decision', status, attribution, null, {
+                  code: 'invalid-decision',
+                  detail: 'Reply contained a raw tool envelope.',
+                });
               try {
                 return {
                   kind: 'success',
                   decision: parseNativeAgentDecision(selected, parsedInput.data, catalog),
                   ...attribution,
                 };
-              } catch {
-                return failure('invalid-decision', status, attribution);
+              } catch (error) {
+                return failure('invalid-decision', status, attribution, null, decisionRejectionFromError(error));
               }
             });
           } catch (error) {
@@ -1259,6 +1274,7 @@ async function inferPlanDecision(
   return withChatModelRequest('reply', async () => {
     const { wire, catalog } = observeChatDetailSync('round-prepare', () => request(config, input));
     let attribution: Attribution = { actualModel: null, requestId: null, usage: { kind: 'unknown' } };
+    let rejectionInfo: DecisionRejectionInfo | undefined;
     try {
       const decision = await sendChatRequest(
         config,
@@ -1273,11 +1289,18 @@ async function inferPlanDecision(
             requestId: (meta.success && meta.data.request_id) || null,
           };
           const selected = nativeStep(config, body);
-          if (selected.kind === 'failure') return { value: undefined, failed: true, rejection: selected.rejection };
-          if (unusableStep(selected)) return { value: undefined, failed: true };
+          if (selected.kind === 'failure') {
+            rejectionInfo = undefined;
+            return { value: undefined, failed: true, rejection: selected.rejection };
+          }
+          if (unusableStep(selected)) {
+            rejectionInfo = { code: 'invalid-decision', detail: 'Reply contained a raw tool envelope.' };
+            return { value: undefined, failed: true };
+          }
           try {
             return { value: parseNativeAgentDecision(selected, input, catalog), failed: false };
-          } catch {
+          } catch (error) {
+            rejectionInfo = decisionRejectionFromError(error);
             return { value: undefined, failed: true };
           }
         },
@@ -1288,7 +1311,7 @@ async function inferPlanDecision(
         },
         callerSignal,
       );
-      if (!decision) return failure('invalid-decision', 200, attribution);
+      if (!decision) return failure('invalid-decision', 200, attribution, null, rejectionInfo);
       return { kind: 'success', decision, ...attribution };
     } catch (error) {
       if (callerSignal?.aborted) return failure('cancelled', null, attribution);
