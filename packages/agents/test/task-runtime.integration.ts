@@ -893,6 +893,122 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal(settled, true);
     assert.equal((await service.read(w.id, user, next.id)).status, 'pending');
   });
+  await t.test(
+    'large tool results above 32000 characters stay within the prompt limit and oversized results compact',
+    async () => {
+      const next = await start();
+      const run = await createTaskApprovals(runtime).bindRun(w.id, user, next.id, { generation: 0 });
+      const executor = createAgentExecutor({ runtime });
+      const firstCallId = randomUUID();
+      await executor.queueCall(
+        w.id,
+        { kind: 'human', userId: user, membershipId: member },
+        {
+          runId: run.runId,
+          callId: firstCallId,
+          sequence: 0,
+          call: { tool: 'rows.get', tableId, expectedAppliedRevision: revision, recordId },
+        },
+      );
+      await db.platform.query(`UPDATE ${table('tf_agent_tool_calls')} SET status='completed', result=$2 WHERE id=$1`, [
+        firstCallId,
+        JSON.stringify({ taskId: randomUUID(), status: 'completed', result: 'x'.repeat(210_000) }),
+      ]);
+      const prompts = [];
+      const engine = createTaskRuntime(runtime, {
+        ...model,
+        infer: async (_resolution, input) => {
+          prompts.push(JSON.parse(input.prompt));
+          return success({ kind: 'answer', text: 'Reviewed the large payload.' });
+        },
+      });
+      await engine.process(w.id, next.id);
+      assert.equal(prompts.length, 1);
+      assert.equal(prompts[0].results[0].result.truncated, true);
+      assert.equal((await service.read(w.id, user, next.id)).status, 'completed');
+    },
+  );
+  await t.test('coding.run stays allowed after a task records a github-personal protected source', async () => {
+    const codingAgent = await savedTaskAgent(db, w, runtime, user, member, [], ['coding.run', 'github.personal.read']);
+    const executor = createAgentExecutor({ runtime }),
+      admin = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+    await db.platform.query(`INSERT INTO ${table('tf_agent_teams')} (agent_id,team_id) VALUES ($1,$2)`, [
+      codingAgent.agentId,
+      agent.teamId,
+    ]);
+    await executor.configure(w.id, admin, {
+      agentId: codingAgent.agentId,
+      version: 0,
+      enabled: true,
+      teamIds: [agent.teamId],
+      limits: [],
+    });
+    const next = await service.start(w.id, user, {
+      requestId: randomUUID(),
+      agentId: codingAgent.agentId,
+      scope: [],
+      text: 'Review the pull request with a coding run.',
+    });
+    const run = await createTaskApprovals(runtime).bindRun(w.id, user, next.id, { generation: 0 });
+    const accountId = randomUUID();
+    await db.platform.query(
+      `INSERT INTO ${table('tf_github_accounts')} (id,owner_membership_id,generation,state,config_hash,identity,credential) VALUES ($1,$2,1,'active','hash',$3,$4)`,
+      [accountId, member, JSON.stringify({ id: '1', login: 'octocat' }), JSON.stringify({ token: 'enc' })],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_github_task_selection')} (task_id,account_id,account_generation,task_generation,context_start,version) VALUES ($1,$2,1,0,0,1)`,
+      [next.id, accountId],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_agent_task_messages')} (task_id,sequence,generation,role,text,sources) VALUES ($1,1,0,'agent','Read PR metadata.',$2)`,
+      [
+        next.id,
+        JSON.stringify([
+          {
+            kind: 'github-personal',
+            origin: 'task',
+            taskId: next.id,
+            taskGeneration: 0,
+            batchId: randomUUID(),
+            accountId,
+            membershipId: member,
+            generation: 1,
+            selectionVersion: 1,
+          },
+        ]),
+      ],
+    );
+    const callId = randomUUID();
+    await executor.queueCall(
+      w.id,
+      { kind: 'human', userId: user, membershipId: member },
+      {
+        runId: run.runId,
+        callId,
+        sequence: 0,
+        call: { tool: 'coding.run', repository: 'octocat/hello', task: 'Review PR', agent: 'copilot' },
+      },
+    );
+    let started = false;
+    const githubRuntime = {
+      ...runtime,
+      transaction: (workspaceId, compatibility, fn) =>
+        runtime.transaction(workspaceId, compatibility, tx =>
+          fn(Object.assign(tx, { requireGitHubSource: async () => {} })),
+        ),
+    };
+    const status = await createAgentExecutor({
+      runtime: githubRuntime,
+      codingRuns: {
+        run: async () => {
+          started = true;
+          return { kind: 'waiting' as const };
+        },
+      },
+    }).execute({ workspaceId: w.id, runId: run.runId, callId });
+    assert.equal(status, 'waiting');
+    assert.equal(started, true);
+  });
   await t.test('server model configuration composes the task runtime with the native provider protocol', async t => {
     const before = process.env,
       requests = [];
