@@ -4,7 +4,7 @@ import { AccessDenied, SourceAuthorizationUnavailable, resolveHuman, uuidSchema 
 import { createSkillImports } from '@tulipfarm/agents/skill-imports';
 import { createSkillTools } from '@tulipfarm/agents/skill-tools';
 import { skillPackageCompatibility } from '@tulipfarm/agents/skill-objects';
-import { configuredSkillRuntimeProbe } from '@tulipfarm/workflow-snippets/client';
+import { skillRuntimeEnabled } from '@tulipfarm/workflow-snippets/skill-protocol';
 import type { FileBytes } from '@tulipfarm/files';
 import { createSkillPreviews } from '@tulipfarm/agents/skill-previews';
 import { skillPreviewQuerySchema, skillPreviewSchema } from '@tulipfarm/agents/skill-import-contracts';
@@ -33,7 +33,7 @@ export function registerSkillImports(
   app: FastifyInstance,
   dependencies: { runtime: WorkspaceRuntime; auth: Parameters<typeof authenticateRoutes>[1]; objects: FileBytes },
 ) {
-  const available = configuredSkillRuntimeProbe();
+  const available = async () => skillRuntimeEnabled();
   const imports = createSkillImports(dependencies.runtime, undefined, available);
   const previews = createSkillPreviews(dependencies.runtime, dependencies.objects);
   const params = z.strictObject({ workspaceId: uuidSchema, importId: uuidSchema });

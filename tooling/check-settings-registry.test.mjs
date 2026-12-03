@@ -19,7 +19,6 @@ const sourceRoots = [
   'apps/render-worker/src',
   'apps/browser-host/src',
   'apps/database/src',
-  'apps/snippet-broker/src',
   'apps/gateway/src',
   ...readdirSync(join(root, 'packages'))
     .filter(name => name !== 'secrets')
@@ -95,19 +94,6 @@ const computedReads = {
       'WORKSPACE_AUTHORING_DATABASE_URL',
       'WORKSPACE_CONFIRMATION_REGISTRY_DATABASE_URL',
       'WORKSPACE_MIGRATION_REGISTRY_DATABASE_URL',
-    ],
-  },
-  'apps/snippet-broker/src/server.ts': {
-    sites: 1,
-    names: [
-      'SNIPPET_IMAGE',
-      'SNIPPET_BROKER_TOKEN_FILE',
-      'SNIPPET_DATABASE',
-      'SNIPPET_RUNTIME',
-      'SNIPPET_ALLOW_LOCAL_RUNC',
-      'SKILL_SCRIPTS_ENABLED',
-      'HOST',
-      'PORT',
     ],
   },
   'apps/worker/src/worker.ts': { sites: 1, names: [] },

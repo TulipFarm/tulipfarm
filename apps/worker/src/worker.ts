@@ -36,7 +36,9 @@ import { createGoogleHeartbeatActivities } from './google-heartbeat-activities.t
 import { createWorkflows } from '@tulipfarm/workflows';
 import { createWorkflowGmailAccess } from './workflow-gmail-access.ts';
 import type { SnippetClient } from '@tulipfarm/workflow-snippets/protocol';
+import type { SkillClient } from '@tulipfarm/workflow-snippets/skill-protocol';
 import { createExecutionSnippetClient } from './workflow-code-steps.ts';
+import { createExecutionSkillClient } from './skill-execution-client.ts';
 import { createTaskComposition } from './task-composition.ts';
 import { createModelBundleRegistry } from './model-bundle-registry.ts';
 import { createTaskDispatcher, createTaskRecovery } from './task-dispatch.ts';
@@ -67,7 +69,6 @@ import { createWorkflowAgentTasks } from './workflow-agent-tasks.ts';
 import { createSkillActivities } from './skill-activities.ts';
 import { createEvalActivities } from './eval-activities.ts';
 import { createWorkspaceMcpDiscoveryActivities, createWorkspaceMcpHostedSweep } from './workspace-mcp-composition.ts';
-import { configuredSkillClient } from '@tulipfarm/workflow-snippets/client';
 import { createSkillExecutionFactory } from '@tulipfarm/agents/skill-execution';
 import { createChatExecution, type ChatExecution } from '@tulipfarm/agents/chat-execution';
 import { codingRunsFactory, createCodingRunActivities, createCodingRunDispatcher } from './coding-runs.ts';
@@ -94,6 +95,7 @@ await startExtensions('worker', { resolve: specifier => import.meta.resolve(spec
 let chatExecution: ChatExecution | undefined;
 let coding: { backend: ExecutionBackend; configuration: Exclude<ExecutionConfiguration, { mode: 'off' }> } | undefined;
 let snippets: SnippetClient | undefined;
+let skillClient: SkillClient | undefined;
 if (role !== 'knowledge') {
   try {
     const configuration = executionConfiguration();
@@ -102,6 +104,7 @@ if (role !== 'knowledge') {
       chatExecution = createChatExecution(backend, configuration);
       coding = { backend, configuration };
       snippets = createExecutionSnippetClient(backend, configuration);
+      skillClient = createExecutionSkillClient(backend, configuration);
     }
   } catch (error) {
     await shutdownExtensions();
@@ -350,6 +353,7 @@ async function run() {
                 },
               }
             : undefined,
+          skillClient,
         )
       : undefined;
     await tasks?.registerModelBundle();
@@ -408,7 +412,6 @@ async function run() {
     slack = guarded
       ? await createSlackPromptComposition(guarded, tasks?.model ?? null, undefined, chatObjects ?? undefined)
       : undefined;
-    const skillClient = configuredSkillClient();
     const agents = guarded
       ? createAgentComposition(
           guarded,
