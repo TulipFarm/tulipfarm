@@ -3,6 +3,7 @@
   "description": "TulipFarm: describe business operations in chat; agents build and run the records, knowledge, and automations to do them.",
   "license": "AGPL-3.0-only",
   "private": true,
+  "type": "module",
   "packageManager": "pnpm@11.5.3",
   "engines": {
     "node": ">=26 <27",
@@ -27,7 +28,7 @@
     "infra:down": "docker compose down",
     "build": "turbo run build --concurrency=4",
     "lint": "turbo run lint:repo",
-    "lint:repo": "oxfmt --check && oxlint --deny-warnings --no-error-on-unmatched-pattern --threads=2 . && node --test --test-concurrency=1 tooling/*.test.mjs tooling/*.test.ts && node tooling/check-doc-links.mjs && node tooling/check-migration-numbers.mjs && node packages/tables/scripts/table-schemas.mjs --check",
+    "lint:repo": "oxfmt --check && oxlint --deny-warnings --no-error-on-unmatched-pattern --threads=2 . && node --test --test-concurrency=1 tooling/*.test.ts && node tooling/check-no-new-js.ts && node tooling/check-doc-links.mjs && node tooling/check-migration-numbers.mjs && node packages/tables/scripts/table-schemas.mjs --check",
     "test:slack:acceptance": "node tooling/slack-acceptance.mjs",
     "lint:fix": "oxlint --fix --no-error-on-unmatched-pattern .",
     "format": "oxfmt",

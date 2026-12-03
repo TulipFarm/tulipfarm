@@ -14,7 +14,7 @@
     "bundle": "node scripts/bundle.mjs",
     "build": "node scripts/bundle.mjs && tsc -p tsconfig.json",
     "typecheck": "node scripts/bundle.mjs && tsc -p tsconfig.json --noEmit",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test test/*.test.ts",
     "probe": "node scripts/probe.mjs",
     "icon-keys": "node scripts/icon-keys.mjs"
   },
