@@ -126,6 +126,8 @@ test('an app chat edits its app in a draft that only a finished turn saves', { t
     assert.deepEqual(await read(ownerChat, 'index.html'), { path: 'index.html', content: '<h1>Orders</h1>' });
     const status = await apps.invoke(ownerChat, { tool: 'apps.status' });
     assert.deepEqual(status, {
+      id: appId,
+      slug: 'orders',
       title: 'Orders',
       draft: { state: 'saved', commit: first },
       revision: 3,
