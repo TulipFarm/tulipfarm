@@ -32,8 +32,10 @@ const SECRET_FILE_VARS: &[&str] = &[
     "TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY",
     "WORKSPACE_RUNTIME_KEY",
     "WORKSPACE_RUNTIME_PREVIOUS_KEYS",
+    "CLOUD_TELEMETRY_OTLP_AUTHORIZATION",
+    "CLOUD_TELEMETRY_OTLP_HEADERS",
 ];
-const DEFAULT_WORKSPACE_POOL_MAX: usize = 24;
+const DEFAULT_WORKSPACE_POOL_MAX: usize = 8;
 const DEFAULT_WORKSPACE_CONNS_PER_POOL: usize = 2;
 const DEFAULT_WORKSPACE_MAX_CONCURRENT_TX: usize = 32;
 
@@ -74,6 +76,7 @@ pub async fn run(app_host: Arc<dyn AppHost>) -> anyhow::Result<()> {
     let version_path = resolve_version_path(&env);
     let build_info = read_build_info("gateway", Some(version_path.as_path()));
     tulipfarm_telemetry::init_telemetry(&build_info);
+    let telemetry = tulipfarm_telemetry::start_otlp_metrics(&build_info, &env);
 
     let production = env.get("NODE_ENV").map(String::as_str) == Some("production");
     let web_origin_raw = match env.get("WEB_ORIGIN") {
@@ -191,16 +194,19 @@ pub async fn run(app_host: Arc<dyn AppHost>) -> anyhow::Result<()> {
             .unwrap_or("direct"),
     )?;
 
-    let gateway = Arc::new(Gateway::new(GatewayOptions {
-        preview: preview_deps,
-        apps: apps_deps,
-        server_options: ServerOptions::for_proxy_mode(proxy_mode),
-        preview_server_options: ServerOptions::for_proxy_mode(preview_proxy_mode),
-        identity: Identity {
-            version: build_info.version,
-            commit: build_info.commit,
-        },
-    }));
+    let gateway = Arc::new(
+        Gateway::new(GatewayOptions {
+            preview: preview_deps,
+            apps: apps_deps,
+            server_options: ServerOptions::for_proxy_mode(proxy_mode),
+            preview_server_options: ServerOptions::for_proxy_mode(preview_proxy_mode),
+            identity: Identity {
+                version: build_info.version,
+                commit: build_info.commit,
+            },
+        })
+        .with_telemetry(telemetry.clone()),
+    );
 
     let port = parse_port(env.get("PORT").map(String::as_str).unwrap_or("3002"))?;
     let host = env.get("HOST").map(String::as_str).unwrap_or("127.0.0.1");
@@ -237,6 +243,9 @@ pub async fn run(app_host: Arc<dyn AppHost>) -> anyhow::Result<()> {
     });
 
     gateway.serve(listener, shutdown_rx).await?;
+    if let Some(telemetry) = telemetry {
+        telemetry.flush().await;
+    }
     platform_pool.close();
     Ok(())
 }

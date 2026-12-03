@@ -87,6 +87,7 @@ pub struct Gateway {
     server_options: ServerOptions,
     preview_server_options: ServerOptions,
     identity: Identity,
+    telemetry: Option<Arc<tulipfarm_telemetry::TelemetryReporter>>,
 }
 
 impl Gateway {
@@ -99,7 +100,16 @@ impl Gateway {
             server_options: options.server_options,
             preview_server_options: options.preview_server_options,
             identity: options.identity,
+            telemetry: None,
         }
+    }
+
+    pub fn with_telemetry(
+        mut self,
+        telemetry: Option<Arc<tulipfarm_telemetry::TelemetryReporter>>,
+    ) -> Self {
+        self.telemetry = telemetry;
+        self
     }
 
     pub async fn handle(
@@ -107,6 +117,19 @@ impl Gateway {
         req: Request<GatewayBody>,
         remote_addr: SocketAddr,
     ) -> GatewayResponse {
+        let method = req.method().as_str().to_owned();
+        let (route, resp) = self.dispatch(req, remote_addr).await;
+        if let Some(telemetry) = &self.telemetry {
+            telemetry.record_http_request(&method, route, resp.status().as_u16());
+        }
+        resp
+    }
+
+    async fn dispatch(
+        &self,
+        req: Request<GatewayBody>,
+        remote_addr: SocketAddr,
+    ) -> (&'static str, GatewayResponse) {
         let host = header_str(req.headers(), "host").map(ToOwned::to_owned);
         let is_upgrade = req.headers().get(header::UPGRADE).is_some();
 
@@ -117,7 +140,7 @@ impl Gateway {
                 self.preview_server_options.trusted_hops(),
                 false,
             );
-            return self.preview.handle(req, client).await;
+            return ("preview", self.preview.handle(req, client).await);
         }
 
         if let Some(apps) = &self.apps
@@ -129,11 +152,11 @@ impl Gateway {
                 self.server_options.trusted_hops(),
                 false,
             );
-            return apps.handle(req, client).await;
+            return ("public-app", apps.handle(req, client).await);
         }
 
         if is_upgrade {
-            return raw_answer_response(Answer::NotFound);
+            return ("unknown", raw_answer_response(Answer::NotFound));
         }
 
         if *req.method() == Method::GET && req.uri().path() == "/health/live" {
@@ -149,10 +172,13 @@ impl Gateway {
                 .body(full_body(body))
                 .unwrap_or_else(|_| Response::new(empty_body()));
             set_security_defaults(resp.headers_mut());
-            return resp;
+            return ("/health/live", resp);
         }
 
-        json_error_response(StatusCode::NOT_FOUND, "not-found", None)
+        (
+            "unknown",
+            json_error_response(StatusCode::NOT_FOUND, "not-found", None),
+        )
     }
 
     pub async fn serve(
