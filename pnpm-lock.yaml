@@ -113,6 +113,9 @@ importers:
       '@tulipfarm/google-workspace':
         specifier: workspace:*
         version: link:../../packages/google-workspace
+      '@tulipfarm/huntsman-sdk':
+        specifier: 0.1.0
+        version: 0.1.0
       '@tulipfarm/integrations':
         specifier: workspace:*
         version: link:../../packages/integrations
@@ -833,6 +836,9 @@ importers:
       '@tulipfarm/google-workspace':
         specifier: workspace:*
         version: link:../google-workspace
+      '@tulipfarm/huntsman-sdk':
+        specifier: 0.1.0
+        version: 0.1.0
       '@tulipfarm/integrations':
         specifier: workspace:*
         version: link:../integrations
@@ -4769,6 +4775,10 @@ packages:
 
   '@ts-morph/common@0.27.0':
     resolution: {integrity: sha512-Wf29UqxWDpc+i61k3oIOzcUfQt79PIT9y/MWfAGlrkjg6lBC1hwDECLXPVJAhWjiGbfBCxZd65F/LIZF3+jeJQ==}
+
+  '@tulipfarm/huntsman-sdk@0.1.0':
+    resolution: {integrity: sha512-PcdT+ggNuD4K9wEMs66Z9amr1SJ1639p6pKEaUOFRVNtknzLpedyBiqsuijc0svT6vRltpCNzq+K9JS7vavxPg==}
+    engines: {node: '>=20'}
 
   '@tulipfarm/keep-sdk@0.1.0':
     resolution: {integrity: sha512-MKlqEHRHWdfKs5AyViYwmXK6BJkUnZA76nOR7PYS8XE4e0+lOnZtAQ4eIxXalDt/68FCysXrsNr0lTxr7hSMEw==}
@@ -11135,6 +11145,8 @@ snapshots:
       fast-glob: 3.3.3
       minimatch: 10.2.6
       path-browserify: 1.0.1
+
+  '@tulipfarm/huntsman-sdk@0.1.0': {}
 
   '@tulipfarm/keep-sdk@0.1.0': {}
 

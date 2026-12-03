@@ -38,7 +38,7 @@ test('actual health handlers preserve identity across healthy, degraded, and liv
     fetched.push(String(url));
     if (publicWebUnavailable && String(url) === 'http://searxng:8080/healthz')
       throw new Error('public-web-unavailable');
-    return new Response('healthy');
+    return String(url).endsWith('/health') ? Response.json({ success: true }) : new Response('healthy');
   });
   let failed = false;
   const app = Fastify();
@@ -127,7 +127,7 @@ test('health skips the Temporal UI and public-web probes when they are not confi
   assert.deepEqual(fetched, []);
 });
 
-test('Huntsman health sends its token without scraping and optional storage checks follow the capability', async t => {
+test('Huntsman health omits auth without scraping and optional storage checks follow the capability', async t => {
   t.mock.method(Pool.prototype, 'query', async () => ({ rows: [{ value: 1 }] }));
   const names = [
     'HUNTSMAN_ENDPOINT',
@@ -152,7 +152,7 @@ test('Huntsman health sends its token without scraping and optional storage chec
   const fetched = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     fetched.push({ url: String(url), options });
-    return new Response('{}', { status });
+    return Response.json({ success: true }, { status });
   });
   const executions = [];
   const app = Fastify();
@@ -183,7 +183,7 @@ test('Huntsman health sends its token without scraping and optional storage chec
   assert.deepEqual(executions, ['healthCheck']);
   assert.equal(fetched.length, 1);
   assert.equal(fetched[0].url, 'https://huntsman.example.com/health');
-  assert.deepEqual(fetched[0].options.headers, { authorization: 'Bearer test-huntsman-token' });
+  assert.equal(fetched[0].options.headers.authorization, undefined);
   assert.equal(fetched[0].options.method ?? 'GET', 'GET');
   assert.equal(fetched[0].options.redirect, 'error');
   assert.equal(fetched[0].options.body, undefined);
@@ -218,7 +218,7 @@ test('a slow but healthy public web answer keeps health ok', async t => {
     'fetch',
     (_url, { signal }) =>
       new Promise((resolve, reject) => {
-        const timer = setTimeout(() => resolve(new Response('{}')), 2500);
+        const timer = setTimeout(() => resolve(Response.json({ success: true })), 2500);
         signal.addEventListener('abort', () => {
           clearTimeout(timer);
           reject(signal.reason);
