@@ -1,1 +1,5 @@
-["apps/web/public/sw.js"]
+[
+  "apps/web/public/sw.js",
+  "packages/knowledge/test/fixtures/parser-process.mjs",
+  "packages/memory-core/test/fixtures/idle-parser.mjs"
+]

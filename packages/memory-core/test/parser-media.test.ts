@@ -235,7 +235,7 @@ test('the parser sandbox runs at the lowest CPU priority', { skip: process.platf
   const run = extractKnowledgeDocument(
     { bytes: Buffer.from('text'), filename: 'note.txt', mediaType: 'text/plain' },
     {
-      worker: new URL('./fixtures/idle-parser.ts', import.meta.url),
+      worker: new URL('./fixtures/idle-parser.mjs', import.meta.url),
       signal: controller.signal,
       onSpawn: pid =>
         setTimeout(() => {

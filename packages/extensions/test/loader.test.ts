@@ -19,7 +19,7 @@ import {
 } from '../src/loader.ts';
 
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
-const fixture = name => new URL(`./fixtures/${name}.mjs`, import.meta.url).href;
+const fixture = name => new URL(`./fixtures/${name}.ts`, import.meta.url).href;
 
 beforeEach(() => resetExtensions());
 
@@ -87,25 +87,25 @@ test('a role that reports as its own service passes that name to extensions', as
 });
 
 test('bad modules fail with a clear error naming the specifier', async () => {
-  const load = name => loadExtensions([`./${name}.mjs`], { app: 'api', env: {} }, { cwd: fixtures });
+  const load = name => loadExtensions([`./${name}.ts`], { app: 'api', env: {} }, { cwd: fixtures });
   await assert.rejects(
     load('missing'),
     error =>
       error instanceof ExtensionLoadError &&
-      error.specifier === './missing.mjs' &&
-      error.message.startsWith('TULIPFARM_EXTENSIONS: extension "./missing.mjs" could not be imported: '),
+      error.specifier === './missing.ts' &&
+      error.message.startsWith('TULIPFARM_EXTENSIONS: extension "./missing.ts" could not be imported: '),
   );
   await assert.rejects(
     load('throws-on-import'),
-    /extension "\.\/throws-on-import\.mjs" could not be imported: boom at import/,
+    /extension "\.\/throws-on-import\.ts" could not be imported: boom at import/,
   );
   await assert.rejects(
     load('not-an-extension'),
-    /extension "\.\/not-an-extension\.mjs" must default-export \{ name, register\(\) \}/,
+    /extension "\.\/not-an-extension\.ts" must default-export \{ name, register\(\) \}/,
   );
   await assert.rejects(
     load('register-fails'),
-    /extension "\.\/register-fails\.mjs" failed to register: missing POSTHOG_KEY/,
+    /extension "\.\/register-fails\.ts" failed to register: missing POSTHOG_KEY/,
   );
   await assert.rejects(
     loadExtensions(['@tulipfarm/no-such-extension'], { app: 'api', env: {} }),
@@ -115,7 +115,7 @@ test('bad modules fail with a clear error naming the specifier', async () => {
   await loadExtensions(['./recording-extension.ts'], { app: 'api', env: {} }, { cwd: fixtures });
   await assert.rejects(
     loadExtensions(['./second-gate.ts'], { app: 'api', env: {} }, { cwd: fixtures }),
-    /extension "\.\/second-gate\.mjs" failed to register: Extension "fixture-second-gate" cannot set the credit gate: "fixture-recording" already set it/,
+    /extension "\.\/second-gate\.ts" failed to register: Extension "fixture-second-gate" cannot set the credit gate: "fixture-recording" already set it/,
   );
 });
 
