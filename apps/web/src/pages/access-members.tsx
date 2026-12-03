@@ -32,7 +32,6 @@ import type { AccessPage } from './governance';
 const date = (value: string) =>
   new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 export const personName = (person: { name: string; email: string }) => person.name || person.email;
-/** What a confirmation dialog says when its change didn't save; the page shows the reason behind the dialog. */
 export const failed = (result: Awaited<ReturnType<AccessPage['change']>>) =>
   result === 'saved'
     ? null
@@ -43,7 +42,6 @@ export const failed = (result: Awaited<ReturnType<AccessPage['change']>>) =>
 type Row = {
   id: string;
   memberId: string | null;
-  // A person is someone added to Members by hand, without an account here.
   kind: 'member' | 'invite' | 'person';
   name: string;
   email: string;
@@ -69,10 +67,8 @@ const emptyIdentityMatches: IdentityMatches = {
   membershipIds: new Set(),
 };
 
-// Keeps one request id per invitation until a resend is confirmed, so retrying never sends twice.
 const resendRequests = new Map<string, string>();
 
-/** Admin count from the directory, which every member can read. */
 export const adminCount = (page: AccessPage) => page.data.directory.filter(member => member.role === 'admin').length;
 
 export function MembersList({ page }: { page: AccessPage }) {
@@ -151,7 +147,6 @@ export function MembersList({ page }: { page: AccessPage }) {
           invitation: item,
         }))
     : [];
-  // Someone joining or invited can still read as having no account until their profile syncs; list them once.
   const listed = new Set([
     ...data.directory.flatMap(member => member.workspaceMemberId ?? []),
     ...invites.flatMap(row => row.invitation?.workspaceMemberId ?? []),
@@ -694,7 +689,6 @@ function ResendMember(props: {
   );
 }
 
-/** Email delivery, kept apart from the invite's own status so "sent" is shown only once it is. */
 function Delivery({ invitation }: { invitation: Invitation }) {
   const text =
     invitation.delivery === 'pending' || invitation.delivery === 'sending'
@@ -732,7 +726,6 @@ export function TeamChips({ teams, limit = 2 }: { teams: string[]; limit?: numbe
   );
 }
 
-/** Why you can't leave yet, or null when you can. */
 export function leaveReason(page: AccessPage) {
   if (page.access.capabilities.canLeave) return null;
   if (page.access.role === 'admin' && adminCount(page) === 1)
@@ -754,7 +747,6 @@ export function leaveConfirmation(page: AccessPage) {
   };
 }
 
-/** The Members → Settings tab: your role and leaving. */
 export function MembersSettings({ page }: { page: AccessPage }) {
   const confirmation = useConfirmation();
   const { access } = page;

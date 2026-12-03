@@ -83,18 +83,10 @@ async function keepMode(tx: PersonalMemoryTransaction, actor: HumanActor) {
   return personalMemoryMode(tx, actor);
 }
 
-/**
- * The member's own memory, from Keep. Throws {@link PersonalMemoryUnavailable} when Keep cannot answer or this
- * deployment has no Keep endpoint: that is never an empty memory.
- */
 export async function readPersonalMemory(tx: PersonalMemoryTransaction, actor: HumanActor): Promise<PersonalMemory> {
   return readKeepMemory(await keepMode(tx, actor));
 }
 
-/**
- * Memory for a model's private context, or undefined when there is none to give: the You files in full and Keep's
- * budgeted directory and other files, with no workspace knowledge. Unavailable memory is left out, never sent as empty.
- */
 export async function readPersonalMemoryContext(
   tx: PersonalMemoryTransaction,
   actor: HumanActor,
@@ -108,7 +100,6 @@ export async function readPersonalMemoryContext(
   }
 }
 
-/** Compare-and-swap replacement. Blank text moves memory to Keep's trash, recoverable for 7 days. */
 export async function replacePersonalMemory(
   tx: PersonalMemoryTransaction,
   actor: HumanActor,
@@ -138,7 +129,6 @@ async function clearBudPreferences(tx: PersonalMemoryTransaction, actor: HumanAc
     ]);
 }
 
-/** A change the member made themselves: it also drops their Bud preference records, so a later Bud Undo cannot bring back replaced content. */
 export async function replaceOwnPersonalMemory(
   tx: PersonalMemoryTransaction,
   actor: HumanActor,
@@ -147,19 +137,16 @@ export async function replaceOwnPersonalMemory(
 ) {
   const result = await replacePersonalMemory(tx, actor, nextContent, expectedRevision);
   await clearBudPreferences(tx, actor);
-  // A change the member made themselves resets where background learning reads from.
   await recordDirectMemoryChange(tx, actor);
   return result;
 }
 
-/** For a change: holds off background learning until the transaction ends. */
 async function keepChange(tx: PersonalMemoryTransaction, actor: HumanActor) {
   const mode = await keepMode(tx, actor);
   await lockMemoryLearning(tx, actor);
   return mode;
 }
 
-/** Undoes the member's last memory change: a deleted memory comes back, an edit is reverted as a new revision. */
 export async function undoOwnPersonalMemory(
   tx: PersonalMemoryTransaction,
   actor: HumanActor,
@@ -171,10 +158,6 @@ export async function undoOwnPersonalMemory(
   return result;
 }
 
-/**
- * Permanently erases the exact `text` from the member's memory, or all of it, including history and trash.
- * Nothing can undo it.
- */
 export async function forgetOwnPersonalMemory(
   tx: PersonalMemoryTransaction,
   actor: HumanActor,
@@ -187,34 +170,28 @@ export async function forgetOwnPersonalMemory(
   return result;
 }
 
-/** After a change the member made: their Bud preference records go, learning restarts from here, and recommendations refresh. */
 async function direct(tx: PersonalMemoryTransaction, actor: HumanActor) {
   await memoryChanged(tx, actor);
   await clearBudPreferences(tx, actor);
   await recordDirectMemoryChange(tx, actor);
 }
 
-/** The member's memory files, You first. */
 export async function listOwnMemoryFiles(tx: PersonalMemoryTransaction, actor: HumanActor) {
   return listMemoryFiles(await keepMode(tx, actor));
 }
 
-/** The member's memory files with their text, You first. */
 export async function listOwnMemoryFilesWithContent(tx: PersonalMemoryTransaction, actor: HumanActor) {
   return listMemoryFilesWithContent(await keepMode(tx, actor));
 }
 
-/** All of the member's files as a model reads them: You files in full, the others while they fit. */
 export async function readOwnMemoryForModel(tx: PersonalMemoryTransaction, actor: HumanActor) {
   return memoryForModel(await keepMode(tx, actor), 16000);
 }
 
-/** One of the member's memory files with its text. */
 export async function readOwnMemoryFile(tx: PersonalMemoryTransaction, actor: HumanActor, path: string) {
   return readMemoryFile(await keepMode(tx, actor), path);
 }
 
-/** Creates or replaces one of the member's files, with compare-and-swap. */
 export async function writeOwnMemoryFile(
   tx: PersonalMemoryTransaction,
   actor: HumanActor,
@@ -226,7 +203,6 @@ export async function writeOwnMemoryFile(
   return written;
 }
 
-/** Moves one of the member's files to Keep's trash. */
 export async function deleteOwnMemoryFile(
   tx: PersonalMemoryTransaction,
   actor: HumanActor,
@@ -239,7 +215,6 @@ export async function deleteOwnMemoryFile(
   await direct(tx, actor);
 }
 
-/** Permanently erases exact text from one file, or every file. Returns the paths that held it. */
 export async function forgetOwnMemoryText(
   tx: PersonalMemoryTransaction,
   actor: HumanActor,
@@ -251,7 +226,6 @@ export async function forgetOwnMemoryText(
   return affected;
 }
 
-/** The most edits one instruction may make. */
 const instructionEdits = 20;
 
 export const memoryInstructionSystem = [
@@ -262,7 +236,6 @@ export const memoryInstructionSystem = [
   `Make at most ${instructionEdits} edits.`,
 ].join('\n');
 
-/** What the model needs to apply an instruction: the member's memory, read now. */
 export async function prepareMemoryInstruction(tx: PersonalMemoryTransaction, actor: HumanActor, instruction: string) {
   const keep = await keepMode(tx, actor);
   const files = await listMemoryFiles(keep);
@@ -274,10 +247,6 @@ export async function prepareMemoryInstruction(tx: PersonalMemoryTransaction, ac
   };
 }
 
-/**
- * Applies the model's edits for an instruction. Edits that no longer fit the files, because they changed, are dropped;
- * `revisions` are the file revisions the model saw.
- */
 export async function applyMemoryInstruction(
   tx: PersonalMemoryTransaction,
   actor: HumanActor,
@@ -294,7 +263,6 @@ export async function applyMemoryInstruction(
   return { changed, files: await listMemoryFiles(keep) };
 }
 
-/** Turns an instruction into memory edits with the workspace's model. Returns the model's text. */
 export type MemoryInstructionModel = (
   workspaceId: string,
   userId: string,
@@ -318,7 +286,6 @@ export function createPersonalMemoryService(
       return operation(tx, actor);
     });
   }
-  /** A change, answered with the memory's state afterwards so the editor can offer Undo or Restore. */
   function change(
     workspaceId: string,
     userId: string,
@@ -335,7 +302,6 @@ export function createPersonalMemoryService(
     );
   }
   return {
-    /** The member's memory and what its history can do: undo, or restore from the trash. */
     read: (workspaceId: string, userId: string) =>
       human(workspaceId, userId, async (tx, actor): Promise<PersonalMemory> =>
         readKeepMemoryState(await keepMode(tx, actor)),
@@ -348,12 +314,10 @@ export function createPersonalMemoryService(
       const input = deletePersonalMemorySchema.parse(value);
       return replace(workspaceId, userId, '', input.expectedRevision);
     },
-    /** Undoes the last change, restoring a deleted memory. */
     undo: (workspaceId: string, userId: string, value: unknown) => {
       const input = deletePersonalMemorySchema.parse(value);
       return change(workspaceId, userId, (tx, actor) => undoOwnPersonalMemory(tx, actor, input.expectedRevision));
     },
-    /** The member's memory files with their text, You first. */
     files: (workspaceId: string, userId: string) =>
       human(workspaceId, userId, async (tx, actor) => ({ files: await listOwnMemoryFilesWithContent(tx, actor) })),
     readFile: async (workspaceId: string, userId: string, value: unknown) => {
@@ -364,7 +328,6 @@ export function createPersonalMemoryService(
       const input = saveMemoryFileSchema.parse(value);
       return human(workspaceId, userId, async (tx, actor) => (await writeOwnMemoryFile(tx, actor, input)).file);
     },
-    /** Moves a file to the trash and answers with the files left. */
     deleteFile: async (workspaceId: string, userId: string, value: unknown) => {
       const input = deleteMemoryFileSchema.parse(value);
       return human(workspaceId, userId, async (tx, actor) => {
@@ -372,10 +335,6 @@ export function createPersonalMemoryService(
         return { files: await listOwnMemoryFilesWithContent(tx, actor) };
       });
     },
-    /**
-     * Applies a plain-language instruction, such as "Remember that I prefer metric units", with the workspace's model.
-     * Memory is read, the model is asked outside any transaction, then the edits apply at once.
-     */
     instruct: async (workspaceId: string, userId: string, value: unknown, signal?: AbortSignal) => {
       const input = memoryInstructionSchema.parse(value);
       if (!options.instruct) throw new PersonalMemoryUnavailable('not-configured');
@@ -385,7 +344,6 @@ export function createPersonalMemoryService(
       const { text } = await options.instruct(workspaceId, userId, { requestId: input.requestId, ...prepared }, signal);
       return human(workspaceId, userId, (tx, actor) => applyMemoryInstruction(tx, actor, text, revisions));
     },
-    /** Permanently erases the whole memory, including its history and trash. */
     forget: (workspaceId: string, userId: string, value: unknown) => {
       const input = deletePersonalMemorySchema.parse(value);
       return change(workspaceId, userId, (tx, actor) => forgetOwnPersonalMemory(tx, actor, input.expectedRevision));

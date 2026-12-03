@@ -140,10 +140,8 @@ function ChatPanel({ appId }: { appId: string }) {
   );
 }
 
-// A private draft is a saved definition with no code or builds, so revision 0 is the only sign nothing is saved yet.
 const unsaved = (draft: Draft) => draft.revision === 0;
 
-/** `hasCurrentVersion` is null until the versions load, so the note never claims who sees what before it knows. */
 function privateDraftNote(draft: Draft, ownChat: string | null, hasCurrentVersion: boolean | null) {
   if (draft.state === 'editing')
     return draft.conversationId === ownChat
@@ -156,10 +154,8 @@ function privateDraftNote(draft: Draft, ownChat: string | null, hasCurrentVersio
     : 'This is the saved draft. Nobody else sees it until you publish.';
 }
 
-/** The answer to publishing one draft revision; a newer revision makes it stale, so it stops showing. */
 type PrivatePublish = { revision: number; issues: AppIssue[] };
 
-/** A private app's chat beside its draft pages, which run with the editor's own permissions. */
 function PrivateEditor({ app, appLink }: { app: AppDetail; appLink: ReactElement }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const { page, row } = useSearch({ strict: false }) as { page?: string; row?: string };

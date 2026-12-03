@@ -17,7 +17,6 @@ export const turnLabels = {
   blocked: 'Reply blocked',
 };
 
-/** A reply's status, why it stopped, and the actions that can continue or cancel it. */
 export function ReplyFooter({
   turn,
   tools,

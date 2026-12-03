@@ -65,9 +65,7 @@ try {
     let historyStatus = 200;
     let readDelay = 200;
     let completeDuringHistory = false;
-    // Holds the first history read until the test has seen the loading header, which a fixed delay can miss on a busy machine.
     let historyGate = Promise.withResolvers();
-    // History reads the chat and its messages in parallel (conversation-api.ts:200-203), so whichever arrives first sees the completed reply.
     const complete = () => {
       if (!completeDuringHistory) return;
       completeDuringHistory = false;
@@ -139,7 +137,6 @@ try {
     readDelay = 0;
     historyStatus = 503;
     await page.getByLabel('Message', { exact: true }).fill('Keep my draft');
-    // A pending reply keeps polling on its own; the manual 'Check chat status' action is gone (cloud 58dcdcf6 #699).
     await page.getByRole('button', { name: 'Retry refresh', exact: true }).waitFor();
     assert.equal(await visible.textContent(), chat.title);
     assert.equal(await page.getByLabel('Message', { exact: true }).textContent(), 'Keep my draft');
@@ -169,7 +166,6 @@ try {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       chat.title = `Follow-up schedule ${theme}`;
       chat.titleRevision++;
-      // A settled chat no longer polls and has no manual status check (cloud 58dcdcf6 #699), so a reload shows the server's title.
       await page.reload();
       await header.getByRole('heading', { name: chat.title, exact: true }).waitFor();
       assert.equal(await visible.textContent(), chat.title);

@@ -78,9 +78,7 @@ try {
         version++;
         attached = agentId;
         json = { version, channelResponses: false };
-      }
-      // Channel reads report whether any agent holds the channel (cloud slack-queries.ts:30, packages/agents slack-channels.ts:127).
-      else json = { version, agentId: attached, occupied: Boolean(attached), channelResponses: false };
+      } else json = { version, agentId: attached, occupied: Boolean(attached), channelResponses: false };
     } else return route.fulfill({ status: 404, json: { error: 'unavailable' } });
     return route.fulfill({ json });
   });

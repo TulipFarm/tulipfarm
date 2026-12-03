@@ -30,9 +30,7 @@ import {
 import { encodeBody, normalizeApiUrl, requestHeaders } from './policy.ts';
 import { readResponse } from './response.ts';
 
-/** How the caller finds and records the secrets a call names. It throws `ApiCallError` or `SecretError`. */
 export type ApiCallSecrets = {
-  /** With `expected`, a secret whose value or policy changed since the approval fails with `conflict`. */
   resolve(
     handle: SecretHandle,
     url: string,
@@ -48,7 +46,6 @@ export type ApiCallSecrets = {
   recordUse(secretId: string, url: string): Promise<void>;
 };
 
-/** What a call sent or how it ended, kept without the request or response body. */
 export type ApiCallOutcome = {
   status: 'sent' | 'failed' | 'conflict' | 'outcome-unknown';
   responseStatus?: number;
@@ -56,10 +53,6 @@ export type ApiCallOutcome = {
   errorCode?: string;
 };
 
-/**
- * Durable records and limits for calls: `start` records a read once its turn or run is under its call limit and a
- * workspace slot is free, waiting for a slot until `deadline`. It throws `ApiCallError` with `call-limit` or `timeout`.
- */
 export type ApiCallLedger = {
   start(
     call: { method: ApiMethod; redactedUrl: string; host: string; timeoutMs: number },
@@ -68,10 +61,6 @@ export type ApiCallLedger = {
   ): Promise<{ finish(outcome: ApiCallOutcome): Promise<void> }>;
 };
 
-/**
- * Saves a response body as a file of the chat or task, returning the `source` that `files.read` reads it by, or null
- * when storage is full. `private` is true when the call sent a secret, so only the member who made it may read it.
- */
 export type ApiCallFiles = {
   save(file: {
     name: string;
@@ -84,24 +73,15 @@ export type ApiCallFiles = {
 
 export type SendApiCallOptions = {
   workspaceId: string;
-  /** Absent when secrets are not available here; a call that names one then fails with `disabled`. */
   secrets?: ApiCallSecrets | undefined;
-  /** Records the call and applies the per-turn and per-workspace limits. */
   calls?: ApiCallLedger | undefined;
   signal?: AbortSignal | undefined;
-  /** Saves bodies over 64 KiB or binary ones; absent, they are omitted from the result. */
   files?: ApiCallFiles | undefined;
-  /** The operator's private hosts this call may reach; empty or absent outside a member's private chat or task. */
   privateHosts?: readonly PrivateHost[] | undefined;
-  /**
-   * Whether a response only its member may see can be kept here. When it answers false, a call with a secret or to a
-   * private host fails with `unavailable` before anything is sent.
-   */
   privateResults?: (() => Promise<boolean>) | undefined;
   dependencies?: PinnedRequestPolicy['dependencies'];
 };
 
-/** Refuses, before sending, a call whose response must stay private where it could not. */
 export async function requirePrivateResults(
   prepared: Pick<PreparedApiCall, 'used' | 'privateHost'>,
   privateResults: SendApiCallOptions['privateResults'],
@@ -163,7 +143,6 @@ function secretFailure(error: unknown, name: string): ApiCallError {
 }
 
 function networkFailure(error: McpNetworkError, timeoutSeconds: number, secret?: string): ApiCallError {
-  // A secret bound to a host that is not, or no longer, on the private host list is refused like any other destination.
   if (
     (error.code === 'address-denied' || error.code === 'endpoint-denied') &&
     secret !== undefined &&
@@ -215,12 +194,9 @@ export type UsedSecret = {
   policyVersion: number;
 };
 
-/** A call checked and ready to send: the request with secrets placed, and what was used, without values. */
 export type PreparedApiCall = {
   call: ApiRequestCall;
-  /** The URL with the agent's query but no secret placements. */
   unplaced: string;
-  /** The headers and body the agent set, before secrets are placed. */
   headers: Record<string, string>;
   body: string | undefined;
   contentType: string | null;
@@ -230,15 +206,10 @@ export type PreparedApiCall = {
   redactedUrl: string;
   host: string;
   timeoutMs: number;
-  /** The private hosts the call was checked against; `privateHost` is true when it goes to one of them. */
   privateHosts: readonly PrivateHost[];
   privateHost: boolean;
 };
 
-/**
- * Validates a call, finds each secret and places it, without sending (P9). `expected` gives the versions an approval
- * was made with, by position; a different secret or placement then fails with `conflict`.
- */
 export async function prepareApiCall(
   call: ApiRequestCall,
   secrets: ApiCallSecrets | undefined,
@@ -310,10 +281,6 @@ export async function prepareApiCall(
   };
 }
 
-/**
- * Sends a prepared call once. A change whose request may have reached the server but gave no response is
- * `outcome-unknown`, never retried (P28).
- */
 export async function transmitApiCall(
   prepared: PreparedApiCall,
   options: Pick<SendApiCallOptions, 'secrets' | 'signal' | 'files' | 'dependencies'> & {
@@ -404,7 +371,6 @@ export async function transmitApiCall(
   }
 }
 
-/** The status a stored call ends with for a result. */
 export function callOutcome(result: ApiCallResult): ApiCallOutcome {
   if (result.status === 'sent')
     return { status: 'sent', responseStatus: result.response.status, durationMs: result.response.durationMs };
@@ -415,11 +381,6 @@ export function callOutcome(result: ApiCallResult): ApiCallOutcome {
   return { status: 'failed', errorCode: result.code };
 }
 
-/**
- * Sends one `GET` or `HEAD` call. Expected failures are returned as `{ status: 'failed' }`, never thrown. Every other
- * method needs the member's approval first, through the approval store; here it fails with `approval-unavailable`.
- * With `files`, a body over 64 KiB and up to 10 MiB, or a binary one, is saved and the result names it.
- */
 export async function sendApiCall(input: unknown, options: SendApiCallOptions): Promise<ApiCallResult> {
   let prepared: PreparedApiCall;
   try {
@@ -457,7 +418,6 @@ export async function sendApiCall(input: unknown, options: SendApiCallOptions): 
     result = await transmitApiCall(prepared, { ...options, deadline });
     return result;
   } finally {
-    // A failed record leaves the row `sending`; its slot frees itself at the deadline.
     await record
       ?.finish(result ? callOutcome(result) : { status: 'failed', errorCode: 'network-failed' })
       .catch(() => undefined);

@@ -136,7 +136,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   await t.test(
     'unselected admin with zero memberships and the same identity demoted to member are denied',
     async () => {
-      // Every admin also belongs to the hidden internal _admin and _everyone teams, which grants no agent invocation.
       assert.equal(
         (
           await db.platform.query(

@@ -35,7 +35,6 @@ export function codingRunsApi(workspaceId: string) {
   const run = (id: string) => `${workspace}/coding-runs/${encodeURIComponent(id)}`;
   return {
     get: async (id: string, signal: AbortSignal) => codingRunViewSchema.parse(await request(run(id), signal)),
-    /** Pass the same command ID when retrying, so a lost response replays instead of conflicting. */
     decide: async (id: string, decision: CodingRunDecision) =>
       codingRunViewSchema.parse(await request(`${run(id)}/decision`, AbortSignal.timeout(15_000), 'POST', decision)),
   };

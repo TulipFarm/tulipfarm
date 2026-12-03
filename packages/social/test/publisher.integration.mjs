@@ -53,7 +53,6 @@ const discovered = {
     },
   ],
 };
-/** Instagram-style publishing: upload into a container, wait for it, then publish it with a separate call. */
 const containerPlan = () => [
   { kind: 'create-container', mode: 'mutate' },
   { kind: 'await', for: 'container-ready', maxSeconds: 600 },
@@ -119,7 +118,6 @@ function service({ plan, mediaUrl, wrap = adapter => adapter } = {}) {
       engagement: none,
       ...grants,
     });
-  /** A channel on the person's own connection that only they may publish to and manage. */
   const connect = async (person, input) => {
     const started = await accounts.begin(ws.id, person.userId, session, { ownership: { kind: 'personal' }, ...input });
     const state = new URL(started.authorizationUrl).searchParams.get('state');
@@ -134,7 +132,6 @@ function service({ plan, mediaUrl, wrap = adapter => adapter } = {}) {
     });
     return grant(person.userId, channel, { publish: only(person), manage: only(person) });
   };
-  /** The Marketing team's page: `member` publishes to it through the team and manages it. */
   const teamPage = async () => {
     const accountId = await connect(member, {
       platform: 'linkedin',
@@ -153,10 +150,6 @@ function service({ plan, mediaUrl, wrap = adapter => adapter } = {}) {
     });
     return grant(member.userId, channel, { publish: { memberIds: [], teamIds: [teamId] }, manage: only(member) });
   };
-  /**
-   * Prepares and approves a post from a chat with one variant per content. The sources default to the chat.
-   * Returns the variant ids in the order of `contents`.
-   */
   const approved = async (person, contents, { origin, sources } = {}) => {
     const conversationId = await chat(person);
     const { post } = await posts.prepare(
@@ -235,7 +228,6 @@ const receipts = async id =>
       [id],
     )
   ).rows;
-/** Moves a variant's clocks into the past, as if the sweep ran later. */
 async function later(id, column = 'next_attempt_at') {
   await db.platform.query(
     `UPDATE ${table('tf_social_variants')} SET ${column}=${column}-interval '1 day' WHERE id=$1`,
@@ -261,7 +253,6 @@ before(async () => {
   });
 });
 
-// `member` is in the Marketing team.
 beforeEach(async () => {
   ws = await db.create();
   member = { userId: randomUUID(), membershipId: randomUUID() };
@@ -302,7 +293,6 @@ test('exit check, PRODUCT 22: an approved post is published for its approver, im
   assert.equal(sent.args[1].idempotencyKey, `${now.id}:create-post`);
   assert.equal(sent.args[1].token.accessToken, 'linkedin-access');
 
-  // A scheduled variant waits for its publish time.
   const publishAt = new Date(Date.now() + 3_600_000).toISOString();
   const scheduled = await approved(admin(), [linkedin(profile, { text: 'Tomorrow', publishAt })]);
   await publisher.sweep(ws.id);
@@ -314,7 +304,6 @@ test('exit check, PRODUCT 22: an approved post is published for its approver, im
   assert.equal(await state(scheduled.id), 'published');
   assert.equal(calls(fake, 'mutate').length, 2);
 
-  // Done is final: another sweep sends nothing.
   await publisher.sweep(ws.id);
   assert.equal(calls(fake, 'mutate').length, 2);
   const view = await publisher.candidates(ws.id, admin().userId, now.id).catch(error => error);
@@ -324,7 +313,6 @@ test('exit check, PRODUCT 22: an approved post is published for its approver, im
 test('PRODUCT 22: the sponsor, grant, connection, sources and origin are checked before every changing step', async () => {
   const { fakes, publisher, personal, teamPage, approved } = service();
   const fake = fakes.linkedin;
-  // The member publishes to the Marketing page through the team's grant.
   const profile = await teamPage();
   const contents = [linkedin(profile)];
 
@@ -337,7 +325,6 @@ test('PRODUCT 22: the sponsor, grant, connection, sources and origin are checked
     sources: { dependencies: [{ kind: 'private-conversation', conversationId: sourceChat }] },
   });
   await db.platform.query(`UPDATE ${table('tf_conversations')} SET deleted_at=now() WHERE id=$1`, [sourceChat]);
-  // Task and Workflow origins are checked against their task and activation, or their run.
   const missingTask = await approved(member, contents, {
     origin: { kind: 'task', taskId: randomUUID(), generation: 0 },
   });
@@ -352,7 +339,6 @@ test('PRODUCT 22: the sponsor, grant, connection, sources and origin are checked
   assert.equal(calls(fake, 'mutate').length, 0);
   assert.equal((await receipts(deletedChat.id)).length, 0);
 
-  // The grant came through a team the sponsor has since left.
   const leftTeam = await approved(member, contents);
   await db.platform.query(`DELETE FROM ${table('tf_member_teams')} WHERE membership_id=$1`, [member.membershipId]);
   await publisher.sweep(ws.id);
@@ -362,7 +348,6 @@ test('PRODUCT 22: the sponsor, grant, connection, sources and origin are checked
     teamId,
   ]);
 
-  // The connection is rejected while the step is sent: nothing reached the platform, so the variant blocks.
   const gone = await approved(member, contents);
   await db.platform.query(`UPDATE ${table('tf_social_variants')} SET due_at=now()+interval '1 hour' WHERE id=$1`, [
     gone.id,
@@ -376,7 +361,6 @@ test('PRODUCT 22: the sponsor, grant, connection, sources and origin are checked
     [['failed', 'reconnect']],
   );
 
-  // A changed channel blocks a variant approved for the old version.
   const changed = await approved(admin(), [threads(await personal('threads'))]);
   const adminChannel = (
     await db.platform.query(`SELECT channel_id FROM ${table('tf_social_variants')} WHERE id=$1`, [changed.id])
@@ -385,7 +369,6 @@ test('PRODUCT 22: the sponsor, grant, connection, sources and origin are checked
   await publisher.sweep(ws.id);
   assert.equal((await variant(changed.id)).blocked_reason, 'channel-changed');
 
-  // The sponsor left the workspace.
   await later(gone.id, 'due_at');
   await db.platform.query(`UPDATE ${table('tf_memberships')} SET removed_at=now() WHERE id=$1`, [member.membershipId]);
   await publisher.sweep(ws.id);
@@ -410,7 +393,6 @@ test('exit check, PRODUCT 23: a multi-step publish sends each changing step once
   assert.deepEqual(waiting.platform_refs, { containerId: 'container-1' });
   assert.equal(calls(fake, 'mutate').length, 1);
   assert.equal(calls(fake, 'status').length, 1);
-  // Polling waits for the platform's hint before it asks again.
   await publisher.sweep(ws.id);
   assert.equal(calls(fake, 'status').length, 1);
 
@@ -446,7 +428,6 @@ test('PRODUCT 23: a step whose lease ran out is unknown and never sent again; on
     wrap: fake => ({
       ...fake,
       async mutate(step, input) {
-        // The step outlives its lease, and another sweep runs meanwhile.
         await db.platform.query(
           `UPDATE ${table('tf_social_variants')} SET next_attempt_at=now()-interval '1 second' WHERE id=$1`,
           [input.variant.id],
@@ -463,7 +444,6 @@ test('PRODUCT 23: a step whose lease ran out is unknown and never sent again; on
   fake.script('mutate', { kind: 'published', platformPostId: 'late', permalink: null });
   const { id } = await approved(admin(), [linkedin(profile)]);
   await publisher.sweep(ws.id);
-  // The receipt keeps what the sweep knew when the lease ran out; the platform's own answer settles the variant.
   assert.deepEqual(
     (await receipts(id)).map(item => [item.status, item.error_code]),
     [['outcome-unknown', 'lease-expired']],
@@ -473,7 +453,6 @@ test('PRODUCT 23: a step whose lease ran out is unknown and never sent again; on
   assert.equal(settled.platform_post_id, 'late');
   assert.equal(calls(fake, 'mutate').length, 1);
 
-  // Without a late answer, an expired lease leaves the outcome unknown and the step is not sent again.
   fake.script('mutate', { throw: 'retry', phase: 'before-send' });
   const lost = await approved(admin(), [linkedin(profile, { text: 'Lost' })]);
   await publisher.sweep(ws.id);
@@ -515,7 +494,6 @@ test('exit check, PRODUCT 24: an unknown final step is never retried and settles
   }
   assert.equal(calls(fake, 'mutate').length, 4);
 
-  // No evidence yet: the variant keeps waiting, and the step is never sent again.
   fake.script('reconcile', { kind: 'unknown' }, { kind: 'unknown' });
   await later(found.id);
   await later(absent.id);
@@ -523,7 +501,6 @@ test('exit check, PRODUCT 24: an unknown final step is never retried and settles
   assert.equal(calls(fake, 'reconcile').length, 2);
   assert.equal(await state(found.id), 'outcome-unknown');
 
-  // Evidence tied to the attempt's own container settles it either way.
   fake.script(
     'reconcile',
     { kind: 'found', platformPostId: 'post-found', evidence: 'platform-ref' },
@@ -566,13 +543,11 @@ test('exit check, PRODUCT 24: a similar-looking post is only a candidate for a p
     kind: 'candidates',
     items: [candidate],
   });
-  // Only someone who may publish to the channel reviews or settles it.
   await assert.rejects(publisher.candidates(ws.id, member.userId, confirmed.id), deniedAccess);
   await assert.rejects(
     publisher.settle(ws.id, member.userId, { variantId: confirmed.id, settlement: 'not-published' }),
     deniedAccess,
   );
-  // A post id the platform does not offer is refused.
   await assert.rejects(
     publisher.settle(ws.id, admin().userId, {
       variantId: confirmed.id,
@@ -612,7 +587,6 @@ test('PRODUCT 25: a temporary cause such as a daily cap or rate limit is checked
   const page = await personal('threads');
   const fake = fakes.threads;
   const { limit } = dailyCaps.threads;
-  // An earlier post already used the channel's whole daily cap of published containers.
   const used = await approved(admin(), [threads(page)]);
   await db.platform.query(`UPDATE ${table('tf_social_variants')} SET state='cancelled' WHERE id=$1`, [used.id]);
   const decision = (
@@ -632,7 +606,6 @@ test('PRODUCT 25: a temporary cause such as a daily cap or rate limit is checked
   assert.equal(capped.recheck_later, true);
   assert.equal(calls(fake, 'mutate').length, 0);
 
-  // Rechecked while still capped, it stays blocked; once the cap frees up it is sent.
   await later(earlier.id, 'recheck_at');
   await publisher.sweep(ws.id);
   assert.equal((await variant(earlier.id)).blocked_reason, 'daily-cap');
@@ -646,7 +619,6 @@ test('PRODUCT 25: a temporary cause such as a daily cap or rate limit is checked
   await publisher.sweep(ws.id);
   assert.equal(await state(earlier.id), 'published');
 
-  // A rate limit refused before sending blocks for a while, then the step is sent.
   fake.script(
     'mutate',
     { throw: 'rate-limited', phase: 'before-send' },
@@ -684,14 +656,12 @@ test('exit check, PRODUCT 25: a lost grant waits for a person to resume or cance
   await publisher.sweep(ws.id);
   for (const { id } of [resumed, cancelled, expired]) assert.equal((await variant(id)).blocked_reason, 'grant-removed');
 
-  // A lost grant is not rechecked on its own, and someone without the grant cannot resume it.
   await publisher.sweep(ws.id);
   assert.equal(await state(resumed.id), 'blocked');
   const command = id => ({ variantId: id, expectedState: 'blocked' });
   await assert.rejects(publisher.resume(ws.id, member.userId, command(resumed.id)), deniedAccess);
   await assert.rejects(publisher.resume(ws.id, admin().userId, command(resumed.id)), deniedAccess);
 
-  // The grant is restored and the member resumes the variant; every check runs again before it is due.
   await db.platform.query(`INSERT INTO ${table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2)`, [
     member.membershipId,
     teamId,
@@ -701,7 +671,6 @@ test('exit check, PRODUCT 25: a lost grant waits for a person to resume or cance
   await publisher.sweep(ws.id);
   assert.equal(await state(resumed.id), 'published');
 
-  // Resuming while a check still fails keeps the variant blocked with the current reason.
   await db.platform.query(`UPDATE ${table('tf_conversations')} SET deleted_at=now() WHERE id=$1`, [
     cancelled.conversationId,
   ]);
@@ -710,7 +679,6 @@ test('exit check, PRODUCT 25: a lost grant waits for a person to resume or cance
   assert.equal(still.blockedReason, 'origin-revoked');
   assert.equal((await publisher.cancel(ws.id, member.userId, command(cancelled.id))).state, 'cancelled');
 
-  // Nobody acted on the third variant within 7 days of its publish time.
   await db.platform.query(`DELETE FROM ${table('tf_member_teams')} WHERE membership_id=$1`, [member.membershipId]);
   await publisher.sweep(ws.id);
   assert.equal(await state(expired.id), 'blocked');
@@ -768,7 +736,6 @@ test('PRODUCT 26: each attempt leaves a receipt with the revision, approval, cha
       { kind: 'upload-media', mode: 'mutate' },
       { kind: 'create-post', mode: 'mutate' },
     ],
-    // The platform pulls the bound File through a short-lived URL issued for this attempt.
     mediaUrl: async grant => {
       issued.push(grant);
       return new URL(`https://media.example.test/${grant.fileId}`);
@@ -814,7 +781,6 @@ test('PRODUCT 26: each attempt leaves a receipt with the revision, approval, cha
   assert.equal(issued[0].attemptId, upload.attempt_id);
   assert.ok(issued[0].expiresAt.getTime() <= Date.now() + fake.mediaUrlTtlSeconds * 1000);
 
-  // A refused step is a failed receipt and a failed variant.
   const refused = await approved(admin(), [linkedin(profile, { text: 'Refused' })]);
   await publisher.sweep(ws.id);
   assert.equal(await state(refused.id), 'failed');

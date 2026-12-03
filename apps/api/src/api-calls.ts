@@ -27,7 +27,6 @@ const taskCallsSchema = z.strictObject({ calls: z.array(apiCallViewSchema) });
 
 export type ApiCallsService = ReturnType<typeof createApiCallReviews>;
 
-/** Reads and decides changes waiting for their member, then wakes the chat or task that waits on them. */
 export function createApiCallReviews(options: {
   runtime: WorkspaceRuntime;
   resolveConfirmationCredential: (workspaceId: string) => Promise<string>;
@@ -71,7 +70,6 @@ export function createApiCallReviews(options: {
         capability: 'confirmation',
         operation: tx => decideApiCall(tx, actor, callId, input),
       });
-      // The decision is saved; a failed wake only delays the call until the next sweep.
       await wake(workspaceId, decided.origin).catch(() => undefined);
       return decided.view;
     },

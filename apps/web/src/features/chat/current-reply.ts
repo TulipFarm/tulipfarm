@@ -22,9 +22,7 @@ type ReplyInput = {
   stream: ConversationStreamSnapshot;
 };
 
-/** Saved turns decide which stream generation belongs to the current reply. */
 export function currentReply({ messages, outgoing, command, stream }: ReplyInput) {
-  // Only the send that created this message shows it; retries and other commands reuse saved turns.
   const sending =
     (['sending', 'checking', 'uncertain'].includes(command.kind) &&
       'command' in command &&
@@ -33,9 +31,7 @@ export function currentReply({ messages, outgoing, command, stream }: ReplyInput
     (command.kind === 'accepted' && command.operation === 'send');
   const pending = outgoing && sending && !messages?.some(message => message.id === outgoing.id) ? outgoing : null;
   const unconfirmed = command.kind === 'checking' || command.kind === 'uncertain';
-  // A message queued while the workspace updates shows as sent, labelled, without a reply indicator.
   const waiting = !!pending && command.kind === 'sending' && !!command.waiting;
-  // Mirrors the server queue: later turns wait until the earliest unsettled turn completes, is cancelled or blocks.
   const first = messages?.find(
     message => message.turn && !['completed', 'cancelled', 'blocked'].includes(message.turn.status),
   );
@@ -57,21 +53,17 @@ export function currentReply({ messages, outgoing, command, stream }: ReplyInput
   const progressUpdate = turn && stream.progress.get(turn.id);
   const progress = progressUpdate && progressUpdate.generation === turn?.generation ? progressUpdate : undefined;
   const running = tools.find(tool => (tool.activityStatus ?? tool.status) === 'running');
-  // A step ending in tool calls narrates work; only the final step's text is the answer.
   const stepText =
     previewText && (running || (progress && preview && preview.identity.step < progress.step)) ? previewText : '';
   const layoutState = turn && stream.layouts?.get(turn.id);
-  // A layout from an earlier step than the latest text was given up for a text answer.
   const layoutJson =
     layoutState &&
     layoutState.identity.generation === turn?.generation &&
     (!preview || layoutState.identity.step >= preview.identity.step)
       ? layoutState.text
       : '';
-  // The worker only knows text was the answer once the model stops, so text stays narration until then.
   const live = !!previewText && !layoutJson && turn?.status === 'processing' && progress?.status !== 'done';
   const shown = live || !!stepText;
-  // Once a tool is saved with this text, the timeline shows it there.
   const narration = shown && !tools.some(tool => tool.narration?.includes(previewText.trim())) ? previewText : '';
   const answerText = shown || layoutJson ? '' : previewText;
   const activity = thinkingOf(running, tools.length > 0, progress);
@@ -91,7 +83,6 @@ export function currentReply({ messages, outgoing, command, stream }: ReplyInput
       : null;
   return {
     pending,
-    /** The composer hides its submitted draft until the send settles, even after saved history shows the message. */
     draftSent: (!!pending && !unconfirmed) || (command.kind === 'sending' && command.command.kind === 'send'),
     turn,
     thinking: (!!pending && !waiting && !pendingQueued && !unconfirmed) || !!replying,
@@ -100,17 +91,13 @@ export function currentReply({ messages, outgoing, command, stream }: ReplyInput
     queuedMessages,
     queueLabel,
     unconfirmed,
-    /** The index of the last saved message of the replying turn; the live reply renders right after it. */
     replyAfter: replying && messages ? lastOfTurn(messages, replying.sequence) : null,
     since: replying?.createdAt ?? pending?.at,
     narration,
-    /** The newest narration saved with a tool, held on screen while that tool runs. */
     savedNarration: [...tools].reverse().find(tool => tool.narration)?.narration ?? '',
     answerText,
-    /** The streaming `reply.render` arguments of the current reply, drawn as a layout preview. */
     layoutJson,
     activity,
-    /** The worker's reported status. Without one, labels fall back to rounds and saved tools. */
     status: progress?.status,
     queuedKey,
     processingKey,
@@ -187,7 +174,6 @@ export function useCurrentReply(input: ReplyInput) {
 
 const idlePhrases = ['Thinking', 'Reading your request', 'Gathering context', 'Working it out', 'Putting it together'];
 
-/** Rotates the generic "Thinking" label so a long wait still looks like progress; real tool labels pass through. */
 export function useRotatingLabel(label: string | null | undefined) {
   const [tick, setTick] = useState(0);
   const generic = !!label && /^(Thinking|Planning next step)/.test(label);

@@ -38,7 +38,6 @@ async function knowledgeFixture(t) {
     }),
   });
   const w = f.workspace;
-  // The API composes conversations with the same knowledge authorization wrapper.
   f.store = createConversations(withKnowledgeSourceAuthorization(f.runtime));
   async function note(text, title, documentId = randomUUID(), expectedRevisionId = null) {
     const saved = await local.save(w.id, w.userId, {

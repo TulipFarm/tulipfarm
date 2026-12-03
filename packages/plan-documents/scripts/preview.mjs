@@ -1,5 +1,3 @@
-// Writes a sample plan document as HTML without drawing diagrams: each diagram slot shows its Mermaid source.
-// Run after `pnpm build`: node scripts/preview.mjs [output.html]
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { escapeHtml, planDocumentDiagrams, renderPlanDocumentHtml } from '../dist/index.js';

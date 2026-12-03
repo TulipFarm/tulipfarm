@@ -45,7 +45,6 @@ export type ApiCallOrigin =
 
 export const API_CALL_APPROVAL_MS = 24 * 60 * 60 * 1000;
 const slotRetryMs = 200;
-/** A claimed change is left alone this long past its deadline before it is called `outcome-unknown`. */
 const sendingGraceMs = 30_000;
 const previewBytes = 16 * 1024;
 
@@ -54,7 +53,6 @@ const decisionTable = (tx: ApiCallTransaction) => qualified(tx.schema, 'tf_api_c
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
 
-/** Binds an approval to the exact request, who asked, where, and each secret's version, policy and placement (P24). */
 export function apiCallDigest(origin: ApiCallOrigin, membershipId: string, prepared: PreparedApiCall) {
   return sha256(
     canonical({
@@ -108,10 +106,6 @@ const callLimit = () =>
     `This turn or run already made ${API_CALL_LIMITS.callsPerScope} API calls. Summarize what you have instead.`,
   );
 
-/**
- * Runs `attempt` under the workspace's call lock once fewer than ten calls are in flight, retrying until `deadline`.
- * Sending rows are the slots: a crashed worker's slot frees itself at its deadline.
- */
 async function withSlot<T>(
   storage: ApiCallStorage,
   workspaceId: string,
@@ -143,7 +137,6 @@ async function finish(tx: ApiCallTransaction, id: string, outcome: ApiCallOutcom
   );
 }
 
-/** Records each read of one turn or run, applying its call limit and the workspace's in-flight limit durably. */
 export function apiCallLedger(
   storage: ApiCallStorage,
   input: { workspaceId: string; membershipId: string; origin: ApiCallOrigin },
@@ -268,7 +261,6 @@ export type ProposeInput = {
   workspaceId: string;
   membershipId: string;
   origin: ApiCallOrigin;
-  /** The tool call's ID, which becomes the call's ID. */
   callId: string;
   call: unknown;
   secrets?: ApiCallSecrets | undefined;
@@ -276,10 +268,6 @@ export type ProposeInput = {
   privateResults?: SendApiCallOptions['privateResults'];
 };
 
-/**
- * Checks a `POST`, `PUT`, `PATCH` or `DELETE` call and records it for the member's approval, without sending. A
- * repeated proposal of the same call ID returns the same wait.
- */
 export async function proposeApiCall(
   storage: ApiCallStorage,
   input: ProposeInput,
@@ -339,10 +327,6 @@ export type ResumeOptions = Pick<
   'secrets' | 'signal' | 'files' | 'privateHosts' | 'privateResults' | 'dependencies'
 >;
 
-/**
- * Continues a change after its decision: sends it once if it is approved and nothing it binds changed, or returns
- * how it ended. `waiting` means there is no decision yet, or another worker is sending it.
- */
 export async function resumeApiCall(
   storage: ApiCallStorage,
   workspaceId: string,
@@ -417,7 +401,6 @@ export async function resumeApiCall(
       : transmitting
         ? { status: 'outcome-unknown', errorCode: 'outcome-unknown' }
         : { status: 'failed', errorCode: 'unavailable' };
-    // If this fails the call stays `sending` and later reads as `outcome-unknown`; it is never sent again.
     await storage
       .transaction(workspaceId, commonCompatibility, tx => finish(tx, callId, outcome))
       .catch(() => undefined);
@@ -468,7 +451,6 @@ function viewOf(row: Row): ApiCallView {
   };
 }
 
-/** A change as its member reviews it: secrets by name, never values. Anyone else reads `undefined`. */
 export async function viewApiCall(
   tx: ApiCallTransaction,
   actor: HumanActor,
@@ -479,7 +461,6 @@ export async function viewApiCall(
   return viewOf(row);
 }
 
-/** The member's own changes in a task, newest first, for the task page. */
 export async function listTaskApiCalls(tx: ApiCallTransaction, actor: HumanActor, taskId: string) {
   const rows = z
     .array(rowSchema)
@@ -501,11 +482,6 @@ export class ApiCallDecisionConflict extends Error {
   }
 }
 
-/**
- * Records the member's decision on their own waiting change, in a transaction of the confirmation role. A retry of
- * the same command returns the call again; any other second decision, a stale digest, an expired call or an origin
- * that stopped waiting is a conflict.
- */
 export async function decideApiCall(
   tx: ApiCallTransaction,
   actor: HumanActor,
@@ -515,7 +491,6 @@ export async function decideApiCall(
   const decision = apiCallDecisionSchema.parse(input);
   await lockAuthorization(tx);
   await currentMember(tx, actor);
-  // The confirmation role cannot lock call rows; the decision's primary key keeps it to one decision per call.
   const row = await loadRow(tx, z.uuid().parse(callId), false);
   if (!row || row.digest === null || row.membership_id !== actor.membershipId) throw new AccessDenied();
   const replay = async () => {

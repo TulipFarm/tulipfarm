@@ -34,7 +34,6 @@ const actorSchema = z.discriminatedUnion('kind', [
     operation: z.enum(['workspace-member-profile', 'workspace-member-access', 'row-assignment', 'welcome-task']),
   }),
 ]);
-/** Each column reads the field id; the cells look up current, historical and restored values. */
 type ValueRow = Record<'id' | 'field' | 'current' | 'historical' | 'restored', string>;
 
 function actorLabel({ actor, actor_name }: RecordHistoryEntry) {

@@ -5,7 +5,6 @@ import { tableDocumentSchema } from './names.ts';
 const tableDefinitionSchemaId = 'https://tulipfarm.ai/schemas/table.v1.json';
 const soulTableSchemaId = 'https://tulipfarm.ai/schemas/soul-table.v1.json';
 const labelPattern = String.raw`^(?!\s*$)(?![\s\S]*\u0000)[\s\S]*$`;
-// Build this key dynamically because JSON Schema's conditional keyword is not a promise hook.
 const thenKeyword = ['th', 'en'].join('');
 const numericFieldSchema = fieldSchema.options.find(field => field.shape.kind.value === 'numeric');
 const numericPrecisionRules = Array.from({ length: 11 }, (_, scale) => {
@@ -34,7 +33,6 @@ const numericPrecisionRules = Array.from({ length: 11 }, (_, scale) => {
   return rule;
 });
 
-/** Converts a table Zod schema with the shared label and numeric precision rules. */
 export function toJsonSchema(schema: z.ZodType) {
   return z.toJSONSchema(schema, {
     target: 'draft-2020-12',

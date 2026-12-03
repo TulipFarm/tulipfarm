@@ -20,35 +20,23 @@ import { openLiveRequest, type LiveRequestStore, type ServedApp } from './live-r
 import { answer, cached, clientOf, createRelay, rawAnswer, type Destination } from './relay.ts';
 
 export type PublicAppsDependencies = {
-  /** Parent domain of public app hosts: `<app name>.<domain>`. */
   readonly domain: string;
-  /** The app that holds a public name now and its route. */
   readonly route: (name: string) => Promise<CurrentAppRoute | null>;
   readonly host: Pick<AppHost, 'connect'>;
-  /**
-   * Reads a static app's released file; `path` is still percent-encoded. Without it static apps are left to the edge
-   * in front of the gateway, and their hosts answer 404 here.
-   */
   readonly files?:
     | ((releaseId: string, path: string, signal: AbortSignal) => Promise<AppSiteObject | null>)
     | undefined;
-  /** How long a request that may wake an app waits for it before the client is told it is starting. */
   readonly wakeBudgetMs?: number;
-  /** How long a WebSocket may carry nothing from the app before the gateway sends the client a keepalive frame. */
   readonly keepaliveMs?: number | undefined;
-  /** Gives visitor requests to apps with approved data views a handle. Without it, no request gets one. */
   readonly liveRequests?:
     | {
         readonly store: LiveRequestStore;
-        /** How often an open request is kept live; well inside the store's expiry. */
         readonly renewMs?: number;
-        /** How often expired requests are deleted. */
         readonly sweepMs?: number;
       }
     | undefined;
 };
 
-/** What a public name leads to. */
 type PublicApp =
   | { readonly kind: 'static'; readonly releaseId: string }
   | { readonly kind: 'missing' }
@@ -67,10 +55,6 @@ export function appNameOf(host: string | undefined, domain: string): string | nu
   return parsed.success ? parsed.data : null;
 }
 
-/**
- * The gateway for public server apps. Each request for `<name>.<domain>` goes to the app's endpoint from
- * `AppHost.connect` through the relay.
- */
 export function buildPublicAppsGateway(dependencies: PublicAppsDependencies, serverOptions: FastifyServerOptions) {
   const { domain } = dependencies;
   const gateway = Fastify({
@@ -80,7 +64,6 @@ export function buildPublicAppsGateway(dependencies: PublicAppsDependencies, ser
   });
   registerObservability(gateway);
   gateway.register(rateLimit, { global: true, max: 1_200, timeWindow: 60_000, cache: 10_000 });
-  // Bodies stream to the app untouched.
   gateway.removeAllContentTypeParsers();
   gateway.addContentTypeParser('*', (_request, _payload, done) => done(null));
 
@@ -114,10 +97,6 @@ export function buildPublicAppsGateway(dependencies: PublicAppsDependencies, ser
     key: appId,
     connect: signal => dependencies.host.connect({ appId }, signal),
   });
-  /**
-   * A handle for one visitor request to an app with data views, closed once `connection` closes. A connection that
-   * closed while the app was looked up already fired 'close', so `gone` is checked as well.
-   */
   const liveRequest = (
     app: Extract<PublicApp, { kind: 'server' }>,
     connection: Pick<EventEmitter, 'once'>,
@@ -156,7 +135,6 @@ export function buildPublicAppsGateway(dependencies: PublicAppsDependencies, ser
       .code(200)
       .header('Content-Type', file.contentType)
       .header('Content-Length', String(file.bytes))
-      // Short, because a publish changes what a path serves and shared caches key on the path alone.
       .header('Cache-Control', 'public, max-age=60')
       .header('X-Content-Type-Options', 'nosniff');
     if (request.method !== 'HEAD') return reply.send(Readable.from(file.body));
@@ -164,7 +142,6 @@ export function buildPublicAppsGateway(dependencies: PublicAppsDependencies, ser
     return reply.send();
   }
 
-  // Routes go in a plugin after the rate limit so its global hook reaches them.
   gateway.register(async routes => {
     routes.route({
       method: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -207,7 +184,6 @@ export function buildPublicAppsGateway(dependencies: PublicAppsDependencies, ser
     return answer(request, reply, 'unavailable', { frameAncestors: unframed });
   });
 
-  /** Forwards a WebSocket handshake for a public app. */
   async function upgrade(request: IncomingMessage, socket: Duplex, head: Buffer, client: Client) {
     socket.on('error', () => socket.destroy());
     if (!relay.allowUpgrade(client.address)) return rawAnswer(socket, 'rate-limited');
@@ -231,7 +207,6 @@ export function buildPublicAppsGateway(dependencies: PublicAppsDependencies, ser
 
 export type PublicAppsGateway = ReturnType<typeof buildPublicAppsGateway>;
 
-/** Hands every request for a public app host to the public apps gateway before the host server's routes see it. */
 export function routePublicAppHosts(app: FastifyInstance, gateway: FastifyInstance, domain: string) {
   app.addHook('onRequest', async (request, reply) => {
     if (appNameOf(request.headers.host, domain) === undefined) return;

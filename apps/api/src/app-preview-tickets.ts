@@ -13,11 +13,6 @@ import { requestSession } from './request-session.ts';
 
 const params = z.object({ workspaceId: z.uuid(), appId: z.uuid() });
 
-/**
- * Issues the one-time ticket an editor's browser posts to the preview host to open a preview session. Opening the draft
- * of a server app also starts its draft host when it needs one. A start that fails is logged and does not fail the
- * ticket; the next open after the start counts as lost starts it again.
- */
 export function registerPreviewTickets(
   app: FastifyInstance,
   auth: { api: Pick<ReturnType<typeof registerAuth>['auth']['api'], 'getSession'> },

@@ -58,7 +58,6 @@ import { bindCurrentMemberQuery, runRowsQuery, runSummaryQuery } from './query-e
 import { workspaceMemberFields, workspaceMemberMutationSchema, WorkspaceMemberError } from './workspace-members.ts';
 import { tasksTable } from './task-mutations.ts';
 
-/** listPage counts matching rows on the first page only and stops at this many, reporting `"10000+"` beyond it. */
 export const listPageCountLimit = 10000;
 
 async function countUpTo(tx: TableTransaction, source: string, parameters: unknown[]) {
@@ -78,7 +77,6 @@ async function countUpTo(tx: TableTransaction, source: string, parameters: unkno
 const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, character => `\\${character}`)}%`;
 const sortCursorTupleSchema = z.tuple([fieldIdSchema, sortDirectionSchema, z.string().nullable(), recordIdSchema]);
 
-// The cursor carries the anchor's sort key so paging survives the anchor row being deleted.
 function decodeCursor(cursor: string, sort: { fieldId: string; direction: 'asc' | 'desc' }) {
   let decoded: z.infer<typeof sortCursorTupleSchema>;
   try {
@@ -91,10 +89,6 @@ function decodeCursor(cursor: string, sort: { fieldId: string; direction: 'asc' 
   return decoded;
 }
 
-/**
- * The rows a page may reach: `fields` bound filtering, search and sort, and `predicates` hold for every row. With
- * `lockRows` the page locks the rows it selects, so none can change and leave `predicates` before its values are read.
- */
 type RowScope = {
   fields: readonly TableField[];
   predicates: readonly string[];
@@ -210,13 +204,10 @@ const createBatchSchema = z.strictObject({
     .max(100),
 });
 export type RecordAccessHooks = {
-  /** Returns the subset of `fileIds` the actor can open now. Called once per read, page, or mutation. */
   readableFiles: (tx: TableTransaction, actor: Actor, fileIds: readonly string[]) => Promise<ReadonlySet<string>>;
   admitMutation?: (tx: TableTransaction, actor: Actor, mutation: RecordMutation) => Promise<void>;
 };
 
-// A direct-human composition omits admitMutation. Agent writes then fail closed.
-// Chat and import compositions must require their protected approval capability here.
 export function createTableService(
   runtime: TableRuntime,
   hooks: RecordAccessHooks,
@@ -238,7 +229,6 @@ export function createTableService(
   const referenced = (values: TableValues[]) =>
     [...new Set(values.flatMap(record => Object.values(record).flatMap(fileIds)))].sort();
 
-  // A reference the reader cannot open stays visible as an opaque id so one file cannot hide a shared row.
   async function unavailableFiles(tx: TableTransaction, actor: Actor, values: TableValues[][]) {
     const ids = referenced(values.flat());
     const readable = ids.length ? await hooks.readableFiles(tx, actor, ids) : new Set<string>();
@@ -342,7 +332,6 @@ export function createTableService(
     );
   }
 
-  /** Writes one admitted mutation. `permitTable` authorizes restore and every linked table the write touches. */
   async function writeRecord(
     tx: TableTransaction,
     actor: Actor,
@@ -450,7 +439,6 @@ export function createTableService(
   async function createBatch(workspaceId: string, principal: string | Actor, input: unknown) {
     const batch = createBatchSchema.parse(input);
     return authorized(workspaceId, principal, async (tx, actor) => {
-      // Named agents must continue through their per-action approval capability.
       if (actor.kind !== 'human') throw new AccessDenied();
       const bound: TableRuntime = { transaction: async (_workspace, _range, operation) => operation(tx) };
       const service = createTableService(bound, hooks, compatibility);
@@ -690,7 +678,6 @@ export function createTableService(
     });
   }
 
-  /** Sorted lists load at most this many tables, sort them in memory, and page by numeric offset cursors. */
   const sortedListLimit = 500;
   const tableSorts = ['name', 'records', 'changed'] as const;
 
@@ -704,9 +691,7 @@ export function createTableService(
       limit?: number;
       sort?: (typeof tableSorts)[number];
       direction?: 'asc' | 'desc';
-      /** Leaves out the built-in Tasks table, which has its own page. */
       excludeTasks?: boolean;
-      /** Leaves out the built-in Workspace members table, which has its own Members page. */
       excludeMembers?: boolean;
     } = {},
   ) {
@@ -812,10 +797,7 @@ export function createTableService(
       return { tables, nextCursor: visible.length > offset + query.limit ? String(offset + query.limit) : null };
     });
   }
-  // Reads also reach an archived table's rows; `active` is for choosing rows to link, which an archived table can't offer.
   async function activeFor(tx: TableTransaction, actor: Actor, tableId: string, revision?: string, active = false) {
-    // The permission check runs first, so a reader without access never waits on the catalog lock. Postgres runs the
-    // lock and the read in the order sent, so the generation is read only once the lock is held.
     await permit(tx, actor, tableId, 'table.row.read');
     const [, generation] = await pipelinedAll(tx.client, [
       () => store.lockCatalogs(tx, [tableId]),
@@ -826,7 +808,6 @@ export function createTableService(
   }
 
   type Lookup = { ids: string[] } | { exact: string } | { search?: string };
-  // Name lookup is bounded to one relationship's target table, its name field, and the reader's access to that table.
   async function lookupTargets(
     tx: TableTransaction,
     actor: Actor,
@@ -849,7 +830,6 @@ export function createTableService(
     const column = named ? physical(named.id) : null;
     const systemKind =
       (await store.workspaceMembersTable(tx))?.coreDefinition.id === target.table_id ? 'workspace-members' : undefined;
-    // People are often named by part of their email, so a member search also matches both email fields.
     const searched = !column
       ? []
       : systemKind
@@ -888,7 +868,6 @@ export function createTableService(
     });
   }
 
-  // Unresolved linked-row names are looked up deterministically; ambiguity returns authorized choices instead of guessing.
   async function normalized(tx: TableTransaction, actor: Actor, generation: store.Generation, request: unknown) {
     let references: ReferenceNames = {};
     let result: ReturnType<typeof normalizeQueryRequest>;
@@ -911,7 +890,6 @@ export function createTableService(
           };
           continue;
         }
-        // A partial name is never resolved silently; its matches become choices.
         const matches = exact.length
           ? exact
           : await lookupTargets(tx, actor, generation, issue.fieldId, { search: issue.value }, 6);
@@ -929,7 +907,6 @@ export function createTableService(
       if (issues.length) throw new TableQueryError(issues);
       result = normalizeQueryRequest(generation.definition, request, references);
     }
-    // Filtering by linked rows also requires reading their table, even when the IDs came from a saved query.
     const targets = new Set(
       referencedRecordIds(generation.definition, result.query.where)
         .map(item => generation.definition.fields.find(field => field.id === item.fieldId))
@@ -950,7 +927,6 @@ export function createTableService(
     return labels;
   }
 
-  /** One readable table's current revision and published definition. */
   async function describe(workspaceId: string, principal: string | Actor, input: { tableId: string }) {
     const request = z.object({ tableId: tableIdSchema }).parse(input);
     return authorized(workspaceId, principal, async (tx, actor) => {
@@ -990,7 +966,6 @@ export function createTableService(
     });
   }
 
-  /** Runs a v2 row or summary query. Every call re-authorizes and re-validates; nothing from validation is trusted. */
   async function query(
     workspaceId: string,
     principal: string | Actor,
@@ -1052,7 +1027,6 @@ export function createTableService(
     });
   }
 
-  /** Rows of one table whose name matches the search, as IDs and names, under the reader's access to the table. */
   async function search(
     workspaceId: string,
     principal: string | Actor,
@@ -1076,7 +1050,6 @@ export function createTableService(
     }));
   }
 
-  /** Workspace members whose name or email matches, from the members table, under the reader's access to it. */
   async function searchMembers(
     workspaceId: string,
     principal: string | Actor,
@@ -1100,7 +1073,6 @@ export function createTableService(
     });
   }
 
-  /** Runs `action` for an app over one view approved for its release. The app reaches rows through nothing else. */
   async function throughView<T>(
     workspaceId: string,
     principal: AppActor,
@@ -1169,11 +1141,6 @@ export function createTableService(
     });
   }
 
-  /**
-   * The error an app sees when a write through a view fails. A unique-key or other constraint failure, a taken or stale
-   * row id, or a problem with a field the view does not list could reveal rows outside the view, so each is the same
-   * AccessDenied as any other refused write. A problem with a value the app wrote to a view field is its own to fix.
-   */
   function viewWriteError(scope: DataViewScope, error: unknown) {
     if (error instanceof TableValidationError && scope.fields.some(field => field.id === error.fieldId)) return error;
     const code = (error as { code?: unknown } | null)?.code;
@@ -1188,7 +1155,6 @@ export function createTableService(
     return error;
   }
 
-  /** Creates, updates or deletes one row through a view. A row the write would move outside the view is refused. */
   async function mutateThroughView(workspaceId: string, actor: AppActor, input: unknown) {
     const request = viewMutationSchema.parse(input);
     return throughView(workspaceId, actor, request.viewId, async (tx, actor, view, generation) => {
@@ -1206,7 +1172,6 @@ export function createTableService(
       }
       const { viewId: _viewId, parameters: _parameters, ...write } = request;
       const mutation = mutationSchema.parse({ ...write, tableId: view.tableId, revision: generation.revision });
-      // A view lists no relationship field, so an update keeps every link and touches no other table.
       const result = await writeRecord(tx, actor, mutation, async () => {
         if (mutation.kind !== 'update') throw new AccessDenied();
       }).catch(error => {

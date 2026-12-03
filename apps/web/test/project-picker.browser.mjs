@@ -74,7 +74,6 @@ test('composer project badge searches, recovers, and opens project creation', { 
         }
         if (path.endsWith('/conversations')) return route.fulfill({ json: { chats: [], nextCursor: null } });
         if (path.endsWith('/candidates')) return route.fulfill({ json: [] });
-        // The admin's invite-members nudge reads the roster; this test does not exercise it.
         if (path.endsWith('/governance')) return route.fulfill({ status: 404, json: { error: 'not-found' } });
         if (path.endsWith('/governance/directory')) return route.fulfill({ json: { members: [] } });
         if (path.endsWith('/last-used')) return route.fulfill({ status: 204 });

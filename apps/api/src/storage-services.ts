@@ -52,10 +52,6 @@ export type StorageServiceDependencies = {
 
 export type StorageServices = ReturnType<typeof createStorageServices>;
 
-/**
- * The workspace services that both the request routes and the background sweeps use. The `jobs` role builds only
- * these and the sweeps, so it never loads or compiles the request routes.
- */
 export function createStorageServices(app: FastifyInstance, dependencies: StorageServiceDependencies) {
   const { pool, temporal, runtime, modelFamilyEligibility, defaultKnowledge } = dependencies;
   for (const key of [
@@ -100,7 +96,6 @@ export function createStorageServices(app: FastifyInstance, dependencies: Storag
     runtime,
     pool,
     googleService,
-    // Recognition runs in the worker; the API only needs to know a model can read images to queue re-parses.
     recognitionAvailable: recognitionAvailability(runtime),
     ...(files ? { files } : {}),
     ...(defaultKnowledge ? { defaultKnowledge } : {}),
@@ -167,7 +162,6 @@ export function createStorageServices(app: FastifyInstance, dependencies: Storag
   };
 }
 
-/** Starts the scheduled sweeps. They run only in the `all` and `jobs` roles; see `backgroundSweeps`. */
 export function registerStorageSweeps(
   app: FastifyInstance,
   dependencies: StorageServiceDependencies,

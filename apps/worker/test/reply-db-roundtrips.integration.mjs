@@ -20,7 +20,6 @@ const writesCredits = record => record.statements.some(s => /^\s*(INSERT|UPDATE)
 const delivers = record => record.statements.some(s => /^\s*INSERT\b[^]*tf_conversation_results/i.test(s));
 const publishes = record => record.statements.some(s => /pg_notify/.test(s));
 
-/** A conversation fixture whose Anthropic traffic goes to `respond(request, context)`. */
 async function harness(t, respond) {
   const f = await conversationFixture();
   const meter = meteredRuntime(f.runtime);
@@ -94,13 +93,11 @@ test('a greeting reads once at the start and writes once at the end', { timeout:
   assert.equal(await h.run(work), 'completed');
   assert.deepEqual(h.counts, { chat: 1, completion: 1, title: 1 });
   const all = h.meter.transactions;
-  // The claim's read-only balance check is the only other ledger access.
   const credit = all.filter(writesCredits);
   assert.equal(credit.length, 2, 'one reservation at the start and one settlement at the end, none per model call');
   const [start, end] = credit;
   assert.ok(!delivers(start));
   assert.ok(delivers(end), 'the reply, its result and the settlement commit together');
-  // Between the start read and the end write, only stream notifications reach the database.
   const between = all.slice(all.indexOf(start) + 1, all.indexOf(end));
   assert.deepEqual(
     between.filter(r => !publishes(r)),
@@ -141,7 +138,6 @@ test('concurrent replies in one workspace never overdraw the balance', { timeout
       )
     ).rows[0].n,
   );
-  // Room for one whole hold and part of another: the replies compete for one balance.
   const initial = (hold * 3n) / 2n;
   await h.setAvailable(initial.toString());
   const before = await h.summary();
@@ -188,7 +184,6 @@ test('a failed or cancelled reply releases its hold', { timeout: 60000 }, async 
 test('a reply that outgrows its hold tops it up once, not per call', { timeout: 60000 }, async t => {
   const long = 'Still working. '.repeat(25_000);
   const h = await harness(t, (kind, n) => {
-    // Unknown usage is charged at each call's worst case. Two long drafts grow the next requests past the opening hold.
     if (kind === 'chat')
       return { body: { stop_reason: 'end_turn', content: [{ type: 'text', text: n < 3 ? long : 'Done.' }] } };
     if (kind === 'completion' && n <= 2) return { body: completionReply('anthropic', 'continue') };

@@ -184,7 +184,6 @@ test(
       assert.equal(result.concurrent, 1);
       assert.equal(result.revisit, 1);
       assert.equal(result.afterFocus, 1, 'Even stale public options ignore focus and reconnect');
-      // Only the sign-in methods, for the login page index.html paints before the app loads.
       assert.deepEqual(result.storage, { local: ['tulipfarm:auth-methods'], session: 0, databases: 0 });
       assert.equal(result.failed, 2, 'A new provider has no persisted options and failure does not retry');
       assert.deepEqual(result.calls, Array(3).fill({ path: '/v1/auth/options', credentials: 'omit' }));

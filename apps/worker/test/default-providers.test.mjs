@@ -12,10 +12,6 @@ import { respondToConversation } from '../src/conversation-responder.ts';
 import { inferChatTitle } from '@tulipfarm/agents/inference';
 import { isCompletionRequest } from './native-chat-fixture.mjs';
 
-// One provider credential at a time: its families must run chat (streamed), titles and tasks against that provider's own API,
-// metered at that provider's catalog price. The provider is a local HTTP server; only the outbound origin is rewritten.
-// ChatGPT plan models run on a member's plan, not a provider credential, so they are off here.
-// Plan models are always served; these provider cases predate them, so they use the shipped catalog without them.
 const shippedCatalog = JSON.parse(readFileSync(shippedModelCatalogPath, 'utf8'));
 const planOff = {
   MODEL_CATALOG: JSON.stringify({
@@ -64,7 +60,6 @@ function formatOf(path) {
   throw new Error(`Unexpected provider path ${path}`);
 }
 
-/** A reply in the provider's non-streaming shape: plain text, or one forced `select_action` call. */
 function reply(format, model, { text, select }) {
   const args = select && JSON.stringify(select);
   switch (format) {
@@ -145,7 +140,6 @@ function reply(format, model, { text, select }) {
   }
 }
 
-/** The same reply as the provider's server-sent events, with text split into `fragments`. */
 function events(format, model, { text, select, fragments = [text] }) {
   const args = select && JSON.stringify(select);
   const body = reply(format, model, { text, select });
@@ -213,7 +207,6 @@ function events(format, model, { text, select, fragments = [text] }) {
             ...(index === chunks.length - 1 ? { finishReason: 'STOP' } : {}),
           },
         ],
-        // Gemini reports cumulative usage; only the last chunk carries the final counts.
         usageMetadata:
           index === chunks.length - 1
             ? body.usageMetadata
@@ -279,7 +272,6 @@ async function providerServer(t, origin) {
   return received;
 }
 
-/** Pico-USD at the base tier of a catalog model for the fixture usage, computed from the catalog JSON. */
 function expectedPicoUsd(modelId) {
   const rate = legacyModels.find(model => model.id === modelId).rates.find(item => item.promptTokensAbove === null);
   return BigInt(
@@ -317,7 +309,6 @@ for (const [provider, { env, origin }] of Object.entries(providers))
       assert.equal(chat.route.provider, provider, family);
       assert.equal(legacyModels.find(model => model.id === chat.price.modelId).provider, provider, family);
 
-      // Chat, then its first-turn title, metered as the worker meters them: by the priced model of the dispatched route.
       const settled = [];
       const published = [];
       const meter = async ({ provider: routeProvider, model }) => {
@@ -357,7 +348,6 @@ for (const [provider, { env, origin }] of Object.entries(providers))
       for (const entry of settled) assert.equal(entry.picoUsd, expectedPicoUsd(entry.modelId), family);
       assert.ok(settled.some(entry => entry.modelId === chat.price.modelId));
 
-      // A task turn through the same environment, priced from the resolution it ran on.
       received.length = 0;
       const resolution = environment.resolve(family);
       assert.equal(resolution.modelId, chat.price.modelId, family);

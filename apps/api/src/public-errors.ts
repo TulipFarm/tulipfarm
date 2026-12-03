@@ -10,7 +10,6 @@ import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { fileErrorStatus } from './files.ts';
 import { requestBoundaryError } from './security.ts';
 
-/** A refusal the public API reports with its own status and code. */
 export class ExternalApiError extends Error {
   readonly status: 400 | 403 | 404 | 409 | 413;
   readonly code: string;
@@ -21,7 +20,6 @@ export class ExternalApiError extends Error {
   }
 }
 
-/** What each code means and what to do next, for codes whose cause does not carry its own message. */
 const guidance: Record<string, string> = {
   'not-found': 'Nothing with this id exists, or this token cannot see it.',
   'table-not-found': 'No table with this id, or it was archived. List tables to find current ids.',
@@ -67,7 +65,6 @@ const fastifyErrors: Record<string, [number, string, string?]> = {
   FST_ERR_CTP_INVALID_CONTENT_LENGTH: [400, 'invalid-request', 'Content-Length does not match the body.'],
 };
 
-/** The public API's single error envelope, `{ error: { code, message } }`, for every error it can raise. */
 export function publicError(error: unknown): Mapped | null {
   if (error instanceof ExternalApiError)
     return {
@@ -120,7 +117,6 @@ export function publicError(error: unknown): Mapped | null {
         body: problem('invalid-request', typeof message === 'string' ? message : undefined),
       };
   }
-  // Busy or updating storage: the shared mapping decides the status and Retry-After; this API keeps its envelope.
   let status = 0;
   let code = 'temporarily-unavailable';
   const headers: [string, string][] = [];

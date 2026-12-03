@@ -4,12 +4,8 @@ import type { SlackBlock, SlackMessage } from '@tulipfarm/slack-presentation';
 import { slackId } from './contracts.ts';
 import { callSlackApi } from './web-api.ts';
 
-/** The bot scope that lets a reply save a long report as a Slack canvas. */
 export const slackFeedbackActionId = 'tf_feedback';
 
-/**
- * A laid-out reply as a Slack message: the model's blocks, a link button to the canvas report, then the feedback buttons. `summary` is the notification and fallback text.
- */
 export function slackReplyMessage(input: {
   summary: string;
   blocks: readonly unknown[];
@@ -65,10 +61,6 @@ export function slackReplyMessage(input: {
   };
 }
 
-/**
- * Saves a report as a standalone Slack canvas readable by the reply's audience: the channel, or the one person in a
- * DM. Returns its link, or `undefined` when Slack refuses, so the reply still goes out with its TulipFarm link.
- */
 export async function createSlackCanvas(input: {
   token: string;
   title: string;
@@ -116,7 +108,6 @@ export async function createSlackCanvas(input: {
   }
 }
 
-/** Opens a modal for the person who pressed a button. Slack's trigger expires three seconds after the press. */
 export async function openSlackModal(input: {
   token: string;
   triggerId: string;
@@ -147,7 +138,6 @@ const pickedSchema = z.object({
   selected_channels: z.array(z.string()).nullish(),
 });
 
-/** What a person picked or typed in one Slack element, as text, or `undefined` when they left it empty. */
 export function slackPickedText(value: unknown): string | undefined {
   const parsed = pickedSchema.safeParse(value);
   if (!parsed.success) return undefined;
@@ -173,10 +163,6 @@ export function slackPickedText(value: unknown): string | undefined {
   return values[0];
 }
 
-/**
- * A submitted form as text, one "Label: answer" line per input block, in the order the blocks appear. Labels come from
- * the blocks Slack sends back with the submission.
- */
 export function slackFormAnswers(
   values: Record<string, Record<string, unknown>>,
   blocks: readonly {
@@ -195,7 +181,6 @@ export function slackFormAnswers(
   return lines.join('\n');
 }
 
-/** A reply's modal as a Slack view. `metadata` routes its submission back to the reply that offered it. */
 export function slackModalView(
   modal: { title: string; submit: string; blocks: readonly unknown[] },
   metadata: string,

@@ -239,7 +239,6 @@ test(
           `no page overflow at ${width}`,
         );
         assert.equal(await banner.evaluate(element => element.scrollWidth <= element.clientWidth), true);
-        // Narrow screens keep the banner to one line; its controls open in a sheet.
         await banner.getByText('2 apps need reauthorization', { exact: true }).waitFor();
         assert.equal(await banner.getByRole('combobox').count(), 0);
         assert.ok((await banner.boundingBox()).height <= 56, `one-line banner at ${width}`);
@@ -279,7 +278,6 @@ test(
       await visit();
       await banner.getByText('Customer support tools needs authorization.', { exact: false }).waitFor();
       await banner.getByRole('button', { name: 'Update permissions' }).click();
-      // MCP servers reconnect from their own page.
       await page.waitForURL(`${origin}/${workspace.slug}/integrations/mcp-${mcpId}`);
       await page.getByRole('heading', { name: 'Customer support tools', exact: true }).waitFor();
       assert.equal(destinations.length, 2);

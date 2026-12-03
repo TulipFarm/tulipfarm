@@ -11,7 +11,6 @@ import { completionReply, isCompletionRequest } from './native-chat-fixture.mjs'
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 const encoder = new TextEncoder();
-/** DeepSeek-V4-Flash on Azure AI Foundry: usage rides on the last content chunk, with DeepSeek's cache fields. */
 const deepseekUsage = {
   prompt_tokens: 281,
   completion_tokens: 75,
@@ -21,7 +20,6 @@ const deepseekUsage = {
   prompt_cache_miss_tokens: 25,
   completion_tokens_details: { reasoning_tokens: 60 },
 };
-// $0.19 input, $0.51 output and $0.028 cache read per million tokens, in picodollars.
 const deepseekPicoUsd = 25n * 190_000n + 75n * 510_000n + 256n * 28_000n;
 const base = { id: 'chatcmpl-1', object: 'chat.completion.chunk', created: 1, model: 'DeepSeek-V4-Flash' };
 const chunk = (content, finishReason = null, usage = null) => ({
@@ -120,7 +118,6 @@ test('streamed DeepSeek replies and titles settle credits on reported usage', { 
     assert.ok(BigInt(row.charged) < BigInt(row.reserved), `${row.id} settles below its reservation`);
   }
   assert.equal(logs.filter(line => line['error.type'] === 'usage-unknown').length, 0);
-  // The reply is also recorded for the Usage page: who asked, on which model, paid with credits, with its tokens.
   const [recorded] = (
     await f.db.platform.query(
       `SELECT u.model_id, u.model_provider, u.paid_by, u.connection_id, u.input_tokens, u.output_tokens, u.cached_tokens,
@@ -142,7 +139,6 @@ test('streamed DeepSeek replies and titles settle credits on reported usage', { 
     user_id: w.userId,
   });
 
-  // Truly unknown usage keeps today's policy: the call settles at its reservation, and the gap is counted and logged.
   reportUsage = false;
   const unknownWork = await send();
   assert.equal((await activities.deliverConversationReply(unknownWork)).outcome, 'completed');

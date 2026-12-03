@@ -17,7 +17,6 @@ export function secretPhrase(secret: Secret) {
   return placement.success ? `${secret.name} ${placementPhrase(placement.data)}` : secret.name;
 }
 
-/** Headers a secret adds, with its name in place of the value. */
 export function secretHeader(secret: Secret): [string, string] | null {
   const placement = placementSchema.safeParse(secret.placement);
   if (!placement.success) return null;

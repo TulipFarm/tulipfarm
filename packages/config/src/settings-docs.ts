@@ -1,8 +1,5 @@
 import { selfHostSections, settingGroups, settings, type Setting } from './settings.ts';
 
-// Pure renderers for the documents generated from the settings registry.
-// packages/config/scripts/config-docs.mjs writes them; a tooling test checks freshness.
-
 const requirementLabels = {
   required: 'Yes',
   production: 'Production',
@@ -73,7 +70,6 @@ function table(header: readonly string[], rows: readonly (readonly string[])[]):
   ].join('\n');
 }
 
-/** Replaces the text between `<!-- BEGIN GENERATED: id -->` and `<!-- END GENERATED: id -->`. */
 export function replaceGeneratedBlock(document: string, id: string, content: string): string {
   const begin = `<!-- BEGIN GENERATED: ${id} -->`;
   const end = `<!-- END GENERATED: ${id} -->`;

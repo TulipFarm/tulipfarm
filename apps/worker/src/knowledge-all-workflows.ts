@@ -1,4 +1,3 @@
-// Every knowledge workflow, served by the one worker on the knowledge task queue.
 export { knowledgeIngest } from './knowledge-workflows.ts';
 export { googleKnowledgeSync } from './knowledge-google-workflows.ts';
 export { slackKnowledgeSync } from './knowledge-slack-workflows.ts';

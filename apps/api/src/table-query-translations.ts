@@ -22,7 +22,6 @@ import { authenticateRoutes } from './authenticated-routes.ts';
 import { routeValidation } from './route-validation.ts';
 import { requestBoundaryError, sourceCheckUnavailable } from './security.ts';
 
-/** Natural-language table search. Translation returns a validated query proposal; it never runs the row or summary query. */
 export function registerTableQueryTranslations(
   app: FastifyInstance,
   dependencies: { runtime: WorkspaceRuntime; auth: ReturnType<typeof registerAuth>['auth'] },

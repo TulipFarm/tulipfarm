@@ -61,7 +61,6 @@ try {
     else if (path.endsWith('/secrets/capabilities')) json = { enabled: true };
     else if (path.endsWith('/secrets') && request.method() === 'POST') {
       creates.push(request.postDataJSON());
-      // The first save is lost on the way back, as if the connection dropped after the server stored it.
       if (createFailures-- > 0) return route.fulfill({ status: 503, json: { error: 'secrets-unavailable' } });
       json = { ok: true };
     } else if (path.endsWith('/secrets')) {
@@ -84,7 +83,6 @@ try {
   const [scrollWidth, clientWidth] = await body.evaluate(element => [element.scrollWidth, element.clientWidth]);
   assert.equal(scrollWidth, clientWidth, 'The form never scrolls sideways');
 
-  // Only a single person may manage a secret, so teams and everyone get no role choice.
   await dialog.getByText('My team', { exact: true }).click();
   assert.equal(await dialog.getByLabel('What they can do').count(), 0);
   await dialog.getByText('Everyone', { exact: true }).click();
@@ -98,7 +96,6 @@ try {
 
   await dialog.getByRole('button', { name: 'Add secret' }).click();
   await dialog.getByRole('alert').waitFor();
-  // A retry a moment later must send the same change so the server replays it.
   await setTimeout(1100);
   listDelay = 1500;
   await dialog.getByRole('button', { name: 'Add secret' }).click();

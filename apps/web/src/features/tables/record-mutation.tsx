@@ -9,7 +9,6 @@ import { TableRequestError } from './request-state';
 
 type ReceiptState = { kind: 'idle' | 'checking' | 'unknown' } | { kind: 'error'; message: string };
 
-/** `explain` turns a rejection that names fields into a message with those fields' labels, or returns undefined. */
 export function useRecordMutation(
   api: TableApi,
   saved: () => void,
@@ -66,7 +65,6 @@ export function useRecordMutation(
   };
 }
 
-/** A rejection is definite, so it explains what to change and never offers to check status; `children` adds next steps. */
 export function RecordMutationFeedback({
   mutation,
   children,

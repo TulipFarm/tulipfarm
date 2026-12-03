@@ -1,4 +1,3 @@
-/** Records every storage transaction a reply runs, with its duration and the credit ledger statements it issued. */
 export function meteredRuntime(runtime) {
   const transactions = [];
   let active = 0;

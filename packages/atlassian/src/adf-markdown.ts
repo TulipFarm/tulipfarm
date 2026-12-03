@@ -1,4 +1,3 @@
-// Converts Atlassian Document Format to Markdown for knowledge publication. Unknown nodes keep their text content.
 type Node = { type?: unknown; text?: unknown; content?: unknown; attrs?: unknown; marks?: unknown };
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -7,7 +6,6 @@ const children = (node: Node): Node[] =>
 const attr = (node: Node, name: string) => record(node.attrs)[name];
 const str = (value: unknown) => (typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '');
 
-/** Escapes text so it cannot open a heading, list, quote or code fence at the start of a line. */
 export function escapeMarkdownText(value: string) {
   return value
     .normalize('NFC')

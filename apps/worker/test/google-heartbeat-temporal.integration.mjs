@@ -39,7 +39,6 @@ test(
         model: 'gemini-3.8-flash',
         apiKey: 'fixture-only',
       };
-      // This proof prices the route from the frozen model record directly, without a served catalog.
       const priced = legacyModels.find(
         candidate => candidate.provider === 'google' && candidate.providerModelId === route.model,
       );

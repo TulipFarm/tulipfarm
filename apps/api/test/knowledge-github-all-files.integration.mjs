@@ -6,8 +6,6 @@ import { createGitHubKnowledgeActivities } from '../../worker/dist/knowledge-git
 import { knowledgeFixture } from './knowledge-fixture.mjs';
 import { githubProviderFixture } from './knowledge-github-provider-fixture.mjs';
 
-// The real GitHub corpus provider and the Knowledge engine index every default-branch file: no allowlist, built-in
-// exclusion or count cap, large files in parts, binaries as placeholders, long paths by hash, truncated trees walked.
 test('GitHub code indexing publishes every default-branch file across head changes', { timeout: 600000 }, async t => {
   const gh = githubProviderFixture();
   let f;
@@ -102,7 +100,6 @@ test('GitHub code indexing publishes every default-branch file across head chang
       'code:7010:src/index.ts',
     ];
 
-    // Over the inline limit, so the large file's parts come from the blob API, which GitHub serves only whole.
     gh.github.state.inline = 128 * 1024;
     const bigSha = createHash('sha1')
       .update(Buffer.concat([Buffer.from('blob:'), Buffer.from(repo.files.get('data/big.csv'))]))
@@ -152,7 +149,6 @@ test('GitHub code indexing publishes every default-branch file across head chang
           [sourceId],
         )
       ).rows[0];
-      // The repository is isolated for this pass; the source finishes it and retries the repository next pass.
       assert.deepEqual({ ...state }, { sync_state: 'ready', failure: 'transient' });
       assert.equal((await items()).filter(row => row.searchable).length, first.length);
     });

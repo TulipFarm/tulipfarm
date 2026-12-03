@@ -127,8 +127,6 @@ try {
       return route.fulfill({ json });
     });
     await page.goto(`${origin}/${workspace.slug}/agent-tasks/${id}`);
-    // Cloud 51d9a255 (#1053) shows task actions as an Activity result card whose details open on request (pages/agent-tasks.tsx:84,
-    // features/chat/activity-result-card.tsx:20-30) instead of an inline tool list.
     const card = page.getByRole('region', { name: 'Activity: Task actions', exact: true });
     await card.getByRole('status').getByText('Actions in progress', { exact: true }).waitFor();
     assert.equal(await page.locator('[data-slot="tool-activity"]').count(), 0, 'details stay closed until requested');
@@ -144,8 +142,6 @@ try {
     await page.getByText('Review request', { exact: true }).first().click();
     await page.getByRole('tab', { name: 'Runs', exact: true }).click();
     const history = page.getByRole('region', { name: 'Run history', exact: true });
-    // Cloud 4a3eb8e3 (#1021) moved live run progress to the run diagram; run history lists steps in a closed disclosure with
-    // "step / status" lines (pages/workflows.tsx:183,190).
     await history.getByRole('status').getByText('Running workflow', { exact: true }).waitFor();
     assert.equal(
       await history.getByRole('button', { name: '1 workflow step', exact: true }).getAttribute('aria-expanded'),

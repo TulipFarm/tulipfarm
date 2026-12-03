@@ -28,7 +28,6 @@ const params = z.object({ workspaceId: z.uuid() });
 const recoveryParams = params.extend({ requestId: z.uuid() });
 const json = (schema: z.ZodType) => z.toJSONSchema(schema, { target: 'openapi-3.0', io: 'input' });
 const errorSchema = json(z.object({ error: z.string() }));
-// Fastify's default validator removes fields while trying union branches. Parse the chosen mode without mutation.
 const reviewValidator =
   (body: z.ZodType) =>
   ({ httpPart }: { httpPart?: string }) =>

@@ -18,7 +18,6 @@ export function createWorkerSlackKnowledge(dependencies: {
   });
 }
 
-/** The Slack sync service and the activities the knowledge worker runs for it. */
 export function createSlackKnowledgeParts(dependencies: Parameters<typeof createWorkerSlackKnowledge>[0]) {
   const service = createWorkerSlackKnowledge(dependencies);
   return { service, activities: createSlackKnowledgeActivities(service) };

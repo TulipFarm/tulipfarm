@@ -158,7 +158,6 @@ test(
       await page.goto(`${server.resolvedUrls.local[0]}${workspace.slug}`);
       const editor = page.getByRole('textbox', { name: 'Message' });
       await editor.click();
-      // Sprout's RichTextEditor omits aria-expanded on the textbox (not allowed by ARIA); aria-controls names the open list.
       assert.equal(await editor.getAttribute('aria-controls'), null);
       await editor.pressSequentially('**Important**');
       await editor.locator('strong').waitFor();

@@ -15,7 +15,6 @@ const byKey =
   (a: T, b: T) =>
     key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0;
 
-/** The canonical content digest input: one entry per variant, sorted by `channelId`. Review choices are not part of it. */
 export function contentDigestInput(variants: readonly ContentDigestVariant[]) {
   return variants
     .map(variant => ({
@@ -32,12 +31,10 @@ export function canonicalContent(variants: readonly ContentDigestVariant[]): str
   return canonical(contentDigestInput(variants));
 }
 
-/** SHA-256 hex of the canonical variants, fixed when the revision is written. */
 export function contentDigest(variants: readonly ContentDigestVariant[]): string {
   return digest(contentDigestInput(variants));
 }
 
-/** The canonical batch digest input: the revision's content digest and the approved review choices by `variantId`. */
 export function batchDigestInput(contentDigest: string, reviewChoices?: readonly DecisionReviewChoice[] | null) {
   return {
     contentDigest,
@@ -47,7 +44,6 @@ export function batchDigestInput(contentDigest: string, reviewChoices?: readonly
   };
 }
 
-/** SHA-256 hex that a decision stores, binding the content and the approved review choices together. */
 export function batchDigest(contentDigest: string, reviewChoices?: readonly DecisionReviewChoice[] | null): string {
   return digest(batchDigestInput(contentDigest, reviewChoices));
 }

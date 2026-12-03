@@ -50,7 +50,6 @@ const identitySchema = z.object({
   state: z.enum(['consent-required', 'authorized', 'revoked']),
   authorized_at: z.date().nullable().optional(),
 });
-// Joined public/private channel history; DMs and group messages stay opt-in.
 const knowledgeScopes = ['channels:history', 'groups:history'];
 
 export function createSlackMemberLinking(options: {
@@ -344,8 +343,6 @@ export function createSlackMemberLinking(options: {
           [identity.id],
         );
         await recommendations();
-        // Member operational consent is the enablement; installation alone and reauthorization of a linked identity are not.
-        // The key is the Slack account (`team:user`, as Knowledge's slackAccountKey), so relinking the same account after a reinstall keeps its earlier policy and opt-out.
         if (automatic && identity.state === 'consent-required' && !identity.authorized_at) {
           const recorded = await automatic.record(tx, {
             product: 'slack',
@@ -559,7 +556,6 @@ export function createSlackMemberLinking(options: {
       )
         throw new AccessDenied();
       await live(tx, workspaceId, row);
-      // The installation lock fences unlink and provider revocation until this bounded read finishes.
       const fresh = z
         .object({ state: z.string(), credential: z.unknown() })
         .parse(

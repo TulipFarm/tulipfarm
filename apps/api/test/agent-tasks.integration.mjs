@@ -298,7 +298,6 @@ test(
           agent.teamId,
         ]);
         await http(admin, 'POST', base, { ...input, requestId: randomUUID() }, 404);
-        // Invocation permission controls new work, not the owner's source-authorized past work.
         assert.deepEqual(await http(admin, 'GET', `${base}/${selected.id}/history`), history);
         assert.equal((await http(admin, 'GET', `${base}/${selected.id}`)).status, 'pending');
         await createTaskRuntime(runtime, null).process(w.id, selected.id);

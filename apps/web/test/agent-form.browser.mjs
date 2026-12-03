@@ -69,7 +69,6 @@ async function environment(t, { width = 1440, height = 1000, floating = false, w
   });
   await page.goto(`${server.origin}/${fixture.workspace.slug}/agents/new`);
   const form = page.getByRole('form', { name: 'Agent setup', exact: true });
-  // Wait for the step to open: the other steps' panels stay mounted, and may share field names.
   const step = async name => {
     const tab = page.getByRole('tab', { name: new RegExp(name) }).first();
     await tab.click();
@@ -90,7 +89,6 @@ test('table access selects a granting team and shows an editable access source',
   await form.getByLabel('Agent name', { exact: true }).fill('Customer reader');
   await form.getByRole('textbox', { name: 'Instructions', exact: true }).fill('Count the customer rows.');
   await step('Access');
-  // Basics also offers the business tables, so pick the table in the Access step's data section.
   await form
     .getByLabel('What data it can use', { exact: true })
     .getByRole('checkbox', { name: 'Customers', exact: true })
@@ -107,7 +105,6 @@ test('table access selects a granting team and shows an editable access source',
   assert.deepEqual([...fixture.setups.values()][0].setup.scope, fixture.team.tableScope);
   const continueEditing = form.getByRole('button', { name: 'Continue editing', exact: true });
   await continueEditing.click();
-  // It reloads the saved setup, then opens Review; a step chosen before that is replaced.
   await continueEditing.waitFor({ state: 'hidden' });
   await step('Access');
   const teamChoices = form.getByRole('button', { name: 'Change teams used for access', exact: true });
@@ -129,7 +126,6 @@ test('table access blocks a plain member with the manager needed before activati
   await form.getByLabel('Agent name', { exact: true }).fill('Customer reader');
   await form.getByRole('textbox', { name: 'Instructions', exact: true }).fill('Count the customer rows.');
   await step('Access');
-  // Basics also offers the business tables, so pick the table in the Access step's data section.
   await form
     .getByLabel('What data it can use', { exact: true })
     .getByRole('checkbox', { name: 'Customers', exact: true })
@@ -158,7 +154,6 @@ for (const width of [375, 390, 414, 768, 1440])
       floating: true,
     });
     const scroller = page.locator('[data-viewport-content]');
-    // Sections can still grow after a fill; keep scrolling until the height holds for a few frames.
     const bottom = () =>
       scroller.evaluate(async node => {
         for (let stable = 0, height = -1; stable < 3;) {
@@ -358,7 +353,6 @@ test(
       assert.deepEqual(setup.triggers, []);
       assert.deepEqual(setup.policy, { grants: [], personGrants: [] }, 'placement never silently shares');
       assert.equal('sponsor' in saves[0].body.consent, false, 'saving needs no sponsor approval');
-      // Triggers come from chat; the builder reviews and sponsors those already on the draft.
       const trigger = {
         id: randomUUID(),
         trigger: { kind: 'cron', expression: '0 9 * * 1', timezone: 'Asia/Kolkata' },
@@ -368,7 +362,6 @@ test(
       await page.reload();
       const continueEditing = form.getByRole('button', { name: 'Continue editing', exact: true });
       await continueEditing.click();
-      // It reloads the saved setup, then opens Review; a step chosen before that is replaced.
       await continueEditing.waitFor({ state: 'hidden' });
       await step('Triggers');
       assert.equal(await form.getByText('Check needed', { exact: true }).count(), 2);
@@ -386,7 +379,6 @@ test(
       await page.getByRole('region', { name: 'Run agent now', exact: true }).waitFor();
       assert.equal(fixture.publications.size, 2);
       const activation = [...fixture.publications.values()].find(item => item.body.decision === 'activate');
-      // Activating is the consent: the workflow runs as the reviewer, so no separate sponsor flag is sent.
       assert.equal('sponsor' in activation.body.consent, false);
       assert.deepEqual([...fixture.setups.values()][0].setup.triggers, [trigger]);
       assert.equal([...fixture.setups.values()][0].setup.prompt, prompt);

@@ -29,7 +29,6 @@ test('authenticated Atlassian corpus HTTP uses each member own Atlassian account
       memberIds: [f.adminMembership],
     };
     const sourceId = configure.commandId;
-    // Search has a bounded deadline; retry only storage-deadline 503s so host load cannot masquerade as an authorization result.
     const search = async (options = {}, id = sourceId, query = 'orchid') => {
       for (let attempt = 0; ; attempt++) {
         const response = await f.call('/search', {

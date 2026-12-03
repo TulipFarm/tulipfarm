@@ -4,9 +4,6 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { isCompletionRequest } from './native-chat-fixture.mjs';
 
-// An operator catalog adds a family served by a self-hosted OpenAI-compatible API: a local HTTP server on a random port,
-// reached over the real network path with no fetch rewriting. The catalog is read when the config package loads, so the
-// server starts and the environment is set before the dynamic imports.
 const received = [];
 const answerFragments = ['Local ', 'model ', 'answer.'];
 const titleText = 'Local plan review';
@@ -91,7 +88,6 @@ const { chatTitleModel } = await import('../src/conversation-activities.ts');
 const { respondToConversation } = await import('../src/conversation-responder.ts');
 const { inferChatTitle } = await import('@tulipfarm/agents/inference');
 
-// The operator catalog replaces the shipped one; its provider reads the key and endpoint from its own variables.
 const env = {
   MODEL_CATALOG: process.env.MODEL_CATALOG,
   LOCAL_LLM_API_KEY: credential,
@@ -99,7 +95,6 @@ const env = {
   MODEL_ENDPOINT_HOSTS: '127.0.0.1',
   NODE_ENV: 'test',
 };
-// 1000 input and 500 output tokens at 0.2 and 0.6 USD per million.
 const expectedPicoUsd = BigInt(Math.round((1000 * 0.2 + 500 * 0.6) * 1e6));
 
 test.after(() => {

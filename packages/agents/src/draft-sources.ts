@@ -18,13 +18,6 @@ import { relation, type AgentTransaction } from './store.ts';
 import { requireAgentPermission } from './saved-policy.ts';
 import { requireNoMcpDerived } from '@tulipfarm/access';
 
-/**
- * `ownMemory` accepts the actor's own personal memory anywhere in the closure; chat drafts set it. `slackTurn`
- * checks a Slack thread in the closure against its current audience; without it a Slack thread is refused.
- * `chatReview` checks the closure a chat review card depends on (see `chatReviewClosure`); chat drafts set it.
- * `savedDefinition` checks what a saved definition still depends on (see `savedDefinitionSources`), and a disabled
- * skill no longer refuses it.
- */
 export async function requireDraftSources(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -54,16 +47,9 @@ export async function requireDraftSources(
   }
 }
 
-/** A saved workflow or skill. One saved from a chat that read personal memory keeps that memory as a source. */
 const savedDefinitionSource = (source: SourceDependency) =>
   source.kind === 'workflow-definition' || source.kind === 'workspace-skill';
 
-/**
- * Checks sources like requireDraftSources, but a saved workflow or skill may also carry the actor's own personal memory:
- * only the member whose memory a definition was saved with may read it. Another member's memory is refused with
- * PersonalMemoryDenied. `ownMemory` still governs memory reached through any other source, and a public-only check
- * never accepts personal memory.
- */
 export async function requireOwnDefinitionSources(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -118,9 +104,6 @@ export async function requireTaskDefinitionSources(
   );
   for (const row of definitions.rows) {
     const sources = sourceDependenciesSchema.parse(row.sources);
-    // A chat draft retains the schema of every table in the requester's workspace inventory. The reviewed definition
-    // keeps a table's schema only while the task owner can still see that table; it neither pins the table's
-    // revision nor requires the agent's run to read its rows.
     const schemas = (await protectedSourceClosure(tx, sources)).filter(source => source.kind === 'table-schema');
     await requireDraftSources(tx, owner, sources, new Set(schemas.map(source => canonicalJson(source))), runId);
     for (const tableId of new Set(schemas.map(source => source.tableId)))
@@ -144,7 +127,6 @@ export async function requireCommandDraftSources(tx: AgentTransaction, actor: Hu
   for (const row of rows.rows) {
     if (row.membership_id !== actor.membershipId || row.user_id !== actor.userId) throw new AccessDenied();
     await requireNoMcpDerived(tx, row.sources);
-    // A chat draft records the memory its turn read; the draft's own author may still save from it.
     await requireDraftSources(
       tx,
       actor,

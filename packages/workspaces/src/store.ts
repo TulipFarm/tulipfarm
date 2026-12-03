@@ -31,7 +31,6 @@ export class WorkspaceConflict extends Error {}
 export class WorkspaceNotFound extends Error {}
 export class WorkspaceDiscoveryUnavailable extends Error {}
 
-// The list skips the authorization lock: one workspace holding it must not fail the list for every user.
 async function isMember(store: WorkspaceStore, workspaceId: string, userId: string, locked = true) {
   return store.runtime.transaction(workspaceId, commonCompatibility, async ({ client, schema }) => {
     if (locked)

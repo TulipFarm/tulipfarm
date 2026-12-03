@@ -12,7 +12,6 @@ import { createConversationMaintenance, maintenanceCompatibility } from '@tulipf
 import { createKeepChatRecallDelivery } from '@tulipfarm/conversations/keep-chat-recall';
 import { errorAttributes, log } from '@tulipfarm/observability';
 
-// The send route does not await its start; these deadlines bound background work and shutdown, not the send.
 const sendStartDeadlineMs = 2000;
 const sweepStartDeadlineMs = 10000;
 
@@ -53,7 +52,6 @@ export function createReplyDispatch(dependencies: {
   const pending = new Set<Promise<void>>();
   return {
     dispatch,
-    /** Call after the send commits and inside its request context; never throws, and the sweep recovers a failed start. */
     sent(workspaceId: string, conversationId: string) {
       const task: Promise<void> = dispatch(workspaceId, { conversationId, source: 'send' })
         .catch(error =>
@@ -73,10 +71,6 @@ export function createReplyDispatch(dependencies: {
   };
 }
 
-/**
- * `withDeadline` covers the RPC but not the lazy first connect (`connectTimeout`, 10s by default).
- * A start that lands after this bound is harmless: the workflow id is deterministic and reuses the run.
- */
 async function bounded<T>(ms: number, call: () => Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const expired = new Promise<never>((_, reject) => {
@@ -98,7 +92,6 @@ export function registerConversationDispatch(
     attachments?: ReturnType<typeof createAttachments> | undefined;
     rowAttachments?: { cleanup: (workspaceId: string) => Promise<unknown> } | undefined;
     expireApprovals?: (workspaceId: string) => Promise<void>;
-    /** Starts the workspace's due follow-ups; the reply dispatch below then starts their chat turns. */
     fireFollowUps?: (workspaceId: string) => Promise<unknown>;
     replies: ReplyDispatch;
   },

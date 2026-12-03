@@ -35,7 +35,6 @@ const subscribeWideHeader = (changed: () => void) => {
   media.addEventListener('change', changed);
   return () => media.removeEventListener('change', changed);
 };
-/** Below 640px the workspace header is too narrow for text buttons beside the table name. */
 export function useWideTableHeader() {
   return useSyncExternalStore(
     subscribeWideHeader,
@@ -44,7 +43,6 @@ export function useWideTableHeader() {
   );
 }
 
-/** Table maintenance lives behind one menu so the page stays about rows. */
 export function TableMore({
   state,
   api,
@@ -56,7 +54,6 @@ export function TableMore({
   api: TableApi;
   workspace: TableWorkspace;
   disabled: boolean;
-  /** Offers "Change fields in chat" here when the header has no room for its button. */
   changeFields?: boolean;
 }) {
   const navigate = useNavigate();
@@ -193,7 +190,6 @@ const settled = new Set<ArchiveStatus['status']>([
   'partial',
 ]);
 
-/** Unarchive offered on an archived table's page, next to the message that says it is archived. */
 export function UnarchiveTable({
   state,
   api,
@@ -277,7 +273,6 @@ function ArchiveTable({
     stop.current = controller;
     return () => controller.abort();
   }, []);
-  // Only workflows this person can read are named; otherwise the generic message stays.
   const showBlockers = async (signal: AbortSignal) => {
     const workflows = await api.workflowsUsing(tableId, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
     if (!signal.aborted) setBlockers(workflows);
@@ -291,7 +286,6 @@ function ArchiveTable({
     const requestId = crypto.randomUUID();
     try {
       let status = await api.archive(tableId, requestId, revision, kind);
-      // The storage worker applies the change in the background; wait here for its outcome.
       const deadline = Date.now() + archiveWaitMs;
       while (!settled.has(status.status)) {
         if (Date.now() > deadline) {

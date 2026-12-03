@@ -1,7 +1,3 @@
-/**
- * One short line per app for the integrations list, where a row has room for about four words.
- * Each says what agents can do with the app, condensed from its fuller catalog summary.
- */
 export const taglines: Record<string, string> = {
   '15five': 'Query reviews & objectives',
   activepieces: 'Run flows & app actions',

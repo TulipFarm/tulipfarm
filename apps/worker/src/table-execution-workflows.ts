@@ -1,7 +1,6 @@
 import { continueAsNew, proxyActivities, sleep } from '@temporalio/workflow';
 import type { createTableExecution, createTablePublication } from '@tulipfarm/tables/execution';
 
-/** Delay after `waits` consecutive attempts that made no progress: 250 ms, doubling to 1 minute. */
 function tableProposalWaitMs(waits: number) {
   return Math.min(250 * 2 ** Math.max(0, waits - 1), 60_000);
 }

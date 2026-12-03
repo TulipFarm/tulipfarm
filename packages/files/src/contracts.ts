@@ -79,7 +79,6 @@ export const libraryLocationSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('folder'), id: uuidSchema }),
 ]);
 export type LibraryLocation = z.infer<typeof libraryLocationSchema>;
-/** The id of the last item on the previous page. The server reads its sort key under the reader's access, so the token discloses nothing. */
 export const libraryCursorTokenSchema = uuidSchema;
 type FileTypeRule = {
   type: Exclude<FileType, 'folder' | 'other'>;
@@ -87,7 +86,6 @@ type FileTypeRule = {
   mediaPrefixes: readonly string[];
   extensions: readonly string[];
 };
-/** The first matching rule decides a file's type, so `text/csv` is a spreadsheet before the `text/` prefix makes it a document. */
 export const fileTypeRules: readonly FileTypeRule[] = [
   { type: 'pdf', mediaTypes: ['application/pdf'], mediaPrefixes: [], extensions: ['pdf'] },
   {
@@ -130,7 +128,6 @@ export const fileTypeRules: readonly FileTypeRule[] = [
     extensions: ['doc', 'docx', 'odt', 'rtf', 'txt', 'md', 'markdown', 'pages'],
   },
 ];
-/** `modifiedFrom` is inclusive and `modifiedBefore` exclusive. Either bound excludes rows whose modified time is unknown. */
 export const libraryFiltersSchema = z.strictObject({
   type: fileTypeSchema.optional(),
   owner: libraryOwnerFilterSchema.optional(),
@@ -149,18 +146,12 @@ export const libraryQuerySchema = z.strictObject({
 export type LibraryQuery = z.infer<typeof libraryQuerySchema>;
 export const filePersonSchema = z.object({ membershipId: uuidSchema, name: z.string() });
 export type FilePerson = z.infer<typeof filePersonSchema>;
-/** `stranded`: owned by the reader but unreachable because another owner moved a folder above it to Trash. Only Trash lists these. */
-/**
- * `modifiedAt` is null for rows created before modified times were recorded.
- * `parentName` names the containing folder when the reader can open it; it is null at a root or above an unreadable folder.
- */
 export const libraryItemSchema = fileSummarySchema.extend({
   stranded: z.boolean(),
   modifiedAt: z.iso.datetime({ offset: true }).nullable(),
   parentName: z.string().nullable(),
 });
 export type LibraryItem = z.infer<typeof libraryItemSchema>;
-/** `owners` names the owner of every listed item and every owner in the section, folder, and search before filters apply, for the owner filter. */
 export const libraryPageSchema = z.object({
   items: z.array(libraryItemSchema),
   next: libraryCursorTokenSchema.nullable(),
@@ -178,7 +169,6 @@ export const fileSuggestionsPageSchema = z.object({
   next: uuidSchema.nullable(),
 });
 export type FileSuggestionsPage = z.infer<typeof fileSuggestionsPageSchema>;
-/** How a generated image was made, as one reader may see it: sources the reader can't read now are only counted. */
 export const fileGenerationSchema = z.object({
   prompt: z.string(),
   imageModelId: z.string(),
@@ -196,11 +186,9 @@ export const fileDetailsSchema = z.object({
   owner: filePersonSchema,
   path: z.array(fileSummarySchema),
   pathRestricted: z.boolean(),
-  /** Present only when image generation is on for the workspace; null for a file that was not generated. */
   generation: fileGenerationSchema.nullable().optional(),
 });
 export type FileDetails = z.infer<typeof fileDetailsSchema>;
-/** Who added a version and why, as a short slug such as `original`, `upload`, `restore` or `plan`. */
 export const fileVersionSourceSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 export const versionRowSchema = z.object({
   file_id: uuidSchema,
@@ -275,7 +263,6 @@ export const movePreviewSchema = z.object({
 });
 export type MovePreview = z.infer<typeof movePreviewSchema>;
 export const shareFingerprintSchema = z.string().regex(/^files-share-v1:[a-f0-9]{64}$/);
-/** Who can open an item now and after the reviewed grants, with each subject's current direct grant. */
 export const sharePreviewSchema = z.object({
   item: readableFileReferenceSchema.extend({ itemKind: z.enum(['file', 'folder']) }),
   creatorMembershipId: uuidSchema,
@@ -310,7 +297,6 @@ export const deletionPreviewSchema = z.object({
 export type DeletionPreview = z.infer<typeof deletionPreviewSchema>;
 export const deletionOutcomeSchema = z.object({ id: uuidSchema, state: z.enum(['deleted', 'deleting', 'failed']) });
 export type DeletionOutcome = z.infer<typeof deletionOutcomeSchema>;
-/** A Google file read into an independent copy. The command is recognized on replay without reading Google again. */
 export const fileCopySourceSchema = z.strictObject({
   provider: z.literal('google-drive'),
   accountId: z.string().min(1).max(512),

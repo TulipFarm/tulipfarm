@@ -6,10 +6,6 @@ import { failed, rows, table, type AppResult, type AppTransaction, type SqlClien
 
 type NameClaim = { readonly name: AppName; readonly workspaceId: string; readonly appId: AppId };
 
-/**
- * Claims a public name on the platform before the workspace records it. A name held by another app, or retired by
- * any app, is taken; a claim this app already holds is a retry and succeeds.
- */
 export async function claimAppName(platform: SqlClient, claim: NameClaim): Promise<AppResult<object>> {
   await platform.query(
     `INSERT INTO app.app_hostnames (name, workspace_id, app_id, state) VALUES ($1, $2, $3, 'claiming')
@@ -27,7 +23,6 @@ export async function claimAppName(platform: SqlClient, claim: NameClaim): Promi
   return failed('name-taken', 'Another app already uses this name');
 }
 
-/** Records the claimed name on the app and bumps the edge version when the name changes. */
 export async function setAppPublicName(tx: AppTransaction, appId: AppId, name: AppName) {
   await tx.client.query(
     `UPDATE ${table(tx, 'tf_apps')} SET public_name = $2, edge_version = edge_version + 1
@@ -42,10 +37,6 @@ export async function setAppPublicName(tx: AppTransaction, appId: AppId, name: A
   return { edgeVersion: Number(row!.edge_version) };
 }
 
-/**
- * Makes a claimed name the app's current name and retires the one it replaces, which is returned so its route can be
- * removed. Run it inside one platform transaction. Running it again returns no old name.
- */
 export async function promoteAppName(
   platform: SqlClient,
   claim: NameClaim,
@@ -72,13 +63,8 @@ const routeRowSchema = z.object({
   edge_version: z.coerce.number().int().nonnegative(),
 });
 
-/** The `app.app_hostnames` columns that `appRouteFromRow` reads. */
 export const appRouteColumns = 'name, kind, release_id, status, edge_version';
 
-/**
- * Reads the route an `app.app_hostnames` row holds. A row with no status was never routed or has been removed, so it
- * holds no route.
- */
 export function appRouteFromRow(row: unknown): AppRoute | null {
   const parsed = routeRowSchema.parse(row);
   if (parsed.status === null) return null;
@@ -91,11 +77,9 @@ export function appRouteFromRow(row: unknown): AppRoute | null {
 export type CurrentAppRoute = {
   readonly workspaceId: string;
   readonly appId: AppId;
-  /** Null until the app's edge state is first projected. */
   readonly route: AppRoute | null;
 };
 
-/** The app that holds a public name now and the route its edge serves, or null when no app holds the name. */
 export async function readCurrentAppRoute(platform: SqlClient, name: string): Promise<CurrentAppRoute | null> {
   const [row] = (
     await platform.query<{ workspace_id: string; app_id: string }>(

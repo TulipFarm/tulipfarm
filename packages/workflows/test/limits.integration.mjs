@@ -53,14 +53,12 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       const save = (who, id = randomUUID(), revision = randomUUID()) =>
         service.save(w.id, who.userId, id, { revision, expectedRevision: null, definition });
 
-      // Saved workflows are not capped; only runs and providers are.
       const aliceFirst = randomUUID(),
         aliceRevision = randomUUID();
       await save(alice, aliceFirst, aliceRevision);
       for (let n = 1; n < 30; n++) await save(alice);
       await save(bob);
 
-      // Active runs: 25 per requester, counted separately for each person.
       await activate(service, w.id, alice.userId, aliceFirst, aliceRevision, true);
       await service.share(w.id, alice.userId, aliceFirst, {
         principal: { kind: 'person', id: bob.membershipId },
@@ -71,7 +69,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       await assert.rejects(start(alice), limited);
       await start(bob);
 
-      // Providers: 25 per member.
       const provider = who =>
         service.providers.create(w.id, who.userId, {
           id: randomUUID(),
@@ -84,7 +81,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       await assert.rejects(provider(alice), limited);
       await provider(bob);
 
-      // A workspace with many saved workflows still accepts more, and lists only what each person can read.
       const existing = (await db.platform.query(`SELECT count(*)::integer AS count FROM ${table('tf_workflows')}`))
         .rows[0].count;
       for (let n = existing; n < 100; n++) {

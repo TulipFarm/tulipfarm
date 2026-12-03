@@ -1,11 +1,6 @@
 import { z } from 'zod';
 import declared from './database-connections.json' with { type: 'json' };
 
-/**
- * The Postgres connections each deployed service holds per task, declared in database-connections.json. Code that
- * opens a pool takes its `max` from `databasePools`, and TulipFarm/deploy reads the same file to check a stack's
- * sizes at preview, so the startup check and the deployment check count the same pools.
- */
 export type DatabasePool = keyof typeof declared.pools;
 export type DatabaseService = keyof typeof declared.services;
 export const databasePools: Readonly<Record<DatabasePool, number>> = declared.pools;
@@ -19,10 +14,8 @@ const fleetSchema = z.partialRecord(
     connectionsPerPool: z.int().min(1).max(20).optional(),
   }),
 );
-/** Each service's most tasks and, for services with workspace pools, its workspace pool limits. */
 export type DatabaseConnectionFleet = z.infer<typeof fleetSchema>;
 
-/** Most connections every task of the fleet holds at once: its declared pools plus its workspace pools. */
 export function fleetConnections(fleet: DatabaseConnectionFleet) {
   let total = 0;
   for (const service of databaseServices) {
@@ -38,7 +31,6 @@ export function fleetConnections(fleet: DatabaseConnectionFleet) {
   return total;
 }
 
-/** The fleet a hosted deployment declares in DATABASE_CONNECTION_FLEET, or undefined when it declares none. */
 export function databaseConnectionFleet(env: NodeJS.ProcessEnv = process.env) {
   const value = env.DATABASE_CONNECTION_FLEET?.trim();
   if (!value) return undefined;

@@ -14,7 +14,6 @@ import { workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 
 export type SocialPublisherOptions = {
   runtime: SocialRuntime;
-  /** Ready workspaces after a cursor, one page at a time. */
   discover(after: string | null): Promise<string[]>;
   adapters?: Partial<Record<Platform, SocialPlatformAdapter>>;
   mediaUrl?: MediaUrlSigner;
@@ -25,19 +24,11 @@ export type SocialPublisherOptions = {
 const pageSize = 10;
 const refreshIntervalMs = 60_000;
 
-/**
- * The OAuth callback the platform apps are registered with. Production has no local fallback: refreshing against a
- * callback the platforms do not know would fail, or worse, name a host the operator does not control.
- */
 function socialCallbackUrl(env: NodeJS.ProcessEnv) {
   const origin = env.BETTER_AUTH_URL ?? (env.NODE_ENV === 'production' ? undefined : 'http://localhost:3001');
   return origin ? new URL('/v1/social/oauth/callback', origin).href : null;
 }
 
-/**
- * The publish sweep and the credential refresh sweep (TECH, The step sweep; Accounts and tokens). Returns null when
- * the credential keyring is not configured, or in production without BETTER_AUTH_URL.
- */
 export function createSocialPublisherComposition(options: SocialPublisherOptions) {
   const env = options.env ?? process.env;
   const adapters = options.adapters ?? {};
@@ -83,7 +74,6 @@ export function createSocialPublisherComposition(options: SocialPublisherOptions
   let running: Promise<void> | undefined;
   let refreshedAt = 0;
 
-  /** Runs `each` for every ready workspace; one workspace's failure does not stop the others. */
   async function everyWorkspace(each: (workspaceId: string) => Promise<unknown>, label: string) {
     const failures: unknown[] = [];
     let after: string | null = null;
@@ -109,7 +99,6 @@ export function createSocialPublisherComposition(options: SocialPublisherOptions
     const refreshing = force || Date.now() - refreshedAt >= refreshIntervalMs;
     if (refreshing) refreshedAt = Date.now();
     running = (async () => {
-      // Each job records its own failure; tokens are refreshed before the steps that use them.
       if (refreshing) await refreshJob.run(refresh).catch(() => undefined);
       await publishJob.run(sweep).catch(() => undefined);
     })().finally(() => {
@@ -121,7 +110,6 @@ export function createSocialPublisherComposition(options: SocialPublisherOptions
   timer.unref();
   tick();
   return {
-    /** One pass of both sweeps, after any pass already running. */
     async runOnce() {
       await running;
       await tick(true);

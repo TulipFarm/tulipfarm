@@ -17,7 +17,6 @@ import {
 } from './forward.ts';
 import { keepAlive, type FrameCursor } from './websocket.ts';
 
-/** Where a request goes: `key` names the endpoint for its cache, warm window and wake gate. */
 export type Destination = {
   readonly key: string;
   readonly connect: (signal: AbortSignal) => Promise<Endpoint>;
@@ -62,13 +61,10 @@ const gateWaitMs = 1_000;
 const connectTimeoutMs = 10_000;
 const retrySeconds = 5;
 const upgradesPerMinute = 120;
-// Half the AWS load balancer's default idle timeout (60 s), the shortest in front of the gateway.
 const defaultKeepaliveMs = 30_000;
 export const cacheEntries = 10_000;
-// Link previews, crawlers and monitors must not keep a stopped app awake.
 const bots = /bot|crawl|spider|slurp|facebookexternalhit|embedly|preview|uptime|monitor/i;
 
-/** A single-flight cache: one load per key at a time, kept for `ttlMs`, dropped when the load fails. */
 export function cached<V>(ttlMs: number) {
   const entries = new Map<string, { readonly value: Promise<V>; readonly until: number }>();
   return {
@@ -99,7 +95,6 @@ const hasBody = (headers: IncomingMessage['headers']) =>
 const wakes = (method: string, headers: IncomingMessage['headers']) =>
   method !== 'HEAD' && !bots.test(headers['user-agent'] ?? '');
 
-/** Ends a raw socket with a bodiless status, for upgrade requests that never reach an app. */
 export function rawStatus(socket: Duplex, status: number, retryAfterSeconds?: number) {
   const retry = retryAfterSeconds === undefined ? '' : `Retry-After: ${retryAfterSeconds}\r\n`;
   socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\n${retry}Content-Length: 0\r\nConnection: close\r\n\r\n`);
@@ -116,10 +111,6 @@ function rawHead(status: number, message: string, headers: OutgoingHttpHeaders) 
   return `HTTP/1.1 ${status} ${message}\r\n${lines.join('')}\r\n`;
 }
 
-/**
- * Answers a request the gateway cannot forward: a page for browsers and JSON for other clients, never cached.
- * `frameAncestors` is the CSP source list that may frame the page.
- */
 export function answer(
   request: FastifyRequest,
   reply: FastifyReply,
@@ -141,14 +132,8 @@ export function answer(
   return reply.send(`<!doctype html><meta charset="utf-8">${refresh}<title>${title}</title><p>${title}</p>`);
 }
 
-/**
- * Forwards requests and WebSocket handshakes to app endpoints with their bodies streamed both ways. A request that may
- * wake a stopped app waits for it; while one request wakes an endpoint, the others for it briefly wait for that one,
- * so a burst wakes it once.
- */
 export function createRelay(options: {
   readonly wakeBudgetMs: number;
-  /** How long a relayed WebSocket may carry nothing from the app before the client gets a keepalive frame. */
   readonly keepaliveMs?: number | undefined;
   readonly log: (error: unknown) => void;
 }) {
@@ -183,7 +168,6 @@ export function createRelay(options: {
     return { kind: 'refused', refusal };
   }
 
-  /** Sends until the app answers or the budget runs out. Only a request without a body can be sent again. */
   async function exchange(
     destination: Destination,
     send: (endpoint: Endpoint) => Promise<Upstream>,
@@ -204,11 +188,6 @@ export function createRelay(options: {
     }
   }
 
-  /**
-   * Lets one request at a time wake a cold endpoint, so a burst wakes it once. The others wait for it only briefly and
-   * then go anyway: the holder may be a slow request to an app that already runs, and the forwarding layer joins
-   * concurrent wakes of one sandbox itself.
-   */
   async function deliver(
     destination: Destination,
     send: (endpoint: Endpoint) => Promise<Upstream>,
@@ -223,7 +202,6 @@ export function createRelay(options: {
       await Promise.race([gate, sleep(Math.min(gateWaitMs, deadline - Date.now()))]);
       return go();
     }
-    // A request with a body cannot be sent again, so it would hold the others while its client trickles the body.
     if (!options.replayable) return go();
     let open!: () => void;
     waking.set(key, new Promise<void>(resolve => (open = resolve)));
@@ -256,10 +234,6 @@ export function createRelay(options: {
   }
 
   return {
-    /**
-     * Forwards an HTTP request and resolves with the app's response, or with what to answer instead. Every attempt
-     * carries the same `requestHandle`.
-     */
     async request(
       request: FastifyRequest,
       reply: FastifyReply,
@@ -301,16 +275,8 @@ export function createRelay(options: {
       return { kind: 'response', response: outcome.upstream.response };
     },
 
-    /** Whether a client may open another WebSocket this minute. */
     allowUpgrade,
 
-    /**
-     * Forwards a WebSocket handshake and, once the app switches protocols, pipes both sockets until either closes and
-     * keeps an idle WebSocket open with keepalive frames.
-     * Resolves with the app's socket while the two are piped, with the cursor over the app's frames when the protocol is
-     * WebSocket, or null once the client has been answered instead.
-     * `responseHeaders` rewrites the headers of the app's handshake response before the client sees them.
-     */
     async upgrade(
       request: IncomingMessage,
       socket: Duplex,
@@ -374,7 +340,6 @@ export function createRelay(options: {
       app.on('error', () => socket.destroy());
       socket.on('close', () => app.destroy());
       app.on('close', () => socket.destroy());
-      // The server keeps half-open sockets; a WebSocket is over once either side stops sending.
       socket.once('end', () => socket.end());
       socket.write(
         rawHead(101, 'Switching Protocols', responseHeaders(clientHeaders(response.headers, { upgrade: true }))),
@@ -391,10 +356,6 @@ export function createRelay(options: {
   };
 }
 
-/**
- * The client of a request, trusting forwarded hops the same way the server options do. The host is the one the gateway
- * routed on, never a forwarded one.
- */
 export function clientOf(request: IncomingMessage, trustProxy: FastifyServerOptions['trustProxy']): Client {
   const trusted = typeof trustProxy === 'function' ? trustProxy : () => trustProxy === true;
   const forwardedFor = String(request.headers['x-forwarded-for'] ?? '')

@@ -447,7 +447,6 @@ function TaskSlackActions({
 }) {
   const api = useMemo(() => agentApi(workspaceId), [workspaceId]);
   const read = useTaskSlackActions(api, taskId);
-  // The route is absent when Slack outbound is off, so a 404 is not task access loss; the task read above owns that feedback.
   if (read.state.kind === 'loading' || read.state.kind === 'unavailable') return null;
   const actions = read.state.kind === 'ready' ? read.state.data.actions : [];
   const failed = read.state.kind === 'error' || !!read.state.error;
@@ -475,7 +474,6 @@ function TaskSlackActions({
   );
 }
 
-/** What a task waiting for its owner waits on: a secret form, an API call review, or a row-change batch. */
 function useTaskWait(workspaceId: string, task: TaskSummary) {
   const revision = `${task.status}/${task.toolCalls}/${task.activeMilliseconds}`;
   const secrets = useTaskSecretRequests(workspaceId, task.id, revision);

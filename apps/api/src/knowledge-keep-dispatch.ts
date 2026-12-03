@@ -26,7 +26,6 @@ export async function startKnowledgeKeepWorkflow(
   }
 }
 
-/** Starts a workspace's Keep sync whenever Knowledge is due to be sent to Keep or forgotten there. */
 export function registerKnowledgeKeepDispatch(
   app: FastifyInstance,
   dependencies: {

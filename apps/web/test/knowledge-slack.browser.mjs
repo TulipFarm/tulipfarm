@@ -235,7 +235,6 @@ test(
           .catch(() => {});
       });
       const open = async () => {
-        // Slack has its own page; its knowledge sources are on the Knowledge tab.
         await page.goto(`${origin}/${workspace.slug}/integrations/slack`);
         await page.getByRole('tab', { name: 'Knowledge', exact: true }).click();
         await page.getByRole('heading', { name: 'Slack knowledge sources', exact: true }).waitFor();
@@ -555,7 +554,6 @@ test(
           const item = source();
           f.sources.set(item.sourceId, item);
           await f.open();
-          // Opening the integration takes about as long as the 2.5s validity (cloud fails intermittently too), so the window starts once the page is ready.
           f.documents.set(item.sourceId, [
             [
               {
@@ -583,12 +581,10 @@ test(
           await f.page.getByRole('tab', { name: 'Accounts', exact: true }).click();
           await f.page.getByText('Slack is not connected', { exact: true }).waitFor();
           assert.equal(await f.page.getByRole('heading', { name: 'Slack knowledge sources', exact: true }).count(), 0);
-          // Only admins get the Slack workspace settings.
           assert.equal(await f.page.getByRole('tab', { name: 'Settings', exact: true }).count(), 0);
           f.faults.role = 'admin';
           await f.page.reload();
           await f.page.getByRole('tab', { name: 'Settings', exact: true }).click();
-          // A revoked workspace reads as disconnected, so admins are offered a fresh connection.
           await f.page.getByText('Connect a Slack workspace', { exact: true }).waitFor();
           assert.equal(await f.page.getByRole('heading', { name: 'Slack knowledge sources', exact: true }).count(), 0);
         }),
@@ -604,7 +600,6 @@ test(
               f.sources.set(item.sourceId, item);
               await f.open();
               await f.select();
-              // The channel icon carries the `#`, so the checkbox name starts at the channel name.
               await f.page.getByRole('checkbox', { name: /^general-international/ }).focus();
               await f.page.keyboard.press('Space');
               await f.page.getByText('1 conversation selected.').waitFor();

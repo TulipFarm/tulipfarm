@@ -135,7 +135,6 @@ test('a denied table proposal names the permissions for the kind of change it as
     assert.match(String(denied(plans)), /needs Read rows and Manage schema on the table/);
   for (const plans of [[{ kind: 'records' }], [{ kind: 'import' }, { kind: 'records' }]])
     assert.match(String(denied(plans)), /needs Read rows plus Create rows, Update rows or Delete rows/);
-  // Mixed or unreadable requests fall back to the general text the web app shows.
   assert.equal(denied([{ kind: 'schema', expectedRevision: null }, { kind: 'records' }]), undefined);
   assert.equal(denied([]), undefined);
   assert.equal(deniedProposalDetail({ tool: 'tables.propose', input: 'not json' }), undefined);

@@ -89,7 +89,6 @@ test('pointing at or focusing a record link starts the read its page opens with'
     await link(first.name).waitFor();
     await link(second.name).waitFor();
 
-    // Passing over a link without pausing reads nothing.
     const box = await link(first.name).boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.move(0, 0);
@@ -100,7 +99,6 @@ test('pointing at or focusing a record link starts the read its page opens with'
     await waitFor(async () => details.includes(first.id), 'Pausing on a link reads its project');
     await link(second.name).focus();
     await waitFor(async () => details.includes(second.id), 'Focusing a link reads its project');
-    // A denied read is dropped rather than kept, so it is read again rather than shown from memory.
     await page.mouse.move(0, 0);
     await link(first.name).hover();
     await waitFor(

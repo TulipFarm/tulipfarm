@@ -284,7 +284,6 @@ export function registerModelsBrowserTests({ shard } = {}) {
               preferences: [],
             });
           if (path === `${base}/recommendations/events`) return send({ error: 'recommendations-unavailable' }, 503);
-          // The sidebar lists pinned chats, recent chats and recent agents.
           if (path === `${base}/conversations/pinned`) return send({ chats: [] });
           if (path === `${base}/conversations`) return send({ chats: [], nextCursor: null });
           if (path === `${base}/agents/recent`) return send([]);
@@ -481,7 +480,6 @@ export function registerModelsBrowserTests({ shard } = {}) {
             current.receipts.set(input.requestId, receipt);
           }
           if (mode.startsWith('lose-')) {
-            // Truncate a started HTTP response so Chromium cannot transparently retry a closed idle socket.
             response.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '10000' });
             response.write('{');
             await delay(20);
@@ -510,7 +508,6 @@ export function registerModelsBrowserTests({ shard } = {}) {
           current.agentCommands.set(command.commandId, command);
           return send(command);
         }
-        // The agent page reads a pending setup draft; none exists here (cloud 3e124b0f #1004, pages/agents.tsx:190).
         if (request.method === 'GET' && path === `${base}/agents/${agentId}/setup-draft`)
           return send({ error: 'setup-draft-not-found' }, 404);
         throw new Error(`Unexpected fixture request ${request.method} ${path}`);
@@ -545,7 +542,6 @@ export function registerModelsBrowserTests({ shard } = {}) {
       for (let attempt = 0, last = 'no response'; ; attempt++) {
         assert.equal(vite.exitCode, null, `Vite exited. ${output}`);
         const ready =
-          // On CI Vite colours its output, styling the port separately.
           stripVTControlCharacters(output).includes(`http://127.0.0.1:${webPort}`) &&
           (await fetch(origin, { signal: AbortSignal.timeout(1000) }).then(
             response => ((last = `HTTP ${response.status}`), response.ok),
@@ -573,7 +569,6 @@ export function registerModelsBrowserTests({ shard } = {}) {
             ...options,
           });
           const page = await context.newPage();
-          // Bud's labelled launcher sits bottom-right over the agent form footer; move it as a user would by dragging (cloud features/chat/bud-position.ts:3).
           await page.addInitScript(() => localStorage.setItem('tulipfarm:bud-corner', 'bottom-left'));
           page.setDefaultTimeout(8000);
           page.setDefaultNavigationTimeout(30000);
@@ -605,7 +600,6 @@ export function registerModelsBrowserTests({ shard } = {}) {
       }
       async function pickModel(page, label) {
         await modelPreference(page).click();
-        // Agent family options carry their credit rates (cloud 3e124b0f #1004, features/models/model-option.tsx:11-13).
         await page.getByRole('option', { name: new RegExp(`^${label} `) }).click();
       }
       const models = (page, tab) => page.goto(`${origin}/acme/settings/models${tab ? `?tab=${tab}` : ''}`);
@@ -676,8 +670,6 @@ export function registerModelsBrowserTests({ shard } = {}) {
         fixture.requests.filter(request => request.method === 'GET' && request.path === `${base}/compaction-policy`)
           .length;
       const policyWrites = fixture => writes(fixture).filter(request => request.path === `${base}/compaction-policy`);
-      // Holds the retry's read until the button shows it is busy, so the read can't still be running when the
-      // test changes the fixture's answer.
       async function failedRetry(retry, fixture) {
         const reads = policyReads(fixture);
         fixture.compactionGate = gate();
@@ -1073,7 +1065,6 @@ export function registerModelsBrowserTests({ shard } = {}) {
             ],
           );
           await sources.getByText('GitHub Copilot').click();
-          // Without GitHub sign-in or device codes on this server, connecting asks for a token.
           await page.getByRole('button', { name: 'Connect GitHub Copilot', exact: true }).click();
           await page.getByLabel('Personal access token').waitFor();
           assert.equal(await page.getByRole('button', { name: 'Sign in with GitHub' }).count(), 0);
@@ -1105,7 +1096,6 @@ export function registerModelsBrowserTests({ shard } = {}) {
         await page.getByRole('heading', { name: 'Could not load workspace models' }).waitFor();
         await eventually(
           () => fixture.requests.filter(request => request.path.endsWith('/model-catalog')).length,
-          // Three read attempts, each resent once after the 503 gateway answer.
           count + 6,
         );
         assert.equal(await page.evaluate(() => window.modelEmptySeen), false);
@@ -1387,7 +1377,6 @@ export function registerModelsBrowserTests({ shard } = {}) {
           assert.equal(writes(fixture).length, 2);
           assert.deepEqual(writes(fixture)[1].body, command);
           assert.equal(fixture.receipts.size, 0);
-          // The rejection refreshes the catalog, which briefly locks the form.
           await eventually(() => fallback(page).isEnabled(), true);
           assert.equal(await fallbackValue(page), 'Secondary family');
           assert.equal(await primary(page).getByRole('button', { name: 'Retry same save', exact: true }).count(), 0);
@@ -1816,7 +1805,6 @@ export function registerModelsBrowserTests({ shard } = {}) {
           await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
           const select = modelPreference(page);
           await select.waitFor();
-          // An empty preference reads as the workspace default (cloud 3e124b0f #1004, features/models/agent-model-picker.tsx:25).
           assert.equal(await modelPreferenceValue(page), 'Workspace default');
           await page.getByText('Leave empty to let the workspace choose.', { exact: true }).waitFor();
           assert.equal(
@@ -1861,7 +1849,6 @@ export function registerModelsBrowserTests({ shard } = {}) {
         async (page, fixture) => {
           await page.goto(`${origin}/acme/agents/${agentId}`);
           await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
-          // An unavailable saved preference stays visible and unreplaced (cloud 3e124b0f #1004, features/models/agent-model-picker.tsx:20,25,28).
           await page
             .getByText(
               'Your saved preference is unavailable and has not been replaced. Choose an available family or clear it.',
@@ -1925,7 +1912,6 @@ export function registerModelsBrowserTests({ shard } = {}) {
             'true',
           );
           assert.equal(writes(fixture).length, 0);
-          // Agent family options carry their credit rates (cloud 3e124b0f #1004, features/models/agent-model-picker.tsx:29, model-option.tsx:11-13).
           await page.getByRole('option', { name: /^Primary family / }).click();
           const inherited = page.getByRole('region', { name: 'Inherited workspace fallback', exact: true });
           await inherited.getByText('Inherited fallback: secondary. Rule revision 2.', { exact: true }).waitFor();

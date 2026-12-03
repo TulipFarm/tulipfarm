@@ -49,7 +49,6 @@ test(
     });
     const messages = Array.from({ length: 75 }, (_, index) => message(index + 1));
     const reads = { before: [], cursor: [], known: [] };
-    // A settled command has updated the query cache; the hooks under test show it on their next render.
     const rendered = async (page, key, expected) => {
       await page
         .waitForFunction(
@@ -311,7 +310,6 @@ test('chat model selection uses the configured default, then the first available
   try {
     const page = await browser.newPage();
     await page.route('**/v1/**/model-catalog', async route => {
-      // The server names its default model; without one listed, the first available model is used.
       const withoutDefault = route.request().url().includes('/without-default/');
       const families = withoutDefault
         ? chatCatalog.families.filter(family => family.id !== 'claude-sonnet')
@@ -437,14 +435,12 @@ test('the last-model notice shows only for an unavailable last model and stops a
     await output('current').filter({ hasText: 'claude-haiku:none' }).waitFor();
     await output('sent').filter({ hasText: 'claude-sonnet:Claude Sonnet 5' }).waitFor();
     await output('dismissed').filter({ hasText: 'claude-sonnet:Claude Sonnet 5' }).waitFor();
-    // Sending with the model that is already the last one needs no notice and no save.
     await button('current', 'Send').click();
     await button('sent', 'Send').click();
     await output('sent').filter({ hasText: 'claude-sonnet:none' }).waitFor();
     await button('dismissed', 'Dismiss').click();
     await output('dismissed').filter({ hasText: 'claude-sonnet:none' }).waitFor();
     assert.deepEqual(saves, []);
-    // A dismissal is kept for this workspace, so the next new chat does not repeat the notice.
     await mount();
     await output('dismissed').filter({ hasText: 'claude-sonnet:none' }).waitFor();
     await output('sent').filter({ hasText: 'claude-sonnet:Claude Sonnet 5' }).waitFor();
@@ -564,7 +560,6 @@ test(
         'no saved model is displayed before admission mounts the feature',
       );
       await mount();
-      // The network read is held, so the model shown here comes from the disk snapshot.
       await page.getByText('Available model restored', { exact: true }).first().waitFor();
       await page.waitForTimeout(150);
       assert.equal(requests, 2, 'fresh disk snapshot serves both consumers and is re-read once per page load');

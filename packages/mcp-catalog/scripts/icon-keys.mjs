@@ -1,4 +1,3 @@
-// Refreshes icon-keys/*.json from the latest @lobehub/icons and simple-icons releases.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

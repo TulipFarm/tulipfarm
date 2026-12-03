@@ -1,4 +1,3 @@
-// A fixture extension that owns a table in its own schema; 0002 depends on core's app.users.
 export default {
   name: 'fixture-ledger',
   register(slots) {

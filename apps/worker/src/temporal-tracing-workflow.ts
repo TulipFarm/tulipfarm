@@ -1,4 +1,3 @@
-// Bundled into the Temporal workflow sandbox: spans leave the isolate only through the `temporalSpanExporter` sink.
 import './temporal-tracing-runtime.ts';
 import { context, propagation, ROOT_CONTEXT, trace, type Context, type ContextManager } from '@opentelemetry/api';
 import {
@@ -63,7 +62,6 @@ class WorkflowContextManager implements ContextManager {
   bind<T>(value: Context, target: T): T {
     if (typeof target !== 'function') throw new TypeError(`Only function binding is supported, got ${typeof target}`);
     const fn = target as (...args: unknown[]) => unknown;
-    // The bound function needs its own `this`, so the manager is captured explicitly.
     // oxlint-disable-next-line typescript/no-this-alias
     const manager = this;
     return function bound(this: unknown, ...args: unknown[]) {
@@ -88,7 +86,6 @@ class SinkSpanExporter implements SpanExporter {
 }
 
 function serializeSpan(span: ReadableSpan): SerializedSpan {
-  // TraceState loses its prototype across the isolate boundary, so it crosses as a string.
   const { traceState, ...spanContext } = span.spanContext();
   return {
     name: span.name,

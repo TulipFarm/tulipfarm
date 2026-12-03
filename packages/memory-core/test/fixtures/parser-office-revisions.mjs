@@ -9,7 +9,6 @@ const run = (text, properties = '') =>
 const complexField = (instruction, result) =>
   `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${instruction} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${result}<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
 
-/** A document with two sections whose headers repeat, a page-number-only footer and a footer with text. */
 export function headerFooterDocx() {
   const part = (root, body) => `<w:${root} xmlns:w="${w}">${body}</w:${root}>`;
   const section = (header, footer) =>
@@ -43,7 +42,6 @@ export function headerFooterDocx() {
   );
 }
 
-/** A header whose only content is a picture with alt text. */
 export function headerImageDocx() {
   const png = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1XcAAAAASUVORK5CYII=',
@@ -67,7 +65,6 @@ export function headerImageDocx() {
   );
 }
 
-/** Comments anchored in a paragraph and in a table cell, plus one comment nothing refers to. */
 export function commentsDocx() {
   const reference = id => `<w:r><w:commentReference w:id="${id}"/></w:r>`;
   const comment = (id, author, text) =>
@@ -85,7 +82,6 @@ export function commentsDocx() {
   );
 }
 
-/** Tracked insertions, deletions, moves, a deleted table row and property-change records. */
 export function revisionsDocx() {
   const change = (kind, body) =>
     `<w:${kind} w:id="${kind.length}" w:author="Reviewer" w:date="2024-01-01T00:00:00Z">${body}</w:${kind}>`;
@@ -96,7 +92,6 @@ export function revisionsDocx() {
   );
 }
 
-/** Simple and complex fields, a TOC inside a content control, a nested field and a legacy checkbox. */
 export function fieldsDocx() {
   const nested = `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r>${complexField('DATE', run('SECRETINSTR'))}<w:r><w:instrText> = 1 "a" "b" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${run('Outer result')}<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
   return docx(
@@ -108,7 +103,6 @@ export function fieldsDocx() {
   );
 }
 
-/** Underline, raised and lowered text, merged cells and hidden text. */
 export function formattingDocx(hidden = true) {
   return docx(
     `<w:p>${run('Area 10')}${run('2', '<w:vertAlign w:val="superscript"/>')}${run(' of H')}${run('2', '<w:vertAlign w:val="subscript"/>')}${run('O', '<w:u w:val="double"/>')}</w:p>` +
@@ -119,7 +113,6 @@ export function formattingDocx(hidden = true) {
   );
 }
 
-/** A workbook whose first sheet hides a row and a column and whose second sheet is hidden. */
 export function hiddenXlsx({ sheet = 'hidden', rows = true, date1904 = false } = {}) {
   let entries = officeParts(cellXlsx('<c r="B2"><v>450</v></c><c r="C2" t="inlineStr"><is><t>Side</t></is></c>'));
   const edit = (path, change) => {

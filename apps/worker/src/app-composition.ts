@@ -21,7 +21,6 @@ type WorkspaceRuntime = {
   ): Promise<T>;
 };
 
-/** App builds, releases, reconcile and metering. Absent until the apps bucket is configured. */
 export function createAppComposition(options: {
   readonly runtime: WorkspaceRuntime;
   readonly discover: (after: string | null) => Promise<string[]>;
@@ -70,7 +69,6 @@ export function createAppComposition(options: {
   const { reconcileAppServers, sweepServerArtifacts, ...serverActivities } = createAppServerActivities(work);
   return {
     activities: { ...activities, ...serverActivities },
-    /** Repairs static delivery and server hosts and discards unused server outputs; one failing does not stop another. */
     async reconcile(signal: AbortSignal) {
       const failures = (
         await Promise.allSettled([reconcileApps(signal), reconcileAppServers(signal), sweepServerArtifacts(signal)])
@@ -79,7 +77,6 @@ export function createAppComposition(options: {
         .map(result => result.reason);
       if (failures.length) throw new AggregateError(failures, 'App reconcile failed');
     },
-    /** Meters the settled hours no run has recorded yet. */
     async meter(signal: AbortSignal, now = Date.now()) {
       const unread = await meterAppTraffic(now, signal);
       if (unread)
@@ -89,7 +86,6 @@ export function createAppComposition(options: {
   };
 }
 
-/** Runs a job now and then every `ms`. A tick that finds the previous run still going is skipped. */
 export function repeatFromStart(run: () => Promise<void>, ms: number) {
   let running: Promise<void> | undefined;
   const tick = () => {

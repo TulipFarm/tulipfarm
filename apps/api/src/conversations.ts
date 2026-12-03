@@ -70,7 +70,6 @@ const compactionParams = chatParams.extend({ compactionId: z.uuid() });
 const commandBody = z.strictObject({ commandId: z.uuid() });
 const createBody = commandBody.extend({ projectId: z.uuid().optional() });
 const moveBody = moveChatSchema;
-// A message without a model uses the catalog's default model.
 const sendBody = (model = loadModelCatalog().defaultModel.id) =>
   sendMessageSchema.omit({ messageId: true }).extend({ model: conversationModelSchema.default(model) });
 const patchBody = z.union([renameChatSchema, archiveChatSchema, pinChatSchema]);
@@ -179,7 +178,6 @@ function schema(
   };
 }
 type EventTiming = { heartbeatMs: number; recheckMs: number; lifetimeMs: number; maxBufferedBytes: number };
-// Azure Container Apps ingress ends a request after 240 s, so the stream ends first and EventSource reconnects.
 const eventTiming: EventTiming = {
   heartbeatMs: 15_000,
   recheckMs: 30_000,
@@ -742,7 +740,6 @@ export function registerConversations(
         const write = (chunk: string) => {
           if (ended) return;
           stream.write(chunk);
-          // A reader that stops consuming reconnects and starts from a snapshot instead of growing this buffer.
           if (stream.writableLength > timing.maxBufferedBytes) end();
         };
         let delivery = Promise.resolve();
@@ -799,7 +796,6 @@ export function registerConversations(
             }, timing.recheckMs),
           );
         recheck();
-        // Queue the snapshot synchronously so source checks cannot let newer live events overtake it.
         write('retry: 2000\n\n');
         for (const event of hub.snapshot(workspaceId, chatId)) send(event);
         return reply
@@ -839,7 +835,6 @@ export function registerConversations(
       `${base}/:chatId/messages/:messageId`,
       {
         logLevel: 'silent',
-        // The reply continues this request's trace, so it is always kept and the turn's trace id stays findable.
         config: { alwaysSampleTrace: true },
         schema: schema(
           'sendConversationMessageV1',
@@ -858,7 +853,6 @@ export function registerConversations(
         const { workspaceId, chatId, messageId } = messageParams.parse(request.params);
         const input = send.parse(request.body);
         let recorded = false;
-        // Authentication and body parsing ran before this handler; the turn's reply time starts at arrival.
         const waited = reply.elapsedTime;
         const arrivedAt = performance.now() - waited;
         const sent = await withChatSendMeasurements(waited, () =>
@@ -873,13 +867,11 @@ export function registerConversations(
             arrivedAt,
           ),
         );
-        // The send has committed; a replayed send dispatches too, since the start is idempotent per turn.
         if (sent.sessionId) {
           void dependencies.codeSessions?.start(workspaceId, sent.sessionId);
         } else {
           dependencies.replies?.sent(workspaceId, chatId);
         }
-        // Only the request that records the send publishes, so replaying it after the person deleted the file forever cannot bring the file back.
         if (recorded && dependencies.attachments && input.parts.some(part => part.kind === 'attachment')) {
           try {
             await dependencies.attachments.publishSent(workspaceId, user(request), chatId, messageId);

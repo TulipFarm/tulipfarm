@@ -22,10 +22,6 @@ const formatDate = (value: string) =>
   new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const formatTime = (value: string) => new Date(value).toLocaleTimeString(undefined, { timeStyle: 'short' });
 
-/**
- * Who saved each login and when, so logins sharing a name can be told apart. The owner is fixed when a login is
- * created, so the date is its creation; when two rows still read the same, both get the time too.
- */
 export function savedByLines(
   logins: readonly Pick<BrowserLoginSummary, 'id' | 'name' | 'ownerMembershipId' | 'createdAt'>[],
   you: string,
@@ -51,10 +47,6 @@ export function savedByLines(
 
 export const loadedLoginPrompt = (site: string) => `I’ve loaded a saved login for ${site}. Continue.`;
 
-/**
- * Shown while the agent waits for someone to sign in to a site: the saved logins the member may use for it. They can
- * also sign in themselves in the browser below and tell the agent.
- */
 export function SignInPicker({
   workspaceId,
   chatId,
@@ -155,7 +147,6 @@ export function SignInPicker({
   );
 }
 
-/** Saves what the chat's browser holds for a site as a login the member owns. */
 export function SaveLoginDialog({
   workspaceId,
   chatId,

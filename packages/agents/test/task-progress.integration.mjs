@@ -241,7 +241,6 @@ test(
             ? { calls: decision.calls.map(call => useCall(call, decision.text)) }
             : { text: decision.text };
       const result = nativeReply('anthropic', selected);
-      // The runtime fails generations whose reported model is not the configured one.
       result.model = body.model;
       result.usage = { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
       response.writeHead(200, { 'content-type': 'application/json', 'request-id': randomUUID() });
@@ -273,7 +272,6 @@ test(
       ).rows;
     async function startApi() {
       const child = fork(new URL('../../../apps/api/test/task-progress-process.mjs', import.meta.url), [], {
-        // The API validates the model catalog at startup, so it needs the same served model as the worker.
         env: { ...process.env, MODEL_CATALOG: modelCatalogOf(['claude-opus']), ANTHROPIC_API_KEY: 'synthetic-only' },
         stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       });
@@ -307,7 +305,6 @@ test(
       workers.push(child);
       const messages = [];
       child.on('message', message => messages.push(message));
-      // Worker.create bundles the workflows with webpack, which alone can exceed the step budget on a loaded host.
       await until(
         () => {
           assert.equal(child.exitCode ?? child.signalCode, null, 'worker exited before it was ready');
@@ -667,7 +664,6 @@ test(
           1,
         );
         await stop(api.child);
-        // Fault injection simulates a generation change before the original model returns.
         await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET generation=generation+1 WHERE id=$1`, [next.id]);
         release.resolve();
         await inflight;

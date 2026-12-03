@@ -16,7 +16,6 @@ const tokenJson = z.toJSONSchema(accessTokenSchema, { target: 'openapi-3.0' });
 const settingsJson = z.toJSONSchema(settingsSchema, { target: 'openapi-3.0' });
 const tags = ['Workspace settings'];
 
-/** Session routes behind Settings → API and MCP: the admin switch, and creating, listing and revoking tokens. */
 export function registerAccessTokenSettings(
   app: FastifyInstance,
   auth: ReturnType<typeof registerAuth>['auth'],

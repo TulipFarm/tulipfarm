@@ -4,7 +4,6 @@ import type { GitHubKnowledge } from '@tulipfarm/knowledge';
 import { githubKnowledgeWorkSchema, type GitHubKnowledgeWork } from '@tulipfarm/knowledge/github-contracts';
 import { observeCall } from '@tulipfarm/observability';
 
-// Outside a Temporal activity (unit tests, direct calls) there is no heartbeat or cancellation to wire.
 function activityContext() {
   try {
     const context = Context.current();

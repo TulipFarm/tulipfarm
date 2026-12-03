@@ -5,6 +5,9 @@
   "categories": {
     "correctness": "error"
   },
+  "rules": {
+    "tulipfarm/no-comments": "error"
+  },
   "overrides": [
     {
       "files": ["packages/memory-core/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}"],

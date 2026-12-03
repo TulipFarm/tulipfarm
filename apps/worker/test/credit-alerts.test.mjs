@@ -30,7 +30,6 @@ async function gate(account, methods = {}) {
   );
 }
 
-// One workspace whose alert row lives in memory and rolls back with a failed transaction.
 function alerts(send = async () => {}) {
   const state = { level: null };
   const sent = [];

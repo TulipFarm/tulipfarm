@@ -24,7 +24,6 @@ export function registerRoot(app: FastifyInstance) {
   });
 }
 
-// A stack without its own public web reaches a shared one over the internet, where a healthy answer can take over 1s.
 const PUBLIC_WEB_TIMEOUT_MS = 5000;
 
 export function registerHealth(
@@ -37,7 +36,6 @@ export function registerHealth(
     query_timeout: 2000,
     statement_timeout: 2000,
     max: databasePools.health,
-    // Health checks arrive minutes apart; keep one connection so latencyMs measures a query, not a TLS handshake.
     min: 1,
   });
   pool.on('error', () => log('error', 'dependency', 'database_connection_failed'));
@@ -64,7 +62,6 @@ export function registerHealth(
 
   app.get('/health', { schema: healthSchema }, async (_request, reply) => {
     const publicWeb = publicWebConfiguration();
-    // Empty skips the probe, for Temporal deployments without a reachable UI.
     const temporalUiUrl = process.env.TEMPORAL_UI_URL ?? 'http://127.0.0.1:8233';
     const [postgres, temporal, workers, temporalUi, publicWebHealth] = await Promise.all([
       check('postgres', () => pool.query('SELECT 1')),

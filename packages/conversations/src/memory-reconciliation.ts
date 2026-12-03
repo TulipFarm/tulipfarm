@@ -20,7 +20,6 @@ import {
   parseFileEdits,
 } from './memory-files.ts';
 
-/** The most edits one transcript chunk may make. */
 const learningEdits = 5;
 
 export const learningSystemPrompt = [
@@ -70,10 +69,6 @@ async function keepFor(tx: AuthorizationTransaction, actor: HumanActor) {
   return (await memoryLearningInstalled(tx)) ? mode : undefined;
 }
 
-/**
- * Background learning for a member's private chat: it applies edits that cite the member's own words straight to their
- * memory files. It restarts when memory changes while the model is asked. Without a Keep endpoint nothing is learned.
- */
 export async function reconcileMaintenanceMemory(
   transaction: MemoryTransaction,
   fence: MaintenanceFence,
@@ -164,9 +159,7 @@ export async function reconcileMaintenanceMemory(
       await repository(tx).complete([fence.jobId]);
       return true;
     }
-    // Under the lock a concurrent change or forget has either committed, and is seen below, or waits for this one.
     await lockMemoryLearning(tx, actor);
-    // Memory changed meanwhile: learn again against what the member has now.
     if (
       memoryFingerprint(await listMemoryFiles(keep)) !== input.revision ||
       (await lastDirectMemoryChange(tx, actor)) !== input.manualAt

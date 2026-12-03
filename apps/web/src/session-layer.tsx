@@ -35,7 +35,6 @@ import { retryAdmission, temporaryAdmissionError } from '@/lib/admission-retry';
 
 type WorkspaceAccess = ReturnType<typeof createWorkspaceAccess>;
 
-/** Query, visit and workspace-list state for a signed-in session. */
 export function SessionScope({
   identity,
   onAuthorityLost,
@@ -59,7 +58,6 @@ export function SessionScope({
   );
 }
 
-/** Checks a background workspace is still accessible, denying it or re-running admission if not. */
 export async function recheckWorkspaceAccess(
   slug: string,
   admitted: Pick<WorkspaceContext, 'membership' | 'membershipId'> & { userId: string; sessionId: string },
@@ -115,13 +113,6 @@ function cachedRead(identity: SessionIdentity, workspaceId: string, key: QueryKe
     .findAll({ queryKey: scope })
     .some(query => query.state.data !== undefined && hashKey(query.queryKey.slice(scope.length + 2)) === hash);
 }
-/**
- * Starts the reads the destination page makes first, once the workspace id is known, so they
- * overlap membership admission instead of waiting for the frame to mount. Reads the cache already
- * holds are skipped, and the page only uses a response after admission binds it to the membership.
- * Reads still waiting for their code when admission settles never start, so they cannot race the
- * page's own reads.
- */
 function startPageReads(
   identity: SessionIdentity,
   workspaceId: string,
@@ -163,12 +154,10 @@ export type WorkspaceContext = {
   workspace: WorkspaceRead;
   workspaces: WorkspaceRead[];
   workspaceStale: boolean;
-  /** Shown from disk while the session and membership are still being checked. Writes wait for the check. */
   workspaceProvisional: boolean;
 };
 const onIntegrationsPage = (slug: string, pathname: string) =>
   pathname === `/${slug}/integrations` || pathname.startsWith(`/${slug}/integrations/`);
-/** Workspace reads for a remembered session, started before the session check confirms it. */
 function startAdmissionReads(
   identity: SessionIdentity,
   slug: string,
@@ -180,7 +169,6 @@ function startAdmissionReads(
   const reads = {
     identity,
     hintedId,
-    // Not cancelled with the load: a newer check must not discard this read's answer that access was removed.
     workspace: getWorkspace(slug),
     list: cause === 'stay' ? listWorkspaces(controller.signal) : readWorkspaceList(identity),
     membership: hintedId ? loadOwnMembership(hintedId, controller.signal) : null,
@@ -195,7 +183,6 @@ function startAdmissionReads(
     },
   };
 }
-// Disk reads that take longer than this fall back to waiting for the network.
 const provisionalWait = 300;
 const admissionSnapshotSchema = z.object({
   user: z.looseObject({ id: z.string().min(1), name: z.string().trim().min(1), email: z.string() }),
@@ -203,13 +190,7 @@ const admissionSnapshotSchema = z.object({
   workspaces: workspaceListSchema,
   membership: ownMembershipSchema,
 });
-/**
- * The workspace admission this session last confirmed for the slug, and the reads persisted with it,
- * if they are young enough to show before the session and membership checks return.
- */
 async function provisionalAdmission(identity: SessionIdentity, slug: string, pathname: string) {
-  // An integration's own page changes its connection, so it always waits for the checks. The
-  // directory only lists statuses and links, and its writes already wait like any other page's.
   if (pathname.startsWith(`/${slug}/integrations/`)) return null;
   const read = async () => {
     const [, snapshot] = await Promise.all([
@@ -244,7 +225,6 @@ async function provisionalAdmission(identity: SessionIdentity, slug: string, pat
 }
 type VerifiedAdmission = { context: WorkspaceContext | null; slug: string; pathname: string; revision: number };
 const verifiedAdmissions = new WeakMap<WorkspaceAccess, VerifiedAdmission>();
-/** A settled provisional check, once, if nothing has admitted or denied the workspace since. */
 function takeVerifiedAdmission(access: WorkspaceAccess, slug: string, pathname: string) {
   const verified = verifiedAdmissions.get(access);
   if (!verified || verified.slug !== slug) return null;
@@ -255,7 +235,6 @@ function takeVerifiedAdmission(access: WorkspaceAccess, slug: string, pathname: 
     ? verified
     : { ...verified, context: null };
 }
-/** Where a signed-in person with no workspace in the URL goes: their last workspace, or creating one. */
 export async function defaultWorkspaceDestination(destination: string, session: AuthSession) {
   let workspaces;
   try {
@@ -268,7 +247,6 @@ export async function defaultWorkspaceDestination(destination: string, session: 
   return workspaceDestination(session.user.id, workspaces);
 }
 
-/** Admits the signed-in person to the workspace route: the beforeLoad of `/$workspaceSlug`. */
 export async function admitWorkspace({
   params,
   location,
@@ -283,14 +261,11 @@ export async function admitWorkspace({
   cause: 'preload' | 'enter' | 'stay';
   context: { workspaceAccess: WorkspaceAccess };
   abortController: AbortController;
-  /** The admission the workspace route is showing now. */
   shownAdmission: () => Partial<WorkspaceContext> | undefined;
   invalidate: () => void;
 }): Promise<WorkspaceContext> {
   void loadPageReads().catch(() => {});
   const snapshot = context.workspaceAccess.getSnapshot();
-  // A provisional render's check has settled: use its admission, or, when it did not confirm one,
-  // admit again exactly as a fresh load would.
   const verified =
     cause === 'preload'
       ? null
@@ -302,8 +277,6 @@ export async function admitWorkspace({
       ? snapshot.read.workspace
       : null;
   const navigating = snapshot.kind === 'admitted' && snapshot.read.pathname !== location.pathname;
-  // A page shown at once hands these reads to its background check, which outlives this load, so a
-  // newer load must not cancel them. Otherwise they end with this load.
   const earlyAbort = new AbortController();
   const earlyReads =
     navigating && previousWorkspace && snapshot.kind === 'admitted'
@@ -331,9 +304,6 @@ export async function admitWorkspace({
           deny(error.status);
       });
   }
-  // The API checks the session cookie on every read, so a fresh load starts the workspace reads for
-  // the session this browser last confirmed while the session check runs. They are only used if
-  // the check returns that same session.
   const last = earlyReads ? null : lastSession();
   const speculative = last ? startAdmissionReads(last, params.workspaceSlug, location, loadCause) : null;
   if (speculative) {
@@ -347,7 +317,6 @@ export async function admitWorkspace({
     });
   }
 
-  // A retry starts its reads again: the early and speculative reads have already failed.
   const admit = async (session: AuthSession, signal: AbortSignal, reuse = true): Promise<WorkspaceContext> => {
     signal.throwIfAborted();
     const access = context.workspaceAccess.begin({
@@ -374,8 +343,6 @@ export async function admitWorkspace({
         ? speculative
         : null;
     if (!started) speculative?.discard();
-    // On a fresh load, the id this slug had last time lets membership and page reads start
-    // alongside the workspace read. Neither is used unless the workspace read returns that id.
     const hintedId = reads ? null : started ? started.hintedId : workspaceIdHint(session.user.id, params.workspaceSlug);
     try {
       const hintedMembership = started ? started.membership : hintedId ? loadOwnMembership(hintedId, signal) : null;
@@ -467,8 +434,6 @@ export async function admitWorkspace({
       const temporary = temporaryAdmissionError(error);
       const previous = access.retained(location.pathname);
       if (temporary && !signal.aborted && loadCause === 'stay' && previous) {
-        // Integration controls change workspace connections, so those pages confirm the
-        // membership again before showing them. Elsewhere the last admitted read is enough.
         const membership = onIntegrationsPage(params.workspaceSlug, location.pathname)
           ? await loadOwnMembership(previous.workspace.id, signal).catch(denied)
           : previous.membership;
@@ -489,15 +454,10 @@ export async function admitWorkspace({
   };
   const profile = (signal: AbortSignal) =>
     requireProfile(location.href).catch(error => {
-      // A busy or unreachable API has not changed the session, so the admitted view stays while admission retries.
       if (!signal.aborted && !temporaryAdmissionError(error)) context.workspaceAccess.clear();
       throw error;
     });
 
-  // Moving between pages of an admitted workspace shows the next page at once with the last
-  // admission. The full check runs behind it, writes wait for it, and any change re-runs this load.
-  // That holds while the shown admission is still provisional or stale, except on an integration's
-  // own page, which changes its connection and so waits for a confirmed check.
   const shown = earlyReads && !verified && loadCause === 'stay' ? shownAdmission() : undefined;
   const unconfirmed = shown?.workspaceProvisional !== false || shown.workspaceStale !== false;
   if (
@@ -534,7 +494,6 @@ export async function admitWorkspace({
       );
     void verification
       .then(
-        // A provisional or stale admission is replaced once confirmed, even when nothing else changed.
         result => (fingerprint(result) === fingerprint(shownContext) && !unconfirmed ? undefined : { context: result }),
         () => ({ context: null }),
       )
@@ -564,7 +523,6 @@ export async function admitWorkspace({
     const access = context.workspaceAccess.begin({ ...identity, slug: params.workspaceSlug });
     access.admit({ pathname: location.pathname, ...read });
     if (speculative?.pageReads?.workspaceId === scope.workspaceId) speculative.pageReads.admit(scope.membershipId);
-    // The check runs on after this load returns, so leaving the page does not cancel it.
     const check = new AbortController();
     const verification = retryAdmission(
       fresh => profile(check.signal).then(session => admit(session, check.signal, fresh)),

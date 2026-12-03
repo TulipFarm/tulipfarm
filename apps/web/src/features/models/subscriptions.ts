@@ -8,7 +8,6 @@ const grantSchema = z.object({
   ]),
   role: z.enum(['use', 'manage']),
 });
-/** A plan account connected to the workspace, as the Models page lists it. */
 export const subscriptionSchema = z.object({
   connectionId: z.uuid(),
   provider: z.enum([

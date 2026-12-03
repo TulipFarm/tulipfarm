@@ -8,7 +8,6 @@ import {
 } from '@tulipfarm/google-workspace/corpus-contracts';
 import { knowledgeCitationSchema } from './contracts.ts';
 export { googleCorpusSelectionSchema, googleCorpusKindSchema };
-/** `accountId` pins automatic requests to the Google account they were recorded for. */
 export const googleKnowledgeConfigureSchema = z.strictObject({
   commandId: z.uuid(),
   selection: googleCorpusSelectionSchema,

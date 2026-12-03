@@ -32,19 +32,15 @@ type WorkspaceRuntime = {
 };
 
 const hour = 3_600_000;
-// Sandbox usage is read once the provider has settled an hour, and hours missed by earlier runs are read again.
 const settleMs = 2 * hour;
 const lookbackHours = 24;
 const workspacePrefix = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-// A workflow step refused for lack of credits checks again after this long.
 const creditWaitSeconds = 300;
 
-/** A browser session's hourly price: the meter's, or four run steps', as a browser uses about four times the compute. */
 export function browserPicoUsdPerHour(pricing: ResourceMeter['pricing']) {
   return pricing.browserPicoUsdPerHour ?? 4n * pricing.runPicoUsdPerHour;
 }
 
-/** Workspace that owns an object key: `<workspace>/…`, `workspaces/<workspace>/…` or `apps/<workspace>/…`. */
 export function objectWorkspace(key: string) {
   const [first, second] = key.split('/');
   if (first && workspacePrefix.test(first)) return first;
@@ -64,11 +60,6 @@ function objectBuckets(env: NodeJS.ProcessEnv) {
   ];
 }
 
-/**
- * Storage and compute metering, present only when an extension registers a resource meter. Charges are recorded in
- * the credit ledger as the `storage` and `compute` activities, after the use, so they are never refused and may take
- * the balance below zero; new work is refused while it is.
- */
 export function createResourceBilling(options: {
   readonly runtime: WorkspaceRuntime;
   readonly discover: (after: string | null) => Promise<string[]>;
@@ -169,22 +160,15 @@ export function createResourceBilling(options: {
   }
 
   return {
-    /** Times an agent task step as run compute. A task out of credits pauses at its next model call. */
     agentTaskStep: <T>(workspaceId: string, taskId: string, run: () => Promise<T>) =>
       step('agent-task', workspaceId, taskId, run),
 
-    /** Times a workflow step as run compute, and holds the run while the workspace is out of credits. */
     workflowStep: <T>(work: unknown, run: () => Promise<T>) => {
       const { workspaceId, runId } = (work ?? {}) as { workspaceId?: unknown; runId?: unknown };
       if (typeof workspaceId !== 'string' || typeof runId !== 'string') return run();
       return step('workflow', workspaceId, runId, run, () => ({ kind: 'wait', seconds: creditWaitSeconds }) as T);
     },
 
-    /**
-     * Charges finished run steps and closed browser sessions, then each settled hour of sandbox compute in the last day that a workspace has not
-     * been charged for. An hour the provider cannot report yet is read again next time. A failing workspace or hour
-     * does not stop the others; the run then throws.
-     */
     async meterCompute(signal: AbortSignal, now = Date.now()) {
       const unitsPerPicoUsd = creditRates().compute;
       const failures: unknown[] = [];
@@ -232,11 +216,6 @@ export function createResourceBilling(options: {
       if (failures.length) throw new AggregateError(failures, 'Compute metering failed');
     },
 
-    /**
-     * Measures and charges each workspace's storage once per UTC day: its database tables, its objects in the files,
-     * Soul and apps buckets, and the files of its published app releases. A source that cannot be measured is tried again
-     * at the next run that day; a day missed entirely is not charged.
-     */
     async meterStorage(signal: AbortSignal, now = Date.now()) {
       const day = new Date(now).toISOString().slice(0, 10);
       const sources: StorageSource[] = ['database'];

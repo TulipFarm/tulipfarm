@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import { signMediaToken, verifyMediaToken } from '../dist/media.js';
 
 const key = 'k'.repeat(32);
-// Tokens carry whole seconds, rounded down so a URL never outlives its grant.
 const grant = (expiresAt = new Date(Math.floor(Date.now() / 1000) * 1000 + 60_000)) => ({
   variantId: randomUUID(),
   attemptId: randomUUID(),
@@ -21,7 +20,6 @@ test('PRODUCT 19: a media URL token names one File, attempt and step, and expire
   assert.equal(verifyMediaToken(key, token, new Date(issued.expiresAt.getTime() + 1)), null);
   assert.equal(verifyMediaToken('x'.repeat(32), token), null);
 
-  // Any change to the payload or signature is refused.
   const [payload, signature] = token.split('.');
   const forged = Buffer.from(
     JSON.stringify({ ...JSON.parse(Buffer.from(payload, 'base64url').toString()), fileId: randomUUID() }),

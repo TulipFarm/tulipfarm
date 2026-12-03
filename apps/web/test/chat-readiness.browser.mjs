@@ -12,20 +12,16 @@ const port = Number(process.env.CHAT_READINESS_PORT ?? 5392);
 const origin = `http://127.0.0.1:${port}`;
 const id = '11111111-1111-4111-8111-111111111111';
 const toolId = '22222222-2222-4222-8222-222222222222';
-// Text parts carry the composer's rich document beside the plain text (cloud ff619e47 #554, conversation-api.ts:22).
 const textPart = text => ({
   kind: 'text',
   text,
   content: { version: 1, doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] } },
 });
-// A new chat's composer shows empty while its first message sends (features/chat/private-conversations.tsx `draftSent`),
-// so the send is accepted only once the empty composer is editable again.
 const sendAccepted = page =>
   page.waitForFunction(() => {
     const input = document.querySelector('[role="textbox"][aria-label="Message"]');
     return input?.textContent === '' && input.getAttribute('contenteditable') === 'true';
   });
-// The dev server compiles each lazily loaded card on first use, which is slow on a busy machine.
 const coldLoad = 60_000;
 const { workspace, session } = createWorkspaceFixture();
 const chat = {
@@ -175,7 +171,6 @@ test('chat readiness and relevant GitHub approvals', async t => {
               json: state.batchStatus === 200 ? { batches: state.batches } : { error: 'batch-unavailable' },
             });
           } else if (path.endsWith('/system-package-installations')) {
-            // Like the API, a chat that has not been created yet is not found.
             const chatId = new URL(request.url()).searchParams.get('chatId');
             if (chatId && !state.chats.has(chatId)) return route.fulfill({ status: 404, json: { error: 'not-found' } });
             json = { installations: [], nextCursor: null };
@@ -225,8 +220,6 @@ test('chat readiness and relevant GitHub approvals', async t => {
             f.state.tools = [
               { id: toolId, tool: 'google.read', status: 'running', activity: 'Searching Gmail messages' },
             ];
-            // Cloud 856d6a73 (#1026) keeps transcript activity collapsed until the reader opens it, even while running; sprout's
-            // transcript ToolActivity (tool-activity.js) titles it "Working… <label>", then "Tool activity · N tools" with any attention.
             const activity = f.page.locator('[data-slot="tool-activity"]');
             const trigger = activity.locator('.sprout-tool-activity-trigger');
             await activity.getByRole('button', { name: 'Working… Searching Gmail messages', exact: true }).waitFor();
@@ -234,7 +227,6 @@ test('chat readiness and relevant GitHub approvals', async t => {
             assert.equal(await activity.locator('[data-slot="spinner"]').count(), 1);
             await trigger.click();
             await activity.getByText('Searching Gmail messages', { exact: true }).waitFor();
-            // Sprout draws brand marks as inline SVG glyphs rather than images (sprout components/brand-icon.js Glyph).
             assert.equal(
               await activity
                 .locator('[data-brand="gmail"] svg')
@@ -248,7 +240,6 @@ test('chat readiness and relevant GitHub approvals', async t => {
                 fullPage: true,
               });
             f.state.tools[0].status = 'completed';
-            // Sprout gives each row a screen-reader status label (tool-activity.js statusText) instead of a visible "· Completed".
             await activity
               .getByRole('listitem')
               .locator('[data-slot="tool-status-label"]', { hasText: /^Completed$/ })
@@ -291,14 +282,12 @@ test('chat readiness and relevant GitHub approvals', async t => {
               .waitFor();
             f.state.tools[1].status = 'blocked';
             await notifyChange(f.page, workspace.id, 'ada', 'chat', id);
-            // The viewer is a workspace admin, whose denials name a changed resource rather than a missing grant (tool-labels.tsx).
             await activity
               .getByText(
                 'Access denied. Something this step used changed or isn’t available to this chat, such as a file, table or connected account. Ask again to retry.',
                 { exact: true },
               )
               .waitFor();
-            // A waiting connected-app call is approved inline under the reply, not in a panel above the chat.
             f.state.mcpAction = {
               id: '33333333-3333-4333-8333-333333333333',
               digest: id,
@@ -533,7 +522,6 @@ test('chat readiness and relevant GitHub approvals', async t => {
           await f.page.keyboard.type('Retry this chat');
           await f.page.keyboard.press('Enter');
           await f.page.waitForURL(/\/chat\/[\w-]+$/);
-          // Creation failed, so the message certainly was not sent (conversation-feedback.tsx).
           await f.page.getByText("Your message hasn't been sent. Try again.", { exact: true }).waitFor();
           assert.equal(
             await f.page.getByText('Packages unavailable').count(),
@@ -621,7 +609,6 @@ test('chat readiness and relevant GitHub approvals', async t => {
             f.state.batchStatus = 200;
             f.state.batches = [batch];
             await f.page.getByRole('button', { name: 'Check approvals', exact: true }).click();
-            // A pending batch is a chat card whose review opens in Canvas (cloud 51d9a255 #1053, features/chat/github-batches.tsx:96).
             await f.page.getByRole('button', { name: 'View GitHub changes', exact: true }).click();
             await f.page.getByRole('button', { name: 'Approve exact batch', exact: true }).waitFor();
             await f.page
@@ -648,7 +635,6 @@ test('chat readiness and relevant GitHub approvals', async t => {
             f.state.batches = [];
             f.state.tools = [{ id: toolId, tool: 'github.personal.propose', status: 'failed' }];
             await notifyChange(f.page, workspace.id, 'ada', 'chat', id);
-            // The chat card and its open Canvas review both carry this name; both must go.
             await f.page
               .getByRole('region', { name: 'GitHub approvals', exact: true })
               .first()

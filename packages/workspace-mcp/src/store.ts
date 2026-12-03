@@ -57,10 +57,6 @@ export function createStore(options: WorkspaceMcpOptions) {
   const cipher = mcpCredentialCipher(options.keyring);
   const workspaces = new WeakMap<AuthorizationTransaction, string>();
   const unlocked = new WeakSet<AuthorizationTransaction>();
-  // 'write' is for policy changes: who may use an integration, its lifecycle, credential, tools and selections.
-  // 'read' shares the workspace lock and takes no row lock, so it can never wait behind, or deadlock with, an action.
-  // 'action' also shares it, and takes each integration row it loads exclusively, which orders the claims and
-  // discovery saved for that integration without stopping the rest of the workspace.
   async function transaction<T>(
     workspaceId: string,
     operation: (tx: AuthorizationTransaction) => Promise<T>,
@@ -184,7 +180,6 @@ export function createStore(options: WorkspaceMcpOptions) {
       workspace: row.shared_with_workspace,
     };
   }
-  /** Checks, without decrypting, that everyone who can use the integration may send these secrets to its endpoint. */
   async function checkSecrets(tx: AuthorizationTransaction, row: IntegrationRow, credential: McpSecretCredential) {
     if (!options.secrets) throw new McpError('disabled');
     try {
@@ -193,7 +188,6 @@ export function createStore(options: WorkspaceMcpOptions) {
       throw new McpError('secret-denied');
     }
   }
-  /** Whether the workspace's storage has the hosted integration tables yet. */
   function hostedStorage(tx: AuthorizationTransaction) {
     return ((tx as { commonVersion?: number }).commonVersion ?? hostedStorageVersion) >= hostedStorageVersion;
   }
@@ -203,7 +197,6 @@ export function createStore(options: WorkspaceMcpOptions) {
       throw new McpError('credential-unavailable');
     return stored;
   }
-  /** Checks, without decrypting, that everyone who can use a hosted integration may give it the secrets it names. */
   async function checkHosted(
     tx: AuthorizationTransaction,
     row: IntegrationRow,
@@ -221,7 +214,6 @@ export function createStore(options: WorkspaceMcpOptions) {
       throw new McpError('secret-denied');
     }
   }
-  /** Why the saved secrets an integration sends cannot be used now, or null. Reads the secret list, not the credential. */
   async function secretProblem(tx: AuthorizationTransaction, row: IntegrationRow) {
     if (row.credential && row.auth_method === 'hosted') {
       const workspaceId = workspaces.get(tx);
@@ -315,8 +307,6 @@ export function createStore(options: WorkspaceMcpOptions) {
       `UPDATE ${table(tx, 'integrations')} SET authorization_epoch=authorization_epoch+1,descriptor_approved=false,refresh_claim=NULL,refresh_started_at=NULL WHERE id=$1`,
       [row.id],
     );
-    // Tools stay on, but a new account or audience must not inherit "run without asking" for anything that can
-    // change data, and the policy version bump retires every earlier approval.
     await tx.client.query(
       `UPDATE ${table(tx, 'tool_policies')} p SET policy_version=p.policy_version+1,standing_exception=COALESCE((
         SELECT (r.tool->'annotations'->>'readOnlyHint')='true' AND (r.tool->'annotations'->>'destructiveHint') IS DISTINCT FROM 'true'
@@ -367,9 +357,7 @@ export function createStore(options: WorkspaceMcpOptions) {
         ) ?? { version: 0, bindings: [] }
     );
   }
-  // Private chats expose every usable integration; version stays 0 so approvals survive unrelated integration changes, while per-binding epochs still guard each call.
   async function chatSelection(tx: AuthorizationTransaction, actor: HumanActor) {
-    // ponytail: first 20 integrations by creation (bindingsSchema cap); add per-chat narrowing when users need more.
     const rows = z
       .array(integrationRowSchema)
       .parse(

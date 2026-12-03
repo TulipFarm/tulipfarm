@@ -54,8 +54,6 @@ test(
         });
       });
       await page.goto(`${origin}/canvas-mock/chat/11111111-1111-4111-8111-111111111111?scenario=web`);
-      // Cloud 856d6a73 #1026 keeps tool progress in the transcript; its activity list opens from the progress line
-      // (features/chat/private-conversations.tsx:397, cloud ui tool-activity.tsx:155-166).
       const canvas = page.getByRole('region', { name: 'Conversation', exact: true });
       await canvas.getByRole('button', { name: /^Working… Searching the web/ }).click();
       const step = index =>

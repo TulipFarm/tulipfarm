@@ -14,7 +14,6 @@ await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 const published = () => ({ documentId: randomUUID(), revisionId: randomUUID() });
 
-/** A model that summarizes chats, and returns the given memory edits citing the member's latest message. */
 function model(edits = () => []) {
   const calls = [];
   return {
@@ -83,7 +82,6 @@ async function setup(t, client, { keepless = false } = {}) {
       'completed',
     );
   }
-  /** Closes the chat and runs its background maintenance with the given model. */
   async function close(id, selected) {
     await f.db.platform.query(
       `UPDATE ${f.table('tf_conversations')} SET activity_at=clock_timestamp()-interval '1 hour' WHERE id=$1`,
@@ -93,7 +91,6 @@ async function setup(t, client, { keepless = false } = {}) {
       `UPDATE ${f.table('tf_conversation_maintenance_sweep')} SET close_due_at=clock_timestamp(),scan_due_at=clock_timestamp(),close_after=NULL,scan_after=NULL`,
     );
     await maintenance.sweep(w.id);
-    // Work that restarts is queued again; run it until it settles.
     for (let attempt = 0; ; attempt++) {
       const jobs = [];
       await maintenance.dispatch(w.id, async value => jobs.push(value));

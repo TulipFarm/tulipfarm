@@ -11,7 +11,6 @@ import { registerCredits } from '../src/credits.ts';
 import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 
-// These tests assert workspace balances, so they fund work from the credit account as a billing extension would.
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 test("personal credit usage covers only the caller's own flows on shared agents", { timeout: 60000 }, async () => {
@@ -77,7 +76,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       );
       return id;
     };
-    // A scheduled run left from before agent schedules were removed still counts as its sponsor's spend.
     const scheduled = async person => {
       const id = randomUUID();
       await db.platform.query(
@@ -93,7 +91,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       connectionsPerPool: 3,
       resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(w) }),
     });
-    // Each call costs $0.001: 0.1 credit at the default price, with no rounding.
     const spend = async (flowId, activity, agentId, settle = true) => {
       const id = randomUUID();
       await runtime.transaction(w.id, { minimum: 1, maximum: stream.length }, tx =>

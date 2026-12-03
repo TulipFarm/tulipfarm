@@ -43,7 +43,6 @@ const perImage = (square, other) => ({
     high: { square: square * 4, portrait: other * 4, landscape: other * 4 },
   },
 });
-// One chat family per image API: Sonnet draws with OpenAI, Haiku with xAI, Opus with Gemini.
 const catalog = JSON.stringify({
   ...shipped,
   models: [
@@ -84,7 +83,6 @@ const catalog = JSON.stringify({
   ],
 });
 
-/** A PNG with a `caBX` chunk after IHDR, where PNG files carry C2PA content credentials. */
 async function signedPng(color = '#2a7') {
   const plain = Buffer.from(await png(16, 16, color));
   const data = Buffer.from('c2pa manifest store');
@@ -109,10 +107,6 @@ function memoryBytes() {
 
 const imageHosts = ['api.openai.com', 'api.x.ai', 'generativelanguage.googleapis.com'];
 
-/**
- * A chat whose model follows `script`, one entry per model step: a list of images.generate calls (run as one step),
- * or text. Image providers answer through `draw`, which sees the provider, the request and its signal.
- */
 async function setup(t) {
   const f = await conversationFixture();
   const keys = [
@@ -186,7 +180,6 @@ async function setup(t) {
     await attachments.upload(w.id, user, chatId, id, bytes);
     return id;
   };
-  /** Sends one message and starts its reply as the worker does; `reply` settles with the reply's outcome. */
   const send = async (chatId, script, familyId = 'claude-sonnet', text = 'Draw it.', parts = []) => {
     state.script = [...script];
     const sent = await f.store.send(w.id, w.userId, chatId, {
@@ -204,13 +197,11 @@ async function setup(t) {
     ).processConversationReply({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 });
     return { turnId: sent.turnId, reply };
   };
-  /** Sends one message and runs its reply to completion; returns the tool results the model saw, parsed. */
   const turn = async (chatId, script, familyId, text, parts) => {
     const from = state.chat.length;
     const sent = await send(chatId, script, familyId, text, parts);
     assert.equal(await sent.reply, 'completed');
     const last = state.chat.at(-1);
-    // The last request carries every tool result of the turn, in order.
     return {
       turnId: sent.turnId,
       requests: state.chat.slice(from),
@@ -237,7 +228,6 @@ async function setup(t) {
     );
   const membership = async () =>
     (await f.db.platform.query(`SELECT id FROM ${f.table('tf_memberships')} WHERE user_id=$1`, [w.userId])).rows[0].id;
-  /** What a direct images.generate call needs: deps over plain workspace transactions and a chat-like context. */
   const direct = async () => {
     const transaction = operation => f.runtime.transaction(w.id, commonCompatibility, operation);
     const chosen = await transaction(tx =>
@@ -313,8 +303,6 @@ test(
       `pending before the first image: ${pendingSeen}`,
     );
 
-    // C2PA bytes are kept: each saved file is one of the provider's answers, unchanged. Images run concurrently, so
-    // which answer lands on which index is not fixed.
     const expected = [await signedPng('#a22'), await signedPng('#22a')].map(bytes => bytes.toString('base64'));
     const saved = [];
     for (const image of result.images) {
@@ -343,7 +331,6 @@ test(
       })),
     );
 
-    // The card reads the generation rows: saved after the call.
     const history = await f.store.history(f.w.id, f.w.userId, chatId);
     const receipt = history.messages.flatMap(message => message.tools ?? []).find(t => t.tool === 'images.generate');
     assert.deepEqual(
@@ -351,7 +338,6 @@ test(
       result.images.map(image => ({ index: image.index, id: image.id, state: 'saved' })),
     );
 
-    // Each image held the most it can cost and settled at the provider price, $0.06, in the chat's flow.
     const usage = await f.imageUsage();
     assert.equal(usage.length, 2);
     for (const row of usage) {
@@ -372,7 +358,6 @@ test(
 
 test('an image for a named channel uses its preset and is checked against its media rules', async t => {
   const f = await setup(t);
-  // The provider answers a square JPEG for a square request and, as xAI and Gemini may, a 2:3 PNG for a portrait.
   f.state.draw = async request =>
     openAiImage(
       request.body.size === '1024x1024'
@@ -389,9 +374,6 @@ test('an image for a named channel uses its preset and is checked against its me
   ];
   const { results } = await f.turn(chatId, [...calls.map(call => [call]), 'Done.']);
 
-  // Instagram's default preset is square, since every model's portrait is narrower than Instagram's 4:5; the feed
-  // portrait is an explicit choice. Instagram takes only JPEG, so that is what is asked for. X takes PNG, so its
-  // images stay PNG, at X's landscape preset.
   assert.deepEqual(
     f.state.images.map(request => [request.body.size, request.body.output_format]),
     [
@@ -429,7 +411,6 @@ test("a generated image outside its channel's ratio is reported, and calls witho
   );
   assert.deepEqual(portrait.images[0].channel, { name: 'instagram', usable: false, problems: ['image-aspect-ratio'] });
   assert.match(portrait.instruction, /does not meet instagram's media rules \(image-aspect-ratio\)/);
-  // A repeat returns the stored image, checked again, with no second provider call.
   const calls = f.state.images.length;
   const again = await generateImageOutputs(
     deps,
@@ -527,7 +508,6 @@ test('Gemini sends a generateContent call and settles at its token rates', async
   assert.equal(results[0].images[0].state, 'saved');
   assert.equal(results[1].error, 'image-edit-unsupported', 'Nano Banana is not configured for edits here');
   const [usage] = await f.imageUsage();
-  // 10 input tokens at $0.30/M and 1290 output tokens at $30/M.
   assert.equal(usage.provider_pico_usd, String(10 * 300000 + 1290 * 30000000));
 });
 
@@ -638,7 +618,6 @@ test('a provider refusal is not charged and returns no provider text', async t =
   assert.deepEqual(await f.rows(`SELECT id FROM ${f.table('tf_files')} WHERE kind='file'`), []);
 });
 
-/** Resolves once `check` returns a truthy value, polling the database-backed state every 50ms. */
 async function until(check, ms = 20000) {
   const deadline = Date.now() + ms;
   for (;;) {
@@ -649,10 +628,6 @@ async function until(check, ms = 20000) {
   }
 }
 
-/**
- * A provider request that waits for its signal. One left running past `lateMs` answers with an image anyway, as a
- * provider does when nothing cancels the request.
- */
 const hang = (signal, bytes, aborted, lateMs = 8000) =>
   new Promise((resolve, reject) => {
     const late = setTimeout(() => resolve(openAiImage(bytes)), lateMs);
@@ -682,7 +657,6 @@ test(
     await until(async () => calls === 3 && (await f.generations()).some(row => row.state === 'saved'));
     await f.store.cancel(f.w.id, f.w.userId, chatId, turnId, { commandId: randomUUID(), expectedGeneration: 0 });
     await reply;
-    // Long enough for a request nothing cancelled to answer late.
     await until(async () => (await f.generations()).every(row => row.state !== 'pending'), 12000).catch(() => {});
 
     assert.equal(aborted.length, 2, 'Stop aborts both unfinished provider requests');
@@ -700,7 +674,6 @@ test(
       files.map(row => row.id),
       generations.filter(row => row.state === 'saved').map(row => row.id),
     );
-    // The saved image keeps its card on the stopped turn.
     const history = await f.store.history(f.w.id, f.w.userId, chatId);
     const tool = history.messages.flatMap(message => message.tools ?? []).find(t => t.tool === 'images.generate');
     assert.deepEqual(tool?.images?.map(image => image.state).sort(), ['cancelled', 'cancelled', 'saved']);
@@ -708,8 +681,6 @@ test(
 );
 
 test('two overlapping calls of one origin never take it past eight images', { timeout: 120000 }, async t => {
-  // A chat step runs one changing tool at a time, so two calls of one origin overlap only across attempts: a stale
-  // attempt still generating while the next attempt of the turn runs.
   const f = await setup(t);
   f.state.draw = async () => openAiImage(await signedPng());
   const { deps, context } = await f.direct();
@@ -724,10 +695,6 @@ test('two overlapping calls of one origin never take it past eight images', { ti
   assert.equal(f.state.images.length, 8);
 });
 
-/**
- * Starts a call whose worker dies mid-image: `saved` decides whether the image reached Files first. The call never
- * returns; its rows are then made older than the stale window.
- */
 async function crashed(f, deps, context, prompt, saved) {
   let reached = false;
   f.state.draw = async () => {
@@ -880,7 +847,6 @@ test('a repeated call returns the stored files without a second provider call or
   assert.deepEqual(first.images.map(image => image.state).sort(), ['failed', 'saved']);
   assert.equal(f.state.images.length, 2);
 
-  // A failed image is tried again; the saved one is returned as it is.
   const second = await run();
   assert.deepEqual(
     second.images.map(image => image.state),
@@ -892,7 +858,6 @@ test('a repeated call returns the stored files without a second provider call or
   );
   assert.equal(f.state.images.length, 3);
 
-  // With every image saved, a repeat makes no provider call and no charge.
   const charged = (await f.imageUsage()).length;
   const third = await run();
   assert.deepEqual(third.images, second.images);

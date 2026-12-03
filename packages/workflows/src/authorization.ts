@@ -14,7 +14,6 @@ import type { WorkflowRuntime } from './service.ts';
 import { recordRecommendationChange, recommendationsInstalled } from '@tulipfarm/workspace-storage/recommendations';
 
 export type WorkflowTransaction = AuthorizationTransaction & { commonVersion: number };
-/** The common migration that gives workflows a list of triggers; workflow code reads only that shape. */
 export const workflowTriggersCommonVersion = 48;
 export const workflowActiveSponsorshipCommonVersion = 61;
 export const workflowCompatibility = Object.freeze({
@@ -96,7 +95,6 @@ export async function requireSponsor(tx: WorkflowTransaction, workflowId: string
   await requireGrant(tx, sponsor.sponsor_membership_id, workflowId, 'invoke');
   return sponsor;
 }
-// Every workflow transaction holds the workspace authorization lock, so clock_timestamp() orders audit rows by lock order, unlike now().
 export async function auditWorkflow(
   tx: AuthorizationTransaction,
   actorId: string,
@@ -134,10 +132,8 @@ export async function auditWorkflow(
   }
 }
 export type AutomaticDisable = `workflow.disable.${DisabledReason}`;
-// The latest activation-state change explains a disabled workflow; a later activation, disable, or sponsor change supersedes it.
 export const disabledReasonColumn = (tx: AuthorizationTransaction, alias: string) =>
   `CASE WHEN NOT ${alias}.enabled AND ${alias}.active_revision IS NOT NULL THEN (SELECT CASE e.operation ${disabledReasonSchema.options.map(reason => `WHEN 'workflow.disable.${reason}' THEN '${reason}'`).join(' ')} END FROM ${table(tx, 'tf_audit_events')} e WHERE e.subject_id=${alias}.id AND (e.operation IN ('workflow.activate','workflow.sponsor') OR e.operation LIKE 'workflow.disable%') ORDER BY e.created_at DESC LIMIT 1) END AS "disabledReason"`;
-// Unattended triggers stop like a manual disable: open clients see a new generation and the audit trail names the reason.
 export async function disableAutomatically(
   tx: AuthorizationTransaction,
   workflowId: string,

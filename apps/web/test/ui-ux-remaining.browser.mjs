@@ -18,7 +18,6 @@ const server = spawn(
   ['test/serve-built-app.mjs', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
   {
     cwd: process.env.UI_APP_ROOT ?? new URL('..', import.meta.url),
-    // The Help page shows its contact section only when a support address is configured.
     env: { ...process.env, VITE_SUPPORT_EMAIL: 'hello@tulipfarm.ai' },
     stdio: 'ignore',
   },
@@ -79,7 +78,6 @@ const definition = {
   tableName: `r_${rid.replaceAll('-', '')}`,
   fields: [field],
 };
-// The table page reads the applied definition in its current format.
 const appliedTable = {
   formatVersion: 2,
   id: rid,
@@ -128,7 +126,6 @@ const agent = {
     },
   ],
 };
-// Task summaries carry delegation fields since cloud aed31db6 (#803), packages/agents/src/task-contracts.ts:52.
 const task = {
   id: taskId,
   generation: 1,
@@ -441,7 +438,6 @@ try {
     }
     await visit('/acme/agents/new');
     if (!baseline) {
-      // Actions sit on the builder's Access step, chosen from a select on narrow screens.
       const steps = page.getByRole('combobox', { name: 'Setup section', exact: true });
       const tab = page.getByRole('tab', { name: /Access/ }).first();
       await steps.or(tab).first().waitFor();
@@ -474,7 +470,6 @@ try {
     await visit('/acme/skills');
     await shot('skills');
     if (!baseline) {
-      // The skills list shows workspace skills only; each name opens its review page.
       await page
         .getByRole('table', { name: 'Workspace skills', exact: true })
         .getByRole('link', { name: skill.definition.name, exact: true })
@@ -522,7 +517,6 @@ try {
       await page.getByRole('combobox', { name: 'Field', exact: true }).waitFor();
     }
     await visit(`/acme/tables/${rid}/edit`);
-    // Field changes happen in chat, so the edit page points there.
     if (!baseline) await page.getByRole('link', { name: 'Change fields in chat', exact: true }).waitFor();
     await shot('schema-label');
     await visit('/acme/settings');
@@ -530,7 +524,6 @@ try {
     await visit('/acme/settings/models');
     await shot('models');
     await visit('/acme/grants');
-    // Table access lists each table's access; teams and members hold the editable policies.
     await page.getByRole('heading', { name: 'Table access', level: 1 }).waitFor();
     await shot('permissions');
     await visit(`/acme/chat/${cid}`);
@@ -547,7 +540,6 @@ try {
     }
     longMember = true;
     await visit('/acme/members');
-    // Role changes sit in each member's action menu and open a confirmation dialog.
     await page.getByRole('button', { name: /^Actions for International customer support coordinator/ }).click();
     await page.getByRole('menuitem', { name: /^Make International customer support coordinator .* an admin$/ }).click();
     if (!baseline) {

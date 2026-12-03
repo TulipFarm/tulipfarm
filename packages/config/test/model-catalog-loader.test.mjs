@@ -22,7 +22,6 @@ const file = catalog => {
 };
 test.after(() => rmSync(scratch, { recursive: true, force: true }));
 
-// Plan models need no key and are always served; the frozen bundle ids predate them, so that test leaves them out.
 const shipped = JSON.parse(readFileSync(shippedModelCatalogPath, 'utf8'));
 const plansOff = {
   MODEL_CATALOG: JSON.stringify({

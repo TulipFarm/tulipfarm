@@ -6,7 +6,6 @@ import { appRole } from './grants.ts';
 import { readOperation, type AppOperation } from './operations.ts';
 import { failed, rows, table, type AppTransaction } from './sql.ts';
 
-/** A published, immutable copy of a private app's pages. */
 export type AppVersion = {
   readonly id: AppVersionId;
   readonly appId: AppId;
@@ -18,20 +17,13 @@ export type AppVersion = {
 };
 
 export type AppVersionList = {
-  /** The generation a publish or restore must name to replace what this list shows. */
   readonly generation: AppGeneration;
   readonly versions: AppVersion[];
 };
 
 export type AppReferenceKind = 'table' | 'field' | 'file' | 'workflow' | 'agent';
-/** A workspace record a definition names, as `<kind>:<id>`. */
 export type AppReference = `${AppReferenceKind}:${string}`;
 
-/**
- * A publish or restore either makes a new live version or changes nothing. A failed check carries every issue to
- * fix; `superseded` means another publish or restore went first, and `stale-draft` that the draft changed since the
- * editor reviewed it.
- */
 export type AppVersionResult =
   | { readonly ok: true; readonly operation: AppOperation; readonly version: AppVersion }
   | { readonly ok: false; readonly failure: AppFailure; readonly issues: AppDefinitionIssue[] };
@@ -40,7 +32,6 @@ type Request = {
   readonly appId: AppId;
   readonly requestId: string;
   readonly requestedBy: MembershipId;
-  /** The generation the editor last saw in the version list. */
   readonly generation: number;
 };
 
@@ -68,7 +59,6 @@ const versionColumns = (tx: AppTransaction) =>
   `v.id, v.app_id, v.number, v.digest, v.published_by, v.created_at,
    v.id IS NOT DISTINCT FROM (SELECT live_version_id FROM ${table(tx, 'tf_apps')} WHERE id = v.app_id) AS live`;
 
-/** The retained versions, newest first, and the generation that fences the next publish or restore. */
 export async function listAppVersions(tx: AppTransaction, appId: AppId): Promise<AppVersionList> {
   const [app] = await rows<{ release_generation: string }>(
     tx,
@@ -83,12 +73,10 @@ export async function listAppVersions(tx: AppTransaction, appId: AppId): Promise
   return { generation: Number(app?.release_generation ?? 0) as AppGeneration, versions: found.map(versionOf) };
 }
 
-/** The live version's pages, which viewers see. */
 export async function readLiveDefinition(tx: AppTransaction, appId: AppId): Promise<AppDefinition | null> {
   return (await readLiveVersion(tx, appId))?.definition ?? null;
 }
 
-/** The live version's id and pages, or null before the first publish. */
 export async function readLiveVersion(
   tx: AppTransaction,
   appId: AppId,
@@ -102,10 +90,6 @@ export async function readLiveVersion(
   return row ?? null;
 }
 
-/**
- * Records references a version names that no longer exist and returns the ones recorded for the first time, so a
- * caller tells editors about each broken reference once.
- */
 export async function recordBrokenReferences(
   tx: AppTransaction,
   versionId: string,
@@ -122,7 +106,6 @@ export async function recordBrokenReferences(
   ).map(({ reference }) => reference);
 }
 
-/** Publishes the saved draft as the next numbered version and makes it live at once. */
 export async function publishAppVersion(
   tx: AppTransaction,
   input: Request & { readonly revision: number },
@@ -140,7 +123,6 @@ export async function publishAppVersion(
   });
 }
 
-/** Publishes a copy of a retained version as the next numbered version. Grants are not part of a version. */
 export async function restoreAppVersion(
   tx: AppTransaction,
   input: Request & { readonly versionId: AppVersionId },
@@ -166,11 +148,6 @@ const refused = (code: AppFailureCode, message: string, issues: AppDefinitionIss
 const invalid = (issues: AppDefinitionIssue[]) =>
   refused('definition-invalid', 'Fix the listed issues, then publish', issues);
 
-/**
- * Checks the definition, then claims the next generation only if it is still the one the editor saw. A concurrent
- * publish or restore that claimed it first makes this one `superseded`; the row lock the claim takes orders version
- * numbers. A repeated request returns the version it made.
- */
 async function admitVersion(
   tx: AppTransaction,
   request: Request,
@@ -253,7 +230,6 @@ async function repeated(tx: AppTransaction, request: Request): Promise<AppVersio
   return { ok: true, operation: (await readOperation(tx, row.id as AppOperationId))!, version: versionOf(version) };
 }
 
-/** Every workspace record the definition names, with the first place it names it. */
 export function appDefinitionReferences(definition: AppDefinition): { reference: AppReference; path: string }[] {
   const found = new Map<AppReference, string>();
   const add = (reference: AppReference, path: string) => {
@@ -279,7 +255,6 @@ export function appDefinitionReferences(definition: AppDefinition): { reference:
   return [...found].map(([reference, path]) => ({ reference, path }));
 }
 
-/** Field IDs a table query names in its filter, sort, selection, grouping or metrics. */
 function queryFieldIds(query: unknown): string[] {
   const ids: string[] = [];
   const visit = (value: unknown, key?: string) => {
@@ -293,7 +268,6 @@ function queryFieldIds(query: unknown): string[] {
   return ids;
 }
 
-/** The records the definition names that no longer exist, as issues at the place the definition uses them. */
 export async function missingAppReferences(
   tx: AppTransaction,
   definition: AppDefinition,
@@ -311,7 +285,6 @@ export async function missingAppReferences(
     });
 }
 
-/** The references that name a table, field, file, workflow or agent that no longer exists. */
 export async function absentReferences(
   tx: AppTransaction,
   references: readonly AppReference[],
@@ -342,7 +315,6 @@ export async function absentReferences(
   return new Set(references.filter(reference => !live.has(reference)));
 }
 
-/** JSON with sorted object keys, so the same pages always store and digest the same way. */
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   if (value && typeof value === 'object')

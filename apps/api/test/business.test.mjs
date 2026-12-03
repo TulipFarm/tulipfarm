@@ -23,7 +23,6 @@ import { registerWorkspaces } from '../src/workspaces.ts';
 import { authConfig } from '../src/auth.ts';
 import { createSecretBody } from '../src/secrets-contracts.ts';
 
-// The app serves the shipped model catalog, which needs a provider key.
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 
 test('expected-session admission stops legacy reads and writes before validation or services', async t => {

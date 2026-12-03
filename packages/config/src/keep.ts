@@ -4,7 +4,6 @@ export type KeepConfiguration =
   | { readonly status: 'not_configured' }
   | { readonly status: 'configured'; readonly endpoint: URL; readonly token: string | undefined };
 
-/** Where the optional Keep memory service runs. Unset KEEP_ENDPOINT is `not_configured`; an invalid one fails. */
 export function keepConfiguration(env: NodeJS.ProcessEnv = process.env): KeepConfiguration {
   loadSecretFiles(env, ['KEEP_TOKEN']);
   const value = env.KEEP_ENDPOINT?.trim();

@@ -156,7 +156,6 @@ export function registerIntegrations(
         logLevel: 'silent',
         schema: schema('createIntegrationV1', workspaceParams, integrationMetadataSchema, createIntegrationSchema),
       },
-      // Team integrations are retired; members connect GitHub with their own sign-in.
       () => {
         throw new IntegrationError('retired');
       },

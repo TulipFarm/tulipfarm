@@ -3,10 +3,6 @@ import type { AuthorizationTransaction, HumanActor } from '@tulipfarm/access';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import type { BlockedReason, Origin } from './contracts.ts';
 
-/**
- * Whether `membershipId` may still invoke the Workflow, as `workflows/src/service.ts` checks before an effect.
- * Injected so `@tulipfarm/social` need not depend on `@tulipfarm/workflows`, which will depend on it.
- */
 export type WorkflowGrantCheck = (
   tx: AuthorizationTransaction,
   membershipId: string,
@@ -31,10 +27,6 @@ const runSchema = z.object({
   current_sponsorship_id: z.uuid().nullable(),
 });
 
-/**
- * The origin check before every mutating step: may this variant still act, and for whom (PRODUCT 22)? The
- * sponsor is the approver for a chat or task post, and the run's sponsor or initiating member for a Workflow.
- */
 export function createOriginCheck(options: { workflowGrant?: WorkflowGrantCheck } = {}) {
   async function currentMember(tx: AuthorizationTransaction, membershipId: string | null) {
     if (!membershipId) return null;
@@ -66,7 +58,6 @@ export function createOriginCheck(options: { workflowGrant?: WorkflowGrantCheck 
       return sponsor ? { sponsor } : { blocked: 'sponsor-removed' };
     }
     if (origin.kind === 'task') {
-      // A task has no cancelled status; `failed` is how a task stops for good.
       const task = taskSchema.optional().parse(
         (
           await tx.client.query(
@@ -108,7 +99,6 @@ export function createOriginCheck(options: { workflowGrant?: WorkflowGrantCheck 
     )
       return { blocked: 'origin-revoked' };
     if (!run.membership_id || run.user_id === null) return { blocked: 'sponsor-removed' };
-    // Without the Workflow grant check, a Workflow post cannot act.
     if (!options.workflowGrant || !(await options.workflowGrant(tx, run.membership_id, run.workflow_id)))
       return { blocked: 'origin-revoked' };
     return { sponsor: { kind: 'human', userId: run.user_id, membershipId: run.membership_id } };

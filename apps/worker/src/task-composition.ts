@@ -114,7 +114,6 @@ export function createTaskComposition(
     browser,
     codingRuns,
   );
-  /** When a run ends, its browser saves its logins back as the run's owner and closes. */
   async function endTaskBrowser(workspaceId: string, taskId: string) {
     if (!browser) return;
     const sessionId = browserSessionId(workspaceId, { runId: taskId });
@@ -140,11 +139,9 @@ export function createTaskComposition(
       await mcp?.(runtime).recover(workspaceId);
       await tasks.process(workspaceId, taskId);
       const next = await progress(workspaceId, taskId);
-      // A failed close fails the step, which retries until the run's browser has closed.
       if (next.kind === 'terminal') await endTaskBrowser(workspaceId, taskId);
       return next;
     } catch {
-      // Database and provider failures can contain private inputs. Temporal stores errors.
       throw new Error('task-step-unavailable');
     }
   }

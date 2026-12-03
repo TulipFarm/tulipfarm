@@ -21,6 +21,7 @@ before bumping. Keep its name-wide `minimumReleaseAgeExclude` entry in `pnpm-wor
   dropdowns. Oxlint enforces these rules.
 - Define loading, empty, success, and error behavior for UI changes.
 - Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
+- Code comments are banned by lint (`tulipfarm/no-comments`); only compiler/linter directives and shebangs are permitted. Record non-obvious architectural decisions in `docs/adr/`.
 - Keep secrets in configuration, never in source or docs.
 
 ## Domain terms

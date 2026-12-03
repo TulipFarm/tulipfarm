@@ -52,7 +52,6 @@ const validTimeZone = (timeZone: string | undefined) => {
   }
 };
 
-/** Names for the models usage rows carry: by catalog id, served or not, by route id, and plan models. */
 function modelNames(ids: readonly string[]) {
   const catalog = loadModelCatalog();
   const known = new Map<string, { name: string; vendor: string | null }>();
@@ -65,17 +64,11 @@ function modelNames(ids: readonly string[]) {
     const plan = planModelOfFamily(id);
     if (served) labels[id] = { name: served.name, vendor: served.vendor };
     else if (plan) labels[id] = { name: planModelName(plan.model), vendor: known.get(plan.model)?.vendor ?? null };
-    // A model the catalog no longer lists, such as a retired one, still reads as a name rather than an id.
     else if (id !== 'unknown') labels[id] = { name: planModelNameFromId(id), vendor: null };
   }
   return labels;
 }
 
-/**
- * The catalog model one model's usage groups under, however it was paid and whichever route served it. Calls record
- * the id of the route they billed under, such as `gpt-6-sol` or `gpt-6-sol-openai`, a plan model id or a plan family
- * id; each maps to the metered catalog model with the same provider model. Ids nothing matches stay as they are.
- */
 export function canonicalModels(env: NodeJS.ProcessEnv = process.env) {
   const served = loadModelCatalog(env);
   const models = served.catalog.models;
@@ -101,14 +94,12 @@ export function canonicalModels(env: NodeJS.ProcessEnv = process.env) {
     if (family) return models.some(candidate => candidate.id === family) ? canonical(family) : family;
     const plan = planModelOfFamily(id);
     if (plan) return metered(plan.model) ?? id;
-    // A route id whose deployment is no longer served, with its provider suffix when two routes shared a model.
     const [, base, provider] = /^(.+?)-([a-z]+)(?:-\d+)?$/.exec(id) ?? [];
     return metered(id) ?? (base && provider && providers.has(provider) ? metered(base) : undefined) ?? id;
   };
   return canonical;
 }
 
-// Admins see every agent's name. Members see names only for agents they can still read; others show unnamed.
 async function agentNames(tx: AuthorizationTransaction, ids: readonly string[], reader: string | null) {
   if (!ids.length) return {};
   const predicate = reader ? `AND ${definitionGrantPredicate(tx, 'agent', 'a.id', '$2', "'read'")}` : '';
@@ -125,10 +116,6 @@ async function agentNames(tx: AuthorizationTransaction, ids: readonly string[], 
   return Object.fromEntries(rows.flatMap(row => (row.display_name ? [[row.id, row.display_name]] : [])));
 }
 
-/**
- * The workspace's model usage explorer: every metered call grouped, filtered and totalled as asked. Admins see every
- * member's usage; members see their own in full and other members' credit spend as one "others" total.
- */
 export function registerUsage(
   app: FastifyInstance,
   dependencies: {

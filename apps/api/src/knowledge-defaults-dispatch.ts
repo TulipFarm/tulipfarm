@@ -29,10 +29,6 @@ export async function startDefaultKnowledgeWorkflow(
   }
 }
 
-/**
- * Integration services record intents before the defaults service exists, so starts bind late.
- * A missed start is recovered by the due-work sweep.
- */
 export function defaultKnowledgeStarter(app: FastifyInstance, temporal?: ReturnType<typeof createTemporalClient>) {
   let service: Pick<DefaultKnowledge, 'due'> | undefined;
   async function start(workspaceId: string) {

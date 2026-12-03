@@ -52,11 +52,9 @@ export const createBody = z.strictObject({
 export const updateBody = z
   .strictObject({ title: title.optional(), slug: appSlugSchema.optional() })
   .refine(body => body.title !== undefined || body.slug !== undefined, { error: 'Change the title or the slug' });
-/** A view of one table for the app: the fields it shows, the rows its predicate reaches, and what the app may do. */
 export const dataViewBody = dataViewDraftSchema.omit({ appId: true }).extend({ requestId });
 export const grantBody = z.strictObject({ role: z.enum(['use', 'edit']) });
 export const filesQuery = z.strictObject({ path: appFilePathSchema.optional() });
-/** From a private app's version list. When given, a publish or restore that another one overtook fails. */
 const generation = z.int().min(0).optional();
 export const publicPublishBody = z.strictObject({ requestId, buildId: buildIdSchema });
 export const privatePublishBody = z.strictObject({ requestId, revision: z.int().min(0), generation });
@@ -68,7 +66,6 @@ export const nameBody = z.strictObject({ requestId, name: z.string().max(80) });
 export const approvalBody = z.strictObject({
   requestId,
   decision: z.enum(['approve', 'reject']),
-  /** Credit units as a decimal string, because the limit can exceed a safe JSON number. */
   monthlyLimitUnits: z
     .string()
     .regex(/^\d{1,40}$/)
@@ -76,7 +73,6 @@ export const approvalBody = z.strictObject({
     .optional(),
 });
 
-/** `workspace`, `member:<membership id>` or `team:<team id>`, the same keys the grants table uses. */
 export function parseGrantee(key: string): AppGrantee | null {
   if (key === 'workspace') return { kind: 'workspace' };
   const [kind, id] = key.split(':');
@@ -86,10 +82,8 @@ export function parseGrantee(key: string): AppGrantee | null {
   return null;
 }
 
-/** A failure the route answers with instead of throwing a server error. */
 export class AppRouteFailure extends Error {
   readonly failure: Pick<AppFailure, 'code' | 'message'>;
-  /** What to fix in a private app's pages before it can publish. */
   readonly issues: AppDefinitionIssue[];
   constructor(failure: Pick<AppFailure, 'code' | 'message'>, issues: AppDefinitionIssue[] = []) {
     super(failure.message);
@@ -128,7 +122,6 @@ const approvalView = (approval: AppApproval) =>
       }
     : approval;
 
-/** `sitesDomain` is the domain public apps are served under, or null when this server cannot publish them. */
 export function appSummaryView(app: AppRecord, role: AppRole | null, sitesDomain: string | null) {
   return {
     id: app.id,
@@ -163,7 +156,6 @@ export function appDetailView(
   };
 }
 
-/** `teamNames` holds the name of every team the grants name; team grants cascade with their team. */
 export const grantView = (grant: AppGrant, teamNames: ReadonlyMap<string, string>) => ({
   grantee:
     grant.grantee.kind === 'team' ? { ...grant.grantee, name: teamNames.get(grant.grantee.teamId)! } : grant.grantee,
@@ -179,7 +171,6 @@ export const buildView = (build: AppBuild) => ({
   ...build.status,
 });
 
-/** A private app's version in the release list's shape. A version is ready the moment it is published. */
 export const versionView = (version: AppVersion) => ({
   id: version.id,
   number: version.number,
@@ -190,7 +181,6 @@ export const versionView = (version: AppVersion) => ({
   createdAt: version.publishedAt,
 });
 
-/** A data view with its share and approval. `blockers` lists what stops it serving now; a view with none is serving. */
 export const dataViewView = ({ appId: _appId, createdAt, sharedAt, approvedAt, ...view }: DataViewEntry) => ({
   ...view,
   createdAt: createdAt.toISOString(),

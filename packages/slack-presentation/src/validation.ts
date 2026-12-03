@@ -4,14 +4,12 @@ import { blockSurfaces, type SlackSurface } from './surfaces.ts';
 function isSurface(value: unknown): value is SlackSurface {
   return validateSurface(value);
 }
-/** The message stays fixed for callers that match it; `reason` says which rule failed, for the model to fix. */
 export class SlackPayloadError extends Error {
   constructor(readonly reason = 'The payload does not match Slack Block Kit.') {
     super('slack-payload-invalid');
   }
 }
 
-/** Finds the first block that fails the Block Kit schema, so the error names it. */
 function schemaReason(value: unknown) {
   const surface = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
   const view = surface.view && typeof surface.view === 'object' ? (surface.view as Record<string, unknown>) : {};

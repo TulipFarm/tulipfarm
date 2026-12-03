@@ -3,10 +3,6 @@ import type { FastifyInstance } from 'fastify';
 import type { HostHeaderPublisher } from '@tulipfarm/apps/host-header-publisher';
 import { errorAttributes } from '@tulipfarm/observability';
 
-/**
- * Answers `<name>.<domain>` from the built-in publisher before any shell route, header or session hook runs, so
- * app pages never carry the shell's cookies or policies.
- */
 export function routeAppSites(
   app: FastifyInstance,
   options: { readonly publisher: HostHeaderPublisher; readonly domain: string },

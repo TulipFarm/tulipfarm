@@ -64,10 +64,6 @@ function classify(error: unknown): [Status, string] {
   return [503, 'secrets-unavailable'];
 }
 
-/**
- * Settings and request-form routes. The API encrypts but never decrypts. No route logs its body, and none
- * is cached, because create, replace and submit carry values (P9, P21).
- */
 export function registerSecrets(
   app: FastifyInstance,
   auth: SecretsHttpAuth,
@@ -92,7 +88,6 @@ export function registerSecrets(
       sessions.set(request, session.user.id);
     });
     routes.setErrorHandler((error, _request, reply) => {
-      // Validation details could echo a value, so every input error reads the same (P9).
       if (error instanceof z.ZodError || (typeof error === 'object' && error !== null && 'validation' in error))
         return reply.code(400).send({ error: 'invalid-secret' });
       if (requestBoundaryError(error, reply)) return;
@@ -246,7 +241,6 @@ export function registerSecrets(
     );
 
     const requests = '/workspaces/:workspaceId/secret-requests/:requestId';
-    // A task waiting on the form continues once its owner answers; worker recovery covers a missed wake.
     const wake = async (workspaceId: string, user: string, requestId: string) => {
       if (!wakeTask) return;
       const origin = await service.requests.origin(workspaceId, user, requestId);

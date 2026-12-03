@@ -12,7 +12,6 @@ export const slackResolveSchema = z.strictObject({
     .refine(value => value.replace(/^[#@]/, '').trim().length > 0),
 });
 export type SlackResolve = z.infer<typeof slackResolveSchema>;
-// A denial the requester can fix in Slack; tools return its code and instruction to the model.
 export abstract class SlackChannelAccessError extends AccessDenied {
   abstract readonly code: string;
   abstract readonly instruction: string;

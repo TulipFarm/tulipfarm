@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { tableQueryRequestSchema, tableQuerySchema } from './query.ts';
 
-/** Browser-safe contract for natural-language table search. Translation never executes the row or summary query. */
 export const translationLimits = { promptCharacters: 2000, choices: 6, messageCharacters: 500 } as const;
 
 const validTimezone = (value: string) => {
@@ -48,7 +47,6 @@ export const translationUnsupportedSchema = z.object({
   status: z.literal('unsupported'),
   message,
 });
-/** A finished translation. Only `query` may be submitted, and the browser still executes it through `POST /query`. */
 export const tableQueryTranslationResultSchema = z.discriminatedUnion('status', [
   translatedQuerySchema,
   translationClarificationSchema,
@@ -56,7 +54,6 @@ export const tableQueryTranslationResultSchema = z.discriminatedUnion('status', 
 ]);
 export type TableQueryTranslationResult = z.infer<typeof tableQueryTranslationResultSchema>;
 
-/** Receipt recovery adds states with no result: still running, failed, or provider outcome unknown. */
 export const translationProgressSchema = z.object({
   requestId: z.uuid(),
   status: z.enum(['pending', 'failed', 'uncertain']),

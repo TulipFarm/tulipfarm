@@ -98,7 +98,6 @@ test('chat integration links preserve the chat and recover from status failures'
           if (path.endsWith('/messages')) await state.historyGate?.promise;
           state.requests.push(path);
           if (path === '/v1/user/visit') return route.fulfill({ json: { firstSession: false } });
-          // The shell remembers the opened workspace (cloud a5272032 #972, pages/workspace.tsx:358); the chat starts no write.
           if (path === `/v1/workspaces/${workspace.slug}/last-used`) return route.fulfill({ status: 204 });
           if (!['GET', 'OPTIONS'].includes(request.method())) state.writes.push(path);
           let json;
@@ -180,7 +179,6 @@ test('chat integration links preserve the chat and recover from status failures'
             1,
             'Google tool links share one status read',
           );
-          // The workspace shell's reauthorization banner reads every provider once; the chat links add no reads of their own.
           for (const provider of ['github/accounts', 'slack/status', 'atlassian/accounts'])
             assert.ok(
               state.requests.filter(path => path.endsWith(`/${provider}`)).length <= 1,
@@ -196,7 +194,6 @@ test('chat integration links preserve the chat and recover from status failures'
           const popupPromise = page.waitForEvent('popup');
           await page.keyboard.press('Enter');
           const popup = await popupPromise;
-          // Google's link opens Gmail's own page on its Accounts tab, keeping the way back to the chat.
           await popup
             .getByRole('tabpanel', { name: 'Accounts' })
             .getByRole('button', { name: 'Connect Gmail', exact: true })
@@ -230,7 +227,6 @@ test('chat integration links preserve the chat and recover from status failures'
           );
           const beforeRetry = state.requests.length;
           await region.getByRole('button', { name: 'Check Google integration again' }).click();
-          // The failed retry must finish before the service recovers, or it would already succeed.
           while (!state.requests.slice(beforeRetry).some(path => path.endsWith('/google-workspace'))) await delay(50);
           await region.getByRole('alert').waitFor();
           await page.waitForFunction(
@@ -287,7 +283,6 @@ test('chat integration links preserve the chat and recover from status failures'
             0,
             'assistant prose cannot invent integration actions',
           );
-          // The workspace shell's reauthorization banner reads each provider once (cloud reauthorization-banner.tsx:26-29); the chat adds none.
           assert.ok(
             state.requests.filter(path => path.endsWith('/google-workspace')).length <= 1,
             'unrelated chats do not load provider status',

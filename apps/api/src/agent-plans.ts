@@ -20,19 +20,13 @@ import { authenticateRoutes } from './authenticated-routes.ts';
 import { routeValidation } from './route-validation.ts';
 import { requestBoundaryError } from './security.ts';
 
-/**
- * Read-only plan outlines for people who can read the chat, and approve, pause, resume and stop for the person who
- * started the plan. People never edit the outline itself; the chat's agents do that through plan tools.
- */
 export function registerAgentPlans(
   app: FastifyInstance,
   dependencies: {
     runtime: WorkspaceRuntime;
     auth: Parameters<typeof authenticateRoutes>[1];
     wake?: (workspaceId: string, planId: string) => Promise<void>;
-    /** Resolves approver names. */
     identity?: Pick<Pool, 'query'>;
-    /** Serves rendered plan documents and starts renderings again. Without it, the document routes are absent. */
     documents?: {
       objects: { read: (key: string, maximumBytes: number) => Promise<Uint8Array> };
       start: (workspaceId: string, planId: string, mode: PlanDocumentMode) => Promise<void>;
@@ -84,7 +78,6 @@ export function registerAgentPlans(
       response: {
         200: json(output),
         ...errors,
-        // A revision conflict returns the plan as it is now, so the person reviews the revision they would approve.
         409: {
           type: 'object',
           properties: { error: { type: 'string' }, plan: json(planViewSchema) },
@@ -94,7 +87,6 @@ export function registerAgentPlans(
     });
     routes.setErrorHandler((error, request, reply) => {
       if (requestBoundaryError(error, reply)) return;
-      // A source that cannot be checked right now, say while GitHub is rate limited, is not a removed plan.
       if (error instanceof SourceAuthorizationUnavailable)
         return reply.code(503).send({ error: 'plan-source-unavailable' });
       if (error instanceof AccessDenied) return reply.code(404).send({ error: 'plan-not-found' });
@@ -219,7 +211,6 @@ export function registerAgentPlans(
               ? await documents.retry(p.workspaceId, user(request), p.planId)
               : await documents.recreate(p.workspaceId, user(request), p.planId);
           if (!mode) throw new AgentPlanError('document-unavailable');
-          // A start that fails is retried by plan recovery, since the rendering is already marked as due.
           await renderer.start(p.workspaceId, p.planId, mode);
           return reply.code(202).send({ status: 'pending' });
         },

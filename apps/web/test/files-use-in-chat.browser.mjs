@@ -196,7 +196,6 @@ test(
               },
             });
           if (path === `${base}/files/${plan.id}`) return route.fulfill({ json: plan });
-          // Pointing at a row in the list starts reading that file.
           const listed = [budget, notes, draft].find(item => path === `${base}/files/${item.id}`);
           if (listed && method === 'GET') return route.fulfill({ json: listed });
           if (path === `${base}/files/${plan.id}/details`)
@@ -364,7 +363,6 @@ test(
         const composerChip = name =>
           page.getByRole('form', { name: 'Message composer' }).getByText(name, { exact: true });
         try {
-          // The first load of a cold dev server waits for dependency optimization, which can exceed the step timeout.
           await page.goto(`${origin}${workspace.slug}/files`, { timeout: 60000 });
           const menu = page.getByRole('button', { name: `More actions for ${notes.name}` });
           await menu.click();
@@ -464,7 +462,6 @@ test(
           await shot('draft');
 
           await page.goto(`${origin}${workspace.slug}/files/${plan.id}`);
-          // An opened file is saved, so the next visit shows it without waiting on the access check.
           await page.waitForFunction(
             name =>
               new Promise(resolve => {

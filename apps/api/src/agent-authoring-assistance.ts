@@ -20,7 +20,6 @@ import { authenticateRoutes } from './authenticated-routes.ts';
 import { routeValidation } from './route-validation.ts';
 import { requestBoundaryError } from './security.ts';
 
-/** The HTTP status for a paid authoring request that failed. */
 export function agentAuthoringStatus(error: AgentAuthoringError) {
   if (error.code === 'invalid-request') return 400;
   if (error.code === 'input-too-large') return 413;

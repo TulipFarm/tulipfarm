@@ -85,7 +85,6 @@ export function isChannelKindFor(platform: Platform, kind: ChannelKind): boolean
   return (channelKindsByPlatform[platform] as readonly string[]).includes(kind);
 }
 
-/** Platforms whose posts need a target, and its kind. Every other platform takes none. */
 export const postTargetKinds = { pinterest: 'board', reddit: 'subreddit' } as const satisfies Partial<
   Record<Platform, string>
 >;
@@ -95,8 +94,6 @@ const isoDateTime = z.iso.datetime({ offset: true });
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 const version = z.number().int().positive();
 const url = z.url().max(2048);
-
-// Platform apps
 
 export const platformAppCreateSchema = z
   .strictObject({
@@ -143,8 +140,6 @@ export const platformAvailabilitySchema = z
     message: 'access-tier-platform-mismatch',
   });
 export type PlatformAvailability = z.infer<typeof platformAvailabilitySchema>;
-
-// Social connections
 
 export const socialAccountLimits = { workspace: 100, personal: 20, business: 50 } as const;
 
@@ -195,8 +190,6 @@ export const disconnectResultSchema = z.strictObject({
   providerRevocation: z.enum(['revoked', 'failed', 'manual-required']),
 });
 
-// Channels
-
 export const discoveredChannelSchema = z.strictObject({
   platformChannelId: platformId,
   channelKind: channelKindSchema,
@@ -224,7 +217,6 @@ const channelGrantFields = {
 };
 const hasManager = (grants: { manage: z.infer<typeof principalSetSchema> }) =>
   grants.manage.memberIds.length + grants.manage.teamIds.length > 0;
-/** Whether a removed or emptied team leaves an active manager is checked against storage, not here. */
 export const channelGrantSetSchema = z
   .strictObject(channelGrantFields)
   .refine(hasManager, { path: ['manage'], message: 'manager-required' });
@@ -256,8 +248,6 @@ export const channelSchema = z
   });
 export type Channel = z.infer<typeof channelSchema>;
 
-// Content
-
 export const mediaItemSchema = z.strictObject({
   fileId: z.uuid(),
   contentDigest: sha256,
@@ -265,7 +255,6 @@ export const mediaItemSchema = z.strictObject({
   altText: z.string().max(1000).optional(),
 });
 export type MediaItem = z.infer<typeof mediaItemSchema>;
-/** Media kinds come from the bound File, not from the content itself. */
 export type MediaKind = 'image' | 'video' | 'gif' | 'document';
 
 export const contentLimits = {
@@ -444,16 +433,12 @@ export type PlatformContent = z.infer<typeof platformContentSchema>;
 
 export type ContentContext = {
   channelKind: ChannelKind;
-  /** The kind of each media item's File, by `fileId`. Items without a known kind are reported. */
   mediaKinds: ReadonlyMap<string, MediaKind>;
-  /** Each media item's File type and size, by `fileId`; image Files are held to the platform's image rules. */
   mediaFiles?: ReadonlyMap<string, { mediaType: string; size: number }>;
-  /** Whether the X account reported a Premium subscription when its channel was added or refreshed. */
   xPremium?: boolean;
 };
 export type ContentIssue = { path: (string | number)[]; code: string };
 
-/** The content rules that need the channel or the bound Files, which the schema alone cannot see. */
 export function contentIssues(content: PlatformContent, context: ContentContext): ContentIssue[] {
   const issues: ContentIssue[] = [];
   const add = (path: (string | number)[], code: string) => issues.push({ path, code });
@@ -462,7 +447,6 @@ export function contentIssues(content: PlatformContent, context: ContentContext)
   content.media.forEach((item, index) => {
     if (!context.mediaKinds.has(item.fileId)) add(['media', index], 'media-kind-unknown');
     const file = context.mediaFiles?.get(item.fileId);
-    // The rules images.generate checks for a channel (Images PRODUCT 50); Files keep no dimensions, so not the ratio.
     if (file && kinds[index] === 'image')
       for (const code of channelImageProblems(content.platform, file)) add(['media', index], code);
   });
@@ -529,15 +513,12 @@ export function contentIssues(content: PlatformContent, context: ContentContext)
   return issues;
 }
 
-// Posts, revisions and variants
-
 export const targetSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('board'), boardId: platformId, sectionId: platformId.optional() }),
   z.strictObject({ kind: z.literal('subreddit'), name: z.string().min(3).max(21), flairId: platformId.optional() }),
 ]);
 export type Target = z.infer<typeof targetSchema>;
 
-/** The target rule for a platform: Pinterest needs a board, Reddit a subreddit, and others none. */
 export function targetIssue(platform: Platform, target: Target | null | undefined): string | null {
   const expected = (postTargetKinds as Partial<Record<Platform, Target['kind']>>)[platform];
   if (!expected) return target ? 'target-not-allowed' : null;
@@ -592,19 +573,13 @@ function checkPublishAt(now: Date) {
     });
   };
 }
-/** Prepare input with `publishAt` checked against `now`. */
 export function prepareInputSchema(now: Date) {
   return z.strictObject(prepareFields).superRefine(checkPublishAt(now));
 }
 export type PrepareInput = z.infer<ReturnType<typeof prepareInputSchema>>;
-/** The prepare request's shape; the service checks `publishAt` against the time it runs. */
 export const prepareBodySchema = z.strictObject(prepareFields);
 
 const reviseFields = { expectedRevision: version, variants: variantsSchema };
-/**
- * Editing a post: replacement content for some of the current revision's unattempted variants. Variants left
- * out are copied unchanged into the new revision (PRODUCT 16).
- */
 export function reviseInputSchema(now: Date) {
   return z.strictObject(reviseFields).superRefine(checkPublishAt(now));
 }
@@ -640,7 +615,6 @@ export const tiktokCreatorInfoSchema = z.strictObject({
   stitchDisabled: z.boolean(),
 });
 
-/** Set only by a person on the review card. No field has a default. */
 export const tiktokReviewChoicesSchema = z
   .strictObject({
     privacy: privacyLevelSchema,
@@ -667,7 +641,6 @@ export const tiktokReviewChoicesSchema = z
   });
 export type TikTokReviewChoices = z.infer<typeof tiktokReviewChoicesSchema>;
 
-/** Review choices that also depend on the app's access tier. */
 export function tiktokReviewChoiceIssues(choices: TikTokReviewChoices, tier: AccessTier): string[] {
   return choices.privacy !== 'SELF_ONLY' && tier !== 'audited' ? ['audited-app-required'] : [];
 }
@@ -761,7 +734,6 @@ export const awaitStepSchema = z.strictObject({
   maxSeconds: z.number().int().positive(),
 });
 export const stepSchema = z.union([mutateStepSchema, awaitStepSchema]);
-/** A variant's position in its adapter's plan. */
 export const variantStepSchema = z.strictObject({
   index: z.number().int().nonnegative(),
   kind: z.union([stepKindSchema, z.literal('await')]),
@@ -847,7 +819,6 @@ export const revisionSchema = z.strictObject({
 });
 export type Revision = z.infer<typeof revisionSchema>;
 
-/** The latest moment a revision can wait for a decision: 7 days, or the earliest `publishAt` if sooner. */
 export const revisionLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 export function revisionExpiresAt(createdAt: Date, publishAts: readonly (string | null)[]): Date {
   const deadlines = [createdAt.getTime() + revisionLifetimeMs];
@@ -864,15 +835,11 @@ export const postSchema = z.strictObject({
 });
 export type Post = z.infer<typeof postSchema>;
 
-// Commands
-
 export const variantCommandSchema = z.strictObject({ variantId: z.uuid(), expectedState: variantStateSchema });
 export const settleCommandSchema = z.discriminatedUnion('settlement', [
   z.strictObject({ variantId: z.uuid(), settlement: z.literal('published'), platformPostId: platformId }),
   z.strictObject({ variantId: z.uuid(), settlement: z.literal('not-published') }),
 ]);
-
-// Engagement
 
 export const engagementReadSchema = z.strictObject({
   channelId: z.uuid(),
@@ -898,12 +865,7 @@ export const engagementResultSchema = z.strictObject({
 });
 export type EngagementResult = z.infer<typeof engagementResultSchema>;
 
-/**
- * The storage bound for reply and message text, matching the column check. The limit that applies is the
- * adapter's `engagementTextLimit`, checked by `engagementTextIssue`.
- */
 export const engagementTextMaximum = 63206;
-/** Checks text against the adapter's declared limit; an adapter without one cannot send engagement. */
 export function engagementTextIssue(text: string, engagementTextLimit: number | undefined): string | null {
   if (engagementTextLimit === undefined) return 'engagement-unsupported';
   return text.length > engagementTextLimit ? 'text-too-long' : null;
@@ -930,7 +892,6 @@ export const engagementStateSchema = z.enum([
   'rejected',
   'expired',
 ]);
-/** Binds the action's `digest`. */
 export const engagementDecisionSchema = z.strictObject({
   id: z.uuid(),
   actionId: z.uuid(),
@@ -941,7 +902,6 @@ export const engagementDecisionSchema = z.strictObject({
 });
 export type EngagementDecision = z.infer<typeof engagementDecisionSchema>;
 
-/** Held on the action, because an action has one send. */
 export const engagementReceiptSchema = z
   .strictObject({
     status: receiptStatusSchema,
@@ -994,8 +954,6 @@ export const engagementActionSchema = z
   );
 export type EngagementAction = z.infer<typeof engagementActionSchema>;
 
-// Analytics
-
 export const metricNameSchema = z.enum([
   'impressions',
   'reach',
@@ -1032,15 +990,12 @@ export const analyticsSnapshotSchema = z.strictObject({
   metrics: metricsSchema,
 });
 
-// Agent tools
-
 export const validationErrorSchema = z.strictObject({
   path: z.array(z.union([z.string(), z.number()])).max(16),
   code: z.string().min(1).max(200),
 });
 export type ValidationError = z.infer<typeof validationErrorSchema>;
 
-/** Each variant's checks when a revision is written; any error keeps every variant in `draft` (PRODUCT 13). */
 export const variantChecksSchema = z
   .array(z.strictObject({ channelId: z.uuid(), valid: z.boolean(), errors: z.array(validationErrorSchema).max(64) }))
   .min(1)

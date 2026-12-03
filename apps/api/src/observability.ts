@@ -4,13 +4,11 @@ import { withCallerSignal } from '@tulipfarm/workspace-storage/runtime';
 
 declare module 'fastify' {
   interface FastifyContextConfig {
-    /** Keep this route's trace regardless of the sample ratio, such as a send that starts a chat reply. */
     alwaysSampleTrace?: boolean;
   }
 }
 
 export function registerObservability(app: FastifyInstance) {
-  // Route error handlers turn known errors into 4xx, so only errors that end as 5xx are reported.
   const errors = new WeakMap<FastifyRequest, unknown>();
   const codes = new WeakMap<FastifyRequest, string>();
   app.addHook('onRequest', (request, reply, done) => {
@@ -21,7 +19,6 @@ export function registerObservability(app: FastifyInstance) {
       telemetry.finish(reply.statusCode, false, codes.get(request), errors.get(request));
       if (reply.statusCode >= 500 && errors.has(request)) captureException(errors.get(request));
     });
-    // A sender that leaves, such as a reloaded page, frees its place in the workspace storage queue.
     const sender = new AbortController();
     reply.raw.once('close', () => {
       if (reply.raw.writableFinished) return;

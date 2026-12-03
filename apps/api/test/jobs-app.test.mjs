@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
-// The apps serve the shipped model catalog, which needs a provider key.
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 
 const heavy = ['docx', 'exceljs', 'js-tiktoken', 'jszip', 'pptxgenjs', 'sharp'];

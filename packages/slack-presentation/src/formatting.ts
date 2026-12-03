@@ -8,14 +8,12 @@ import { parseSlackSurface } from './validation.ts';
 type Style = NonNullable<RichTextText['style']>;
 type LinkProjection = 'label' | 'destination';
 export type RenderSlackAnswerOptions = {
-  /** Slack user IDs explicitly authorized to render as live rich-text user mentions. */
   mentionUserIds?: ReadonlySet<string> | undefined;
 };
 const slackUserMentionPattern = /<@([UW][A-Z0-9]+)>/g;
 const markdownParser = new Marked({
   gfm: true,
   tokenizer: {
-    // Slack mentions must not consume the rest of the paragraph as an HTML block.
     html() {
       return undefined;
     },

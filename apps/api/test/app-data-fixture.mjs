@@ -16,7 +16,6 @@ import {
   markWorkspaceReady,
 } from '../../../packages/workspace-storage/test/integration/fixture.mjs';
 
-/** A workspace with a public app on a live release, a Posts table holding one row owned by ada, and members of each role. */
 export async function appDataFixture(t) {
   const db = await fixture(),
     cleanup = [];
@@ -168,7 +167,6 @@ export async function appDataFixture(t) {
     },
   );
 
-  /** Creates a public app on a live release; the editor may edit it and the reader may use it. */
   const publishApp = async title => {
     const created = await http(lead, 'POST', '', { requestId: randomUUID(), kind: 'public', title });
     const appId = created.body.id;

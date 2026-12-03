@@ -13,7 +13,6 @@ export function concealQueries(client: QueryClient, keys: readonly QueryKey[]) {
   }
 }
 
-// One subscription per authority family, even when several panels share its reads.
 export function useProviderAuthority(
   marker: QueryKey,
   authorities: readonly QueryKey[],
@@ -69,11 +68,9 @@ export function useProviderAuthority(
           denials.add(event.query.queryHash);
         }
         if (!markerChanged && !changed && !denied) return;
-        // Cache observations are local. Only confirmed feature changes broadcast.
         void runtime.applyChange(scope, { kind: 'conceal', keys: dependents });
       });
       registered.add(identity);
     }
-    // Inactive protected queries still need cross-tab concealment until cache removal.
   }, [runtime, scope, identity]);
 }

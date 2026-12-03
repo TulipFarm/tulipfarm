@@ -3,7 +3,6 @@ import { createDefaultKnowledgeActivities } from './knowledge-defaults-activitie
 
 type Options = Parameters<typeof createDefaultKnowledge>[0];
 
-/** The default-source service, built on the provider services, and the activities the knowledge worker runs for it. */
 export function createDefaultKnowledgeParts(dependencies: {
   runtime: Options['runtime'];
   engines: Options['engines'];

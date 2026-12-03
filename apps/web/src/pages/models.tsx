@@ -47,7 +47,6 @@ function WorkspaceModels({ workspaceId, userId }: { workspaceId: string; userId:
       imageModels: catalog.state.data.imageModels,
       membership: membership.state.data,
     });
-    // The first snapshot is where access starts, not a change to it, so reads already under way keep their result.
     if (snapshot) setAccessVersion(previous => previous + 1);
   }, [
     catalog.state.kind,
@@ -82,7 +81,6 @@ function WorkspaceModels({ workspaceId, userId }: { workspaceId: string; userId:
   const navigate = useNavigate({ from: workspaceModelsRoute.fullPath });
   const chatGptOutcome = workspaceModelsRoute.useSearch({ select: search => search.chatgpt });
   const selected: ModelSource = workspaceModelsRoute.useSearch({ select: search => search.tab ?? 'access' });
-  // A finished ChatGPT sign-in lands here; show the ChatGPT plan so its result is visible.
   const source: ModelSource = chatGptOutcome ? 'chatgpt' : selected;
   const builtIn = (snapshot?.families ?? []).filter(family => !familyPlan(family));
   const clearChatGptOutcome = useCallback(

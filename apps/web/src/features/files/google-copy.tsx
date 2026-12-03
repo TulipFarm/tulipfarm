@@ -25,7 +25,6 @@ import { FolderBrowser, useFolderPlace, type FolderPlace } from './folder-browse
 import { googleFileByteLimit, type GoogleFileMetadata, type GoogleFilesApi } from './google-api';
 
 export type CopyFormat = 'original' | GoogleExportFormat;
-/** A failure is `uncertain` when the copy may exist; the dialog then locks the request and retries it under the same command id. */
 type Status =
   | { kind: 'editing' }
   | { kind: 'copying' }
@@ -42,7 +41,6 @@ const formatLabels: Record<GoogleExportFormat, string> = {
 
 const formatName = (format: CopyFormat) => (format === 'original' ? 'Original file' : formatLabels[format]);
 
-/** Formats Google can produce for this file, editable Office formats first. Ordinary Drive files copy as they are. */
 export function copyFormats(file: Pick<GoogleFileMetadata, 'mimeType'>): CopyFormat[] {
   if (!file.mimeType.startsWith('application/vnd.google-apps.')) return ['original'];
   return (['docx', 'xlsx', 'pptx', 'pdf', 'csv'] as const).filter(format =>

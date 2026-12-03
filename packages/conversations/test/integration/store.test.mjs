@@ -94,7 +94,6 @@ ${await readFile(new URL('../../../../apps/database/migrations/0001_baseline.sql
       );
       assert.deepEqual(older.messages[0].parts, send.parts);
       assert.deepEqual(older.messages[0].turn, { id: first.turnId, status: 'queued', generation: 0, epoch: 0 });
-      // A finished reply reports its model, time to first word, total time and kept trace.
       await db.platform.query(
         `UPDATE ${table('tf_conversation_turns')} SET timing_first_text_at=timing_started_at+interval '1.5 seconds' WHERE id=$1`,
         [first.turnId],

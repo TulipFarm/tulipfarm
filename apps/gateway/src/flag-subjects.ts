@@ -4,7 +4,6 @@ type Queryable = { query(sql: string, values: unknown[]): Promise<{ rows: Record
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
 
-/** Reads workspace flag targeting attributes, so the gateway evaluates a workspace flag as the API does. */
 export function workspaceFlagSubjects(pool: Queryable): FlagSubjectResolver {
   return async ({ workspaceId }) => {
     if (!workspaceId) return {};

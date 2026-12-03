@@ -14,7 +14,6 @@ import { syntheticContinuity } from './continuity-fixture.mjs';
 import { createTableWithRows, tableDefinition } from '../../tables/test/fixture.mjs';
 import { createAuthoringDrafts } from '../src/drafts.ts';
 
-// The runtime loads the built conversations package and the tests load its source; both use one fake Keep.
 const keep = fakeKeep();
 configureKeepPersonalMemory({ client: keep.client });
 (await import('@tulipfarm/conversations/personal-memory')).configureKeepPersonalMemory({ client: keep.client });
@@ -200,7 +199,6 @@ test(
             .n,
           proposals.length,
         );
-        // Skill drafts always read as stale; the read itself proves the card loads for its requester.
         for (const [draftId, status] of drafted)
           assert.equal((await createAuthoringDrafts(f.runtime).read(w.id, w.userId, chatId, draftId)).status, status);
       },

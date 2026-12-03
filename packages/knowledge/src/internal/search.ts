@@ -37,7 +37,6 @@ export function createKnowledgeSearch({
   atlassian?: AtlassianKnowledge;
   clock?: Clock;
   callTimeoutMs?: number;
-  /** Answers every Knowledge search. Defaults to Keep. */
   index?: KnowledgeIndexSearch<Transaction>;
 }) {
   const store = createKnowledgeStore({

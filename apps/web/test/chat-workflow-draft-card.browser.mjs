@@ -467,7 +467,6 @@ test(
             });
           }
           if (path.endsWith('/github/accounts')) return route.fulfill({ json: { configured: true, accounts: [] } });
-          // The composer's ChatGPT and Claude keywords show whether the member has a plan connected.
           if (path.endsWith('/chatgpt/connection')) return route.fulfill({ json: { connections: [] } });
           if (path.endsWith('/claude/connection'))
             return route.fulfill({ json: { connections: [], deviceSignIn: false } });

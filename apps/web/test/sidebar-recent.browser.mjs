@@ -45,7 +45,6 @@ test(
         createdAt: now,
         soulCommit: 'a'.repeat(40),
       };
-      // Chats read eagerly under Recent chats; Agents, Workflows, Tables and Files expand lazily.
       const sections = { Agents: 'agents', Workflows: 'workflows', Tables: 'tables', Files: 'files' };
       const items = Object.fromEntries(
         ['conversations', ...Object.values(sections)].map(domain => [
@@ -152,13 +151,11 @@ test(
       });
       await page.goto(`${origin}/${slug}/integrations`);
       const nav = page.getByRole('navigation', { name: 'Workspace navigation', exact: true });
-      // Chats and agents read their Recents groups as soon as the sidebar shows them.
       const group = label =>
         nav
           .locator('.sprout-sidebar-group')
           .filter({ has: page.locator('.sprout-sidebar-group-label', { hasText: new RegExp(`^${label}$`) }) })
           .getByRole('list');
-      // Sprout's section list is unnamed, so find it inside the menu item that owns the section's toggle.
       const list = label =>
         nav
           .getByRole('listitem')

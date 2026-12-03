@@ -51,7 +51,6 @@ test('HTTP selection is owner-only, versioned, origin checked and never inferred
   assert.equal((await request({ method: 'PUT', payload: { accountId: null, expectedVersion: 0 } })).statusCode, 409);
   assert.deepEqual((await request({})).json(), { accountId, generation: 1, version: 1 });
 
-  // A login turned off for chats can't be chosen for one.
   const uses = payload =>
     app.inject({
       method: 'PUT',

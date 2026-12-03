@@ -12,11 +12,6 @@ import { createSocialPosts } from '@tulipfarm/social/posts';
 import { createConfirmationCredentialResolver } from '@tulipfarm/workspaces/capabilities';
 import { authConfig } from './auth.ts';
 
-/**
- * Social connections. Hosted TulipFarm supplies its apps through the `socialPlatformApps` extension slot;
- * otherwise the operator's `SOCIAL_<PLATFORM>_*` settings do. No platform adapter ships yet, so every
- * platform reports `not-configured` until one does.
- */
 export function socialAccounts(runtime: SocialRuntime | undefined, env: NodeJS.ProcessEnv = process.env) {
   if (!runtime) return null;
   try {
@@ -35,11 +30,6 @@ export function socialAccounts(runtime: SocialRuntime | undefined, env: NodeJS.P
   }
 }
 
-/**
- * Channels reached through the same connections and adapters as `socialAccounts`. An agent acts only within
- * the agents domain's permission check for its sponsor, injected here so `@tulipfarm/social` need not depend
- * on `@tulipfarm/agents`.
- */
 export function socialChannels(accounts: SocialAccounts | null, runtime: SocialRuntime | undefined) {
   if (!accounts || !runtime) return null;
   return createSocialChannels({
@@ -50,10 +40,6 @@ export function socialChannels(accounts: SocialAccounts | null, runtime: SocialR
   });
 }
 
-/**
- * Social posts. Decisions are written through the workspace's confirmation login, as other approvals are, so
- * posts are unavailable without the confirmation registry.
- */
 export function socialPosts(
   accounts: SocialAccounts | null,
   channels: SocialChannels | null,

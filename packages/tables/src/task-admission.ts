@@ -5,7 +5,6 @@ import type { TableTransaction } from './service-store.ts';
 type Admission = { workspaceId: string; runId: string; recordId: string; call: unknown };
 const capabilities = new WeakMap<object, { client: TableTransaction['client']; schema: string; admission: string }>();
 
-// Only the trusted task writer issues capabilities, after admission under transaction locks.
 export async function withTaskMutation<T>(
   tx: TableTransaction,
   admission: Admission,

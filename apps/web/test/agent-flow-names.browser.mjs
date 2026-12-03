@@ -65,7 +65,6 @@ const chat = {
   createdAt: at,
   projectId: null,
 };
-// The agent's own workflow starts it when a row is added to the table, so its trigger names that table.
 const rowTrigger = { kind: 'row', tableId, event: 'created' };
 const agentWorkflow = {
   id: uuid('d'),
@@ -601,7 +600,6 @@ test('agent flows resolve permitted names without changing commands or approvals
       }
       noActivations = false;
       agentDelay = width === 1440 ? 1000 : 0;
-      // A return visit shows the saved agent at once; drop it so this visit loads the names cold.
       if (width === 1440) await forgetSavedReads(page, 'agent');
       await page.goto(`${origin}/agent-proof/chat/${chatId}`);
       const review = page.getByRole('region', { name: 'Review workflow draft', exact: true });

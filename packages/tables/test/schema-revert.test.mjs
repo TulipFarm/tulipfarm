@@ -40,11 +40,8 @@ test('a kind change converts back and restores each unchanged row its own retain
   });
   const same = '2024-01-02T04:00:00.000Z';
   const rows = [
-    // Unchanged since the change: its earlier text comes back.
     [randomUUID(), { [due.id]: timestamp(same) }, { [due.id]: text('2024-01-02T09:30:00+05:30') }],
-    // Written since the change: keeps its current value, converted back to text.
     [randomUUID(), { [due.id]: timestamp('2025-05-05T05:05:05.000Z') }, undefined],
-    // Two rows share a current value but had different earlier text; each gets its own back.
     [randomUUID(), { [due.id]: timestamp('2024-03-01T00:00:00.000Z') }, { [due.id]: text('2024-03-01T00:00:00Z') }],
     [
       randomUUID(),

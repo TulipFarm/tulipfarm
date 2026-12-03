@@ -10,13 +10,11 @@ import {
 } from '@tulipfarm/sprout/combobox';
 
 type Glyphs = Readonly<Record<string, string>>;
-/** Custom emoji image URLs by short name. */
 export type CustomEmoji = ReadonlyMap<string, string>;
 
 let glyphs: Glyphs | undefined;
 let pending: Promise<Glyphs> | undefined;
 
-/** Standard emoji characters, loaded on first use. */
 export function useEmojiGlyphs() {
   const [loaded, setLoaded] = useState(glyphs);
   useEffect(() => {
@@ -64,7 +62,6 @@ export function SlackEmojiPicker({
 }: {
   id: string;
   value: string;
-  /** Names other rules already use. */
   taken: readonly string[];
   glyphs: Glyphs | undefined;
   custom: CustomEmoji;

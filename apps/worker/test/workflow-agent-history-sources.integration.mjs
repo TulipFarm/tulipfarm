@@ -81,7 +81,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           person.membershipId,
           agent.teamId,
         ]);
-      // The agent's table grant sits on a team without the reader, so only the sponsor's person grant opens the table.
       const agentTeam = randomUUID();
       await db.platform.query(`INSERT INTO ${table('tf_teams')} (id,name) VALUES ($1,'Agent tables')`, [agentTeam]);
       await db.platform.query(

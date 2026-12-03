@@ -634,7 +634,6 @@ test(
           assert.equal(await f.page.getByRole('button', { name: 'Add repositories', exact: true }).isDisabled(), true);
           f.faults.configured = false;
           await f.page.reload();
-          // With nothing to sign in to, there are no accounts to list; the overview says why.
           await f.page.getByRole('tab', { name: 'Overview' }).click();
           await f.page.getByText('Not set up on this server', { exact: true }).first().waitFor();
           assert.equal(await f.page.getByRole('tab', { name: 'Accounts' }).count(), 0);

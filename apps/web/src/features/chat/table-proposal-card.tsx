@@ -131,8 +131,6 @@ export function TableProposalCard({
   const read = useTableProposalOutcome(api, { chatId, proposalId: id });
   const shown = useRef(false);
   if (read.state.kind === 'ready') shown.current = true;
-  // A call the tool rejected as invalid saved no proposal; the assistant corrects it and proposes again.
-  // A proposal that was shown and then became unavailable says so instead of vanishing.
   if (read.state.kind === 'unavailable' && read.state.status === 404 && !shown.current) return null;
   return (
     <section aria-label={read.state.kind === 'ready' ? undefined : 'Table change proposal'}>
@@ -200,7 +198,6 @@ export function TableProposalCard({
 type BlockedReport = Extract<TableProposalOutcome, { kind: 'blocked' }>['report'];
 type ReportTable = { definition: TableDefinition; systemKind?: 'workspace-members' | 'tasks' | undefined };
 
-/** Names each invalid row and its failing value from the table as it is now; the stored report keeps IDs only. */
 function InvalidRows({
   workspaceId,
   workspaceSlug,
@@ -258,7 +255,6 @@ function InvalidRowsWithValues({
   );
 }
 
-// Table cells don't wrap by default. Row, field and value keep whole words; the problem text takes the remaining width.
 const wrapCell = 'whitespace-normal wrap-break-word';
 
 function InvalidRowsTable({
@@ -400,7 +396,6 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
       )
       .join('\n'),
   });
-  // The reply's activity shows this proposal's status, so read the chat again whenever that status changes.
   const { change } = useFeatureChanges();
   const proposalStatus = loaded?.status;
   const seenStatus = useRef(proposalStatus);
@@ -410,7 +405,6 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
     if (previous && proposalStatus && previous !== proposalStatus)
       void change({ keys: [conversationKeys.histories(chatId)] });
   }, [proposalStatus, chatId, change]);
-  // A newer proposal in this chat may replace this one, so recheck its status when it stops being the latest.
   const refresh = read.refresh;
   const pending = loaded?.status === 'pending';
   useEffect(() => {
@@ -446,7 +440,6 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
     [],
   );
   const locked = write.state.kind === 'sending' || write.state.kind === 'uncertain';
-  // A command whose response was lost or refused may still have been recorded, so read the proposal again.
   const writeFailed = write.state.kind === 'uncertain' || write.state.kind === 'rejected';
   useEffect(() => {
     if (writeFailed) void refresh();
@@ -918,7 +911,6 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
   );
 }
 
-/** Titles existing rows the way the table names them, so a reviewed change isn't headed by the value it changes. */
 function useEffectRowTitles(workspaceId: string, tableId: string, recordIds: readonly string[]) {
   const api = useMemo(() => tableApi(workspaceId), [workspaceId]);
   const detail = useTableDetail(api, tableId, recordIds.length > 0);

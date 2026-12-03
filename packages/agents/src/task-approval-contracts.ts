@@ -13,7 +13,6 @@ export const taskDecisionSchema = z
   .strictObject({
     digest: z.string().regex(/^[a-f0-9]{64}$/),
     decision: z.enum(['approve', 'reject']),
-    /** Why the owner rejected the proposal. The agent learns from it. */
     reason: z.string().trim().min(1).max(500).optional(),
   })
   .refine(input => input.reason === undefined || input.decision === 'reject', {
@@ -71,7 +70,6 @@ export class TaskApprovalError extends Error {
     this.code = code;
   }
 }
-/** An update or delete whose expectedToken no longer matches its row. `calls` are indexes into the proposed calls. */
 export class TaskRecordConflict extends TaskApprovalError {
   readonly calls: number[];
   constructor(calls: number[]) {

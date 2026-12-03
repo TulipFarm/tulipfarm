@@ -29,7 +29,6 @@ test('ordinary editor retains optional family through save and uncertain retry',
     for (const preference of [{ modelFamilyId: 'claude-opus' }, {}]) {
       const page = await browser.newPage();
       page.setDefaultTimeout(10000);
-      // Bud's labelled launcher sits bottom-right over the form footer; move it as a user would by dragging.
       await page.addInitScript(() => localStorage.setItem('tulipfarm:bud-corner', 'bottom-left'));
       const errors = [];
       page.on('pageerror', error => errors.push(String(error)));
@@ -189,7 +188,6 @@ test('a manager limits an agent’s browser to listed sites and preselects login
     const agentId = randomUUID();
     const teamId = randomUUID();
     const membershipId = randomUUID();
-    // Another manager chose this login; this manager can't see it, so it stays chosen.
     const hiddenLogin = randomUUID();
     const login = {
       id: randomUUID(),

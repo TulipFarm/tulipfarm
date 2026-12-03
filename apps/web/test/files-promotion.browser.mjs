@@ -79,7 +79,6 @@ test(
         page.on('pageerror', error => errors.push(error.message));
         const base = `/v1/workspaces/${workspace.id}`;
         const state = {
-          // The HTTP layer and the query both retry, so the list fails until the error shows.
           listFailures: Infinity,
           entries: new Map(),
           polls: new Map(),
@@ -408,7 +407,6 @@ test(
           await shot('project-added');
           await dialog.getByRole('link', { name: 'Open Launch' }).click();
           await page.waitForURL(new RegExp(`/projects/${project}`));
-          // Cloud 0637f9ee (#743) moved project files from a tab into the Project context aside; pages/projects.tsx:368 words the missing source.
           const files = page
             .getByRole('complementary', { name: 'Project context' })
             .getByRole('list', { name: 'Project files' });

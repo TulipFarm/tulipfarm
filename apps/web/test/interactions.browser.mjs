@@ -208,7 +208,6 @@ try {
     else await page.goto(`${origin}/acme/chat/${chat.id}`);
   };
   await open();
-  // A failed read is retried with backoff before the error shows.
   await page.getByRole('heading', { name: 'Could not load request' }).waitFor({ timeout: 30_000 });
   assert.equal(await page.getByText('Response needed', { exact: true }).count(), 0);
   await page.getByRole('button', { name: 'Retry loading request' }).click();
@@ -219,7 +218,6 @@ try {
   await page.getByRole('button', { name: 'Retry loading request' }).click();
   await page.getByRole('status', { name: 'Loading request' }).waitFor();
   await page.getByLabel('Your answer', { exact: true }).fill('  ');
-  // The sprout Form keeps Continue enabled and validates on submit (cloud e1a348e8, #1042).
   assert.equal(await page.getByRole('button', { name: 'Continue' }).isDisabled(), false);
   assert.equal(await page.getByText('Enter a message.', { exact: true }).count(), 0);
   await page.getByLabel('Your answer', { exact: true }).press('Enter');
@@ -236,7 +234,6 @@ try {
   await page.getByText('Could not check this request', { exact: true }).waitFor();
   assert.equal(await page.getByLabel('Your answer').inputValue(), 'Tuesday');
   assert.equal(await page.getByRole('button', { name: 'Continue' }).isDisabled(), true);
-  // A status check still retrying (src/lib/query/policy.ts:15) would recover by itself; let it fail before the manual check.
   const tryAgain = page.locator('[data-slot="request-status"]').getByRole('button', { name: 'Try again', exact: true });
   await page.locator('[data-slot="request-status"] button[aria-busy="false"]').waitFor();
   readStatus = 200;
@@ -302,7 +299,6 @@ try {
   approval();
   await open();
   writeStatus = 409;
-  // The rejected write refreshes the card on its own, so the newer revision must already be readable.
   item.revision = 2;
   await page.getByRole('button', { name: 'Decline', exact: true }).click();
   await page.getByText('This request or proposal changed.', { exact: false }).waitFor();

@@ -12,7 +12,6 @@ import { ConversationRequestDenied } from '@tulipfarm/conversations/requests';
 import { registerObservability } from '../src/observability.ts';
 import { useModelCatalog } from '../../worker/test/model-catalog-fixture.mjs';
 
-// Messages without a model use the shipped catalog's default, served with this key.
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 
 test('saved execution files require a session and stream only the authorized download', async t => {
@@ -421,7 +420,6 @@ test('a send records the time before its handler and passes its arrival to the s
     }
     return write.call(process.stdout, line, ...rest);
   });
-  // Authentication takes a simulated second, so the send-request phase is slow enough to be logged.
   const now = performance.now.bind(performance);
   let authenticationMs = 0;
   t.mock.method(performance, 'now', () => now() + authenticationMs);

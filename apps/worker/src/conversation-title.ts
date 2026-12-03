@@ -17,7 +17,6 @@ import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { conversationFamilyPaused, conversationModel, type ConversationModel } from './conversation-model.ts';
 import { chatTitleModel } from './conversation-activities.ts';
 
-/** The title runs after delivery and nothing waits on it, so a slow provider gives up early instead of holding the workflow. */
 export const conversationTitleTimeoutMs = 20_000;
 export type ConversationTitleResult = TitleGenerationOutcome | 'retry';
 
@@ -49,11 +48,6 @@ function classify(error: unknown): { outcome: 'failed' | 'timeout'; code: string
   return { outcome: 'failed', code: 'model-request-failed', transient: false };
 }
 
-/**
- * Generates a chat's title once its first turn was delivered or failed for good, outside the reply's transactions. The model call is billed
- * like the chat's other calls, in its own short reserve and settle. A failure keeps the placeholder title; on a final attempt
- * it logs one warning, otherwise a transient failure asks the workflow to try again.
- */
 export function conversationTitleActivity(
   runtime: ConversationRuntime,
   resolve: (family: string) => ConversationModel | null = conversationModel,
@@ -100,8 +94,6 @@ async function chatModel(
     : null;
   const model = resolve(replacement ?? family);
   if (!model) throw new Error('conversation-model-unavailable');
-  // Titles run after the reply without the member's plan credentials, so a plan chat is titled by the workspace's
-  // default model.
   if (isPlanProvider(model.route.provider)) {
     const fallback = resolve(loadModelCatalog().defaultModel.id);
     if (!fallback) throw new Error('conversation-model-unavailable');
@@ -143,7 +135,6 @@ function titleMeter(
     );
     if (!admitted) throw new Error('model-request-not-dispatched');
     return async usage => {
-      // Unknown usage means the provider refused the request or never answered, so it charged nothing.
       if (usage.kind !== 'known') {
         await runtime.transaction(work.workspaceId, commonCompatibility, tx => settleCredits(tx, id, '0'));
         return;

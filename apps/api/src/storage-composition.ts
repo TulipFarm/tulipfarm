@@ -137,7 +137,6 @@ export function registerStorageComposition(
   const { confirmation, approvalRequests, replies, conversations, followUps, gmail } = services;
   registerCredits(app, { runtime, auth: dependencies.auth });
   registerRecommendations(app, { runtime, auth: dependencies.auth });
-  // Keep is reached lazily per workspace; an invalid endpoint still fails at startup.
   keepConfiguration();
   registerBud(app, { auth: dependencies.auth, service: createBudAssistant(runtime), pool: dependencies.pool });
   registerSkills(app, { runtime, auth: dependencies.auth });
@@ -259,7 +258,6 @@ export function registerStorageComposition(
     accounts ? createAtlassianOperations({ runtime, accounts, bindings: trustedOperationBindings() }) : null,
     confirmation.atlassian,
   );
-  // One held auth-pool client per replica keeps the modeled API connection budget unchanged (infra/storage-release/gate.py).
   const events = createConversationEventHub({
     connect: () => dependencies.pool.connect(),
     log: message => app.log.warn(message),

@@ -114,7 +114,6 @@ import type { AppPages } from '@tulipfarm/agents/app-page-tools';
 import type { AppEditing } from '@tulipfarm/agents/app-tools';
 import { finishAppTurn, workerAppPages } from './app-editing-composition.ts';
 
-/** The first-turn title is short, so it uses the title role's family. Without a model for it, the title uses the chat model. */
 export function chatTitleModel(env: NodeJS.ProcessEnv = process.env): ConversationModel | undefined {
   const model = roleModel('title', env);
   return model
@@ -125,9 +124,7 @@ export function chatTitleRoute(env: NodeJS.ProcessEnv = process.env): InferenceR
   return chatTitleModel(env)?.route;
 }
 
-/** Starts a changed plan's scheduler at once instead of waiting for the recovery sweep. */
 export type PlanWake = (workspaceId: string, planId: string) => Promise<unknown>;
-/** Starts a task at once instead of waiting for the recovery sweep. */
 export type TaskWake = (workspaceId: string, taskId: string) => Promise<unknown>;
 let sharedSubagentStops: SubagentStops | undefined;
 export type MeteredReplyOptions = {
@@ -136,38 +133,24 @@ export type MeteredReplyOptions = {
   objects?: Pick<TableImportOptions, 'attachments' | 'snapshots'> | undefined;
   mcp?: McpExecutionFactory | null | undefined;
   knowledge?: KnowledgeToolsFactory | undefined;
-  /** Files publication; with `read`, chat may also generate images into it. */
   outputs?: (FileOutputStore & Partial<Pick<ImageOutputStore, 'read'>>) | undefined;
   skillExecution?: SkillExecutionFactory | undefined;
   chatExecution?: ChatExecution | undefined;
-  /** Runs `coding.run` agents; without it, chat does not offer the tool. */
   codingRuns?: CodingRuns | undefined;
-  /** Edits the public app of an app's own chat; without it, chat does not offer the app file tools. */
   apps?: AppEditing | undefined;
-  /** Edits the private app of an app's own chat; without it, chat does not offer the app page tools. */
   appPages?: AppPages | undefined;
   wakePlan?: PlanWake | undefined;
   wakeTask?: TaskWake | undefined;
-  /** Delivers per-card Stop requests to running sub-agents. */
   subagentStops?: SubagentStops | undefined;
-  /** The inventory read context measurement already made for this attempt, reused instead of read again. */
   inventory?: ConversationInventoryReads | undefined;
-  /** Summarises a long reply's older tool results. Without it, they are cut to stubs that can be reread. */
   compactor?: ConversationCompactor | undefined;
-  /** Reads this chat's files for `files.read` when the turn used the images reader. */
   chatFiles?: Omit<ChatFiles, 'imageInput'> | undefined;
-  /** Reads a workspace's web address so replies can link to its workflows. */
   workspaceSlug?: ((workspaceId: string) => Promise<string | undefined>) | undefined;
-  /** Members' plan connections by provider; null when the deployment turned that plan off. Read from the environment when left out. */
   planCredentials?: Partial<Record<PlanProvider, PlanCredentials | null>> | undefined;
-  /** Who may use which members' plans. */
   subscriptions?: Subscriptions | undefined;
-  /** Keeps GitHub workflow subscriptions in step when chat activates or archives GitHub-triggered agents or workflows. */
   githubSubscriptions?: GitHubSubscriptions | undefined;
-  /** Reads and writes workspace file objects when chat saves file or skill drafts. */
   fileBytes?: FileBytes | undefined;
 };
-/** A paused family's replacement may not read images that the pinned family would have. */
 function withoutImages(messages: Parameters<ConversationReply>[0]['messages']) {
   return messages.map(message =>
     'text' in message
@@ -214,7 +197,6 @@ export function meteredReply(
 ): ConversationReply {
   const secretServices = secretsServices(runtime);
   const browserLogins = createBrowserLogins({ runtime, keyring: () => integrationCredentialKeyring() });
-  // Built on the first plan reply, so deployments without a credential keyring still construct replies.
   const credentials: Partial<Record<PlanProvider, PlanCredentials | null>> = { ...planCredentials };
   const credentialsFor = (provider: PlanProvider) =>
     provider in credentials
@@ -250,7 +232,6 @@ export function meteredReply(
     project,
     compactionPolicy,
   }) => {
-    // The picker offers no paused family, so one here is an existing chat or agent: it moves to the workspace fallback.
     const replacement = conversationFamilyPaused(model)
       ? await runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
           pausedFamilyReplacement(tx, model, conversationFamilyPaused),
@@ -271,9 +252,6 @@ export function meteredReply(
           ? fastCandidate
           : baseChat
         : baseChat;
-    // A plan model (ChatGPT, Claude or Copilot) runs on the first plan the requester may use: their own, then one shared with them, their
-    // teams or the workspace. Slack and project chats use workspace shares only. When every plan is spent, the
-    // workspace's fallback model answers. Tokens are read here, inside the activity, so they never enter workflow history.
     const caller =
       isPlanProvider(chat.route.provider) && !externalContext && !project ? await turnCaller(runtime, fence) : null;
     const plans = isPlanProvider(chat.route.provider)
@@ -305,7 +283,6 @@ export function meteredReply(
         : chat.route,
     );
     const fallback = chatFallbackModel(chat.price.familyId);
-    // A plan also runs the completion check, so a plan chat sends nothing extra to a model the workspace pays for.
     const completionCheck = plans ? undefined : (roleModel('completion-check') ?? undefined);
     const nextPlanCredential = plans ? { nextPlanCredential: plans.next } : {};
     const slug = await workspaceSlug?.(fence.workspaceId);
@@ -332,7 +309,6 @@ export function meteredReply(
               ).text,
           }
         : {}),
-      // Without a completion-check model, the check runs on whichever chat route answered, chat or fallback.
       completionCheckWindow:
         completionCheck?.price.maxInputTokens ??
         Math.min(chat.price.maxInputTokens, fallback?.price.maxInputTokens ?? chat.price.maxInputTokens),
@@ -340,8 +316,6 @@ export function meteredReply(
       ToolInferenceContext,
       'context' | 'compactToolResults' | 'completionCheckWindow' | 'builtinSkills' | 'agentBuilderUrl'
     >;
-    // A Slack turn linked to a member is that member's request. The start transaction requires the same requester, so a
-    // sender removed mid-turn fails the turn there instead of answering without their destinations and tools.
     const session = await observeChatDetail('reply-start', () =>
       beginReplySession({
         runtime,
@@ -397,7 +371,6 @@ export function meteredReply(
     const publisher = observeChatDetailSync('publisher-open', () =>
       createReplyTextPublisher(runtime, fence, undefined, undefined, previewSources),
     );
-    // Previews reach every project member before the saved answer's audience check, so project chats show only the saved answer.
     const answerText = project
       ? undefined
       : ({ step, text }: { step: number; text: string }) => {
@@ -410,9 +383,7 @@ export function meteredReply(
       project || externalContext ? undefined : ({ step, json }) => publisher.layout(step, json);
     const subagentPool = observeChatDetailSync('subagent-pool', () => createSubagentPool());
     let delegations = 0;
-    // A coding run uses the member's own plan and GitHub account, so only in their own chat in the app.
     const codingRunTools = requester && !externalContext && !project ? codingRuns : undefined;
-    // The cloud browser belongs to the member's own chat in the app, never to Slack or a project chat.
     const browserHost = browserHostConfiguration();
     const browser =
       requester && !externalContext && !project && browserHost
@@ -463,7 +434,6 @@ export function meteredReply(
       fileBytes,
       agentSetup: { ...slackAgentSetupFromEnvironment(toolRuntime), githubSubscriptions },
       chatFiles: chatFiles && { ...chatFiles, imageInput: routeCapabilities(validatedRoute).imageInput },
-      // Secrets are given only to the member in their own chat in the app, never in Slack or a project chat.
       apiSecrets:
         requester && !externalContext && !project && secretServices.secrets.capabilities().enabled
           ? holder => {
@@ -477,7 +447,6 @@ export function meteredReply(
           : undefined,
       apiApprovals: Boolean(requester) && !externalContext,
       apiPrivateHosts: requester && !externalContext && !project ? secretServices.secrets.privateHosts : undefined,
-      // The app opens its own path; Slack needs the full web address.
       workflowLink: workspaceSlug
         ? async (workspaceId, workflowId) => {
             const slug = await workspaceSlug(workspaceId);
@@ -641,7 +610,6 @@ export function meteredReply(
                           tools: createChatTools(context.runtime, chatToolOptions(context.runtime)),
                           offered: new Set(discoverToolNames({ kind: 'chat', earlierMessages })),
                           pool: subagentPool,
-                          // The report leaves room for the result's envelope inside the reply's tool-result cap.
                           resultBytes: resultCapBytes(replyContext.context.window) - 1024,
                           sequence: delegations++,
                           publish: project ? undefined : (id, cards) => publisher.subagents(id, cards),
@@ -783,7 +751,6 @@ export function meteredReply(
         retainedSources,
         sourceMessages,
       );
-      // A lost lease ends the reply with its storage failure at once, even while a model call is still pending.
       const answer = await session.whileLeased(reply).catch(async (error: unknown) => {
         if (error instanceof Error && /^model-(chatgpt|claude|copilot)-reconnect$/.test(error.message))
           await plans?.retire('reconnect');
@@ -948,7 +915,6 @@ export function createConversationActivities(
   return {
     processConversationReply: (work: Parameters<ReturnType<typeof createConversationExecutor>['process']>[0]) =>
       heartbeating(() => run(work, (executor, parsed) => executor.process(parsed))),
-    /** Delivers the reply and reports, without waiting on it, whether the chat still needs its first generated title. */
     deliverConversationReply: (work: ReplyWork) =>
       heartbeating(() => run(work, (executor, parsed) => executor.processReply(parsed))),
     generateConversationTitle: ({

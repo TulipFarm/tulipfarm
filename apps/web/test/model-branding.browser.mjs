@@ -7,7 +7,6 @@ import { governanceSnapshot } from './governance-snapshot.mjs';
 import { modelOption, modelPicker } from './browser-controls.mjs';
 import { startBuiltApp, builderBrowserOptions, captureBrowserFailure } from './built-app.fixture.mjs';
 
-// Operator catalog families (MODEL_CATALOG_FILE) carry their own names and vendors; unknown vendors get a neutral logo.
 const server = await startBuiltApp();
 const { origin } = server;
 const shots = process.env.MODEL_BRANDING_SCREENSHOTS;
@@ -173,7 +172,6 @@ try {
       .getByText('No models configured. An operator needs to set up a model provider.', { exact: true })
       .waitFor();
     assert.equal(await page.getByRole('link', { name: 'Model setup guide' }).getAttribute('href'), setupGuide);
-    // The model status sits below the starting tasks and meetings in the chat footer.
     await page.setViewportSize({ width: 1280, height: 1300 });
     await screenshot(page, 'composer-empty', theme);
     await page.setViewportSize({ width: 1280, height: 900 });

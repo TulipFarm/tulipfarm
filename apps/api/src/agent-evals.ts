@@ -44,7 +44,6 @@ function startRun(temporal: Temporal, workspaceId: string, runId: string) {
   );
 }
 
-/** Workspace Evals on saved agents. */
 export function registerAgentEvals(
   app: FastifyInstance,
   dependencies: {
@@ -142,7 +141,6 @@ export function registerAgentEvals(
           p.agentId,
           runRequestSchema.parse(request.body),
         );
-        // The dispatch sweep starts any run this misses.
         await startRun(dependencies.temporal, p.workspaceId, started.id).catch(() =>
           request.log.warn({ workspaceId: p.workspaceId }, 'Agent eval run start will retry'),
         );
@@ -176,7 +174,6 @@ export function registerAgentEvals(
   });
 }
 
-/** Starts queued eval runs the API could not start, and fails runs whose worker stopped. */
 export function registerAgentEvalDispatch(
   app: FastifyInstance,
   dependencies: { pool: Pool; evals: WorkspaceEvals; temporal: Temporal },

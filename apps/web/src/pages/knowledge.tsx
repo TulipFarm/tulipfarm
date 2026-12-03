@@ -106,7 +106,6 @@ function fromIntent(intent: DefaultKnowledgeIntent): Part {
   return {
     product: intent.product,
     account: intent.accountLabel,
-    // GitHub's automatic source always covers every repository, so its single scope is not a repository count.
     scope: intent.product === 'github' ? 'all' : intent.scopes.included,
     status: value,
     ready: intent.counts.ready,
@@ -213,7 +212,6 @@ function sourcesOf(items: readonly DefaultKnowledgeIntent[], lists: Lists): Sour
   return [...rows.filter(item => item.status !== 'available'), ...rows.filter(item => item.status === 'available')];
 }
 
-// Each action only touches the sources it applies to, so resuming a row leaves its running sources alone.
 function workFor(source: Source, action: Action): Work {
   const parts = source.parts.filter(part =>
     action === 'pause'
@@ -231,7 +229,6 @@ function workFor(source: Source, action: Action): Work {
 
 const emptyList: never[] = [];
 
-// A product the member never connected answers with an error; its row just has no hand-picked sources.
 function useManual<T extends Manual>(keys: string[], load: (signal: AbortSignal) => Promise<{ items: T[] }>): T[] {
   const read = useFeatureRead({
     key: [...keys, 'list'],

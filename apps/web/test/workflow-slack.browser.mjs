@@ -28,7 +28,6 @@ test(
     try {
       process.env.WEB_ORIGIN = origin;
       await f.db.platform.query(`DELETE FROM ${f.table('tf_grants')} WHERE asset_id=$1`, [f.destinationId]);
-      // Workflow Slack steps now post directly; actions prepared before that still wait for a decision.
       await f.legacyApproval();
       const service = createWorkflows(f.runtime, { slackActions: f.service });
       const id = randomUUID(),
@@ -125,7 +124,6 @@ test(
       page.on('pageerror', error => errors.push(String(error)));
       await page.goto(`${origin}/slack-proof/workflows`);
       await page.getByRole('link', { name: 'Tickets to Slack', exact: true }).click();
-      // Workflows are read-only on this page, so the Slack step is checked in the definition's step details.
       const definition = page.getByRole('region', { name: 'Workflow definition' });
       await definition.getByRole('button', { name: 'Steps', exact: true }).click();
       await definition

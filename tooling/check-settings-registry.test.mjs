@@ -1,7 +1,3 @@
-// The settings registry (packages/config/src/settings.ts) is the application config
-// contract. This test fails when server code reads an environment variable that the
-// registry does not declare, when a declared variable is no longer read, or when the
-// documents generated from the registry are stale.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -11,8 +7,6 @@ import { settings, settingsByName } from '../packages/config/src/settings.ts';
 import { renderConfigurationDocument, renderEnvExample } from '../packages/config/src/settings-docs.ts';
 
 const root = join(import.meta.dirname, '..');
-// Server processes and the shared packages they load. The web app reads Vite variables;
-// packages/secrets is the Azure operator CLI, which never runs in a self-hosted stack.
 const sourceRoots = [
   'apps/api/src',
   'apps/worker/src',
@@ -24,13 +18,9 @@ const sourceRoots = [
     .filter(name => name !== 'secrets')
     .map(name => `packages/${name}/src`),
 ];
-// Passed through unchanged to child processes; operators never set them for TulipFarm.
 const systemVariables = new Set(['PATH', 'HOME']);
 
-// Reads whose variable name is computed. Each entry lists every name the file can read,
-// and the number of computed reads, so a new computed read needs review here.
 const computedReads = {
-  // Startup log: checks whether any provider setting is present, to tell missing from invalid.
   'apps/api/src/integration-status.ts': {
     sites: 1,
     names: [
@@ -53,7 +43,6 @@ const computedReads = {
       'SLACK_CREDENTIAL_KEYS',
     ],
   },
-  // Guards that refuse maintenance credentials name declared variables but read none.
   'apps/api/src/storage-services.ts': { sites: 1, names: [] },
   'apps/api/src/workspace-mcp-composition.ts': {
     sites: 1,
@@ -77,7 +66,6 @@ const computedReads = {
       'BROWSER_HOST_ALLOW_PRIVATE_NETWORKS',
     ],
   },
-  // Environment secret store (#14): reads operator-provisioned release secrets by name, which are not app settings.
   'apps/database/src/secrets.ts': { sites: 1, names: [] },
   'apps/database/src/self-host-setup.ts': {
     sites: 1,
@@ -97,18 +85,14 @@ const computedReads = {
     ],
   },
   'apps/worker/src/worker.ts': { sites: 1, names: [] },
-  // Reads the API key that an image model's catalog route names.
   'packages/agents/src/image-providers.ts': {
     sites: 1,
     names: ['ANTHROPIC_API_KEY', 'AZURE_FOUNDRY_API_KEY', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'XAI_API_KEY'],
   },
-  // Reads the API key that the model catalog names for each served route; the built-in providers' keys by default.
   'packages/agents/src/model-environment.ts': {
     sites: 1,
     names: ['ANTHROPIC_API_KEY', 'AZURE_FOUNDRY_API_KEY', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'XAI_API_KEY'],
   },
-  // Reads the key and endpoint variables the model catalog names (the built-in providers' by default), and checks that no
-  // removed model setting is set and no model variable has a public prefix; those names are deliberately undeclared.
   'packages/config/src/model-catalog-loader.ts': {
     sites: 2,
     names: [
@@ -130,14 +114,10 @@ const computedReads = {
       ['CLIENT_ID', 'CLIENT_SECRET', 'REDIRECT_URI', 'SCOPES'].map(suffix => `${prefix}_${suffix}`),
     ),
   },
-  // Checks that no removed Firecrawl setting is set; those names are deliberately undeclared.
   'packages/config/src/public-web.ts': { sites: 1, names: [] },
-  // Reads each registered flag's override variable.
   'packages/config/src/feature-flags.ts': { sites: 1, names: Object.values(featureFlags).map(flag => flag.env) },
   'packages/email/src/sender.ts': { sites: 1, names: ['SMTP_REQUIRE_TLS', 'SMTP_SECURE'] },
-  // Reads <NAME>_FILE for each secret setting.
   'packages/config/src/secret-files.ts': { sites: 3, names: [] },
-  // Reads <PREFIX>_KEY_ID, <PREFIX>_KEY, and <PREFIX>_PREVIOUS_KEYS for its callers below.
   'packages/keyring/src/index.ts': { sites: 6, names: [] },
   'packages/recommendations/src/configuration.ts': { sites: 1, names: [] },
   'packages/social/src/platform-apps.ts': {
@@ -165,7 +145,6 @@ const computedReads = {
       'WORKSPACE_STORAGE_IDLE_TIMEOUT_MS',
     ],
   },
-  // Refuses conflicting endpoints and session tokens; the credentials it uses are read statically.
   'packages/workspaces/src/soul-read-qualification.ts': { sites: 3, names: [] },
   'packages/workspaces/src/credentials.ts': {
     sites: 2,
@@ -177,7 +156,6 @@ const computedReads = {
     sites: 1,
     names: ['EMAIL_DELIVERY_KEY_ID', 'EMAIL_DELIVERY_KEY', 'EMAIL_DELIVERY_PREVIOUS_KEYS'],
   },
-  // Derives the request handle key from the workspace runtime key.
   'packages/apps/src/store/request-handles.ts': {
     sites: 1,
     names: ['WORKSPACE_RUNTIME_KEY_ID', 'WORKSPACE_RUNTIME_KEY', 'WORKSPACE_RUNTIME_PREVIOUS_KEYS'],
@@ -189,7 +167,6 @@ const computedReads = {
 };
 
 const staticRead = /\b(?:process\.env|env)(?:\??\.([A-Z][A-Z0-9_]*)\b|\[\s*['"]([A-Z][A-Z0-9_]*)['"]\s*\])/g;
-// A computed key, a schema parsed over the whole environment, or a keyring prefix.
 const computedRead =
   /\b(?:process\.env|env)\[\s*(?!['"])|\.(?:safeParse|parse)\(\s*(?:process\.env|env)\s*\)|\b(?:parseKeyring|parseCurrentKey)\(/g;
 
@@ -244,7 +221,6 @@ test('every declared variable is still read', () => {
     .map(file => file.text)
     .join('\n');
   const computed = new Set(Object.values(computedReads).flatMap(entry => entry.names));
-  // COMPOSE_* variables configure Compose itself, not the services.
   const unused = settings
     .filter(setting =>
       setting.services.includes('compose')
@@ -262,7 +238,6 @@ test('documents generated from the settings registry are current', () => {
     renderEnvExample(),
     `self-host/.env.example ${stale}`,
   );
-  // The self-hosting configuration reference moves to the tulipfarm.ai docs repository.
   if (!existsSync(join(root, 'docs/self-hosting/configuration.md'))) return;
   const configuration = readFileSync(join(root, 'docs/self-hosting/configuration.md'), 'utf8');
   assert.equal(

@@ -108,7 +108,6 @@ type Props = {
 type ToolbarProps = Props & {
   layout: Layout;
   changeLayout: (layout: Layout) => void;
-  /** The `id` of the panel that shows the chosen layout. */
   layoutPanel: string;
   mode: SearchMode | undefined;
   changeMode: (mode: SearchMode) => void;
@@ -119,7 +118,6 @@ type ToolbarProps = Props & {
 const filterable = (definition: Definition) => definition.fields.filter(field => kindQueryOps[field.kind].length > 0);
 const fieldOf = (definition: Definition, id: string) => definition.fields.find(field => field.id === id);
 const tooLong = 'This search is too long to keep in the page link. Remove some conditions and apply it again.';
-// reicon has no gantt glyph, so this one is drawn on its 24px grid with its 1.5 stroke.
 function TimelineIcon({ size = 24 }: { size?: number }) {
   const bar = { stroke: 'currentColor', strokeWidth: 1.5, strokeLinejoin: 'round' } as const;
   return (
@@ -139,17 +137,12 @@ const layouts: (ViewSwitcherView & { id: Layout; description: string })[] = [
   { id: 'timeline', label: 'Timeline', icon: TimelineIcon, description: 'Rows placed on their dates.' },
 ];
 
-/** Why a view can't be added to this table, or undefined when it can. */
 function unavailable(definition: Definition, id: Layout) {
   if ((id === 'board' || id === 'chart') && !boardFields(definition).length) return 'Needs a single-choice field.';
   if (id === 'timeline' && !timelineFields(definition).length) return 'Needs a date field.';
   return undefined;
 }
 
-/**
- * The open view tabs, kept per table. A linked view that was closed opens again so the link works.
- * Recency only decides which view drops out past the limit; tabs always show in the fixed layout order.
- */
 function useOpenLayouts(tableId: string, layout: Layout) {
   const [stored, setStored] = useState(() => storedOpenLayouts(tableId));
   const recent = recentLayouts(layout, stored);
@@ -165,7 +158,6 @@ function useOpenLayouts(tableId: string, layout: Layout) {
   return { open: tabLayouts(recent), recent, save };
 }
 
-/** Layout, search, column, summary, and export controls, then the applied filters as chips. Every applied change is written to the URL. */
 export function QueryBar({
   api,
   table,
@@ -211,7 +203,6 @@ export function QueryBar({
           if (id === layout) changeLayout(next[0] ?? 'table');
         }}
       />
-      {/* Finding rows sits on the left; shaping and acting on the view sits on the right, ending with the primary action. */}
       <div className="@container/selection min-w-0">
         <SelectionSlot active={!!selection} selection={selection}>
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
@@ -282,7 +273,6 @@ function SearchMenu({
   const searchable = definition.fields.some(field => field.kind === 'text');
   const tab = mode === 'text' && !searchable ? 'rsql' : (mode ?? (searchable ? 'text' : 'rsql'));
   const [open, setOpen] = useState(false);
-  // Tabs and the popover unmount their panels, so the unapplied RSQL draft lives here until a new query is applied.
   const [rsql, setRsql] = useState({ applied: view.where, text: view.where });
   if (rsql.applied !== view.where) setRsql({ applied: view.where, text: view.where });
   return (
@@ -311,7 +301,6 @@ function SearchMenu({
               <div
                 className="p-4"
                 onKeyDownCapture={event => {
-                  // Escape closes the search and keeps its text, rather than clearing it first.
                   if (event.key !== 'Escape') return;
                   event.preventDefault();
                   event.stopPropagation();
@@ -496,7 +485,6 @@ function RsqlSearch({
   );
 }
 
-/** One chip per top-level AND condition. Searches with OR or nested groups show one chip that opens Advanced. */
 function FilterChips({
   api,
   table,
@@ -554,7 +542,6 @@ function FilterChips({
           ))
         )}
         {chips.kind === 'chips' && rules.length < queryLimits.comparisons ? (
-          // Advanced filtering is the less common path, so it sits behind the Add filter chevron.
           <ButtonGroup aria-label="Add filter">
             <RuleChip
               api={api}
@@ -606,7 +593,6 @@ function FilterChips({
   );
 }
 
-/** Edits one condition in a popover. Without a rule it adds a new condition. */
 function RuleChip({
   api,
   table,
@@ -1301,7 +1287,6 @@ function ValueEditor({
   );
 }
 
-/** Linked rows are chosen by name and stored by ID, so renaming a row never changes the search. */
 function ReferencePicker({
   api,
   tableId,
@@ -1659,7 +1644,6 @@ type AiState =
   | { kind: 'failed'; message: string }
   | { kind: 'applied'; interpretation: string };
 
-/** A cheap model writes the query; the browser checks nothing extra and runs it through the same query route as Filters and RSQL. */
 function AskAi({
   api,
   table,

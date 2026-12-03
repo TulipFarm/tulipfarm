@@ -16,7 +16,6 @@ export const slackScopes = [
 const BASE = Math.floor(Date.now() / 1000) - 86400;
 const ROOT = `${BASE}.000100`;
 
-// A local Slack Web API with per-token membership. No live Slack workspace or OAuth exchange is involved.
 export function slackProviderFixture() {
   const appId = 'AKNOWLEDGE';
   const cipher = slackCredentialCipher({ activeKeyId: 'fixture', keys: { fixture: 'cd'.repeat(32) } });
@@ -115,7 +114,6 @@ export function slackProviderFixture() {
     return Response.json({ ok: false, error: 'unknown_method' });
   }
   const installationId = randomUUID();
-  // A later `generation` links again after a reinstall, as member consent does for the new installation generation.
   async function link(f, who, membershipId, slackUserId, { scopes = slackScopes, generation = 1 } = {}) {
     if (
       !(await f.db.platform.query(`SELECT 1 FROM ${f.table('tf_slack_installations')} WHERE id=$1`, [installationId]))
@@ -126,7 +124,6 @@ export function slackProviderFixture() {
         [installationId, appId],
       );
     }
-    // Member linking requires the installation use grant, and corpus use keeps checking it.
     await f.db.platform.query(
       `INSERT INTO ${f.table('tf_slack_installation_grants')} (installation_id,membership_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
       [installationId, membershipId],

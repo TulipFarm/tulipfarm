@@ -13,7 +13,6 @@ const branchLabels = {
   always: 'Always runs',
 } as const satisfies Record<Branch, string>;
 
-/** Edits a condition in words: what to compare, and which later steps each outcome runs. */
 export function ConditionStepControls({
   step,
   steps,

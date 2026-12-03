@@ -6,7 +6,6 @@ import { onWindowReturn } from '@/lib/window-return';
 
 const retryInterval = 30_000;
 
-/** Shown while the workspace route serves its last loaded read because TulipFarm could not be reached. */
 export function ReconnectBanner({ showMessage }: { showMessage: boolean }) {
   const router = useRouter();
   const [retrying, setRetrying] = useState(false);

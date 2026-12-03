@@ -12,7 +12,6 @@ export class ExtensionLoadError extends Error {
   }
 }
 
-/** Splits TULIPFARM_EXTENSIONS: comma-separated module specifiers. Unset or blank means none. */
 export function parseExtensionSpecifiers(value: string | undefined): string[] {
   const specifiers = (value ?? '')
     .split(',')
@@ -24,10 +23,6 @@ export function parseExtensionSpecifiers(value: string | undefined): string[] {
 }
 
 export type LoadOptions = {
-  /**
-   * Resolves bare package specifiers. Apps pass `specifier => import.meta.resolve(specifier)` so
-   * packages resolve from the app. Paths resolve against `cwd`; `file:` URLs are used as is.
-   */
   readonly resolve?: (specifier: string) => string;
   readonly cwd?: string;
 };
@@ -50,7 +45,6 @@ function isExtension(value: unknown): value is ServerExtension {
   );
 }
 
-/** Imports each module and registers its default export, in order. Any failure stops startup. */
 export async function loadExtensions(
   specifiers: readonly string[],
   context: ExtensionContext,
@@ -84,7 +78,6 @@ export async function loadExtensions(
   return names;
 }
 
-/** Loads the extensions listed in TULIPFARM_EXTENSIONS for one app. */
 export async function loadConfiguredExtensions(
   app: ExtensionApp,
   options: StartOptions & { readonly env?: NodeJS.ProcessEnv } = {},
@@ -97,10 +90,6 @@ export async function loadConfiguredExtensions(
   );
 }
 
-/**
- * App startup: loads configured extensions, or writes one JSON error line and exits 1.
- * Writes nothing when no extensions are configured.
- */
 export async function startExtensions(app: ExtensionApp, options: StartOptions = {}) {
   try {
     const names = await loadConfiguredExtensions(app, options);

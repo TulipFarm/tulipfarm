@@ -16,7 +16,6 @@ const hasNoAccount = (values: TableValues) => {
   return access?.kind === 'single-select' && access.optionId === workspaceMemberAccess.none;
 };
 
-/** The page title for one person in Members: their name once loaded. */
 export function PersonTitle({ workspaceId, memberId }: { workspaceId: string; memberId: string }) {
   const api = useMemo(() => tableApi(workspaceId), [workspaceId]);
   const members = useMembersTable(api, workspaceId);
@@ -32,7 +31,6 @@ function PersonName({ api, members, memberId }: { api: TableApi; members: Member
   return row.state.kind === 'ready' && row.state.data ? memberName(row.state.data.values) : 'Person';
 }
 
-/** One person in Members. People with an account open their member page when the viewer may see it. */
 export function PersonDetail({ page, memberId }: { page: AccessPage; memberId: string }) {
   const api = useMemo(() => tableApi(page.workspaceId), [page.workspaceId]);
   const members = useMembersTable(api, page.workspaceId);
@@ -126,7 +124,6 @@ function Person({
   );
 }
 
-/** The Members profile card on an account member's page. */
 export function AccountProfile({ page, memberId }: { page: AccessPage; memberId: string }) {
   const api = useMemo(() => tableApi(page.workspaceId), [page.workspaceId]);
   const members = useMembersTable(api, page.workspaceId);

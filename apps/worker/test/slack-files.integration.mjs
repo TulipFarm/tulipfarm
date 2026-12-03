@@ -18,12 +18,10 @@ import { createConversationActivities } from '../src/conversation-activities.ts'
 import { localWeb, send } from './local-web-fixture.mjs';
 import { anthropicText, completionReply, isCompletionRequest, isTitleRequest } from './native-chat-fixture.mjs';
 
-// The held-for-credits test exhausts the workspace balance, so work is funded from the credit account.
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 const shipped = JSON.parse(readFileSync(shippedModelCatalogPath, 'utf8'));
 const model = id => shipped.models.find(entry => entry.id === id);
-// As in conversation-images: Sonnet reads images and Haiku stands in for a text-only family.
 const catalog = JSON.stringify({
   ...shipped,
   models: [
@@ -49,7 +47,6 @@ const recognisedText = 'WHITEBOARD SAYS SHIP FRIDAY';
 const isRecognition = body => JSON.stringify(body.system ?? '').includes('You read one image');
 const fileUrl = 'https://files.slack.com/files-pri/TONE-F1/whiteboard.png';
 
-/** Links the DM sender UPERSON to the workspace member and grants them the installation, as Slack linking does. */
 async function authorizeDm(f) {
   const id = randomUUID();
   const credential = f.options.cipher.encrypt(
@@ -78,10 +75,8 @@ function memoryBytes() {
   const objects = new Map();
   const store = {
     objects,
-    /** While set, every write fails as an unavailable object store does. */
     failing: false,
     puts: 0,
-    /** Runs before every write with its 1-based call number, to hold or fail particular writes. */
     beforePut: async () => {},
     putIfAbsent: async (key, body) => {
       await store.beforePut(++store.puts);
@@ -94,10 +89,6 @@ function memoryBytes() {
   return store;
 }
 
-/**
- * A Slack workspace whose installation has `scopes`, with one linked DM sender, Slack serving `files` at their private
- * URLs to the bot token only, and the Anthropic API faked so each chat request body is kept.
- */
 async function setup(t, { scopes = ['chat:write', 'files:read'], family = 'claude-sonnet' } = {}) {
   const saved = Object.fromEntries(
     ['ANTHROPIC_API_KEY', 'MODEL_CATALOG', 'MODEL_CATALOG_FILE', 'HUNTSMAN_ENDPOINT'].map(key => [
@@ -121,7 +112,6 @@ async function setup(t, { scopes = ['chat:write', 'files:read'], family = 'claud
   const served = new Map();
   const downloads = [];
   const slack = { stalled: false };
-  /** Responses for particular file URLs, on any host, in place of the default file server. */
   const routes = new Map();
   const fetcher = async (url, init) => {
     const route = routes.get(url);
@@ -165,10 +155,6 @@ async function setup(t, { scopes = ['chat:write', 'files:read'], family = 'claud
     undefined,
   );
   const failures = [];
-  /**
-   * One dispatch pass as the worker runs it: held messages are admitted, and each message with files is admitted by its
-   * own activity, whose failure is the activity's alone.
-   */
   async function admit() {
     const admission = await dm.admitPending(f.workspace.id);
     failures.push(...admission.failures);
@@ -177,7 +163,6 @@ async function setup(t, { scopes = ['chat:write', 'files:read'], family = 'claud
   const admitted = async eventId =>
     (await f.db.platform.query(`SELECT 1 FROM ${f.table('tf_slack_dm_events')} WHERE event_id=$1`, [eventId]))
       .rowCount === 1;
-  /** Receives one DM, admits it and runs its reply as the worker does, returning the chat requests and the turn. */
   async function receive(extra) {
     const eventId = await f.event('UPERSON', 'DONE', extra);
     await admit();
@@ -400,10 +385,6 @@ test('an overlapping run for the same file DM never leaves an attachment whose b
 const temporalCli = process.env.TEST_TEMPORAL_CLI ?? 'temporal';
 const withoutTemporal = spawnSync(temporalCli, ['--version']).error ? 'the temporal CLI is not installed' : false;
 
-/**
- * A local Temporal dev server running the compiled workflows on their own task queue, with `f`'s file DM activities.
- * `pass` runs one dispatch pass as `slack-composition.ts` does, starting each file DM's own workflow.
- */
 async function temporal(t, f, { workflowModules = [] } = {}) {
   const reservation = createServer().listen(0, '127.0.0.1');
   await once(reservation, 'listening');

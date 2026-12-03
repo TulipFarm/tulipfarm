@@ -21,16 +21,11 @@ import { routeValidation } from './route-validation.ts';
 const preferredPort = 1455;
 const callbackPath = '/auth/callback';
 
-/** The member-facing Sign in with ChatGPT service, or null without a workspace runtime. */
 export function chatGptPlan(runtime: ChatGptPlanRuntime | undefined, pool: Pool, env: NodeJS.ProcessEnv = process.env) {
   if (!runtime) return null;
   return createChatGptPlan({ runtime, keyring: integrationCredentialKeyring(env), hostId: deploymentHostId(pool) });
 }
 
-/**
- * The opaque host id OpenAI asks for: generated once for this deployment and kept in the control database, so it
- * survives restarts, users and key rotations, and carries no user information.
- */
 function deploymentHostId(pool: Pool) {
   let cached: Promise<string> | null = null;
   return () =>
@@ -52,11 +47,6 @@ function deploymentHostId(pool: Pool) {
     }));
 }
 
-/**
- * Sign in with ChatGPT redirects to a 127.0.0.1 loopback. When the browser runs on the API's machine, this listener
- * receives the redirect and completes the sign-in; otherwise the member pastes the failed redirect address instead.
- * It listens only while a sign-in may still arrive.
- */
 function loopbackListener(plan: ChatGptPlan, pool: Pool, log: FastifyBaseLogger) {
   let server: Server | null = null;
   let port: number | null = null;
@@ -107,7 +97,6 @@ function loopbackListener(plan: ChatGptPlan, pool: Pool, log: FastifyBaseLogger)
           return;
         }
         void handle(`http://127.0.0.1:${port}${request.url}`).then(location => {
-          // The callback address holds the authorization code, so the browser must not send it on as a referrer.
           response
             .writeHead(303, {
               location,
@@ -134,7 +123,6 @@ function loopbackListener(plan: ChatGptPlan, pool: Pool, log: FastifyBaseLogger)
     return null;
   }
   return {
-    /** Keeps the listener open for a new attempt and returns its port, or null when no loopback port is free. */
     async open(seconds: number) {
       openUntil = Math.max(openUntil, Date.now() + seconds * 1000);
       if (!server) {
@@ -166,13 +154,11 @@ const connectionSchema = z.object({
     }),
   ),
 });
-/** Without `connectionId`, `connect` adds an account; with it, a reconnect targets that connection. */
 const beginBody = z.strictObject({ mode: z.enum(chatGptConnectionModes), connectionId: uuidSchema.optional() });
 const beginSchema = z.object({
   attemptId: z.uuid(),
   authorizeUrl: z.string(),
   redirectUri: z.string(),
-  /** Whether this server listens on the redirect address; without it, the member must paste the address. */
   automatic: z.boolean(),
   expiresInSeconds: z.number(),
 });
@@ -220,9 +206,6 @@ function schema(operationId: string, response: z.ZodType) {
   };
 }
 
-/**
- * Routes for a member's own ChatGPT connection. Without a service, they answer 404 `chatgpt-plan-disabled`.
- */
 export function registerChatGptPlan(
   app: FastifyInstance,
   auth: { api: Pick<ReturnType<typeof registerAuth>['auth']['api'], 'getSession'> },
@@ -244,7 +227,6 @@ export function registerChatGptPlan(
     });
     const base = '/workspaces/:workspaceId/chatgpt/connection';
     if (!plan) {
-      // Only the status read stays, so the web app can tell "turned off" from a failure.
       routes.get(
         base,
         { schema: { ...schema('getChatGptConnectionV1', connectionSchema), params: json(workspaceParams) } },

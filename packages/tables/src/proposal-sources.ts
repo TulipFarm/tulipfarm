@@ -3,9 +3,6 @@ import type { SourceDependency } from '@tulipfarm/access';
 import type { ProposalManifest } from './proposal-contracts.ts';
 import { table, type TableTransaction } from './service-store.ts';
 
-// Only this proposal's own schema execution can advance its original provenance. Publication
-// moves the saved revision that `table-schema` pins; completion also moves the applied
-// revision that `table-rows` pins. Callers still check current authority for every result.
 export async function effectiveProposalSources(
   tx: TableTransaction,
   manifest: ProposalManifest,

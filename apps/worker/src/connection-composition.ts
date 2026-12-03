@@ -7,7 +7,6 @@ import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import { searchRegistry } from '@tulipfarm/workspace-mcp-transport';
 import { mcpHost } from '@tulipfarm/extensions';
 
-/** The person's own Google, GitHub and Atlassian accounts, and the MCP registry, read for `integrations.*` chat tools. */
 export function chatConnections(
   runtime: ConversationRuntime,
   env: NodeJS.ProcessEnv = process.env,

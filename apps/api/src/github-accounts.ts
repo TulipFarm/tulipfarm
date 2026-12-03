@@ -59,7 +59,6 @@ export function registerGitHubAccounts(
   accounts: ReturnType<typeof createGitHubAccounts> | null,
   reads?: ReturnType<typeof createGitHubReads>,
   botGrants?: ReturnType<typeof createGitHubBotGrants>,
-  /** Runs after a member connects an account, so the same sign-in can also connect Copilot. Failures are ignored. */
   onConnected?: (workspaceId: string, userId: string, accountId: string) => Promise<unknown>,
 ) {
   app.register(async routes => {

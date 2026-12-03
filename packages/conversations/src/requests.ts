@@ -51,7 +51,6 @@ const rowSchema = z.object({
 });
 type RequestRow = z.infer<typeof rowSchema>;
 
-/** Refuses a request with the reason, so telemetry can tell a revoked source from a missing request. */
 export class ConversationRequestDenied extends AccessDenied {
   readonly code: string;
   constructor(code: string) {
@@ -121,8 +120,6 @@ export function createConversationRequests(runtime: ConversationRuntime) {
       await requireRequestSources(tx, actor, row, readOnly);
       return null;
     } catch (error) {
-      // An unavailable check, such as GitHub rate limiting or a spent reread budget, proves nothing about access, so
-      // the review stays pending and the caller can retry.
       if (error instanceof SourceAuthorizationUnavailable) throw error;
       if (!(error instanceof AccessDenied)) throw error;
       if (row.status === 'pending' && row.membership_id === actor.membershipId)
@@ -325,7 +322,6 @@ export function createConversationRequests(runtime: ConversationRuntime) {
       if (row.membership_id !== actor.membershipId) throw new AccessDenied();
       const denied = await readableRequest(tx, workspaceId, actor, row);
       if (denied) return denied;
-      // A secrets form is answered or declined only through the secrets service, which stores the values.
       if (row.answer_schema.kind === 'secrets') throw new ConversationConflict('request-conflict');
       if (row.revision !== input.expectedRevision || row.status !== 'pending')
         throw new ConversationConflict('request-conflict');
@@ -363,7 +359,6 @@ export function createConversationRequests(runtime: ConversationRuntime) {
       );
       return outcome;
     });
-    // The denial is thrown after its transaction commits the closed review.
     if (result instanceof ConversationRequestDenied) throw result;
     return result;
   }
@@ -371,8 +366,6 @@ export function createConversationRequests(runtime: ConversationRuntime) {
   async function read(workspaceId: string, userId: string, chatIdInput: string, requestIdInput: string) {
     const chatId = uuidSchema.parse(chatIdInput),
       requestId = uuidSchema.parse(requestIdInput);
-    // GitHub rereads run between transactions, each source with its own budget, as chat page loads do. Repeating the
-    // transaction is safe: only its last run commits.
     const result = await deferRemoteSourceChecks(() =>
       transaction(workspaceId, async tx => {
         const actor = await resolveHuman(tx, userId);
@@ -465,10 +458,6 @@ export function createConversationRequests(runtime: ConversationRuntime) {
     });
   }
 
-  /**
-   * Settles a secrets form in the secrets service's transaction. Submitting or declining answers as the member;
-   * expiry settles without an answer. Does nothing when the request is no longer pending.
-   */
   async function settleSecretRequest(
     tx: AuthorizationTransaction,
     input: {
@@ -542,10 +531,6 @@ type SecretSettlement =
   | { status: 'declined'; reason: string | null }
   | { status: 'expired' | 'cancelled' };
 
-/**
- * Resumes the chat turn waiting on a secrets form. Structurally matches `SettleRequest` from
- * `@tulipfarm/secrets`, so this package does not depend on it.
- */
 export function secretRequestSettlement(
   requests: Pick<ReturnType<typeof createConversationRequests>, 'settleSecretRequest'>,
 ) {
@@ -560,7 +545,6 @@ export function secretRequestSettlement(
     settlement: SecretSettlement,
     context: { actor?: HumanActor; commandId?: string },
   ) => {
-    // A task run reads its request's outcome itself when it is woken.
     if (request.origin.kind !== 'chat') return;
     const outcome =
       settlement.status === 'provided'

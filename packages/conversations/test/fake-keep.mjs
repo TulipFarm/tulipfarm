@@ -1,9 +1,5 @@
 import { randomUUID } from 'node:crypto';
 
-/**
- * An in-memory Keep with a file tree per scope, one ledger sequence, compare-and-swap writes, metadata, a trash, undo
- * and forget, plus knowledge sources of episodes with keyword search and forget_source.
- */
 export function fakeKeep() {
   let seq = 0;
   const files = new Map();
@@ -36,7 +32,6 @@ export function fakeKeep() {
       .replace(/^./, letter => letter.toUpperCase());
   const client = {
     available: true,
-    /** Set to a result to make the next write answer with it instead of writing. */
     failWrite: undefined,
     async history({ scope, path }) {
       calls.push('history');

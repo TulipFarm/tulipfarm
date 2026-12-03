@@ -12,7 +12,6 @@ import { registerViewer } from '../src/viewer.ts';
 import { registerSecurity } from '../src/security.ts';
 import { authConfig } from '../src/auth.ts';
 
-// The app serves the shipped model catalog, which needs a provider key.
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 
 const originalDatabaseURL = process.env.DATABASE_URL;

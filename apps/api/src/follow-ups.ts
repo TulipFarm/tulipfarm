@@ -36,7 +36,6 @@ const schema = (operationId: string, summary: string) => ({
   },
 });
 
-/** The card a chat shows for a follow-up its requester scheduled, and its Cancel button. */
 export function registerFollowUps(
   app: FastifyInstance,
   dependencies: {

@@ -16,7 +16,6 @@ import { requestBoundaryError } from './security.ts';
 const workspaceParams = z.strictObject({ workspaceId: z.uuid() });
 const intentParams = workspaceParams.extend({ intentId: z.uuid() });
 
-/** Automatic owner-only Knowledge status and recovery. */
 export function registerDefaultKnowledge(
   app: FastifyInstance,
   dependencies: {

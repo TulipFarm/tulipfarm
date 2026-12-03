@@ -21,8 +21,6 @@ let active = 0;
 
 export const parserRetry = Object.freeze({ attempts: 3, initialDelayMs: 500 });
 
-// Transient process failures (spawn, crash, garbled output, a failed memory sample) are retried with exponential
-// backoff. Timeouts and memory limits are deterministic for the same bytes, so they fail at once.
 export async function retryTransientParse<T>(
   run: () => Promise<T>,
   options: { attempts?: number; initialDelayMs?: number; sleep?: (ms: number) => Promise<void> } = {},
@@ -62,7 +60,6 @@ const extractResponseSchema = z.discriminatedUnion('kind', [
 ]);
 const headerSlackBytes = 1024 * 1024;
 
-/** Sandbox call 1: text segments with media placeholders, media items and coverage gaps. */
 export async function extractKnowledgeDocument(
   input: KnowledgeParseInput,
   options: SandboxOptions = {},
@@ -76,7 +73,6 @@ export async function extractKnowledgeDocument(
   }
   if (response.kind === 'failed') throw new KnowledgeParseError(response.failure, { diagnostics });
   const { extraction } = response;
-  // Every media item is placed exactly once, and no placeholder names unknown media.
   const placed = new Map<string, number>();
   for (const segment of extraction.segments) {
     for (const match of segment.markdown.matchAll(placeholderPattern)) {
@@ -95,13 +91,8 @@ export async function extractKnowledgeDocument(
   return extraction;
 }
 
-/** @deprecated Use `extractKnowledgeDocument`; kept for callers that only need the sandbox run. */
 export const runParserProcess = extractKnowledgeDocument;
 
-/**
- * Sandbox call 2: normalized bytes for up to `mediaLimits.batchItems` media items. Ready items past
- * `mediaLimits.batchBytes` come back `deferred` and must be requested again.
- */
 export async function readKnowledgeMedia(
   input: KnowledgeParseInput,
   items: MediaRequest[],
@@ -211,8 +202,6 @@ function execute(
     const memoryLimit = process.platform === 'linux' ? `ulimit -d ${parserLimits.dataKiB} && ` : '';
     let child: ChildProcessWithoutNullStreams;
     try {
-      // Lowest CPU priority, set before exec so every parser thread inherits it: parsing must not starve the
-      // worker's event loop, which holds workspace database connections and answers health checks.
       child = spawn(
         '/bin/sh',
         [
@@ -266,7 +255,6 @@ function execute(
     const abort = () => stop('cancelled');
     options.signal?.addEventListener('abort', abort, { once: true });
     const timer = setTimeout(() => stop('timeout'), options.timeoutMs ?? parserLimits.timeoutMs);
-    // RSS includes native allocations, unlike V8's heap limit. Sampling is outside the parser process.
     const monitor = setInterval(() => {
       if (sampling || !child.pid || failure) return;
       sampling = true;
@@ -334,7 +322,6 @@ function execute(
 export function residentBytesFromProcStatus(status: string): number {
   const match = /^VmRSS:\s+(\d+)\s+kB$/m.exec(status);
   if (match?.[1]) return Number(match[1]) * 1024;
-  // An exiting process releases its address space before it becomes a zombie, so VmRSS disappears first.
   if (/^State:\s+\S/m.test(status)) return 0;
   throw new Error('Parser memory is unavailable');
 }

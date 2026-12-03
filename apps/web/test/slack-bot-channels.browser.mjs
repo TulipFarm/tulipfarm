@@ -79,7 +79,6 @@ try {
     await route.fulfill({ status, json });
   });
   const section = page.getByRole('region', { name: 'Channels', exact: true });
-  // Slack has its own page; the bot's channel list sits on the admin-only Settings tab.
   const settings = page.getByRole('tab', { name: 'Settings', exact: true });
   const openSettings = () => settings.click();
   await page.goto(`${origin}/${workspace.slug}/integrations/slack`);

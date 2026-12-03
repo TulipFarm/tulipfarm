@@ -137,12 +137,10 @@ test(
       await page.goto(`${server.origin}/${fixture.workspace.slug}/agent-tasks/${task.id}`);
       await page.getByText('The agent needs you', { exact: true }).waitFor();
       await page.getByRole('img', { name: 'Live view of Renew your membership' }).waitFor();
-      // The agent's request is a question the member answers once they have done the step.
       await page.getByText('Needs your answer', { exact: true }).first().waitFor();
       await page.getByText(ask, { exact: true }).first().waitFor();
       await page.getByText('Tick the terms box. Do it in the browser below, then reply to the run.').waitFor();
       assert.equal(await page.getByText('Needs you in the browser').count(), 0);
-      // Saving and loading logins belong to chats; a run's logins come from its agent.
       assert.equal(await page.getByRole('button', { name: 'Save login' }).count(), 0);
       for (const name of ['Take over', 'Hand back to the agent'])
         assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, `no ${name} button`);

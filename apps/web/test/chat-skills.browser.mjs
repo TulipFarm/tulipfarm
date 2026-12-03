@@ -62,7 +62,6 @@ const human = (parts, turn) => ({
   calendarResults: [],
 });
 
-// The rich composer sends its document alongside the plain text.
 const sentText = text => ({
   kind: 'text',
   text,
@@ -240,7 +239,6 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         const fitsWidth = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
         await page.goto(`${origin}${workspace.slug}`);
-        // The dev server compiles the chat module on first load.
         await message.waitFor({ timeout: 60000 });
         await message.click();
         skillGate = Promise.withResolvers();
@@ -293,7 +291,6 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         await page.getByRole('status').filter({ hasText: 'No skills match “zzz”.' }).waitFor();
         const typed = skillSearches.length;
         const qualifying = searched('?view=reviewed&search=qual&limit=8');
-        // Edit in one burst of input events: separate key presses can exceed the debounce on a loaded machine.
         await message.evaluate(element => {
           element.focus();
           for (let index = 0; index < 3; index++) document.execCommand('delete');
@@ -355,7 +352,6 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         ]);
         assert.equal(await message.textContent(), 'Acme Corp wants a demo.', 'a rejected send keeps the draft');
         await staged.waitFor();
-        // A rejected send recovers in place: the error clears and the draft and skill stay in the composer.
         await page.getByRole('button', { name: 'Refresh before editing' }).click();
         await page
           .getByRole('alert')
@@ -454,9 +450,7 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         await fileList.getByRole('option', { name: /Q3 revenue summary\.pdf/ }).waitFor();
         assert.equal(await skillList.count(), 0);
         await message.press('Enter');
-        // The chosen file becomes an inline chip in place of the @ query.
         await message.getByText(revenue.name, { exact: true }).waitFor();
-        // The chip's text also holds its file-type badge, such as "PDF".
         assert.match((await message.textContent()).replace(/\s+/g, ' '), /^Compare [A-Z]*Q3 revenue summary\.pdf $/);
 
         const searchesBefore = skillSearches.length;

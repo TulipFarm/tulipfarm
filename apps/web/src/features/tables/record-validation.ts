@@ -41,7 +41,6 @@ const kindNames: Record<TableField['kind'], string> = {
   actor: 'a person or agent',
 };
 
-/** Asks for a missing required value the way the field takes it: typed, chosen or attached. */
 function requiredMessage(field: TableField): string {
   const label = field.label.toLowerCase();
   switch (field.kind) {
@@ -67,7 +66,6 @@ function requiredMessage(field: TableField): string {
   }
 }
 
-/** Explains why the current field rejects a value, or returns null when the value fits. */
 export function fieldValueIssue(field: TableField, value: TableValue | undefined): string | null {
   const saved = value ?? null;
   try {
@@ -82,7 +80,6 @@ export function fieldValueIssue(field: TableField, value: TableValue | undefined
   return `This ${field.label} value doesn't fit the field now. ${fieldHint(field)}`;
 }
 
-/** Lists each value the current fields would reject if these historical values were restored. */
 export function restoreIssues(definition: TableDefinition, values: TableValues): { fieldId: string; reason: string }[] {
   const issues = Object.keys(values)
     .filter(id => !definition.fields.some(field => field.id === id))
@@ -94,7 +91,6 @@ export function restoreIssues(definition: TableDefinition, values: TableValues):
   return issues;
 }
 
-/** Names the field a confirmed write rejected and why, so the person knows what to change. */
 export function rejectedFieldMessage(definition: TableDefinition, fieldId: string, value: TableValue | undefined) {
   const field = definition.fields.find(item => item.id === fieldId);
   const reason = field
@@ -103,7 +99,6 @@ export function rejectedFieldMessage(definition: TableDefinition, fieldId: strin
   return `Not saved. ${reason} Nothing was changed.`;
 }
 
-/** Names the fields of a unique key that another row already uses. */
 export function uniqueConflictMessage(definition: TableDefinition, fieldIds: string[]): string | undefined {
   const labels = fieldIds.flatMap(id => definition.fields.find(field => field.id === id)?.label ?? []);
   if (!labels.length || labels.length !== fieldIds.length) return undefined;
@@ -112,7 +107,6 @@ export function uniqueConflictMessage(definition: TableDefinition, fieldIds: str
   return `Not saved. Another row already has this combination of ${list}.`;
 }
 
-/** Explains a confirmed rejection that names fields, or returns undefined to keep the general message. */
 export function rejectionMessage(
   definition: TableDefinition,
   rejection: { code: string; fieldId?: string | undefined; fieldIds?: string[] | undefined },
@@ -166,7 +160,6 @@ export function validateRowDraft(
   const errors: Record<string, string> = {};
   const changed = initial ? changedValues(values, initial) : values;
   for (const field of definition.fields) {
-    // Unchanged historical values, including retired options, are not part of an update.
     if (initial && !Object.hasOwn(changed, field.id)) continue;
     const value = values[field.id] ?? null;
     try {

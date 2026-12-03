@@ -9,7 +9,6 @@ import { GovernanceConflict, type createGovernanceService } from '@tulipfarm/wor
 import { redeemInvitationSchema } from '@tulipfarm/workspaces/governance-contracts';
 
 type Governance = ReturnType<typeof createGovernanceService>;
-/** Set once workspace storage starts; auth is created before the governance service exists. */
 export type InvitationLinks = {
   current: Pick<Governance, 'invitationDetails' | 'redeemInvitationForNewAccount'> | null;
 };
@@ -36,10 +35,6 @@ function governance(links: InvitationLinks) {
   return links.current;
 }
 
-/**
- * Lets an invitation link stand in for an email sign-in link, but only to create the invited address's account on
- * the invitation's first redemption. It never signs in to an existing account and never replaces a signed-in session.
- */
 export function invitationSignIn(links: InvitationLinks, enabled: boolean) {
   return {
     id: 'invitation-sign-in',
@@ -70,7 +65,6 @@ export function invitationSignIn(links: InvitationLinks, enabled: boolean) {
           const adapter = ctx.context.internalAdapter;
           const joined = await governance(links)
             .redeemInvitationForNewAccount(ctx.body.token, {
-              // The invitation reached this address, so it is proven the way an email sign-in link proves it.
               create: async email =>
                 (await adapter.createUser({ email, emailVerified: true, name: '' }, { method: 'invitation-link' })).id,
               remove: userId => adapter.deleteUser(userId),

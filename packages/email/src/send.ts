@@ -34,7 +34,6 @@ if (values.template === 'magic-link') {
 } else if (values.template === 'credit-alert') {
   const level = values.level;
   if (level !== 'low' && level !== 'grace' && level !== 'stopped') throw new Error(`Unknown level: ${level}`);
-  // Example balances for previewing each alert.
   const available = { low: 420, grace: -180, stopped: -1000 }[level];
   message = {
     template: 'credit-alert',

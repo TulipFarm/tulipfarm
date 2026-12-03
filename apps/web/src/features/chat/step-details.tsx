@@ -4,7 +4,6 @@ import { Button } from '@tulipfarm/sprout/button';
 import { MessageResponse } from '@tulipfarm/sprout/message-response';
 import { workflowPath } from './github-download';
 
-/** What the model wrote before a step, as the same safe Markdown as its reply: raw HTML is dropped. */
 export function StepNarration({ text }: { text: string }) {
   const workspaceSlug = useParams({ strict: false }).workspaceSlug;
   return (
@@ -29,10 +28,8 @@ export function StepNarration({ text }: { text: string }) {
   );
 }
 
-/** The reply's live text under its timeline header. A thought stays until the next one starts, and only a new thought fades in. */
 export function LiveNarration({ text, saved }: { text: string; saved: string }) {
   const seen = useRef({ text: '', id: 0 });
-  // The saved text bridges the gap while its own tool runs; it never brings back an older thought.
   const thought = text || (saved && seen.current.text.startsWith(saved.trim()) ? saved : '');
   if (thought && !thought.startsWith(seen.current.text) && !seen.current.text.startsWith(thought)) seen.current.id++;
   if (thought) seen.current.text = thought;
@@ -46,7 +43,6 @@ export function LiveNarration({ text, saved }: { text: string; saved: string }) 
   );
 }
 
-/** Links to the active workflows that kept a table from being archived. */
 export function BlockingWorkflows({ workflows }: { workflows: readonly { id: string; name: string }[] }) {
   const workspaceSlug = useParams({ strict: false }).workspaceSlug;
   if (!workspaceSlug) return null;

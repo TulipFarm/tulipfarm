@@ -3,7 +3,6 @@ import { createGitHubAccounts } from '@tulipfarm/github';
 import { createGitHubCorpusProvider } from '@tulipfarm/github/corpus';
 import { fakeGitHub } from '../../../packages/github/test/corpus-fixture.mjs';
 
-// Local GitHub REST and GraphQL with per-token repository access, plus a local OAuth exchange. No live GitHub account is involved.
 export function githubProviderFixture() {
   const github = fakeGitHub();
   const configuration = {
@@ -52,7 +51,6 @@ export function githubProviderFixture() {
     readers: [101],
     files: { 'README.md': 'Orchid budget is confidential' },
   });
-  // Connects a personal GitHub account through the existing OAuth service with a local token exchange; `defaultKnowledge` records automatic intent.
   async function connect(f, who, githubId, login, existingId, defaultKnowledge) {
     const service = accounts(f.runtime, defaultKnowledge);
     const session = randomUUID();

@@ -87,7 +87,6 @@ export function createCodeSessionWorkflowController(
         });
       } catch (error) {
         if (error instanceof Error && error.name === 'WorkflowExecutionAlreadyStartedError') return;
-        // Workflow start failures shouldn't fail the HTTP request after DB commit.
       }
     },
     async signalAnswer(sessionId, requestId, answer) {
@@ -95,18 +94,14 @@ export function createCodeSessionWorkflowController(
       try {
         const handle = temporal.client.workflow.getHandle(`code-session-${sessionId}`);
         await handle.signal('codeSessionSignal', { kind: 'answer', requestId, answer });
-      } catch {
-        // Ignore if workflow already finished.
-      }
+      } catch {}
     },
     async signalStop(sessionId) {
       if (!temporal) return;
       try {
         const handle = temporal.client.workflow.getHandle(`code-session-${sessionId}`);
         await handle.signal('codeSessionSignal', { kind: 'stop' });
-      } catch {
-        // Ignore if workflow already finished.
-      }
+      } catch {}
     },
   };
 }
@@ -120,8 +115,6 @@ export function createCodeSessionService(options: {
   const actorOf = (workspaceId: string, userId: string) =>
     runtime.transaction(workspaceId, commonCompatibility, tx => resolveHuman(tx, userId));
 
-  // Per-member per-repo GitHub read proof is not stored in knowledge tables;
-  // fail closed so only the session owner reads private diffs, logs, and terminal output.
   const canReadRepoForMember = (_workspaceId: string, _membershipId: string) => async (_repository: string) => false;
 
   return {

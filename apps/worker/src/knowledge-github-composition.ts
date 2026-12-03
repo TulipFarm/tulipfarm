@@ -29,7 +29,6 @@ export function createWorkerGitHubKnowledge(dependencies: {
   });
 }
 
-/** The GitHub sync service and the activities the knowledge worker runs for it. */
 export function createGitHubKnowledgeParts(dependencies: Parameters<typeof createWorkerGitHubKnowledge>[0]) {
   const service = createWorkerGitHubKnowledge(dependencies);
   return { service, activities: createGitHubKnowledgeActivities(service) };

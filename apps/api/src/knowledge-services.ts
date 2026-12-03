@@ -41,7 +41,6 @@ export type KnowledgeServiceDependencies = {
   files?: LocalKnowledgeOptions['files'];
   pool?: Pool;
   env?: NodeJS.ProcessEnv;
-  /** Whether document-vision recognition could run for a workspace now; lets dispatch re-parse unread images. */
   recognitionAvailable?: LocalKnowledgeOptions['recognitionAvailable'];
   googleService?: ReturnType<typeof createGoogleWorkspaceService>;
   providerFetch?: typeof fetch;
@@ -49,13 +48,11 @@ export type KnowledgeServiceDependencies = {
   githubCorpus?: GitHubCorpusProvider;
   atlassianCorpus?: AtlassianCorpusProvider;
   defaultKnowledge?: ReturnType<typeof defaultKnowledgeStarter>;
-  /** Overrides the Keep client that Knowledge search and delivery use; defaults to the configured endpoint. */
   keepClient?: KnowledgeKeepDependencies['client'];
 };
 
 export type KnowledgeServices = ReturnType<typeof createKnowledgeServices>;
 
-/** The Knowledge services that both the routes and the background sweeps use. */
 export function createKnowledgeServices(dependencies: KnowledgeServiceDependencies) {
   const unavailable = async (): Promise<never> => {
     throw new KnowledgeError('adapter-required');

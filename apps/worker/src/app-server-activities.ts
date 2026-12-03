@@ -41,21 +41,12 @@ import { recordAppReconcileRepair } from '@tulipfarm/observability';
 import { escapeIdentifier } from 'pg';
 import { collect, heartbeating, releaseUnretained, serverOutputKey, type AppWork } from './app-activities.ts';
 
-/** Seconds requests on a replaced host get to finish. */
 export const SERVER_DRAIN_S = 30;
-/** How long one provision may take to boot a host and see it answer. The app host retries until this ends. */
 export const SERVER_PROVISION_MS = 5 * 60_000;
-/** How long one endpoint switch may wait for its new host to be ready. The app host retries until this ends. */
 export const SERVER_SWITCH_MS = 120_000;
 const SERVER_REMOVE_MS = 60_000;
-/** The most endpoint repairs, and separately host removals, one reconcile makes. The next run continues. */
 export const SERVER_RECONCILE_BATCH = 50;
-/** How long a draft host stays up after an editor last opened the draft preview. Reconcile then removes it. */
 export const DRAFT_HOST_IDLE_RETIRE_MS = 24 * 60 * 60_000;
-/**
- * How old an unreferenced server artifact must be before it is discarded. A build made after the reconcile read its
- * workspace is in no keep list, so this must outlast one reconcile run.
- */
 export const SERVER_ARTIFACT_GRACE_MS = 60 * 60_000;
 
 type OperationInput = { readonly workspaceId: string; readonly operationId: string };
@@ -71,7 +62,6 @@ type DraftInput = { readonly workspaceId: string; readonly appId: string; readon
 
 const lostStart = 'The app server did not start in time. Try again.';
 
-/** What a draft host must run: the draft head's server build, at the app's live size or the default size. */
 export type DraftHostTarget = {
   readonly buildId: string;
   readonly size: AppServerSize;
@@ -87,7 +77,6 @@ const failure = (code: AppFailure['code'], message: string, retryable: boolean):
 const table = (tx: AppTransaction, name: string) => `${escapeIdentifier(tx.schema)}.${escapeIdentifier(name)}`;
 const ended = (end: AppOperationEnd) => ({ status: end.operation.status, retiredHostRef: end.retiredHostRef });
 
-/** Runs `call` with a signal that also ends at `ms`, and reports whether that deadline is what ended it. */
 async function within<T>(ms: number, signal: AbortSignal, call: (signal: AbortSignal) => Promise<T>) {
   const deadline = AbortSignal.timeout(ms);
   try {
@@ -98,14 +87,9 @@ async function within<T>(ms: number, signal: AbortSignal, call: (signal: AbortSi
   }
 }
 
-/**
- * Server publish, rollback and resize. The release generation in the database decides which operation goes live; the
- * endpoint generation only keeps a stale switch from moving the endpoint. Server apps get no workspace data credentials.
- */
 export function createAppServerActivities(work: AppWork) {
   const { transact, host, objects, platform } = work;
 
-  /** Records which workspace each app belongs to, so its hosts can be found once the workspace is deleted. */
   async function recordOwners(workspaceId: string, appIds: readonly string[]) {
     await platform.query(
       `INSERT INTO app.app_server_owners (app_id, workspace_id) SELECT unnest($1::uuid[]), $2
@@ -124,14 +108,12 @@ export function createAppServerActivities(work: AppWork) {
     return transact(input.workspaceId, tx => failDraftHost(tx, input.appId as AppId, input.generation, reason));
   }
 
-  /** Reads one server output from the apps bucket. */
   async function serverOutput(buildId: string) {
     const object = await objects.get(serverOutputKey(buildId), new AbortController().signal);
     if (!object) throw new Error(`Missing the server output of build ${buildId}`);
     return JSON.parse((await collect(object.body, 64 * 1024))!.toString('utf8')) as AppServerBuildOutput;
   }
 
-  /** Points the endpoint at `hostRef` and records where it went. Returns null when the deadline passed. */
   async function switchEndpoint(
     workspaceId: string,
     appId: string,
@@ -150,10 +132,6 @@ export function createAppServerActivities(work: AppWork) {
   }
 
   return {
-    /**
-     * Marks the operation as bringing up its host and returns what the host must run, or null when the operation has
-     * ended. Without an app host the operation fails here.
-     */
     async prepareAppServer(input: OperationInput): Promise<AppServerTarget | null> {
       const id = input.operationId as AppOperationId;
       if (host === unavailableAppHost) {
@@ -176,10 +154,6 @@ export function createAppServerActivities(work: AppWork) {
       return { appId: target.appId, releaseId: target.releaseId, size: target.size, output };
     },
 
-    /**
-     * Boots the release at its size. When the host is unavailable or does not answer in time, the operation fails and
-     * the live host keeps serving. Never passes workspace data credentials to the host.
-     */
     async provisionAppServer(
       input: OperationInput & AppServerTarget,
     ): Promise<{ readonly ok: true; readonly hostRef: string } | { readonly ok: false }> {
@@ -203,12 +177,10 @@ export function createAppServerActivities(work: AppWork) {
         await fail(input, failure('host-unavailable', 'The app server did not start in time. Try again.', true));
         return { ok: false };
       }
-      // A rollback may choose any release that has run.
       await transact(input.workspaceId, tx => markReleaseStaged(tx, input.releaseId as AppReleaseId));
       return { ok: true, hostRef: provisioned.value.hostRef };
     },
 
-    /** Records the host as the app's candidate. A newer operation supersedes this one here, before any switch. */
     async recordAppServerCandidate(input: OperationInput & { readonly hostRef: string }) {
       return ended(
         await transact(input.workspaceId, tx =>
@@ -217,11 +189,6 @@ export function createAppServerActivities(work: AppWork) {
       );
     },
 
-    /**
-     * Moves the endpoint to the operation's host, then the live pointer in the database. A switch the host refuses
-     * because the endpoint moved, or a newer generation in the database, supersedes the operation. If the endpoint
-     * moved but the database switch lost, the endpoint goes back to the live host.
-     */
     async switchAppServer(input: OperationInput & { readonly hostRef: string }) {
       const id = input.operationId as AppOperationId;
       const outcome = (end: { status: string; retiredHostRef: string | null }, appId: string, switched = false) => ({
@@ -258,8 +225,6 @@ export function createAppServerActivities(work: AppWork) {
             return ended(await supersedeOperation(tx, id));
           });
           if (current !== true) return outcome(current, appId);
-          // No newer operation exists, so the endpoint moved without a record, as when a switch succeeded but recording
-          // it was lost. Waiting would conflict forever, so this operation takes the endpoint from whatever holds it.
           moved = await switchEndpoint(input.workspaceId, appId, input.hostRef, undefined, signal);
         }
         if (!moved)
@@ -280,16 +245,10 @@ export function createAppServerActivities(work: AppWork) {
       });
     },
 
-    /** Ends an operation whose host could not be brought up or switched to, and returns its host to remove, if any. */
     async failAppServerOperation(input: OperationInput & { readonly message: string }) {
       return fail(input, failure('host-unavailable', input.message, true));
     },
 
-    /**
-     * Returns what the draft host start at `generation` must run, or null when a newer start replaced it or it ended.
-     * Without an app host, without workspace credits, or for an app that is paused for credits, archived or disabled,
-     * the start fails here.
-     */
     async prepareDraftHost(input: DraftInput): Promise<DraftHostTarget | null> {
       if (host === unavailableAppHost) {
         await failDraft(input, failure('host-unavailable', hostless, false));
@@ -324,10 +283,6 @@ export function createAppServerActivities(work: AppWork) {
       return { ...target, output: await serverOutput(target.buildId) };
     },
 
-    /**
-     * Boots the draft's build as a draft host, which the endpoint never points at. When the host is unavailable or does
-     * not answer in time, the start fails. Never passes workspace data credentials to the host.
-     */
     async provisionDraftHost(
       input: DraftInput & DraftHostTarget,
     ): Promise<{ readonly ok: true; readonly hostRef: string } | { readonly ok: false }> {
@@ -359,19 +314,16 @@ export function createAppServerActivities(work: AppWork) {
       return { ok: true, hostRef: provisioned.value.hostRef };
     },
 
-    /** Records the draft host a start brought up. A start that a newer one replaced gets its host back to remove. */
     async recordDraftHost(input: DraftInput & { readonly hostRef: string }) {
       return transact(input.workspaceId, tx =>
         recordDraftHost(tx, input.appId as AppId, input.generation, input.hostRef),
       );
     },
 
-    /** Ends a draft host start that could not bring up its host. */
     async failDraftHost(input: DraftInput & { readonly message: string }) {
       await failDraft(input, failure('host-unavailable', input.message, true));
     },
 
-    /** Removes a host nothing serves from. Removing one that is already gone succeeds. */
     async removeAppHost(input: { readonly appId: string; readonly hostRef: string }) {
       await heartbeating(async signal => {
         const removed = await within(SERVER_REMOVE_MS, signal, bounded => host.remove(input, bounded));
@@ -379,19 +331,8 @@ export function createAppServerActivities(work: AppWork) {
       });
     },
 
-    /**
-     * Moves each server app's endpoint back to its live host when a lost race left it elsewhere, and removes hosts that
-     * are not live, not a candidate, not the draft host, and belong to an app with no operation or draft host start in
-     * flight. A draft host no editor opened for `DRAFT_HOST_IDLE_RETIRE_MS`, or whose build is no longer the draft head's
-     * newest build, is live, or belongs to an archived or disabled app, is stopped and removed. A draft host start that
-     * recorded nothing for `draftHostStartMinutes` fails, and no longer holds the app's hosts. The endpoint only ever
-     * moves to the live host. Apps of workspaces without app hosting, and hosts of apps no workspace knows, are left
-     * alone. Every host of an app whose workspace was deleted is removed without reading that workspace. Makes at most
-     * `SERVER_RECONCILE_BATCH` repairs of each kind.
-     */
     async reconcileAppServers(signal: AbortSignal) {
       if (host === unavailableAppHost) return;
-      // Listed before any runtime is read, so a host brought up during the reconcile is not in the list.
       const listed = new Map<string, string[]>();
       for await (const found of host.list(signal))
         listed.set(found.appId, [...(listed.get(found.appId) ?? []), found.hostRef]);
@@ -399,8 +340,6 @@ export function createAppServerActivities(work: AppWork) {
       let removals = 0;
       const failures: unknown[] = [];
 
-      // A deleted workspace's storage never comes back, so its apps' hosts serve no one. Names and preview hosts also
-      // record an app's workspace, for hosts brought up before owners were recorded.
       const { rows: orphaned } = await platform.query(
         `SELECT DISTINCT o.app_id::text AS app_id
          FROM (SELECT app_id, workspace_id FROM app.app_server_owners
@@ -431,7 +370,6 @@ export function createAppServerActivities(work: AppWork) {
         draft_starting: boolean;
         draft_retired: boolean;
       };
-      /** Every server app, and every app that has a listed host; or, locked, only the app `only` names. */
       const readServers = (tx: AppTransaction, appIds: readonly string[], only?: string) =>
         tx.client
           .query(
@@ -476,12 +414,10 @@ export function createAppServerActivities(work: AppWork) {
             const retired = app.draft_retired && removals < SERVER_RECONCILE_BATCH ? app.draft_host_ref : null;
             if (retired) {
               removals++;
-              // Under the app row lock no editor can start a draft host, so the host stopped here is the one removed.
               const removed = await transact(workspaceId, async tx => {
                 const [now] = await readServers(tx, [], app.id);
                 if (!now?.draft_retired || now.draft_host_ref !== retired) return false;
                 await stopDraftHost(tx, app.id as AppId, retired);
-                // A removal that does not finish leaves an unreferenced host, which a later run removes.
                 const done = await within(SERVER_REMOVE_MS, signal, bounded =>
                   host.remove({ appId: app.id, hostRef: retired }, bounded),
                 );
@@ -489,12 +425,9 @@ export function createAppServerActivities(work: AppWork) {
               });
               if (removed) recordAppReconcileRepair('host-removed');
             }
-            // An operation in flight may own a host it has not recorded yet, and will switch the endpoint itself.
             if (app.busy) continue;
             if (app.host_ref && app.endpoint_host_ref !== app.host_ref && repairs < SERVER_RECONCILE_BATCH) {
               repairs++;
-              // The list above may be minutes old. Under the app row lock no operation can start, so with none in
-              // flight the live host read here is the right target, whatever generation the endpoint reached.
               const moved = await transact(workspaceId, async tx => {
                 const [now] = await readServers(tx, [], app.id);
                 if (!now?.host_ref || now.busy || now.endpoint_host_ref === now.host_ref) return false;
@@ -508,7 +441,6 @@ export function createAppServerActivities(work: AppWork) {
               });
               if (moved) recordAppReconcileRepair('endpoint-switched');
             }
-            // A draft host start in flight may own a host it has not recorded yet.
             if (app.draft_starting) continue;
             const kept = (now: Row, hostRef: string) =>
               hostRef === now.host_ref || hostRef === now.candidate_host_ref || hostRef === now.draft_host_ref;
@@ -516,8 +448,6 @@ export function createAppServerActivities(work: AppWork) {
               if (removals >= SERVER_RECONCILE_BATCH) break;
               if (kept(app, hostRef)) continue;
               removals++;
-              // The app row lock holds off a new operation or draft host start, which could otherwise reuse this host,
-              // until it is gone.
               const removed = await transact(workspaceId, async tx => {
                 const [now] = await readServers(tx, [], app.id);
                 if (!now || now.busy || now.draft_starting || kept(now, hostRef)) return false;
@@ -536,13 +466,6 @@ export function createAppServerActivities(work: AppWork) {
       if (failures.length) throw new AggregateError(failures, 'App server reconcile failed');
     },
 
-    /**
-     * Discards server build outputs nothing can run again. A server release that rollback no longer needs loses
-     * `staged_at`, by the rule static releases follow. A succeeded server build that no such release, unfinished
-     * operation or draft head uses, finished over an hour ago, loses `manifest_key`, so publishing it builds it again.
-     * Once every workspace was read, the builder deletes the artifact of every build that is neither in flight nor
-     * still holds its output.
-     */
     async sweepServerArtifacts(signal: AbortSignal, now = Date.now()) {
       const builder = work.builder;
       if (!builder?.discardServerArtifacts) return;
@@ -557,7 +480,6 @@ export function createAppServerActivities(work: AppWork) {
             const releaseTable = table(tx, 'tf_app_releases');
             const operations = table(tx, 'tf_app_operations');
             const server = `b.recipe->>'kind' = 'server'`;
-            // Each lock is taken in its own statement, so the next one reads every rollback or publish admitted before.
             const { rows: staged } = await tx.client.query(
               `SELECT r.id FROM ${releaseTable} r JOIN ${builds} b ON b.id = r.build_id
                WHERE r.staged_at IS NOT NULL AND ${server} ORDER BY r.id FOR UPDATE OF r`,
@@ -597,7 +519,6 @@ export function createAppServerActivities(work: AppWork) {
         }
       }
       if (releases) recordAppReconcileRepair('release-discarded', releases);
-      // A workspace that was not read may hold builds whose artifacts are still needed.
       if (failures.length) throw new AggregateError(failures, 'Server artifact sweep failed');
       const before = new Date(now - SERVER_ARTIFACT_GRACE_MS).toISOString();
       const { discarded } = await builder.discardServerArtifacts({ keep, before }, signal);

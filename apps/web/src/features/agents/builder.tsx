@@ -85,7 +85,6 @@ export function AgentBuilder({
   concealed: boolean;
   refresh: () => Promise<void>;
   onPersisted: () => void;
-  /** Called when a save or activation from this builder has finished. */
   onSettled?: (() => void) | undefined;
   compact?: boolean | undefined;
 }) {

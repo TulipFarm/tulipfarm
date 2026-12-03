@@ -78,7 +78,6 @@ test('a request stopped after a reload mid-reply is marked stopped, so the next 
     const executor = createConversationExecutor(f.runtime, async ({ messages }) => {
       calls.push(messages);
       if (messages.at(-1).text === 'Write a poem about tulips') {
-        // A reload reads durable history while the reply is still streaming, then the member stops it.
         const reloaded = await f.store.history(w.id, w.userId, chat.conversationId);
         assert.deepEqual(
           reloaded.messages.map(message => message.turn.status),
@@ -159,7 +158,6 @@ test('a stopped reply keeps the text it streamed, marked stopped, and later repl
       { role: 'user', text: stoppedRequest('Stop before any text') },
       { role: 'user', text: 'What is 2 + 2?' },
     ]);
-    // A reload reads the partial reply from durable history.
     const history = await f.store.history(w.id, w.userId, chat.conversationId);
     assert.deepEqual(
       history.messages.map(message => [

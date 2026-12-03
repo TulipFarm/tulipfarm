@@ -396,7 +396,6 @@ test(
       ];
       const hour = 3_600_000_000n,
         start = Date.parse('2026-01-01T00:00:00Z');
-      // Offsets in microseconds: duplicates exercise the id tiebreak, the n % 3 microseconds prove the cursor keeps PostgreSQL precision.
       const rows = Array.from({ length: 236 }, (_, n) => {
         const [extension, mediaType, type] = types[n % types.length];
         const folder = n < 6;

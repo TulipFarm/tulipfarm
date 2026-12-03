@@ -13,7 +13,6 @@ import {
   withRemoteSourceCheckMemo,
 } from '../src/remote-checks.ts';
 
-/** A transaction that, like the GitHub source wrapper, ends with `RemoteSourceChecksDeferred` after deferring a check. */
 function transaction(log, checks) {
   return async () => {
     let deferred = false;
@@ -146,7 +145,6 @@ test('the shared deadline starts with the first remote check, so waiting for loc
   remoteSourceCheckLimits.milliseconds = 60;
   const log = [];
   const result = await deferRemoteSourceChecks(async () => {
-    // A transaction that queued behind row locks for longer than the whole budget before checking anything.
     await new Promise(resolve => setTimeout(resolve, 100));
     return transaction(log, [['a', async () => {}]])();
   });
@@ -188,7 +186,6 @@ test('the check cap covers checks nested in other checks and later calls in the 
   const leaf = key => async () => {
     started.push(key);
   };
-  // `outer` checks two nested sources in a scope of its own, as a batch check does.
   const outer = async () => {
     started.push('outer');
     await deferRemoteSourceChecks(

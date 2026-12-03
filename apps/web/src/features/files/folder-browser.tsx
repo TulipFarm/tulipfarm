@@ -20,7 +20,6 @@ export type FolderPlace = { section: Section; folder: string | null; after?: str
 export type FolderDestination = { parentId: string | null; label: string };
 const sections: Record<Section, string> = { mine: 'My files', shared: 'Shared with me' };
 
-/** Reads one browser location. Its destination is that location when the person can add to it: My files, or a loaded folder they can edit. */
 export function useFolderPlace(api: FilesApi, place: FolderPlace) {
   const query: LibraryQuery = {
     section: place.section,

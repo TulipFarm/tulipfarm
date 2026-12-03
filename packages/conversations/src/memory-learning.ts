@@ -4,7 +4,6 @@ import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import type { PersonalMemoryTransaction } from './keep-personal-memory.ts';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 
-/** The common migration that adds the learning record. Before it, background learning does nothing. */
 export const memoryLearningVersion = 98;
 
 export type MemoryEdit =
@@ -23,13 +22,8 @@ function occurrences(text: string, part: string) {
   return count;
 }
 
-/** A list marker or blank line left behind once its text is removed. */
 const bareLine = /^\s*(?:[-*+]|\d+[.)])?\s*$/;
 
-/**
- * The memory after one edit, or undefined when the edit does not fit it: the text to change or remove must appear
- * exactly once, and an addition must not be there already.
- */
 export function applyMemoryEdit(text: string, edit: MemoryEdit): string | undefined {
   let next: string;
   if (edit.kind === 'add') {
@@ -56,17 +50,12 @@ export function applyMemoryEdit(text: string, edit: MemoryEdit): string | undefi
 
 const table = (tx: PersonalMemoryTransaction, name: string) => qualified(tx.schema, name);
 
-/**
- * Serializes a member's memory changes with background learning until the transaction ends. Take it before calling
- * Keep, so learning never writes edits read from memory that a concurrent change replaced or forgot.
- */
 export async function lockMemoryLearning(tx: PersonalMemoryTransaction, actor: HumanActor) {
   await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 761041))', [
     `${tx.schema}:${actor.membershipId}`,
   ]);
 }
 
-/** Marks a change the member made themselves; learning then reads only their messages after it. */
 export async function recordDirectMemoryChange(tx: PersonalMemoryTransaction, actor: HumanActor) {
   if (!(await memoryLearningInstalled(tx))) return;
   await tx.client.query(

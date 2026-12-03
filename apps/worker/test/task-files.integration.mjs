@@ -24,7 +24,6 @@ const textOnly = entry => ({
   limits: { maxInputTokens: entry.limits.maxInputTokens, maxOutputTokens: entry.limits.maxOutputTokens },
   capabilities: { ...entry.capabilities, imageInput: false },
 });
-/** Sonnet reads images and recognises them; Haiku stands in for a text-only family. `reader` is the task's default. */
 const catalog = reader =>
   JSON.stringify({
     ...shipped,
@@ -59,7 +58,6 @@ async function setup(t, { reader = 'claude-sonnet' } = {}) {
   const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   process.env.ANTHROPIC_API_KEY = 'synthetic-test-key';
   process.env.MODEL_CATALOG = catalog(reader);
-  // The public web is on; no test here scrapes a page.
   process.env.HUNTSMAN_ENDPOINT = 'https://huntsman.invalid';
   delete process.env.MODEL_CATALOG_FILE;
   t.after(async () => {
@@ -94,7 +92,6 @@ async function setup(t, { reader = 'claude-sonnet' } = {}) {
   const tasks = createAgentTasks(f.runtime);
   const upload = async (name, mediaType, content) =>
     (await files.upload(w.id, w.userId, randomUUID(), { name, parentId: null, mediaType }, Buffer.from(content))).id;
-  /** Starts a task and steps it until it stops waiting on the worker. */
   const run = async (text, sources = [], credits = 100) => {
     const task = await tasks.start(w.id, w.userId, {
       requestId: randomUUID(),
@@ -120,7 +117,6 @@ async function setup(t, { reader = 'claude-sonnet' } = {}) {
     ).rows[0];
     return { id: taskId, ...row, history: await tasks.history(w.id, w.userId, taskId) };
   };
-  /** Continues a completed task with `text` and steps it as `run` does. */
   const reopen = async (taskId, text) => {
     const { generation } = await tasks.read(w.id, w.userId, taskId);
     await tasks.reopen(w.id, w.userId, taskId, { requestId: randomUUID(), expectedGeneration: generation, text });
@@ -129,7 +125,6 @@ async function setup(t, { reader = 'claude-sonnet' } = {}) {
   return { ...f, objects, requests, recognitions, upload, run, reopen };
 }
 
-/** The user turn the task's files are sent in: the turn after the task prompt. */
 const filesTurn = body => {
   const turn = body.messages.at(-1);
   assert.equal(turn.role, 'user');
@@ -230,13 +225,11 @@ test('a link in the task instructions is read like a chat message link', async t
 });
 
 test('a linked file that gets no room in the reading budget is named as not included', async t => {
-  // Haiku's input window is small enough for one ledger to fill half of it.
   const f = await setup(t, { reader: 'claude-haiku' });
   const web = await localWeb(t, {
     'charts.example/notes.txt': send(200, 'Quarterly notes.', { 'content-type': 'text/plain' }),
   });
   const ledger = await f.upload('ledger.txt', 'text/plain', 'ledger entry paid in full\n'.repeat(60_000));
-  // A full reading budget costs more than the other tests' tasks are allowed.
   const task = await f.run(
     'Compare the ledger with https://charts.example/notes.txt',
     [{ kind: 'file', fileId: ledger }],

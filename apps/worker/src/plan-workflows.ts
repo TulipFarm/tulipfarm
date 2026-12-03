@@ -14,7 +14,6 @@ const steps = proxyActivities<{ advanceAgentPlan(workspaceId: string, planId: st
   startToCloseTimeout: '2 minutes',
   retry: { initialInterval: '1 second', maximumInterval: '10 seconds' },
 });
-// A specialist runs once per attempt. A lost run expires its lease, and the plan retries the task with a new attempt.
 const specialists = proxyActivities<{ runPlanSpecialist(workspaceId: string, attemptId: string): Promise<void> }>({
   startToCloseTimeout: '15 minutes',
   retry: { maximumAttempts: 1 },
@@ -50,10 +49,6 @@ export async function agentPlanRecovery(after: string | null = null): Promise<vo
   );
 }
 
-/**
- * Advances one plan until nothing can change without a wake. Saved-agent tasks do not signal plans, so a waiting plan
- * rereads them every 30 seconds, or later when the step says their sources can't be checked until then. Specialists run as activities beside the loop and wake it when they finish.
- */
 export async function agentPlanStep(workspaceId: string, planId: string): Promise<void> {
   let wakes = 0;
   setHandler(defineSignal('wakeAgentPlan'), () => {

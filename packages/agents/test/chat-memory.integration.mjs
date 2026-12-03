@@ -15,7 +15,6 @@ import { createChatTools } from '../src/tools.ts';
 
 async function setup(t) {
   const keep = fakeKeep();
-  // The tools load the built conversations package; the test's service loads its source. Both must use the fake.
   t.after(configureKeepPersonalMemory({ client: keep.client }));
   t.after(
     (await import('@tulipfarm/conversations/personal-memory')).configureKeepPersonalMemory({ client: keep.client }),
@@ -62,7 +61,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     await drafts.decide(w.id, w.userId, chatId, draftId, { commandId: randomUUID(), digest: pending.digest, decision });
     return drafts.read(w.id, w.userId, chatId, draftId);
   }
-  /** A card from before chat changed memory at once, as older chats still hold. */
   async function legacyCard(input) {
     const draftId = await tool({ tool: 'memory.edit' }, chatId, async context => ({
       result: (
@@ -164,7 +162,6 @@ test('restore cards from the earlier memory never change Keep memory, even at a 
     content: 'Current memory.\nMore.',
   });
   const schema = await runtime.transaction(w.id, commonCompatibility, async tx => tx.schema);
-  // The runtime role cannot rewrite a card, so plant the earlier store's restore card as the database owner.
   await db.databaseAdmin.query(
     `UPDATE "${schema}".tf_chat_authoring_drafts SET proposal = jsonb_set(proposal, '{input}', $2::jsonb) WHERE id=$1`,
     [

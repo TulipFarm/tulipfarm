@@ -16,9 +16,6 @@ import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import type { registerAuth } from './auth.ts';
 import { requestSession } from './request-session.ts';
 
-// A flow is the caller's when they own the chat or task, requested the delegated agent run,
-// sponsored a past scheduled run, or own the Gmail heartbeat item. Shared agents do not make
-// another person's flows visible.
 async function ownFlowIds(tx: AuthorizationTransaction, actor: HumanActor) {
   const owners = [
     `EXISTS (SELECT 1 FROM ${qualified(tx.schema, 'tf_conversations')} c WHERE c.id::text=u.flow_id AND c.owner_membership_id=$1 AND c.owner_user_id=$2)`,
@@ -49,8 +46,6 @@ async function ownFlowIds(tx: AuthorizationTransaction, actor: HumanActor) {
   return rows.map(row => row.flow_id);
 }
 
-// Admins see every agent name. Members see usage from their own flows, with agent names only for
-// agents they can still read; other agents fold into the unnamed row.
 async function namedUsage(
   tx: AuthorizationTransaction,
   summary: CreditSummary,

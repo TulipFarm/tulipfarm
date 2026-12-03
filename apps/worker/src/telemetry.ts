@@ -18,9 +18,7 @@ const reportActivityErrors: NonNullable<NonNullable<WorkerOptions['interceptors'
       } catch (error) {
         try {
           captureException(error);
-        } catch {
-          /* Reporting failures must not replace the activity error used by Temporal retries. */
-        }
+        } catch {}
         throw error;
       }
     },
@@ -42,7 +40,6 @@ function fixedSlots(supplier: unknown) {
   return slots.type === 'fixed-size' && typeof slots.numSlots === 'number' ? slots.numSlots : Number.NaN;
 }
 
-/** Used and configured slots of each running worker; the limit is NaN for resource-based tuners. */
 export function temporalSlotReadings(workers: readonly Worker[]): TemporalSlotReading[] {
   return workers
     .filter(worker => worker.getState() === 'RUNNING')

@@ -25,7 +25,6 @@ export function createTaskRecovery(options: {
     },
     async recoverAgentTaskPage(workspaceId: string, after?: string) {
       try {
-        // Image holds of a run whose worker died settle here, without waiting for a chat reply.
         if (!after) await options.runtime.transaction(workspaceId, commonCompatibility, tx => recoverImageHolds(tx));
         const page = await tasks.pending(workspaceId, after);
         for (const taskId of page) {

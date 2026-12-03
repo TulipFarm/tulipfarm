@@ -52,9 +52,7 @@ export type ModelFamilyResolution = (input: {
 export type ModelCatalogSnapshot = {
   modelFamilyEligibility: ModelCatalogEligibility;
   modelFamilyResolution: ModelFamilyResolution;
-  /** Families the operator paused: listed, but not offered for new chats, agents or fallback targets. */
   modelFamilyPaused?: (familyId: string) => boolean;
-  /** The served model catalog; the catalog of the server environment unless given. */
   catalog?: ServedModelCatalog;
 };
 
@@ -79,11 +77,6 @@ export type ModelCatalogDependencies = {
   modelFamilyEligibility?: ModelCatalogEligibility;
   modelFamilyResolution?: ModelFamilyResolution;
   modelCatalogSnapshot?: (workspaceId: string) => Promise<ModelCatalogSnapshot>;
-  /**
-   * For each of `providers`, the models the member may use on their own or a shared plan, with the provider's names and
-   * the usage status of the plan each runs on; absent when no plan provider is on. Every model listed here is offered,
-   * whether or not the catalog names it. A provider missing from the result offers none.
-   */
   planModels?: (
     workspaceId: string,
     userId: string,
@@ -112,7 +105,6 @@ type OfferedPlanModel = {
   usage?: PlanUsage | undefined;
 };
 
-/** The plan models of plans the catalog offers. */
 function offeredPlanModels(planModels: Map<string, OfferedPlanModel>) {
   if (!planModels.size) return planModels;
   const offered = catalogPlans();
@@ -130,22 +122,17 @@ function projectCatalog(
   hidden: ReadonlySet<string> = new Set(),
   planModels: ReadonlyMap<string, OfferedPlanModel> = new Map(),
 ): ModelCatalog {
-  // Models that are not selectable serve their roles and existing chats, but are never offered. Hidden models are
-  // behind a workspace feature flag that is off. Plan models are offered only to a member who may use a connected
-  // plan that lists them; `planModels` is keyed by `provider:slug`.
   const listed = catalog.models.filter(
     model =>
       model.selectable &&
       !hidden.has(model.id) &&
       (!isPlanProvider(model.route.type) || planModels.has(`${model.route.type}:${model.route.model}`)),
   );
-  // Every other model a plan lists is offered under the id derived from its plan and slug, named by the provider.
   const named = new Set(
     catalog.models.flatMap(model =>
       isPlanProvider(model.route.type) ? [`${model.route.type}:${model.route.model}`] : [],
     ),
   );
-  // The plan model each offered family runs as, keyed by family id, for its usage status.
   const planOf = new Map<string, OfferedPlanModel>();
   for (const model of listed)
     if (isPlanProvider(model.route.type)) {
@@ -184,9 +171,7 @@ function projectCatalog(
           (rate.validFrom === null || date >= rate.validFrom) &&
           (rate.validUntilExclusive === null || date < rate.validUntilExclusive),
       );
-      // Unmetered families have no credit rates, although their models meter at zero cost.
       const rate = family.pricing !== 'unmetered' && rates.length === 1 ? rates[0] : undefined;
-      // 10^12 pico-USD per USD and 10^12 units per credit cancel, so credits per USD equals units per pico-USD.
       const creditsPerUsd = Number(creditPricing().unitsPerPicoUsd);
       const offeredPlan = planOf.get(family.id);
       const entry = {
@@ -217,7 +202,6 @@ function projectCatalog(
                   source =>
                     source.id !== family.id &&
                     !disabled.has(source.id) &&
-                    // A paused source keeps its fallback options, so admins can move its existing agents.
                     resolutions.get(source.id) &&
                     eligible({ workspaceId, modelFamilyId: family.id, fallbackFor: source.id }) === true,
                 )
@@ -277,7 +261,6 @@ function projectCatalog(
   };
 }
 
-/** The provider type of a catalog route, for an image model this deployment does not serve. */
 function providerOfRoute(catalog: ServedModelCatalog, key: string) {
   return modelProviderSchema.parse(catalog.catalog.providers[key]?.type ?? key);
 }

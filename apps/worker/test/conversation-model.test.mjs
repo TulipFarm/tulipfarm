@@ -13,8 +13,6 @@ import {
 import { chatTitleRoute, meteredReply } from '../src/conversation-activities.ts';
 
 const runtime = { transaction: async () => assert.fail('An unavailable model must not reach storage') };
-// ChatGPT plan models run on a member's plan, not a provider credential, so they are off here.
-// Plan models are always served; these provider cases predate them, so they use the shipped catalog without them.
 const shippedCatalog = JSON.parse(readFileSync(shippedModelCatalogPath, 'utf8'));
 const planOff = {
   MODEL_CATALOG: JSON.stringify({
@@ -31,7 +29,6 @@ const keys = {
 const shipped = { ...planOff, ANTHROPIC_API_KEY: 'synthetic-key' };
 const catalogModels = JSON.parse(readFileSync(shippedModelCatalogPath, 'utf8')).models;
 const legacyModel = id => legacyModels.find(model => model.id === id);
-// A catalog of Claude Haiku and Claude Sonnet (the default) with only the `roles` given.
 const claudeCatalog = roles =>
   JSON.stringify({
     version: 1,
@@ -48,7 +45,6 @@ function environment(t, values) {
   });
 }
 
-/** The route and price the worker built from the static price list before chat resolved through the model environment. */
 function previousModel(family) {
   const model = legacyModel(initialModelMapping.families.find(item => item.id === family).modelId);
   const common = {
@@ -75,8 +71,6 @@ function previousModel(family) {
 }
 
 test('every enabled family keeps the route and price chat used before, and tasks use the same route', () => {
-  // Gemini families were not selectable before; their routes are covered by the default-provider tests. ChatGPT,
-  // Claude and Copilot plan families are newer than the previous price list.
   const families = catalogModels
     .filter(family => family.vendor !== 'google' && family.routes.every(route => !isPlanProvider(route.provider)))
     .map(family => family.id);

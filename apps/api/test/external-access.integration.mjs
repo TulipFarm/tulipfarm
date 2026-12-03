@@ -1,4 +1,3 @@
-// Access tokens, the public REST API and the MCP server, end to end against a disposable Postgres.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';

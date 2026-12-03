@@ -58,10 +58,6 @@ function memoryObjects() {
   };
 }
 
-/**
- * Hosts named by release, or by draft build and generation, and size, and one endpoint per app whose generation grows by one at each
- * switch.
- */
 function memoryHost() {
   const hosts = new Map();
   const endpoints = new Map();
@@ -96,7 +92,6 @@ function memoryHost() {
   };
 }
 
-/** Migrates the platform and returns the worker's authoring login onto it. */
 async function migrate(db) {
   await loadPlatformBaseline(db.platform);
   for (const migration of ['0011_app_hostnames.sql', '0015_app_server_owners.sql'])
@@ -240,7 +235,6 @@ test('server apps publish, roll back, resize and reconcile against an app host',
     if (ended.retiredHostRef) await servers.removeAppHost({ appId: app.id, hostRef: ended.retiredHostRef });
     return ended;
   };
-  // The steps of the server workflows, so a test can interleave two operations.
   const bringUp = async operation => {
     const target = await servers.prepareAppServer(operation);
     const provisioned = await servers.provisionAppServer({ ...operation, ...target });
@@ -350,7 +344,6 @@ test('server apps publish, roll back, resize and reconcile against an app host',
     assert.deepEqual((await state()).hosts, [live]);
     assert.equal(host.endpoints.get(app.id).hostRef, live);
 
-    // The endpoint moved with no record of it, and no operation is newer, so the newest one takes it.
     const newestUp = await bringUp(newest);
     assert.deepEqual(await switchTo(newest, newestUp.hostRef), {
       appId: app.id,
@@ -405,12 +398,10 @@ test('server apps publish, roll back, resize and reconcile against an app host',
 
   await t.test('reconcile moves a drifted endpoint back to the live host and removes orphaned hosts', async () => {
     const live = (await state()).host;
-    // A loser that switched the endpoint and recorded it before its database switch lost.
     host.hosts.set('host-stray', { appId: app.id });
     const { generation } = await host.switch({ appId: app.id, hostRef: 'host-stray', drainS: 30 });
     await transact(tx => recordAppEndpoint(tx, app.id, { hostRef: 'host-stray', generation }));
 
-    // A sibling that brought up its host and failed before recording it.
     const sibling = await publish(await buildAt({ 'server.js': 'listen(6)' }));
     const target = await servers.prepareAppServer(sibling);
     const { hostRef: orphan } = await servers.provisionAppServer({ ...sibling, ...target });
@@ -637,9 +628,7 @@ test('reconcile removes every host of a deleted workspace without opening it', {
   const gone = await open();
   await serve(kept, '00000000-0000-4000-8000-00000000a001', 'listen(1)');
   await serve(gone, '00000000-0000-4000-8000-00000000b002', 'listen(2)');
-  // A draft preview host of the same app, which the workspace never recorded as live.
   memory.hosts.set('draft-b002', { appId: '00000000-0000-4000-8000-00000000b002' });
-  // A host brought up before the platform recorded which workspace its app belongs to.
   await db.platform.query(`DELETE FROM app.app_server_owners WHERE app_id = '00000000-0000-4000-8000-00000000a001'`);
   await remove(gone);
 
@@ -780,7 +769,6 @@ test('the server output sweep keeps what can run again and discards the rest', {
   const previousRelease = await serve(previous.id);
   const live = await build('listen(2)');
   await serve(live.id);
-  // A publish whose host came up but never went live.
   const failed = await build('listen(3)');
   const { operation: failing, releaseId: failedRelease } = await bringUp(failed.id);
   await servers.failAppServerOperation({ ...failing, message: 'The app server could not start. Try again.' });
@@ -919,7 +907,6 @@ test('server drafts run on draft hosts that reconcile keeps while used and retir
     [app.id, workspace.membershipId],
   );
 
-  /** Commits `files`, builds the commit and makes it the draft head. */
   const draftAt = async files => {
     const head = await commit(root, files);
     const build = await transact(tx =>
@@ -975,7 +962,6 @@ test('server drafts run on draft hosts that reconcile keeps while used and retir
   assert.deepEqual(hosts(), [draftHost(first, 1)], 'a draft host opened recently is kept');
   assert.equal(host.endpoints.get(app.id), undefined, 'the endpoint never moves to a draft host');
 
-  // A new draft build starts again. Until the start records its host, reconcile removes no host of the app.
   const second = await draftAt({ 'server.js': 'listen(2)' });
   assert.equal(await open(), 2);
   const secondHost = await bringUp(2);
@@ -983,7 +969,6 @@ test('server drafts run on draft hosts that reconcile keeps while used and retir
   await servers.reconcileAppServers(signal());
   assert.deepEqual(hosts(), [draftHost(first, 1), draftHost(second, 2)].sort());
 
-  // That start is lost; a later open starts again and the late recording removes its host.
   await db.platform.query(
     `UPDATE "${schema}".tf_app_draft_hosts SET updated_at = now() - interval '11 minutes' WHERE app_id = $1`,
     [app.id],
@@ -996,7 +981,6 @@ test('server drafts run on draft hosts that reconcile keeps while used and retir
   await servers.reconcileAppServers(signal());
   assert.deepEqual(hosts(), [draftHost(second, 3)], 'the replaced draft host is removed');
 
-  // A draft host no editor opened for a day is retired.
   await db.platform.query(
     `UPDATE "${schema}".tf_app_draft_hosts SET opened_at = now() - interval '25 hours' WHERE app_id = $1`,
     [app.id],
@@ -1005,7 +989,6 @@ test('server drafts run on draft hosts that reconcile keeps while used and retir
   assert.deepEqual(hosts(), []);
   assert.deepEqual(await draft(), { generation: 3, state: 'stopped', hostRef: null });
 
-  // A draft host whose build is no longer the draft head's is retired.
   assert.equal(await open(), 4);
   await record(4, await bringUp(4));
   await draftAt({ 'server.js': 'listen(3)' });
@@ -1013,7 +996,6 @@ test('server drafts run on draft hosts that reconcile keeps while used and retir
   assert.deepEqual(hosts(), []);
   assert.deepEqual(await draft(), { generation: 4, state: 'stopped', hostRef: null });
 
-  // A draft host whose build went live is retired, and the endpoint stays on the live host.
   assert.equal(await open(), 5);
   const third = (await transact(tx => readDraftHost(tx, app.id))).buildId;
   await record(5, await bringUp(5));
@@ -1032,7 +1014,6 @@ test('server drafts run on draft hosts that reconcile keeps while used and retir
   assert.deepEqual(await draft(), { generation: 5, state: 'stopped', hostRef: null });
   assert.deepEqual(await telemetry.points('cloud_app_reconcile_repairs'), [{ kind: 'host-removed', value: 4 }]);
 
-  // Without credits a draft host start fails before any host is brought up.
   const fourth = await draftAt({ 'server.js': 'listen(4)' });
   credits = 0n;
   assert.equal(await open(), 6);
@@ -1044,7 +1025,6 @@ test('server drafts run on draft hosts that reconcile keeps while used and retir
     retryable: false,
   });
 
-  // A start that never records its host holds the app's hosts for 10 minutes, then fails and lets reconcile remove it.
   credits = null;
   assert.equal(await open(), 7);
   const stuck = await bringUp(7);

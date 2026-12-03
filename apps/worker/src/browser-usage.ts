@@ -31,19 +31,12 @@ function logger() {
   }
 }
 
-/**
- * A session's browser meter, charging its time to `flow`. Without a registered resource meter, nothing is metered and
- * no browser is refused for credits. Recording never fails a browser step: a lost record is charged up to when the
- * host would have closed the session, from the last record.
- */
 function meterFor(
   runtime: WorkspaceRuntime,
   input: {
     workspaceId: string;
     sessionId: string;
-    /** The flow the session is charged to, if it still exists. */
     flow: (tx: Transaction) => Promise<string | undefined>;
-    /** Whether the flow has used its credit allowance. */
     allowanceUsed?: (tx: Transaction) => Promise<boolean>;
   },
 ): BrowserMeter | undefined {
@@ -69,7 +62,6 @@ function meterFor(
           return (await input.allowanceUsed?.(tx)) ? ('allowance-used' as const) : undefined;
         });
       } catch (error) {
-        // A failed check never keeps the browser closed; the session is still charged.
         logger().error('Browser credits could not be checked', {
           workspaceId: input.workspaceId,
           ...errorAttributes(error),
@@ -96,7 +88,6 @@ function meterFor(
   };
 }
 
-/** Meters a chat's browser in the chat's own flow. */
 export function chatBrowserMeter(runtime: WorkspaceRuntime) {
   return (origin: { workspaceId: string; conversationId: string; sessionId: string }) =>
     meterFor(runtime, {
@@ -115,7 +106,6 @@ async function task(tx: Transaction, taskId: string) {
   return row ? taskRow.parse(row) : undefined;
 }
 
-/** Meters an agent task's browser in the task's flow, and refuses a new browser once the task used its allowance. */
 export function taskBrowserMeter(runtime: WorkspaceRuntime) {
   return (run: { workspaceId: string; taskId: string; sessionId: string }) =>
     meterFor(runtime, {

@@ -212,7 +212,6 @@ test('a chat stops reading through an account turned off for chats and moves to 
     version: 2,
   });
 
-  // With no account left on for chats, the chat reads nothing.
   await f.service.setUses(f.one.id, f.member.userId, second, { chat: false });
   const calls = f.providerCalls.length;
   f.decide([call], 'Select an account.');

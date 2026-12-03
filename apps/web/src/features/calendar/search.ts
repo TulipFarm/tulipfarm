@@ -1,4 +1,3 @@
-// The calendar route validates its search with this module, so keep date libraries out of it.
 import { z } from 'zod';
 
 export const calendarViews = ['day', 'week', 'month', 'agenda'] as const;

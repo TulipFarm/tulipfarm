@@ -54,7 +54,6 @@ export function AgentsPage() {
   const archived = shelf === 'archived';
   const read = useAgents(api, after, search, archived);
   const canCreate = read.state.kind === 'ready';
-  // Kept here because a restored row leaves the list at once and comes back only if the restore fails.
   const [restores, setRestores] = useState<ReadonlyMap<string, WriteState<string>>>(new Map());
   const setRestore = (id: string, state: WriteState<string>) => setRestores(current => new Map(current).set(id, state));
   async function restore(id: string) {

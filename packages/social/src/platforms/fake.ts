@@ -38,7 +38,6 @@ import type {
 } from '../adapter.ts';
 import { mediaUrlTtlSeconds } from '../adapter.ts';
 
-/** Thrown by the fake in place of a platform failure; `classify` returns its class. */
 export class FakePlatformError extends Error {
   readonly errorClass: ErrorClass;
   readonly phase: FailurePhase;
@@ -84,9 +83,7 @@ export type FakeAdapterOptions = {
 };
 
 export type FakeAdapter = Required<SocialPlatformAdapter> & {
-  /** Queues outcomes returned in order by the next calls to `method`. */
   script<M extends FakeMethod>(method: M, ...outcomes: FakeOutcome<Results[M]>[]): FakeAdapter;
-  /** The outcome returned once `method`'s queue is empty; unset means the call throws. */
   fallback<M extends FakeMethod>(method: M, outcome: FakeOutcome<Results[M]>): FakeAdapter;
   readonly calls: readonly FakeCall[];
   pending(method: FakeMethod): number;
@@ -104,7 +101,6 @@ export const fakeToken: TokenSet = {
   scopes: ['fake.write'],
 };
 
-/** An in-memory adapter whose every result and failure is scripted by the test. */
 export function createFakeAdapter(options: FakeAdapterOptions = {}): FakeAdapter {
   const platform = options.platform ?? 'x';
   const queues = new Map<FakeMethod, unknown[]>();

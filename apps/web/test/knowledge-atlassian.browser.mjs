@@ -426,7 +426,6 @@ test(
             });
             await f.open();
             const row = () => f.page.getByRole('listitem', { name: item.title, exact: true });
-            // Source actions live in the row's More actions menu.
             const act = async name => {
               await row()
                 .getByRole('button', { name: `More actions for ${item.title}`, exact: true })

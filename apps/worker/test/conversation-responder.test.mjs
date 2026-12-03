@@ -151,7 +151,6 @@ test('source authorization is measured before credit admission and dispatch, inc
     }
     return write(chunk, ...args);
   });
-  // Authorization takes a simulated second, so the successful phase is slow enough to be logged.
   const now = performance.now.bind(performance);
   let authorizationMs = 0;
   t.mock.method(performance, 'now', () => now() + authorizationMs);
@@ -202,7 +201,6 @@ test('source authorization is measured before credit admission and dispatch, inc
       assert.equal(fetched, 0);
     } else {
       assert.deepEqual(await pending, { text: 'Ready.', sources: [] });
-      // A tool-free answer skips the completion check, so one request is admitted and sent.
       assert.equal(admitted, 1);
       assert.equal(fetched, 1);
     }
@@ -214,7 +212,6 @@ test('source authorization is measured before credit admission and dispatch, inc
   assert.doesNotMatch(JSON.stringify(records), /PRIVATE|synthetic|https:/);
 });
 
-/** Reports the request's own size as its prompt tokens, so the reply's context estimate grows with each round. */
 const reported = (body, init) => ({ ...body, usage: { ...body.usage, input_tokens: Math.ceil(init.body.length / 4) } });
 
 test('the tool-result summariser runs only after the same source check as a model request', async t => {
@@ -276,7 +273,6 @@ test('a failed source check before summarising leaves stubs and fails at the nex
       { provider: 'anthropic', endpoint: 'https://api.anthropic.com/', model: 'fixture', apiKey: 'synthetic' },
       [{ role: 'user', text: 'Read the pages.' }],
       async call => {
-        // The third round is the first to compact, so its summariser is the first request after revocation.
         if (step >= 2) revoked = true;
         return { result: { text: `${call.url} ${'lorem ipsum '.repeat(3000)}` }, sources: [] };
       },

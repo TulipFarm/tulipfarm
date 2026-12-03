@@ -568,7 +568,6 @@ export function registerSlack(
             const route = await dependencies.installations.route(envelope.api_app_id, envelope.team_id);
             if (!route) return reply.code(404).send({ error: 'slack-installation-unavailable' });
             const accepted = await dependencies.inbox.accept(route, envelope);
-            // Suggested prompts and the Home tab are best effort and must not delay Slack's acknowledgement.
             void dependencies.welcome?.handle(route, envelope);
             return accepted;
           } catch (error) {

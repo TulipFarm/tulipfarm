@@ -30,10 +30,6 @@ type ViewTables = Pick<
 
 const field = z.unknown().optional();
 
-/**
- * What an app server can do through one approved view. Each body is checked shallowly here so a body that names a
- * workspace, app, release, viewer or view is refused; the table service parses each field.
- */
 const operations = {
   list: {
     operationId: 'listAppDataV1',
@@ -63,10 +59,6 @@ const operations = {
   },
 };
 
-/**
- * The app data lookup pool. Its connections serve only request handle lookups, at most `max` at once. A lookup that
- * gets no answer in 2 s fails and its connection is dropped, so a half-dead connection cannot hold a slot.
- */
 export const appDataLookupPool = {
   max: databasePools.appDataLookups,
   query_timeout: 2_000,
@@ -78,25 +70,6 @@ export const appDataLookupPool = {
 type Verdict = { readonly live: LiveAppRequest; readonly checkedAt: number } | { readonly live: null };
 type Verdicts = ReturnType<typeof createExpiringMap<Verdict>>;
 
-/**
- * Routes a public app's server calls while it serves a visitor. The `TulipFarm-Request` header the gateway added to
- * that visitor's request is the only authority; no session, cookie or body field can name the app or its release.
- *
- * Every app's sandbox reaches the API from the same address, so nothing here is limited by client address. A handle
- * the gateway did not sign is refused before any other work. A signed handle is looked up on `lookups`, a pool of
- * `appDataLookupPool.max` connections that nothing else uses, and this process keeps each app's verdicts per handle,
- * apart from other apps': a live one for 5 s, a closed one for 2 minutes. Lookups wait up to 100 ms for a connection,
- * taking turns between apps, and get 503 after that or when 1,000 lookups already wait. An old handle this process
- * has not seen live is live only if a long stream renews it, so each one found closed spends its app's `oldLookups` a
- * minute, and once they are spent the app's unseen old handles get 429. Only a live request spends its own call
- * limit, then its app's, and only its refusals count towards the app's `refusals` a minute. Every limit lives in this
- * process.
- *
- * With `appKeys`, a call must also carry the `TulipFarm-App-Key` of the release serving its request, which only that
- * release's sandbox can send, so a handle copied out of one sandbox is refused from anywhere else. A wrong key gets 401
- * `app-key-invalid`. A missing key gets 401 `app-key-required`; republishing an app started before keys existed fixes
- * it. Without `appKeys` no key is checked.
- */
 export function registerAppData(
   app: FastifyInstance,
   dependencies: {
@@ -114,18 +87,9 @@ export function registerAppData(
     oldLookups = 120,
   } = dependencies.limits ?? {};
   const windowMs = 60_000;
-  // A handle older than this is live only while the gateway renews it for a long stream. The 10 s cover clock skew.
   const freshSeconds = liveRequestSeconds + 10;
-  // A live verdict lets a handle keep access for up to 5 s after it closes, and costs a busy request one lookup per 5 s.
   const liveMs = 5_000;
-  // A closed handle never opens again. Keeping its verdict 2 minutes covers a fresh handle until it turns old, and
-  // keeping a live one that long marks its long stream as seen across the gateway's 20 s renewals.
   const verdictMs = 120_000;
-  // A lost verdict can cost its app old lookups and then its unseen long streams, so each app keeps its own 500
-  // newest verdicts, which only its own handles push out. A lookup or a live verdict keeps its app's verdicts tracked
-  // for 2 more minutes, and a call refused from memory does not, so a replayed closed handle moves no app. Pushing an
-  // app out takes lookups for 1,000 other apps since, each with handles the gateway signed for it. An entry takes 200
-  // to 450 bytes, so the verdicts take at most about 230 MB.
   const verdicts = createExpiringMap<Verdicts>({ ttlMs: verdictMs, entries: 1_000 });
   const keepVerdicts = (appId: string) => {
     const held = verdicts.get(appId) ?? createExpiringMap<Verdict>({ ttlMs: verdictMs, entries: 500 });
@@ -136,9 +100,6 @@ export function registerAppData(
   const handleCalls = createWindows({ max: perRequest, windowMs });
   const appCalls = createWindows({ max: perApp, windowMs });
   const appRefusals = createWindows({ max: refusals, windowMs });
-  // One app holds at most 2 connections, so another app always waits for one turn at most per waiting app. A waiting
-  // lookup leaves when its 100 ms run out, so the queue only fills when lookups arrive faster than 10,000 a second. The
-  // cap bounds its memory then, and a call past it is refused at once.
   const slots = createFairSlots({ slots: appDataLookupPool.max, perKey: 2, waitMs: 100, queue: 1_000 });
   const inFlight = new Map<string, Promise<LiveAppRequest | null | typeof busy>>();
   const lookUp = (signed: SignedRequestHandle, digest: string, unseenOld: boolean) => {
@@ -146,7 +107,6 @@ export function registerAppData(
     if (lookup) return lookup;
     lookup = slots
       .run(signed.appId, async () => {
-        // Calls that waited for this slot passed the budget check before the lookups ahead of them spent it.
         if (unseenOld && oldClosed.wait(signed.appId) > 0) return busy;
         const found = await resolveRequestHandle(dependencies.lookups, signed);
         keepVerdicts(signed.appId).set(digest, found ? { live: found, checkedAt: Date.now() } : { live: null });
@@ -160,7 +120,6 @@ export function registerAppData(
   const appKeys = dependencies.appKeys ?? null;
   if (!appKeys) log('warn', 'lifecycle', 'integration_unconfigured', { provider: 'app-key-root', status: 'missing' });
 
-  /** Null when the call may go on, or the error it is refused with. The presented key is never logged. */
   const checkAppKey = (live: LiveAppRequest, presented: unknown) => {
     if (!appKeys) {
       recordAppKeyCheck('unconfigured');

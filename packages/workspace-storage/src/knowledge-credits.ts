@@ -9,7 +9,6 @@ type Transaction = { client: SqlClient; schema: string };
 const units = z.string().regex(/^(0|[1-9]\d{0,29})$/);
 const providerCost = z.string().regex(/^(0|[1-9]\d{0,26})$/);
 const identity = z.string().min(1).max(512);
-// Knowledge spend is kept in credit units and rounded as one workspace aggregate, under the registered pricing.
 const rate = () => creditPricing().unitsPerPicoUsd;
 const rounded = (units: bigint) => creditPricing().round(units);
 const table = (tx: Transaction, name: string) => qualified(tx.schema, name);
@@ -285,8 +284,6 @@ export async function recordKnowledgeCreditOutcome(tx: Transaction, input: Knowl
   return { state: 'released' as const, reconciliation: BigInt(group.unfunded) > 0n, group };
 }
 
-// Credit units of knowledge credit attempts attributed to one agent task.
-// The wallet is charged only through the knowledge aggregate; this is a budget observation.
 export async function knowledgeTaskUsage(tx: Transaction, taskFlowId: string) {
   const installed = await relationInstalled(tx.client, table(tx, 'tf_knowledge_credit_attempts'));
   if (!installed) return { known: 0n, held: 0n };

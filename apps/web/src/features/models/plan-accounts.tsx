@@ -36,52 +36,35 @@ import {
   type Subscription,
 } from './subscription-sharing';
 
-/** Matches the server's limit of plan accounts per member and provider. */
 export const maxPlanAccounts = 5;
 
 export type PlanProvider = Subscription['provider'];
 
-/** One of the member's own accounts of a provider, as its sign-in hook knows it. */
 export type PlanAccount = {
   connectionId: string;
   state: 'connected' | 'plan-disabled' | 'reconnect-required';
-  /** Email or login; null when the provider doesn't say. */
   account: string | null;
-  /** Why the account needs attention, shown under it. */
   note?: string;
-  /** The label of the action that renews this account's sign-in. */
   reconnectLabel?: string;
 };
 
-/**
- * Everything a provider panel needs from one provider's sign-in: its accounts, the one-click start, the steps of a
- * sign-in that's under way, and the account actions. Each provider's hook owns its own sign-in details.
- */
 export type PlanConnector = {
   provider: PlanProvider;
-  /** False when this server doesn't offer the provider's plans. */
   offered: boolean;
   read: { kind: 'loading' } | { kind: 'error'; message: string; retry: () => void } | { kind: 'ready'; stale: boolean };
   accounts: PlanAccount[];
   message: { tone: 'error' | 'success' | 'warning'; text: string } | null;
-  /** A start, finish or disconnect is running. */
   busy: boolean;
-  /** A sign-in is waiting on the member, such as for a pasted code. */
   signingIn: boolean;
-  /** Starts connecting another account. Call it from the click, so a new tab isn't blocked. */
   start: () => void;
   startLabel: string;
-  /** What to know before connecting, shown above the Connect button. */
   before?: ReactNode;
-  /** The steps of the sign-in under way. */
   flow: ReactNode;
-  /** Other ways to connect, such as a pasted token. */
   others?: ReactNode;
   reconnect: (account: PlanAccount) => void;
   disconnect: (account: PlanAccount) => Promise<void>;
   disconnectDescription: (account: PlanAccount) => string;
   usageUrl: string;
-  /** Shown over the panel, such as a welcome. While it shows, the share question waits. */
   overlay?: ReactNode;
 };
 
@@ -94,10 +77,6 @@ const states = {
 export const accountLabel = (provider: PlanProvider, account: string | null) =>
   account ? `${provider === 'copilot' ? '@' : ''}${account}` : `${providerLabels[provider]} account`;
 
-/**
- * Lays out an account list as columns: the account, one switch per use, then its actions. Narrow screens stack them,
- * so each switch carries its own label there.
- */
 const columnLayouts = {
   plan: 'sm:grid-cols-[minmax(0,1fr)_5rem_5rem_8rem]',
   github: 'sm:grid-cols-[minmax(0,1fr)_5rem_5rem_5rem_12rem]',
@@ -108,7 +87,6 @@ export type AccountColumns = keyof typeof columnLayouts;
 export const accountColumns = (layout: AccountColumns) =>
   cn('sm:grid sm:items-center sm:gap-x-2', columnLayouts[layout]);
 
-/** The column names over an account list. Screen readers get each switch's own name instead. */
 export function AccountColumnHeads({ uses, layout }: { uses: string[]; layout: AccountColumns }) {
   return (
     <div
@@ -126,7 +104,6 @@ export function AccountColumnHeads({ uses, layout }: { uses: string[]; layout: A
   );
 }
 
-/** Turns one use of one account on or off. */
 export function UseSwitch({
   use,
   account,
@@ -161,18 +138,12 @@ export function UseSwitch({
 
 const useNames = { chat: 'Chat', coding: 'Coding' } as const;
 
-/** The member's own connections of a provider, from the shared subscriptions list. */
 export function useOwnPlans(workspaceId: string, provider: PlanProvider, enabled = true) {
   const { read } = useSubscriptions(workspaceId, enabled);
   const data = read.state.kind === 'ready' ? read.state.data : null;
   return useMemo(() => ownPlans(data, provider), [data, provider]);
 }
 
-/**
- * The member's own accounts of one provider: plan, state and who it's shared with, a switch for each use, with Share
- * up front and the rest (models, usage, reconnect, disconnect) in a menu. Chats and coding runs pick among the
- * accounts whose use is on.
- */
 export function PlanAccounts({ workspaceId, connector }: { workspaceId: string; connector: PlanConnector }) {
   const { provider, accounts } = connector;
   const owns = useOwnPlans(workspaceId, provider);

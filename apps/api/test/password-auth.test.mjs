@@ -9,7 +9,6 @@ import { createAuth } from '../src/auth.ts';
 import { issuePasswordResetLink } from '../src/auth-reset-password.ts';
 import { decryptEmailDelivery } from '@tulipfarm/workspaces/email-delivery';
 
-// The app serves the shipped model catalog, which needs a provider key.
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 
 const originalDatabaseURL = process.env.DATABASE_URL;
@@ -42,7 +41,6 @@ after(async () => {
   }
 });
 
-// Requests come from a fresh client address unless a test picks one, so per-client limits stay out of the way.
 let lastAddress = 0;
 function clientAddress() {
   lastAddress++;
@@ -222,7 +220,6 @@ test('password sign-up, sign-out, sign-in, change password and Turnstile without
   const signedIn = cookieOf(signIn);
   assert.equal((await get('/get-session', signedIn)).json().user.email, email);
 
-  // No email transport: Better Auth refuses to email a reset link.
   assert.equal((await post('/request-password-reset', { email })).statusCode, 400);
 
   const second = cookieOf(await post('/sign-in/email', { email, password }));
@@ -299,7 +296,6 @@ test('the admin CLI link sets a password once, also for magic-link users, and si
   assert.equal((await post('/sign-in/email', { email, password: 'original password' })).statusCode, 401);
   assert.equal((await post('/sign-in/email', { email, password: 'password from the cli' })).statusCode, 200);
 
-  // A magic-link user has no credential account until a reset link sets a password.
   const sent = [];
   const auth = createAuth(pool, async message => sent.push(message));
   const linkEmail = `link-${randomUUID()}@example.com`;

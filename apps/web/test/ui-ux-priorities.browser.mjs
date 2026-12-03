@@ -114,7 +114,6 @@ const agent = {
     },
   ],
 };
-// Task summaries carry delegation fields since cloud aed31db6 (#803), packages/agents/src/task-contracts.ts:52.
 const task = {
   id: taskId,
   generation: 1,
@@ -437,7 +436,6 @@ try {
     await visit('/acme/integrations');
     await shot('integrations');
     if (!baseline) {
-      // Each integration has its own page with tabs; the directory row opens it.
       const tab = name => page.getByRole('tab', { name, exact: true }).click();
       await visit('/acme/integrations#gmail');
       await page.waitForURL('**/acme/integrations/gmail');
@@ -450,10 +448,8 @@ try {
       await tab('Accounts');
       await page.getByRole('heading', { name: 'No Google proposals', exact: true }).waitFor();
       await shot('approvals');
-      // GitHub team integrations are retired; members connect their own GitHub account.
       await visit('/acme/integrations#github');
       await page.waitForURL('**/acme/integrations/github');
-      // With no login connected, the header's Connect is the one action; the Accounts tab appears after.
       await page.getByRole('button', { name: 'Connect GitHub', exact: true }).first().waitFor();
       assert.equal(await page.getByRole('tab', { name: 'Accounts', exact: true }).count(), 0);
       assert.equal(await page.getByRole('button', { name: 'Add GitHub integration', exact: true }).count(), 0);

@@ -37,7 +37,6 @@ export function createConversationMaintenanceActivities(
   };
 }
 
-/** Learned entries are plain notes, so the writer never reads or stores file bytes. */
 export function learnedKnowledge(runtime: Parameters<typeof createLearnedKnowledge>[0]['runtime']) {
   const unavailable = async (): Promise<never> => {
     throw new KnowledgeError('adapter-required');

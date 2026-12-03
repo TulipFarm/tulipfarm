@@ -5,7 +5,6 @@ import type { createAgentTasks } from '@tulipfarm/agents/tasks';
 import { createBackgroundJob } from '@tulipfarm/observability';
 import { workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 
-/** Polls each workspace's row assignments so an assigned agent starts within a few seconds. */
 export function createRowAssignmentComposition(options: {
   runtime: Parameters<typeof createRowAssignments>[0]['runtime'];
   agentTasks: ReturnType<typeof createAgentTasks>;
@@ -28,7 +27,6 @@ export function createRowAssignmentComposition(options: {
   let sweeps = 0;
 
   async function sweep() {
-    // Welcome tasks and reminders need minute precision, so they run on every tenth sweep, about every 30 seconds.
     const upkeepDue = sweeps++ % 10 === 0;
     const failures: unknown[] = [];
     let after: string | null = null;

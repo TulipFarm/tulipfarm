@@ -247,7 +247,6 @@ test('a scheduled agent workflow skips its occurrence while any of its runs is l
       historyAudience: [workspace.membershipId],
     });
     await activate(service, workspace.id, workspace.userId, id, revision, true);
-    // A run started by hand is still live when the schedule comes due.
     await service.start(workspace.id, workspace.userId, id, { requestId: randomUUID(), input: {} });
     await db.platform.query(
       `UPDATE ${table('tf_workflow_triggers')} SET next_run_at=clock_timestamp()-interval '1 minute' WHERE workflow_id=$1`,

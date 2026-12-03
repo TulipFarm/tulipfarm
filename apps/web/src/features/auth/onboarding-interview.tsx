@@ -23,10 +23,6 @@ import { cachedVisitor, guideVisitor } from '@/features/auth/guide-visitor';
 import { AuthVerification } from '@/features/auth/verification';
 import '@/features/chat/conversation.css';
 
-// The onboarding chat after signup step 1: a centred chat with TulipFarm. The API takes each turn
-// (the guide model, or rules without one); if it can't be reached the same rules run here, so the
-// visitor can always reach sign-up.
-
 const chatKey = 'tulipfarm:signup-chat';
 const chatSchema = z.object({
   messages: z.array(z.object({ role: z.enum(['assistant', 'user']), text: z.string() })).max(80),
@@ -45,7 +41,6 @@ function readChat(): ChatState | null {
   return null;
 }
 
-/** The chat so far, in the draft's shape, so the workspace keeps it after sign-up. */
 export function onboardingChatMessages(): { role: 'user' | 'assistant'; content: string }[] {
   return (readChat()?.messages ?? [])
     .filter(message => message.text.trim())
@@ -71,8 +66,6 @@ async function takeTurn(visitor: string, body: object) {
   return interviewTurnSchema.parse(await response.json());
 }
 
-// Messages, questions and the composer follow the app's chat (features/chat), so the conversation
-// looks the same when it continues in the workspace.
 function AgentMessage({ children }: { children: string }) {
   return (
     <Message align="start">
@@ -98,9 +91,7 @@ function UserMessage({ children }: { children: string }) {
   );
 }
 
-/** Quick answers to TulipFarm's question, in the app's question card, right under the message. */
 function QuestionCard({ options, onAnswer }: { options: string[]; onAnswer: (answer: string) => void }) {
-  // A single answer comes ready-selected, so Continue sends it without picking it first.
   const [choice, setChoice] = useState<string[]>(options.length === 1 ? [options[0]!] : []);
   const [attempted, setAttempted] = useState(false);
   const error = attempted && !choice.length ? 'Choose an answer, or type your own below.' : undefined;
@@ -155,12 +146,10 @@ export function OnboardingChatWindow({
   onProfileChange: (profile: OnboardingProfile) => void;
   onEditWorkspace: () => void;
   pending: boolean;
-  /** The account form, shown in the chat once TulipFarm reaches sign-up. */
   signup: ReactNode;
 }) {
   const profile = onboardingProfileSchema.parse(savedProfile ?? emptyOnboardingProfile);
   const [chat, setChat] = useState<ChatState>(() => {
-    // A new chat starts empty: TulipFarm's first message comes from the server, which reads the website.
     return readChat() ?? { messages: [], stage: 'about', suggestions: [], agents: [] };
   });
   const [draft, setDraft] = useState('');
@@ -184,11 +173,9 @@ export function OnboardingChatWindow({
   const onToken = useCallback((token: string | null) => setChallenge(token), []);
   const visitorToken = () => guideVisitor(challenge);
 
-  // TulipFarm opens once the bot check passes, or on the rules if it never does.
   const opened = useRef(chat.messages.length > 0);
   useEffect(() => {
     if (opened.current) return;
-    // Step 1 usually got the visitor token already, so the chat can open at once.
     if (challenge !== null || cachedVisitor()) {
       opened.current = true;
       void send('', 'open');
@@ -231,7 +218,6 @@ export function OnboardingChatWindow({
         ...(chat.conversation && { conversation: chat.conversation }),
       });
     } catch {
-      // The chat keeps going on the same rules the API uses without a model.
       turn = ruleTurn(request);
     }
     onProfileChange(turn.profile);
@@ -278,7 +264,6 @@ export function OnboardingChatWindow({
           aria-label={`Setup chat with ${onboardingAgentName}`}
           className="conversation-timeline min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6"
         >
-          {/* Like the app's chat, the first messages sit just above the composer and push upwards. */}
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-end space-y-6 py-6 sm:py-8">
             <ol aria-label="Messages" aria-live="polite" className="space-y-8">
               {chat.messages.map((message, index) => (

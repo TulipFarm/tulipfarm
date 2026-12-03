@@ -189,7 +189,6 @@ const response = (status, headers = {}) => new Response(null, { status, headers 
 test('classify matrix', () => {
   const network = new PlatformFetchError('network', 'after-send');
   const rows = [
-    // [failure, phase, purpose, class, retryable, outcomeUnknown]
     [response(401), 'after-send', 'mutate', 'reconnect', false, false],
     [response(401), 'after-send', 'read', 'reconnect', false, false],
     [response(429), 'after-send', 'read', 'rate-limited', true, false],

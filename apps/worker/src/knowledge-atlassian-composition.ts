@@ -18,7 +18,6 @@ export function createWorkerAtlassianKnowledge(dependencies: {
   });
 }
 
-/** The Atlassian sync service and the activities the knowledge worker runs for it. */
 export function createAtlassianKnowledgeParts(dependencies: Parameters<typeof createWorkerAtlassianKnowledge>[0]) {
   const service = createWorkerAtlassianKnowledge(dependencies);
   return { service, activities: createAtlassianKnowledgeActivities(service) };

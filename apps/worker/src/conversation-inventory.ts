@@ -37,10 +37,6 @@ export function readConversationInventory(runtime: ConversationRuntime, fence: R
 
 export type ConversationInventory = Awaited<ReturnType<typeof readConversationInventory>>;
 
-/**
- * Shares one attempt's inventory read between context measurement and the reply, so a reply reads it once. `take`
- * hands the read to the reply and forgets it; a failed read is never reused.
- */
 export function conversationInventoryReads(runtime: ConversationRuntime) {
   const reads = new Map<string, Promise<ConversationInventory>>();
   const key = (fence: ReplyFence) => `${fence.turnId}:${fence.generation}:${fence.epoch}`;

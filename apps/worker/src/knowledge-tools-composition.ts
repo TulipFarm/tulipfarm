@@ -12,11 +12,9 @@ import { createWorkerAtlassianKnowledge } from './knowledge-atlassian-compositio
 
 type SearchOptions = Parameters<typeof createKnowledgeSearch>[0];
 
-// Chat and task knowledge tools. Each call receives the caller's guarded runtime for search and evidence reads.
 export function createKnowledgeTools(dependencies: {
   runtime: SearchOptions['runtime'];
   env?: NodeJS.ProcessEnv;
-  /** Overrides the Keep client that search uses; defaults to the configured endpoint. */
   keepClient?: KnowledgeKeepDependencies['client'];
 }): KnowledgeToolsFactory {
   const env = dependencies.env ?? process.env;

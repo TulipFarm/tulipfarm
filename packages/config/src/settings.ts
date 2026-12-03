@@ -1,10 +1,3 @@
-// The application configuration contract: every environment variable that the api,
-// worker, storage-worker, gateway, and database setup read, plus the Compose
-// inputs of the self-hosted stack. Applications read plain environment variables only;
-// operators deliver them with any tool. `pnpm config:docs` renders
-// self-host/.env.example from this list, and
-// tooling/check-settings-registry.test.mjs fails when source reads an undeclared name.
-
 import { featureFlags } from './feature-flags.ts';
 
 export const settingServices = [
@@ -19,12 +12,6 @@ export const settingServices = [
 ] as const;
 export type SettingService = (typeof settingServices)[number];
 
-/**
- * - required: every deployment must set it.
- * - production: required when NODE_ENV=production; development has a fallback.
- * - conditional: required only when the related feature is configured.
- * - optional: has a default or turns a feature off when unset.
- */
 export type SettingRequirement = 'required' | 'production' | 'conditional' | 'optional';
 
 export const settingGroups = [
@@ -98,17 +85,12 @@ export type Setting = {
   readonly group: SettingGroup;
   readonly services: readonly SettingService[];
   readonly requirement: SettingRequirement;
-  /** Secret values must come from a secret store; application secrets also accept <NAME>_FILE. */
   readonly secret: boolean;
   readonly default?: string;
   readonly description: string;
-  /** Overrides the requirement label in the operator table, such as "One sign-in method". */
   readonly requirementNote?: string;
-  /** Compose containers or build steps, when they differ from the application services. */
   readonly usedBy?: string;
-  /** Written by `self-host:setup` into the per-service env files. */
   readonly generated?: true;
-  /** Listed in self-host/.env.example. */
   readonly selfHost?: {
     readonly section: SelfHostSection;
     readonly example?: string;
@@ -198,7 +180,6 @@ function oauthClient(
 }
 
 export const settings: readonly Setting[] = [
-  // Compose interpolation inputs. Applications never read these directly.
   {
     name: 'TULIPFARM_PUBLIC_URL',
     group: 'Self-hosted stack',
@@ -1959,7 +1940,6 @@ export const settings: readonly Setting[] = [
 ];
 
 export const settingsByName: ReadonlyMap<string, Setting> = new Map(settings.map(setting => [setting.name, setting]));
-/** Secret application settings: each also accepts <NAME>_FILE. Compose inputs are interpolated, not read by applications. */
 export const secretSettingNames: readonly string[] = settings
   .filter(setting => setting.secret && !setting.services.includes('compose'))
   .map(setting => setting.name);

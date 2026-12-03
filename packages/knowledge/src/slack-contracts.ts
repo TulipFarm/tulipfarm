@@ -31,7 +31,6 @@ export const slackCorpusSelectionSchema = z.strictObject({
       'Conversation IDs must be unique and sorted',
     ),
   after: z.iso.date(),
-  // Automatic sources keep a rolling window: the engine moves `after` forward on every pass.
   window: z.literal('rolling-90d').optional(),
 });
 export const slackCorpusBindingSchema = z.strictObject({
@@ -78,7 +77,6 @@ export type SlackCorpusSelection = z.infer<typeof slackCorpusSelectionSchema>;
 export type SlackCorpusKind = z.infer<typeof slackCorpusKindSchema>;
 export type SlackConversationKind = z.infer<typeof slackConversationKindSchema>;
 export type SlackCorpusBinding = z.infer<typeof slackCorpusBindingSchema>;
-/** A Slack account is stable across installation generations and identity rows, so automatic policy follows the person, not the credential. */
 export const slackAccountKey = (binding: Pick<SlackCorpusBinding, 'teamId' | 'slackUserId'>) =>
   `${binding.teamId}:${binding.slackUserId}`;
 export type SlackConversation = { conversationId: string; kind: SlackConversationKind; title: string };
@@ -137,7 +135,6 @@ export const slackHistoryScopes: Record<SlackConversationKind, readonly [string,
   mpim: ['mpim:history', 'mpim:read'],
 };
 
-/** `accountId` pins automatic requests to the Slack account (`team:user`) they were recorded for. */
 export const slackKnowledgeConfigureSchema = z.strictObject({
   commandId: z.uuid(),
   selection: slackCorpusSelectionSchema,

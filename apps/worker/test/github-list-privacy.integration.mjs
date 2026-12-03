@@ -33,7 +33,6 @@ test(
     await f.db.platform.query(`UPDATE ${f.table('tf_soul_head')} SET revision=$1 WHERE id=1`, [initial.commit]);
     const teamId = randomUUID();
     await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')} (id,name) VALUES ($1,'Authors')`, [teamId]);
-    // Agent creation needs membership in the owning team; admin status no longer substitutes for it.
     await f.db.platform.query(
       `INSERT INTO ${f.table('tf_member_teams')} (team_id,membership_id) VALUES ($1,$2),($1,$3)`,
       [teamId, f.member.membershipId, f.one.membershipId],

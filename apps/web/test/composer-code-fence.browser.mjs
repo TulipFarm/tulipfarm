@@ -503,7 +503,7 @@ test(
         await editor.press('Backspace');
       }
       await editor.pressSequentially('website.com ');
-      await page.waitForTimeout(550); // Separate typing from deletion in ProseMirror's undo history.
+      await page.waitForTimeout(550);
       await editor.press(`${modifier}+a`);
       await editor.press('Backspace');
       await editor.press(`${modifier}+z`);

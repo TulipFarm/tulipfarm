@@ -38,10 +38,6 @@ type Section = 'mine' | 'shared';
 const sectionLabels: Record<Section, string> = { mine: 'My files', shared: 'Shared with me' };
 type Result = { id: string; name: string; icon: ReactNode; link: ReactElement; context: string[] };
 
-/**
- * Name search across My files, Shared with me, and the connected Google Drive.
- * Each source loads and fails on its own: a slow or failing source never hides another source's results.
- */
 export function AllSources({
   workspaceId,
   membershipId,

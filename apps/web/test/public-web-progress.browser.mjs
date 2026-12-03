@@ -12,12 +12,10 @@ import { publicNetwork } from '../../../packages/agents/src/web-fetch.ts';
 import { chatCatalog } from './chat-catalog.fixture.mjs';
 import { credits } from './chat-query.fixture.mjs';
 
-// Sending a chat message resolves the default model, which needs a provider key.
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 const port = Number(process.env.PUBLIC_WEB_PROGRESS_PORT ?? 5497);
 const origin = `http://127.0.0.1:${port}`;
 const url = 'https://www.cloudflare.com/products/artifacts/';
-// The public-address check would otherwise need real DNS.
 publicNetwork.resolve = async () => ['104.16.123.96'];
 const report = new URL('../../../reports/public-web/progress/', import.meta.url);
 await mkdir(report, { recursive: true });
@@ -78,7 +76,6 @@ try {
     colorScheme: desktop ? 'light' : 'dark',
     reducedMotion: 'reduce',
   });
-  // Bud's labelled launcher sits bottom-right over the composer's Send button; move it as a user would by dragging.
   await page.addInitScript(() => localStorage.setItem('tulipfarm:bud-corner', 'bottom-left'));
   await page.context().addCookies(
     ['.google.com', '.icon.horse'].map(domain => ({
@@ -172,7 +169,6 @@ try {
       };
     else if (path.endsWith('/credits')) json = credits;
     else if (path.endsWith('/model-catalog')) json = chatCatalog;
-    // Each short stream opens and ends, so the page rereads saved history as a server stream reconnect would.
     else if (path.endsWith(`/conversations/${chatId}/events`))
       return route.fulfill({ contentType: 'text/event-stream', body: ': connected\n\n' });
     else if (path.endsWith(`/conversations/${chatId}/messages`))
@@ -213,7 +209,6 @@ try {
     'Browser permits the seeded third-party cookie for a non-anonymous request',
   );
   await page.getByText('Earlier answer.', { exact: true }).first().waitFor();
-  // Content that grows again before pinning's scroll event arrives must not read as the reader scrolling away.
   const followGap = await page.getByRole('region', { name: 'Conversation', exact: true }).evaluate(async element => {
     const content = element.firstElementChild;
     const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
@@ -242,7 +237,6 @@ try {
   assert.ok(followGap < 2, `Growth during a pin keeps following latest. Bottom gap ${followGap}px`);
   await page.getByLabel('Message', { exact: true }).fill(`summarize - ${url}`);
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
-  // Cloud 856d6a73 (#1026) shows a pending reply as transcript ToolActivity progress (tool-activity.tsx:141-142).
   await page.locator('[data-slot="reply-progress"]').filter({ hasText: 'Thinking' }).waitFor();
   await delay(700);
   assert.equal(await page.locator('[data-slot="tool-activity"]').count(), 0, 'No invented tool before selection');
@@ -253,7 +247,6 @@ try {
   selectTool.resolve();
   await providerStarted.promise;
   const activity = page.getByRole('list', { name: 'Tool activity', exact: true });
-  // Transcript activity starts collapsed and keeps the reader's choice (cloud 856d6a73 #1026, tool-activity.tsx:138-140).
   await page
     .locator('[data-slot="tool-activity"]')
     .getByRole('button', { name: /^Working… / })
@@ -271,7 +264,6 @@ try {
   );
   const favicon = activity.locator('[data-slot="source-favicon"]').first();
   if (!liveIcon) assert.equal(await favicon.getAttribute('data-status'), 'loading');
-  // Cloud 856d6a73 (#1026) shows execution as one spinner on the activity trigger; rows use status marks (tool-activity.tsx:81,156).
   assert.equal(
     await page.locator('[data-slot="tool-activity"] [data-slot="spinner"]').count(),
     1,
@@ -320,7 +312,6 @@ try {
   await page.reload();
   const toggle = page.getByRole('button', { name: 'Tool activity · 2 tools · Some work failed', exact: true });
   await toggle.waitFor();
-  // Saved replies appear once their lazily loaded renderer arrives, which grows the transcript.
   await page.getByText('Earlier answer.', { exact: true }).first().waitFor();
   await timeline.evaluate(element => {
     element.scrollTop = element.scrollHeight;

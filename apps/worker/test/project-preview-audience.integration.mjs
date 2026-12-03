@@ -48,7 +48,6 @@ const streamed = text =>
     { status: 200, headers: { 'content-type': 'text/event-stream' } },
   );
 
-// Streamed previews reach every chat subscriber before the saved answer's project audience check, so project chats must not stream answer text.
 test('project chats stream no answer text from sources other members cannot read', { timeout: 120000 }, async t => {
   const f = await conversationFixture();
   const listener = new pg.Client({ connectionString: f.db.connectionString });
@@ -80,7 +79,6 @@ test('project chats stream no answer text from sources other members cannot read
       title: 'Vendor codes',
       input: { kind: 'note', text },
     });
-    // Publishes the parsed note directly so the test does not depend on the parser child process.
     await createKnowledge({ runtime: f.runtime }).publishLexical(
       w.id,
       { kind: 'human', userId: w.userId, membershipId: w.membershipId },

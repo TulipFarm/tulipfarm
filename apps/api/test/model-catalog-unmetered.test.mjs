@@ -78,7 +78,6 @@ test('the workspace catalog lists an unmetered family as available with no credi
   assert.equal(typeof metered.outputCreditsPerMillionTokens, 'number');
 });
 
-// The credit meter tables of one workspace, enough for reserveCredits and settleCredits.
 function meter() {
   const usage = new Map();
   const client = {

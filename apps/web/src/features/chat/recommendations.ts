@@ -46,7 +46,6 @@ async function loadRecommendations(workspaceId: string, signal: AbortSignal): Pr
   return recommendationListSchema.parse(await readJson(response));
 }
 
-/** Generic prompts that claim no integration or data, shown while loading or when the personalised list is unavailable. */
 export const fallbackRecommendations: Recommendation[] = [
   {
     id: 'follow-ups',
@@ -105,7 +104,6 @@ export const fallbackRecommendations: Recommendation[] = [
   },
 ];
 
-// Connecting an app usually happens in another tab or after an OAuth redirect, so a return to this window rechecks stale data.
 export function useRecommendations(workspaceId: string) {
   const { runtime, scope, current } = useFeatureContext();
   const key = useMemo(() => [...recommendationKeys.all(), 'saved'], []);

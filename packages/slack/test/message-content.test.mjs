@@ -271,7 +271,6 @@ test('John Saturday and Jack Sunday stay tied to distinct sender IDs, not mentio
 });
 
 test("a bot reply matches Slack's reformatted copy of it, but not changed words", () => {
-  // Production, 2026-10-23: the stored reply had paragraph breaks; Slack returned the same text with spaces instead.
   const published =
     "*Short answer:* we don't self-host yet.\n\nLive production:\n• Web app: https://app.tulipfarm.ai\n";
   assert.equal(

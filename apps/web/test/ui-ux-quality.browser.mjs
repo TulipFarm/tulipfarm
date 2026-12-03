@@ -132,7 +132,6 @@ function fixture(route) {
   return send({ error: 'fixture-unavailable' }, 404);
 }
 
-// Sprout tokens compute to oklch(), so convert through OKLab to linear sRGB before measuring.
 const linearRgb = color => {
   const [x, y, z] = color
     .match(/-?[\d.]+/g)
@@ -163,7 +162,6 @@ const contrast = (a, b) => {
   return (x + 0.05) / (y + 0.05);
 };
 
-// Read styles after the next frames, once React has committed and the browser has restyled.
 const settle = page =>
   page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
@@ -218,7 +216,6 @@ for (const theme of ['light', 'dark']) {
     const { page, errors, close } = await open(`/acme/chat/${cid}`, { theme });
     const timeline = page.getByRole('region', { name: 'Conversation', exact: true });
     await timeline.waitFor();
-    // Click the timeline's own padding: its centre holds the empty chat's start screen and its buttons.
     assert.equal(
       await timeline.evaluate(node => {
         const box = node.getBoundingClientRect();
@@ -372,7 +369,6 @@ test('clearing the chat list search keeps focus in the search box', async () => 
 
 test('coarse pointers get 44px select options while fine pointers keep compact options', async () => {
   for (const coarse of [true, false]) {
-    // Access pages no longer pick a team from a select; the agent builder still does.
     const { page, errors, close } = await open('/acme/agents/new', { coarse });
     await page.getByRole('combobox', { name: 'Team placement', exact: true }).click();
     const option = page.getByRole('option', { name: 'Sales', exact: true });
@@ -388,7 +384,6 @@ test('coarse pointers get 44px select options while fine pointers keep compact o
 
 test('the whole choice row toggles its checkbox', async () => {
   const { page, errors, close } = await open('/acme/agents/new', { coarse: true });
-  // Actions sit on the builder's Access step, chosen from a select below sm (features/agents/builder-layout.tsx).
   await page.getByRole('combobox', { name: 'Setup section', exact: true }).click();
   await page.getByRole('option', { name: '2. Access', exact: true }).click();
   const group = page.getByRole('region', { name: 'Tables actions', exact: true });

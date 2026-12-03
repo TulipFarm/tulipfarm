@@ -11,7 +11,6 @@ const errorSchema = { type: 'object', properties: { error: { type: 'string' } },
 
 export type GitHubWorkflowFanOut = (delivery: { event: string; deliveryId: string; body: unknown }) => Promise<void>;
 
-/** The webhook intake is on only when a GitHub App ID and its webhook secret are both configured. */
 export function githubKnowledgeEventsFromEnvironment(
   pool: Pool | undefined,
   env: NodeJS.ProcessEnv = process.env,
@@ -25,7 +24,6 @@ export function githubKnowledgeEventsFromEnvironment(
   return createGitHubKnowledgeEvents({ pool, appId, signingSecret });
 }
 
-/** `fanOut` hands each delivery accepted on `/github/events` to subscribed workflows after the 202 is sent. */
 export function registerGitHubKnowledgeEvents(
   app: FastifyInstance,
   events: GitHubKnowledgeEvents | null,
@@ -84,7 +82,6 @@ export function registerGitHubKnowledgeEvents(
             return reply.code(503).send({ error: 'github-webhook-unavailable' });
           }
           reply.code(202).send(receipt);
-          // GitHub waits at most 10 seconds for a reply, so workflows get the delivery only after it has its 202.
           if (keepBody && fanOut)
             try {
               await fanOut({

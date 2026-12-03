@@ -3,11 +3,9 @@ import { withoutTrailingControlMarker } from '@tulipfarm/conversations/reply-tex
 import { withoutReasoningMarkup } from './reasoning-markup.ts';
 
 export type StreamFormat = 'anthropic' | 'chat-completions' | 'responses' | 'gemini';
-/** `body` has the provider's non-streaming response shape; `error` is a `{ error }` envelope from an in-stream error event. */
 export type StreamedResponse = { body: unknown; error: unknown };
 export type ServerSentEvent = { event: string; data: string };
 
-/** A stream that broke while it was read, with what was assembled before the break. */
 export class StreamReadError extends Error {
   readonly partial: StreamedResponse;
   constructor(partial: StreamedResponse, cause: unknown) {
@@ -17,9 +15,7 @@ export class StreamReadError extends Error {
   }
 }
 
-/** A successful response to a streaming request that is neither an event stream nor JSON, such as an error page. */
 export class UnexpectedBodyError extends Error {
-  /** The start of the body. It comes from the provider, not the request; logs sanitise it before use. */
   readonly preview: string;
   constructor(text: string) {
     super('response-not-event-stream');
@@ -28,14 +24,11 @@ export class UnexpectedBodyError extends Error {
   }
 }
 
-/** What a streamed response carried, for failure logs. Never answer or request text. */
 export type StreamTrace = {
   events: number;
   bytes: number;
   lastEvent?: string | undefined;
-  /** The type, code and message of an `error`, `response.failed` or `response.incomplete` event. */
   eventError?: string | undefined;
-  /** The response's content type, or `none` when it sent none. */
   contentType?: string | undefined;
   processingMs?: string | undefined;
   edgeRequestId?: string | undefined;
@@ -46,7 +39,6 @@ export type StreamTrace = {
 const eventTypePattern = /"type"\s*:\s*"([\w.:-]{1,64})"/;
 const failureEventPattern = /"type"\s*:\s*"(error|response\.failed|response\.incomplete)"/;
 
-/** Follows one streamed response for {@link StreamTrace}. */
 export function streamTrace() {
   const trace: StreamTrace = { events: 0, bytes: 0 };
   return {
@@ -92,10 +84,6 @@ function failureSummary(value: Record<string, unknown> | null): string | undefin
   return parts.length ? parts.join(': ') : undefined;
 }
 
-/**
- * A Responses error, from an `error` event in either shape or a failed response, as an `{ error }` envelope holding
- * only its type, code, message and param.
- */
 export function responsesError(value: unknown): { error: Record<string, string | number> } {
   const error: Record<string, string | number> = {};
   const source = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
@@ -107,13 +95,11 @@ export function responsesError(value: unknown): { error: Record<string, string |
   return { error };
 }
 
-/** Body fields that ask for a streamed response; Gemini streams through its `streamGenerateContent?alt=sse` URL instead. */
 export function streamRequestFields(format: StreamFormat) {
   if (format === 'gemini') return {};
   return format === 'chat-completions' ? { stream: true, stream_options: { include_usage: true } } : { stream: true };
 }
 
-/** The Gemini `generateContent` URL rewritten to its SSE streaming form; other formats keep their URL. */
 export function streamUrl(format: StreamFormat, url: string) {
   return format === 'gemini' ? url.replace(/:generateContent$/, ':streamGenerateContent?alt=sse') : url;
 }
@@ -149,7 +135,6 @@ export async function* serverSentEvents(
       buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
       for (;;) {
         const end = buffer.search(/[\r\n]/);
-        // A trailing CR may be the first half of a CRLF split across chunks.
         if (end < 0 || (!done && end === buffer.length - 1 && buffer[end] === '\r')) break;
         const next = buffer[end] === '\r' && buffer[end + 1] === '\n' ? end + 2 : end + 1;
         const dispatched = line(buffer.slice(0, end));
@@ -171,9 +156,7 @@ export async function* serverSentEvents(
 
 type Assembler = {
   push(event: ServerSentEvent): boolean | void;
-  /** The plain answer text so far, '' once the model starts a tool call, or undefined while there is nothing to show. */
   visible(): string | undefined;
-  /** Tool calls so far, each with its arguments as received, which may be incomplete JSON. */
   toolInputs(): ToolInput[];
   result(): StreamedResponse;
 };
@@ -275,7 +258,6 @@ function anthropicAssembler(): Assembler {
         }
         case 'message_delta':
           stopReason = event.delta.stop_reason ?? stopReason;
-          // message_delta usage is cumulative; null fields keep the message_start value.
           finalUsage = {
             ...(finalUsage ?? record.safeParse(message?.usage).data),
             ...Object.fromEntries(Object.entries(event.usage ?? {}).filter(([, value]) => value !== null)),
@@ -370,8 +352,6 @@ function chatAssembler(): Assembler {
       }
       const chunk = parsed.data;
       model ||= chunk.model;
-      // Usage arrives on the last content chunk (DeepSeek) or on a final chunk with no choices (OpenAI, Azure). A later
-      // chunk with an empty or partial usage object must not erase counts an earlier chunk reported.
       if (chunk.usage) finalUsage = { ...finalUsage, ...presentFields(chunk.usage) };
       if (chunk.error) error = { error: chunk.error };
       for (const choice of chunk.choices ?? []) {
@@ -458,7 +438,6 @@ function responsesAssembler(): Assembler {
     push({ data }) {
       const json = eventJson(data);
       const parsed = json.ok ? responsesEventSchema.safeParse(json.value) : undefined;
-      // Like Codex, skip one malformed event; a missing terminal event still fails the reply.
       if (!parsed?.success) return;
       const event = parsed.data;
       if (['response.completed', 'response.incomplete', 'response.failed'].includes(event.type))
@@ -512,7 +491,6 @@ const geminiChunkSchema = z.object({
   error: record.optional(),
 });
 
-/** Each Gemini SSE chunk is a partial `GenerateContentResponse`; parts concatenate and usage is cumulative. */
 function geminiAssembler(): Assembler {
   const parts: Record<string, unknown>[] = [];
   let finishReason: string | undefined;
@@ -603,10 +581,6 @@ const assemblers: Record<StreamFormat, () => Assembler> = {
   gemini: geminiAssembler,
 };
 
-/**
- * The body of a rejected request, so its error can be classified. Azure Foundry answers a streamed request it blocks
- * with an HTTP error whose body is an event stream, so a body that is not JSON yields its last JSON event.
- */
 async function rejectionBody(response: Response): Promise<unknown> {
   const text = await response.text();
   try {
@@ -627,11 +601,6 @@ async function rejectionBody(response: Response): Promise<unknown> {
   }
 }
 
-/**
- * Reads an SSE model response into its non-streaming body shape, reporting each change of the visible answer. Other
- * responses parse as JSON. A streaming request's body is told apart by its first bytes, since some providers omit or
- * mislabel its content type.
- */
 export async function readModelResponse(
   response: Response,
   format: StreamFormat | null,
@@ -639,9 +608,7 @@ export async function readModelResponse(
     onText: ((text: string) => void) | undefined;
     onFirstToken?: () => void;
     onEvent?: (event: ServerSentEvent) => void;
-    /** Each change of a tool call's arguments while they stream, as possibly incomplete JSON. */
     onToolInput?: (callId: string, name: string, partialJson: string) => void;
-    /** The size of each body chunk as it arrives. */
     onBytes?: (count: number) => void;
   },
 ): Promise<StreamedResponse> {
@@ -651,7 +618,6 @@ export async function readModelResponse(
   let body = response.body;
   let counted = false;
   if (!/^text\/event-stream\b/i.test(contentType)) {
-    // A missing or wrong content type says nothing, so the body's first bytes decide: an event stream still streams.
     const sniffed = await sniffBody(body);
     if (sniffed.kind === 'events') body = sniffed.body;
     else {
@@ -688,9 +654,7 @@ export async function readModelResponse(
         inputs.set(key, input.json);
         try {
           options.onToolInput(input.id, input.name, input.json);
-        } catch {
-          /* Tool input previews never fail the response. */
-        }
+        } catch {}
       }
     if (!options.onText) continue;
     const raw = assembler.visible();
@@ -711,10 +675,6 @@ export async function readModelResponse(
 
 const eventStreamStart = /^\s*(event|data|id|retry)?:/;
 
-/**
- * Reads just enough of a body to tell an event stream from anything else, and returns the whole body again, the bytes
- * already read included.
- */
 async function sniffBody(
   body: ReadableStream<Uint8Array>,
 ): Promise<{ kind: 'events' | 'other'; body: ReadableStream<Uint8Array> }> {
@@ -747,7 +707,6 @@ async function sniffBody(
   return { kind: eventStreamStart.test(start) ? 'events' : 'other', body: replay };
 }
 
-/** The stream's events; a failed read throws {@link StreamReadError} with what was assembled so far. */
 async function* readEvents(body: ReadableStream<Uint8Array>, assembler: Assembler, onBytes?: (count: number) => void) {
   const events = serverSentEvents(body, onBytes);
   try {

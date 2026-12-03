@@ -5,7 +5,6 @@ import { SystemPackageError, type createSystemPackages } from '@tulipfarm/agents
 import { errorAttributes } from '@tulipfarm/observability';
 import { backgroundSweep, readyWorkspaces, sweepIntervals } from './background-sweep.ts';
 
-/** Resumes pending package installations in every ready workspace. */
 export function registerSystemPackageSweep(
   app: FastifyInstance,
   pool: Pool,

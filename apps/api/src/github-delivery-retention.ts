@@ -8,13 +8,8 @@ import {
 import { createBackgroundJob, errorAttributes } from '@tulipfarm/observability';
 
 const intervalMs = 60_000;
-// Bodies live one minute, so they are swept far more often than deliveries.
 const bodyIntervalMs = 10_000;
 
-/**
- * Deletes processed GitHub webhook deliveries once they are older than GITHUB_WEBHOOK_DELIVERY_RETENTION_HOURS. It runs
- * with any platform database, so deliveries recorded before webhooks were turned off are still removed.
- */
 export function registerGitHubDeliveryRetention(
   app: FastifyInstance,
   pool: Pick<Pool, 'query'>,

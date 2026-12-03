@@ -21,7 +21,6 @@ export function granteeKey(grantee: AppGrantee) {
   }
 }
 
-/** Gives a grantee a role, replacing any role it held. Everyone in the workspace may only be given `use`. */
 export async function putAppGrant(
   tx: AppTransaction,
   input: {
@@ -82,7 +81,6 @@ export async function listAppGrants(tx: AppTransaction, appId: AppId): Promise<A
   }));
 }
 
-/** The strongest role a current member holds on an app directly, through a team or through the workspace. */
 export async function appRole(tx: AppTransaction, appId: AppId, membershipId: MembershipId): Promise<AppRole | null> {
   const [row] = await rows<{ role: AppRole }>(
     tx,

@@ -2,20 +2,12 @@ import { z } from 'zod';
 import { slackId } from './contracts.ts';
 import { callSlackApi } from './web-api.ts';
 
-/** One file to share: its Slack file name and its bytes. */
 export type SlackUpload = { name: string; bytes: Uint8Array };
 
 const uploadTicketSchema = z.object({ upload_url: z.url(), file_id: slackId });
-// Slack hands out upload URLs on files.slack.com; the bytes go nowhere else, and never with a token.
 const uploadHost = (url: URL) =>
   url.protocol === 'https:' && !url.username && !url.password && url.hostname === 'files.slack.com';
 
-/**
- * Uploads files with Slack's external upload flow and shares them in one message in `channel`, under `threadTs`. Each
- * file gets an upload URL from `files.getUploadURLExternal`, its bytes are posted there, and one
- * `files.completeUploadExternal` shares every file that uploaded. Returns which inputs were shared, by index; a file
- * that failed to upload is left out, and a failed completion shares none.
- */
 export async function shareSlackFiles(input: {
   token: string;
   channel: string;
@@ -46,9 +38,7 @@ export async function shareSlackFiles(input: {
       });
       await response.body?.cancel().catch(() => {});
       if (response.status === 200) uploaded.push({ index, id: ticket.file_id });
-    } catch {
-      // One file that cannot be uploaded leaves the others to share.
-    }
+    } catch {}
   }
   const shared = input.files.map(() => false);
   if (!uploaded.length) return shared;
@@ -71,7 +61,6 @@ export async function shareSlackFiles(input: {
   return shared;
 }
 
-/** Posts `text` as the app in the thread under `threadTs`. Slack formatting characters in `text` are escaped. */
 export async function postSlackThreadNote(input: {
   token: string;
   channel: string;

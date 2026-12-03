@@ -1,4 +1,3 @@
-/** Workflow interceptors that keep each activity's attempt count but wait only 100 ms between attempts. */
 export const interceptors = () => ({
   outbound: [
     {

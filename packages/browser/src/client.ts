@@ -18,7 +18,6 @@ import {
 export class BrowserHostError extends Error {
   readonly code: BrowserHostErrorCode | 'unavailable';
   readonly status: number;
-  /** For `browser-busy`: the request's place in its workspace's queue when it stopped waiting. */
   readonly position: number | undefined;
   constructor(code: BrowserHostErrorCode | 'unavailable', message: string, status = 0, position?: number) {
     super(message);
@@ -36,7 +35,6 @@ export type BrowserHostConnection = {
 
 export type BrowserHostClient = ReturnType<typeof createBrowserHostClient>;
 
-/** Talks to a browser host: the service that runs one isolated Chromium context per browser session. */
 export function createBrowserHostClient(connection: BrowserHostConnection, fetchImpl: typeof fetch = fetch) {
   const url = (path: string) => new URL(path, connection.endpoint).toString();
 
@@ -49,7 +47,6 @@ export function createBrowserHostClient(connection: BrowserHostConnection, fetch
   }
 
   async function failure(response: Response): Promise<BrowserHostError> {
-    // A rejected token is a deployment fault, not a fault in the call.
     if (response.status === 401 || response.status === 403)
       return new BrowserHostError('unavailable', 'The browser host refused this service', response.status);
     const parsed = browserHostErrorSchema.safeParse(await response.json().catch(() => null));
@@ -86,7 +83,6 @@ export function createBrowserHostClient(connection: BrowserHostConnection, fetch
       if (response.ok) throw new BrowserHostError('unavailable', 'The browser host answered with an unreadable body');
     }
     if (!response.ok) {
-      // A rejected token is a deployment fault, not a fault in the call.
       if (response.status === 401 || response.status === 403)
         throw new BrowserHostError('unavailable', 'The browser host refused this service', response.status);
       const parsed = browserHostErrorSchema.safeParse(json);
@@ -100,11 +96,6 @@ export function createBrowserHostClient(connection: BrowserHostConnection, fetch
   const session = (sessionId: string) => `/v1/sessions/${encodeURIComponent(sessionId)}`;
 
   return {
-    /**
-     * Opens the session, or returns it when open. `allowedSites` limits a new session's pages to those sites. With
-     * `workspaceId`, a new session waits up to a minute for one of the workspace's browsers to free up, then fails with
-     * `browser-busy`.
-     */
     async open(
       sessionId: string,
       options: { allowedSites?: readonly string[] | undefined; workspaceId?: string | undefined } = {},
@@ -118,7 +109,6 @@ export function createBrowserHostClient(connection: BrowserHostConnection, fetch
             ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
             ...(options.allowedSites?.length ? { allowedSites: options.allowedSites } : {}),
           },
-          // Longer than the host's minute in the queue plus the time to open a browser.
           120_000,
         ),
       );
@@ -134,18 +124,15 @@ export function createBrowserHostClient(connection: BrowserHostConnection, fetch
     async act(sessionId: string, action: BrowserAction): Promise<BrowserActionResult> {
       return browserActionResultSchema.parse(await call('POST', `${session(sessionId)}/actions`, action, 90_000));
     },
-    /** Types a secret into the page's sign-in form. The result never contains the secret. */
     async typeSecret(sessionId: string, input: BrowserTypeSecret): Promise<BrowserActionResult> {
       return browserActionResultSchema.parse(await call('POST', `${session(sessionId)}/secrets`, input, 90_000));
     },
-    /** Sets a file on the page's file input `ref`, then returns the page. */
     async upload(sessionId: string, upload: BrowserUpload, bytes: Uint8Array): Promise<BrowserActionResult> {
       const query = new URLSearchParams({ ref: upload.ref, name: upload.name, mediaType: upload.mediaType });
       return browserActionResultSchema.parse(
         await call('POST', `${session(sessionId)}/files?${query}`, undefined, 180_000, bytes),
       );
     },
-    /** Takes a finished download from the session: the host hands it over once and then forgets it. */
     async download(sessionId: string, downloadId: string): Promise<{ name: string; bytes: Uint8Array }> {
       const response = await request(
         'GET',
@@ -165,11 +152,9 @@ export function createBrowserHostClient(connection: BrowserHostConnection, fetch
     async needsPerson(sessionId: string, request: BrowserNeedsPerson): Promise<BrowserSessionState> {
       return browserSessionStateSchema.parse(await call('POST', `${session(sessionId)}/needs-person`, request));
     },
-    /** Loads a browser login's cookies and storage into the session. */
     async loadLogin(sessionId: string, login: BrowserLoadLogin): Promise<BrowserSessionState> {
       return browserSessionStateSchema.parse(await call('POST', `${session(sessionId)}/logins`, login));
     },
-    /** The session's cookies and storage for one site, to save as a browser login. */
     async siteState(sessionId: string, site: string): Promise<BrowserSiteState> {
       return browserSiteStateSchema.parse(await call('POST', `${session(sessionId)}/site-state`, { site }));
     },
@@ -183,7 +168,6 @@ export function createBrowserHostClient(connection: BrowserHostConnection, fetch
         if (!(error instanceof BrowserHostError && error.code === 'session-not-found')) throw error;
       }
     },
-    /** The live view: a Server-Sent Events stream of `frame` and `state` events. */
     async frames(sessionId: string, signal: AbortSignal): Promise<Response> {
       let response: Response;
       try {

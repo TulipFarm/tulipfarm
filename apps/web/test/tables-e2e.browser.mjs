@@ -1,6 +1,3 @@
-// Run via TABLE_EXECUTION_BROWSER=1 node --test apps/worker/test/table-execution.integration.mjs.
-// Shipped React components, real authenticated HTTP routes, PostgreSQL and Temporal.
-// Full shipped entrypoint/router/shell. Soul uses the worker fixture's local S3 HTTP implementation.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -68,7 +65,6 @@ export async function proveTableBrowser(input) {
     const headers = { cookie, origin };
     const base = `/workspaces/${input.workspaceId}/tables/${input.tableId}`;
     const state = (await app.inject({ url: base, headers })).json();
-    // Row actions are named after the row's values, so find the row by its current text.
     const rowAction = async (id, item) => {
       const rows = (await app.inject({ url: `${base}/rows?revision=${state.applied.revision}`, headers })).json();
       const text = Object.values(rows.find(row => row.id === id).values).find(value => value?.kind === 'text').value;

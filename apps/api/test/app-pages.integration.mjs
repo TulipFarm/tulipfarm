@@ -129,7 +129,6 @@ test(
           role,
           grantedBy: workspace.membershipId,
         });
-      // A chat left from when the viewer could edit; a viewer is not told about the app's references.
       for (const [id, user, membershipId] of [
         [editorChatId, editor.id, editorMembership],
         [viewerChatId, viewer.id, viewerMembership],

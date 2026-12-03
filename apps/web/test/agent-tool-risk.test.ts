@@ -13,7 +13,6 @@ const server = await createServer({
 after(() => server.close());
 const { changingTools } = (await server.ssrLoadModule('/src/features/agents/tool-picker.tsx')) as typeof ToolPicker;
 
-// The server leaves task reads out of its parallel read set, but a task read changes nothing.
 const readsOutsideReadOnlySet = new Set<string>(['agents.task.read']);
 
 test('every agent action the server does not treat as read-only is shown as changing data', () => {

@@ -41,7 +41,6 @@ import { inferWithSystem, type ChatTextTurn, type InferenceRoute, type Inference
 import { filterTableQueryFields } from './decisions.ts';
 import { modelEnvironment } from './model-environment.ts';
 
-/** Hard limits for one logical translation. Input tokens are admitted by request bytes, which never undercount tokens. */
 export const translatorLimits = {
   promptCharacters: translationLimits.promptCharacters,
   inputTokens: 8000,
@@ -58,7 +57,6 @@ export const translatorLimits = {
   cleanupBatch: 100,
 } as const;
 
-/** Translation receipts and their credit activity need migrations 0021 and 0022. */
 export const tableQueryTranslationCompatibility = Object.freeze({ minimum: 1, maximum: commonCompatibility.maximum });
 
 export class TableQueryTranslationError extends Error {
@@ -69,8 +67,6 @@ export class TableQueryTranslationError extends Error {
     this.code = code;
   }
 }
-
-// ---- Model-facing shapes. The model names fields by selector and never sees field IDs, rows, or linked-row names. ----
 
 export type ModelField = {
   selector: string;
@@ -164,7 +160,6 @@ Rules:
 
 const escapeData = (value: string) =>
   value.replace(/[<>&\u2028\u2029]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
-/** The only user message sent to the model: JSON data with markup characters escaped. */
 export const renderContext = (context: TranslationContext) => escapeData(JSON.stringify(context));
 
 type Capabilities = { tableId: string; revision: string; fields: readonly FieldCapability[] };
@@ -190,7 +185,6 @@ export function modelFields(capabilities: Capabilities): ModelField[] {
   });
 }
 
-/** Converts a validated current query to selector form. Option IDs become labels; linked-row IDs stay opaque. */
 export function modelCurrent(capabilities: Capabilities, query: TableQuery): ModelQuery {
   const byId = new Map(capabilities.fields.map(field => [field.fieldId, field]));
   const selector = (id: string) => byId.get(id)?.selector ?? id;
@@ -230,7 +224,6 @@ export function modelCurrent(capabilities: Capabilities, query: TableQuery): Mod
       };
 }
 
-/** Parses model text strictly. Anything but one JSON object of the published shape is rejected. */
 export function parseModelOutput(text: string): ModelOutput | null {
   const trimmed = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/, '$1');
   let json: unknown;
@@ -243,7 +236,6 @@ export function parseModelOutput(text: string): ModelOutput | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** Maps a model query proposal to a structured table query request. Unknown selectors are rejected, never guessed. */
 export function toQueryRequest(
   capabilities: Capabilities,
   output: Extract<ModelOutput, { kind: 'query' }>,
@@ -296,7 +288,6 @@ export function toQueryRequest(
   };
 }
 
-/** Plain-language reading of a validated query, shown before the person runs it. */
 export function interpretQuery(capabilities: Capabilities, query: TableQuery, references: Record<string, string>) {
   const definition = {
     fields: capabilities.fields.map(field => ({
@@ -339,8 +330,6 @@ export function interpretQuery(capabilities: Capabilities, query: TableQuery, re
   });
   return [where, search, order.length ? `sorted by ${order.join(', then ')}` : null].filter(Boolean).join('; ');
 }
-
-// ---- Time helpers shared by the context and the fake translator. ----
 
 function zonedParts(ms: number, timeZone: string) {
   const parts = Object.fromEntries(
@@ -408,14 +397,11 @@ export function translationContext(input: {
   };
 }
 
-// ---- Deterministic fake translator for local development and tests. ----
-
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const words = (value: string) =>
   new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegex(value.toLowerCase())}(?=$|[^\\p{L}\\p{N}])`, 'u');
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-/** Rule-based English translation over the published capabilities. It is not a model and handles only simple requests. */
 export function fakeTranslation(context: TranslationContext): ModelOutput {
   let text = context.request;
   const fields = context.fields;
@@ -430,7 +416,6 @@ export function fakeTranslation(context: TranslationContext): ModelOutput {
   let sort: { field: string; direction: 'asc' | 'desc' }[] | undefined;
   let summary: Extract<ModelOutput, { kind: 'query' }>['summary'];
 
-  // A clarification choice carries "(Field = record <id>)".
   text = text.replace(
     /\(([^()=]{1,200}) = record ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi,
     (_all, label: string, id: string) => {
@@ -574,8 +559,6 @@ export function fakeTranslation(context: TranslationContext): ModelOutput {
   };
 }
 
-// ---- Providers ----
-
 export type TranslationMeter = (attempt: {
   inputBytes: number;
   maxOutputTokens: number;
@@ -583,9 +566,7 @@ export type TranslationMeter = (attempt: {
 export type TranslationProvider = {
   modelId: string;
   pricingRevision: string;
-  /** Worst-case provider cost in pico-USD. */
   reserve(maxInputTokens: number, maxOutputTokens: number): string;
-  /** Actual provider cost, or null when usage is unknown. */
   cost(usage: InferenceUsage): string | null;
   infer(
     system: string,
@@ -622,7 +603,6 @@ export function fakeTranslationProvider(): TranslationProvider {
   };
 }
 
-/** A translator on `route`, priced by the server bundle's `resolution` of its model. */
 export function modelTranslationProvider(
   route: InferenceRoute,
   resolution: Pick<ResolvedModel, 'modelId' | 'pricingRevision' | 'rates'> & {
@@ -660,10 +640,6 @@ export function modelTranslationProvider(
   };
 }
 
-/**
- * Selects the translator from server configuration. `TABLE_SEARCH_TRANSLATOR=fake` is a local development switch and is
- * refused in production. Otherwise the model catalog's table-search model translates; without one, table search is off.
- */
 export function tableSearchTranslator(env: NodeJS.ProcessEnv = process.env): TranslationProvider | null {
   const mode = env.TABLE_SEARCH_TRANSLATOR?.trim() || 'model';
   if (mode === 'fake') {
@@ -685,8 +661,6 @@ export function tableSearchTranslator(env: NodeJS.ProcessEnv = process.env): Tra
     throw new Error(`Table search model ${family} exceeds the table search cost cap`);
   return provider;
 }
-
-// ---- Receipts, billing and orchestration ----
 
 type ResultBody = TableQueryTranslationResult extends infer R
   ? R extends unknown
@@ -797,10 +771,6 @@ async function readReceipt(tx: Tx, membershipId: string, requestId: string) {
     );
 }
 
-/**
- * Bounded retention sweep: clears replay payloads after 24 hours and marks abandoned dispatches uncertain. A hold
- * still unresolved after 24 hours had an unknown outcome, so it settles at its reservation and is never refunded.
- */
 export async function sweepTableQueryTranslations(tx: Tx) {
   const receipts = tableName(tx, 'tf_table_query_translations');
   const retained = `created_at < clock_timestamp() - interval '${translatorLimits.retentionHours} hours'`;
@@ -812,7 +782,6 @@ export async function sweepTableQueryTranslations(tx: Tx) {
   );
   let settled = 0;
   if ((await tx.client.query(`SELECT 1 FROM ${receipts} WHERE billing='held' AND ${retained} LIMIT 1`)).rowCount) {
-    // Request settlement locks the credit account before the receipt; taking the same order here prevents deadlock.
     await lockCredits(tx);
     const expired = z
       .array(z.object({ membership_id: z.uuid(), request_id: z.uuid(), billing_attempt_id: z.string() }))
@@ -885,7 +854,6 @@ export function createTableQueryTranslations(options: {
         );
       return found;
     }).catch(unavailable);
-    // The table is readable, so a missing receipt means this person never started the search, and nothing was charged.
     if (!receipt) throw new TableQueryTranslationError('translation-not-found');
     return receiptView(receipt);
   }
@@ -1088,7 +1056,6 @@ export function createTableQueryTranslations(options: {
         throw new TableQueryTranslationError('translation-unavailable');
       }
       if (attempt.responded && error instanceof Error && error.message.startsWith('model-')) {
-        // The provider answered with an error status or an unreadable body. Release the hold only when it reported no usage.
         if (!attempt.settled)
           await runtime.transaction(workspaceId, compatibility, tx => settleCredits(tx, attemptId(member), '0'));
         await finish(workspaceId, member, input.requestId, {
@@ -1168,7 +1135,6 @@ export function createTableQueryTranslations(options: {
   return { translate, status };
 }
 
-/** Unresolved or ambiguous linked names become a question with authorized choices. Other validation issues are not clarifications. */
 function clarificationFor(capabilities: Capabilities, prompt: string, error: TableQueryError): ResultBody | null {
   if (!error.issues.length || error.issues.some(issue => issue.code !== 'unresolved-reference' || !issue.fieldId))
     return null;

@@ -5,7 +5,6 @@ import { initializeSoul, soulStorageConfig } from '@tulipfarm/workspaces/soul';
 import { prepareSoulRevision } from '@tulipfarm/workspaces/soul-revisions';
 import { createAgentAuthoring } from '../src/authoring.ts';
 
-/** A skip reason when no Soul object storage is configured, so Soul-backed tests skip instead of failing. */
 export const soulStorageSkip = (() => {
   try {
     soulStorageConfig().client.destroy();

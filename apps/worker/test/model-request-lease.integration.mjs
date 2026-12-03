@@ -31,7 +31,6 @@ test('a reply attempt that loses its lease saves no message, so the turn is answ
     t.mock.method(globalThis, 'fetch', async (_url, init) => {
       const body = JSON.parse(init.body);
       if (isTitleRequest(body)) return Response.json(anthropicText('Hello'));
-      // The first attempt's lease runs out while its model call is in flight, as on a slow provider.
       if (++answers === 1)
         await f.db.platform.query(
           `UPDATE ${f.table('tf_conversation_turns')} SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`,
@@ -86,8 +85,6 @@ for (const mode of ['expired', 'takeover', 'cancelled', 'generation', 'failure']
         cache_creation_input_tokens: 0,
       };
       t.mock.method(globalThis, 'fetch', async () => {
-        // The reply checks its fence at its start, checkpoints, top-ups and lease renewals, not before every call. A fenced
-        // attempt may finish the independent check already in its round, but it never runs the tool or delivers.
         if (++requests > 1) return Response.json({ error: { type: 'overloaded_error' }, usage }, { status: 529 });
         if (mode === 'expired' || mode === 'takeover') {
           await f.db.platform.query(

@@ -24,7 +24,6 @@ import {
 
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
-/** Reads one file as a task on a text-only family does, returning the text the model would see. */
 const taskReader = runtime => async scope => {
   const { recognition, maxImageBytes } = await taskFileRecognition(runtime)(scope);
   return async file => {
@@ -44,7 +43,6 @@ const taskReader = runtime => async scope => {
 
 const shipped = JSON.parse(readFileSync(shippedModelCatalogPath, 'utf8'));
 const model = id => shipped.models.find(entry => entry.id === id);
-// The shipped catalog declares no image reader yet; Sonnet becomes it, and Haiku stands in for a text-only family.
 const textOnly = entry => ({
   ...entry,
   default: false,
@@ -67,7 +65,6 @@ const catalog = JSON.stringify({
 const recognisedText = 'INVOICE 4417 TOTAL 93.10';
 const isRecognition = body => JSON.stringify(body.system ?? '').includes('You read one image');
 
-/** Bytes kept in memory, with the object-store contract chat attachments and Files use. */
 function memoryBytes() {
   const objects = new Map();
   return {
@@ -139,7 +136,6 @@ async function setup(t, { answer, recognition } = {}) {
       undefined,
       files,
     );
-  /** Sends one message and runs its reply exactly as the worker does, returning the chat model requests it made. */
   const turn = async (chatId, parts, familyId, user = w.userId) => {
     const sent = await f.store.send(w.id, user, chatId, {
       messageId: randomUUID(),
@@ -160,7 +156,6 @@ async function setup(t, { answer, recognition } = {}) {
   return { ...f, w, files, attachments, chat, attach, turn, activities, requests, recognitions };
 }
 
-/** Every content block the requester's side of the request carries, in order. */
 const userBlocks = body =>
   body.messages
     .filter(message => message.role === 'user')
@@ -331,7 +326,6 @@ test('one task recognises at most four units at once across all of its files', a
   ).rows[0].id;
   const scope = { workspaceId: f.w.id, userId: f.w.userId, membershipId: membership, taskId: randomUUID() };
   const extract = await taskReader(f.runtime)(scope);
-  // Eight different images read at once by one task still share four recognitions in flight.
   await Promise.all(
     Array.from({ length: 8 }, async (_, index) =>
       extract({ name: `slip-${index}.png`, mediaType: 'image/png', bytes: await png(24 + index, 18) }),
@@ -370,7 +364,6 @@ test('a PDF is read as text per page and an audio file is a named notice', async
 test('files past the reading budget are labelled partial or named, each with a files.read pointer', async t => {
   const f = await setup(t);
   const chatId = await f.chat();
-  // Haiku's window is 200,000 tokens, so this turn reads 100,000 tokens (400,000 characters) of files.
   const big = await f.attach(chatId, 'ledger.txt', 'text/plain', `${'row,1\n'.repeat(100_000)}LAST-ROW`);
   const small = await f.attach(chatId, 'later.txt', 'text/plain', 'LATER FILE');
   const [request] = await f.turn(
@@ -651,7 +644,6 @@ test('files.read gives a paused image family’s text-only replacement the image
       { kind: 'text', text: 'Look again' },
     ],
   });
-  // The turn pinned Sonnet, which reads images; Sonnet is paused before the reply and Haiku answers instead.
   await f.db.platform.query(
     `INSERT INTO ${f.table('tf_model_fallback_rules')} (source_family_id,target_family_id,revision,editor_membership_id) VALUES ('claude-sonnet','claude-haiku',1,$1)`,
     [f.w.membershipId],
@@ -675,7 +667,6 @@ test('files.read gives a paused image family’s text-only replacement the image
   assert.match(JSON.stringify(toolResults(f.requests[1])), new RegExp(recognisedText));
 });
 
-/** Sets the turn's lease to end `seconds` from now, as if the reply had last renewed it long ago. */
 const leaseEndsIn = (f, turnId, seconds) =>
   f.db.platform.query(
     `UPDATE ${f.table('tf_conversation_turns')} SET lease_until=clock_timestamp()+$2*interval '1 second' WHERE id=$1`,
@@ -698,7 +689,6 @@ test('recognition that outlasts the turn lease keeps the lease and the turn comp
       await leaseEndsIn(f, turnId, 1);
       t.mock.timers.tick(20_000);
       for (let waited = 0; waited < 3_000 && (await leaseSeconds(f, turnId)) < 30; waited += 50) await sleep(50);
-      // Past the lease the turn had when recognition started.
       await sleep(1_200);
     },
   });

@@ -283,7 +283,6 @@ export async function proveSupportJourney({
           tool: 'tables.import.file',
           attachmentId,
           contentDigest,
-          // The XLSX selection relies on the default first-row header, no conversions and null empties.
           selection: JSON.stringify(
             format === 'csv'
               ? { ...selection, header: { kind: 'row', row: 1 }, conversions: {}, empty: 'null' }

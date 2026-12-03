@@ -21,14 +21,12 @@ export { problem, publicError };
 
 const principals = new WeakMap<FastifyRequest, TokenPrincipal>();
 
-/** The token's principal for a request the bearer hook admitted. */
 export function principalOf(request: FastifyRequest) {
   const principal = principals.get(request);
   if (!principal) throw new Error('Public request without an admitted token');
   return principal;
 }
 
-/** One request budget per token, shared by the REST API and the MCP server. */
 export function createTokenLimiter(perMinute = 120) {
   return { perMinute, windows: createWindows({ max: perMinute, windowMs: 60_000 }) };
 }
@@ -41,11 +39,6 @@ const authorizationHeaders = (request: FastifyRequest) => {
   return seen;
 };
 
-/**
- * Admits a request only with a live TulipFarm access token in `Authorization: Bearer`. Cookies are never read here, and
- * a request that sends both is refused, so a browser session cannot be used through these routes and a token cannot
- * reach a session route. Each token shares one budget of `limiter.perMinute` requests a minute in this process.
- */
 export function admitAccessTokens(
   routes: FastifyInstance,
   tokens: Pick<AccessTokens, 'authenticate'>,
@@ -89,7 +82,6 @@ export function admitAccessTokens(
       );
     }
     const params = request.params as { workspaceId?: unknown } | undefined;
-    // A token for one workspace sees nothing of another, not even that it exists.
     if (typeof params?.workspaceId === 'string' && params.workspaceId.toLowerCase() !== principal.workspaceId)
       return refuse(reply, 404, problem('not-found', 'This token belongs to a different workspace.'));
     principals.set(request, principal);
@@ -138,10 +130,6 @@ const doc = (operationId: string, summary: string, extra: Record<string, unknown
   ...extra,
 });
 
-/**
- * `/v1/public/workspaces/:workspaceId/…`: the stable REST API for outside tools. It is a thin adapter over
- * {@link ExternalApi}; the same calls back the MCP server.
- */
 export function registerPublicApi(
   app: FastifyInstance,
   dependencies: { tokens: Pick<AccessTokens, 'authenticate'>; api: ExternalApi; limiter: TokenLimiter },
@@ -152,7 +140,6 @@ export function registerPublicApi(
     routes.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_request, body, done) =>
       done(null, body),
     );
-    // The schemas document requests; the Zod schemas in external-api.ts validate them, so the two cannot disagree.
     routes.setValidatorCompiler(() => () => true);
     routes.setErrorHandler((error, request, reply: FastifyReply) => {
       const mapped = publicError(error);

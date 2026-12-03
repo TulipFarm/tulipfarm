@@ -15,9 +15,7 @@ type Normalized =
   | { status: 'ready'; mediaType: RecognizableMediaType; width: number; height: number; bytes: Buffer }
   | { status: 'too-small' | 'too-large' | 'unsupported' };
 
-/** Decoded pixels allowed for one image, so a small file can't expand into gigabytes of canvas. */
 const maximumPixels = 40_000_000;
-/** Longest side of an image that has to be re-encoded. */
 const reencodeSide = 2048;
 
 type Canvas = typeof import('@napi-rs/canvas');
@@ -26,10 +24,6 @@ type Pdfjs = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
 type PdfTask = ReturnType<Pdfjs['getDocument']>;
 type RenderParameters = Parameters<Awaited<ReturnType<Awaited<PdfTask['promise']>['getPage']>>['render']>[0];
 
-/**
- * Reads, decodes and normalizes the requested media of one document. Ready items carry bytes only while the batch
- * stays within `mediaLimits.batchBytes`; the first ready item is always included and later ones are deferred.
- */
 export async function readMedia(
   input: KnowledgeParseInput,
   items: MediaRequest[],
@@ -114,7 +108,6 @@ class MediaSource {
       const context = surface.getContext('2d');
       context.fillStyle = '#ffffff';
       context.fillRect(0, 0, width, height);
-      // pdf.js renders onto @napi-rs/canvas in Node; its types only name the DOM canvas.
       await proxy.render({
         canvas: surface,
         canvasContext: context,
@@ -133,7 +126,6 @@ class MediaSource {
 }
 
 async function openPdf(bytes: Buffer) {
-  // pdf-lib re-saves PDFs whose header isn't at byte zero, as extraction does, so page numbers agree.
   const data = bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))
     ? new Uint8Array(bytes)
     : await (await loadPdf(bytes)).save({ useObjectStreams: false });
@@ -141,7 +133,6 @@ async function openPdf(bytes: Buffer) {
   const root = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
   return pdfjs.getDocument({
     data,
-    // The parser runs with --jitless, which rules out WebAssembly decoders.
     useWasm: false,
     disableFontFace: true,
     useSystemFonts: false,
@@ -153,7 +144,6 @@ async function openPdf(bytes: Buffer) {
   });
 }
 
-/** SVG is rasterized only when it can't pull in entities, scripts or external resources. */
 function safeSvg(text: string): boolean {
   if (/<!DOCTYPE|<!ENTITY|<script|<foreignObject|<\?xml-stylesheet/i.test(text)) return false;
   for (const match of text.matchAll(/(?:href|src)\s*=\s*["']\s*([^"']*)["']/gi)) {
@@ -204,7 +194,6 @@ export async function normalizeImage(raw: Buffer): Promise<Normalized> {
   return encodeWithin(canvas, surface, width, height, sniffed.type === 'svg' ? 'image/png' : 'image/jpeg');
 }
 
-/** Encodes a canvas, shrinking it until it fits `mediaLimits.imageBytes`. */
 async function encodeWithin(
   canvas: Canvas,
   surface: Surface,

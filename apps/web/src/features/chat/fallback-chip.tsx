@@ -28,7 +28,6 @@ function ReasonIcon({ summary }: { summary: FallbackSummary }) {
   return <InfoIcon size="xs" aria-hidden="true" />;
 }
 
-/** A compact note above the first reply another model wrote, with why and how to switch back in its details. */
 export function FallbackChip({
   turn,
   answeredAt,
@@ -42,7 +41,6 @@ export function FallbackChip({
   answeredAt: string;
   modelName: (id: string) => string;
   slug: string;
-  /** The model the composer would send with now. */
   currentModel: string | undefined;
   canSwitchTo: (id: string) => boolean;
   switchModel: (id: string) => void;
@@ -114,7 +112,6 @@ export function FallbackChip({
   );
 }
 
-/** A compact note above the first reply another of the member's plan accounts answered after the picked one couldn't. */
 function PlanSwitchChip({
   turn,
   answeredAt,

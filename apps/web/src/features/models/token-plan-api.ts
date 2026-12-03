@@ -3,14 +3,12 @@ import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
 
-/** Plans members connect by pasting a token or, for Copilot, signing in with GitHub on another device. */
 export type TokenPlanProvider = 'claude' | 'copilot';
 
 const tokenConnectionSchema = z.object({
   connectionId: z.uuid(),
   state: z.enum(['not-connected', 'connected', 'reconnect-required', 'signed-out']),
   account: z.string().nullable(),
-  /** For Copilot, the personal GitHub account the connection uses instead of a token of its own. */
   githubAccountId: z.uuid().nullable().optional(),
   planUsage: z.boolean(),
   models: z.array(z.object({ slug: z.string(), label: z.string() })),
@@ -19,7 +17,6 @@ const tokenConnectionSchema = z.object({
 export type TokenConnection = z.infer<typeof tokenConnectionSchema>;
 export const tokenConnectionsSchema = z.object({
   connections: z.array(tokenConnectionSchema),
-  /** Whether members can sign in through GitHub on another device. Always false for Claude. */
   deviceSignIn: z.boolean(),
 });
 export type TokenConnections = z.infer<typeof tokenConnectionsSchema>;
@@ -106,7 +103,6 @@ export function tokenPlanApi(workspaceId: string, provider: TokenPlanProvider) {
     return value;
   }
   return {
-    /** Null when this deployment turned the plan off. */
     connection: async (signal: AbortSignal): Promise<TokenConnections | null> => {
       try {
         return tokenConnectionsSchema.parse(await request('', signal));
@@ -115,14 +111,12 @@ export function tokenPlanApi(workspaceId: string, provider: TokenPlanProvider) {
         throw error;
       }
     },
-    /** With `connectionId`, the token replaces that connection's sign-in. */
     connectToken: async (token: string, connectionId: string | undefined, signal: AbortSignal) =>
       tokenConnectionsSchema.parse(await request('/token', signal, connectionId ? { token, connectionId } : { token })),
     useGitHubAccount: async (accountId: string, signal: AbortSignal) =>
       tokenConnectionsSchema.parse(await request('/github-account', signal, { accountId })),
     beginDevice: async (connectionId: string | undefined, signal: AbortSignal) =>
       deviceSchema.parse(await request('/device', signal, connectionId ? { connectionId } : {})),
-    /** Claude only: starts Claude Code's sign-in, which ends on a Claude page showing a code to paste back. */
     beginSignIn: async (connectionId: string | undefined, signal: AbortSignal) =>
       signInSchema.parse(await request('/begin', signal, connectionId ? { connectionId } : {})),
     completeSignIn: async (code: string, signal: AbortSignal) =>

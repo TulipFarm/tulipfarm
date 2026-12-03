@@ -23,7 +23,6 @@ test('authenticated Slack corpus HTTP uses each member own linked Slack identity
       memberIds: [f.adminMembership],
     };
     const sourceId = configure.commandId;
-    // Search has a bounded deadline; retry only storage-deadline 503s so host load cannot masquerade as an authorization result.
     const search = async (options = {}, id = sourceId) => {
       for (let attempt = 0; ; attempt++) {
         const response = await f.call('/search', {

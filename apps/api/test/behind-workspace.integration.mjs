@@ -6,11 +6,8 @@ import { StorageUnavailableError, commonCompatibility } from '@tulipfarm/workspa
 import { conversationFixture } from '../../../packages/conversations/test/fixture.mjs';
 import { requestBoundaryError } from '../src/security.ts';
 
-// Sending a message checks the chat model against the shipped catalog, which needs a provider key.
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 
-// A release starts its code before workspace-rollout applies its common migrations, so these workspaces stand in for
-// one that has not been migrated yet. Nothing here may fail with a missing table or column (42P01, 42703).
 const migrationNumber = migration => Number(migration.name.slice(0, 4));
 
 async function server(f) {
@@ -47,7 +44,6 @@ test('chats work in a workspace one common migration behind the release', { time
   assert.equal(version, commonCompatibility.maximum - 1);
   await chat(f);
 
-  // A table the release's last migration adds is missing here until rollout reaches the workspace.
   await assert.rejects(
     f.runtime.transaction(f.workspace.id, commonCompatibility, ({ client, schema }) =>
       client.query(`SELECT 1 FROM "${schema}".tf_added_by_this_release`),

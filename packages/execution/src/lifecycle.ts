@@ -4,7 +4,6 @@ import { requireGeneration, type ExecutionAllocationRecord } from './allocations
 import { appendStatus, jobSchema, readJob, type ExecutionJobRecord } from './jobs.ts';
 import { enqueueIntent, ExecutionConflict, table, type ExecutionArea, type ExecutionTransaction } from './state.ts';
 
-/** A false launch result means inspect the existing job; it never authorizes another command start. */
 export async function beginJob(
   tx: ExecutionTransaction,
   area: ExecutionArea,
@@ -61,7 +60,6 @@ export async function beginJob(
   return { launch: true, job: started };
 }
 
-/** A terminal backend receipt enters saving first; retained files must commit before the user sees completion. */
 export async function observeJob(
   tx: ExecutionTransaction,
   area: ExecutionArea,
@@ -124,7 +122,6 @@ export async function finishSavedJob(tx: ExecutionTransaction, area: ExecutionAr
   return finished;
 }
 
-/** A confirmed forced stop keeps the last committed files; it never claims to have saved newer guest bytes. */
 export async function finishInterruptedJob(tx: ExecutionTransaction, area: ExecutionArea, jobId: string) {
   await requireGeneration(tx, area.id, area.generation);
   const job = await readJob(tx, area.id, jobId);

@@ -50,7 +50,6 @@ test('saved agents learn safe lessons from finished tasks and use them in later 
   await engine.process(w.id, task.id);
   assert.equal((await tasks.read(w.id, w.userId, task.id)).status, 'completed');
 
-  // A rejected proposal with a reason, and a tool that failed twice in the same run.
   const { run_id: runId, generation } = (
     await f.db.platform.query(`SELECT run_id, generation FROM ${f.table('tf_agent_task_runs')} WHERE task_id=$1`, [
       task.id,
@@ -74,7 +73,6 @@ test('saved agents learn safe lessons from finished tasks and use them in later 
         JSON.stringify({ code: 'table-not-found', detail: 'PRIVATE_FAILURE_DETAIL' }),
       ],
     );
-  // The decision is recorded with the confirmation role, as approvals are, so its grant and trigger are exercised.
   const confirmation = new pg.Client({ connectionString: f.db.login(w, 'confirmation') });
   await confirmation.connect();
   try {

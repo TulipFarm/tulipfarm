@@ -37,7 +37,6 @@ const streamed = text =>
     { status: 200, headers: { 'content-type': 'text/event-stream' } },
   );
 
-// Project context reaches the model without a tool call, so the saved answer must carry its source File for later project members.
 test('a project answer from a File passage depends on that File', { timeout: 120000 }, async t => {
   const f = await conversationFixture();
   const previous = process.env.ANTHROPIC_API_KEY;

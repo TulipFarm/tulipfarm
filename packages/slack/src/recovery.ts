@@ -195,9 +195,7 @@ export function createSlackRecovery(options: {
         )
           throw new Error('slack-refresh-mismatch');
         credential = encryptSlackToken(cipher, binding, proof.access_token, proof);
-      } catch {
-        /* An uncertain exchange consumes this local refresh attempt permanently. */
-      }
+      } catch {}
       const saved = await runtime.transaction(workspaceId, slackCompatibility, async tx => {
         await lockAuthorization(tx);
         const table = (name: string) => qualified(tx.schema, name);

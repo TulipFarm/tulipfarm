@@ -192,7 +192,6 @@ test('table reviews keep history with disabled skills and failed resumes', { tim
         },
       });
       await page.goto(`${origin}/members-table-mock/chat/${chatId}`, { timeout: 60000 });
-      // A proposal that had already failed when the chat opened stays inline until opened for review.
       await page.getByRole('button', { name: 'Review changes', exact: true }).click();
       const card = page.getByRole('region', { name: 'Table change proposal' });
       await card.getByText(`Failed. ${message} Completed tables are unchanged.`, { exact: true }).waitFor();
@@ -370,7 +369,6 @@ test('a pending proposal refreshes to expired when its review window ends', { ti
       before: { [id(14)]: null },
       after: { [id(14)]: { kind: 'relationship', tableId: id(10), recordIds: [id(24)] } },
     };
-    // The review window starts when the card first reads the proposal, so a slow page load can't use it up.
     let expiresAt;
     const view = () => {
       expiresAt ??= new Date(Date.now() + 15_000).toISOString();

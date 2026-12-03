@@ -217,7 +217,6 @@ test('GENERAL default answers use complete current audiences and retain private 
           ),
         ],
       );
-      // Slack use now needs an explicit installation grant, as 0107 backfills for linked identities.
       if (
         (await f.db.platform.query(`SELECT to_regclass($1) AS t`, [f.table('tf_slack_installation_grants')])).rows[0].t
       )
@@ -453,7 +452,6 @@ test('GENERAL default answers use complete current audiences and retain private 
     assert.equal((await invoke('<@UBOT> Attached default', { channel: 'COTHER' })).status, 'sent');
     assert.equal(posts.at(-1).channel, 'COTHER');
     assert.ok(tokens.includes('Bearer xoxp-bob'));
-    // A mentioned request whose model run fails gets a short notice in its thread instead of silence.
     failModel = true;
     const failed = await invoke('<@UBOT> Fails', { root: '2.000001' });
     failModel = false;
@@ -465,13 +463,11 @@ test('GENERAL default answers use complete current audiences and retain private 
     assert.equal(retryButton.action_id, 'slack_reply_retry');
     assert.deepEqual(Object.keys(JSON.parse(retryButton.value)).sort(), ['eventId', 'workspaceId']);
     assert.ok(!posts.at(-1).text.includes('fixture failure'));
-    // An unmentioned follow-up that fails stays silent, like an admission rejection.
     const quiet = posts.length;
     failModel = true;
     assert.equal((await invoke('Fails quietly', { root: '2.000001' })).status, 'blocked');
     failModel = false;
     assert.equal(posts.length, quiet);
-    // A Slack-started reply reacts as the app, and only to messages in its own thread.
     const react = (messageTs, reaction, remove) => ({
       kind: 'tool',
       call: { tool: 'slack.thread.react', messageTs, reaction, ...(remove ? { remove } : {}) },

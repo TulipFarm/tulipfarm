@@ -33,7 +33,6 @@ const errorSchema = {
   additionalProperties: false,
 };
 
-/** Copies one Google file into Files. The file id is the command id: a replay returns the stored copy without reading Google again. */
 export function registerFilesGoogleCopy(
   app: FastifyInstance,
   dependencies: {

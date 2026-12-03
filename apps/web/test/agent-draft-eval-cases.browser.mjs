@@ -51,7 +51,6 @@ test(
     page.on('pageerror', error => errors.push(error.message));
     const targetId = randomUUID(),
       draftId = randomUUID();
-    // One case already exists, so only the other two are added.
     const cases = [
       {
         ...evalCases[0],

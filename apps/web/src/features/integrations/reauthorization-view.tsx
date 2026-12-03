@@ -11,7 +11,6 @@ const subscribeWide = (changed: () => void) => {
   media.addEventListener('change', changed);
   return () => media.removeEventListener('change', changed);
 };
-/** From 1024px the banner has room for its message and controls on one line. */
 function useWide() {
   return useSyncExternalStore(
     subscribeWide,
@@ -110,7 +109,6 @@ export default function ReauthorizationView({
         {message}
       </NoticeBanner>
     );
-  // Narrow screens get one line, so the page keeps its height; the details and controls open in a sheet.
   return (
     <>
       <NoticeBanner aria-label="Integration authorization">

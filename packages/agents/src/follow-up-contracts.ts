@@ -1,15 +1,11 @@
 import { z } from 'zod';
 
-/** One follow-up runs at least this long and at most this long after it is asked for. */
 export const followUpMinimumMinutes = 1;
 export const followUpMaximumMinutes = 24 * 60;
-/** A follow-up turn may schedule the next one; a chain stops after this many or this long after its first request. */
 export const followUpChainLimit = 12;
 export const followUpChainHours = 24;
-/** The ⏰ reaction reminds the person who reacted this long later. */
 export const followUpReactionMinutes = 60;
 export const followUpReaction = 'alarm_clock';
-/** The Slack button that cancels a pending follow-up. */
 export const slackFollowUpCancelAction = 'slack_follow_up_cancel';
 export const slackFollowUpCancelValueSchema = z.strictObject({ workspaceId: z.uuid(), followUpId: z.uuid() });
 
@@ -30,7 +26,6 @@ export const followUpViewSchema = z.object({
 });
 export type FollowUpView = z.infer<typeof followUpViewSchema>;
 
-/** Shown on a chat message that a fired follow-up sent, so it reads as scheduled work rather than a new message. */
 export const firedFollowUpSchema = z.object({ id: z.uuid(), instruction: z.string(), requestedAt: z.string() });
 
 export const scheduleFollowUpCallSchema = z.strictObject({
@@ -43,7 +38,6 @@ export const scheduleFollowUpCallSchema = z.strictObject({
     .describe(
       'What to do when it is due, written as a standalone instruction for a later turn. In a TulipFarm chat that turn sees only this instruction, not earlier messages, so include every name, ID, channel and detail it needs, e.g. "Post a short coding quote in #tech" or "Check whether workflow run X finished and report the result".',
     ),
-  // The range is checked by followups.schedule so an out-of-range delay gets the same refusal as an out-of-range time.
   delayMinutes: z
     .number()
     .finite()

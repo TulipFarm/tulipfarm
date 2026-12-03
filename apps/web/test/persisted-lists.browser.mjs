@@ -134,7 +134,6 @@ test(
       await link(saved.name).waitFor();
       await waitFor(async () => state.held.length > 0, 'The list read is still waiting on the network');
 
-      // A denied refresh removes the saved page from the screen and from disk.
       state.list = 'deny';
       for (const route of state.held.splice(0)) await route.fulfill({ status: 403, json: { error: 'forbidden' } });
       await link(saved.name).waitFor({ state: 'detached' });

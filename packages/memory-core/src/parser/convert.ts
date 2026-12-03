@@ -106,7 +106,6 @@ export function detectInput(input: KnowledgeParseInput) {
   return { bytes, extension, mediaType, zip, ole, rtf };
 }
 
-/** Loads a PDF the way extraction does, so media reads see the same pages. */
 export async function loadPdf(bytes: Buffer) {
   const { PDFDocument } = await import('pdf-lib');
   try {
@@ -144,14 +143,10 @@ function imageBased(error: unknown): boolean {
   );
 }
 
-/** Markdown from AnyDoc without characters that could forge placeholders. */
 async function markdownOf(anydoc: Anydoc, bytes: Buffer, format?: Format | null): Promise<string> {
   return stripPlaceholderMarkers(await anydoc.toMarkdownBytes(bytes, format));
 }
 
-/** Text with media, segmented by page, slide or sheet where the format has them. */
-// With rawTextFallback, a document the converter rejects as unsupported or malformed is still indexed from its raw
-// text when the bytes are plain UTF-8 text, so it stays searchable. The extraction records the original failure.
 export async function extractDocument(input: KnowledgeParseInput): Promise<KnowledgeExtraction> {
   try {
     return await extractNative(input);
@@ -188,7 +183,6 @@ function rawText(bytes: Buffer): string | undefined {
   } catch {
     return undefined;
   }
-  // Control characters other than tab, line breaks and form feed mean binary data, not text.
   // oxlint-disable-next-line no-control-regex
   if (/[\u0000-\u0008\u000b\u000e-\u001f\u007f]/.test(text)) return undefined;
   return text.trim() ? text : undefined;
@@ -267,7 +261,6 @@ async function extractNative(input: KnowledgeParseInput): Promise<KnowledgeExtra
       !ole && (extension === 'csv' || mediaType === 'text/csv') ? anydoc.formatFromExtension('csv') : undefined,
     );
     if (ole && !collector.gaps.length) {
-      // AnyDoc 0.2.4 keeps pictures of legacy binary documents as assets but places none of them in Markdown.
       const document = await anydoc.toDocument(bytes).catch(() => undefined);
       if (document?.assets.some(asset => asset.mediaType.startsWith('image/')))
         collector.gap('image', 'unsupported-media', gapLabels.legacyImages);
@@ -284,7 +277,6 @@ async function extractNative(input: KnowledgeParseInput): Promise<KnowledgeExtra
     return { location: draft.location, markdown };
   });
   const segment = segments[0];
-  // Tokens of segments that were merged away still belong somewhere.
   const rest = collector.tokens.missing([...collector.bySegment.values()].flat(), seen);
   if (rest.length && segment) segment.markdown = tidy(appendBlocks(segment.markdown, rest));
   if (!segments.length) segments.push({ location: { kind: 'passage' }, markdown: '' });
@@ -363,7 +355,6 @@ async function extractPresentation(
   );
 }
 
-/** Each sheet is converted on its own so its cells, heading and drawing stay together. */
 async function extractWorkbook(
   anydoc: Anydoc,
   pkg: OfficePackage,
@@ -424,7 +415,6 @@ async function extractWorkbook(
 const columnNumber = (reference: string) =>
   [...(/^[A-Z]+/.exec(reference)?.[0] ?? '')].reduce((total, letter) => total * 26 + letter.charCodeAt(0) - 64, 0);
 
-/** True when a worksheet has a formula without a saved value, which AnyDoc shows as an empty cell. */
 function hasUncachedFormula(root: XmlElement, sheetNs: string): boolean {
   return [...walkCells(root, sheetNs)].some(
     cell =>
@@ -439,7 +429,6 @@ function* walkCells(root: XmlElement, sheetNs: string): Generator<XmlElement> {
       yield* row.children.filter(node => node.name === xmlName(sheetNs, 'c'));
 }
 
-/** True when a worksheet's hidden rows or columns hold a value, which AnyDoc leaves out. */
 function hasHiddenCells(root: XmlElement, sheetNs: string): boolean {
   const hidden = (node: XmlElement) => /^(?:1|true)$/.test(node.attributes.get('|hidden') ?? '');
   const child = (node: XmlElement, name: string) =>
@@ -491,10 +480,6 @@ function rewriteRtf(bytes: Buffer, collector: MediaCollector): Buffer {
   return rewritten;
 }
 
-/**
- * One segment per page. Pages that paint images become rendered page media whose fallback is the page's native
- * text; other pages keep their text. AnyDoc has no page markers, so a multi-page PDF is converted page by page.
- */
 async function extractPdf(
   anydoc: Anydoc,
   bytes: Buffer,
@@ -523,7 +508,6 @@ async function extractPdf(
     const painted = imagePages.has(page);
     let source: Buffer;
     if (pages === 1 && !painted) {
-      // AnyDoc 0.2.4 detects prefixed PDFs but its converter reports zero pages unless the header starts at byte zero.
       source = bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))
         ? bytes
         : Buffer.from(await document.save({ useObjectStreams: false }));
@@ -533,7 +517,6 @@ async function extractPdf(
       if (!copy) throw new KnowledgeParseError('malformed');
       single.addPage(copy);
       if (painted) {
-        // AnyDoc refuses pages an image dominates, so the fallback text is read with images and soft masks blanked.
         const empty = single.context.stream('', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 0, 0] });
         for (const [reference, object] of single.context.enumerateIndirectObjects()) {
           if (object instanceof PDFRawStream) {

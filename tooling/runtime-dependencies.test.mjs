@@ -3,8 +3,6 @@ import { existsSync } from 'node:fs';
 import { glob, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
-// Production images install only `dependencies`, so a value import of a dev dependency
-// fails at startup with ERR_MODULE_NOT_FOUND. Vite bundles its apps, so they are exempt.
 const imports =
   /^\s*(?:import|export)\s+(?!type\b)([^;]*?)\s+from\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/gm;
 

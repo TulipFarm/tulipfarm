@@ -40,14 +40,10 @@ import {
 } from './platform-apps.ts';
 
 export type SocialRuntime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
-/** Social tables arrive with common migration 4. */
 export const socialCompatibility = Object.freeze({ minimum: 4, maximum: commonCompatibility.maximum });
 
-/** A refresh still running after this long is treated as failed. */
 export const staleRefreshMs = 30_000;
-/** A token used within this many seconds of its expiry is refreshed first. */
 export const inlineRefreshSkewSeconds = 60;
-/** How far ahead of expiry the worker sweep refreshes each policy's tokens. */
 export const refreshWindowSeconds = {
   'refresh-token': 10 * 60,
   'long-lived-exchange': 7 * 24 * 60 * 60,
@@ -103,15 +99,10 @@ const callbackSchema = z.strictObject({
 });
 const replaceSecretSchema = z.strictObject({ clientSecret: z.string().min(1).max(4096) });
 
-/** True while work bound at `boundGeneration` may still use the account (PRODUCT 7, 8). */
 export function generationCurrent(account: { generation: number; state: AccountState }, boundGeneration: number) {
   return account.generation === boundGeneration && account.state !== 'disconnected';
 }
 
-/**
- * What a membership may do with a connection. A personal connection is its owner's alone; a shared one has
- * separate `use` and `manage` grants to members and teams (PRODUCT 9).
- */
 export async function socialAccountAccess(
   tx: AuthorizationTransaction,
   membershipId: string,
@@ -149,7 +140,6 @@ export function createSocialAccounts(options: {
   runtime: SocialRuntime;
   keyring: IntegrationKeyring;
   platformApps: PlatformApps;
-  /** Shipped adapters; a platform without one is not offered (PRODUCT 1). */
   adapters: Partial<Record<Platform, SocialPlatformAdapter>>;
 }) {
   const cipher = socialCredentialCipher(options.keyring);
@@ -250,10 +240,6 @@ export function createSocialAccounts(options: {
     };
   }
 
-  /**
-   * The app an account was authorized through, checked against what it is now. A replaced app makes the
-   * account `reconnect-required` (PRODUCT 6); an app that is no longer offered leaves it `disabled` (PRODUCT 5).
-   */
   async function currentApp(
     tx: AuthorizationTransaction,
     workspaceId: string,
@@ -348,7 +334,6 @@ export function createSocialAccounts(options: {
       [randomUUID(), actor?.membershipId ?? 'system', `social-account.${operation}`, id],
     );
   }
-  /** Stops all work bound to the account: the credential is cleared and `generation` increases (PRODUCT 7, 8). */
   async function requireReconnect(tx: AuthorizationTransaction, row: AccountRow, reason: string) {
     const updated = await tx.client.query(
       `UPDATE ${relation(tx, 'accounts')} SET state='reconnect-required',generation=generation+1,credential=NULL,expires_at=NULL,refresh_started_at=NULL
@@ -429,10 +414,6 @@ export function createSocialAccounts(options: {
     });
   }
 
-  /**
-   * A usable token. An expired or nearly expired one is refreshed first under the account's row lock; the
-   * refresh keeps `generation` and increases `credential_version` (PRODUCT 8).
-   */
   async function obtain(workspaceId: string, accountId: string, windowSeconds: number | null): Promise<AccessToken> {
     const prepared = await transaction(workspaceId, async tx => {
       await lockAuthorization(tx);
@@ -522,7 +503,6 @@ export function createSocialAccounts(options: {
         return null;
       const scopes = scopesSchema.parse(refreshed.scopes.length ? refreshed.scopes : latest.scopes);
       if (latest.scopes.some(scope => !scopes.includes(scope))) {
-        // Returned rather than thrown, so the state change commits.
         await requireReconnect(tx, latest, 'scopes-reduced');
         return null;
       }
@@ -613,7 +593,6 @@ export function createSocialAccounts(options: {
   }
 
   return {
-    /** Every platform, and whether this workspace can connect it (PRODUCT 1–5). */
     async availability(workspaceId: string, userId: string): Promise<PlatformAvailability[]> {
       return authorized(workspaceId, userId, async tx => {
         const apps = z
@@ -640,7 +619,6 @@ export function createSocialAccounts(options: {
         return result;
       });
     },
-    /** Workspace platform apps; any member may see them, never their secrets (PRODUCT 3). */
     async listApps(workspaceId: string, userId: string): Promise<PlatformAppMetadata[]> {
       return authorized(workspaceId, userId, async tx =>
         z
@@ -652,7 +630,6 @@ export function createSocialAccounts(options: {
           .map(appMetadata),
       );
     },
-    /** Registers a workspace's own platform app. Workspace admins only (PRODUCT 3). */
     async createApp(workspaceId: string, userId: string, input: unknown): Promise<PlatformAppMetadata> {
       const value = platformAppCreateSchema.parse(input);
       return authorized(
@@ -678,10 +655,6 @@ export function createSocialAccounts(options: {
         'write',
       );
     },
-    /**
-     * Replaces a workspace app's secret. Its `generation` increases, and every account authorized through an
-     * older generation must reconnect (PRODUCT 6).
-     */
     async replaceAppSecret(
       workspaceId: string,
       userId: string,
@@ -750,7 +723,6 @@ export function createSocialAccounts(options: {
     async status(workspaceId: string, userId: string, id: string): Promise<SocialAccountMetadata> {
       return authorized(workspaceId, userId, async (tx, actor) => metadata(tx, workspaceId, actor, await load(tx, id)));
     },
-    /** A shared connection's `use` grants and its managers. Managers only; personal connections have none (PRODUCT 9). */
     async grants(workspaceId: string, userId: string, id: string): Promise<SocialAccountGrants> {
       return authorized(workspaceId, userId, async (tx, actor) => {
         const row = await load(tx, id);
@@ -765,10 +737,6 @@ export function createSocialAccounts(options: {
         };
       });
     },
-    /**
-     * Replaces a shared connection's `use` grants and, when given, its managers. `grantsVersion` must match
-     * and increases; at least one active manager remains (PRODUCT 9).
-     */
     async setGrants(workspaceId: string, userId: string, id: string, input: unknown): Promise<SocialAccountMetadata> {
       const value = socialAccountGrantsSchema.parse(input);
       return authorized(
@@ -814,7 +782,6 @@ export function createSocialAccounts(options: {
           const updated = await load(tx, row.id);
           const access = await capabilities(tx, actor, updated);
           if (access.read) return metadata(tx, workspaceId, actor, updated);
-          // The editor removed their own access; they still learn the new version.
           return { ...before, grantsVersion: updated.grants_version, capabilities: access };
         },
         'write',
@@ -823,10 +790,6 @@ export function createSocialAccounts(options: {
     begin(workspaceId: string, userId: string, sessionId: string, input: unknown) {
       return reserve(workspaceId, userId, sessionId, input);
     },
-    /**
-     * Starts a new authorization for an account through its own platform app. `generation` increases at once,
-     * so approvals, channels and scheduled variants bound to the old one stop (PRODUCT 8).
-     */
     async reconnect(workspaceId: string, userId: string, sessionId: string, id: string) {
       return authorized(
         workspaceId,
@@ -834,14 +797,12 @@ export function createSocialAccounts(options: {
         async (tx, actor) => {
           const row = await load(tx, id, true);
           await permit(tx, actor, row, 'manage');
-          // A disconnected account no longer counts toward the limits, so it is connected again with begin.
           if (row.state === 'disconnected') throw new SocialError('account-conflict');
           adapterFor(row.platform);
           const app =
             row.app_source === 'workspace'
               ? workspaceApp(workspaceId, await loadApp(tx, row.platform_app_id!))
               : resolved(await platformApps.resolveDefault(row.platform, workspaceId));
-          // A connection keeps the kind of app it was made with; another kind needs a new connection.
           if (app.source !== row.app_source) throw new SocialError('platform-unavailable');
           await tx.client.query(
             `UPDATE ${relation(tx, 'accounts')} SET generation=generation+1,state='authorizing',credential=NULL,expires_at=NULL,refresh_started_at=NULL,app_generation=$2,app_fingerprint=$3 WHERE id=$1`,
@@ -853,7 +814,6 @@ export function createSocialAccounts(options: {
         'write',
       );
     },
-    /** The OAuth callback. `code` is null when the person declined. */
     async complete(code: string | null, state: string, sessionId: string, userId: string) {
       const callback = callbackSchema.parse({ code, state });
       const workspaceId = uuid.parse(callback.state.slice(0, 36));
@@ -953,7 +913,6 @@ export function createSocialAccounts(options: {
         throw new SocialError('account-reconnect-required');
       }
     },
-    /** Disconnects an account: the credential is cleared and `generation` increases. */
     async disconnect(workspaceId: string, userId: string, id: string) {
       const prepared = await authorized(
         workspaceId,
@@ -1002,10 +961,6 @@ export function createSocialAccounts(options: {
       }
       return { account: prepared.account, providerRevocation };
     },
-    /**
-     * Records that the platform rejected the token bound at `generation`. The account moves to
-     * `reconnect-required` and work bound to it stops; nothing switches to another account (PRODUCT 7).
-     */
     async tokenRejected(workspaceId: string, accountId: string, generation: number) {
       await transaction(workspaceId, async tx => {
         await lockAuthorization(tx);
@@ -1013,11 +968,9 @@ export function createSocialAccounts(options: {
         if (row.generation === generation) await requireReconnect(tx, row, 'token-rejected');
       });
     },
-    /** A usable token for platform work, refreshed inline when it is about to expire. */
     accessToken(workspaceId: string, accountId: string) {
       return obtain(workspaceId, accountId, null);
     },
-    /** The worker sweep: refreshes each active account whose token falls within its policy's refresh window. */
     async refreshDue(workspaceId: string) {
       const due = await transaction(workspaceId, async tx =>
         z.array(z.object({ id: z.uuid(), platform: platformSchema })).parse(

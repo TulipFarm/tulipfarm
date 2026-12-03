@@ -11,7 +11,6 @@ export type WebhookMode = z.infer<typeof webhookModeSchema>;
 type RawWebhook = z.infer<typeof rawWebhookSchema>;
 type WebhookTrigger = Extract<Workflow['definition']['triggers'][number], { kind: 'webhook' }>;
 
-/** Webhook triggers in the saved or active revision, saved order first, each listed once by ID. */
 export function webhookTriggers(workflow: Workflow) {
   const saved = workflow.definition.triggers.filter((trigger): trigger is WebhookTrigger => trigger.kind === 'webhook');
   const active = (workflow.activeTriggers ?? []).filter(
@@ -20,7 +19,6 @@ export function webhookTriggers(workflow: Workflow) {
   return [...saved, ...active];
 }
 
-/** The state of one webhook trigger's endpoint. */
 export function webhookStatus(workflow: Workflow, triggerId: string) {
   const state = workflow.triggers.find(item => item.id === triggerId && item.kind === 'webhook');
   const inSaved = workflow.definition.triggers.some(item => item.id === triggerId && item.kind === 'webhook');
@@ -81,7 +79,6 @@ export function webhookInstructions(payload: RawWebhook | undefined, mode: Webho
   return `${credential[mode]} Send a JSON or form-encoded body up to 64 KiB; the workflow run input cannot exceed 32 KiB.${copied} ${retry} ${limit}`;
 }
 
-// Single quotes keep pasted path names literal, including `!` in interactive shells.
 const shellQuoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const generatedId = `'"$(uuidgen)"'`;
 
@@ -150,7 +147,6 @@ const outcomes: Record<string, { label: string; tone: Tone }> = {
   'limit-reached': { label: 'Run limit reached', tone: 'warning' },
 };
 
-/** How a logged delivery reads to a person; unknown codes fall back to the HTTP status. */
 export function deliveryOutcome(delivery: Pick<Delivery, 'outcome' | 'status'>) {
   return (
     outcomes[delivery.outcome] ?? {
@@ -160,7 +156,6 @@ export function deliveryOutcome(delivery: Pick<Delivery, 'outcome' | 'status'>) 
   );
 }
 
-/** Describes the run cell when there is no run the reader can open. */
 export function deliveryRun(delivery: Pick<Delivery, 'runStarted'>) {
   return delivery.runStarted ? 'Run not shared with you' : 'No run';
 }

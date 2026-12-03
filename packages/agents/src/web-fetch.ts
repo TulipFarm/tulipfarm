@@ -26,11 +26,6 @@ export function publicIPv4(address: string) {
   );
 }
 
-/**
- * How public links reach the network. Production resolves IPv4 with the system resolver and connects each checked hop
- * through an agent whose lookup can only return the addresses that were checked. Tests replace these two functions to
- * reach a local server; nothing in configuration can.
- */
 export const publicNetwork = {
   resolve: async (hostname: string): Promise<string[]> =>
     (await lookup(hostname, { all: true, family: 4 })).map(item => item.address),
@@ -38,7 +33,6 @@ export const publicNetwork = {
     new Agent({ allowH2: false, connect: { lookup: pinned, timeout: 10_000 } }),
 };
 
-/** Resolves a public URL's host, or throws when it has no address or any address is not public. */
 async function publicAddresses(url: string, signal: AbortSignal) {
   signal.throwIfAborted();
   const addresses = await new Promise<string[]>((resolve, reject) => {
@@ -59,10 +53,6 @@ async function requirePublicUrl(input: string, signal: AbortSignal) {
   return value;
 }
 
-/**
- * A DNS lookup that answers only `hostname` and only with `addresses`, so the connection goes to an address that was
- * checked even when the name would resolve differently a moment later.
- */
 export function pinnedLookup(hostname: string, addresses: readonly string[]): LookupFunction {
   return (name, options, callback) => {
     if (name !== hostname) {
@@ -78,7 +68,6 @@ export function pinnedLookup(hostname: string, addresses: readonly string[]): Lo
   };
 }
 
-/** Bounds on one link fetch. The deadline is a property only so tests can shorten it. */
 export const publicFileLimits = { maxBytes: 10 * 1024 * 1024, maxRedirects: 5, deadlineMs: 25_000 };
 
 const pageTypes = new Set(['text/html', 'application/xhtml+xml']);
@@ -89,14 +78,11 @@ function looksLikeHtml(bytes: Uint8Array) {
   return /^\s*(<!--[\s\S]*?-->\s*)*<(!doctype\s+html|html|head|body)\b/i.test(head);
 }
 
-/** The last path segment of a link as a safe attachment name, or `linked-file`. */
 function linkFilename(url: string) {
   let segment = new URL(url).pathname.split('/').filter(Boolean).at(-1) ?? '';
   try {
     segment = decodeURIComponent(segment);
-  } catch {
-    /* A malformed escape keeps the raw segment. */
-  }
+  } catch {}
   const safe = [...segment]
     .filter(char => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127 && char !== '/' && char !== '\\')
     .join('')
@@ -124,12 +110,6 @@ class LinkFailure extends Error {
   }
 }
 
-/**
- * Fetches one public link for reading as a file. Every hop is checked as public, connected only to its checked IPv4
- * addresses and followed manually at most five times; no cookie, authorization or referrer is sent. The body is
- * streamed under a 10 MiB cap within 25 seconds and typed from its bytes: HTML is a `page` for `web.fetch`, anything
- * else is a `file`. Aborting `signal` rejects with its reason; every other failure is a named `failed` result.
- */
 export async function fetchPublicFile(
   input: string,
   signal: AbortSignal,
@@ -192,7 +172,6 @@ export async function fetchPublicFile(
             throw new LinkFailure('too-large');
           }
           chunks.push(chunk);
-          // A page is known from its first bytes; it is left for web.fetch without reading the rest.
           if (!classified && size >= 1024) {
             classified = true;
             const head = Buffer.concat(chunks);
@@ -260,7 +239,6 @@ const searchResponse = z.object({
 });
 type WebResult = z.infer<typeof publicWebResultSchema>;
 
-/** Reads a JSON body of at most `limit` bytes. */
 async function boundedJson(response: Response, limit: number): Promise<unknown> {
   if (!response.ok || !response.body) throw new Error('web-unavailable');
   const chunks: Uint8Array[] = [];
@@ -276,7 +254,6 @@ async function boundedJson(response: Response, limit: number): Promise<unknown> 
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-/** Huntsman `POST /v1/scrape`. Its document also lists the page's links, so a long page can exceed a megabyte. */
 async function scrape(url: string, signal: AbortSignal): Promise<unknown> {
   const pages = publicWebConfiguration()?.pages;
   if (!pages) throw new Error('web-unavailable');
@@ -290,7 +267,6 @@ async function scrape(url: string, signal: AbortSignal): Promise<unknown> {
   return boundedJson(response, 8 * 1024 * 1024);
 }
 
-/** SearXNG `GET /search` with JSON output, or a proxy in front of it that takes SEARXNG_TOKEN. */
 async function search(
   query: string,
   window: 'day' | 'week' | 'any',
@@ -331,10 +307,6 @@ async function readPage(url: string, signal: AbortSignal): Promise<z.infer<typeo
   }
 }
 
-/**
- * Sites whose `/llms.txt` was already tried in a turn or run, keyed by scope and origin, so reading several pages of one
- * site returns the guide once. Entries expire after an hour and the map stays bounded.
- */
 const siteGuidesTried = new Map<string, number>();
 const siteGuideMemory = { ttlMs: 60 * 60 * 1000, maxEntries: 5000 };
 
@@ -350,10 +322,6 @@ function firstSiteGuideRead(scope: string | undefined, origin: string) {
   return true;
 }
 
-/**
- * Reads the site's `/llms.txt`, the plain-text guide a site publishes for AI agents (https://llmstxt.org). Only a text
- * file counts: a missing file, an HTML fallback page or any failure is no guide.
- */
 async function readSiteGuide(url: string, signal: AbortSignal): Promise<z.infer<typeof webPageSchema> | null> {
   const { origin, pathname } = new URL(url);
   if (pathname === '/llms.txt' || pathname === '/llms-full.txt') return null;
@@ -379,10 +347,6 @@ async function readSiteGuide(url: string, signal: AbortSignal): Promise<z.infer<
 const siteGuideInstruction =
   ' The last page is the site’s llms.txt, its guide for AI agents: use it to choose which pages of this site to fetch next.';
 
-/**
- * Reads one public page. The first read of a site within `options.scope` (a turn or run) also reads the site's
- * `/llms.txt` and returns it as a second page; without a scope every read tries it.
- */
 export async function fetchPublicText(input: string, options: { scope?: string | undefined } = {}): Promise<WebResult> {
   denyMcpEgress();
   const parsed = publicWebUrlSchema.safeParse(input);
@@ -420,7 +384,6 @@ export async function searchPublicWeb(input: {
   query: string;
   window: 'day' | 'week' | 'any';
   limit: number;
-  /** A BCP 47 locale, such as en-IN, that biases results towards a region. */
   language?: string | undefined;
   signal?: AbortSignal;
 }): Promise<WebResult> {
@@ -445,9 +408,7 @@ export async function searchPublicWeb(input: {
             description: boundedText(item.content ?? '', 2000),
             publishedAt: boundedText(item.publishedDate ?? '', 100) || null,
           });
-      } catch {
-        /* Search results can contain unsupported destinations. */
-      }
+      } catch {}
     }
     return sources;
   };

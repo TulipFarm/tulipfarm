@@ -5,7 +5,6 @@ import { chatToolCallLimit } from '@tulipfarm/conversations/contracts';
 import type { McpModelCatalog } from './mcp-contracts.ts';
 import type { WorkspaceInventory } from './workspace-inventory.ts';
 
-/** `text` has no tools, while `tools` and `agent` use provider-native tool calls. */
 export type PromptMode = 'text' | 'tools' | 'agent';
 
 const bullets = (title: string, items: readonly string[]) =>
@@ -13,7 +12,6 @@ const bullets = (title: string, items: readonly string[]) =>
 
 const intro = `${budPersona} You help people run their business work: records, knowledge, agents, workflows and the apps they connect.`;
 
-// Saved agents get their identity from the workspace's instructions, not from TulipFarm.
 const agentIntro = `You are an agent that runs in a business workspace. The workspace defines your role in the agent instructions at the end. The platform rules before them always apply.`;
 
 const priority = bullets('Priority', [
@@ -107,7 +105,6 @@ const usingTools = (mode: PromptMode) =>
     'When the work is done, write the answer as text without a tool call.',
   ]);
 
-/** Builds the stable platform prompt for the mode. */
 export function getSystemPrompt(mode: PromptMode): string {
   return [
     mode === 'agent' ? agentIntro : intro,
@@ -129,7 +126,6 @@ export const agentToolSystemPrompt = getSystemPrompt('agent');
 
 const escapeMarkup = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-/** The workspace-authored part of a saved agent's system prompt. Escaping keeps the instructions inside their tag. */
 export function agentInstructionsPrompt(definition: { name: string; instructions: string }): string {
   return [
     '# Agent instructions',
@@ -138,7 +134,6 @@ export function agentInstructionsPrompt(definition: { name: string; instructions
   ].join('\n\n');
 }
 
-/** Project instructions that members wrote for chats in one project. They follow the platform rules in the chat system prompt. */
 export function projectInstructionsPrompt(instructions: string): string {
   return [
     '# Project instructions',
@@ -158,7 +153,6 @@ const outputStyleVoices: Record<Exclude<OutputStyle['style'], 'custom'>, string>
     'ASD-STE100 Simplified Technical English: one instruction per sentence, at most 20 words in a procedure and 25 in a description. Active voice, common words, one meaning for each word.',
 };
 
-/** The person's chosen voice for replies, a system block after the platform prompt. Plain needs no block. */
 export function outputStylePrompt(choice: OutputStyle): string {
   return [
     '# Output style',
@@ -169,7 +163,6 @@ export function outputStylePrompt(choice: OutputStyle): string {
   ].join('\n\n');
 }
 
-/** The full system prompt for a saved agent: the stable platform rules, then the workspace's instructions. */
 export function agentSystemPrompt(definition: { name: string; instructions: string }): string {
   return `${agentToolSystemPrompt}\n\n${agentInstructionsPrompt(definition)}`;
 }
@@ -198,18 +191,12 @@ type ContextInput =
       browser?: boolean;
       personalMemory?: PersonalMemoryContext | undefined;
       inventory?: WorkspaceInventory | undefined;
-      /** What the person asked in this chat, to match inventory items by name. */
       request?: string | undefined;
-      /** Layout rules and components for a visual answer, sent only when the request asks for one. */
       layoutExtras?: string | undefined;
       preloadedSkills?: readonly PreloadedSkillContext[] | undefined;
     }
   | { kind: 'agent'; input: Parameters<AgentModel>[0] };
 
-/**
- * The runtime context for one reply. Pass the reply's start as `now`, so every round of the reply sends the same text
- * and the provider's prompt cache keeps it; the clock shows whole minutes for the same reason.
- */
 export function runtimeReminder(context: ContextInput, timeZone: string | null = null, now = new Date()): string {
   const mcpCatalog = context.kind === 'tools' ? context.mcp : context.kind === 'agent' ? context.input.mcp : undefined;
   const connectedApps = mcpCatalog?.connected;
@@ -231,7 +218,6 @@ export function runtimeReminder(context: ContextInput, timeZone: string | null =
               now,
             ),
     },
-    // Saved-agent instructions live in the system prompt; the reminder only names the agent.
     ...(context.kind === 'agent'
       ? {
           agent: { name: context.input.definition.name },

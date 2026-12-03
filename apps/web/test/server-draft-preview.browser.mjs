@@ -36,7 +36,6 @@ const appDetail = draft => ({
   sitesDomain: 'tulipfarm.site',
 });
 
-/** Stands in for the preview gateway: redeems the posted ticket, then serves the draft server's GET /. */
 async function draftHost(t) {
   const seen = [];
   const server = createHttpServer(async (request, response) => {

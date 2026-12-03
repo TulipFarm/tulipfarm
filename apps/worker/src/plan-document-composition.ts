@@ -24,7 +24,6 @@ type Profiles = {
   read(workspaceId: string, userIds: string[]): Promise<readonly { id: string; name: string }[]>;
 };
 
-/** Starts `planDocument` workflows. A newer rendering of the same plan replaces one still running. */
 export function createPlanDocumentDispatcher(failure: (workspaceId: string, planId: string) => void) {
   const connection = Connection.lazy(temporalConnectionOptions());
   const client = new Client({ connection, namespace: process.env.TEMPORAL_NAMESPACE ?? 'default' });
@@ -43,7 +42,6 @@ export function createPlanDocumentDispatcher(failure: (workspaceId: string, plan
           }),
         );
       } catch {
-        // The rendering stays pending; the plan recovery sweep starts it again.
         failure(workspaceId, planId);
       }
     },
@@ -75,7 +73,6 @@ export function createPlanDocumentComposition(options: {
   };
 
   return {
-    /** Starts rendering the plan's current revision and approval. */
     async dispatch(workspaceId: string, planId: string) {
       try {
         if (await store.claim(workspaceId, planId)) await options.start(workspaceId, planId);
@@ -83,7 +80,6 @@ export function createPlanDocumentComposition(options: {
         if (!unmigrated(error)) throw error;
       }
     },
-    /** Starts renderings again whose workflow was lost. */
     async recover(workspaceId: string) {
       let stalled: string[];
       try {

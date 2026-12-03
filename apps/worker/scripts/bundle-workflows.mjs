@@ -1,4 +1,3 @@
-// Prebundles every workflow entry from the compiled worker, so workers skip webpack at startup.
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { bundleWorkflowCode } from '@temporalio/worker';

@@ -358,7 +358,6 @@ test('calendar home and shared chat rows', { timeout: 180000 }, async t => {
         await f.page.getByRole('status', { name: 'Loading upcoming meetings' }).waitFor();
         f.state.gate.resolve();
         await f.page.getByRole('button', { name: 'Retry meetings' }).waitFor();
-        // The error panel stays up while the retry reads, so wait for the retried read itself before the provider recovers.
         const retried = f.page.waitForResponse(response => response.url().endsWith('/operations/read'));
         await f.page.getByRole('button', { name: 'Retry meetings' }).click();
         assert.equal((await retried).status(), 409);
@@ -423,7 +422,6 @@ test('calendar home and shared chat rows', { timeout: 180000 }, async t => {
             button.click();
             button.click();
           });
-          // The response is lost after the server saved the message; the chat's history confirms it without a resend.
           await f.page.getByRole('region', { name: 'Google Calendar result', exact: true }).waitFor();
           await f.page.waitForURL(/\/chat\/[\w-]+$/);
           const [sent] = f.state.accepted.values();
@@ -433,7 +431,6 @@ test('calendar home and shared chat rows', { timeout: 180000 }, async t => {
           assert.equal(await f.page.getByText(/next 12 hours/).count(), 1);
           assert.match(f.state.sends[0].parts[0].text, /next 12 hours/);
           assert.equal(f.state.sends[0].timeZone, 'America/New_York');
-          // Saved results render as a chat card that opens Canvas on request (cloud 51d9a255 #1053, features/chat/calendar-canvas.tsx:48).
           await f.page.getByRole('button', { name: 'Open calendar', exact: true }).click();
           const canvas = f.page.getByRole('region', { name: 'Canvas', exact: true });
           await canvas.getByRole('listitem').first().waitFor();

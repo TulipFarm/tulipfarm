@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { createBuiltAppServer as createServer } from './built-app.fixture.mjs';
 import { chromium } from 'playwright';
 
-// The compact choice list is sprout's ChoiceList layout="compact" (cloud's app-local .choice-options-compact).
 test(
   'question proportions preserve the transcript and keep actions outside option scrolling',
   { timeout: 120000 },
@@ -120,7 +119,6 @@ test(
             true,
             'short screens scroll the options, not the action footer',
           );
-          // Both boxes are read in one frame: the transcript may still be scrolling after the resize.
           const footerOffset = async () =>
             dock
               .getByRole('button', { name: 'Continue', exact: true })

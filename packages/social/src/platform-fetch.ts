@@ -2,7 +2,6 @@ import { observeDependency } from '@tulipfarm/observability';
 import type { ErrorClass, Platform } from './contracts.ts';
 import type { FailurePhase } from './adapter.ts';
 
-/** Only reads, `await` polls, token refresh and resumable-upload range queries are ever retried. */
 export type RequestPurpose = 'read' | 'await' | 'refresh' | 'range-query' | 'mutate' | 'upload-chunk';
 const retryablePurposes: ReadonlySet<RequestPurpose> = new Set(['read', 'await', 'refresh', 'range-query']);
 const mutatingPurposes: ReadonlySet<RequestPurpose> = new Set(['mutate', 'upload-chunk']);
@@ -10,7 +9,6 @@ export const isMutating = (purpose: RequestPurpose) => mutatingPurposes.has(purp
 
 export const platformFetchTimeouts = { defaultMs: 15_000, uploadChunkMs: 120_000 } as const;
 
-/** What is kept about each request: never a body, header value other than the request ID, query or token. */
 export type PlatformRequestRecord = {
   platform: Platform;
   purpose: RequestPurpose;
@@ -28,10 +26,8 @@ export type PlatformFetchOptions = {
   fetch?: typeof fetch;
   timeoutMs?: number;
   uploadTimeoutMs?: number;
-  /** Response headers that carry the platform's request ID, in order of preference. */
   requestIdHeaders?: readonly string[];
   record?: (entry: PlatformRequestRecord) => void;
-  /** Tests only: allows `http:` for loopback hosts that are also in `hosts`. */
   allowLoopbackHttp?: boolean;
 };
 
@@ -51,7 +47,6 @@ export class PlatformFetchError extends Error {
 
 const loopback = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const requestIdPattern = /^[\x21-\x7e]{1,256}$/;
-// Connection failures that happen before any request byte can reach the platform.
 const unsentCodes = new Set([
   'ENOTFOUND',
   'EAI_AGAIN',
@@ -107,10 +102,6 @@ function fetchFailure(error: unknown, timedOut: boolean): PlatformFetchError {
   });
 }
 
-/**
- * Wraps `fetch` for one adapter. A host outside the allow-list is refused before
- * anything is sent, redirects are refused, and each request has a timeout.
- */
 export function createPlatformFetch(options: PlatformFetchOptions): PlatformFetch {
   const fetcher = options.fetch ?? globalThis.fetch;
   const requestIdHeaders = options.requestIdHeaders ?? ['x-request-id'];
@@ -167,18 +158,14 @@ export function createPlatformFetch(options: PlatformFetchOptions): PlatformFetc
   };
 }
 
-/** Reads the response's own request ID header, for receipts. */
 export function platformRequestId(response: Response, headers: readonly string[] = ['x-request-id']) {
   return requestId(response, headers);
 }
 
 export type Classification = {
   class: ErrorClass;
-  /** When a rate limit lifts, from the response headers. */
   resetAt: Date | null;
-  /** Whether the caller may retry the same request automatically. */
   retryable: boolean;
-  /** A mutating request that may have been received with no confirmed result. */
   outcomeUnknown: boolean;
 };
 
@@ -187,14 +174,12 @@ function parseReset(value: string | null, now: Date): Date | null {
   const trimmed = value.trim();
   if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
     const seconds = Number(trimmed);
-    // Larger values are Unix timestamps (X's x-rate-limit-reset); smaller ones are seconds to wait.
     return new Date(seconds > 1e9 ? seconds * 1000 : now.getTime() + seconds * 1000);
   }
   const date = Date.parse(trimmed);
   return Number.isNaN(date) ? null : new Date(date);
 }
 
-/** The reset time from `retry-after`, `x-rate-limit-reset`, `x-ratelimit-reset` or `ratelimit-reset`. */
 export function rateLimitReset(response: Response, now = new Date()): Date | null {
   for (const header of ['retry-after', 'x-rate-limit-reset', 'x-ratelimit-reset', 'ratelimit-reset']) {
     const reset = parseReset(response.headers.get(header), now);
@@ -222,11 +207,6 @@ function errorClass(failure: Response | Error, phase: FailurePhase, mutating: bo
   return 'unknown';
 }
 
-/**
- * Classifies a failed platform request. `phase` says whether the request may
- * have reached the platform; only an `after-send` failure of a mutating
- * request can leave the outcome unknown.
- */
 export function classifyFailure(
   failure: Response | Error,
   context: { phase: FailurePhase; purpose: RequestPurpose; now?: Date },
@@ -241,7 +221,6 @@ export function classifyFailure(
   };
 }
 
-/** The adapter-interface form: classifies as a mutating step unless told otherwise. */
 export function classify(failure: Response | Error, phase: FailurePhase, purpose: RequestPurpose = 'mutate') {
   return classifyFailure(failure, { phase, purpose }).class;
 }

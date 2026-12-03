@@ -3,7 +3,6 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { toolContractDigest } from '@tulipfarm/provider-mcp';
 
-// Response shapes from github/github-mcp-server at 85b0399bf214f24f5028d9cedecdd020f646c822.
 export const sha = 'a'.repeat(40);
 const repo = { owner: 'octocat', repo: 'private' };
 const pullRepo = { ...repo, repositoryId: 42 };

@@ -10,7 +10,6 @@ import { useMemberDirectory, useTableRowsById } from '@/features/tables/hooks';
 import { WorkspaceMemberPicker } from '@/features/tables/member-picker';
 import { useGitHubBotGrants, useIntegrationChanges } from './queries';
 
-/** Workspace admins let members post approved changes as the TulipFarm bot, one repository at a time. */
 export function GitHubBotGrants({ workspaceId, workspaceSlug }: { workspaceId: string; workspaceSlug: string }) {
   const { state } = useGitHubBotGrants(workspaceId);
   const changes = useIntegrationChanges();

@@ -59,7 +59,6 @@ const chatView = destination => ({
   projectId: destination.projectId,
 });
 const agentId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-// Task summaries carry delegation fields since cloud aed31db6 (#803), packages/agents/src/task-contracts.ts:52.
 const memo = {
   id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
   generation: 0,
@@ -241,7 +240,6 @@ test(
             return route.fulfill({ json: { accountId: null, generation: null, version: 0 } });
           if (path.startsWith(`${base}/github/tasks/`) && path.endsWith('/batches'))
             return route.fulfill({ json: { batches: [] } });
-          // Task pages read GitHub investigation access since cloud 6a97dbef (#1044); answered as files-use-in-chat does.
           if (path.startsWith(`${base}/github/tasks/`) && path.endsWith('/investigation'))
             return route.fulfill({ json: { investigation: false, version: 0, selected: null, choices: [] } });
           if (path.startsWith(`${base}/slack/tasks/`)) return route.fulfill({ json: { actions: [] } });
@@ -379,10 +377,8 @@ test(
           const sendsBefore = state.sends.length;
           await message.press('Enter');
           await page.waitForURL(/\/chat\//);
-          // Cloud 505e926b (#833) opens the new chat before the send settles (private-conversations.tsx:326-333), so read the request once history shows it.
           const messages = page.getByRole('list', { name: 'Messages' });
           await messages.getByRole('button', { name: `Inspect ${doc.name}` }).waitFor();
-          // History shows the message while its send is still on the way.
           for (const deadline = Date.now() + 15000; state.sends.length === sendsBefore && Date.now() < deadline;)
             await new Promise(resolve => setTimeout(resolve, 50));
           const sent = state.sends.at(-1);

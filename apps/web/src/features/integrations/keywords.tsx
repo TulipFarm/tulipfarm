@@ -8,7 +8,6 @@ import { integrations } from './catalog';
 import { useGitHubAccounts, useGitHubSelection, useIntegrationChanges, useSlackChatSender } from './queries';
 import { statusOf, useIntegrationStatus, type Status } from './status';
 
-// Loading and failed reads stay neutral, so a chip only says "disconnected" when that is known.
 const disconnected = new Set<Status['kind']>(['off', 'attention', 'unavailable']);
 
 const slackSenders: RichTextKeywordAccount[] = [
@@ -16,7 +15,6 @@ const slackSenders: RichTextKeywordAccount[] = [
   { id: 'app', label: 'TulipFarm app' },
 ];
 
-// People type the short product name ("slides", "sheet"). Calendar and Forms are left out: TulipFarm has its own.
 const aliases: Record<string, readonly string[]> = {
   'Google Drive': ['Drive'],
   'Google Sheets': ['Sheets', 'Sheet'],
@@ -25,12 +23,6 @@ const aliases: Record<string, readonly string[]> = {
   'Microsoft 365': ['Outlook', 'OneDrive'],
 };
 
-/**
- * Integration names typed in a message show as chips with the app's logo and whether it is connected.
- * With a chat, the GitHub chip lists the person's accounts and switches the one the chat uses, and the Slack
- * chip switches between posting as the person or as the TulipFarm app. A draft chat keeps both choices until
- * `applyDraft` saves them once the chat exists.
- */
 export function useIntegrationKeywords(
   workspaceId: string,
   workspaceSlug: string,
@@ -48,7 +40,6 @@ export function useIntegrationKeywords(
   const slackSender = useSlackChatSender(workspaceId, chat?.id ?? '', !!chat && !chat.draft && slackConnected);
   const [slackDraft, setSlackDraft] = useState<{ chatId: string; sender: SlackChatSender['sender'] } | null>(null);
   const slackDraftChoice = slackDraft && slackDraft.chatId === chat?.id ? slackDraft.sender : null;
-  // A new chat can't ask the server yet, so it offers the app and the send reports if the app can't post.
   const slackChoice =
     chat && slackConnected
       ? chat.draft
@@ -82,7 +73,6 @@ export function useIntegrationKeywords(
           match: [app.name, ...(aliases[app.name] ?? [])],
           icon: <BrandIcon brand={app.brand} size="inline" />,
           connected: true,
-          // With a Switch menu, `account` is the menu's id so the current choice is ticked.
           ...(slack.appAvailable
             ? { account: slack.sender, accounts: slackSenders }
             : { account: slackSenders.find(sender => sender.id === slack.sender)?.label }),
@@ -94,7 +84,6 @@ export function useIntegrationKeywords(
         label: app.name,
         match: [app.name, ...(aliases[app.name] ?? [])],
         icon: <BrandIcon brand={app.brand} size="inline" />,
-        // Workflow apps run without an account connection; "soon" apps can't be used yet.
         connected: status ? !disconnected.has(status.kind) : app.provider !== 'soon',
         account:
           github && selected
@@ -108,7 +97,6 @@ export function useIntegrationKeywords(
       },
     ];
   });
-  // Chat messages read the keywords through context, so a new array on every render would re-render each message.
   const signature = JSON.stringify(keywords, (key, value: unknown) => (key === 'icon' ? undefined : value));
   const stableKeywords = useMemo(() => keywords, [signature]);
   const connect = (keyword: RichTextKeyword) =>
@@ -126,7 +114,6 @@ export function useIntegrationKeywords(
   async function selectSlack(chatId: string, sender: SlackChatSender['sender']) {
     const current = await slackSenderApi.read(workspaceId, chatId);
     if (current.sender !== sender) await slackSenderApi.select(workspaceId, chatId, sender, current.version);
-    // By chat id: after a draft's first send, this closure's read still points at the draft.
     await changes.slackSender(chatId);
   }
   const switchAccount = async (keyword: RichTextKeyword, accountId: string) => {
@@ -140,7 +127,6 @@ export function useIntegrationKeywords(
     if (chat.draft) setDraft({ chatId: chat.id, accountId });
     else await select(chat.id, accountId);
   };
-  /** Saves the account picked in a draft once its first message created the chat. */
   const applyDraft = async (chatId: string) => {
     if (draftChoice) await select(chatId, draftChoice);
     if (slackDraftChoice === 'app') await selectSlack(chatId, 'app');

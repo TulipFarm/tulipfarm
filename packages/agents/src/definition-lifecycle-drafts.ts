@@ -28,7 +28,6 @@ export function createDefinitionLifecycleDrafts(storage: AgentStorage, workspace
         tx,
         proposal.input.agents.map(item => item.id),
       );
-      // A replayed approval finds agents already moved, so check permission in whichever state each agent is in now.
       for (const item of proposal.input.agents)
         await requireAgentPermission(tx, actor, item.id, 'delete', { archived: !!states.get(item.id)?.archived });
       return;

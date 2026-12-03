@@ -43,7 +43,6 @@ export type AgentLessonBook = { lessons: AgentLesson[]; suggestions: AgentSugges
 const header = '# Lessons learned from earlier runs';
 const metaPattern = /^<!-- (lesson|suggestion) (\{.*\}) -->$/;
 
-/** Collapses whitespace so a lesson stays one line, and drops leading `#` so it never reads as a new section. */
 export function cleanLessonText(value: string) {
   return value
     .replace(/\s+/g, ' ')
@@ -51,7 +50,6 @@ export function cleanLessonText(value: string) {
     .replace(/^#+\s*/, '');
 }
 
-/** Renders the book as one Keep file: a Markdown section per entry with its metadata in an HTML comment. */
 export function renderLessonBook(book: AgentLessonBook) {
   const entry = (type: 'lesson' | 'suggestion', item: AgentLesson | AgentSuggestion) => {
     const { text, id, ...meta } = item;
@@ -65,7 +63,6 @@ export function renderLessonBook(book: AgentLessonBook) {
   ].join('\n');
 }
 
-/** Reads the Keep file back. Sections that do not parse, such as a hand edit in Keep, are skipped rather than trusted. */
 export function parseLessonBook(text: string): AgentLessonBook {
   const book: AgentLessonBook = { lessons: [], suggestions: [] };
   for (const section of text.split(/^## /m).slice(1)) {
@@ -93,7 +90,6 @@ export function parseLessonBook(text: string): AgentLessonBook {
 const words = (value: string) => value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const normalized = (value: string) => words(value).join(' ');
 
-/** Two lessons are the same when their words match, or when at least 80% of their distinct words overlap. */
 export function sameLesson(a: string, b: string) {
   if (normalized(a) === normalized(b)) return true;
   const left = new Set(words(a)),
@@ -119,10 +115,6 @@ export function lessonId(text: string, salt = '') {
 const newestFirst = <T extends { at: string }>(items: readonly T[]) =>
   [...items].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 
-/**
- * Adds new lessons and suggestions to a book. A repeat of an existing entry refreshes it instead of adding it; past the
- * caps, the least recently confirmed entries go first, and so on until the file fits Keep's size limit.
- */
 export function mergeLessonBook(
   book: AgentLessonBook,
   incoming: {
@@ -151,7 +143,6 @@ export function mergeLessonBook(
   return fitLessonBook({ lessons, suggestions });
 }
 
-/** Applies the caps and Keep's file size limit, keeping the most recently confirmed entries. */
 export function fitLessonBook(book: AgentLessonBook): AgentLessonBook {
   const lessons = newestFirst(book.lessons).slice(0, agentLessonLimits.lessons);
   const suggestions = newestFirst(book.suggestions).slice(0, agentLessonLimits.suggestions);
@@ -163,7 +154,6 @@ export function fitLessonBook(book: AgentLessonBook): AgentLessonBook {
   return { lessons, suggestions };
 }
 
-/** Lessons for one run, newest first, within the character budget. */
 export function lessonsForContext(book: AgentLessonBook) {
   const chosen: { text: string }[] = [];
   let used = 0;
@@ -187,15 +177,10 @@ const contactOrIdentifier = [
   /["“”«»]|(?:^|\s)'[^']+'/,
 ];
 
-/** Words common enough in instructions that they identify nobody's data. */
 const commonNames = new Set(
   'i ok tulipfarm slack google gmail github jira confluence notion markdown json csv pdf api url mcp ai'.split(' '),
 );
 
-/**
- * Names, numbers and other specific words in `text`: words with a digit, and capitalized words inside a sentence. Words
- * are split the way `words` splits them, so a possessive or hyphenated name still matches its plain form.
- */
 function distinctiveWords(text: string) {
   const found = new Set<string>();
   for (const sentence of text.split(/(?<=[.!?:;])\s+|\n+/)) {
@@ -207,12 +192,6 @@ function distinctiveWords(text: string) {
   return found;
 }
 
-/**
- * Why a lesson may carry data from its run, or null when it is safe to share with everyone who runs the agent. A lesson
- * is general guidance, so it must not contain contact details, links, ids, long numbers or quotes, nor a name or value
- * from the run's private evidence that the agent's own definition does not mention. A word counts as such a name when
- * the evidence or the lesson treats it as one, wherever it sits in the lesson and in whatever case.
- */
 export function lessonLeak(text: string, context: { evidence?: readonly string[]; definition?: string } = {}) {
   if (contactOrIdentifier.some(pattern => pattern.test(text))) return 'identifier';
   if (!context.evidence?.length) return null;
@@ -227,7 +206,6 @@ export function lessonLeak(text: string, context: { evidence?: readonly string[]
   return null;
 }
 
-/** The text a definition makes visible to everyone who can run the agent: its name, instructions, tools and Skills. */
 export function definitionVocabulary(definition: {
   name: string;
   instructions?: string | undefined;
@@ -260,7 +238,6 @@ function defaults(): Dependencies {
 }
 let dependencies = defaults();
 
-/** Replaces how Keep is reached, for tests and local tools. Returns a function that restores the default. */
 export function configureAgentLessons(options: { client?: KeepClient | undefined }) {
   dependencies = { client: 'client' in options ? () => options.client : dependencies.client };
   return () => {
@@ -268,7 +245,6 @@ export function configureAgentLessons(options: { client?: KeepClient | undefined
   };
 }
 
-/** Keep is not configured or did not answer. Lessons are skipped, never treated as empty. */
 export class AgentLessonsUnavailable extends Error {
   constructor() {
     super('agent-lessons-unavailable');
@@ -277,7 +253,6 @@ export class AgentLessonsUnavailable extends Error {
 }
 
 function failed(result: Exclude<KeepMemoryResult<unknown>, { status: 'ok' }>, operation: string): never {
-  // Only the operation and Keep's answer are logged: never lesson text or scope.
   log('warn', 'dependency', 'call_failed', {
     operation: `keep.agent-lessons.${operation}`,
     outcome: result.status,
@@ -286,7 +261,6 @@ function failed(result: Exclude<KeepMemoryResult<unknown>, { status: 'ok' }>, op
   throw new AgentLessonsUnavailable();
 }
 
-/** One agent's lessons in its own Keep scope. */
 export function agentLessonsStore(workspaceId: string, agentId: string) {
   const client = dependencies.client();
   const target = { scope: keepAgentScope(workspaceId, agentId), path: keepLessonsPath };
@@ -301,7 +275,6 @@ export function agentLessonsStore(workspaceId: string, agentId: string) {
     async read(): Promise<AgentLessonBook> {
       return (await load()).book;
     },
-    /** Changes the book with compare-and-swap, reading it again after a concurrent change. Returns the saved book. */
     async update(change: (book: AgentLessonBook) => AgentLessonBook): Promise<AgentLessonBook> {
       for (let attempt = 0; attempt < 3; attempt++) {
         const current = await load();
@@ -322,7 +295,6 @@ export function agentLessonsStore(workspaceId: string, agentId: string) {
   };
 }
 
-/** The lessons a task run of the agent receives, or undefined when there are none or Keep cannot answer. */
 export async function readAgentLessonsContext(workspaceId: string, agentId: string) {
   if (!dependencies.client()) return undefined;
   try {

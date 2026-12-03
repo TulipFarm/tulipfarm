@@ -1,9 +1,3 @@
-/**
- * Library listing benchmark. Run against a disposable cluster:
- *   POSTGRES_BIN=/opt/homebrew/opt/postgresql@18/bin node tooling/verify-knowledge-storage.mjs packages/files/test/bench/library.bench.mjs
- * BENCH_SIZES (default "2000,20000"), BENCH_SAMPLES (default 20), and BENCH_OUT (a JSON path) tune a run.
- * The seed is deterministic, so `digest` matches between two revisions exactly when every scenario returns the same page.
- */
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';

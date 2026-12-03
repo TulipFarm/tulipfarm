@@ -122,7 +122,6 @@ test(
       const providerHttp = createServer(async (request, response) => {
         let body = '';
         for await (const part of request) body += part;
-        // #365 proves linked user tokens with auth.test, which reads the bearer header and returns granted scopes in a header.
         const result = await provider.fetcher(`https://slack.com${request.url}`, {
           body,
           headers: { authorization: request.headers.authorization ?? '' },

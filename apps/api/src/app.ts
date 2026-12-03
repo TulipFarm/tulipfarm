@@ -75,7 +75,6 @@ export function buildApp(
       ModelCatalogDependencies,
       'modelFamilyEligibility' | 'modelFamilyResolution' | 'modelCatalogSnapshot'
     >;
-    /** Replaces the Claude and Copilot connections, for tests that must not reach the vendors. */
     tokenPlans?: Partial<Record<TokenPlanProvider, TokenPlan | null>>;
   } = {},
 ) {
@@ -83,7 +82,6 @@ export function buildApp(
   let appPlatform: Pick<Pool, 'query'> | undefined;
   const appHosting = appHostingFromEnvironment(process.env, () => appPlatform);
   if (appHosting?.sites) routeAppSites(app, appHosting.sites);
-  // The gateway serves draft builds; the API only issues the tickets that open them.
   const previewDomain = appHosting && process.env.TULIPFARM_APP_PREVIEW_DOMAIN?.trim();
   const preview = previewDomain ? previewHosts(previewDomain, process.env.TULIPFARM_APP_SITES_DOMAIN) : undefined;
   registerObservability(app);
@@ -198,7 +196,6 @@ export function buildApp(
           github,
           runtime && github ? createGitHubReads({ runtime, accounts: github }) : undefined,
           runtime && github ? createGitHubBotGrants(runtime) : undefined,
-          // One GitHub sign-in also connects Copilot when the account has a plan and no other Copilot connection works.
           copilot
             ? (workspaceId, userId, accountId) => copilot.useGitHubAccount(workspaceId, userId, accountId, true)
             : undefined,
@@ -264,8 +261,6 @@ export function buildApp(
               : {}),
           });
       });
-      // Outside tools: token-authenticated REST under /v1/public and the MCP server at /v1/mcp. No session or origin
-      // check applies here, and these routes accept no session.
       v1.register(async external => {
         if (!accessTokens || !externalServices) return;
         const api = createExternalApi({

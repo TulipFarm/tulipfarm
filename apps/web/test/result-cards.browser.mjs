@@ -227,7 +227,6 @@ test(
       await integrations.goto(`${origin}bud-mock/integrations`);
       const integrationTile = integrations.locator('[data-slot="brand-tile"][data-brand="gmail"]').first();
       await integrationTile.waitFor();
-      // Integration rows show the large tile; result actions use the same tile at its action size.
       await integrationTile.evaluate(node => {
         const copy = node.cloneNode(true);
         copy.dataset.size = 'action';

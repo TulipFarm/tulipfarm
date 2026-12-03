@@ -95,7 +95,6 @@ export function heartbeatProcessor(
       return await input.dispatch(() => {
         dispatched = true;
         return inferText({ ...validated.data, maxOutputTokens }, messages, async usage => {
-          // Unknown usage means the provider refused the request or never answered, so it charged nothing.
           if (usage.kind !== 'known') {
             await runtime.transaction(input.work.workspaceId, commonCompatibility, tx => settleCredits(tx, id, '0'));
             return;

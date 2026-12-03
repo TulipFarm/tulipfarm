@@ -5,7 +5,6 @@ import { useFeatureRead } from '@/lib/query';
 import { loadGovernance } from '@/lib/governance';
 import { governanceKeys, useOwnMembership } from '@/features/governance/queries';
 
-/** Asks an admin of a one-member workspace to invite people, until they dismiss it. */
 export function InviteMembersPrompt({
   userId,
   workspaceId,

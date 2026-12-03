@@ -5,7 +5,6 @@ import { modelTokenUsageSchema, modelUsageSchema } from './model-usage.ts';
 
 export { modelTokenUsageSchema, modelUsageSchema };
 
-/** Prompt and completion token counts of known usage, as reported to usage sinks. */
 export function usageTokenCounts(tokens: z.infer<typeof modelTokenUsageSchema>) {
   return {
     inputTokens: tokens.input + tokens.cacheRead + tokens.cacheWrite + tokens.cacheWrite5m + tokens.cacheWrite1h,
@@ -13,10 +12,6 @@ export function usageTokenCounts(tokens: z.infer<typeof modelTokenUsageSchema>) 
   };
 }
 
-/**
- * Estimated input tokens of a request of `bytes` UTF-8 bytes. Context fit checks use it; credit holds keep request
- * bytes as their worst-case token bound, clamped to the model's window.
- */
 export function estimateInputTokens(bytes: number) {
   return Math.ceil(Math.max(0, bytes) / 4);
 }

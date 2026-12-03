@@ -118,7 +118,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           source.sourceId,
         ])
       ).rows.length;
-    // The source is the automatic source of a real default intent, so its status is read the way the Integrations screen reads it.
     const intentId = randomUUID();
     await db.platform.query(
       `INSERT INTO ${table('default_intents')} (id,product,membership_id,account_key,account_label,sync_state) VALUES ($1,'slack',$2,'TTEAM:UOWNER','@UOWNER','ready')`,

@@ -8,7 +8,6 @@ import type { AppId, GitCommit } from '../ids.ts';
 
 const execute = promisify(execFile);
 
-/** Bucket that holds each app's source as numbered Git bundles. */
 export type AppSourceStorage = { readonly client: S3Client; readonly bucket: string };
 
 export type AppSourceBundle = {
@@ -51,10 +50,6 @@ const exists = (path: string) =>
     () => false,
   );
 
-/**
- * A local cache of app repositories. The cache is disposable: the bundles in object storage and their rows are the
- * source of truth, and any missing or stale repository is rebuilt from them.
- */
 export function appRepositories(options: { readonly root: string; readonly storage: AppSourceStorage }) {
   const { root, storage } = options;
   const pathOf = (workspaceId: string, appId: AppId) => join(root, workspaceId, `${appId}.git`);
@@ -76,7 +71,6 @@ export function appRepositories(options: { readonly root: string; readonly stora
     return body;
   }
 
-  /** Rebuilds the repository from its bundles in order and checks that it ends at `head`. */
   async function restore(workspaceId: string, appId: AppId, bundles: readonly AppSourceBundle[], head: GitCommit) {
     const target = pathOf(workspaceId, appId);
     await mkdir(dirname(target), { recursive: true });
@@ -84,7 +78,6 @@ export function appRepositories(options: { readonly root: string; readonly stora
     try {
       const repository = join(scratch, 'repository.git');
       await git(scratch, ['init', '--quiet', '--bare', '--initial-branch=main', '--object-format=sha1', repository]);
-      // Every bundle lands as its own pack; an automatic gc would repack them while later fetches and fsck run.
       await git(repository, ['config', 'gc.auto', '0']);
       for (const bundle of bundles.toSorted((a, b) => a.seq - b.seq)) {
         const file = join(scratch, `${bundle.seq}.bundle`);
@@ -107,7 +100,6 @@ export function appRepositories(options: { readonly root: string; readonly stora
   return {
     pathOf,
 
-    /** A repository holding `head`, restored from bundles when the cache lacks it. `null` head is a new empty repo. */
     async open(workspaceId: string, appId: AppId, head: GitCommit | null, bundles: readonly AppSourceBundle[]) {
       const repository = pathOf(workspaceId, appId);
       if (head === null) {
@@ -129,10 +121,6 @@ export function appRepositories(options: { readonly root: string; readonly stora
       return restore(workspaceId, appId, bundles, head);
     },
 
-    /**
-     * Commits staged changes on top of `head` as the workspace bot with the editor as co-author, and writes the bundle
-     * from `head` to the new commit. The commit lands in the cache unreferenced; only the stored bundle makes it durable.
-     */
     async commit(
       repository: string,
       input: {
@@ -144,12 +132,8 @@ export function appRepositories(options: { readonly root: string; readonly stora
     ) {
       const scratch = await mkdtemp(join(dirname(repository), '.commit-'));
       try {
-        // A bare repository has no work tree, which `update-index --force-remove` insists on; the scratch directory
-        // stands in and is never read.
         const index = { GIT_INDEX_FILE: join(scratch, 'index'), GIT_WORK_TREE: scratch };
         if (input.head) await git(repository, ['read-tree', input.head], index);
-        // Deletes go first so a file can take the place of a directory it empties; `--replace` lets a new file or
-        // directory displace whatever the other occupies.
         const ordered = input.changes.toSorted((a, b) => Number(a.content !== null) - Number(b.content !== null));
         for (const change of ordered) {
           if (change.content === null) {
@@ -178,8 +162,6 @@ export function appRepositories(options: { readonly root: string; readonly stora
             GIT_COMMITTER_EMAIL: bot.email,
           },
         )) as GitCommit;
-        // Concurrent saves share the cache, so the bundle's `main` lives in a scratch repository borrowing the cache's
-        // objects; another save can never move it between the commit and the bundle.
         const own = join(scratch, 'save.git');
         await git(scratch, ['init', '--quiet', '--bare', '--object-format=sha1', own]);
         await writeFile(join(own, 'objects', 'info', 'alternates'), `${join(repository, 'objects')}\n`);
@@ -198,7 +180,6 @@ export function appRepositories(options: { readonly root: string; readonly stora
       }
     },
 
-    /** Stores a bundle under a key no other upload can take, so a retried save never overwrites an earlier one. */
     async upload(workspaceId: string, appId: AppId, seq: number, body: Buffer) {
       const sha256 = createHash('sha256').update(body).digest('hex');
       const objectKey = `apps/${workspaceId}/${appId}/source/${String(seq).padStart(8, '0')}-${randomUUID()}.bundle`;
@@ -215,12 +196,10 @@ export function appRepositories(options: { readonly root: string; readonly stora
       return { objectKey, sha256, bytes: body.length };
     },
 
-    /** Path to size for every file at a commit, which the draft limits are checked against. */
     async tree(repository: string, commit: GitCommit | null): Promise<Map<string, number>> {
       return commit === null ? new Map() : treeSizes(repository, commit);
     },
 
-    /** The bytes of one file at a commit, or `null` when the commit has no such file. */
     async file(repository: string, commit: GitCommit, path: string): Promise<Uint8Array | null> {
       const sizes = await treeSizes(repository, commit);
       if (!sizes.has(path)) return null;

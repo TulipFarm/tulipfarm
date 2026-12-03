@@ -86,7 +86,6 @@ test('real HTTP destinations reject approval settings, actions send directly, an
     });
   }
   try {
-    // Destination configuration needs an explicit installation manager who belongs to the granted team.
     const denied = await native(`${address}/v1/workspaces/${f.workspace.id}/slack/destinations`, {
       method: 'PUT',
       headers: { origin: 'https://app.example.test', 'content-type': 'application/json' },

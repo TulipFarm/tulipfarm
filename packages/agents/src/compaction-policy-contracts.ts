@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { modelFamilyIdSchema } from '@tulipfarm/config/model-identifier';
 
-// The server accepts only families its effective catalog approves for summary work.
 const budgetFamilySchema = modelFamilyIdSchema;
 const outputPromptSchema = z
   .string()

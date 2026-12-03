@@ -21,7 +21,6 @@ test('chat finds a table by the name the person used, never by an ID they would 
     ops = randomUUID(),
     sales = randomUUID();
   await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')}(id,name) VALUES($1,'Ops'),($2,'Sales')`, [ops, sales]);
-  // The person is in Ops only; the Sales team's name is still shown on the tables they can see.
   await f.db.platform.query(`INSERT INTO ${f.table('tf_member_teams')}(membership_id,team_id) VALUES($1,$2)`, [
     w.membershipId,
     ops,
@@ -80,7 +79,6 @@ test('chat finds a table by the name the person used, never by an ID they would 
     undefined,
     () => assert.fail('No MCP action'),
   );
-  // Sends one message whose reply makes one tool call, and returns that call's result.
   const ask = async (text, call) => {
     replies = [anthropicTools([frameworkCallSchema.parse(call)]), anthropicText('Done.')];
     const chatId = randomUUID();

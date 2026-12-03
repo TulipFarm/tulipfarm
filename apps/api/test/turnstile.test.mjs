@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import { buildApp } from '../src/app.ts';
 import { createTurnstileVerifier, turnstileConfig, turnstileTestKeys } from '../src/turnstile.ts';
 
-// The app serves the shipped model catalog, which needs a provider key.
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 
 const config = { siteKey: 'fixture-site-key', secretKey: 'fixture-secret' };

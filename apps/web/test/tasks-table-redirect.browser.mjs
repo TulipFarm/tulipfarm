@@ -8,12 +8,9 @@ import {
 import { startBuiltApp, builderBrowserOptions, captureBrowserFailure } from './built-app.fixture.mjs';
 import { base, membersTableId, revision, tableId, tasksApi, until, workspace } from './tasks.fixture.mjs';
 
-// Tasks and Members never show as tables: their table pages open the Tasks board or the Members page, and the
-// Tables list leaves both out.
 const server = await startBuiltApp();
 const { origin } = server;
 const api = tasksApi();
-// One person added by hand, with no account.
 const carol = '88888888-8888-4888-8888-888888888888';
 const carolRecord = {
   id: carol,

@@ -1,6 +1,5 @@
 import { loadSecretFiles } from './secret-files.ts';
 
-/** Settings that Huntsman and SearXNG replaced, and what replaces each. Startup fails while one is set. */
 export const removedPublicWebSettings = Object.freeze({
   FIRECRAWL_ENDPOINT: 'set HUNTSMAN_ENDPOINT for page reads and SEARXNG_ENDPOINT for search',
   FIRECRAWL_API_KEY: 'set HUNTSMAN_TOKEN',
@@ -32,10 +31,6 @@ function origin(name: string, value: string) {
   return endpoint;
 }
 
-/**
- * Where agents read pages (Huntsman) and search the web (SearXNG). Each is off while its endpoint is unset; the result
- * is undefined when both are.
- */
 export function publicWebConfiguration(env: NodeJS.ProcessEnv = process.env) {
   rejectRemovedSettings(env);
   loadSecretFiles(env, ['HUNTSMAN_TOKEN', 'SEARXNG_TOKEN']);

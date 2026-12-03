@@ -5,8 +5,6 @@ import { membership } from './chat-query.fixture.mjs';
 import { startBuiltApp, builderBrowserOptions, captureBrowserFailure } from './built-app.fixture.mjs';
 import { base, customField, rowId, tableId, tasksApi, teammate, until } from './tasks.fixture.mjs';
 
-// The full-page task at /<workspace>/tasks/<KEY>: an editable title, the property panel, the workspace's own fields,
-// reminders with their errors, and a not-found page for unknown keys. The page keeps up with other people on its own.
 const server = await startBuiltApp();
 const { origin } = server;
 const api = tasksApi();
@@ -21,7 +19,6 @@ try {
   page.on('pageerror', error => errors.push(String(error)));
   await api.route(page);
 
-  // Keys are case-insensitive.
   await page.goto(`${origin}/acme/tasks/tul-001`);
   await page.getByRole('heading', { name: 'TUL-001' }).waitFor();
   const title = page.getByRole('textbox', { name: 'Title' });
@@ -40,7 +37,6 @@ try {
   assert.equal(update.recordId, rowId(1));
   assert.deepEqual(update.values, { [taskFields.title]: { kind: 'text', value: 'Order new shipping labels' } });
 
-  // Someone else renames the task and comments; the open page picks both up without a reload.
   api.rows.get(rowId(1)).title = 'Order labels from the new printer';
   api.thread.items.push({
     id: 'bbbbbbbb-bbbb-4bbb-8bbb-000000000001',
@@ -62,7 +58,6 @@ try {
     15_000,
   );
 
-  // A weekly reminder in the browser's time zone, then cancelled.
   const reminders = page.getByRole('region', { name: 'Reminders' });
   await reminders.getByText('No reminders.').waitFor();
   await reminders.getByRole('button', { name: 'Add reminder' }).click();
@@ -85,7 +80,6 @@ try {
   await reminders.getByText('No reminders.').waitFor();
   assert.deepEqual(api.writes.at(-1), ['cancel reminder', api.reminders[0].id]);
 
-  // Reminder errors are explained.
   await page.route(`**${base}/tables/${tableId}/rows/*/reminders`, route =>
     route.request().method() === 'POST'
       ? route.fulfill({ status: 409, json: { error: 'reminder-limit' } })
@@ -95,7 +89,6 @@ try {
   await reminders.getByRole('button', { name: 'Set reminder' }).click();
   await reminders.getByRole('alert').getByText('This task already has 5 active reminders. Cancel one first.').waitFor();
 
-  // An unknown key has its own page with a way back.
   await page.goto(`${origin}/acme/tasks/TUL-404`);
   await page.getByText('Task not found').waitFor();
   await page

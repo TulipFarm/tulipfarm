@@ -5,7 +5,6 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { buildApp } from '../src/app.ts';
 
-// The app serves the shipped model catalog, which needs a provider key.
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 
 test('health executes work and detects a stopped worker', { timeout: 30000 }, async () => {

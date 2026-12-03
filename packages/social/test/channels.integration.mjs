@@ -75,7 +75,6 @@ function adapters({ targetRules = true } = {}) {
     linkedin: make('linkedin', [
       profile,
       page,
-      // Not a LinkedIn channel kind, and malformed: neither is offered.
       { ...redditUser, platformChannelId: 'wrong-kind' },
       { platformChannelId: '', channelKind: 'organization-page', displayName: 'x', handle: null, avatarUrl: null },
     ]),
@@ -166,7 +165,6 @@ before(async () => {
   });
 });
 
-// `member` is in the Marketing team and owns shared connections; `other` is a member outside it.
 beforeEach(async () => {
   ws = await db.create();
   raw = await connect(db.login(ws));
@@ -198,7 +196,6 @@ test('exit check, PRODUCT 10: adding a channel needs manage on its connection; d
   const { accounts, channels, platforms, shared, add } = service();
   const accountId = await shared();
   const account = await accounts.status(ws.id, member.userId, accountId);
-  // `other` may use the connection, but not manage it.
   await accounts.setGrants(ws.id, member.userId, accountId, {
     expectedVersion: account.grantsVersion,
     memberIds: [member.membershipId, other.membershipId],
@@ -245,7 +242,6 @@ test('exit check, PRODUCT 10: reaching a channel grants nothing, not even to the
     teamIds: [teamId],
   });
   const channel = await add(member.userId, accountId, page.platformChannelId);
-  // The adder holds only `manage`; nothing else follows from reaching or adding the channel.
   assert.deepEqual(channel.grants, {
     publish: none,
     analytics: none,
@@ -255,7 +251,6 @@ test('exit check, PRODUCT 10: reaching a channel grants nothing, not even to the
   for (const permission of ['publish', 'analytics', 'engagement'])
     await assert.rejects(channels.authorize(ws.id, member.userId, channel.id, permission), deniedAccess, permission);
   assert.equal((await channels.authorize(ws.id, member.userId, channel.id, 'manage')).channel.id, channel.id);
-  // A user of the connection with no channel grant cannot see or use the channel.
   for (const permission of ['publish', 'analytics', 'engagement', 'manage'])
     await assert.rejects(channels.authorize(ws.id, other.userId, channel.id, permission), deniedAccess, permission);
   await assert.rejects(channels.get(ws.id, other.userId, channel.id), deniedAccess);
@@ -300,14 +295,12 @@ test('PRODUCT 11: publishing, analytics, engagement and management are each gran
       ),
     );
   assert.deepEqual(await matrix(other.userId), { publish: true, analytics: false, engagement: false, manage: false });
-  // Analytics through the team; publishing was not granted to the team.
   assert.deepEqual(await matrix(member.userId), { publish: false, analytics: true, engagement: false, manage: true });
   const result = await channels.authorize(ws.id, other.userId, channel.id, 'publish');
   assert.equal(result.sponsorMembershipId, other.membershipId);
   assert.equal(result.agentId, null);
   assert.deepEqual(result.account, { id: accountId, platform: 'linkedin', generation: 1, grantsVersion: 2 });
 
-  // Channel use also needs `use` on the shared connection; a channel grant alone is not enough.
   await accounts.setGrants(ws.id, member.userId, accountId, {
     expectedVersion: 2,
     memberIds: [member.membershipId],
@@ -315,7 +308,6 @@ test('PRODUCT 11: publishing, analytics, engagement and management are each gran
   });
   assert.equal(await allowed(other.userId, 'publish'), false);
 
-  // Only a channel manager edits grants, and at least one active manager remains.
   await assert.rejects(
     grant(other.userId, channel, { manage: { memberIds: [other.membershipId], teamIds: [] } }),
     deniedAccess,
@@ -338,7 +330,6 @@ test('PRODUCT 11: publishing, analytics, engagement and management are each gran
     member.membershipId,
     teamId,
   ]);
-  // A team the editor is not in cannot be added.
   const outsideTeam = randomUUID();
   await db.platform.query(`INSERT INTO ${table('tf_teams')} (id,name) VALUES ($1,'Sales')`, [outsideTeam]);
   await assert.rejects(
@@ -366,7 +357,6 @@ test('exit check, PRODUCT 11: grants are checked against the channel version', a
   });
   assert.equal(read.channel.version, granted.version);
 
-  // A grant edit made from a stale read is refused, and nothing changes.
   await assert.rejects(
     channels.setGrants(ws.id, admin().userId, channel.id, {
       expectedVersion: channel.version,
@@ -379,7 +369,6 @@ test('exit check, PRODUCT 11: grants are checked against the channel version', a
   );
   assert.deepEqual((await channels.get(ws.id, admin().userId, channel.id)).grants, granted.grants);
 
-  // Work bound to an older version stops once the grants change, even when the caller still holds them.
   const regranted = await grant(admin().userId, channel, {
     publish: { memberIds: [admin().membershipId], teamIds: [] },
     analytics: { memberIds: [admin().membershipId], teamIds: [] },
@@ -408,7 +397,6 @@ test('PRODUCT 11: an agent uses a channel only through its sponsor’s grants, w
   const agentId = await savedAgent(admin());
   const agent = (sponsor = admin().userId, id = agentId) => ({ kind: 'agent', agentId: id, sponsor });
 
-  // The sponsor holds only `manage`, so the agent cannot publish.
   await assert.rejects(channels.authorize(ws.id, agent(), channel.id, 'publish'), deniedAccess);
   await grant(admin().userId, channel, {
     publish: { memberIds: [admin().membershipId], teamIds: [] },
@@ -417,27 +405,21 @@ test('PRODUCT 11: an agent uses a channel only through its sponsor’s grants, w
   const result = await channels.authorize(ws.id, agent(), channel.id, 'publish');
   assert.equal(result.sponsorMembershipId, admin().membershipId);
   assert.equal(result.agentId, agentId);
-  // Never `manage`, even when the sponsor holds it.
   await assert.rejects(channels.authorize(ws.id, agent(), channel.id, 'manage'), deniedAccess);
-  // No other grant reaches it: analytics was not granted to the sponsor.
   await assert.rejects(channels.authorize(ws.id, agent(), channel.id, 'analytics'), deniedAccess);
-  // The sponsor must be allowed to invoke the agent.
   const notInvokable = await savedAgent(admin(), ['read']);
   await assert.rejects(
     channels.authorize(ws.id, agent(admin().userId, notInvokable), channel.id, 'publish'),
     deniedAccess,
   );
-  // Another sponsor without the channel grant gets nothing from the agent.
   await db.platform.query(
     `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'invoke')`,
     [agentId, other.membershipId],
   );
   await assert.rejects(channels.authorize(ws.id, agent(other.userId), channel.id, 'publish'), deniedAccess);
-  // A removed sponsor stops the agent.
   await db.platform.query(`UPDATE ${table('tf_memberships')} SET removed_at=now() WHERE id=$1`, [other.membershipId]);
   await assert.rejects(channels.authorize(ws.id, agent(other.userId), channel.id, 'publish'));
 
-  // The composition may supply the agents domain's own limits; they are applied to the sponsor.
   const limits = [];
   const limited = service({
     agentPermission: async (_tx, sponsor, id) => {
@@ -474,7 +456,6 @@ test('PRODUCT 9: a personal connection and its channels belong to one membership
     manage: { memberIds: [admin().membershipId], teamIds: [] },
   });
   assert.equal(owned.version, 2);
-  // A channel grant row naming someone else, however it got there, gives them nothing.
   await db.platform.query(
     `INSERT INTO ${table('tf_social_channel_grants')} (channel_id,permission,membership_id) VALUES ($1,'publish',$2)`,
     [channel.id, member.membershipId],
@@ -502,7 +483,6 @@ test('PRODUCT 9: a shared connection has separate grants to use and to manage it
     teamIds: [teamId],
   });
   assert.equal(updated.grantsVersion, 2);
-  // Managers are kept when not given; `use` was replaced.
   assert.deepEqual(updated.capabilities, { read: true, use: true, manage: true });
   const user = await accounts.status(ws.id, other.userId, accountId);
   assert.deepEqual(user.capabilities, { read: true, use: true, manage: false });
@@ -512,7 +492,6 @@ test('PRODUCT 9: a shared connection has separate grants to use and to manage it
   );
   await assert.rejects(channels.discover(ws.id, other.userId, accountId), deniedAccess);
 
-  // Managing is granted separately from using.
   await accounts.setGrants(ws.id, member.userId, accountId, {
     expectedVersion: 2,
     memberIds: [member.membershipId],
@@ -531,7 +510,6 @@ test('PRODUCT 9: a shared connection has separate grants to use and to manage it
   });
   assert.equal((await channels.discover(ws.id, other.userId, accountId)).length, 2);
 
-  // At least one active manager remains.
   await assert.rejects(
     accounts.setGrants(ws.id, other.userId, accountId, {
       expectedVersion: 3,
@@ -541,7 +519,6 @@ test('PRODUCT 9: a shared connection has separate grants to use and to manage it
     }),
     code('grants-invalid'),
   );
-  // An editor who removes their own access still learns the new version.
   const handedOver = await accounts.setGrants(ws.id, other.userId, accountId, {
     expectedVersion: 3,
     memberIds: [],
@@ -570,7 +547,6 @@ test('PRODUCT 8 and 10: a reconnect stops channels bound to the old generation u
     channels.authorize(ws.id, admin().userId, channel.id, 'publish'),
     code('account-reconnect-required'),
   );
-  // Managers can still see it to add it again.
   assert.equal((await channels.authorize(ws.id, admin().userId, channel.id, 'manage')).channel.accountGeneration, 1);
   await assert.rejects(add(admin().userId, accountId, profile.platformChannelId, 1), code('account-conflict'));
   const rebound = await add(admin().userId, accountId, profile.platformChannelId, 2);
@@ -591,10 +567,8 @@ test('PRODUCT 12: a post target is chosen per post and checked against the targe
   const redditId = await connectAccount({ platform: 'reddit' });
   const linkedin = await add(admin().userId, linkedinId, profile.platformChannelId);
   const reddit = await add(admin().userId, redditId, redditUser.platformChannelId);
-  // A channel never carries a target.
   assert.equal('target' in reddit, false);
   const subreddit = { kind: 'subreddit', name: 'startups' };
-  // Checking a target is part of publishing, so it needs `publish`.
   await assert.rejects(channels.checkTarget(ws.id, admin().userId, reddit.id, subreddit), deniedAccess);
   for (const channel of [linkedin, reddit])
     await grant(admin().userId, channel, {
@@ -609,7 +583,6 @@ test('PRODUCT 12: a post target is chosen per post and checked against the targe
     { path: ['target'], code: 'target-kind-mismatch' },
   ]);
   assert.deepEqual(await check(reddit, subreddit), []);
-  // Each check reads the rules live, so a change between preparing and publishing is seen.
   platforms.reddit.script(
     'targetRules',
     { postingAllowed: false, flairRequired: false, flairIds: [] },
@@ -628,7 +601,6 @@ test('PRODUCT 12: a post target is chosen per post and checked against the targe
   assert.deepEqual(asked.at(-1).args[1], { ...subreddit, flairId: 'f1' });
   assert.equal(asked.at(-1).args[2].accessToken, 'reddit-access');
 
-  // Without the adapter's live rules the target cannot be checked, so it is refused.
   const unchecked = service({ targetRules: false });
   assert.deepEqual(await unchecked.channels.checkTarget(ws.id, admin().userId, reddit.id, subreddit), [
     { path: ['target'], code: 'target-rules-unavailable' },

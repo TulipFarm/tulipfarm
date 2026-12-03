@@ -34,18 +34,12 @@ import { SocialError } from './credentials.ts';
 
 export const channelPermissions = ['publish', 'analytics', 'engagement', 'manage'] as const;
 export type ChannelPermission = (typeof channelPermissions)[number];
-/**
- * Who acts on a channel: a member, or an agent acting for its sponsor. An agent holds no channel grants of its
- * own; it uses the sponsor's, never `manage` (PRODUCT 11).
- */
 export type ChannelPrincipal = string | HumanActor | { kind: 'agent'; agentId: string; sponsor: string | HumanActor };
-/** Versions a command read earlier. Any that changed since makes it stop (TECH, Channels and grants). */
 export type ChannelExpectations = {
   channelVersion?: number;
   accountGeneration?: number;
   accountGrantsVersion?: number;
 };
-/** The most channels one discovery returns. */
 export const discoveryLimit = 1000;
 
 const uuid = z.uuid();
@@ -84,7 +78,6 @@ const grantRowsSchema = z.array(
 export type AuthorizedChannel = {
   channel: Channel;
   account: { id: string; platform: Platform; generation: number; grantsVersion: number };
-  /** The member whose grants were used: the caller, or the agent's sponsor. */
   sponsorMembershipId: string;
   agentId: string | null;
 };
@@ -93,10 +86,6 @@ export function createSocialChannels(options: {
   runtime: SocialRuntime;
   accounts: Pick<SocialAccounts, 'accessToken' | 'tokenRejected'>;
   adapters: Partial<Record<Platform, SocialPlatformAdapter>>;
-  /**
-   * The agent permission limits for an agent acting for `sponsor`. The default requires the sponsor to hold
-   * `invoke` on the agent; the composition may supply the agents domain's fuller check.
-   */
   agentPermission?: (tx: AuthorizationTransaction, sponsor: HumanActor, agentId: string) => Promise<void>;
 }) {
   const relation = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, `tf_social_${name}`);
@@ -191,7 +180,6 @@ export function createSocialChannels(options: {
       manage: set('manage'),
     };
   }
-  /** The channel permissions a membership holds directly or through a team. */
   async function held(tx: AuthorizationTransaction, membershipId: string, channelId: string) {
     return z
       .array(z.object({ permission: z.enum(channelPermissions) }))
@@ -229,12 +217,6 @@ export function createSocialChannels(options: {
     );
   }
 
-  /**
-   * The one channel check. A permission is the channel grant itself; reaching the channel through the
-   * connection grants nothing (PRODUCT 10). Each permission is checked on its own (PRODUCT 11). Using a
-   * channel also needs `use` on its connection, and the channel must still be bound to the connection's
-   * current `generation` (PRODUCT 8). Grants are checked before state so a refusal reveals nothing.
-   */
   async function check(
     tx: AuthorizationTransaction,
     sponsor: HumanActor,
@@ -267,14 +249,12 @@ export function createSocialChannels(options: {
     lock = false,
   ) {
     const { sponsor, agentId } = await resolvePrincipal(tx, principal);
-    // Adding a channel, editing its grants and its policy are left to people (PRODUCT 11).
     if (agentId && permission === 'manage') throw new AccessDenied();
     const channel = await loadChannel(tx, channelId, lock);
     const account = await loadAccount(tx, channel.account_id);
     await check(tx, sponsor, channel, account, permission, expected);
     return { sponsor, agentId, channel, account };
   }
-  /** The channels the token can reach now. Nothing is added (PRODUCT 10). */
   async function reachable(workspaceId: string, account: AccountRow) {
     const adapter = adapterFor(account.platform);
     const access = await options.accounts.accessToken(workspaceId, account.id);
@@ -302,7 +282,6 @@ export function createSocialChannels(options: {
     }
     return channels;
   }
-  /** Loads a connection for a channel manager-only command: the caller must manage the connection. */
   async function managedAccount(workspaceId: string, userId: string, accountId: string) {
     return transaction(workspaceId, 'read', async tx => {
       const actor = await human(tx, userId);
@@ -316,10 +295,6 @@ export function createSocialChannels(options: {
     });
   }
 
-  /**
-   * Checks that `principal` holds `permission` on a channel, against the versions it read earlier. Every
-   * later slice that publishes, reads analytics or handles engagement goes through this check.
-   */
   async function authorize(
     workspaceId: string,
     principal: ChannelPrincipal,
@@ -329,7 +304,6 @@ export function createSocialChannels(options: {
   ): Promise<AuthorizedChannel> {
     return transaction(workspaceId, 'read', tx => authorizeWithin(tx, principal, channelId, permission, expected));
   }
-  /** `authorize` inside a caller's transaction, which already holds the authorization lock. */
   async function authorizeWithin(
     tx: AuthorizationTransaction,
     principal: ChannelPrincipal,
@@ -352,16 +326,9 @@ export function createSocialChannels(options: {
   }
 
   return {
-    /** Lists the channels a connection can reach, for its managers. Discovery adds none (PRODUCT 10). */
     async discover(workspaceId: string, userId: string, accountId: string): Promise<DiscoveredChannel[]> {
       return reachable(workspaceId, await managedAccount(workspaceId, userId, accountId));
     },
-    /**
-     * Adds one reachable channel, bound to the connection's current `generation`. Only a manager of the
-     * connection may add it, and the adder receives only `manage` on the channel: publishing, analytics and
-     * engagement are granted separately (PRODUCT 10, 11). A channel left on an older generation by a
-     * reconnect is bound again, and its `version` increases.
-     */
     async add(workspaceId: string, userId: string, input: unknown): Promise<Channel> {
       const value = addChannelSchema.parse(input);
       const account = await managedAccount(workspaceId, userId, value.accountId);
@@ -421,7 +388,6 @@ export function createSocialChannels(options: {
         return toChannel(tx, await loadChannel(tx, id));
       });
     },
-    /** Channels on which the caller holds any grant, through a connection they can still read. */
     async list(
       workspaceId: string,
       userId: string,
@@ -466,10 +432,6 @@ export function createSocialChannels(options: {
         return toChannel(tx, row);
       });
     },
-    /**
-     * Replaces every grant on a channel. The channel's `version` must match and increases, so work bound to
-     * the old grants stops. A personal connection's channels can be granted only to its owner (PRODUCT 9, 11).
-     */
     async setGrants(workspaceId: string, userId: string, channelId: string, input: unknown): Promise<Channel> {
       const value = channelGrantsSchema.parse(input);
       return transaction(workspaceId, 'write', async tx => {
@@ -519,12 +481,7 @@ export function createSocialChannels(options: {
     },
     authorize,
     authorizeWithin,
-    /** The member acting, and the agent acting for them, after the agent permission limits (PRODUCT 11). */
     principal: resolvePrincipal,
-    /**
-     * A post target is chosen per post, never stored on the channel. It must suit the platform and pass the
-     * target's live posting rules; preparing and publishing a variant each call this (PRODUCT 12).
-     */
     async checkTarget(
       workspaceId: string,
       principal: ChannelPrincipal,

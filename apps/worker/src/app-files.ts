@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { appLimits, type AppFailure } from '@tulipfarm/apps';
 import type { AppFile } from '@tulipfarm/extensions';
 
-/** A built file, held in memory until it is stored. */
 export type AppBuiltFile = { readonly path: string; readonly content: Buffer };
 
 const contentTypes: Readonly<Record<string, string>> = {
@@ -41,7 +40,6 @@ export function contentTypeOf(path: string) {
 
 const failure = (code: AppFailure['code'], message: string): AppFailure => ({ code, message, retryable: false });
 
-/** A relative path with no empty, `.` or `..` segment, so a file can never be stored outside its release. */
 function relativePath(path: string) {
   const trimmed = path.replace(/^(\.\/)+/, '').replace(/\/+$/, '');
   if (!trimmed || trimmed.startsWith('/') || /[\\\0]/.test(trimmed)) return null;
@@ -49,7 +47,6 @@ function relativePath(path: string) {
   return segments.every(segment => segment !== '' && segment !== '.' && segment !== '..') ? trimmed : null;
 }
 
-/** Checks paths and artifact limits, then describes the files as a manifest sorted by path. */
 export function appManifest(files: readonly AppBuiltFile[]):
   | {
       readonly ok: true;
@@ -115,10 +112,6 @@ function paxPath(content: Buffer) {
   return path;
 }
 
-/**
- * Reads the regular files of a tar archive. Links of any kind and device files fail the build, since a link could
- * point outside the output folder.
- */
 export function untar(
   archive: Buffer,
 ):

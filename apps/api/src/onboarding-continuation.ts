@@ -1,5 +1,3 @@
-// Turns what a creator told the onboarding chat into Bud's first chat in their new workspace: the chat itself, Bud's
-// welcome, lines for their memory, and the request that starts building the first agent they picked.
 import type { BudOnboardingSeed } from '@tulipfarm/conversations/bud-contracts';
 import { onboardingGoals, starterAgents } from '@tulipfarm/workspaces/onboarding-catalog';
 import type { SavedOnboardingProfile } from '@tulipfarm/workspaces/onboarding';

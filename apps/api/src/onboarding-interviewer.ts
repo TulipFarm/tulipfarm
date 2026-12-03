@@ -1,6 +1,3 @@
-// TulipFarm's onboarding chat turn on the public guide model. The model reads the visitor's words
-// to personalise questions, so its output is data: the server keeps only catalog agent ids, known
-// goals and personas, bounded text, and stages that move forward one at a time.
 import { observeInference } from '@tulipfarm/observability';
 import {
   onboardingAgentName,
@@ -113,7 +110,6 @@ TulipFarm facts:
 ${[guideFacts.overview, guideFacts.agents, guideFacts.integrations, guideFacts.permissions, guideFacts.pricing].join('\n')}${opening(request, site)}`;
 }
 
-/** Applies the model's turn within the rules: known values only, one stage forward at most (two from the goal). */
 export function applyModelTurn(
   request: InterviewRequest,
   turn: z.infer<typeof modelTurnSchema>,
@@ -122,14 +118,12 @@ export function applyModelTurn(
   let stage =
     request.kind === 'open'
       ? 'about'
-      : // Follow-up questions are optional, so the goal may lead straight to the agents.
-        interviewStages[
+      : interviewStages[
           Math.min(
             Math.max(interviewStages.indexOf(turn.next_stage), order),
             order + (request.stage === 'goal' ? 2 : 1),
           )
         ]!;
-  // The follow-up stage asks at most two questions.
   if (stage === 'follow-up' && request.profile.answers.length + (turn.answer ? 1 : 0) >= 2) stage = 'agents';
   const profile: OnboardingProfile = {
     ...request.profile,
@@ -154,7 +148,6 @@ export function onboardingInterviewer(env: NodeJS.ProcessEnv = process.env, fetc
     signal: AbortSignal,
     site: OnboardingSite | null = null,
   ): Promise<Omit<InterviewTurn, 'conversation'>> => {
-    // Card picks, skipping and the sign-up stage need no model.
     if (!client || request.kind === 'agents' || request.kind === 'skip' || request.stage === 'signup')
       return ruleTurn(request);
     const { model, request: complete, classificationSchema } = client;

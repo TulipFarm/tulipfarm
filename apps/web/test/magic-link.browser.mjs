@@ -275,8 +275,6 @@ test('email links continue automatically and invalid links offer recovery', { ti
   }
 });
 
-// Runs against the production build (`VITE_API_URL= pnpm --filter @tulipfarm/web build`): only it reports
-// failed chunk loads. Firefox aborts in-flight chunk loads when a navigation starts.
 test('an email link verifies once while page code is still loading', { timeout: 120000 }, async () => {
   const app = await startBuiltApp();
   const browser = await firefox.launch({ headless: true });

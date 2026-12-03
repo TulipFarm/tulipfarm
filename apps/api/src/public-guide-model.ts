@@ -102,26 +102,22 @@ async function boundedResponse(response: Response) {
   );
 }
 
-/** The guide speaks OpenAI chat completions, so its family needs an Azure route with that API. */
 export function publicGuideRouteSupported(route: InferenceRoute) {
   const config = inferenceRouteSchema.parse(route);
   return config.provider === 'azure' && routeCapabilities(config).api === 'chat-completions';
 }
 
-/** The guide's model: the model with the public-guide role, else the default model. */
 function publicGuideFamily(env: NodeJS.ProcessEnv) {
   const catalog = loadModelCatalog(env);
   return (catalog.role('public-guide') ?? catalog.defaultModel).id;
 }
 
-/** The route of the guide's model, or null when the guide cannot use it. */
 export function publicGuideRoute(env: NodeJS.ProcessEnv = process.env) {
   const family = publicGuideFamily(env);
   const route = modelEnvironment(env).route(family);
   return route && publicGuideRouteSupported(route) ? { family, route } : null;
 }
 
-/** Why the guide will answer 503 with these settings, if it will. */
 export function publicGuideWarnings(env: NodeJS.ProcessEnv = process.env) {
   const family = publicGuideFamily(env);
   const route = modelEnvironment(env).route(family);
@@ -130,7 +126,6 @@ export function publicGuideWarnings(env: NodeJS.ProcessEnv = process.env) {
     : [];
 }
 
-/** The guide model's chat-completions client, or null when the guide has no served model. */
 export function guideClient(env: NodeJS.ProcessEnv, fetcher: typeof fetch) {
   const selected = publicGuideRoute(env);
   if (!selected) return null;
@@ -138,7 +133,6 @@ export function guideClient(env: NodeJS.ProcessEnv, fetcher: typeof fetch) {
   if (config.provider !== 'azure') return null;
   const model = config.model;
   const reasoningEffort = routeCapabilities(config).reasoningEffort ?? 'none';
-  // The deployment, a catalog alias, or a dated snapshot of either, as task attempts accept.
   const identities = [model, ...routeCapabilities(config).responseModelAliases];
   const responseModel = z
     .string()
@@ -224,7 +218,6 @@ Topics: ${Object.keys(guideFacts).join(', ')}. Sign-up/register/get-started requ
         emit(guideRefusal);
         return { signup: false };
       }
-      // Raw visitor text never reaches the writer. A compromised classifier can only select approved facts.
       const messages = [
         {
           role: 'system' as const,

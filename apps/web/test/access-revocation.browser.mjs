@@ -42,7 +42,6 @@ test('private workspace views respect revocation across concurrent refreshes', {
     user: { id: user, name: user, email: `${user}@example.test` },
   });
 
-  // Google Calendar has its own page; the account and its pending actions are on the Accounts tab.
   async function account(target) {
     const tab = target
       .getByRole('tablist', { name: 'Google Calendar sections', exact: true })
@@ -94,7 +93,6 @@ test('private workspace views respect revocation across concurrent refreshes', {
         json,
         ms = 0;
       if (path === '/v1/user/visit') json = { firstSession: false };
-      // The shell records the last used workspace on entry since cloud a5272032 (#972), pages/workspace.tsx:358; it is not a proposal.
       else if (request.method() === 'PUT' && path === '/v1/workspaces/qa-integrations/last-used') status = 204;
       else if (request.method() !== 'GET') {
         writes.push({ path, user: session?.user.id, body: request.postDataJSON() });
@@ -178,7 +176,6 @@ test('private workspace views respect revocation across concurrent refreshes', {
       if (path.endsWith('/google-workspace')) googleResponses.push(status);
     });
     const review = page.getByRole('region', { name: 'Exact Google action review', exact: true });
-    // Cloud google/proposals.tsx:150 (51d9a255 #1053) renamed the consent to point at Details.
     const checkbox = review.getByRole('checkbox', {
       name: 'I reviewed Details and authorize this exact change',
       exact: true,
@@ -189,7 +186,6 @@ test('private workspace views respect revocation across concurrent refreshes', {
     const failedGoogleRefresh = async () => {
       const before = googleResponses.length;
       await page.getByRole('main').getByRole('button', { name: 'Check again', exact: true }).click();
-      // Each of the read's three attempts is sent twice, because reads retry a 503 once.
       for (let attempt = 0; googleResponses.length < before + 6; attempt++) {
         assert.ok(attempt < 600, 'Transient read completes its two retries');
         await delay(20);
@@ -222,7 +218,6 @@ test('private workspace views respect revocation across concurrent refreshes', {
       assert.deepEqual(writes, [], 'No old proposal may be submitted by the next identity');
     }
     try {
-      // Every fixture is a fresh context, so the dev server sends each module again before the page renders.
       await page.goto(`${origin}/qa-integrations/integrations#google-calendar`, { timeout: 30_000 });
       await page.getByRole('tablist', { name: 'Google Calendar sections', exact: true }).waitFor({ timeout: 30_000 });
       await account(page);
@@ -270,7 +265,6 @@ test('private workspace views respect revocation across concurrent refreshes', {
           await delay(350);
           await f.concealed();
           f.faults.shell = 200;
-          // Admission retries a temporary failure by itself, so the page recovers without a Try again click.
           await f.page
             .getByRole('tablist', { name: 'Google Calendar sections', exact: true })
             .waitFor({ timeout: 30_000 });
@@ -367,7 +361,6 @@ test('private workspace views respect revocation across concurrent refreshes', {
           f.faults.availabilityDelay = availabilityDelay;
           f.faults.google = 403;
           f.faults.googleDelay = 400;
-          // Feature reads no longer run on focus. The user's status check starts the same denial race.
           await account(f.page);
           await Promise.all([
             f.page.waitForResponse(r => r.url().endsWith('/google-workspace') && r.status() === 403),

@@ -37,10 +37,6 @@ export class SocialError extends Error {
 }
 
 const version = z.number().int().positive();
-/**
- * An envelope is bound to its workspace, subject, platform and generation. Tokens are also bound to
- * `credentialVersion`, which a refresh increases while `generation` stays the same.
- */
 const bindingSchema = z.discriminatedUnion('purpose', [
   z.strictObject({
     purpose: z.enum(['tokens', 'channel-token']),
@@ -74,11 +70,9 @@ const envelopeSchema = z.strictObject({
 });
 const key = z.string().regex(/^[a-f0-9]{64}$/i);
 
-/** AES-256-GCM envelopes under the `INTEGRATION_CREDENTIAL` keyring, as for Atlassian accounts. */
 export function socialCredentialCipher(ring: IntegrationKeyring) {
   const aad = (binding: CredentialBinding) => {
     const value = bindingSchema.parse(binding);
-    // A fixed key order keeps the authenticated data stable however the binding was built.
     const ordered = Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
     return Buffer.from(JSON.stringify(['social-credential', ordered]));
   };

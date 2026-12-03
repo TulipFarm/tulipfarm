@@ -2,11 +2,6 @@ import { z } from 'zod';
 import { recordQuerySchema, valueSchema } from '@tulipfarm/tables/definition';
 import { runAgentSchema } from './external-api.ts';
 
-/**
- * Request and response documentation for the public API. The routes validate with the Zod schemas in
- * `external-api.ts`; these JSON Schemas describe the same shapes in OpenAPI, with examples, so a developer or an
- * agent can write a correct request without learning it from error messages.
- */
 const openapi = { target: 'openapi-3.0', unrepresentable: 'any', io: 'input' } as const;
 const fieldA = '0b6f8a52-3c1e-4f7d-9a2b-5e8c1d4f6a70';
 const fieldB = '7d2e9c41-8a5b-4c3f-b1e6-2f9a0d7c5b18';

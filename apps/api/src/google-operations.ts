@@ -92,12 +92,10 @@ export function registerGoogleOperations(
       tags: ['Google operations'],
       params: json(params),
       ...(body ? { body: json(body) } : {}),
-      // Keep response documents outside the validator map to preserve existing JSON serialization.
       response: { 200: z.toJSONSchema(output, { target: 'openapi-3.0', io: 'input' }) },
     });
     const base = '/workspaces/:workspaceId/google-workspace/operations';
     const fileRequests = new Map<FastifyRequest, AbortController>();
-    // Capacity is enforced per integration by the operations service; this hook only ties each read to its request lifetime.
     const reserveFileRead = async (request: FastifyRequest, reply: FastifyReply) => {
       const controller = new AbortController();
       fileRequests.set(request, controller);

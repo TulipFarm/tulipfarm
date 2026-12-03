@@ -91,14 +91,12 @@ test('integration status recovery and Google review lifecycle', { timeout: 480_0
     let status = 200;
     let json;
     const path = url.pathname;
-    // #352 records each signed-in visit; it is not a Google write.
     if (path === '/v1/user/visit')
       return route.fulfill({
         status: 200,
         json: { firstSession: false },
         headers: { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' },
       });
-    // The shell marks the workspace last used since cloud a5272032 (#972), workspace.tsx:358; it is not a Google write either.
     if (request.method() === 'PUT' && path.endsWith('/last-used'))
       return route.fulfill({
         status: 204,
@@ -173,7 +171,6 @@ test('integration status recovery and Google review lifecycle', { timeout: 480_0
       status = faults.github;
       json = status === 200 ? { configured: true, accounts: [] } : { error: 'account-unavailable' };
     } else if (path.endsWith('/integrations')) json = { integrations: [] };
-    // The directory lists ChatGPT and Claude plans with the apps.
     else if (path.endsWith('/chatgpt/connection')) json = { connections: [] };
     else if (path.endsWith('/claude/connection')) json = { connections: [], deviceSignIn: false };
     else if (path.endsWith('/atlassian/accounts')) json = { accounts: [], providers: [] };
@@ -190,14 +187,12 @@ test('integration status recovery and Google review lifecycle', { timeout: 480_0
     });
   });
   const review = page.getByRole('region', { name: 'Exact Google action review', exact: true });
-  // Cloud google/proposals.tsx:150 (51d9a255 #1053) renamed the consent to point at Details.
   const checkbox = review.getByRole('checkbox', {
     name: 'I reviewed Details and authorize this exact change',
     exact: true,
   });
   const approve = review.getByRole('button', { name: 'Approve exact Google action', exact: true });
   const statusErrors = page.locator('main [role=alert]');
-  // Each Google app has its own page; the account, heartbeat and action review live on its Accounts tab.
   const main = page.getByRole('main');
   const accountsTab = (target = page) => target.getByRole('tab', { name: 'Accounts', exact: true });
   async function account(target = page) {
@@ -206,7 +201,6 @@ test('integration status recovery and Google review lifecycle', { timeout: 480_0
     if ((await tab.getAttribute('aria-selected')) !== 'true') await tab.click();
   }
   const listRow = app => page.getByRole('listitem').filter({ has: page.getByRole('link', { name: app, exact: true }) });
-  // Your apps lists what's connected; apps not connected, or not checked, are under Browse.
   const show = view => page.getByRole('tab', { name: new RegExp(`^${view}`) }).click();
   async function focusRefresh() {
     const reads = [];
@@ -218,7 +212,6 @@ test('integration status recovery and Google review lifecycle', { timeout: 480_0
       )
         reads.push(request.url());
     };
-    // Let the page's own first reads settle, so only reads caused by focus are counted.
     await page.waitForLoadState('networkidle');
     page.on('request', observe);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -250,10 +243,8 @@ test('integration status recovery and Google review lifecycle', { timeout: 480_0
         .waitFor({ timeout: 30_000 });
       await page.getByRole('button', { name: 'Check again', exact: true }).waitFor({ timeout: 30_000 });
       assert.match(await statusErrors.innerText(), /Couldn’t check GitHub/);
-      // An app that couldn't be checked may still be connected, so it's listed with Connected.
       await show('Connected');
       await listRow('GitHub').getByText('Couldn’t check', { exact: true }).waitFor();
-      // A connected app's row names the account it uses.
       for (const app of ['Gmail', 'Google Calendar', 'Google Drive', 'Google Sheets', 'Google Docs', 'Google Slides']) {
         assert.equal(await listRow(app).getByText('qa@example.test', { exact: true }).count(), 1);
         assert.equal(
@@ -347,7 +338,6 @@ test('integration status recovery and Google review lifecycle', { timeout: 480_0
         await checkbox.uncheck();
         await checkbox.check();
         assert.equal(await approve.isEnabled(), true);
-        // The compact review names its payload disclosure Details since cloud 51d9a255 (#1053), src/features/google/proposals.tsx.
         await review.getByRole('button', { name: 'Details', exact: true }).click();
         await checkReview();
         assert.deepEqual(writes, []);
@@ -396,7 +386,6 @@ test('integration status recovery and Google review lifecycle', { timeout: 480_0
         ),
         page.evaluate(() => window.dispatchEvent(new Event('tulipfarm:workspace-access-changed'))),
       ]);
-      // The first 503 is retried; check the review once the refresh has failed.
       await main.getByText(/Could not refresh workspace access/).waitFor();
       assert.equal(await review.isVisible(), true, 'Workspace 503 must not unmount the exact action review');
       assert.equal(await checkbox.isChecked(), true);
@@ -491,7 +480,6 @@ test('integration status recovery and Google review lifecycle', { timeout: 480_0
       assert.equal(await approve.isDisabled(), true);
       await checkbox.check();
       await approve.click();
-      // A document create is a file save, labelled by cloud 51d9a255 (#1053), src/features/google/action-state.ts:12.
       await page.getByRole('button', { name: 'Save approved action to Google', exact: true }).waitFor();
       assert.deepEqual(writes, [
         {
@@ -550,8 +538,6 @@ test('integration status recovery and Google review lifecycle', { timeout: 480_0
       await account(page);
       assert.equal(await checkbox.isChecked(), true);
       assert.equal(await approve.isDisabled(), true);
-      // The status alert offers Check again once every retry of the catalog read has failed. The fault stays until
-      // then, so a slow retry cannot succeed first.
       const checkAgain = main.getByRole('button', { name: 'Check again', exact: true });
       await checkAgain.waitFor({ timeout: 60_000 });
       faults.google = 200;
@@ -619,7 +605,6 @@ test('integration status recovery and Google review lifecycle', { timeout: 480_0
         faults.shell = 503;
         await page.goto('about:blank');
         await page.goto(`${origin}/qa-integrations/integrations/google-calendar?tab=accounts`);
-        // The workspace read retries a 503 with backoff before the route gives up.
         await page.getByRole('heading', { name: 'Could not open TulipFarm', exact: true }).waitFor({ timeout: 60_000 });
         assert.equal(await review.count(), 0);
         await openFreshReview();
@@ -631,7 +616,6 @@ test('integration status recovery and Google review lifecycle', { timeout: 480_0
           .getByRole('navigation', { name: 'Workspace navigation', exact: true })
           .getByRole('link', { name: 'Agents', exact: true })
           .click();
-        // Other workspace pages keep the last admitted workspace during a temporary failure and say so.
         await page
           .getByRole('region', { name: 'Connection', exact: true })
           .getByText(/Reconnecting to TulipFarm\. You're seeing your last loaded workspace\./)

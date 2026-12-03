@@ -20,7 +20,6 @@ export function workspaceNames(id: string) {
   };
 }
 
-/** Inverts workspaceNames(id).schema. */
 export function workspaceIdFromSchema(schema: string) {
   const hex = /^ws_([0-9a-f]{32})$/.exec(schema)?.[1];
   if (!hex) throw new Error('Not a workspace schema');

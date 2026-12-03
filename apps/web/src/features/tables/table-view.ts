@@ -27,14 +27,12 @@ export {
   type TableRowsSearch,
 } from './table-search.ts';
 
-/** The table package's view of a definition. It differs from the web schema only by branded IDs. */
 export type QueryDefinition = Pick<CoreDefinition, 'fields'>;
 export const queryDefinition = (definition: TableDefinition['definition']) => definition as unknown as QueryDefinition;
 type Definition = QueryDefinition;
 type Field = Definition['fields'][number];
 
 export type ViewSort = { fieldId: string; direction: 'asc' | 'desc' };
-/** The applied, shareable query state of a table page. Drafts in the editors are separate. */
 export type TableView = {
   where: string;
   search?: string | undefined;
@@ -86,7 +84,6 @@ function legacyWhere(search: TableRowsSearch, definition: Definition) {
   }
 }
 
-/** RSQL that finds the row holding these unique-key values, or '' when a value can't be written as a filter. */
 export function uniqueKeyWhere(
   definition: Definition,
   fieldIds: string[],
@@ -123,7 +120,6 @@ export function uniqueKeyWhere(
   }
 }
 
-/** The applied view for a URL. Old single sort/filter links are migrated; fields this table cannot use are left out. */
 export function tableView(search: TableRowsSearch, definition: Definition): TableView {
   const field = (id: string) => definition.fields.find(item => item.id === id);
   const ids = (text: string | undefined) => (text ? text.toLowerCase().split(',') : []);
@@ -171,7 +167,6 @@ const usableGroups = (search: TableRowsSearch, definition: Definition) =>
     return !!target && sortable(target);
   });
 
-/** Why a link's grouping can't run: too many or repeated fields. Such links show no summary until the grouping is fixed. */
 export function groupLink(search: TableRowsSearch) {
   const groups = linkGroups(search);
   if (new Set(groups).size < groups.length)
@@ -181,12 +176,10 @@ export function groupLink(search: TableRowsSearch) {
   return null;
 }
 
-/** The grouping that fixes an invalid link: its first distinct fields this table can group by, up to the limit. */
 export function fixedGroups(search: TableRowsSearch, definition: Definition) {
   return [...new Set(usableGroups(search, definition))].slice(0, queryLimits.groupBy);
 }
 
-/** URL changes for a new applied view. Old single sort/filter keys are always cleared once the user changes the view. */
 export function viewSearch(view: TableView): Partial<TableRowsSearch> {
   return {
     where: view.where || undefined,
@@ -210,7 +203,6 @@ export function viewSearch(view: TableView): Partial<TableRowsSearch> {
 export const summarized = (view: TableView) => view.groupBy.length > 0 || view.metrics.length > 0;
 export const narrowed = (view: TableView) => !!view.where || !!view.search;
 
-/** The server request for an applied view. Cursors travel unchanged inside the options. */
 export function viewRequest(view: TableView, after?: string): TableQueryRequest {
   const common = { version: 2 as const, ...(view.search ? { search: view.search } : {}), ...(after ? { after } : {}) };
   return summarized(view)
@@ -236,7 +228,6 @@ export function viewRequest(view: TableView, after?: string): TableQueryRequest 
       };
 }
 
-/** Builder state keeps unfinished conditions so switching modes never drops what a user typed. */
 export type DraftRule = { key: string; kind: 'rule'; fieldId: string; op: QueryOp; values: string[] };
 export type DraftGroup = { key: string; kind: 'all' | 'any'; nodes: DraftNode[] };
 export type DraftNode = DraftRule | DraftGroup;
@@ -257,7 +248,6 @@ export function toDraft(node: QueryNode | null): DraftGroup {
   return draft.kind === 'all' ? draft : { key: draftKey(), kind: 'all', nodes: [draft] };
 }
 
-/** Incomplete conditions become issues keyed by draft node, never silently removed. */
 export function fromDraft(
   definition: Definition,
   root: DraftGroup,
@@ -309,7 +299,6 @@ function findRule(node: DraftNode, fieldId: string | undefined): DraftRule | nul
 export const draftRules = (node: DraftNode): number =>
   node.kind === 'rule' ? 1 : node.nodes.reduce((total, child) => total + draftRules(child), 0);
 
-/** Parses RSQL locally for switching to Filters. Linked-row names need the server, so they are reported instead of guessed. */
 export function rsqlToDraft(definition: Definition, text: string): { draft: DraftGroup } | { issues: QueryIssue[] } {
   try {
     return { draft: toDraft(parseRsql(definition, text)) };
@@ -327,7 +316,6 @@ export function draftToRsql(
 }
 export { metricFunctions };
 
-/** Options have no stored color yet, so common workflow words choose a badge tone and other labels stay neutral. */
 export type OptionTone = 'info' | 'warning' | 'success' | 'destructive' | 'outline' | 'ghost' | 'secondary';
 const optionTones: [RegExp, OptionTone][] = [
   [/\b(urgent|critical|high|blocked|failed|overdue|rejected|cancell?ed)\b/, 'destructive'],
@@ -343,12 +331,10 @@ export const optionTone = (label: string): OptionTone => {
   return optionTones.find(([pattern]) => pattern.test(words))?.[1] ?? 'secondary';
 };
 
-/** Also the fixed order of the view tabs and the add-view menu. */
 export const layoutIds = ['table', 'list', 'board', 'chart', 'timeline'] as const;
 export type Layout = (typeof layoutIds)[number];
 export type SearchMode = 'text' | 'ai' | 'rsql';
 const layoutKey = (tableId: string) => `tulipfarm.tables.layout.${tableId}`;
-/** A link's layout wins; otherwise the last layout chosen for this table on this browser. */
 export function storedLayout(tableId: string): Layout | undefined {
   try {
     const value = window.localStorage.getItem(layoutKey(tableId));
@@ -360,20 +346,15 @@ export function storedLayout(tableId: string): Layout | undefined {
 export function storeLayout(tableId: string, layout: Layout) {
   try {
     window.localStorage.setItem(layoutKey(tableId), layout);
-  } catch {
-    /* Storage can be disabled by the browser. */
-  }
+  } catch {}
 }
 
 const openKey = (tableId: string) => `tulipfarm.tables.views.${tableId}`;
 export const defaultOpenLayouts: Layout[] = ['table', 'list', 'board'];
 export const openLayoutLimit = 3;
-/** Puts the current view first and keeps the most recent views up to the limit. */
 export const recentLayouts = (current: Layout, open: Layout[]): Layout[] =>
   [current, ...open.filter(id => id !== current)].slice(0, openLayoutLimit);
-/** The open views in the fixed layout order, so choosing a view never moves a tab. */
 export const tabLayouts = (open: Layout[]): Layout[] => layoutIds.filter(id => open.includes(id));
-/** The views open as tabs for this table on this browser, most recently used first. */
 export function storedOpenLayouts(tableId: string): Layout[] {
   try {
     const value: unknown = JSON.parse(window.localStorage.getItem(openKey(tableId)) ?? 'null');
@@ -387,15 +368,12 @@ export function storedOpenLayouts(tableId: string): Layout[] {
 export function storeOpenLayouts(tableId: string, open: Layout[]) {
   try {
     window.localStorage.setItem(openKey(tableId), JSON.stringify(open));
-  } catch {
-    /* Storage can be disabled by the browser. */
-  }
+  } catch {}
 }
 
 const topNodes = (node: QueryNode | null) => (!node ? [] : node.kind === 'all' ? node.nodes : [node]);
 const countNodes = (node: QueryNode): number =>
   node.kind === 'rule' ? 1 : node.nodes.reduce((total, child) => total + countNodes(child), 0);
-/** Top-level AND conditions become chips. OR and nested groups are only edited in Advanced, so they show as one summary chip. */
 export type FilterChips = { kind: 'chips'; rules: QueryRule[] } | { kind: 'advanced'; conditions: number };
 export function filterChips(definition: Definition, where: string): FilterChips {
   let node: QueryNode | null;
@@ -417,14 +395,12 @@ export function rulesWhere(definition: Definition, rules: QueryRule[]): string {
   );
 }
 
-/** Boards group by one single-select field. Each column is the applied search plus that column's option. */
 export const boardFields = (definition: Definition) =>
   definition.fields.filter(field => field.kind === 'single-select');
 export const boardField = (definition: Definition, id: string | undefined) => {
   const fields = boardFields(definition);
   return fields.find(field => field.id === id) ?? fields[0];
 };
-/** Timelines place rows on a date or timestamp field. */
 export const timelineFields = (definition: Definition) =>
   definition.fields.filter(field => field.kind === 'date' || field.kind === 'timestamp');
 
@@ -445,13 +421,11 @@ const optionRule = (fieldId: string, optionId: string | null): QueryRule => ({
 });
 const sameRule = (a: QueryRule, b: QueryRule) =>
   a.fieldId === b.fieldId && a.op === b.op && a.values.join() === b.values.join();
-/** Whether the applied filter has this option of a choice field as one of its chips. */
 export function optionFiltered(definition: Definition, where: string, fieldId: string, optionId: string | null) {
   const chips = filterChips(definition, where);
   const rule = optionRule(fieldId, optionId);
   return chips.kind === 'chips' && chips.rules.some(item => sameRule(item, rule));
 }
-/** Adds a chip for one option of a choice field, replacing the field's other option chip, or removes it when already applied. */
 export function toggleOptionWhere(definition: Definition, where: string, fieldId: string, optionId: string | null) {
   const chips = filterChips(definition, where);
   if (chips.kind === 'advanced') return columnWhere(definition, where, fieldId, optionId);
@@ -485,7 +459,6 @@ export const boardColumnRequest = (
   options: { version: 2, ...(view.search ? { search: view.search } : {}), mode: 'rows', sort: view.sort, limit: 20 },
 });
 
-/** RFC 4180 quoting. Leading formula characters, other than in plain numbers, are prefixed so spreadsheets show the text instead of running it. */
 export function csvCell(value: string): string {
   const safe = /^[=+\-@\t\r]/.test(value) && !/^-?\d+(\.\d+)?$/.test(value) ? `'${value}` : value;
   return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;

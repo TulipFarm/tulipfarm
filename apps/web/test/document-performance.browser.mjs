@@ -1,4 +1,3 @@
-// browser-tests: run alone, since it measures timings that other tests running beside it would slow.
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -183,7 +182,6 @@ try {
         : null;
       if (fixture.ready === 'markdown') {
         assert.equal(await dialog.getByRole('table').count(), 200);
-        // sprout FileContent (file-viewer.js TextFile) labels the markdown toggle Show source / Show formatted.
         await dialog.getByRole('button', { name: 'Show source', exact: true }).click();
         assert.match(await dialog.locator('pre').textContent(), /## Document section 200/);
         await dialog.getByRole('button', { name: 'Show formatted', exact: true }).click();

@@ -3,7 +3,6 @@ import type { createCodingRunActivities, TaskCodingRunWorkflowInput } from './co
 
 type Activities = ReturnType<typeof createCodingRunActivities>;
 
-// A run has 30 minutes of its own; the activity also allows for starting the machine and saving the diff.
 const { runCodingRun, runTaskCodingRun } = proxyActivities<Activities>({
   startToCloseTimeout: '40 minutes',
   heartbeatTimeout: '2 minutes',
@@ -14,7 +13,6 @@ const { interruptCodingRun, interruptTaskCodingRun } = proxyActivities<Activitie
   retry: { maximumAttempts: 5, initialInterval: '2 seconds' },
 });
 
-/** Runs one approved coding run. If its worker stops, the run is marked interrupted so the chat continues. */
 export async function codingRun(workspaceId: string, runId: string) {
   try {
     await runCodingRun(workspaceId, runId);
@@ -24,7 +22,6 @@ export async function codingRun(workspaceId: string, runId: string) {
   }
 }
 
-/** Runs one saved-agent `coding.run` call outside the short task-step timeout and wakes the task when done. */
 export async function taskCodingRun(input: TaskCodingRunWorkflowInput) {
   try {
     await runTaskCodingRun(input);

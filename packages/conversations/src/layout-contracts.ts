@@ -34,7 +34,6 @@ export const layoutCompatibility = Object.freeze({ minimum: 67 });
 const workspaceFileEmbed = z.strictObject({ kind: z.literal('workspace-file'), fileId: id });
 const workflowEmbed = z.strictObject({ kind: z.literal('workflow'), reference: workflowReferenceSchema });
 
-/** An existing TulipFarm card, referenced by the ID of the record that owns it. The viewer's own permissions apply. */
 export const embedReferenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('plan'), planId: id }),
   z.strictObject({ kind: z.literal('schema'), proposalId: id }),
@@ -60,16 +59,12 @@ const Embed = defineComponent({
 });
 
 export const tulipfarmCatalogId = 'tulipfarm/chat@2';
-/** The catalog of every layout surface. TulipFarm's own parts come from `tulipfarmCatalog` and name it with `@catalogId`. */
 export const layoutSurfaceCatalogId = sproutCatalog.id;
 
-/** Functions the agent runs for the browser, answered by the layout function endpoint. */
 export const agentFunctionNames = ['searchRows', 'listMembers'] as const;
 export type AgentFunctionName = (typeof agentFunctionNames)[number];
-/** Functions the agent asks the browser to run on the live reply. */
 export const screenActionNames = ['openInCanvas', 'focusComponent'] as const;
 export type ScreenActionName = (typeof screenActionNames)[number];
-/** Most items a lookup function returns. */
 export const agentFunctionItemLimit = 50;
 
 export const searchRowsArgsSchema = z.strictObject({
@@ -77,7 +72,6 @@ export const searchRowsArgsSchema = z.strictObject({
   query: dynamicStringSchema.optional(),
 });
 export const listMembersArgsSchema = z.strictObject({ query: dynamicStringSchema.optional() });
-/** Resolved arguments, as the browser sends them in `callAgentFunction`. */
 export const agentFunctionArgsSchemas = {
   searchRows: z.strictObject({ tableId: id, query: z.string().max(200).optional() }),
   listMembers: z.strictObject({ query: z.string().max(200).optional() }),
@@ -119,12 +113,10 @@ export const tulipfarmCatalog = defineCatalog({
     }),
   },
 });
-/** Every catalog a layout may use, for checking and drawing. */
 export const layoutCatalogs = [sproutCatalog, tulipfarmCatalog] as const;
 
 export const layoutProtocol = a2uiProtocol;
 export const layoutVersion = a2uiVersion;
-/** The event a follow-up button sends: its `userMessage` becomes the person's next message. */
 export const followUpActionName = 'follow_up';
 export const followUpAction = (userMessage: string) => ({ event: { name: followUpActionName, userMessage } });
 
@@ -133,15 +125,12 @@ const actionContextSchema = z
   .record(z.string(), z.unknown())
   .refine(value => bytes(JSON.stringify(value)) <= layoutActionContextLimit, 'Action values exceed 8 KiB');
 export const layoutActionLabelsLimit = 4096;
-/** What the person saw for chosen values, such as a deal's name for its row ID. Shown in place of the value; the value stays the record. */
 const actionLabelsSchema = z
   .record(z.string(), z.string().max(1000))
   .refine(value => bytes(JSON.stringify(value)) <= layoutActionLabelsLimit, 'Action labels exceed 4 KiB');
-/** A person's use of a button in an assistant reply. The reply's surface ID is its message ID. */
 export const layoutActionRequestSchema = z
   .strictObject({
     commandId: id,
-    /** The ID of the person's message the action sends. */
     sentMessageId: id,
     surfaceId: id,
     name: z.string().trim().min(1).max(100),
@@ -155,7 +144,6 @@ export const layoutActionRequestSchema = z
     'Every label must name an action value',
   );
 export type LayoutActionRequest = z.infer<typeof layoutActionRequestSchema>;
-/** The stored action, beside the `userMessage` text it sent. `messageId` is the reply that drew the button. */
 export const layoutActionSchema = z.strictObject({
   messageId: id,
   name: z.string(),
@@ -168,7 +156,6 @@ export const layoutActionResultSchema = z.object({ messageId: id, turnId: id, se
 
 export const layoutPlacementSchema = z.enum(['chat', 'canvas']);
 export type LayoutPlacement = z.infer<typeof layoutPlacementSchema>;
-/** Layout limits (PRODUCT 7). */
 export const layoutLimits = { ...defaultSurfaceLimits, bytes: 262144 };
 const maxSummary = 2000;
 const maxText = 65536;
@@ -176,10 +163,6 @@ const encoder = new TextEncoder();
 const bytes = (value: string) => encoder.encode(value).length;
 
 const slackBlock = z.record(z.string(), z.unknown());
-/**
- * A reply laid out for Slack: Block Kit blocks with server action IDs, an optional Markdown report for a Slack canvas,
- * and the modals its buttons open. The worker checks the blocks against Block Kit; the web shows the A2UI copy.
- */
 export const slackLayoutSchema = z.strictObject({
   blocks: z.array(slackBlock).min(1).max(50),
   report: z.string().min(1).max(60_000).optional(),
@@ -197,14 +180,12 @@ export const slackLayoutSchema = z.strictObject({
 });
 export type SlackLayout = z.infer<typeof slackLayoutSchema>;
 
-/** One function the browser runs on the live reply, such as opening it in Canvas. */
 export const screenActionSchema = z.strictObject({
   name: z.enum(screenActionNames),
   componentId: identifierSchema.optional(),
 });
 export type ScreenAction = z.infer<typeof screenActionSchema>;
 
-/** What the model sends as `reply.render` arguments. The worker adds the protocol, catalog and surface ID. */
 export const replyRenderInputSchema = z.strictObject({
   placement: layoutPlacementSchema,
   title: z.string().trim().min(1).max(120),
@@ -222,12 +203,10 @@ export const layoutSchema = z.strictObject({
   summary: z.string().min(1).max(maxSummary),
   messages: z.array(surfaceMessageSchema).min(1).max(64),
   slack: slackLayoutSchema.optional(),
-  /** Set when the model's layout failed its checks and this one-Text layout replaced it. */
   notice: z.literal('layout-failed').optional(),
 });
 export type Layout = z.infer<typeof layoutSchema>;
 
-/** Links use HTTP, HTTPS or mailto. Nothing is loaded from a URL, so Markdown images are refused. */
 export function layoutAllowUrl(url: string, kind: 'link' | 'image') {
   if (kind === 'image') return false;
   try {
@@ -239,7 +218,6 @@ export function layoutAllowUrl(url: string, kind: 'link' | 'image') {
 
 export type LayoutCheck = { ok: true; layout: Layout } | { ok: false; errors: SurfaceError[] };
 
-/** The one check for a layout, used by the worker, the API and the browser. */
 export function checkLayout(value: unknown, surfaceId?: string): LayoutCheck {
   const parsed = layoutSchema.safeParse(value);
   if (!parsed.success)
@@ -268,7 +246,6 @@ export function checkLayout(value: unknown, surfaceId?: string): LayoutCheck {
   return errors.length ? { ok: false, errors } : { ok: true, layout: parsed.data };
 }
 
-/** Builds a checked layout from `reply.render` arguments for the reply with this message ID. */
 export function layoutFromReply(input: ReplyRenderInput, surfaceId: string): LayoutCheck {
   const { screenActions: _screenActions, ...rest } = input;
   const messages = input.messages.map(message =>
@@ -283,10 +260,6 @@ export function layoutFromReply(input: ReplyRenderInput, surfaceId: string): Lay
   return checkLayout({ protocol: layoutProtocol, ...rest, messages }, surfaceId);
 }
 
-/**
- * The value of JSON text cut off mid-stream: everything up to the last closed object, array or string value, with the
- * open containers closed. Unfinished keys, numbers and strings are dropped. Returns `undefined` when nothing is complete.
- */
 export function partialJson(text: string): unknown {
   const stack: string[] = [];
   let inString = false;
@@ -331,7 +304,6 @@ export function partialJson(text: string): unknown {
 
 export type LayoutPreview = { placement?: LayoutPlacement; title?: string; messages: unknown[] };
 
-/** What streamed `reply.render` arguments show so far, drawn on `surfaceId` while the reply has no message ID yet. */
 export function layoutPreview(json: string, surfaceId: string): LayoutPreview | undefined {
   const value = partialJson(json);
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
@@ -352,7 +324,6 @@ export function layoutPreview(json: string, surfaceId: string): LayoutPreview | 
   return { ...(placement.success ? { placement: placement.data } : {}), ...(title ? { title } : {}), messages };
 }
 
-/** A layout with one Text component, for replies written as plain text and for layouts that failed their checks. */
 export function textLayout(
   text: string,
   surfaceId: string,
@@ -429,7 +400,6 @@ export function packageInstallationLayout(link: MarketplacePackage, surfaceId: s
   };
 }
 
-/** Every component a layout's messages define, in message order. */
 export function layoutComponents(messages: readonly SurfaceMessage[]): A2uiComponent[] {
   return messages.flatMap(message =>
     'createSurface' in message
@@ -440,7 +410,6 @@ export function layoutComponents(messages: readonly SurfaceMessage[]): A2uiCompo
   );
 }
 
-/** Whether a button sends the person's input back to the agent as an action, other than a follow-up message. */
 export function layoutAwaitsInput(messages: readonly SurfaceMessage[]): boolean {
   return layoutComponents(messages).some(component => {
     const action = (component as { action?: unknown }).action;
@@ -450,7 +419,6 @@ export function layoutAwaitsInput(messages: readonly SurfaceMessage[]): boolean 
   });
 }
 
-/** The components of a layout's surface, by ID, after every update. */
 export function layoutComponentMap(layout: Layout) {
   return readSurface(layout.messages)?.components ?? new Map<string, A2uiComponent>();
 }
@@ -467,7 +435,6 @@ export function packagesInLayout(value: unknown): MarketplacePackage[] {
   });
 }
 
-/** The layout as plain text: the summary, then the surface. It is the copy, search and model-history text. */
 export function layoutText(layout: Layout): string {
   const surface = readSurface(layout.messages);
   const body = surface ? surfaceText(surface, [...layoutCatalogs]).trim() : '';
@@ -479,7 +446,6 @@ export function layoutText(layout: Layout): string {
   return `${text.slice(0, end)}…`;
 }
 
-/** The catalog description for the model. */
 export const layoutPromptSnippet = () => layoutCatalogs.map(catalog => promptSnippet(catalog)).join('\n\n');
 
 export const appsCatalogId = 'tulipfarm/apps@1';
@@ -487,11 +453,6 @@ export const appEmbedReferenceSchema = z.discriminatedUnion('kind', [workspaceFi
 export type AppEmbedReference = z.infer<typeof appEmbedReferenceSchema>;
 const { openUrl: _openUrl, ...appBasicFunctions } = sproutCatalog.functions;
 
-/**
- * The catalog of every app page surface: Sprout's components, workspace file and workflow cards, and the workspace
- * lookups. Pages are written from table content an agent read, so the catalog has nothing that runs script, applies
- * styles or loads or opens a URL.
- */
 export const appsCatalog = defineCatalog({
   id: appsCatalogId,
   title: 'TulipFarm apps',
@@ -509,15 +470,12 @@ A Button's action.event.name is the ID of an action the page declares, and its c
   functions: { ...appBasicFunctions, ...lookupFunctions },
 });
 
-/** App pages load and open no URLs: links and images in text are refused. */
 export const appAllowUrl = (_url: string, _kind: 'link' | 'image') => false;
 
-/** One app page surface as stored: a `createSurface`, then optional `updateComponents`. Data comes from the page's sources. */
 export const appSurfaceSchema = z.array(surfaceMessageSchema).min(1).max(64);
 
 export type AppSurfaceCheck = { ok: true; surface: Surface } | { ok: false; errors: SurfaceError[] };
 
-/** The catalog check for one app page surface, used by the worker, the API and the browser. */
 export function checkAppSurface(messages: readonly SurfaceMessage[], surfaceId: string): AppSurfaceCheck {
   const errors: SurfaceError[] = [];
   messages.forEach((message, index) => {

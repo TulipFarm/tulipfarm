@@ -11,10 +11,6 @@ export type PreviewStorage = {
   readonly runtime: Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
 };
 
-/**
- * Gateway dependencies from the environment, or null when previews are not configured. Storage is read late because
- * a host server may open its pools after it builds the gateway.
- */
 export function previewGatewayFromEnvironment(
   env: NodeJS.ProcessEnv,
   shellOrigin: string,

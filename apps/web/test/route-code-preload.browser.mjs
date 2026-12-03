@@ -6,8 +6,6 @@ import { preview } from 'vite';
 import { chromium } from 'playwright';
 import { createWorkspaceFixture } from './workspace.fixture.mjs';
 
-// Session-gated routes download their code while the session check is still pending,
-// and one page load makes exactly one session request.
 test('gated route code loads during the session check with one session request', async t => {
   const { workspace, session } = createWorkspaceFixture();
   const server = await preview({

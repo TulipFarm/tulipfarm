@@ -31,9 +31,7 @@ import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension, installCreditAccount } from '@tulipfarm/workspace-storage/credit-account';
 import { hostedCreditPricingExtension } from '../../workspace-storage/test/hosted-credit-pricing.mjs';
 
-// These tests assert workspace balances, so they fund work from the credit account as a billing extension would.
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
-// They also assert whole-credit charges, so usage is priced as a billing extension would.
 await registerExtension(hostedCreditPricingExtension, { app: 'worker', env: {} });
 
 const unavailable = {
@@ -164,7 +162,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         [activationId, agentId, revision, JSON.stringify(scope)],
       );
       await owner.query(`INSERT INTO ${table('tf_agent_teams')} (agent_id,team_id) VALUES ($1,$2)`, [agentId, teamId]);
-      // The owner invokes through an explicit team grant. Admin status grants no agent access.
       await owner.query(
         `INSERT INTO ${table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
         [membershipId, teamId],

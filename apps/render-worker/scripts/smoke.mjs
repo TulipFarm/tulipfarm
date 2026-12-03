@@ -1,6 +1,3 @@
-// Draws and prints the sample plan document with a local Chromium, without Temporal or object storage.
-// Run after `pnpm build`: node scripts/smoke.mjs [output.pdf]
-// Set CHROMIUM_EXECUTABLE_PATH to use a Chrome or Chromium other than Playwright's own.
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { model, stamp, timeZone } from '../../../packages/plan-documents/scripts/sample.mjs';

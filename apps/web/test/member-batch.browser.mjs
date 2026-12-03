@@ -37,7 +37,6 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
-  // Reads no longer refetch on window focus since cloud d900f18a (#301), src/lib/query/client.ts; another tab's invitation change refreshes the list.
   const invitationsChanged = () =>
     page.evaluate(
       ({ workspaceId, membershipId }) => {
@@ -140,7 +139,6 @@ try {
         contentType: 'application/json',
         body: await memberResponse.text(),
       });
-    // The shell's own reads (integration banner, Bud, recommendations, last-used) are not membership writes.
     const shell = shellRead(request.method(), path, workspace);
     if (shell)
       return route.fulfill({
@@ -167,9 +165,8 @@ try {
           };
     } else if (path.endsWith('/governance')) json = snapshot;
     else if (path.endsWith('/invitations') && request.method() === 'GET') {
-      status = listFails ? 503 : 200; // The API filters invitations before pagination since cloud b68e3b61 (#899), src/features/governance/invitations.ts:29.
+      status = listFails ? 503 : 200;
       const params = new URL(request.url()).searchParams;
-      // The Members table asks only for open invites: the ones people haven't accepted or had revoked.
       assert.equal(params.get('open'), 'true');
       json = listFails
         ? { error: 'unavailable' }
@@ -271,7 +268,6 @@ try {
   await page.getByText('bob@example.com', { exact: true }).waitFor();
   assert.equal(await page.getByText('ada@example.com', { exact: true }).count(), 0);
   await search.fill('');
-  // Only admin: Ada's own role can't be dropped, and the table says why.
   await page.getByText('Only admin', { exact: true }).waitFor();
   await actions('Bob').click();
   await page.getByRole('menuitem', { name: 'Make Bob an admin', exact: true }).click();
@@ -289,7 +285,6 @@ try {
   await confirm.getByRole('button', { name: 'Remove from workspace', exact: true }).click();
   await confirm.waitFor({ state: 'hidden' });
   assert.equal(snapshot.members.length, 1);
-  // The pending invite is a row of its own, with its expiry.
   await page.getByText('renew@example.com', { exact: true }).waitFor();
   await page.getByText('Pending', { exact: true }).waitFor();
 
@@ -381,14 +376,12 @@ try {
   await confirm.getByRole('button', { name: 'Revoke invite', exact: true }).click();
   await confirm.waitFor({ state: 'hidden' });
   await status.getByText('Revoked the invite for first@example.com. Their link no longer works.').waitFor();
-  // A revoked invite leaves the person in Members without an account.
   const first = table.getByRole('row').filter({ has: page.getByText('first@example.com', { exact: true }) });
   await first.getByText('No account', { exact: true }).waitFor();
   assert.equal(await first.getByText('Pending', { exact: true }).count(), 0);
   const pendingInvitation = items.find(item => item.email === 'pending@example.com');
   pendingInvitation.status = 'consumed';
   pendingInvitation.canCopy = false;
-  // Accepting links their Members row to the new account, so they show once, as active.
   const joinedId = randomUUID();
   snapshot.members.push({
     id: joinedId,
@@ -421,7 +414,6 @@ try {
   await input.fill('denied@example.com, stopped@example.com, never@example.com,');
   dropAccess = true;
   await form.getByRole('button', { name: 'Invite 3 people', exact: true }).click();
-  // Reads retry 5xx before showing an error (cloud src/lib/query/policy.ts:15); recover only after the error is shown.
   await page.getByRole('button', { name: 'Try again', exact: true }).waitFor({ timeout: 60_000 });
   assert.equal(attempts.filter(command => command.email === 'never@example.com').length, 0);
   ownFails = false;

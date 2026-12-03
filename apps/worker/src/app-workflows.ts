@@ -36,7 +36,6 @@ const {
   retry: { maximumAttempts: 10, initialInterval: '2 seconds' },
 });
 
-// Each call bounds the host's own retries below these timeouts, then fails the operation itself.
 const { provisionAppServer, provisionDraftHost } = proxyActivities<AppServerActivities>({
   startToCloseTimeout: '7 minutes',
   heartbeatTimeout: '30 seconds',
@@ -49,7 +48,6 @@ const { switchAppServer } = proxyActivities<AppServerActivities>({
   retry: { maximumAttempts: 3, initialInterval: '5 seconds' },
 });
 
-/** Started as `app-build-<buildId>`. */
 export async function appBuild(input: AppInput & { readonly buildId: string }) {
   return (await buildApp(input)).status;
 }
@@ -69,17 +67,14 @@ async function release(input: AppInput & { readonly operationId: string }) {
   return switched.status;
 }
 
-/** Started as `app-publish-<appId>-<operationId>`. */
 export async function appPublish(input: AppInput & { readonly operationId: string }) {
   return release(input);
 }
 
-/** Started as `app-rollback-<appId>-<operationId>`. */
 export async function appRollback(input: AppInput & { readonly operationId: string }) {
   return release(input);
 }
 
-/** Started as `app-edge-<appId>-<edgeVersion>` after a stop, resume or rename. */
 export async function appProjectEdge(input: AppInput & { readonly appId: string }) {
   await projectAppEdge(input);
 }
@@ -88,7 +83,6 @@ async function retire(appId: string, hostRef: string | null) {
   if (hostRef !== null) await removeAppHost({ appId, hostRef });
 }
 
-/** Brings up the operation's host, records it, switches the endpoint to it, then the live release. */
 async function serve(input: AppInput & { readonly operationId: string }) {
   const target = await prepareAppServer(input);
   if (!target) return 'ended';
@@ -120,25 +114,18 @@ async function serve(input: AppInput & { readonly operationId: string }) {
   return switched.status;
 }
 
-/** Started as `app-publish-<appId>-<operationId>` for a release that runs a server. */
 export async function appServerPublish(input: AppInput & { readonly operationId: string }) {
   return serve(input);
 }
 
-/** Started as `app-rollback-<appId>-<operationId>` for a release that runs a server. */
 export async function appServerRollback(input: AppInput & { readonly operationId: string }) {
   return serve(input);
 }
 
-/** Started as `app-resize-<appId>-<operationId>`. Brings up the live release at the new size. */
 export async function appServerResize(input: AppInput & { readonly operationId: string }) {
   return serve(input);
 }
 
-/**
- * Started as `app-draft-host-<appId>-<generation>` when an editor opens a server app's draft. Brings up a host that runs
- * the draft and records it; a newer start or a failure in between removes the host again.
- */
 export async function appDraftHost(input: AppInput & { readonly appId: string; readonly generation: number }) {
   const giveUp = async () => {
     await failDraftHost({ ...input, message: 'The app server could not start. Try again.' });

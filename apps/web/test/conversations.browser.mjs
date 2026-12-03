@@ -110,7 +110,6 @@ try {
           hasGitHubProposals: false,
         };
       };
-      // Loaded list and history windows are re-read in one POST since cloud 26c5e10b (#1007), features/chat/conversation-api.ts:176 and :210.
       if (method === 'POST' && suffix === '/pages') {
         const body = request.postDataJSON();
         status = listStatus;
@@ -304,7 +303,6 @@ try {
   assert.equal(await page.getByLabel('Message', { exact: true }).innerText(), 'Hello 🌱');
   dropWrite = true;
   await page.getByRole('button', { name: 'Send message', exact: true }).dblclick();
-  // The message is sent only after its chat is created, so a lost create response leaves it certainly unsent.
   await page.getByText("Your message hasn't been sent. Try again.", { exact: true }).waitFor();
   const createRequest = writes[0];
   const chatId = chats[0].id;
@@ -384,7 +382,6 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Remove notes.txt' }).click();
-  // Editor keys keep ProseMirror's state in step; a DOM fill('') can empty the text while the draft stays dirty.
   await page.getByLabel('Message', { exact: true }).focus();
   await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.press('Backspace');
@@ -392,7 +389,6 @@ try {
   const history = messages.get(chatId);
   history[0].tools = [{ id: randomUUID(), tool: 'tables.list', status: 'running' }];
   await notifyChange(page, workspace.id, userId, 'detail', chatId);
-  // Transcript activity stays collapsed until opened (cloud 856d6a73, #1026).
   const toolActivity = page.locator('[data-slot="tool-activity"]').first();
   const openToolActivity = async () => {
     if (!(await page.getByRole('list', { name: 'Tool activity' }).isVisible()))
@@ -410,13 +406,11 @@ try {
     { id: randomUUID(), tool: 'web.fetch', status: 'failed' },
   );
   await notifyChange(page, workspace.id, userId, 'detail', chatId);
-  // The fixture viewer is an admin, who already holds every table permission.
   await openToolActivity();
   await page
     .getByText('Access denied. As a workspace admin you already have every table permission', { exact: false })
     .waitFor();
   assert.match(await page.getByRole('list', { name: 'Tool activity' }).textContent(), /Completed/);
-  // Cloud baac8cab (#1001) labels a failed page read by its outcome (tool-labels.tsx:50).
   await page.getByRole('list', { name: 'Tool activity' }).getByText('Page read failed', { exact: true }).waitFor();
   await page
     .getByRole('list', { name: 'Tool activity' })
@@ -454,7 +448,6 @@ try {
   await page.getByRole('button', { name: 'Stop reply' }).click();
   await page.getByText('You stopped this reply', { exact: true }).waitFor();
   assert.equal(writes.at(-1).body.expectedGeneration, 1);
-  // Text streamed before the stop stays as a partial reply, which then carries the stopped note.
   history.push({
     id: randomUUID(),
     sequence: history.length + 1,
@@ -484,7 +477,6 @@ try {
   assert.equal(await page.locator('main header').count(), 1, 'The chat title and navigation share a single top bar');
   await chatAction('Archive chat');
   await page.getByText('This chat is archived.', { exact: false }).waitFor();
-  // Leaving while the write is still saving asks to keep editing, so wait for it to settle.
   await page.getByText('Saving your change…', { exact: true }).waitFor({ state: 'detached' });
   await openChatList(page);
   await page.getByRole('heading', { name: 'Chats', exact: true }).waitFor();
@@ -585,12 +577,10 @@ try {
   writeStatus = 409;
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await page.getByRole('button', { name: 'Refresh before editing' }).click();
-  // A refreshed send puts its draft straight back in the composer; only other edits offer a review step.
   await page.getByRole('button', { name: 'Refresh before editing' }).waitFor({ state: 'detached' });
   assert.equal(await page.getByRole('button', { name: 'Review retained input' }).count(), 0);
   assert.equal(await page.getByLabel('Message', { exact: true }).innerText(), 'Retain my draft');
   writeStatus = 200;
-  // Editor keys keep ProseMirror's state in step; a DOM fill('') can empty the text while the draft stays dirty.
   await page.getByLabel('Message', { exact: true }).focus();
   await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.press('Backspace');
@@ -611,7 +601,6 @@ try {
   await page.getByLabel('Chat title', { exact: true }).fill('Long title '.repeat(4));
   await page.getByRole('button', { name: 'Save title' }).click();
   await page.getByRole('heading', { name: 'Long title '.repeat(4).trim(), exact: true }).waitFor();
-  // The heading shows the new title at once; leaving is blocked until the server confirms it and the form closes.
   await page.getByLabel('Chat title', { exact: true }).waitFor({ state: 'hidden' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
@@ -658,7 +647,6 @@ try {
     true,
     'Chat rows fill their reading column',
   );
-  // The activity time sits beside the title link and shows the day then the time (pages/workspace-chats.tsx:135-138).
   assert.equal(
     await page
       .getByRole('row')
@@ -681,7 +669,6 @@ try {
   await page.getByLabel('Message', { exact: true }).fill('A long draft\n'.repeat(30));
   const draftSendBox = await page.getByRole('button', { name: 'Send message', exact: true }).boundingBox();
   assert.ok(draftSendBox && draftSendBox.y + draftSendBox.height <= 844);
-  // Editor keys keep ProseMirror's state in step; a DOM fill('') can empty the text while the draft stays dirty.
   await page.getByLabel('Message', { exact: true }).focus();
   await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.press('Backspace');
@@ -775,12 +762,8 @@ try {
     }
   };
   const uncertain = later.getByText("We couldn't confirm whether this reply finished.", { exact: true });
-  // The live stream is unavailable here, but saved history still shows the reply running, so it is not reported
-  // unconfirmed.
   await advance(60_000);
   assert.equal(await uncertain.count(), 0, 'a reply the server reports as running is not unconfirmed');
-  // When history cannot be read either, the chat checks a few times, then says it is unsure instead of polling for
-  // ever.
   historyStatus = 503;
   await advance(45_000);
   await uncertain.waitFor();
@@ -815,8 +798,6 @@ try {
   history[1].turn.status = 'queued';
   await notifyChange(page, workspace.id, userId, 'detail', chatId);
   await page.getByRole('button', { name: 'Stop reply' }).waitFor();
-  // Only the API's own not-found answer means access changed. A 404 with another code, such as a route this
-  // deploy has not reached yet, keeps the loaded chat.
   historyStatus = 404;
   notFoundCode = 'not-found';
   const beforeOtherNotFound = historyRequests;
@@ -826,7 +807,6 @@ try {
   assert.equal(await page.getByRole('heading', { name: 'Personal chats unavailable' }).count(), 0);
   await page.getByText('🌱 olleH', { exact: true }).waitFor();
   notFoundCode = 'conversation-not-found';
-  // Pending replies are no longer polled indefinitely, so a change notice prompts the denied read.
   await notifyChange(page, workspace.id, userId, 'detail', chatId);
   await page.getByRole('heading', { name: 'Personal chats unavailable' }).waitFor();
   assert.equal(await page.getByText('🌱 olleH', { exact: true }).count(), 0);
@@ -861,9 +841,7 @@ try {
   await page.waitForURL(`${origin}/acme/chat/${attachmentChatId}`);
   assert.equal(chats.length, beforeAttachment + 1, 'Sending reuses the chat created for the attachment');
   assert.equal(writes.at(-1).body.parts[1].kind, 'attachment');
-  // Leaving while the send is still in flight asks first (cloud private-conversations.tsx:377); an enabled Stop reply means it was accepted.
   await page.getByRole('button', { name: 'Stop reply', exact: true, disabled: false }).waitFor();
-  // A sent attachment sits on the sender's side and opens in the viewer instead of downloading.
   await page.route('**/attachments/*/content', route =>
     route.fulfill({
       body: 'Draft attachment',
@@ -890,7 +868,6 @@ try {
   await page.getByRole('region', { name: 'Conversation', exact: true }).getByRole('heading', { level: 2 }).waitFor();
   assert.equal(await page.getByLabel('Message', { exact: true }).textContent(), '');
   assert.equal(chats.length, beforeAttachment + 1);
-  // Files dropped on the message attach instead of the browser opening them.
   const dropped = await page.evaluateHandle(() => {
     const data = new DataTransfer();
     data.items.add(new File(['Dropped attachment'], 'dropped.txt', { type: 'text/plain' }));

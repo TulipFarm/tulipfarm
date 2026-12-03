@@ -135,7 +135,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       };
       const handoff = { error: 'manager-handoff-required' };
 
-      // Deleting a team removes every member's team-granted management.
       assert.deepEqual(await http(alice, 'DELETE', `/teams/${team}`, undefined, 409), handoff);
       await query(
         `INSERT INTO ${table('tf_skill_person_grants')} (skill_id,membership_id,permission) VALUES ($1,$2,'manage')`,
@@ -143,7 +142,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       );
       await http(alice, 'PUT', `/teams/${team}/members/${bob.membershipId}/role`, { role: 'manager' });
 
-      // Each sole-manager item blocks a voluntary leave until another manager is appointed.
       assert.equal((await http(alice, 'GET', '/me')).capabilities.canLeave, false);
       assert.deepEqual(await http(alice, 'POST', '/leave', undefined, 409), handoff);
       await query(`UPDATE ${table('tf_project_members')} SET role='manager' WHERE project_id=$1 AND membership_id=$2`, [
@@ -156,7 +154,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         team,
       ]);
       assert.deepEqual(await http(alice, 'POST', '/leave', undefined, 409), handoff);
-      // An archived workflow can no longer be opened, so its sole manager never needs a handoff.
       await query(`UPDATE ${table('tf_workflows')} SET archived_at=clock_timestamp() WHERE id=$1`, [workflow]);
       assert.equal((await http(alice, 'GET', '/me')).capabilities.canLeave, true);
       await query(`UPDATE ${table('tf_workflows')} SET archived_at=NULL WHERE id=$1`, [workflow]);
@@ -176,11 +173,9 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         true,
       );
 
-      // Bob now manages the agent and workflow only through the team. The already-locked agent never blocks.
       assert.deepEqual(await http(bob, 'POST', '/leave', undefined, 409), { error: 'final-team-manager' });
       assert.deepEqual(await http(bob, 'DELETE', `/teams/${team}`, undefined, 409), handoff);
 
-      // An admin's forced removal is allowed and leaves bob's items managerless.
       await http(admin, 'DELETE', `/members/${bob.membershipId}`);
       const managers = (
         await query(
@@ -226,7 +221,6 @@ test(
         `INSERT INTO ${table('tf_member_teams')} (team_id,membership_id,role) VALUES ($1,$2,'manager'),($1,$3,'member')`,
         [team, lead.membershipId, operator.membershipId],
       );
-      // The operator manages the agent through a person grant, so team changes keep a manager.
       const agent = randomUUID();
       await query(`INSERT INTO ${table('tf_agents')} (id,display_name) VALUES ($1,'Triage')`, [agent]);
       await query(

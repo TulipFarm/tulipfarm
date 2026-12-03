@@ -29,7 +29,6 @@ export function createToolRegistry(resources: TableTools) {
       resources.records.inspect(context.workspaceId, context.actor, call.tableId),
     'schema.status': (context: ToolContext, call: Extract<ToolCall, { tool: 'schema.status' }>) =>
       resources.records.status(context.workspaceId, context.actor, call.tableId),
-    // Saved legacy queries carry no version.
     'rows.list': (context: ToolContext, call: Extract<ToolCall, { tool: 'rows.list' }>) =>
       'version' in call.query
         ? resources.records.queryRecords(

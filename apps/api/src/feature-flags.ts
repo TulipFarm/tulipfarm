@@ -9,8 +9,6 @@ type Workspace = { id: string; name: string; slug: string; createdAt: string } |
 
 const query = z.object({ workspace: z.string().trim().min(1).max(255).optional() });
 
-// The web app reads its flags here instead of calling a flag vendor from the browser.
-// A workspace is used for evaluation only when the caller is a member of it.
 export function registerFeatureFlags(
   app: FastifyInstance,
   auth: { api: Pick<ReturnType<typeof registerAuth>['auth']['api'], 'getSession'> },

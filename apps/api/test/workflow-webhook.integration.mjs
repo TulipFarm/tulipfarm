@@ -82,7 +82,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         return revision;
       }
       async function activate(revision, enabled = true) {
-        // Webhook runs are unattended, so each activated revision needs an explicit sponsor and history audience.
         if (enabled)
           await service.sponsorship(w.id, w.userId, id, {
             sponsorMembershipId: w.membershipId,

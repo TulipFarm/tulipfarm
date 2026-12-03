@@ -29,7 +29,6 @@ const perImage = usd => ({
     high: { square: usd, portrait: usd, landscape: usd },
   },
 });
-// Sonnet, the plan role's model, draws with OpenAI; Haiku draws with xAI.
 const catalog = JSON.stringify({
   ...shipped,
   models: [
@@ -62,10 +61,6 @@ const catalog = JSON.stringify({
 });
 const imageHosts = ['api.openai.com', 'api.x.ai'];
 
-/**
- * A chat with one message, a Posters folder, and a fetch whose chat model answers with `state.script` in order (a list
- * of images.generate calls or text) and whose image providers answer one PNG.
- */
 async function setup(t) {
   const f = await conversationFixture();
   const keys = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'XAI_API_KEY', 'MODEL_CATALOG', 'MODEL_CATALOG_FILE'];
@@ -180,7 +175,6 @@ test('a plan step naming a family the workspace turned off, or one not served, i
       error => error.code === 'model-unavailable' && /artist/.test(error.message),
       modelFamilyId,
     );
-  // An update adding such a specialist is refused the same way.
   const plan = await create({ tools: ['knowledge.search'] });
   await assert.rejects(
     plans.update(w.id, w.userId, plan.id, randomUUID(), {
@@ -221,13 +215,11 @@ test("a specialist generates images with its step family's paired image model, i
   state.script.push([{ prompt: 'A spring poster' }], [{ prompt: 'A spring poster', folderId: folder.id }], 'Drew it.');
   const { attemptId, attempt } = await run(plan);
   assert.equal(attempt.failure_code, null, JSON.stringify(attempt));
-  // The specialist runs on Haiku, and its images on Haiku's paired model, not the plan role's.
   assert.equal(state.chat[0].model, shipped.models.find(m => m.id === 'claude-haiku').routes[0].model);
   assert.deepEqual(
     state.images.map(image => [image.host, image.body.model]),
     [['api.x.ai', 'grok-imagine-image']],
   );
-  // Autonomous work names a folder: the first call, without one, was refused before anything was generated.
   assert.match(JSON.stringify(state.chat[1].messages), /folder/);
   const rows = (
     await f.db.platform.query(
@@ -244,7 +236,6 @@ test('a specialist image request that outlasts the lease of its last model step 
   const { f, create, run, state, folder } = await setup(t);
   const plan = await create({ modelFamilyId: 'claude-haiku', tools: ['images.generate'] });
   state.script.push([{ prompt: 'A spring poster', folderId: folder.id }], 'Drew it.');
-  // The last model step's lease has 4 s left when the provider starts drawing, and the drawing takes 7 s.
   state.beforeImage = async signal => {
     await f.db.platform.query(
       `UPDATE ${f.table('tf_agent_plan_attempts')} SET lease_until=clock_timestamp()+interval '4 seconds' WHERE status='running'`,

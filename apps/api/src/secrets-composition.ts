@@ -3,7 +3,6 @@ import { createConversationRequests, secretRequestSettlement } from '@tulipfarm/
 import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import { createSecretRequests, createSecrets, type SecretsRuntime } from '@tulipfarm/secrets';
 
-/** Secrets share the integration credential keyring; it loads lazily so a missing key only disables them. */
 export function secretsServices(runtime: SecretsRuntime, env: NodeJS.ProcessEnv = process.env) {
   const secrets = createSecrets({
     runtime,

@@ -21,7 +21,6 @@ import { googleCallbackOutcomeSchema } from '../../../packages/google-workspace/
 import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 
-// Credits are unlimited unless a gate is registered; exhaustion reads the fixture's tf_credit_account (packages/workspace-storage/src/credit-account.ts).
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 const requireApi = createRequire(new URL('../../api/package.json', import.meta.url));
@@ -48,7 +47,6 @@ test(
       modelInputs = [],
       responses = [];
     const faults = {
-      // The page's first status read fails all six attempts: three query tries, each retried once by the HTTP layer.
       initial: 6,
       slow: 0,
       availability: true,
@@ -249,7 +247,6 @@ test(
         return page;
       }
       const page = await newPage('member');
-      // Gmail has its own integration page; the account, heartbeat and approvals live on its Accounts tab.
       const section = page.getByRole('main');
       const account = section.getByRole('region', { name: 'Google accounts', exact: true });
       const heartbeatDialog = page.getByRole('dialog');
@@ -264,7 +261,6 @@ test(
         'Recover processing retry',
         'Retry processing',
       ]);
-      // Connect Gmail appears both in the page header and in the empty Accounts panel.
       const button = name =>
         (HEARTBEAT_BUTTONS.has(name) ? heartbeatDialog : section).getByRole('button', { name, exact: true }).first();
       async function settings(target = page) {

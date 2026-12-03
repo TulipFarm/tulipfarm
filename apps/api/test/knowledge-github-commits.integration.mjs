@@ -6,8 +6,6 @@ import { createGitHubKnowledgeActivities } from '../../worker/dist/knowledge-git
 import { knowledgeFixture } from './knowledge-fixture.mjs';
 import { githubProviderFixture } from './knowledge-github-provider-fixture.mjs';
 
-// The real GitHub corpus provider and the Knowledge engine index every default-branch commit once, list only newer
-// commits on later passes, and relist the whole history after a force push.
 test('GitHub commit indexing publishes the default-branch history across pushes', { timeout: 600000 }, async t => {
   const gh = githubProviderFixture();
   let f;

@@ -647,7 +647,6 @@ export function createCodeSessionActivities(
         return { status: isConflict ? 'conflict' : 'blocked', message: merged.message };
       }
 
-      // Best-effort remote session branch cleanup after squash merge.
       const encodedBranch = session.sessionBranch.split('/').map(encodeURIComponent).join('/');
       await githubApiRequest(github.token, 'DELETE', `/repos/${session.repository}/git/refs/heads/${encodedBranch}`);
 

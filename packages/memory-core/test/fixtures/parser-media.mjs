@@ -10,7 +10,6 @@ const pictureUri = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
 const chartUri = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
 const presentationMl = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 
-/** A PNG with real pixels, so media mode can decode it. */
 export async function png(width = 64, height = 48, color = '#2a7') {
   const canvas = createCanvas(width, height);
   const context = canvas.getContext('2d');
@@ -19,7 +18,6 @@ export async function png(width = 64, height = 48, color = '#2a7') {
   return canvas.encode('png');
 }
 
-/** A JPEG with real pixels. */
 export async function jpeg(width = 64, height = 48, color = '#2a7') {
   const canvas = createCanvas(width, height);
   const context = canvas.getContext('2d');
@@ -28,7 +26,6 @@ export async function jpeg(width = 64, height = 48, color = '#2a7') {
   return canvas.encode('jpeg');
 }
 
-/** A large but highly compressible PNG: its pixel data is stored uncompressed, so the archive stays small. */
 export function storedPng(side) {
   const row = Buffer.alloc(1 + side * 4, 0x80);
   row[0] = 0;
@@ -70,7 +67,6 @@ const rels = entries =>
 const wordPicture = (id, alt) =>
   `<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="914400" cy="685800"/><wp:docPr id="1" name="Picture 1" descr="${alt}"/><a:graphic xmlns:a="${drawingMl}"><a:graphicData uri="${pictureUri}"><pic:pic xmlns:pic="${pictureUri}"><pic:nvPicPr><pic:cNvPr id="0" name="map.png" descr="${alt}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${id}"/></pic:blipFill><pic:spPr/></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`;
 
-/** DOCX with a paragraph, an embedded picture between runs and a linked picture. */
 export async function pictureDocx({ text = 'Orchard plan', alt = 'Orchard map' } = {}) {
   return zip([
     ['[Content_Types].xml', types([['word/document.xml', 'wordprocessingml.document.main+xml']])],
@@ -99,7 +95,6 @@ const picture = (id, alt, extra = '') =>
 const chartFrame = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="Chart"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm/><a:graphic><a:graphicData uri="${chartUri}"><c:chart xmlns:c="${chartUri}" r:id="rIdChart"/></a:graphicData></a:graphic></p:graphicFrame>`;
 const chart = `<c:chartSpace xmlns:c="${chartUri}" xmlns:a="${drawingMl}"><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Yield by orchard</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:strRef><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>Tonnes</c:v></c:pt></c:strCache></c:strRef></c:tx><c:cat><c:strRef><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>North</c:v></c:pt><c:pt idx="1"><c:v>South</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>12</c:v></c:pt><c:pt idx="1"><c:v>30</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>`;
 
-/** Two slides: a title, picture, chart and speaker notes, then a slide with a linked video. */
 export async function mediaPptx() {
   return zip([
     [
@@ -161,7 +156,6 @@ export async function mediaPptx() {
 const sheet = (text, drawing = '') =>
   `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${office}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>${text}</t></is></c></row></sheetData>${drawing}</worksheet>`;
 
-/** Two sheets; the second has a picture in its drawing, which AnyDoc alone drops. */
 export async function pictureXlsx() {
   return zip([
     [
@@ -197,7 +191,6 @@ export async function pictureXlsx() {
   ]);
 }
 
-/** Pages of text, of a full-page image, or of both. */
 export async function mediaPdf(kinds) {
   const document = await PDFDocument.create();
   document.setCreationDate(new Date('2026-01-01T00:00:00Z'));

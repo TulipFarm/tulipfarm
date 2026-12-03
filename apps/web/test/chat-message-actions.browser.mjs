@@ -25,7 +25,6 @@ test(
     });
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
-    // The dev server compiles the chat route on first load, which can take longer than one action.
     page.setDefaultNavigationTimeout(60000);
     const shots = process.env.MESSAGE_ACTIONS_SCREENSHOTS;
     const errors = [];
@@ -48,7 +47,6 @@ test(
         sequence: 1,
         author: 'human',
         createdAt: '2026-10-06T10:00:00.000Z',
-        // Integration keywords such as "docs" render as chips, so this text avoids them.
         parts: [{ kind: 'text', text: 'Where is the guide?' }],
         turn: turn('completed'),
         tools: [],

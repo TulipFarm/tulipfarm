@@ -21,7 +21,6 @@ import { registerExtension } from '@tulipfarm/extensions';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 import { modelCatalogOf } from '../../worker/test/model-catalog-fixture.mjs';
 
-// These tests assert workspace balances, so they fund work from the credit account as a billing extension would.
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 const catalog = JSON.parse(modelCatalogOf(['deepseek-flash']));
@@ -152,7 +151,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
     ],
   });
 
-  // The searchers are members with read access through their team; the outsider has no access to the table.
   await db.platform.query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'member')`, [
     memberMembership,
     member.userId,
@@ -490,12 +488,10 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
     respond = () => reply('', 500);
     const released = body('released before crash');
     assert.equal((await translate(released)).statusCode, 503);
-    // The ledger release committed but the receipt update did not.
     await db.platform.query(`UPDATE ${s}.tf_table_query_translations SET billing='held' WHERE request_id=$1`, [
       released.requestId,
     ]);
     await age(lost.requestId, abandoned.requestId, settled.requestId, released.requestId);
-    // A process that dies mid-dispatch leaves the receipt dispatching with its hold.
     await db.platform.query(
       `UPDATE ${s}.tf_table_query_translations SET state='dispatching', failure=NULL WHERE request_id=$1`,
       [abandoned.requestId],

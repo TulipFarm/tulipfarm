@@ -181,7 +181,6 @@ export function requireWorkspaceMembersDefinition(registration: WorkspaceMembers
       throw new WorkspaceMemberError('member-field-protected');
     }
   }
-  // A custom uniqueness rule must not prevent account-owned profile updates.
   const protectedIds = new Set(core.fields.map(field => field.id));
   if (next.uniqueKeys.some(key => key.fieldIds.some(id => protectedIds.has(id)))) {
     throw new WorkspaceMemberError('member-field-protected');

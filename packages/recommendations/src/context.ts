@@ -69,7 +69,6 @@ const canonical = (value: unknown): unknown => {
   return value;
 };
 
-/** Revisions fence retained sources; their counters alone do not justify another model call. */
 export function recommendationContextFingerprint(context: RecommendationContext) {
   return hash(
     canonical({
@@ -311,7 +310,6 @@ export async function collectRecommendationContext(transaction: Transaction, act
     content: teammates ? 'A teammate or pending invitation exists.' : 'There are no teammates or pending invitations.',
   });
 
-  // Memory that is not configured or cannot be reached is left out rather than read as empty.
   const memory = await readPersonalMemory(tx, actor).catch((error: unknown) => {
     if (error instanceof PersonalMemoryUnavailable) return undefined;
     throw error;
@@ -367,7 +365,6 @@ export async function collectRecommendationContext(transaction: Transaction, act
     );
   }
 
-  // Definitions with retained private inputs need their owning domain's source closure; omit their excerpts here.
   const withoutDraftSources = (id: string) => `NOT EXISTS (SELECT 1 FROM ${table('tf_chat_authoring_drafts')} d
     JOIN ${table('tf_chat_authoring_decisions')} decision ON decision.draft_id=d.id
     WHERE d.proposal->>'targetId'=(${id})::text AND d.sources<>'[]'::jsonb)`;
@@ -795,7 +792,6 @@ export async function collectRecommendationContext(transaction: Transaction, act
     connected: entries.some(entry => entry.kind === 'integration'),
     gmail: capability('gmail.read'),
     googleCalendar: capability('calendar.read'),
-    // Unknown, not false, while memory is unavailable: Bud shouldn't ask the member to set it up again.
     ...(memory ? { personalized: Boolean(memory.content.trim()) } : {}),
     indexedProviders,
     indexableProviders: [
@@ -819,7 +815,6 @@ export async function collectRecommendationContext(transaction: Transaction, act
   return { signals, context, sources, fingerprint: recommendationContextFingerprint(context) };
 }
 
-/** Structural/source validation, not a claim that arbitrary model prose is semantically safe. */
 export function validateGeneratedRecommendations(text: string, context: RecommendationContext) {
   if (Buffer.byteLength(text) > 16 * 1024) throw new Error('Recommendation response too large');
   const items = generatedPromptsSchema.parse(JSON.parse(text));

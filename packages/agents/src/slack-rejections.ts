@@ -18,7 +18,6 @@ export const slackAdmissionReasons = [
 ] as const;
 export type SlackAdmissionReason = (typeof slackAdmissionReasons)[number];
 
-/** An admission denial that names the check that failed. The reason is a fixed code and never carries Slack content. */
 export class SlackAdmissionDenied extends AccessDenied {
   readonly reason: SlackAdmissionReason;
   constructor(reason: SlackAdmissionReason) {
@@ -31,7 +30,6 @@ export function slackAdmissionReason(error: unknown): SlackAdmissionReason {
   return error instanceof SlackAdmissionDenied ? error.reason : 'access-denied';
 }
 
-// The notice is posted where the requester asked, so it states only which kind of check failed, never what it protected.
 const notices: Record<SlackAdmissionReason, string> = {
   'request-changed': 'your message changed or was deleted before I could check it',
   'request-not-in-thread': 'I could not find your message in this thread with your Slack access',
@@ -55,10 +53,6 @@ type NoticeTarget = {
   credential: unknown;
 };
 
-/**
- * Records a permanent admission rejection. When the rejected message explicitly mentions the bot and this is the first
- * rejection for the event, it returns where to post a visible notice so the requester is never silently ignored.
- */
 export async function recordSlackRejection(
   tx: AuthorizationTransaction,
   eventId: string,
@@ -71,7 +65,6 @@ export async function recordSlackRejection(
   return mentionTarget(tx, eventId);
 }
 
-/** Returns where to post a notice in the requester's thread, only when the event explicitly mentioned the bot or reacted under a channel rule. */
 export async function mentionTarget(tx: AuthorizationTransaction, eventId: string): Promise<NoticeTarget | undefined> {
   const row = z
     .object({
@@ -92,7 +85,6 @@ export async function mentionTarget(tx: AuthorizationTransaction, eventId: strin
       ).rows[0],
     );
   if (!row) return undefined;
-  // A reaction that matched a channel rule asked for the agent as explicitly as a mention does.
   const mentioned =
     row.reacted || row.payload.type === 'app_mention' || row.payload.text.includes(`<@${row.bot_user_id}>`);
   if (!mentioned) return undefined;
@@ -133,12 +125,10 @@ async function postNotice(input: {
     });
     return result.kind === 'sent';
   } catch {
-    // The caller already recorded the outcome; a failed notice is reported in its log line.
     return false;
   }
 }
 
-/** Logs the rejection with its event id and reason code, and posts the notice when the bot was mentioned. */
 export async function announceSlackRejection(input: {
   surface: 'default' | 'channel';
   workspaceId: string;
@@ -162,19 +152,13 @@ export async function announceSlackRejection(input: {
   return outcome;
 }
 
-// The notice states only that the reply failed, never why the model or tools failed or what they read.
 export const slackReplyFailureNotice = "I couldn't finish an answer to this. Press Retry to try again.";
 const slackReplyFailureMentionNotice = "I couldn't finish an answer to this. Mention me again to retry.";
 export const slackReplyRetryAction = 'slack_reply_retry';
 
-/**
- * The failure notices carry no answer and no source, so a later reply may treat them as verified bot messages in the
- * thread even though they have no publication record.
- */
 export const slackReplyFailureNotices: readonly string[] = [slackReplyFailureNotice, slackReplyFailureMentionNotice];
 
 function failureNotice(workspaceId: string, eventId: string, target: NoticeTarget): SlackMessage | undefined {
-  // Only a channel mention can be admitted again as a retry; a direct message keeps the plain notice.
   if (!/^[CG]/.test(target.channel)) return undefined;
   return {
     kind: 'message',
@@ -196,10 +180,6 @@ function failureNotice(workspaceId: string, eventId: string, target: NoticeTarge
   };
 }
 
-/**
- * Logs a blocked default reply with its real reason. When the reply failed after admission and the request mentioned the
- * bot, it also posts a short notice with a Retry button in the requester's thread, so a failed answer is never silent.
- */
 export async function announceSlackReplyFailure(input: {
   workspaceId: string;
   eventId: string;

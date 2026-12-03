@@ -185,7 +185,6 @@ test('project non-owners and legacy Slack DMs cannot execute custom MCP calls', 
   }
 });
 
-/** Answers each model request from `responses` in order; title and completion checks are answered separately. */
 function scripted(t, responses) {
   const previous = process.env.ANTHROPIC_API_KEY;
   process.env.ANTHROPIC_API_KEY = 'synthetic-test-key';

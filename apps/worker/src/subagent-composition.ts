@@ -21,29 +21,19 @@ type Runtime = Parameters<typeof createChatTools>[0];
 type HelperSpec = Extract<SubagentSpec, { kind: 'helper' }>;
 type SavedSpec = Extract<SubagentSpec, { kind: 'saved' }>;
 
-/** How often a delegation renews the reply's lease and checks it was not stopped. */
 const heartbeatMilliseconds = 3000;
-/** How often a saved-agent child's task is read for its progress and result. */
 const pollMilliseconds = 2000;
 
 export type SubagentDelegationOptions = {
-  /** The delegate call's guarded runtime: every transaction rechecks the reply and renews its lease. */
   runtime: Runtime;
-  /** Helpers use the chat's own model, so their calls are charged to the reply. */
   route: InferenceRoute;
-  /** Answers a helper's model calls that `route` fails, as it answers the reply's. */
   fallback?: InferenceRoute | undefined;
-  /** The catalog family of `route`, shown on helper cards. */
   family: string;
-  /** The reply's meter that also reports each call's credits. */
   meter: (spent: (credits: number) => void) => ToolModelMeter;
-  /** Chat tools for a helper's reads, without delegation. */
   tools: ChatTools;
-  /** Tools the chat itself is offered; a helper never gets one outside it. */
   offered: ReadonlySet<string>;
   pool: SubagentPool;
   resultBytes: number;
-  /** This delegation's position among the reply's delegations, so helper model calls get their own steps. */
   sequence: number;
   publish?: ((id: string, cards: readonly SubagentCard[]) => void) | undefined;
   stops?: SubagentStops | undefined;
@@ -78,7 +68,6 @@ function helperSystem(spec: HelperSpec) {
     .join('\n\n');
 }
 
-/** Builds the `agents.delegate` handler for one reply tool call. */
 export function createSubagentDelegation(options: SubagentDelegationOptions): SubagentDelegation {
   return async (context, call) => {
     let sources: SourceDependency[] = [];
@@ -87,7 +76,6 @@ export function createSubagentDelegation(options: SubagentDelegationOptions): Su
       if (context.signal.aborted) reply.abort(context.signal.reason);
       else context.signal.addEventListener('abort', () => reply.abort(context.signal!.reason), { once: true });
     }
-    // Stopping the reply cancels the turn; the guarded runtime then refuses, which stops every sub-agent.
     const heartbeat = setInterval(() => {
       options.runtime
         .transaction(context.workspaceId, commonCompatibility, async () => {})
@@ -243,7 +231,6 @@ export function createSubagentDelegation(options: SubagentDelegationOptions): Su
         if (summary.status === 'waiting-clarification') throw new Error('task-needs-clarification');
       }
     } catch (error) {
-      // A child that timed out or was stopped must not keep spending; it can be resumed from Tasks.
       if (live.signal.aborted)
         await tasks.pause(context.workspaceId, user, receipt.id, { expectedGeneration: generation }).catch(() => {});
       throw error;

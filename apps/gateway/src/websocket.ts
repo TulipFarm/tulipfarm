@@ -1,6 +1,5 @@
 import type { Duplex } from 'node:stream';
 
-// An unsolicited pong: RFC 6455 lets either side send one as a heartbeat, and the peer does not answer it.
 const pong = Buffer.from([0x8a, 0x00]);
 const closeOpcode = 0x8;
 const longestHeader = 14;
@@ -19,7 +18,6 @@ function payloadLength(header: Buffer) {
   return length;
 }
 
-/** Follows a WebSocket byte stream frame by frame, so another frame can go in only between two of them. */
 export function frameCursor() {
   let header = Buffer.alloc(0);
   let payloadLeft = 0;
@@ -28,7 +26,6 @@ export function frameCursor() {
     get between() {
       return header.length === 0 && payloadLeft === 0;
     },
-    /** Whether a close frame went by, after which nothing more may be sent. */
     get closed() {
       return closed;
     },
@@ -59,11 +56,6 @@ export function frameCursor() {
 
 export type FrameCursor = ReturnType<typeof frameCursor>;
 
-/**
- * Sends the client a pong whenever the app has sent nothing for `intervalMs`, between the app's frames. Load balancers
- * and CDNs close a connection that carries no bytes for their idle timeout, and an app may stay quiet for longer.
- * `head` is what the app sent before the socket was handed over. Returns the cursor over the app's frames.
- */
 export function keepAlive(app: Duplex, client: Duplex, head: Buffer, intervalMs: number) {
   const frames = frameCursor();
   frames.read(head);

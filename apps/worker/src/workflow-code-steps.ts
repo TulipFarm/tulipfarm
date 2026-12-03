@@ -7,11 +7,8 @@ import {
   type SnippetResult,
 } from '@tulipfarm/workflow-snippets/protocol';
 
-// A workflow activity may run for 30 seconds, so a step's machine, code and cleanup must fit well inside that.
 const stepTimeoutMs = 20000;
 
-// JavaScript, TypeScript and Python steps run as the body of a function that receives `input`; its return value
-// is printed as JSON. Anything the code itself prints goes to stderr, so stdout holds only that value.
 const javascript = `const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write.bind(process.stderr);
 const [source, input] = process.argv.slice(-2);
@@ -46,7 +43,6 @@ export function stepCommand(language: SnippetJob['language'], source: string, in
     case 'python':
       return { program: 'python3', args: ['-c', python, source, input] };
     case 'bash':
-      // Bash steps read the input JSON from $INPUT and print their output.
       return { program: 'bash', args: ['-c', `INPUT=$1\n${source}`, 'step', input] };
   }
 }
@@ -75,7 +71,6 @@ export function stepResult(language: SnippetJob['language'], run: ChatExecutionR
   return parsed.success ? { kind: 'completed', output: parsed.data } : { kind: 'failed', error: 'output-limit' };
 }
 
-/** Runs workflow code steps in fresh machines from the configured execution backend. */
 export function createExecutionSnippetClient(
   backend: ExecutionBackend,
   configuration: Exclude<ExecutionConfiguration, { mode: 'off' }>,

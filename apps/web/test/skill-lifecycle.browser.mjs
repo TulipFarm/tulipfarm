@@ -44,7 +44,6 @@ function skillServer() {
       const listed =
         (view === 'archived' ? skill.lifecycle === 'archived' : skill.lifecycle === 'active') &&
         procedure.name.toLowerCase().includes(search.toLowerCase());
-      // Lists carry each skill's status, which defaults to enabled (cloud packages/agents/src/workspace-skill-contracts.ts:22).
       return {
         workspace: listed ? [{ ...item, status: skill.lifecycle === 'archived' ? 'archived' : 'enabled' }] : [],
         nextCursor: null,
@@ -180,7 +179,6 @@ test('people archive, restore, and delete a skill, and agents name an archived p
           return reply(skills.list(url.searchParams.get('view'), url.searchParams.get('search') ?? ''));
         if (path === `${base}/skills/${missingId}`) return reply({ error: 'skill-not-found' }, 404);
         if (path === `${base}/skills/${flakyId}`) {
-          // Automatic resends and query retries all fail; only the person's retry recovers.
           if (!flakyRecovered) return reply({ error: 'skill-operation-unavailable' }, 503);
           return reply({
             id: flakyId,
@@ -214,10 +212,8 @@ test('people archive, restore, and delete a skill, and agents name an archived p
           });
         if (path === `${base}/agents/${agentId}` && method === 'GET') return reply(agent);
         if (path === `${base}/agents/${agentId}/chat`) return reply({ configured: true });
-        // The sidebar lists recent chats and the admin's invite-members nudge reads the roster; neither is exercised here.
         if (path === `${base}/conversations` && method === 'GET') return reply({ chats: [], nextCursor: null });
         if (path === `${base}/governance`) return reply({ error: 'not-found' }, 404);
-        // Skill detail reads its sharing (cloud features/skills/api.ts:49); the agent page reads sharing candidates, its setup draft and Slack channels (cloud features/agents/api.ts:41, pages/agents.tsx:190, features/integrations/slack-knowledge-api.ts:65).
         if (path === `${base}/skills/${skillId}/sharing` && method === 'GET')
           return reply({ version: 1, grants: [], personGrants: [] });
         if (path === `${base}/agents/${agentId}/setup-draft` && method === 'GET')
@@ -316,9 +312,7 @@ test('people archive, restore, and delete a skill, and agents name an archived p
           "This skill is archived. It's hidden from skill lists and pickers. Agents that pin it keep working.",
         ).waitFor();
         await text('Restore this skill to edit or review it.').waitFor();
-        // Skills are edited in chat (cloud 9bb986c8, #808); archived skills offer no edit entry (cloud pages/skills.tsx:105-106).
         assert.equal(await page.getByRole('link', { name: 'Edit in chat', exact: true }).count(), 0);
-        // The procedure is read-only text with no draft form (cloud pages/skills.tsx:108).
         assert.equal(
           await page.getByRole('region', { name: 'Procedure', exact: true }).getByRole('textbox').count(),
           0,

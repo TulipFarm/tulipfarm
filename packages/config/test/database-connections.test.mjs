@@ -15,7 +15,6 @@ const hosted = {
 };
 
 test('every task of a service adds its declared pools and its workspace pools', () => {
-  // api 34 + 8 x 3, api-jobs 15 + 16, worker 14 + 16, knowledge-worker 2 + 16, storage-worker 7, gateway 10 + 16.
   assert.equal(fleetConnections(hosted), 170);
   assert.equal(fleetConnections({ ...hosted, api: { tasks: 2, connectionsPerPool: 3 } }), 170 + 34 + 24);
   assert.equal(fleetConnections({ ...hosted, worker: { tasks: 3 } }), 170 + 2 * (14 + 16));
@@ -43,7 +42,6 @@ test('services declare only known pools and every pool belongs to a service', ()
   );
 });
 
-// One-off commands and the workspace pools, which the fleet counts from each service's workspace limits.
 const unservedPools = new Set([
   'apps/api/src/auth-reset-password.ts',
   'apps/worker/src/recommendation-operations.ts',

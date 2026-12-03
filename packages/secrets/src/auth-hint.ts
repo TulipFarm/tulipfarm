@@ -5,10 +5,6 @@ const MAX_EXCERPT = 500;
 
 export type AuthHint = { status: number; challenge: string | null; excerpt: string | null };
 
-/**
- * Summarises an authentication failure for the agent, so it can ask the member for the right secret and
- * placement. Anything that echoes a secret already sent is dropped.
- */
 export function authHint(
   response: { status: number; headers: Readonly<Record<string, string>>; body?: string },
   sent: readonly string[] = [],

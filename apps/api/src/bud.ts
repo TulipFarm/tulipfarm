@@ -46,7 +46,6 @@ export function registerBud(
   dependencies: {
     auth: Pick<ReturnType<typeof registerAuth>['auth'], 'api'>;
     service: ReturnType<typeof createBudAssistant>;
-    /** The control database, which keeps the creator's onboarding profile. */
     pool?: Pool;
   },
 ) {
@@ -77,8 +76,6 @@ export function registerBud(
       { logLevel: 'silent', schema: schema('commandBudV1', budCommandSchema) },
       request => dependencies.service.command(params.parse(request.params).workspaceId, user(request), request.body),
     );
-    // The creator's first visit after the onboarding chat: Bud continues it once. Anyone else, or a second call, gets
-    // Bud as it is.
     routes.post(
       '/workspaces/:workspaceId/bud/onboarding',
       { logLevel: 'silent', schema: schema('continueBudOnboardingV1') },

@@ -1,6 +1,5 @@
 import { isHosted, mcpCatalog } from '@tulipfarm/mcp-catalog';
 
-// Apps chat connects with its own sign-in (integrations.connect), or that have their own Integrations page.
 const native = new Set([
   'gmail',
   'google-calendar',
@@ -16,7 +15,6 @@ const native = new Set([
 
 const authentication = { oauth: 'oauth', unknown: 'oauth', 'api-key': 'secrets', none: 'none' } as const;
 
-/** Reviewed official servers from `@tulipfarm/mcp-catalog` whose id, name or maker has every word of the query. */
 export function verifiedMcpApps(query: string) {
   const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   return mcpCatalog

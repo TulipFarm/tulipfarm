@@ -5,7 +5,6 @@ import { emailTheme } from '../../theme.ts';
 export interface EmailShellProps {
   preview: string;
   children: ReactNode;
-  /** TulipFarm web origin shown in the footer; omitted when unknown. */
   appUrl?: string | undefined;
 }
 

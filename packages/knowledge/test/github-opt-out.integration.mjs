@@ -16,7 +16,6 @@ import { githubPathOptedOut } from '../dist/github-contracts.js';
 const day = 86_400_000;
 const allKinds = ['code', 'commits', 'discussions', 'docs', 'issues', 'pulls'];
 
-// A GitHub account whose repositories each hold docs and issues; tests add repositories between passes.
 function fakeGitHub(binding) {
   const repos = new Map();
   const lists = [];
@@ -160,7 +159,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       const listed = async () => (await github.list(ws.id, ws.userId)).items.find(s => s.sourceId === sourceId);
 
       await t.test('connecting creates the source at once and its first pass indexes every repository', async () => {
-        // Replays the migration backfill for the account connected while GitHub Knowledge was gated.
         const migration = await readFile(
           new URL('../../workspace-storage/common/0006_github_knowledge_opt_out.sql', import.meta.url),
           'utf8',
@@ -313,7 +311,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
 
       await t.test('an account with up to 1,000 repositories is followed without truncation', async () => {
         for (let id = 27; id <= 1005; id++) fake.add(id);
-        // New repositories join at the start of a pass; indexing them all is the sync engine's longer job.
         await db.platform.query(
           `UPDATE ${table('github_sources')} SET next_attempt_at=clock_timestamp() WHERE source_id=$1`,
           [sourceId],
