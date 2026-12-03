@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readAppRecipe } from '@tulipfarm/apps';
 import { appRecipeExamples } from '../src/app-tools.ts';
-import { nativeChatTools } from '../src/native-tools.ts';
+import { nativeChatTools, requestedTools } from '../src/native-tools.ts';
 import { chatCallSchema } from '../src/tools.ts';
 
 const appTools = [
@@ -59,5 +59,44 @@ test('the file write tool shows the model one app.json that builds for each kind
   assert.deepEqual(
     appRecipeExamples.map(([, recipe]) => readAppRecipe(JSON.stringify(recipe))),
     appRecipeExamples.map(([, recipe]) => ({ ok: true, recipe })),
+  );
+});
+
+test('regular workspace chats defer app tools until requested or searched', () => {
+  const loaded = new Set<string>();
+  const catalog = nativeChatTools(undefined, false, loaded, false, false, undefined, false, 'all');
+  assert.deepEqual(offered(catalog), []);
+  assert.match(catalog.discovery, /\bapps_create\b/);
+  assert.match(catalog.discovery, /\bapps_list\b/);
+
+  const hints = requestedTools(['Build a public status page hosted in TulipFarm']);
+  assert.ok(hints.includes('apps.create'));
+  assert.ok(hints.includes('apps.files.write'));
+  const added = catalog.load(hints);
+  assert.ok(added.includes('apps_create'));
+  assert.ok(added.includes('apps_files_write'));
+
+  const privateLoaded = new Set<string>();
+  const privateCatalog = nativeChatTools(undefined, false, privateLoaded, false, false, undefined, false, 'private');
+  assert.match(privateCatalog.discovery, /\bapps_create\b/);
+  assert.match(privateCatalog.discovery, /\bapps_page_replace\b/);
+  assert.doesNotMatch(privateCatalog.discovery, /\bapps_files_write\b/);
+});
+
+test('app editing calls accept optional appId for regular workspace chats', () => {
+  const appId = '11111111-1111-4111-8111-111111111111';
+  assert.equal(
+    chatCallSchema.safeParse({ tool: 'apps.files.write', appId, path: 'index.html', content: '<h1>Status</h1>' })
+      .success,
+    true,
+  );
+  assert.equal(
+    chatCallSchema.safeParse({ tool: 'apps.files.write', appId: 'not-a-uuid', path: 'index.html', content: 'x' })
+      .success,
+    false,
+  );
+  assert.equal(
+    chatCallSchema.safeParse({ tool: 'apps.page.replace', appId, page: { id: 'home' }, expectedRevision: 0 }).success,
+    true,
   );
 });

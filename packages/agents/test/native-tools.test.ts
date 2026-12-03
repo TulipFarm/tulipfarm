@@ -96,9 +96,10 @@ test('native tool names and descriptions follow the registered chat tools', t =>
     .map(option => option.shape.tool.value)
     .filter(tool => !tool.startsWith('mcp.'));
   const pageTools = ['apps.page.read', 'apps.page.replace', 'apps.page.check'];
+  const workspaceAppTools = ['apps.list', 'apps.create'];
   assert.deepEqual(
     tools.map(tool => tool.name),
-    registered.filter(tool => !pageTools.includes(tool)).map(nativeToolName),
+    registered.filter(tool => !pageTools.includes(tool) && !workspaceAppTools.includes(tool)).map(nativeToolName),
   );
   const privateTools = nativeChatTools(undefined, true, undefined, true, true, 'private', true).tools;
   const privateNames = privateTools.map(tool => tool.name);
@@ -107,9 +108,15 @@ test('native tool names and descriptions follow the registered chat tools', t =>
     ['apps_page_read', 'apps_page_replace', 'apps_page_check'],
   );
   assert.equal(privateNames.includes('apps_files_write'), false);
+  const workspaceTools = nativeChatTools(undefined, true, undefined, true, true, undefined, true, 'all').tools;
+  assert.deepEqual(
+    workspaceTools.map(tool => tool.name),
+    registered.map(nativeToolName),
+  );
   for (const tool of registered)
     assert.equal(
-      [...tools, ...privateTools].find(candidate => candidate.name === nativeToolName(tool)).description,
+      [...tools, ...privateTools, ...workspaceTools].find(candidate => candidate.name === nativeToolName(tool))
+        .description,
       toolDescription(tool),
     );
   assert.equal(nativeToolName('google.calendar.read'), 'google_calendar_read');

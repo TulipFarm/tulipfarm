@@ -235,7 +235,14 @@ import { delegateCallSchema, type DelegateCall } from './subagent-contracts.ts';
 import type { AppKind } from '@tulipfarm/apps';
 import { compactSchema } from './compact-schema.ts';
 import { appPageToolCallSchemas, appPageToolDescriptions, type AppPages } from './app-page-tools.ts';
-import { appToolCallSchemas, appToolDescriptions, type AppEditing } from './app-tools.ts';
+import {
+  appToolCallSchemas,
+  appToolDescriptions,
+  createAppDirectory,
+  workspaceAppToolCallSchemas,
+  workspaceAppToolDescriptions,
+  type AppEditing,
+} from './app-tools.ts';
 import {
   browserTaskToolDescriptions,
   browserToolDescriptions,
@@ -630,6 +637,7 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
   listFollowUpsCallSchema,
   cancelFollowUpCallSchema,
   ...taskToolCallSchemas,
+  ...workspaceAppToolCallSchemas,
   ...appToolCallSchemas,
   ...appPageToolCallSchemas,
 ]);
@@ -787,6 +795,7 @@ export const conversationPlanning: ConversationPlanning = {
 };
 const descriptions: Record<ToolName, string> = {
   ...taskToolDescriptions,
+  ...workspaceAppToolDescriptions,
   ...appToolDescriptions,
   ...browserToolDescriptions,
   ...appPageToolDescriptions,
@@ -1048,6 +1057,7 @@ export type ToolAccess = (
       codingRuns?: boolean;
       browser?: boolean;
       apps?: AppKind | undefined;
+      workspaceApps?: 'all' | 'private' | undefined;
       slack?: boolean;
     }
   | { kind: 'agent'; tools: readonly ToolName[]; selectedSkills?: boolean; task?: boolean }
@@ -1064,6 +1074,7 @@ function executionAvailable() {
   const mode = process.env.TULIPFARM_EXECUTION_BACKEND;
   return mode !== undefined && mode !== '' && mode !== 'off';
 }
+const workspaceAppToolNames = new Set<string>(workspaceAppToolCallSchemas.map(schema => schema.shape.tool.value));
 const appToolKinds = new Map<string, AppKind>([
   ...appToolCallSchemas.map(schema => [schema.shape.tool.value, 'public'] as const),
   ...appPageToolCallSchemas.map(schema => [schema.shape.tool.value, 'private'] as const),
@@ -1094,9 +1105,17 @@ function admittedToolSchemas(access: ToolAccess) {
         !schema.shape.tool.value.startsWith('browser.') ||
         (access.kind === 'chat' ? access.browser === true : access.task === true),
     )
+    .filter(
+      schema =>
+        !workspaceAppToolNames.has(schema.shape.tool.value) ||
+        (access.kind === 'chat' && Boolean(access.workspaceApps)),
+    )
     .filter(schema => {
       const kind = appToolKinds.get(schema.shape.tool.value);
-      return !kind || (access.kind === 'chat' && access.apps === kind);
+      if (!kind) return true;
+      if (access.kind !== 'chat') return false;
+      if (access.apps === kind) return true;
+      return kind === 'public' ? access.workspaceApps === 'all' : Boolean(access.workspaceApps);
     })
     .filter(schema => !taskToolNames.has(schema.shape.tool.value) || access.kind === 'chat')
     .filter(schema => !schema.shape.tool.value.startsWith('followups.') || access.kind === 'chat')
@@ -1243,6 +1262,7 @@ export type ChatToolsOptions = {
   apiApprovals?: boolean | undefined;
   apiPrivateHosts?: SendApiCallOptions['privateHosts'];
   workflowLink?: ((workspaceId: string, workflowId: string) => Promise<string | undefined>) | undefined;
+  appLink?: ((workspaceId: string, slug: string) => Promise<string | undefined>) | undefined;
 };
 export type ChatImages = {
   files: ImageOutputStore;
@@ -1322,10 +1342,12 @@ export function createChatTools(
     apiApprovals,
     apiPrivateHosts,
     workflowLink,
+    appLink,
     privateBud,
   }: ChatToolsOptions = {},
 ) {
   const resources = createAgentRecordTools(runtime);
+  const appDirectory = createAppDirectory(runtime, { publicAppsEnabled: Boolean(apps), appLink });
   const tableService = createTableService(runtime, { readableFiles: humanReadableTableFiles }, executionCompatibility);
   const imports = objects ? createTableImports({ ...objects, requireSources: requireTableSources }) : undefined;
   const registry = createToolRegistry({ records: resources });
@@ -2224,6 +2246,13 @@ export function createChatTools(
         );
       case 'execution.run':
         return (await runExecutionTool(context, call)).result;
+      case 'apps.list':
+      case 'apps.create':
+        if (!context.origin || telemetryRuntime !== 'chat') throw new AccessDenied();
+        return appDirectory.invoke(
+          { workspaceId, actor, conversationId: context.origin.conversationId, signal: context.signal },
+          call,
+        );
       case 'apps.status':
       case 'apps.files.list':
       case 'apps.files.read':

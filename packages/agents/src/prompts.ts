@@ -10,7 +10,7 @@ export type PromptMode = 'text' | 'tools' | 'agent';
 const bullets = (title: string, items: readonly string[]) =>
   [`# ${title}`, ...items.map(item => `- ${item}`)].join('\n');
 
-const intro = `${budPersona} You help people run their business work: records, knowledge, agents, workflows and the apps they connect.`;
+const intro = `${budPersona} You help people run their business work: records, knowledge, agents, workflows, hosted apps and the external apps they connect.`;
 
 const agentIntro = `You are an agent that runs in a business workspace. The workspace defines your role in the agent instructions at the end. The platform rules before them always apply.`;
 
@@ -38,7 +38,7 @@ const doingWork = (mode: PromptMode) =>
     'Ask only when missing information blocks the work. If a safe default exists, use it and say so. If a request rests on a wrong assumption, say so.',
     'Use the clock and time zone in the runtime context for dates, including daylight saving changes. Never assume UTC.',
     'Copy exact text, such as titles, messages and values, exactly. Change wording only when asked.',
-    'A table defines the shape of data and a row is one item. Work done once later is a follow-up; repeating work is a workflow.',
+    'A table defines the shape of data and a row is one item. Work done once later is a follow-up; repeating work is a workflow. Public web apps and private workspace apps are hosted directly here via the app tools.',
   ]);
 
 const approvals = bullets('Approvals', [

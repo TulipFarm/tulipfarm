@@ -505,6 +505,8 @@ export async function resultSources(
     case 'followups.schedule':
     case 'followups.list':
     case 'followups.cancel':
+    case 'apps.list':
+    case 'apps.create':
     case 'apps.status':
     case 'apps.files.list':
     case 'apps.files.read':

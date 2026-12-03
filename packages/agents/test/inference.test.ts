@@ -3337,7 +3337,7 @@ test('a forced app status round that runs to the output limit without its call r
     { ...routes.azure, maxOutputTokens: 8192, capabilities: { reasoningEffort: 'none' } },
   );
   assert.deepEqual(turn.choices, ['apps_status', 'auto']);
-  assert.deepEqual(turn.limits, [1284, 8192]);
+  assert.deepEqual(turn.limits, [1369, 8192]);
   assert.deepEqual(turn.ran, ['apps.status']);
   assert.equal(turn.result.text, answer);
 });
@@ -3352,7 +3352,7 @@ test('a forced app status round on a low-reasoning route is capped with room for
     { ...routes.azure, maxOutputTokens: 8192, capabilities: { reasoningEffort: 'low' } },
   );
   assert.deepEqual(turn.choices, ['apps_status', 'auto']);
-  assert.deepEqual(turn.limits, [3332, 8192]);
+  assert.deepEqual(turn.limits, [3417, 8192]);
   assert.deepEqual(turn.ran, ['apps.status']);
 });
 

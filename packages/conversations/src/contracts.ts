@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import {
   apiCallReceiptSchema,
+  appReferenceSchema,
   executionReceiptSchema,
   toolPresentationSchema,
   activityStatusSchema,
   workflowReferenceSchema,
 } from './tool-activity.ts';
-export { workflowReferenceSchema } from './tool-activity.ts';
+export { appReferenceSchema, workflowReferenceSchema } from './tool-activity.ts';
 import { publicWebReceiptSchema } from './public-web.ts';
 import { knowledgeActivitySchema } from './knowledge-activity.ts';
 import { compactCommandPartSchema, compactionPartSchema } from './compaction-contracts.ts';
@@ -421,6 +422,7 @@ export const toolReceiptSchema = z.object({
   rowView: rowViewSchema.optional(),
   rowChange: rowChangeSchema.optional(),
   workflows: z.array(workflowReferenceSchema).optional(),
+  apps: z.array(appReferenceSchema).optional(),
   subagents: subagentResultSchema.optional(),
   images: imageReceiptSchema.optional(),
   memoryChange: memoryChangeSchema.optional(),

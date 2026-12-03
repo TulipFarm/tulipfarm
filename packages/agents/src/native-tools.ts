@@ -192,11 +192,21 @@ export function importSource(text: string) {
   );
 }
 
+const appRequestPattern =
+  /\b(?:web ?apps?|websites?|status pages?|landing pages?|micro[- ]?apps?|tulipfarm\.site)\b|\b(?:create|build|make|host|publish|edit|update)\b[\w\s]{0,30}\bapps?\b/iu;
+
 const requestHints: [RegExp, string][] = [
   [/\bplans?\b|\broadmap|\bmilestones?\b/iu, 'plans.create'],
   [/\bdelegat\w*|\b(?:ask|have|tell|let) (?:the |my |our )?[\w -]{0,30}\bagent\b/iu, 'agents.delegate'],
   [/\bremind|\bfollow[- ]?ups?\b|\bcheck back\b/iu, 'followups.schedule'],
   [/\bapis?\b|\bendpoints?\b|\bwebhooks?\b/iu, 'api.request'],
+  [appRequestPattern, 'apps.list'],
+  [appRequestPattern, 'apps.create'],
+  [appRequestPattern, 'apps.status'],
+  [appRequestPattern, 'apps.files.write'],
+  // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
+  [appRequestPattern, 'apps.preview.build'],
+  [appRequestPattern, 'apps.page.replace'],
 ];
 
 export function requestedTools(texts: readonly string[], files: readonly string[] = texts) {
@@ -205,6 +215,21 @@ export function requestedTools(texts: readonly string[], files: readonly string[
     ...requestHints.filter(([words]) => texts.some(text => words.test(text))).map(([, tool]) => tool),
   ];
 }
+
+const appEditCoreTools = new Set(
+  [
+    'apps.status',
+    'apps.files.list',
+    'apps.files.read',
+    'apps.files.write',
+    'apps.files.delete',
+    // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
+    'apps.preview.build',
+    'apps.page.read',
+    'apps.page.replace',
+    'apps.page.check',
+  ].map(nativeToolName),
+);
 
 const coreChatTools = new Set(
   [
@@ -236,16 +261,6 @@ const coreChatTools = new Set(
     'coding.run',
     'files.read',
     'images.generate',
-    'apps.status',
-    'apps.files.list',
-    'apps.files.read',
-    'apps.files.write',
-    'apps.files.delete',
-    // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
-    'apps.preview.build',
-    'apps.page.read',
-    'apps.page.replace',
-    'apps.page.check',
   ].map(nativeToolName),
 );
 export const toolSearchName = 'tools_search';
@@ -293,14 +308,16 @@ export function nativeChatTools(
   codingRuns = false,
   apps?: AppKind,
   browser = false,
+  workspaceApps?: 'all' | 'private',
 ): ChatCatalog {
   const full = nativeTools(
-    { kind: 'chat', mcp, earlierMessages, chatFiles, codingRuns, apps, browser },
+    { kind: 'chat', mcp, earlierMessages, chatFiles, codingRuns, apps, workspaceApps, browser },
     chatCallSchema,
   );
   if (!full.tools.length) throw new Error('tool-catalog-empty');
   if (!loaded) return { ...full, discovery: '', load: () => [], search: () => [] };
-  const deferred = full.tools.filter(tool => !coreChatTools.has(tool.name) && !tool.name.startsWith('mcp_'));
+  const isCore = (name: string) => coreChatTools.has(name) || (Boolean(apps) && appEditCoreTools.has(name));
+  const deferred = full.tools.filter(tool => !isCore(tool.name) && !tool.name.startsWith('mcp_'));
   const loadedTools = deferred.filter(tool => loaded.has(tool.name));
   const search = {
     name: toolSearchName,
@@ -360,7 +377,19 @@ export function nativeChatTools(
           ? ['agents.context', 'agents.draft', 'agents.list', 'agents.read', 'slack.resolve', 'agents.status'].map(
               nativeToolName,
             )
-          : [];
+          : words.some(word => ['app', 'apps', 'webapp', 'website', 'site'].includes(word))
+            ? [
+                'apps.list',
+                'apps.create',
+                'apps.status',
+                'apps.files.list',
+                'apps.files.read',
+                'apps.files.write',
+                // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
+                'apps.preview.build',
+                'apps.page.replace',
+              ].map(nativeToolName)
+            : [];
       const authoringTools = authoring.flatMap(name =>
         deferred.filter(tool => tool.name === name && !loaded.has(name)),
       );

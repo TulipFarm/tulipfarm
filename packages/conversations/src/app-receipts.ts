@@ -1,0 +1,80 @@
+import { z } from 'zod';
+import type { AuthorizationTransaction, HumanActor } from '@tulipfarm/access';
+import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { appReferenceSchema } from './contracts.ts';
+
+// eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
+const buildTool = 'apps.preview.build';
+const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
+
+const createdSchema = z.object({
+  id: z.uuid(),
+  slug: z.string(),
+  title: z.string(),
+  kind: z.enum(['public', 'private']),
+});
+
+const builtSchema = z.object({
+  appId: z.uuid(),
+  slug: z.string(),
+  title: z.string(),
+  status: z.enum(['queued', 'running', 'succeeded', 'failed']),
+});
+
+export async function appReferences(
+  tx: AuthorizationTransaction,
+  actor: HumanActor,
+  row: { tool: string; status: string; output?: unknown },
+) {
+  if (row.status !== 'completed' || (row.tool !== 'apps.create' && row.tool !== buildTool)) return undefined;
+  const wrapped = z.object({ result: z.unknown() }).safeParse(row.output);
+  if (!wrapped.success) return undefined;
+  const candidate: z.infer<typeof appReferenceSchema> | null =
+    row.tool === 'apps.create'
+      ? (() => {
+          const parsed = createdSchema.safeParse(wrapped.data.result);
+          return parsed.success
+            ? {
+                appId: parsed.data.id,
+                slug: parsed.data.slug,
+                title: parsed.data.title,
+                kind: parsed.data.kind,
+              }
+            : null;
+        })()
+      : (() => {
+          const parsed = builtSchema.safeParse(wrapped.data.result);
+          return parsed.success
+            ? {
+                appId: parsed.data.appId,
+                slug: parsed.data.slug,
+                title: parsed.data.title,
+                kind: 'public',
+                buildStatus: parsed.data.status,
+              }
+            : null;
+        })();
+  if (!candidate) return undefined;
+  const found = await tx.client.query(
+    `SELECT a.slug, a.title, a.kind FROM ${table(tx, 'tf_apps')} a
+     JOIN ${table(tx, 'tf_app_grants')} g ON g.app_id = a.id
+     JOIN ${table(tx, 'tf_memberships')} m ON m.id = $2 AND m.removed_at IS NULL
+     WHERE a.id = $1 AND a.archived_at IS NULL AND (
+       g.grantee = 'workspace'
+       OR g.membership_id = m.id
+       OR g.team_id IN (SELECT team_id FROM ${table(tx, 'tf_member_teams')} WHERE membership_id = m.id)
+     )
+     LIMIT 1`,
+    [candidate.appId, actor.membershipId],
+  );
+  const current = found.rows[0] as { slug: string; title: string; kind: 'public' | 'private' } | undefined;
+  if (!current) return [];
+  return [
+    {
+      ...candidate,
+      slug: current.slug,
+      title: current.title,
+      kind: current.kind,
+    },
+  ];
+}

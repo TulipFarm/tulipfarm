@@ -1532,6 +1532,7 @@ export type ToolInferenceContext = {
   codingRuns?: boolean;
   browser?: boolean;
   apps?: AppKind | undefined;
+  workspaceApps?: 'all' | 'private' | undefined;
   preloadedTools?: readonly string[];
   loadPreloadedSkills?:
     | ((
@@ -5120,6 +5121,7 @@ export async function inferWithTools(
         tools?.codingRuns ?? false,
         tools?.apps,
         tools?.browser ?? false,
+        tools?.workspaceApps,
       );
       chatToolNameMention = toolNamePattern(catalog.tools);
       previousCatalog = catalogKey(mcp);
@@ -5412,6 +5414,7 @@ export async function inferWithTools(
               tools?.codingRuns ?? false,
               tools?.apps,
               tools?.browser ?? false,
+              tools?.workspaceApps,
             ),
           );
           chatToolNameMention = toolNamePattern(catalog.tools);

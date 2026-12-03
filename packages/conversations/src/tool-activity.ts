@@ -2,6 +2,13 @@ import { z } from 'zod';
 import { googleToolActivity } from './google-tool-activity.ts';
 
 export const workflowReferenceSchema = z.object({ workflowId: z.uuid(), revision: z.uuid(), name: z.string() });
+export const appReferenceSchema = z.object({
+  appId: z.uuid(),
+  slug: z.string(),
+  title: z.string(),
+  kind: z.enum(['public', 'private']).optional(),
+  buildStatus: z.enum(['queued', 'running', 'succeeded', 'failed']).optional(),
+});
 export const legacyToolNames: Record<string, string> = {
   'resources.v2.list': 'tables.definitions',
   'records.v2.list': 'rows.page',
@@ -135,6 +142,8 @@ export const toolActivityLabels = {
   'tasks.assign': 'Assigning a task',
   'tasks.comment': 'Commenting on a task',
   'tasks.remind': 'Setting a task reminder',
+  'apps.list': 'Listing apps',
+  'apps.create': 'Creating an app',
   'apps.status': 'Checking the app',
   'apps.files.list': 'Listing app files',
   'apps.files.read': 'Reading an app file',
