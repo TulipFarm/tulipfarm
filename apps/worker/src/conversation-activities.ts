@@ -91,6 +91,7 @@ import { createReplyTextPublisher } from '@tulipfarm/conversations/event-publish
 import { browserSessionId, createBrowserHostClient } from '@tulipfarm/browser';
 import { createBrowserLogins } from '@tulipfarm/browser/logins';
 import { browserHostConfiguration } from '@tulipfarm/config/browser-host';
+import { browserHost as extensionBrowserHost } from '@tulipfarm/extensions';
 import { saveBackBrowserLogins } from './browser-logins.ts';
 import { beginReplySession } from './reply-session.ts';
 import { heartbeating } from './app-activities.ts';
@@ -384,7 +385,7 @@ export function meteredReply(
     const subagentPool = observeChatDetailSync('subagent-pool', () => createSubagentPool());
     let delegations = 0;
     const codingRunTools = requester && !externalContext && !project ? codingRuns : undefined;
-    const browserHost = browserHostConfiguration();
+    const browserHost = extensionBrowserHost() ?? browserHostConfiguration();
     const browser =
       requester && !externalContext && !project && browserHost
         ? {

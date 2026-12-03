@@ -11,6 +11,7 @@ import type {
   AppPublisher,
   AnalyticsGroup,
   AnalyticsPerson,
+  BrowserHost,
   CreditGate,
   CreditPricing,
   CreditRates,
@@ -84,6 +85,7 @@ type State = {
   flagProvider?: Registered<FlagProvider>;
   socialPlatformApps?: Registered<SocialPlatformApps>;
   mcpHost?: Registered<McpHost>;
+  browserHost?: Registered<BrowserHost>;
   appBuilder?: Registered<AppBuilder>;
   appPublisher?: Registered<AppPublisher>;
   appHost?: Registered<AppHost>;
@@ -158,6 +160,7 @@ export async function registerExtension(extension: ServerExtension, context: Ext
       | 'socialPlatformApps'
       | 'executionBackend'
       | 'mcpHost'
+      | 'browserHost'
       | 'appBuilder'
       | 'appPublisher'
       | 'appHost',
@@ -247,6 +250,14 @@ export async function registerExtension(extension: ServerExtension, context: Ext
         );
       staged.mcpHost = wrap(host);
     }),
+    browserHost: guard(host => {
+      single('browserHost', 'browser host');
+      if (!hasFunctions(host, ['open', 'resolve', 'close']))
+        throw new ExtensionRegistrationError(
+          `Extension "${extension.name}" browser host needs open, resolve and close functions`,
+        );
+      staged.browserHost = wrap(host);
+    }),
     appBuilder: guard(builder => {
       single('appBuilder', 'app builder');
       if (!hasFunctions(builder, ['build']) || typeof builder.id !== 'string' || !builder.id)
@@ -305,6 +316,7 @@ export async function registerExtension(extension: ServerExtension, context: Ext
   if (staged.socialPlatformApps) current.socialPlatformApps = staged.socialPlatformApps;
   if (staged.executionBackend) current.executionBackend = staged.executionBackend;
   if (staged.mcpHost) current.mcpHost = staged.mcpHost;
+  if (staged.browserHost) current.browserHost = staged.browserHost;
   if (staged.appBuilder) current.appBuilder = staged.appBuilder;
   if (staged.appPublisher) current.appPublisher = staged.appPublisher;
   if (staged.appHost) current.appHost = staged.appHost;
@@ -352,6 +364,10 @@ export function socialPlatformApps(): SocialPlatformApps | undefined {
 
 export function mcpHost(): McpHost | undefined {
   return state().mcpHost?.value;
+}
+
+export function browserHost(): BrowserHost | undefined {
+  return state().browserHost?.value;
 }
 
 export function appBuilder(): AppBuilder | undefined {

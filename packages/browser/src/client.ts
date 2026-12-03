@@ -29,18 +29,78 @@ export class BrowserHostError extends Error {
 }
 
 export type BrowserHostConnection = {
-  endpoint: string;
-  headers: Readonly<Record<string, string>>;
+  readonly endpoint: string;
+  readonly headers: Readonly<Record<string, string>>;
+};
+
+export type BrowserHostSessionRouter = {
+  open(
+    sessionId: string,
+    options?: { readonly workspaceId?: string | undefined },
+    signal?: AbortSignal,
+  ): Promise<BrowserHostConnection>;
+  resolve(sessionId: string, signal?: AbortSignal): Promise<BrowserHostConnection | null>;
+  close(sessionId: string, signal?: AbortSignal): Promise<void>;
 };
 
 export type BrowserHostClient = ReturnType<typeof createBrowserHostClient>;
 
-export function createBrowserHostClient(connection: BrowserHostConnection, fetchImpl: typeof fetch = fetch) {
-  const url = (path: string) => new URL(path, connection.endpoint).toString();
+const isRouter = (target: BrowserHostConnection | BrowserHostSessionRouter): target is BrowserHostSessionRouter =>
+  'open' in target && typeof target.open === 'function';
 
-  async function request(method: string, path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+export function createBrowserHostClient(
+  target: BrowserHostConnection | BrowserHostSessionRouter,
+  fetchImpl: typeof fetch = fetch,
+) {
+  const router = isRouter(target) ? target : undefined;
+  const staticConnection = isRouter(target) ? undefined : target;
+
+  async function resolveOpen(
+    sessionId: string,
+    workspaceId: string | undefined,
+    timeoutMs: number,
+  ): Promise<BrowserHostConnection> {
+    if (staticConnection) return staticConnection;
     try {
-      return await fetchImpl(url(path), { ...init, method, signal: AbortSignal.timeout(timeoutMs) });
+      return await router!.open(sessionId, { workspaceId }, AbortSignal.timeout(timeoutMs));
+    } catch (error) {
+      if (error instanceof BrowserHostError) throw error;
+      throw new BrowserHostError('unavailable', `The browser host could not be reached: ${(error as Error).message}`);
+    }
+  }
+
+  async function resolveExisting(
+    sessionId: string,
+    signal: AbortSignal,
+    allowMissing = false,
+  ): Promise<BrowserHostConnection | null> {
+    if (staticConnection) return staticConnection;
+    let resolved: BrowserHostConnection | null;
+    try {
+      resolved = await router!.resolve(sessionId, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (error instanceof BrowserHostError) throw error;
+      throw new BrowserHostError('unavailable', `The browser host could not be reached: ${(error as Error).message}`);
+    }
+    if (!resolved && !allowMissing)
+      throw new BrowserHostError('session-not-found', 'The browser session is closed.', 404);
+    return resolved;
+  }
+
+  async function request(
+    connection: BrowserHostConnection,
+    method: string,
+    path: string,
+    init: RequestInit,
+    timeoutMs: number,
+  ): Promise<Response> {
+    try {
+      return await fetchImpl(new URL(path, connection.endpoint).toString(), {
+        ...init,
+        method,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
     } catch (error) {
       throw new BrowserHostError('unavailable', `The browser host could not be reached: ${(error as Error).message}`);
     }
@@ -55,6 +115,7 @@ export function createBrowserHostClient(connection: BrowserHostConnection, fetch
   }
 
   async function call(
+    connection: BrowserHostConnection,
     method: string,
     path: string,
     body?: unknown,
@@ -62,6 +123,7 @@ export function createBrowserHostClient(connection: BrowserHostConnection, fetch
     bytes?: Uint8Array,
   ): Promise<unknown> {
     const response = await request(
+      connection,
       method,
       path,
       bytes
@@ -100,8 +162,10 @@ export function createBrowserHostClient(connection: BrowserHostConnection, fetch
       sessionId: string,
       options: { allowedSites?: readonly string[] | undefined; workspaceId?: string | undefined } = {},
     ): Promise<BrowserSessionState> {
+      const connection = await resolveOpen(sessionId, options.workspaceId, 180_000);
       return browserSessionStateSchema.parse(
         await call(
+          connection,
           'POST',
           '/v1/sessions',
           {
@@ -114,27 +178,38 @@ export function createBrowserHostClient(connection: BrowserHostConnection, fetch
       );
     },
     async state(sessionId: string): Promise<BrowserSessionState | null> {
+      const connection = await resolveExisting(sessionId, AbortSignal.timeout(60_000), true);
+      if (!connection) return null;
       try {
-        return browserSessionStateSchema.parse(await call('GET', session(sessionId)));
+        return browserSessionStateSchema.parse(await call(connection, 'GET', session(sessionId)));
       } catch (error) {
         if (error instanceof BrowserHostError && error.code === 'session-not-found') return null;
         throw error;
       }
     },
     async act(sessionId: string, action: BrowserAction): Promise<BrowserActionResult> {
-      return browserActionResultSchema.parse(await call('POST', `${session(sessionId)}/actions`, action, 90_000));
+      const connection = (await resolveExisting(sessionId, AbortSignal.timeout(90_000)))!;
+      return browserActionResultSchema.parse(
+        await call(connection, 'POST', `${session(sessionId)}/actions`, action, 90_000),
+      );
     },
     async typeSecret(sessionId: string, input: BrowserTypeSecret): Promise<BrowserActionResult> {
-      return browserActionResultSchema.parse(await call('POST', `${session(sessionId)}/secrets`, input, 90_000));
+      const connection = (await resolveExisting(sessionId, AbortSignal.timeout(90_000)))!;
+      return browserActionResultSchema.parse(
+        await call(connection, 'POST', `${session(sessionId)}/secrets`, input, 90_000),
+      );
     },
     async upload(sessionId: string, upload: BrowserUpload, bytes: Uint8Array): Promise<BrowserActionResult> {
+      const connection = (await resolveExisting(sessionId, AbortSignal.timeout(180_000)))!;
       const query = new URLSearchParams({ ref: upload.ref, name: upload.name, mediaType: upload.mediaType });
       return browserActionResultSchema.parse(
-        await call('POST', `${session(sessionId)}/files?${query}`, undefined, 180_000, bytes),
+        await call(connection, 'POST', `${session(sessionId)}/files?${query}`, undefined, 180_000, bytes),
       );
     },
     async download(sessionId: string, downloadId: string): Promise<{ name: string; bytes: Uint8Array }> {
+      const connection = (await resolveExisting(sessionId, AbortSignal.timeout(180_000)))!;
       const response = await request(
+        connection,
         'GET',
         `${session(sessionId)}/downloads/${encodeURIComponent(downloadId)}`,
         { headers: connection.headers },
@@ -149,29 +224,54 @@ export function createBrowserHostClient(connection: BrowserHostConnection, fetch
       }
       return { name: decodeURIComponent(response.headers.get('x-download-name') ?? 'download'), bytes };
     },
-    async needsPerson(sessionId: string, request: BrowserNeedsPerson): Promise<BrowserSessionState> {
-      return browserSessionStateSchema.parse(await call('POST', `${session(sessionId)}/needs-person`, request));
+    async needsPerson(sessionId: string, requestInput: BrowserNeedsPerson): Promise<BrowserSessionState> {
+      const connection = (await resolveExisting(sessionId, AbortSignal.timeout(60_000)))!;
+      return browserSessionStateSchema.parse(
+        await call(connection, 'POST', `${session(sessionId)}/needs-person`, requestInput),
+      );
     },
     async loadLogin(sessionId: string, login: BrowserLoadLogin): Promise<BrowserSessionState> {
-      return browserSessionStateSchema.parse(await call('POST', `${session(sessionId)}/logins`, login));
+      const connection = (await resolveExisting(sessionId, AbortSignal.timeout(60_000)))!;
+      return browserSessionStateSchema.parse(await call(connection, 'POST', `${session(sessionId)}/logins`, login));
     },
     async siteState(sessionId: string, site: string): Promise<BrowserSiteState> {
-      return browserSiteStateSchema.parse(await call('POST', `${session(sessionId)}/site-state`, { site }));
+      const connection = (await resolveExisting(sessionId, AbortSignal.timeout(60_000)))!;
+      return browserSiteStateSchema.parse(await call(connection, 'POST', `${session(sessionId)}/site-state`, { site }));
     },
     async input(sessionId: string, input: BrowserInputs): Promise<void> {
-      await call('POST', `${session(sessionId)}/input`, input, 10_000);
+      const connection = (await resolveExisting(sessionId, AbortSignal.timeout(10_000)))!;
+      await call(connection, 'POST', `${session(sessionId)}/input`, input, 10_000);
     },
     async close(sessionId: string): Promise<void> {
+      if (router) {
+        try {
+          await router.close(sessionId, AbortSignal.timeout(60_000));
+        } catch (error) {
+          if (error instanceof BrowserHostError) {
+            if (error.code === 'session-not-found') return;
+            throw error;
+          }
+          throw new BrowserHostError(
+            'unavailable',
+            `The browser host could not be reached: ${(error as Error).message}`,
+          );
+        }
+        return;
+      }
       try {
-        await call('DELETE', session(sessionId));
+        await call(staticConnection!, 'DELETE', session(sessionId));
       } catch (error) {
         if (!(error instanceof BrowserHostError && error.code === 'session-not-found')) throw error;
       }
     },
     async frames(sessionId: string, signal: AbortSignal): Promise<Response> {
+      const connection = (await resolveExisting(sessionId, signal))!;
       let response: Response;
       try {
-        response = await fetchImpl(url(`${session(sessionId)}/frames`), { headers: connection.headers, signal });
+        response = await fetchImpl(new URL(`${session(sessionId)}/frames`, connection.endpoint).toString(), {
+          headers: connection.headers,
+          signal,
+        });
       } catch (error) {
         if (signal.aborted) throw error;
         throw new BrowserHostError('unavailable', `The browser host could not be reached: ${(error as Error).message}`);

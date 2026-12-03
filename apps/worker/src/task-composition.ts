@@ -31,6 +31,7 @@ import { secretsServices, taskBrowserSecrets, taskSecretsAccess } from './secret
 import { browserSessionId, createBrowserHostClient } from '@tulipfarm/browser';
 import { createBrowserLogins } from '@tulipfarm/browser/logins';
 import { browserHostConfiguration } from '@tulipfarm/config/browser-host';
+import { browserHost as extensionBrowserHost } from '@tulipfarm/extensions';
 import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import type { TaskBrowser, TaskCodingRuns } from '@tulipfarm/agents/task-runtime';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
@@ -57,7 +58,7 @@ export function createTaskComposition(
     fileDocument: (...args) => (google ??= googleOperations(runtime)).fileDocument(...args),
   };
   const secrets = secretsServices(runtime);
-  const browserHost = browserHostConfiguration();
+  const browserHost = extensionBrowserHost() ?? browserHostConfiguration();
   const browserLogins = createBrowserLogins({ runtime, keyring: () => integrationCredentialKeyring() });
   const browser: TaskBrowser | undefined = browserHost
     ? {

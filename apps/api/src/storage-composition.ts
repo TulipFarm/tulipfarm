@@ -32,6 +32,7 @@ import { registerBrowserLogins } from './browser-logins.ts';
 import { createBrowserLogins } from '@tulipfarm/browser/logins';
 import { createBrowserHostClient } from '@tulipfarm/browser';
 import { browserHostConfiguration } from '@tulipfarm/config/browser-host';
+import { browserHost as extensionBrowserHost } from '@tulipfarm/extensions';
 import { registerFollowUps } from './follow-ups.ts';
 import { registerLayoutInteractions } from './layout-interactions.ts';
 import { humanReadableTableFiles } from '@tulipfarm/agents/table-sources';
@@ -232,7 +233,7 @@ export function registerStorageComposition(
     identity: dependencies.pool,
     ...(chatObjects ? { documents: { objects: chatObjects, start: planDocumentStart(app, temporal) } } : {}),
   });
-  const browserHost = browserHostConfiguration();
+  const browserHost = extensionBrowserHost() ?? browserHostConfiguration();
   const browserClient = browserHost ? createBrowserHostClient(browserHost) : undefined;
   const discardBrowser = browserDiscard(browserClient, runtime, (error, workspaceId) =>
     app.log.warn({ ...errorAttributes(error), workspaceId }, 'browser_session_not_closed'),
