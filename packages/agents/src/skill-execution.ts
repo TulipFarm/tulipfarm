@@ -18,6 +18,7 @@ import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { createWorkspaceSkills } from './workspace-skills.ts';
 import { createSkillObjects, skillPackageCompatibility } from './skill-objects.ts';
 import { requireDraftSources } from './draft-sources.ts';
+import { taskRun } from './task-approval-gate.ts';
 import {
   skillExecutionCallSchema,
   skillExecutionResultSchema,
@@ -113,13 +114,22 @@ export function createSkillExecutionFactory(bytes: FileBytes, client?: SkillClie
         if (row && canonicalJson(row.request) !== canonicalJson(request))
           throw new SkillPackageError('import-conflict');
         if (row) sources = sourceDependenciesSchema.parse(row.sources);
-        await requireNoMcpDerived(tx, sources);
+        const binding = context.scope.kind === 'run' ? await taskRun(tx, context.scope.id) : null;
+        await requireNoMcpDerived(
+          tx,
+          binding
+            ? sources.filter(source => !(source.kind === 'private-task' && source.taskId === binding.task_id))
+            : sources,
+          context.scope.kind === 'run' ? { kind: 'agent', runId: context.scope.id } : undefined,
+        );
         await requireDraftSources(
           bindFileSources(tx),
           context.actor,
           sources,
           new Set(),
           context.scope.kind === 'run' ? context.scope.id : undefined,
+          false,
+          context.scope.kind === 'conversation',
         );
         return row;
       };

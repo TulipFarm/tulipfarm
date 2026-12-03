@@ -73,6 +73,24 @@ test('readable file preserves pre-package workspaces and checks generated-file s
     ),
     expected,
   );
+  assert.deepEqual(
+    await requireReadableFile(
+      transaction({ sources: [{ kind: 'personal-memory', membershipId: actor.membershipId }] }),
+      actor,
+      file.id,
+    ),
+    expected,
+  );
+  await assert.rejects(
+    requireReadableFile(
+      transaction({
+        sources: [{ kind: 'personal-memory', membershipId: '00000000-0000-4000-8000-000000000099' }],
+      }),
+      actor,
+      file.id,
+    ),
+    AccessDenied,
+  );
   for (const kind of ['unknown', 'unavailable']) {
     await assert.rejects(requireReadableFile(transaction({ sources: [{ kind }] }), actor, file.id), AccessDenied);
   }
