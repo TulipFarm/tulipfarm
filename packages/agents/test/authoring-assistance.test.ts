@@ -24,7 +24,7 @@ import {
   workspaceId,
   userId,
   skillId,
-} from './authoring-assistance-fixture.mjs';
+} from './authoring-assistance-fixture.ts';
 
 const rejectsCode = (operation, code) =>
   assert.rejects(operation, error => error instanceof AgentAuthoringError && error.code === code);

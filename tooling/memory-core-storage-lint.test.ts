@@ -14,7 +14,7 @@ test('the core SQL fence rejects statements but permits opaque storage ports and
     const config = JSON.parse(await readFile(path.join(root, '.oxlintrc.json'), 'utf8'));
     config.jsPlugins = [
       fileURLToPath(import.meta.resolve('@shadcn/lint')),
-      path.join(root, 'tooling/design-system-lint.mjs'),
+      path.join(root, 'tooling/design-system-lint.ts'),
     ];
     await writeFile(path.join(directory, '.oxlintrc.json'), JSON.stringify(config));
     for (const [name, source, rejected] of [

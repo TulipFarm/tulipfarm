@@ -2,21 +2,21 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as source from '../src/knowledge-extraction.ts';
 import * as compiled from '../dist/knowledge-extraction.js';
-import { docx, paragraph } from './knowledge-extraction-fixtures.mjs';
+import { docx, paragraph } from './knowledge-extraction-fixtures.ts';
 import {
   drawingTextBox,
   formPdf,
   numberedList,
   rewriteDocx,
   strictAdmissionFixtures,
-} from './knowledge-extraction-admission-fixtures.mjs';
+} from './knowledge-extraction-admission-fixtures.ts';
 import {
   altChunkDocx,
   mixedInlinePdf,
   paintedPdf,
   pdfLexicalControl,
   symbolDocx,
-} from '../../knowledge/test/fixtures/parser-completeness.mjs';
+} from '../../knowledge/test/fixtures/parser-completeness.ts';
 
 for (const [mode, api] of [
   ['source', source],

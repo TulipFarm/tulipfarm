@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { KnowledgeParseError } from '../dist/parser.js';
 import { extractKnowledgeDocument } from '../dist/parser/process.js';
-import { realDocx, realPptx, realXlsx } from './fixtures/parser-real-office.mjs';
+import { realDocx, realPptx, realXlsx } from './fixtures/parser-real-office.ts';
 
 const input = (bytes, extension) => ({ bytes, filename: `real.${extension}`, mediaType: 'application/octet-stream' });
 const placeholder = id => `\uE000media:${id}\uE001`;

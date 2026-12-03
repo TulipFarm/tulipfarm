@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
-const runner = resolve('tooling/workspace-mcp-acceptance.mjs');
+const runner = resolve('tooling/workspace-mcp-acceptance.ts');
 async function run(directory) {
   const child = spawn(process.execPath, [runner], {
     env: { PATH: directory, MCP_EVIDENCE_DIRECTORY: directory },

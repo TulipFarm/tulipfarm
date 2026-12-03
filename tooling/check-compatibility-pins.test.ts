@@ -4,11 +4,11 @@ import { test } from 'node:test';
 
 const historicalPins = {
   'apps/api/test/security.test.mjs': [26],
-  'apps/database/test/integration/workspace-operations-tombstone.test.mjs': [6],
-  'apps/worker/test/workspace.integration.mjs': [1, 2],
-  'packages/agents/test/store.integration.mjs': [26],
-  'packages/workspace-storage/test/integration/runtime-deadline.test.mjs': [1],
-  'packages/workspace-storage/test/integration/runtime.test.mjs': [1, 3],
+  'apps/database/test/integration/workspace-operations-tombstone.test.ts': [6],
+  'apps/worker/test/workspace.integration.ts': [1, 2],
+  'packages/agents/test/store.integration.ts': [26],
+  'packages/workspace-storage/test/integration/runtime-deadline.test.ts': [1],
+  'packages/workspace-storage/test/integration/runtime.test.ts': [1, 3],
 };
 
 const definition = 'packages/workspace-storage/src/runtime.ts';

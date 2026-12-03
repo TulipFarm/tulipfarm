@@ -10,7 +10,7 @@ test('shared memory conformance is exported and invalidates dependent build and 
   const require = createRequire(new URL('../packages/memory-postgres/package.json', import.meta.url));
   assert.equal(
     realpathSync(require.resolve('@tulipfarm/memory-core/testing/memory-conformance')),
-    realpathSync(new URL('../packages/memory-core/testing/memory-conformance.mjs', import.meta.url)),
+    realpathSync(new URL('../packages/memory-core/testing/memory-conformance.ts', import.meta.url)),
   );
   const child = spawn(
     'pnpm',
@@ -33,6 +33,6 @@ test('shared memory conformance is exported and invalidates dependent build and 
   for (const operation of ['build', 'test']) {
     const task = tasks.find(task => task.taskId === `@tulipfarm/memory-core#${operation}`);
     assert.ok(task);
-    assert.ok(Object.hasOwn(task.inputs, 'testing/memory-conformance.mjs'), operation);
+    assert.ok(Object.hasOwn(task.inputs, 'testing/memory-conformance.ts'), operation);
   }
 });

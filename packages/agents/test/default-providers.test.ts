@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inferDecision, inferText, inferWithTools } from '../dist/inference.js';
 import { prepareAgentAuthoringInference } from '../dist/authoring-assistance-inference.js';
-import { isCompletionRequest, completionReply } from './native-fixture.mjs';
+import { isCompletionRequest, completionReply } from './native-fixture.ts';
 
 const routes = {
   openai: { provider: 'openai', endpoint: 'https://api.openai.com/', model: 'gpt-6-luna', apiKey: 'synthetic-key' },

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createMcpCatalog } from '../src/mcp-catalog.ts';
 import { inferWithTools } from '../src/inference.ts';
 import { mcpCatalogPrompt, outboundRefusal } from '../src/mcp-catalog-egress.ts';
-import { completionReply, isCompletionRequest, nativeReply, use } from './native-fixture.mjs';
+import { completionReply, isCompletionRequest, nativeReply, use } from './native-fixture.ts';
 
 const route = { provider: 'anthropic', endpoint: 'https://api.anthropic.com/', model: 'claude-opus-5-5', apiKey: 'x' };
 const catalog = createMcpCatalog([

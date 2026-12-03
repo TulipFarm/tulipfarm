@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { graphql } from 'graphql';
-import { projectSchema } from './project-provider-fixture.mjs';
+import { projectSchema } from './project-provider-fixture.ts';
 import { githubReadMatrix } from '../src/read-matrix.ts';
 import { dispatchGitHubRead, githubReadBindings } from '../src/read-provider.ts';
 import { toolContractDigest } from '@tulipfarm/provider-mcp';

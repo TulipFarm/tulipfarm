@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import Fastify from '../../api/node_modules/fastify/fastify.js';
-import { githubChatFixture } from '../../worker/test/github-read-fixture.mjs';
+import { githubChatFixture } from '../../worker/test/github-read-fixture.ts';
 import { registerGitHubAccounts } from '../../api/src/github-accounts.ts';
 import { registerConversations } from '../../api/src/conversations.ts';
 import { chatCatalog } from './chat-catalog.fixture.ts';

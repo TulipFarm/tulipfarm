@@ -8,7 +8,7 @@ import {
   PeriodicExportingMetricReader,
 } from '@opentelemetry/sdk-metrics';
 import { inferChatTitle, inferWithTools, openAiUsage } from '../dist/inference.js';
-import { selectReply } from './native-fixture.mjs';
+import { selectReply } from './native-fixture.ts';
 
 const encoder = new TextEncoder();
 const azure = model => ({

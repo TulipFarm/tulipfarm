@@ -5,7 +5,7 @@
     "event": "sources",
     "sources": [
       {
-        "path": "apps/database/test/qualify-workspace-storage.mjs",
+        "path": "apps/database/test/qualify-workspace-storage.ts",
         "sha256": "13c54cfd72a2777ad2038c25949124632dbddae7a8e9296f657fb9c2d9d7135b"
       },
       {

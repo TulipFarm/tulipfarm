@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { setTimeout } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import Fastify from '../../api/node_modules/fastify/fastify.js';
-import { githubChatFixture } from '../../worker/test/github-read-fixture.mjs';
+import { githubChatFixture } from '../../worker/test/github-read-fixture.ts';
 import { registerGitHubAccounts } from '../../api/src/github-accounts.ts';
 import { registerGitHubBatches } from '../../api/src/github-batches.ts';
 import { registerConversations } from '../../api/src/conversations.ts';

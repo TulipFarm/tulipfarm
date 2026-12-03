@@ -7,7 +7,7 @@ import {
   anthropicTools,
   anthropicText,
   isTitleRequest,
-} from './native-chat-fixture.mjs';
+} from './native-chat-fixture.ts';
 import { withChatMeasurements } from '@tulipfarm/observability';
 
 const tableId = '11111111-1111-4111-8111-111111111111';

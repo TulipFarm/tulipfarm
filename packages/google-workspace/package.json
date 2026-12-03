@@ -64,7 +64,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.ts",
-    "test:integration": "node --test test/*.integration.mjs"
+    "test:integration": "node --test test/*.integration.ts"
   },
   "dependencies": {
     "@tulipfarm/access": "workspace:*",

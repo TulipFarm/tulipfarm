@@ -9,7 +9,7 @@ import {
   headerImageDocx,
   hiddenXlsx,
   revisionsDocx,
-} from './fixtures/parser-office-revisions.mjs';
+} from './fixtures/parser-office-revisions.ts';
 
 const extract = (bytes, extension) =>
   extractKnowledgeDocument({ bytes, filename: `facts.${extension}`, mediaType: 'application/octet-stream' });

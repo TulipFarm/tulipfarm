@@ -72,9 +72,9 @@ No logo files are stored here. Each record has up to three keys:
 
 `.github/workflows/mcp-catalog-refresh.yml` runs every Monday. It opens one pull request for a person to review:
 
-- `scripts/probe.mjs` checks every hosted server and fills in `checked`, `unreachableSince` and any `unknown` sign-in types.
-- `scripts/icon-keys.mjs` refreshes the icon key lists.
-- `scripts/discover.mjs` lists new servers from the official MCP Registry that are published under a company's domain.
+- `scripts/probe.ts` checks every hosted server and fills in `checked`, `unreachableSince` and any `unknown` sign-in types.
+- `scripts/icon-keys.ts` refreshes the icon key lists.
+- `scripts/discover.ts` lists new servers from the official MCP Registry that are published under a company's domain.
 
 Records with `variables` can't be probed, because the URL differs for each account.
 

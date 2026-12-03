@@ -14,7 +14,7 @@ import {
   undoOwnPersonalMemory,
   writeOwnMemoryFile,
 } from '../src/personal-memory.ts';
-import { fakeKeep } from './fake-keep.mjs';
+import { fakeKeep } from './fake-keep.ts';
 
 const workspaceId = randomUUID();
 const schema = `ws_${workspaceId.replaceAll('-', '')}`;

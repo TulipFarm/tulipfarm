@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
-import { changedFiles, planChecks } from './check.mjs';
+import { changedFiles, planChecks } from './check.ts';
 
 const compiled = {
   build: 'tsc -p tsconfig.json',
@@ -72,7 +72,7 @@ test('test-only changes stay in their workspace; docs avoid builds entirely', ()
   assert.deepEqual(docs.packages, []);
   assert.deepEqual(docs.commands, [
     { command: 'pnpm', args: ['exec', 'oxfmt', '--check', '--no-error-on-unmatched-pattern', '--', 'AGENTS.md'] },
-    { command: 'node', args: ['tooling/check-doc-links.mjs', 'AGENTS.md'] },
+    { command: 'node', args: ['tooling/check-doc-links.ts', 'AGENTS.md'] },
   ]);
 });
 
@@ -98,7 +98,7 @@ test('global and unknown inputs fail broad', () => {
     assert.equal(plan.packages.length, 4);
     assert.ok(plan.commands[0].args.includes('//#lint:repo'));
   }
-  const tooling = planChecks(['tooling/check.mjs'], workspaces);
+  const tooling = planChecks(['tooling/check.ts'], workspaces);
   assert.deepEqual(tooling.packages, []);
   assert.ok(tooling.commands[0].args.includes('//#lint:repo'));
 });
@@ -161,7 +161,7 @@ for (const mode of ['interrupt', 'parent exit'])
         await mkdir(join(cwd, 'reports'));
         const pidFile = join(cwd, 'descendant.pid');
         const script = `const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e',\`require('node:fs').writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setInterval(()=>{},1000)\`],{stdio:'inherit'}); console.log('started fixture');${mode === 'parent exit' ? 'setTimeout(()=>process.exit(0),500)' : 'setInterval(()=>{},1000)'}`;
-        wrapper = spawn(process.execPath, [resolve('tooling/check-logged.mjs'), process.execPath, '-e', script], {
+        wrapper = spawn(process.execPath, [resolve('tooling/check-logged.ts'), process.execPath, '-e', script], {
           cwd,
           stdio: ['ignore', 'pipe', 'pipe'],
         });

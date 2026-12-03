@@ -5,7 +5,7 @@ import { schema } from '@octokit/graphql-schema';
 import { githubWriteSchema } from '../dist/batch-contracts.js';
 import { discussionDocuments } from '../dist/discussion-writes.js';
 import { dispatchGitHubWrite, requireWriteTarget, reconcileGitHubWrite } from '../dist/write-provider.js';
-import { discussionOperations, discussionProviderFixture } from './discussion-provider-fixture.mjs';
+import { discussionOperations, discussionProviderFixture } from './discussion-provider-fixture.ts';
 
 const credential = {
   accessToken: 'synthetic-discussion-token',

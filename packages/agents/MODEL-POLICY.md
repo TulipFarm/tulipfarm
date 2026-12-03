@@ -89,7 +89,7 @@ Run the focused PostgreSQL proof after `pnpm build`, with
 ```sh
 pnpm --filter @tulipfarm/api test:model-policy
 pnpm --filter @tulipfarm/conversations test:integration
-node --test apps/api/test/conversations.integration.mjs apps/api/test/conversation-dispatch.integration.mjs
+node --test apps/api/test/conversations.integration.ts apps/api/test/conversation-dispatch.integration.ts
 node --test apps/web/test/agent-editor.browser.mjs
 ```
 

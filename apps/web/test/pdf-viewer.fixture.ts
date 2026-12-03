@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { pdf, textStream } from '../../../packages/conversations/test/knowledge-extraction-fixtures.mjs';
+import { pdf, textStream } from '../../../packages/conversations/test/knowledge-extraction-fixtures.ts';
 
 export const pdfText = 'TulipFarm PDF evidence';
 export const viewerPdf = pdf([textStream(pdfText)]);

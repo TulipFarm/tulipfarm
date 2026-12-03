@@ -27,7 +27,7 @@ test('container identity generator has an explicit local path and a strict relea
   const dir = mkdtempSync(join(tmpdir(), 'generated-build-info-'));
   t.after(() => rmSync(dir, { recursive: true }));
   const output = join(dir, 'version.json');
-  const generator = fileURLToPath(new URL('../generate.mjs', import.meta.url));
+  const generator = fileURLToPath(new URL('../generate.ts', import.meta.url));
   const env = { ...process.env };
   delete env.RELEASE_VERSION;
   delete env.RELEASE_COMMIT;

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { googleAgentOperationSchema, googleWriteTarget } from '../src/operation-contracts.ts';
 import { dispatchGoogleOperation } from '../src/operation-provider.ts';
-import { freshPresentation, slidesFake } from './slides-fixture.mjs';
+import { freshPresentation, slidesFake } from './slides-fixture.ts';
 
 const accessToken = 'editing-fixture-access-token';
 const docRange = { startIndex: 1, endIndex: 5, tabId: 't.1' };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { routes, secretPort, server } from './https-fixture.mjs';
+import { routes, secretPort, server } from './https-fixture.ts';
 import {
   apiCallPrivateHosts,
   encodeBody,

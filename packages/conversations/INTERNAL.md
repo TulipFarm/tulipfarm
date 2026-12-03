@@ -68,7 +68,7 @@ Run the focused checks with a disposable local `TEST_ADMIN_DATABASE_URL`:
 
 ```sh
 pnpm build
-node --test packages/conversations/test/integration/*.test.mjs apps/api/test/conversations.integration.mjs apps/api/test/internal-conversations.integration.mjs apps/api/test/attachments.integration.mjs
+node --test packages/conversations/test/integration/*.test.mjs apps/api/test/conversations.integration.ts apps/api/test/internal-conversations.integration.ts apps/api/test/attachments.integration.ts
 pnpm check
 ```
 

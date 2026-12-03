@@ -10,7 +10,7 @@ import {
   previewInput,
   workspaceId,
   userId,
-} from '../../../packages/agents/test/authoring-assistance-fixture.mjs';
+} from '../../../packages/agents/test/authoring-assistance-fixture.ts';
 
 function fixture(t) {
   const domain = authoringFixture(),

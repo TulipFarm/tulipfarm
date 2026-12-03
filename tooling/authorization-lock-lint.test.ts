@@ -87,7 +87,7 @@ test('helpers that run callbacks must take the authorization lock mode from thei
     const config = JSON.parse(await readFile(path.join(root, '.oxlintrc.json'), 'utf8'));
     config.jsPlugins = [
       fileURLToPath(import.meta.resolve('@shadcn/lint')),
-      path.join(root, 'tooling/design-system-lint.mjs'),
+      path.join(root, 'tooling/design-system-lint.ts'),
     ];
     await writeFile(path.join(directory, '.oxlintrc.json'), JSON.stringify(config));
     const source = path.join(directory, 'packages/example/src');

@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
-import { fixture, connect } from '../../../packages/workspace-storage/test/integration/fixture.mjs';
+import { fixture, connect } from '../../../packages/workspace-storage/test/integration/fixture.ts';
 import { workspaceTableMigrations } from '../../../packages/workspaces/src/table-migrations.ts';
 import { createWorkspaceRuntime } from '../../../packages/workspace-storage/src/runtime.ts';
 import { createWorkflows } from '../../../packages/workflows/dist/service.js';

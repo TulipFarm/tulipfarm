@@ -30,7 +30,7 @@ Execution returns `wait` when other work holds it back, such as another
 proposal's live execution on the same table or a lock held past the lock
 timeout; the workflow then retries after 250 ms, doubling up to one minute.
 
-See [member proposal integration](test/integration/member-proposals.test.mjs).
+See [member proposal integration](test/integration/member-proposals.test.ts).
 These disposable PostgreSQL cases are not production delivery evidence.
 
 ## Amendment, 9 October 2026
@@ -57,9 +57,9 @@ amendment and in the review and remaining-integration sections below.
   recheck, so a kept reference to an unavailable file no longer blocks cutover.
 
 See `kept unavailable file references are marked while added references need
-requester access` in `test/integration/proposals.test.mjs` and `execution keeps
+requester access` in `test/integration/proposals.test.ts` and `execution keeps
 unavailable file references and checks only added ones` in
-`test/integration/execution.test.mjs`.
+`test/integration/execution.test.ts`.
 
 ## Amendment, 8 October 2026
 
@@ -177,8 +177,8 @@ The tests use randomized databases and roles on `postgres://postgres@127.0.0.1:5
 
 ```sh
 pnpm exec turbo run build --filter=@tulipfarm/api...
-TEST_ADMIN_DATABASE_URL=postgres://postgres@127.0.0.1:55483/postgres node --test packages/tables/test/integration/proposals.test.mjs apps/api/test/table-changes.integration.mjs packages/tables/test/integration/person-grants.test.mjs apps/api/test/governance.integration.mjs packages/conversations/test/integration/schema-order.test.mjs
-node tooling/check-common-compatibility.mjs
+TEST_ADMIN_DATABASE_URL=postgres://postgres@127.0.0.1:55483/postgres node --test packages/tables/test/integration/proposals.test.ts apps/api/test/table-changes.integration.ts packages/tables/test/integration/person-grants.test.mjs apps/api/test/governance.integration.ts packages/conversations/test/integration/schema-order.test.mjs
+node tooling/check-common-compatibility.ts
 pnpm check
 ```
 

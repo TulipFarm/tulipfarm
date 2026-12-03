@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import { loadImage } from '@napi-rs/canvas';
 import { KnowledgeParseError } from '../dist/parser.js';
 import { extractKnowledgeDocument, readKnowledgeMedia } from '../dist/parser/process.js';
-import { mediaPdf, mediaPptx, pictureDocx, pictureXlsx, png, storedPng } from './fixtures/parser-media.mjs';
-import { zip } from './fixtures/parser-documents.mjs';
+import { mediaPdf, mediaPptx, pictureDocx, pictureXlsx, png, storedPng } from './fixtures/parser-media.ts';
+import { zip } from './fixtures/parser-documents.ts';
 
 const input = (bytes, extension) => ({ bytes, filename: `media.${extension}`, mediaType: 'application/octet-stream' });
 const placeholder = id => `\uE000media:${id}\uE001`;

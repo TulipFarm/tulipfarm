@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
 import { test } from 'node:test';
-import { importWorkbook as workbook } from './import-object-fixture.mjs';
+import { importWorkbook as workbook } from './import-object-fixture.ts';
 import {
   fileImportSelectionSchema,
   fitFileImportSelection,

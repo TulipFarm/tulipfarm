@@ -8,7 +8,7 @@ import {
   nativeRoutes,
   selectReply,
   use,
-} from './native-fixture.mjs';
+} from './native-fixture.ts';
 
 const tableId = '00000000-0000-4000-8000-000000000001';
 const fieldId = '00000000-0000-4000-8000-000000000002';

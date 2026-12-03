@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inferWithTools } from '../src/inference.ts';
-import { completionReply, isCompletionRequest, nativeReply, nativeRoutes, use } from './native-fixture.mjs';
+import { completionReply, isCompletionRequest, nativeReply, nativeRoutes, use } from './native-fixture.ts';
 
 const route = nativeRoutes.anthropic;
 const fetchCall = use('web.fetch', { url: 'https://example.com/a' });

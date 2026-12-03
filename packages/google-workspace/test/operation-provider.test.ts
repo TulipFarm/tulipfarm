@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { dispatchGoogleOperation, readGoogleRevision } from '../src/operation-provider.ts';
-import { freshPresentation, slidesFake } from './slides-fixture.mjs';
+import { freshPresentation, slidesFake } from './slides-fixture.ts';
 import {
   googleAgentOperationSchema,
   googleOperationSchema,

@@ -10,7 +10,7 @@ import {
   offeredTools,
   toolResults,
   use,
-} from './native-fixture.mjs';
+} from './native-fixture.ts';
 
 const routes = [
   ...formats.map(format => ({ label: format, format, route: nativeRoutes[format] })),

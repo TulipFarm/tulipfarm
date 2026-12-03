@@ -41,7 +41,7 @@ schemas and a nondefault prefix. It requires `TEST_ADMIN_DATABASE_URL`:
 ```sh
 pnpm exec turbo run build --filter=@tulipfarm/memory-postgres
 node --test --test-concurrency=1 \
-  packages/memory-postgres/test/memory-conformance.integration.mjs
+  packages/memory-postgres/test/memory-conformance.integration.ts
 ```
 
 Use only a disposable local test cluster. Each conformance schema and

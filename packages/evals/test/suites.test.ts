@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { evalCaseSchema } from '../src/contracts.ts';
-import { selectSuites, suites } from '../suites/index.mjs';
+import { selectSuites, suites } from '../suites/index.ts';
 
 test('every suite case is a valid eval case with a unique ID', () => {
   for (const suite of suites) {

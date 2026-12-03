@@ -13,7 +13,7 @@ import {
   use,
   useCall,
   azureStreamReply,
-} from './native-fixture.mjs';
+} from './native-fixture.ts';
 import { ownServiceRefusal } from '../src/own-service.ts';
 
 const apiCall = page => ({ tool: 'api.request', method: 'GET', url: `https://api.example.com/projects?page=${page}` });

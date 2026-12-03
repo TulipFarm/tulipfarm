@@ -11,7 +11,7 @@ import {
   selectReply,
   use,
   isCompletionRequest,
-} from './native-fixture.mjs';
+} from './native-fixture.ts';
 
 const tableId = randomUUID();
 const name = { id: randomUUID(), label: 'Name', kind: 'text', required: true, maxLength: 200 };

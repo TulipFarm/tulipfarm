@@ -108,7 +108,7 @@ channels, and DMs and group messages stay opt-in.
 
 ## Verification
 
-`test/slack.integration.mjs` uses restricted PostgreSQL logins, the actual parser,
+`test/slack.integration.ts` uses restricted PostgreSQL logins, the actual parser,
 the search coordinator and an in-memory Keep with a fixture provider.
 `packages/slack/test/corpus-provider.test.mjs` covers the Web API mapping. Live
 Slack, Slack rate limits under load, and throughput remain unverified.

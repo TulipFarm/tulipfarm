@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createProviderAdapters, ProviderFailure } from '../src/provider-adapters.ts';
 import { providerCursorSchema } from '../src/provider-contracts.ts';
-import { providerServer } from './provider-fixture.mjs';
+import { providerServer } from './provider-fixture.ts';
 
 const since = '2026-09-29T00:00:00.000Z',
   now = new Date('2026-09-29T01:00:00.000Z');

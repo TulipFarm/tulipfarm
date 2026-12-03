@@ -26,7 +26,7 @@ import {
   waitingRowChanges,
   writtenRows,
 } from '../src/inference.ts';
-import { completionEvaluation, evaluationMessages } from './completion-evaluation-fixture.mjs';
+import { completionEvaluation, evaluationMessages } from './completion-evaluation-fixture.ts';
 import { readSkill } from '../src/skills.ts';
 import {
   azureStreamReply as stream,
@@ -38,7 +38,7 @@ import {
   selectReply,
   use,
   offeredTools,
-} from './native-fixture.mjs';
+} from './native-fixture.ts';
 
 const promise =
   'I will check whether the workflow can receive pull request events and send messages as the TulipFarm app. I will not activate an incomplete workflow.';

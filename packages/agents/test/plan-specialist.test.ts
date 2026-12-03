@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inferSpecialist } from '../src/inference.ts';
-import { formats, nativeReply, nativeRoutes, offeredTools, toolResults, use } from './native-fixture.mjs';
+import { formats, nativeReply, nativeRoutes, offeredTools, toolResults, use } from './native-fixture.ts';
 
 function serve(t, replies) {
   const original = globalThis.fetch;

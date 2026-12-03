@@ -55,7 +55,7 @@
       "types": "./dist/contracts/retrieval.d.ts",
       "default": "./dist/contracts/retrieval.js"
     },
-    "./testing/memory-conformance": "./testing/memory-conformance.mjs",
+    "./testing/memory-conformance": "./testing/memory-conformance.ts",
     "./memory/*": {
       "types": "./dist/memory/*.d.ts",
       "default": "./dist/memory/*.js"

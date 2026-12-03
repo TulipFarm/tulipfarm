@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PDFDocument, PDFName, PDFString } from 'pdf-lib';
 import { KnowledgeParseError, parseKnowledgeDocument } from '../dist/parser.js';
-import { annotationPdf } from './fixtures/parser-completeness.mjs';
-import { odt, officeParts, zip } from './fixtures/parser-documents.mjs';
-import { formPdf } from './fixtures/knowledge-extraction-admission-fixtures.mjs';
+import { annotationPdf } from './fixtures/parser-completeness.ts';
+import { odt, officeParts, zip } from './fixtures/parser-documents.ts';
+import { formPdf } from './fixtures/knowledge-extraction-admission-fixtures.ts';
 
 const parse = (bytes, extension) =>
   parseKnowledgeDocument({ bytes, filename: `qualification.${extension}`, mediaType: 'application/octet-stream' });

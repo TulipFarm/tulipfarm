@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
-import { knowledgeFixture } from '../../api/test/knowledge-fixture.mjs';
+import { knowledgeFixture } from '../../api/test/knowledge-fixture.ts';
 import { createWorkspaceFixture, workspaceShellReads, serveWorkspaceShellEvent } from './workspace.fixture.ts';
 import { chooseOption, assertVisibleFocus, captureEvidence, evidenceBrowserArgs } from './browser-controls.ts';
 

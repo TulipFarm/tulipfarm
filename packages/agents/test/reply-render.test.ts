@@ -18,7 +18,7 @@ import {
   offeredTools,
   toolResults,
   use,
-} from './native-fixture.mjs';
+} from './native-fixture.ts';
 
 const reply = (components, placement = 'canvas') => ({
   placement,

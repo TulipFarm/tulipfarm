@@ -18,7 +18,7 @@ import { createAgentExecutor } from '../src/executor.ts';
 import { randomUUID } from 'node:crypto';
 import { fetchPublicText, publicIPv4 } from '../src/web-fetch.ts';
 import { inferWithTools } from '../src/inference.ts';
-import { completionReply, formats, nativeReply, nativeRoutes, toolResults, use } from './native-fixture.mjs';
+import { completionReply, formats, nativeReply, nativeRoutes, toolResults, use } from './native-fixture.ts';
 
 test('review refresh retries temporary authorization failures instead of hiding the card', async () => {
   const workspaceId = randomUUID();

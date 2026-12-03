@@ -78,7 +78,7 @@ Reauthorization and existing integrations are not backfilled.
 
 ## Verification
 
-`test/google.integration.mjs` runs through restricted PostgreSQL logins and the
+`test/google.integration.ts` runs through restricted PostgreSQL logins and the
 actual parser and search coordinator with an in-memory Keep.
 Google responses are fixtures. Live Google authorization,
 real mailbox/Drive behavior, and production throughput remain unverified.

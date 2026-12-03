@@ -10,7 +10,7 @@ import {
   nativeReply,
   nativeRoutes,
   selectReply,
-} from './native-fixture.mjs';
+} from './native-fixture.ts';
 
 const verdict = workspaceDirectory =>
   selectReply('azure', {

@@ -12,7 +12,7 @@ import {
   selectReply,
   toolResults,
   use,
-} from './native-fixture.mjs';
+} from './native-fixture.ts';
 
 const draft = {
   title: 'Launch checklist',

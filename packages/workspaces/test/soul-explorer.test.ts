@@ -8,7 +8,7 @@ import { git } from '../src/soul.ts';
 import { prepareSoulRevision } from '../src/soul-revisions.ts';
 import { readSoulFile, readSoulRepository, readSoulTree } from '../src/soul-explorer.ts';
 import { soulPreviewBytes, soulRepositorySchema, soulSnapshotBytes } from '../src/soul-explorer-contracts.ts';
-import { explorerStorage, sha256 } from './soul-explorer.fixture.mjs';
+import { explorerStorage, sha256 } from './soul-explorer.fixture.ts';
 
 const seed = { workspaceId: randomUUID(), createdBy: randomUUID(), createdAt: '2026-10-14T10:00:00.000Z' };
 test('real Soul files preserve bytes, restrict paths and read only the selected verified revision', async t => {

@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 import { createBuiltAppServer as createServer } from './built-app.fixture.ts';
 import { createServer as createHttpServer } from 'node:http';
 import { once } from 'node:events';
-import { knowledgeFixture } from '../../api/test/knowledge-fixture.mjs';
+import { knowledgeFixture } from '../../api/test/knowledge-fixture.ts';
 import { createWorkspaceFixture, serveWorkspaceShellEvent, workspaceShellReads } from './workspace.fixture.ts';
 
 const shots = process.env.FILES_SCREENSHOTS ?? 'reports/check/files-browser';

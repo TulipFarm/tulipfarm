@@ -72,7 +72,7 @@ append `0002_*.sql` and onward. Numbers must be unique and have no gaps. Each
 stream's `LATEST` file names its newest migration, so two pull requests that
 take the same number conflict there and cannot both merge; `pnpm lint` checks
 `LATEST`. The `migration numbers` CI job also checks against the latest `main`;
-run `node tooling/check-migration-numbers.mjs --base origin/main` locally. Run the
+run `node tooling/check-migration-numbers.ts --base origin/main` locally. Run the
 suite against a disposable server:
 
 ```sh
@@ -86,7 +86,7 @@ The platform grant test starts and removes a separate `postgres:18.3` Docker
 container bound to loopback. Its passwords are disposable test literals.
 No production integration is needed.
 
-`test/integration/platform-grants.test.mjs` exercises legacy access before
+`test/integration/platform-grants.test.ts` exercises legacy access before
 cutover, bootstrap and migration installation of the marker, unset and disabled
 reruns, later migrations, application denial of marker edits, identity CRUD,
 protected credentials, and actual table reads and sequence calls under repaired

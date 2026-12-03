@@ -12,7 +12,7 @@ import {
   offeredTools,
   toolResults,
   useCall,
-} from './native-fixture.mjs';
+} from './native-fixture.ts';
 
 function configureOrigin(t) {
   const previous = process.env.WEB_ORIGIN;

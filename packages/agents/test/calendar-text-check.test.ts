@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inferWithTools } from '../src/inference.ts';
 import { bindCalendarText, calendarTextRecovery } from '../src/calendar-text-check.ts';
-import { nativeReply, selectReply, useCall } from './native-fixture.mjs';
+import { nativeReply, selectReply, useCall } from './native-fixture.ts';
 
 const route = {
   provider: 'azure',

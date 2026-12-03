@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { setTimeout } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import Fastify from '../../api/node_modules/fastify/fastify.js';
-import { githubFixture } from '../../../packages/github/test/fixture.mjs';
+import { githubFixture } from '../../../packages/github/test/fixture.ts';
 import { registerGitHubAccounts } from '../../api/src/github-accounts.ts';
 
 const port = Number(process.env.GITHUB_BROWSER_PORT ?? 5218);

@@ -7,7 +7,7 @@ import { serializeAgentDocument } from '@tulipfarm/workspaces/agent-document';
 import { modelNativeTools, parseModelDecision } from '../src/model.ts';
 import { inferDecision, inferWithTools } from '../src/inference.ts';
 import { nativeChatTools } from '../src/native-tools.ts';
-import { completionReply, isCompletionRequest, mcpName, nativeReply, offeredTools, use } from './native-fixture.mjs';
+import { completionReply, isCompletionRequest, mcpName, nativeReply, offeredTools, use } from './native-fixture.ts';
 
 const entry = {
   handle: 'selected_opaque_handle_1',
