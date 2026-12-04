@@ -1,0 +1,17 @@
+[package]
+name = "tulipfarm-access"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+tokio-postgres.workspace = true
+tulipfarm-workspace-storage.workspace = true
+uuid.workspace = true

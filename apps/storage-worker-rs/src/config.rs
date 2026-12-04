@@ -1,0 +1,156 @@
+use std::collections::HashMap;
+
+use anyhow::{Context, Result, bail};
+use temporalio_client::{ConnectionOptions, TlsOptions, Url};
+use tulipfarm_config::env_map_with_secret_files;
+use tulipfarm_keyring::{Keyring, parse_keyring};
+use tulipfarm_workspace_storage::WorkspaceMaintenanceConfig;
+
+const SECRET_FILE_VARS: &[&str] = &[
+    "DATABASE_URL",
+    "DATABASE_ADMIN_URL",
+    "WORKSPACE_PROVISIONING_DATABASE_URL",
+    "WORKSPACE_MIGRATION_REGISTRY_DATABASE_URL",
+    "WORKSPACE_RUNTIME_KEY",
+    "WORKSPACE_RUNTIME_PREVIOUS_KEY",
+    "WORKSPACE_MIGRATION_KEY",
+    "WORKSPACE_MIGRATION_PREVIOUS_KEY",
+    "WORKSPACE_CONFIRMATION_KEY",
+    "WORKSPACE_CONFIRMATION_PREVIOUS_KEY",
+    "TEMPORAL_API_KEY",
+    "TULIPFARM_OBJECT_STORAGE_ACCESS_KEY_ID",
+    "TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY",
+    "TULIPFARM_SOUL_WRITE_ACCESS_KEY_ID",
+    "TULIPFARM_SOUL_WRITE_SECRET_ACCESS_KEY",
+    "TULIPFARM_SOUL_READ_ACCESS_KEY_ID",
+    "TULIPFARM_SOUL_READ_SECRET_ACCESS_KEY",
+    "OTEL_EXPORTER_OTLP_HEADERS",
+];
+
+pub const MIGRATION_REGISTRY_POOL_MAX: usize = 2;
+
+#[derive(Clone)]
+pub struct StorageWorkerConfig {
+    pub maintenance: WorkspaceMaintenanceConfig,
+    pub migration_registry_database_url: String,
+    pub migration_keyring: Keyring,
+    pub temporal_address: String,
+    pub temporal_tls: Option<bool>,
+    pub temporal_api_key: Option<String>,
+    pub temporal_namespace: String,
+    pub temporal_task_queue: String,
+    pub table_cleanup_batch_rows: usize,
+    pub table_execution_batch_rows: usize,
+    pub table_execution_cutover_rows: usize,
+}
+
+impl StorageWorkerConfig {
+    pub fn from_process_env() -> Result<Self> {
+        let env = env_map_with_secret_files(SECRET_FILE_VARS)?;
+        Self::from_env_map(env)
+    }
+
+    pub fn from_env_map(env: HashMap<String, String>) -> Result<Self> {
+        let maintenance = WorkspaceMaintenanceConfig::from_env(&env)
+            .context("invalid workspace maintenance configuration")?;
+        let migration_registry_database_url = env
+            .get("WORKSPACE_MIGRATION_REGISTRY_DATABASE_URL")
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| {
+                anyhow::anyhow!("WORKSPACE_MIGRATION_REGISTRY_DATABASE_URL is required")
+            })?
+            .to_owned();
+        url::Url::parse(&migration_registry_database_url)
+            .context("WORKSPACE_MIGRATION_REGISTRY_DATABASE_URL must be a valid URL")?;
+        let migration_keyring = parse_keyring(&env, "WORKSPACE_MIGRATION")
+            .context("invalid WORKSPACE_MIGRATION keyring")?;
+
+        let temporal_tls = match env
+            .get("TEMPORAL_TLS")
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+        {
+            None => None,
+            Some("true") => Some(true),
+            Some("false") => Some(false),
+            Some(_) => bail!("TEMPORAL_TLS must be true or false"),
+        };
+
+        let temporal_address = env
+            .get("TEMPORAL_ADDRESS")
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("127.0.0.1:7233")
+            .to_owned();
+        let temporal_api_key = env
+            .get("TEMPORAL_API_KEY")
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+            .map(ToOwned::to_owned);
+        let temporal_namespace = env
+            .get("TEMPORAL_NAMESPACE")
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("default")
+            .to_owned();
+        let temporal_task_queue = env
+            .get("TEMPORAL_STORAGE_TASK_QUEUE")
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("tulipfarm-storage-v1")
+            .to_owned();
+
+        let table_cleanup_batch_rows = parse_positive_usize(&env, "TABLE_CLEANUP_BATCH_ROWS", 100)?;
+        let table_execution_batch_rows =
+            parse_positive_usize(&env, "TABLE_EXECUTION_BATCH_ROWS", 100)?;
+        let table_execution_cutover_rows =
+            parse_positive_usize(&env, "TABLE_EXECUTION_CUTOVER_ROWS", 16)?;
+
+        Ok(Self {
+            maintenance,
+            migration_registry_database_url,
+            migration_keyring,
+            temporal_address,
+            temporal_tls,
+            temporal_api_key,
+            temporal_namespace,
+            temporal_task_queue,
+            table_cleanup_batch_rows,
+            table_execution_batch_rows,
+            table_execution_cutover_rows,
+        })
+    }
+
+    pub fn temporal_connection_options(&self) -> Result<ConnectionOptions> {
+        let use_tls = self.temporal_tls.unwrap_or(self.temporal_api_key.is_some());
+        let raw_url = if self.temporal_address.contains("://") {
+            self.temporal_address.clone()
+        } else if use_tls {
+            format!("https://{}", self.temporal_address)
+        } else {
+            format!("http://{}", self.temporal_address)
+        };
+        let target = Url::parse(&raw_url)
+            .with_context(|| format!("invalid TEMPORAL_ADDRESS: {}", self.temporal_address))?;
+
+        let tls_options = (self.temporal_tls == Some(true)).then(|| TlsOptions::builder().build());
+        Ok(ConnectionOptions::new(target)
+            .maybe_tls_options(tls_options)
+            .maybe_api_key(self.temporal_api_key.clone())
+            .build())
+    }
+}
+
+fn parse_positive_usize(env: &HashMap<String, String>, key: &str, default: usize) -> Result<usize> {
+    let Some(raw) = env.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()) else {
+        return Ok(default);
+    };
+    let parsed: usize = raw
+        .parse()
+        .with_context(|| format!("{key} must be a positive integer"))?;
+    if parsed == 0 {
+        bail!("{key} must be a positive integer");
+    }
+    Ok(parsed)
+}

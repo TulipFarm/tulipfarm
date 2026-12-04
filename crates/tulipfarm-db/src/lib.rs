@@ -200,16 +200,25 @@ fn tls_connector(sslrootcert: Option<&str>) -> Result<MakeRustlsConnect, DbError
 fn build_pg_config(
     parsed: &ParsedPgUrl,
     search_path: Option<&str>,
+    connect_timeout: Duration,
+    statement_timeout_ms: Option<u64>,
 ) -> Result<tokio_postgres::Config, DbError> {
     let mut pg_config: tokio_postgres::Config = parsed
         .sanitized
         .parse()
         .map_err(|e| DbError::Config(format!("invalid postgres url: {e}")))?;
     pg_config.ssl_mode(parsed.ssl_mode);
+    let mut opts = Vec::new();
     if let Some(sp) = search_path {
-        pg_config.options(format!("-c search_path={sp}"));
+        opts.push(format!("-c search_path={sp}"));
     }
-    pg_config.connect_timeout(Duration::from_secs(5));
+    if let Some(ms) = statement_timeout_ms {
+        opts.push(format!("-c statement_timeout={ms}"));
+    }
+    if !opts.is_empty() {
+        pg_config.options(opts.join(" "));
+    }
+    pg_config.connect_timeout(connect_timeout);
     Ok(pg_config)
 }
 
@@ -218,8 +227,24 @@ pub fn build_pool(
     max_size: usize,
     search_path: Option<&str>,
 ) -> Result<Pool, DbError> {
+    build_pool_with_timeouts(
+        connection_string,
+        max_size,
+        search_path,
+        Duration::from_secs(5),
+        None,
+    )
+}
+
+pub fn build_pool_with_timeouts(
+    connection_string: &str,
+    max_size: usize,
+    search_path: Option<&str>,
+    connect_timeout: Duration,
+    statement_timeout_ms: Option<u64>,
+) -> Result<Pool, DbError> {
     let parsed = parse_pg_url(connection_string)?;
-    let pg_config = build_pg_config(&parsed, search_path)?;
+    let pg_config = build_pg_config(&parsed, search_path, connect_timeout, statement_timeout_ms)?;
     let mgr_config = ManagerConfig {
         recycling_method: RecyclingMethod::Fast,
     };
@@ -229,7 +254,7 @@ pub fn build_pool(
         Pool::builder(mgr)
             .max_size(max_size)
             .runtime(Runtime::Tokio1)
-            .wait_timeout(Some(Duration::from_secs(5)))
+            .wait_timeout(Some(connect_timeout))
             .build()
             .map_err(|e| DbError::Config(format!("pool build failed: {e}")))?
     } else {
@@ -237,11 +262,39 @@ pub fn build_pool(
         Pool::builder(mgr)
             .max_size(max_size)
             .runtime(Runtime::Tokio1)
-            .wait_timeout(Some(Duration::from_secs(5)))
+            .wait_timeout(Some(connect_timeout))
             .build()
             .map_err(|e| DbError::Config(format!("pool build failed: {e}")))?
     };
     Ok(pool)
+}
+
+pub async fn connect_direct(
+    connection_string: &str,
+    search_path: Option<&str>,
+    connect_timeout: Duration,
+    statement_timeout_ms: Option<u64>,
+) -> Result<tokio_postgres::Client, DbError> {
+    let parsed = parse_pg_url(connection_string)?;
+    let pg_config = build_pg_config(&parsed, search_path, connect_timeout, statement_timeout_ms)?;
+    if parsed.ssl_mode != SslMode::Disable {
+        let tls = tls_connector(parsed.sslrootcert.as_deref())?;
+        let (client, connection) = pg_config.connect(tls).await?;
+        tokio::spawn(async move {
+            if let Err(err) = connection.await {
+                tracing::debug!(error = %err, "direct postgres tls connection closed");
+            }
+        });
+        Ok(client)
+    } else {
+        let (client, connection) = pg_config.connect(NoTls).await?;
+        tokio::spawn(async move {
+            if let Err(err) = connection.await {
+                tracing::debug!(error = %err, "direct postgres connection closed");
+            }
+        });
+        Ok(client)
+    }
 }
 
 struct CachedPool {
@@ -609,12 +662,12 @@ mod tests {
         assert!(!parsed.sanitized.contains("sslmode"));
         assert!(!parsed.sanitized.contains("sslrootcert"));
         assert!(parsed.sanitized.contains("application_name=gateway"));
-        let cfg = build_pg_config(&parsed, Some("app"))?;
+        let cfg = build_pg_config(&parsed, Some("app"), Duration::from_secs(5), None)?;
         assert_eq!(cfg.get_ssl_mode(), SslMode::Require);
 
         let local = parse_pg_url("postgres://user:pass@127.0.0.1:5432/app")?;
         assert_eq!(local.ssl_mode, SslMode::Disable);
-        let local_cfg = build_pg_config(&local, None)?;
+        let local_cfg = build_pg_config(&local, None, Duration::from_secs(5), None)?;
         assert_eq!(local_cfg.get_ssl_mode(), SslMode::Disable);
         Ok(())
     }

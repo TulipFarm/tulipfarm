@@ -1,0 +1,25 @@
+[package]
+name = "tulipfarm-tables"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+hex.workspace = true
+rand.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+tokio-postgres.workspace = true
+tracing.workspace = true
+tulipfarm-access.workspace = true
+tulipfarm-db.workspace = true
+tulipfarm-workspace-storage.workspace = true
+uuid.workspace = true
