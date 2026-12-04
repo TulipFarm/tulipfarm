@@ -88,13 +88,13 @@ test('an app chat turn edits its app, and only a turn that completes saves', { t
       await f.db.platform.query(`UPDATE ${f.table('tf_conversations')} SET app_id = $2 WHERE id = $1`, [chatId, app]);
     return chatId;
   }
-  async function turn(chatId, answer) {
+  async function turn(chatId, answer, prompt = 'Update the app.') {
     const requests = [];
     const sent = await f.store.send(w.id, w.userId, chatId, {
       messageId: randomUUID(),
       commandId: randomUUID(),
       model: 'claude-sonnet',
-      parts: [{ kind: 'text', text: 'Update the app.' }],
+      parts: [{ kind: 'text', text: prompt }],
     });
     t.mock.method(globalThis, 'fetch', async (_url, options) => {
       const body = JSON.parse(options.body);
@@ -176,10 +176,15 @@ test('an app chat turn edits its app, and only a turn that completes saves', { t
     assert.deepEqual(await savedFiles(saved), { 'index.html': '<h1>Orders</h1>' });
   });
 
-  await t.test('a chat that edits no app gets no app tools', async () => {
-    const plain = await turn(await chat(null), () => answer('Hello.'));
+  await t.test('a regular chat defers app tools until an app request arrives', async () => {
+    const plain = await turn(await chat(null), () => answer('Hello.'), 'Hello.');
     assert.equal(plain.result, 'completed');
     assert.deepEqual(appToolNames(plain.requests[0]), []);
+
+    const requesting = await turn(await chat(null), () => answer('Ready.'), 'Update the app.');
+    assert.equal(requesting.result, 'completed');
+    assert.ok(appToolNames(requesting.requests[0]).includes('apps_create'));
+    assert.ok(appToolNames(requesting.requests[0]).includes('apps_list'));
   });
 
   await t.test('a private app chat turn replaces a page and frees the draft when it completes', async () => {
