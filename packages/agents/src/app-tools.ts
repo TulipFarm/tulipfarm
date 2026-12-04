@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { escapeIdentifier } from 'pg';
 import { z } from 'zod';
@@ -5,16 +6,20 @@ import type { HumanActor } from '@tulipfarm/access';
 import {
   appLimits,
   appRecipeSchema,
+  appSlugSchema,
   edgeStatus,
   type AppBuildId,
   type AppFailure,
   type AppId,
+  type AppKind,
+  type AppSlug,
   type GitCommit,
   type MembershipId,
 } from '@tulipfarm/apps';
 import {
   appFilePathSchema,
   appRole,
+  createApp,
   discardDraftChanges,
   draftState,
   readApp,
@@ -37,27 +42,50 @@ import type { AgentStorage, AgentTransaction } from './store.ts';
 const readChars = 32_000;
 const listedFiles = 500;
 const statusFiles = 100;
+const optionalAppId = z
+  .uuid()
+  .max(36)
+  .optional()
+  .describe('App ID when editing from a regular workspace chat. Leave out in an app edit chat.');
+
+export const workspaceAppToolCallSchemas = [
+  z.strictObject({ tool: z.literal('apps.list') }),
+  z.strictObject({
+    tool: z.literal('apps.create'),
+    title: z.string().trim().min(1).max(120).describe('Display name for the new app.'),
+    kind: z
+      .enum(['public', 'private'])
+      .describe('public for a hosted web app with HTML/CSS/JS or Node code; private for an internal workspace app.'),
+    slug: appSlugSchema.optional().describe('Optional URL slug (lowercase letters, digits and hyphens).'),
+  }),
+] as const;
+const workspaceAppToolCallSchema = z.discriminatedUnion('tool', workspaceAppToolCallSchemas);
+export type WorkspaceAppToolCall = z.infer<typeof workspaceAppToolCallSchema>;
+export type WorkspaceAppToolName = WorkspaceAppToolCall['tool'];
 
 export const appToolCallSchemas = [
-  z.strictObject({ tool: z.literal('apps.status') }),
+  z.strictObject({ tool: z.literal('apps.status'), appId: optionalAppId }),
   z.strictObject({
     tool: z.literal('apps.files.list'),
+    appId: optionalAppId,
     prefix: z.string().max(512).optional().describe('Only paths that start with this text, such as "src/".'),
   }),
   z.strictObject({
     tool: z.literal('apps.files.read'),
+    appId: optionalAppId,
     path: appFilePathSchema,
     offset: z.number().int().min(0).max(appLimits.fileBytes).default(0).describe('First character to read.'),
     limit: z.number().int().min(1).max(readChars).default(readChars).describe('Most characters to read.'),
   }),
   z.strictObject({
     tool: z.literal('apps.files.write'),
+    appId: optionalAppId,
     path: appFilePathSchema,
     content: z.string().max(appLimits.fileBytes).describe('The whole new text of the file.'),
   }),
-  z.strictObject({ tool: z.literal('apps.files.delete'), path: appFilePathSchema }),
+  z.strictObject({ tool: z.literal('apps.files.delete'), appId: optionalAppId, path: appFilePathSchema }),
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
-  z.strictObject({ tool: z.literal('apps.preview.build') }),
+  z.strictObject({ tool: z.literal('apps.preview.build'), appId: optionalAppId }),
 ] as const;
 const appToolCallSchema = z.discriminatedUnion('tool', appToolCallSchemas);
 export type AppToolCall = z.infer<typeof appToolCallSchema>;
@@ -100,18 +128,26 @@ const recipeGuide = `An optional app.json at the app root says how to build it; 
   .map(([use, recipe]) => `${use}: ${JSON.stringify(recipe)}.`)
   .join(' ')}`;
 
+export const workspaceAppToolDescriptions: Record<WorkspaceAppToolName, string> = {
+  'apps.list':
+    'List TulipFarm apps in this workspace that the user can open or edit, with their IDs, slugs, kinds (public or private), roles and links. Changes nothing.',
+  'apps.create':
+    // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
+    'Create a new unpublished TulipFarm app draft. Use kind "public" for a hosted web app built from HTML/CSS/JS or Node server files (then write files with apps.files.write and build with apps.preview.build, passing appId). Use kind "private" for an internal workspace app built from structured pages (then edit pages with apps.page.replace, passing appId). Creating an app never publishes it; only a person publishes.',
+};
+
 export const appToolDescriptions: Record<AppToolName, string> = {
-  'apps.status': `Read the state of the app this chat edits: its draft (empty, editing, building, built, failed or saved), draft revision, live release and edge status, the newest build of the draft, its files with sizes including changes not yet saved, and the data views the app may use. Changes nothing. ${dataGuide}`,
+  'apps.status': `Read the state of an app (this chat's app, or the given appId): its draft (empty, editing, building, built, failed or saved), draft revision, live release and edge status, the newest build of the draft, its files with sizes including changes not yet saved, and the data views the app may use. Changes nothing. ${dataGuide}`,
   'apps.files.list':
-    'List the files of the app this chat edits, with their sizes: the saved draft plus changes not yet saved. Pass prefix to list one folder. Changes nothing.',
+    "List the files of an app (this chat's app, or the given appId), with their sizes: the saved draft plus changes not yet saved. Pass prefix to list one folder. Changes nothing.",
   'apps.files.read':
-    'Read one text file of the app this chat edits, including changes not yet saved. A binary file reports only its size. Long files return nextOffset; pass it as offset to continue. Changes nothing.',
-  'apps.files.write': `Create or replace one text file in the app this chat edits. Changes stay in the draft, never on the live app, and are saved when your reply ends. Only one chat edits an app at a time; draft-busy means another chat holds it. ${recipeGuide}`,
+    "Read one text file of an app (this chat's app, or the given appId), including changes not yet saved. A binary file reports only its size. Long files return nextOffset; pass it as offset to continue. Changes nothing.",
+  'apps.files.write': `Create or replace one text file in a public app draft (this chat's app, or the given appId). Changes stay in the draft, never on the live app, and are saved when your reply ends. Only one chat edits an app at a time; draft-busy means another chat holds it. ${recipeGuide}`,
   'apps.files.delete':
-    'Delete one file from the draft of the app this chat edits. The live app is unchanged. draft-busy means another chat is editing the app.',
+    "Delete one file from a public app draft (this chat's app, or the given appId). The live app is unchanged. draft-busy means another chat is editing the app.",
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
   'apps.preview.build':
-    'Save the draft and build a private copy of the app the editor can open beside this chat. Waits up to two minutes and returns the build status. It never publishes; only the editor publishes.',
+    "Save a public app draft (this chat's app, or the given appId) and build a private copy the editor can open in the app editor. Waits up to two minutes and returns the build status. It never publishes; only the editor publishes.",
 };
 
 export type AppChat = {
@@ -159,8 +195,10 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
   const buildWaitMs = options.buildWaitMs ?? 120_000;
   const buildPollMs = options.buildPollMs ?? 2_000;
 
-  async function editedApp(tx: AppTransaction, chat: AppChat): Promise<AppId | null> {
-    const appId = await chatApp(tx, chat.conversationId);
+  async function editedApp(tx: AppTransaction, chat: AppChat, requestedAppId?: string): Promise<AppId | null> {
+    const bound = await chatApp(tx, chat.conversationId);
+    if (bound && requestedAppId && requestedAppId !== bound) return null;
+    const appId = bound ?? (requestedAppId as AppId | undefined) ?? null;
     if (!appId) return null;
     const app = await readApp(tx, appId);
     if (!app || app.kind !== 'public' || app.archivedAt !== null) return null;
@@ -169,11 +207,12 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
 
   async function withApp<T>(
     chat: AppChat,
+    requestedAppId: string | undefined,
     action: (tx: AppTransaction, appId: AppId, raw: AgentTransaction & { commonVersion: number }) => Promise<T>,
   ): Promise<T | Failure> {
     return withHuman(runtime, chat.workspaceId, chat.actor, 'read', async raw => {
       const tx = appTx(raw);
-      const appId = await editedApp(tx, chat);
+      const appId = await editedApp(tx, chat, requestedAppId);
       if (!appId) return failure({ code: 'forbidden', message: 'This chat cannot edit an app', retryable: false });
       return action(tx, appId, raw);
     });
@@ -210,8 +249,8 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     return member?.name ?? null;
   }
 
-  async function stage(chat: AppChat, path: string, content: Uint8Array | null) {
-    return withApp(chat, async (tx, appId, raw) => {
+  async function stage(chat: AppChat, requestedAppId: string | undefined, path: string, content: Uint8Array | null) {
+    return withApp(chat, requestedAppId, async (tx, appId, raw) => {
       const draft = await readDraft(tx, appId);
       const { sizes } = await workingTree(chat, tx, appId, { ...draft!, lease: null });
       const staged = await stageDraftChange(
@@ -252,8 +291,8 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     });
   }
 
-  async function status(chat: AppChat) {
-    return withApp(chat, async (tx, appId, raw) => {
+  async function status(chat: AppChat, requestedAppId: string | undefined) {
+    return withApp(chat, requestedAppId, async (tx, appId, raw) => {
       const app = (await readApp(tx, appId))!;
       const draft = (await readDraft(tx, appId))!;
       const [newest] = (
@@ -270,6 +309,8 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([path, bytes]) => ({ path, bytes }));
       return {
+        id: app.id,
+        slug: app.slug,
         title: app.title,
         draft: draftState(draft, build, live),
         revision: draft.revision,
@@ -282,8 +323,8 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     });
   }
 
-  async function list(chat: AppChat, prefix = '') {
-    return withApp(chat, async (tx, appId) => {
+  async function list(chat: AppChat, requestedAppId: string | undefined, prefix = '') {
+    return withApp(chat, requestedAppId, async (tx, appId) => {
       const { sizes } = await workingTree(chat, tx, appId, (await readDraft(tx, appId))!);
       const files = [...sizes]
         .filter(([path]) => path.startsWith(prefix))
@@ -296,8 +337,8 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     });
   }
 
-  async function read(chat: AppChat, path: string, offset: number, limit: number) {
-    return withApp(chat, async (tx, appId) => {
+  async function read(chat: AppChat, requestedAppId: string | undefined, path: string, offset: number, limit: number) {
+    return withApp(chat, requestedAppId, async (tx, appId) => {
       const draft = (await readDraft(tx, appId))!;
       const { repository, sizes, staged } = await workingTree(chat, tx, appId, draft);
       if (!sizes.has(path)) return failure({ code: 'not-found', message: `${path} does not exist`, retryable: false });
@@ -313,8 +354,12 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     });
   }
 
-  async function build(chat: AppChat) {
-    const saved = await withApp(chat, async (tx, appId) => ({ appId, draft: (await readDraft(tx, appId))! }));
+  async function build(chat: AppChat, requestedAppId: string | undefined) {
+    const saved = await withApp(chat, requestedAppId, async (tx, appId) => ({
+      appId,
+      app: (await readApp(tx, appId))!,
+      draft: (await readDraft(tx, appId))!,
+    }));
     if ('error' in saved) return saved;
     const result = await save(chat, saved.appId, saved.draft, false);
     if (!result.ok) return failure(result.failure);
@@ -328,55 +373,203 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     });
     const deadline = Date.now() + buildWaitMs;
     for (;;) {
-      const current = await withApp(chat, tx => readBuild(tx, buildId));
+      const current = await withApp(chat, saved.appId, tx => readBuild(tx, buildId));
       if (current && 'error' in current) return current;
       const finished = current?.status.status === 'succeeded' || current?.status.status === 'failed';
       if (finished || Date.now() >= deadline || chat.signal?.aborted)
-        return { buildId, commit: result.commit, ...(current?.status ?? { status: 'queued' }) };
+        return {
+          appId: saved.appId,
+          slug: saved.app.slug,
+          title: saved.app.title,
+          buildId,
+          commit: result.commit,
+          ...(current?.status ?? { status: 'queued' }),
+        };
       await sleep(buildPollMs, undefined, chat.signal ? { signal: chat.signal } : undefined).catch(() => undefined);
     }
   }
 
   return {
     async admitted(chat: AppChat) {
-      return !('error' in (await withApp(chat, async () => ({ admitted: true }))));
+      return !('error' in (await withApp(chat, undefined, async () => ({ admitted: true }))));
     },
 
     invoke(chat: AppChat, call: AppToolCall): Promise<unknown> {
       switch (call.tool) {
         case 'apps.status':
-          return status(chat);
+          return status(chat, call.appId);
         case 'apps.files.list':
-          return list(chat, call.prefix);
+          return list(chat, call.appId, call.prefix);
         case 'apps.files.read':
-          return read(chat, call.path, call.offset, call.limit);
+          return read(chat, call.appId, call.path, call.offset, call.limit);
         case 'apps.files.write':
-          return stage(chat, call.path, new TextEncoder().encode(call.content));
+          return stage(chat, call.appId, call.path, new TextEncoder().encode(call.content));
         case 'apps.files.delete':
-          return stage(chat, call.path, null);
+          return stage(chat, call.appId, call.path, null);
         // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
         case 'apps.preview.build':
-          return build(chat);
+          return build(chat, call.appId);
       }
     },
 
     async finishTurn(chat: AppChat, outcome: AppTurnOutcome): Promise<{ saved: GitCommit | null } | Failure> {
       const held = await withHuman(runtime, chat.workspaceId, chat.actor, 'read', async raw => {
         const tx = appTx(raw);
-        const appId = await chatApp(tx, chat.conversationId);
-        const draft = appId && (await readDraft(tx, appId));
-        if (!appId || !draft?.lease || draft.lease.conversationId !== chat.conversationId) return null;
-        if (outcome === 'completed' && (await editedApp(tx, chat)) === appId) return { appId, draft };
-        await discardDraftChanges(tx, appId, draft.lease.id);
-        return null;
+        const ids = await leasedApps(tx, chat.conversationId);
+        const toSave: { appId: AppId; draft: AppDraft }[] = [];
+        for (const appId of ids) {
+          const app = await readApp(tx, appId);
+          if (!app || app.kind !== 'public') continue;
+          const draft = await readDraft(tx, appId);
+          if (!draft?.lease || draft.lease.conversationId !== chat.conversationId) continue;
+          if (outcome === 'completed' && (await editedApp(tx, chat, appId)) === appId) toSave.push({ appId, draft });
+          else await discardDraftChanges(tx, appId, draft.lease.id);
+        }
+        return toSave;
       });
-      if (!held) return { saved: null };
-      const saved = await save(chat, held.appId, held.draft, true);
-      return saved.ok ? { saved: saved.commit } : failure(saved.failure);
+      let lastCommit: GitCommit | null = null;
+      let firstFailure: AppFailure | null = null;
+      for (const item of held) {
+        const saved = await save(chat, item.appId, item.draft, true);
+        if (!saved.ok) {
+          firstFailure ??= saved.failure;
+          await withHuman(runtime, chat.workspaceId, chat.actor, 'read', async raw => {
+            if (item.draft.lease) await discardDraftChanges(appTx(raw), item.appId, item.draft.lease.id);
+          }).catch(() => undefined);
+          continue;
+        }
+        lastCommit = saved.commit;
+      }
+      return firstFailure ? failure(firstFailure) : { saved: lastCommit };
     },
   };
 }
 export type AppEditing = ReturnType<typeof createAppEditing>;
+
+function derivedId(...parts: string[]) {
+  const hex = createHash('sha256').update(parts.join('\n')).digest('hex');
+  const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+function slugFrom(title: string) {
+  const base = title
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/, '');
+  return appSlugSchema.safeParse(base).success ? base : 'app';
+}
+
+export type AppDirectoryOptions = {
+  readonly publicAppsEnabled?: boolean;
+  readonly appLink?: ((workspaceId: string, slug: string) => Promise<string | undefined>) | undefined;
+};
+
+export function createAppDirectory(runtime: AgentStorage, options: AppDirectoryOptions = {}) {
+  const publicAppsEnabled = options.publicAppsEnabled ?? false;
+
+  async function links(workspaceId: string, slug: string) {
+    const url = await options.appLink?.(workspaceId, slug).catch(() => undefined);
+    return url ? { url, editUrl: `${url}/edit` } : {};
+  }
+
+  async function list(chat: AppChat) {
+    const found = await withHuman(runtime, chat.workspaceId, chat.actor, 'read', async raw => {
+      const tx = appTx(raw);
+      const { rows } = await tx.client.query(
+        `SELECT a.id, a.kind, a.slug, a.title, role.member_role AS role
+         FROM ${table(tx, 'tf_apps')} a
+         CROSS JOIN LATERAL (
+           SELECT g.role AS member_role FROM ${table(tx, 'tf_app_grants')} g
+           WHERE g.app_id = a.id AND (
+             g.grantee = 'workspace' OR g.membership_id = $1
+             OR g.team_id IN (SELECT team_id FROM ${table(tx, 'tf_member_teams')} WHERE membership_id = $1)
+           )
+           ORDER BY g.role = 'edit' DESC LIMIT 1
+         ) role
+         WHERE a.archived_at IS NULL
+         ORDER BY a.created_at DESC, a.id
+         LIMIT 100`,
+        [membership(chat.actor)],
+      );
+      return rows as { id: AppId; kind: AppKind; slug: string; title: string; role: 'use' | 'edit' }[];
+    });
+    const apps = await Promise.all(found.map(async app => ({ ...app, ...(await links(chat.workspaceId, app.slug)) })));
+    return { apps };
+  }
+
+  async function create(
+    chat: AppChat,
+    callId: string,
+    input: { readonly title: string; readonly kind: AppKind; readonly slug?: AppSlug | undefined },
+  ) {
+    if (input.kind === 'public' && !publicAppsEnabled)
+      return failure({ code: 'forbidden', message: 'Public apps are not enabled in this workspace', retryable: false });
+    const created = await withHuman(runtime, chat.workspaceId, chat.actor, 'read', async raw => {
+      const tx = appTx(raw);
+      const id = derivedId('app', membership(chat.actor), callId) as AppId;
+      const base = input.slug ?? slugFrom(input.title);
+      const candidates = input.slug ? [base] : [base, ...[2, 3, 4, 5, 6, 7, 8, 9].map(n => `${base}-${n}`)];
+      let lastFailure: AppFailure = {
+        code: 'name-taken',
+        message: input.slug ? `Slug "${input.slug}" is already used by another app` : 'Choose a different app slug',
+        retryable: false,
+      };
+      for (const slug of candidates) {
+        const result = await createApp(tx, {
+          id,
+          kind: input.kind,
+          slug: slug as AppSlug,
+          title: input.title,
+          createdBy: membership(chat.actor),
+        });
+        if (!result.ok) {
+          lastFailure = result.failure;
+          continue;
+        }
+        await tx.client.query(
+          `INSERT INTO ${table(tx, 'tf_conversations')}
+             (id, owner_user_id, owner_membership_id, title, title_manual, app_id)
+           VALUES ($1, $2, $3, $4, true, $5) ON CONFLICT (id) DO NOTHING`,
+          [derivedId('app-chat', id), chat.actor.userId, membership(chat.actor), result.app.title, id],
+        );
+        return { ok: true as const, app: result.app };
+      }
+      return { ok: false as const, failure: lastFailure };
+    });
+    if (!created.ok) return failure(created.failure);
+    return {
+      id: created.app.id,
+      slug: created.app.slug,
+      title: created.app.title,
+      kind: created.app.kind,
+      ...(await links(chat.workspaceId, created.app.slug)),
+    };
+  }
+
+  return {
+    invoke(chat: AppChat, call: WorkspaceAppToolCall, callId: string): Promise<unknown> {
+      switch (call.tool) {
+        case 'apps.list':
+          return list(chat);
+        case 'apps.create':
+          return create(chat, callId, call);
+      }
+    },
+  };
+}
+export type AppDirectory = ReturnType<typeof createAppDirectory>;
+
+export async function leasedApps(tx: AppTransaction, conversationId: string): Promise<AppId[]> {
+  const found = await tx.client.query(
+    `SELECT app_id FROM ${table(tx, 'tf_app_drafts')} WHERE lease_conversation_id = $1`,
+    [conversationId],
+  );
+  return (found.rows as { app_id: AppId }[]).map(row => row.app_id);
+}
 
 export async function chatApp(tx: AppTransaction, conversationId: string) {
   const found = await tx.client.query(`SELECT app_id FROM ${table(tx, 'tf_conversations')} WHERE id = $1`, [

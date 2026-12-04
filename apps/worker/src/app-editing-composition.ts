@@ -124,7 +124,14 @@ export async function finishAppTurn(
         await tx.client.query(
           `SELECT t.status FROM ${qualified(tx.schema, 'tf_conversation_turns')} t
            JOIN ${qualified(tx.schema, 'tf_conversations')} c ON c.id = t.conversation_id
-           WHERE t.id = $1 AND t.conversation_id = $2 AND c.app_id IS NOT NULL`,
+           WHERE t.id = $1 AND t.conversation_id = $2
+             AND (
+               c.app_id IS NOT NULL
+               OR EXISTS (
+                 SELECT 1 FROM ${qualified(tx.schema, 'tf_app_drafts')} d
+                 WHERE d.lease_conversation_id = c.id
+               )
+             )`,
           [work.turnId, work.conversationId],
         )
       ).rows as { status: string }[];

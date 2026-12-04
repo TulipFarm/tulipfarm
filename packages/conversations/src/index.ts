@@ -24,6 +24,7 @@ import { storedToolActivity, storedToolPresentation, waitingRowDraft } from './t
 import { publicWebReceiptForHistory } from './public-web-history.ts';
 import { knowledgeActivityForHistory } from './knowledge-activity-history.ts';
 import { rowChangeForReceipt, rowViewForReceipt } from './row-view.ts';
+import { appReferences } from './app-receipts.ts';
 import { readableWorkflows, workflowReferences } from './workflow-receipts.ts';
 import { mergeSources, sourceDependenciesSchema } from './results.ts';
 import { requireCredits, CreditsExhausted } from '@tulipfarm/workspace-storage/credits';
@@ -1160,6 +1161,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
               }
             }
             const workflows = hidden.size ? undefined : await workflowReferences(tx, actor, row);
+            const apps = hidden.size ? undefined : await appReferences(tx, actor, row);
             const subagents =
               !hidden.size && row.tool === 'agents.delegate'
                 ? subagentResultSchema.safeParse(row.output?.result).data
@@ -1170,6 +1172,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
                 rowView,
                 rowChange,
                 workflows,
+                apps,
                 subagents,
                 ...(await storedToolActivity(tx, hidden.size ? { ...row, call: undefined } : row, viewer).then(
                   async ({ status, detail, proposal, workflows }) => {

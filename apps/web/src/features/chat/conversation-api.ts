@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   activityStatusSchema,
   apiCallReceiptSchema,
+  appReferenceSchema,
   executionReceiptSchema,
   toolPresentationSchema,
   workflowReferenceSchema,
@@ -179,6 +180,7 @@ const messageSchema = z.object({
         rowView: rowViewSchema.optional(),
         rowChange: rowChangeSchema.optional(),
         workflows: z.array(workflowReferenceSchema).optional(),
+        apps: z.array(appReferenceSchema).optional(),
         subagents: subagentResultSchema.optional(),
         images: imageReceiptSchema.optional(),
         memoryChange: z

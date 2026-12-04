@@ -28,6 +28,7 @@ import { WorkflowCanvasButton, workflowCanvasItem } from './workflow-canvas';
 import { useWorkflowHandoff, WorkflowHandoffNotice } from './workflow-handoff';
 import type { WorkflowReference } from '@/features/workflows/workflow-detail';
 import { recordChangesForTools } from './record-changes';
+import { AppResultCard, appResults } from './app-results';
 import { workflowResults } from './workflow-results';
 import type { RowView } from '@tulipfarm/conversations/row-view';
 
@@ -2394,6 +2395,9 @@ function ConversationTools({
           reference={{ kind: 'definition', workflowId: reference.workflowId, revision: reference.revision }}
           name={reference.label}
         />
+      ))}
+      {appResults(message.tools).map(reference => (
+        <AppResultCard key={reference.appId} workspaceSlug={workspace.slug} reference={reference} />
       ))}
       {message.tools
         .filter(

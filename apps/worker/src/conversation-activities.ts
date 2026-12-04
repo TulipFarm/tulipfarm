@@ -402,6 +402,7 @@ export function meteredReply(
     const appTools = apps && appChat && (await apps.admitted(appChat)) ? apps : undefined;
     const pageTools = !appTools && appPages && appChat && (await appPages.admitted(appChat)) ? appPages : undefined;
     const appKind = appTools ? 'public' : pageTools ? 'private' : undefined;
+    const workspaceApps = appChat && !appKind ? (apps ? 'all' : appPages ? 'private' : undefined) : undefined;
     const chatToolOptions = (
       toolRuntime: Parameters<typeof createChatTools>[0],
       tool?: string,
@@ -426,8 +427,8 @@ export function meteredReply(
       chatExecution,
       codingRuns: codingRunTools,
       browser,
-      apps: appTools,
-      appPages: pageTools,
+      apps: appTools ?? (workspaceApps === 'all' ? apps : undefined),
+      appPages: pageTools ?? (workspaceApps ? appPages : undefined),
       telemetryRuntime: externalContext ? 'slack' : 'chat',
       wakePlan,
       modelFamilyEligibility: request => catalogEligibility(modelEnvironment())(request),
@@ -453,6 +454,15 @@ export function meteredReply(
             const slug = await workspaceSlug(workspaceId);
             if (!slug) return undefined;
             const path = `/${encodeURIComponent(slug)}/workflows/${encodeURIComponent(workflowId)}`;
+            if (!externalContext) return path;
+            return webOrigin ? new URL(path, webOrigin).href : undefined;
+          }
+        : undefined,
+      appLink: workspaceSlug
+        ? async (workspaceId, appSlug) => {
+            const slug = await workspaceSlug(workspaceId);
+            if (!slug) return undefined;
+            const path = `/${encodeURIComponent(slug)}/apps/${encodeURIComponent(appSlug)}`;
             if (!externalContext) return path;
             return webOrigin ? new URL(path, webOrigin).href : undefined;
           }
@@ -681,6 +691,7 @@ export function meteredReply(
               codingRuns: codingRunsOffered && Boolean(codingRunTools),
               browser: Boolean(browser),
               apps: appKind,
+              workspaceApps,
               ...(answerText ? { answerText } : {}),
               ...(layoutPreview ? { layoutPreview } : {}),
               progress,
@@ -723,6 +734,7 @@ export function meteredReply(
               codingRuns: codingRunsOffered && Boolean(codingRunTools),
               browser: Boolean(browser),
               apps: appKind,
+              workspaceApps,
               ...(externalContext ? { preloadedTools: ['slack.thread.react'] } : {}),
               ...(answerText ? { answerText } : {}),
               ...(layoutPreview ? { layoutPreview } : {}),
