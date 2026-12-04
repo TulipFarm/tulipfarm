@@ -116,7 +116,13 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({
 }) + '\\n');
 `;
 
-export function codingRunScript(agent: CodingAgent) {
+export function codingRunScript(agent: CodingAgent, tokenPrefix = '') {
+  const prefixToken =
+    agent === 'copilot' && tokenPrefix
+      ? [
+          `if [ -n "\${COPILOT_GITHUB_TOKEN:-}" ] && [[ "$COPILOT_GITHUB_TOKEN" != ${tokenPrefix}* ]]; then export COPILOT_GITHUB_TOKEN=${shellQuote(tokenPrefix)}"$COPILOT_GITHUB_TOKEN"; fi`,
+        ]
+      : [];
   return [
     'repo=$1 task=$2 branch=$3 agent=$4 limit=$5 model=$6 push=$7 name=$8 email=$9 message=${10}',
     'work=$PWD out=$PWD/.tulipfarm-run',
@@ -130,6 +136,7 @@ export function codingRunScript(agent: CodingAgent) {
     '  start=$(git rev-parse HEAD)',
     '  git rev-parse --abbrev-ref HEAD >"$out/base.txt" 2>/dev/null',
     '  stage=agent',
+    ...prefixToken,
     `  run=${shellQuote(commands[agent])}`,
     '  export task out model',
     '  timeout --kill-after=10 "$limit" bash -c "$run"',
@@ -153,6 +160,12 @@ function shellQuote(value: string) {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
+const copilotTokenPrefixes = ['gho_', 'ghu_', 'github_pat_'] as const;
+
+export function copilotTokenPrefix(token: string): string {
+  return copilotTokenPrefixes.find(prefix => token.startsWith(prefix)) ?? '';
+}
+
 export function codingRunSecrets(agent: CodingAgent, planToken: string, githubToken: string): ExecutionSecret[] {
   const git: ExecutionSecret = {
     name: 'git',
@@ -161,6 +174,7 @@ export function codingRunSecrets(agent: CodingAgent, planToken: string, githubTo
     header: 'Authorization',
     format: 'Basic {value}',
   };
+  const copilotPrefix = agent === 'copilot' ? copilotTokenPrefix(planToken) : '';
   const plan: Record<CodingAgent, ExecutionSecret> = {
     'claude-code': {
       name: 'plan',
@@ -180,7 +194,7 @@ export function codingRunSecrets(agent: CodingAgent, planToken: string, githubTo
     },
     copilot: {
       name: 'plan',
-      value: planToken,
+      value: copilotPrefix ? planToken.slice(copilotPrefix.length) : planToken,
       env: 'COPILOT_GITHUB_TOKEN',
       hosts: ['api.github.com', 'api.githubcopilot.com', '*.githubcopilot.com'],
       header: 'Authorization',
@@ -354,6 +368,7 @@ export async function runCodingJob(
 ): Promise<CodingJobOutcome> {
   const agentSeconds = Math.floor(codingRunLimitMs / 1000) - Math.min(300, Math.floor(codingRunLimitMs / 4000));
   const push = job.push ? [job.push.branch, job.push.name, job.push.email, job.push.message] : [];
+  const tokenPrefix = job.agent === 'copilot' ? copilotTokenPrefix(job.planToken) : '';
   const result = await runIsolated(
     backend,
     configuration,
@@ -364,7 +379,7 @@ export async function runCodingJob(
         program: 'bash',
         args: [
           '-c',
-          codingRunScript(job.agent),
+          codingRunScript(job.agent, tokenPrefix),
           'coding-run',
           job.repository,
           job.task,
