@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { workspaceTableMigrations } from '../../workspaces/src/table-migrations.ts';
+import { AccessDenied } from '@tulipfarm/access';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { savedTaskAgent } from '../../agents/test/task-fixture.ts';
 import { createWorkflows } from '../src/service.ts';
@@ -267,3 +268,73 @@ test('a scheduled agent workflow skips its occurrence while any of its runs is l
   assert.deepEqual(await scheduled(linked), ['skipped']);
   assert.deepEqual(await scheduled(plain), ['queued'], 'other workflows still overlap manual runs');
 });
+
+test(
+  'agent step polling retries transient errors and fails only on permanent unavailability',
+  { timeout: 60000 },
+  async t => {
+    const { runtime, workspace, agentId } = await agentWorkspace(t);
+    const taskId = randomUUID();
+    let mode: 'transient' | 'completed' | 'denied' = 'transient';
+    const service = createWorkflows(runtime, {
+      agentTasks: {
+        start: async () => ({ id: taskId }),
+        result: async () => {
+          if (mode === 'transient') throw new Error('connection terminated unexpectedly');
+          if (mode === 'denied') throw new AccessDenied();
+          return { status: 'completed', text: 'Review posted.' };
+        },
+      },
+    });
+    const launch = async () => {
+      const id = randomUUID(),
+        revision = randomUUID();
+      await service.save(workspace.id, workspace.userId, id, {
+        revision,
+        expectedRevision: null,
+        definition: {
+          version: 1,
+          name: 'Review PR',
+          triggers: [],
+          steps: [
+            {
+              id: 'run_agent',
+              kind: 'agent',
+              agentId,
+              prompt: { kind: 'literal', value: 'Review the PR.' },
+              limits: agentLimits,
+            },
+          ],
+        },
+      });
+      await activate(service, workspace.id, workspace.userId, id, revision, true);
+      const { runId } = await service.start(workspace.id, workspace.userId, id, { requestId: randomUUID(), input: {} });
+      return { id, runId };
+    };
+
+    const first = await launch();
+    const [work1] = await service.due(workspace.id);
+    assert.deepEqual(await service.advance(work1), { kind: 'wait', seconds: 2 });
+    assert.deepEqual(await service.advance(work1), { kind: 'wait', seconds: 5 });
+    assert.equal(
+      (await service.runDetail(workspace.id, workspace.userId, first.id, first.runId)).run.status,
+      'waiting',
+    );
+    mode = 'completed';
+    assert.deepEqual(await service.advance(work1), { kind: 'continue' });
+    assert.deepEqual(await service.advance(work1), { kind: 'done' });
+    assert.equal(
+      (await service.runDetail(workspace.id, workspace.userId, first.id, first.runId)).run.status,
+      'completed',
+    );
+
+    const second = await launch();
+    mode = 'denied';
+    const work2 = (await service.due(workspace.id)).find(item => item.runId === second.runId);
+    assert.ok(work2);
+    assert.deepEqual(await service.advance(work2), { kind: 'wait', seconds: 2 });
+    assert.deepEqual(await service.advance(work2), { kind: 'done' });
+    const failed = await service.runDetail(workspace.id, workspace.userId, second.id, second.runId);
+    assert.deepEqual([failed.run.status, failed.run.error], ['failed', 'agent-task-unavailable']);
+  },
+);
