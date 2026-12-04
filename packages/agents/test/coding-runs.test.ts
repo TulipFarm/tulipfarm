@@ -8,6 +8,7 @@ import { createChatExecution } from '../src/chat-execution.ts';
 import {
   codingRunCallSchema,
   codingRunScript,
+  copilotTokenPrefix,
   createCodingRuns,
   planRequiredMessage,
   resolveCodingModel,
@@ -288,6 +289,24 @@ test('Plan model family ids unwrap to provider CLI model ids for coding agents',
   await approvedRun(backend, fake, { ...call, agent: 'copilot', model: 'copilot-gemini-4-neon' });
   const [, started] = calls.find(([name]) => name === 'startJob');
   assert.equal(started.command.args.at(-1), 'gemini-4-neon');
+});
+
+test('Copilot coding runs split the GitHub token prefix so placeholder env vars pass CLI validation', async () => {
+  assert.equal(copilotTokenPrefix('gho_abc'), 'gho_');
+  assert.equal(copilotTokenPrefix('ghu_abc'), 'ghu_');
+  assert.equal(copilotTokenPrefix('github_pat_abc'), 'github_pat_');
+  assert.equal(copilotTokenPrefix('plain-token'), '');
+
+  const { backend, calls } = fakeBackend({ stdout: summary({}) });
+  const fake = fakeServices({
+    plan: async () => ({ connectionId: randomUUID(), ownerMembershipId: actor.membershipId, token: 'gho_real-secret' }),
+  });
+  await approvedRun(backend, fake, { ...call, agent: 'copilot' });
+  const [, prepared] = calls.find(([name]) => name === 'prepare');
+  assert.equal(prepared.secrets[1].value, 'real-secret');
+  const [, started] = calls.find(([name]) => name === 'startJob');
+  assert.equal(JSON.stringify(started).includes('real-secret'), false);
+  assert.match(started.command.args[1], /COPILOT_GITHUB_TOKEN='gho_'"\$COPILOT_GITHUB_TOKEN"/);
 });
 
 test('An agent stopped by its own time limit reports timed-out with the work so far', async () => {
