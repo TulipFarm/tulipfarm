@@ -100,8 +100,15 @@ test('a private app chat reads, replaces and checks its draft pages', { timeout:
     });
   });
 
-  await t.test('replacing a page at the read revision writes it and takes the draft', async () => {
-    assert.deepEqual(await replace(ownerChat, page('Home'), 0), { revision: 1, issues: [] });
+  await t.test('replacing a page at the read revision writes it, publishes it live, and takes the draft', async () => {
+    assert.deepEqual(await replace(ownerChat, page('Home'), 0), {
+      appId,
+      slug: 'private-deals',
+      title: 'Deals',
+      revision: 1,
+      published: true,
+      issues: [],
+    });
     assert.deepEqual(await read(ownerChat, 'Home'), { revision: 1, page: page('Home') });
     assert.deepEqual(await check(ownerChat), { revision: 1, ok: true, issues: [] });
     assert.notEqual(await lease(), null);
@@ -122,12 +129,20 @@ test('a private app chat reads, replaces and checks its draft pages', { timeout:
       actions: [{ id: 'back', label: 'Back', kind: 'open-page', pageId: 'Gone' }],
     });
     assert.deepEqual(await replace(ownerChat, deal, 1), {
+      appId,
+      slug: 'private-deals',
+      title: 'Deals',
       revision: 2,
+      published: false,
       issues: [{ path: '/pages/1/actions/0/pageId', message: 'No page has ID Gone' }],
     });
     const fixed = { ...deal, actions: [{ ...deal.actions[0], pageId: 'Home' }] };
     assert.deepEqual(await replace(ownerChat, fixed, 2), {
+      appId,
+      slug: 'private-deals',
+      title: 'Deals',
       revision: 3,
+      published: false,
       issues: [{ path: '/pages/1/sources/0/tableId', message: `The table ${missingTable} no longer exists` }],
     });
     assert.deepEqual(await check(ownerChat), {
@@ -154,7 +169,14 @@ test('a private app chat reads, replaces and checks its draft pages', { timeout:
     });
     await pages.finishTurn(ownerChat);
     assert.equal(await lease(), null);
-    assert.deepEqual(await replace(helperChat, page('Deal'), 3), { revision: 4, issues: [] });
+    assert.deepEqual(await replace(helperChat, page('Deal'), 3), {
+      appId,
+      slug: 'private-deals',
+      title: 'Deals',
+      revision: 4,
+      published: true,
+      issues: [],
+    });
   });
 
   await t.test('a chat whose lease expired keeps editing while no other chat took the draft', async () => {
@@ -164,22 +186,26 @@ test('a private app chat reads, replaces and checks its draft pages', { timeout:
       [appId],
     );
     assert.deepEqual(await replace(helperChat, page('Home', [{ id: 'root', component: 'Text', text: 'Hi' }]), 4), {
+      appId,
+      slug: 'private-deals',
+      title: 'Deals',
       revision: 5,
+      published: true,
       issues: [],
     });
     assert.equal(await lease(), held);
     await pages.finishTurn(helperChat);
   });
 
-  await t.test('the editor publishes the revision the tools wrote', async () => {
+  await t.test('an explicit publish after auto-published edits creates the next version', async () => {
     const published = await publishAppVersion(platform, {
       appId,
       requestId: randomUUID(),
       requestedBy: owner.membershipId,
-      generation: 0,
+      generation: 3,
       revision: 5,
     });
     assert.equal(published.ok, true);
-    assert.equal(published.version.number, 1);
+    assert.equal(published.version.number, 4);
   });
 });
