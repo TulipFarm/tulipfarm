@@ -64,7 +64,7 @@ test('the requests role starts no sweeps while all and jobs run them', async t =
     let runs = 0;
     backgroundSweeps(app, [{ job: 'workflow-dispatch', failure: 'failed', run: async () => void runs++ }]);
     await app.ready();
-    t.mock.timers.tick(2000);
+    t.mock.timers.tick(sweepIntervals.waiting);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(runs, expected, role);
     await app.close();
@@ -143,35 +143,35 @@ test('a failing sweep backs off up to a minute and returns to every tick once it
   ]);
   const settle = () => new Promise(resolve => setImmediate(resolve));
   async function advance(ms) {
-    for (let elapsed = 0; elapsed < ms; elapsed += 2000) {
-      t.mock.timers.tick(2000);
+    for (let elapsed = 0; elapsed < ms; elapsed += sweepIntervals.waiting) {
+      t.mock.timers.tick(sweepIntervals.waiting);
       await settle();
     }
   }
   await app.ready();
   await settle();
   assert.deepEqual(
-    [0, 1, 2, 3, 4, 5, 50].map(failures => sweepFailureBackoffMs(failures)),
-    [0, 4000, 8000, 16_000, 32_000, 60_000, 60_000],
+    [0, 1, 2, 3, 4, 50].map(failures => sweepFailureBackoffMs(failures)),
+    [0, 20_000, 40_000, 60_000, 60_000, 60_000],
   );
   assert.deepEqual(
     [1, 2].map(failures => sweepFailureBackoffMs(failures, sweepIntervals.sync)),
     [60_000, 60_000],
   );
-  await advance(150_000);
+  await advance(180_000);
   assert.deepEqual(
     runs.map(at => at / 1000),
-    [0, 4, 12, 28, 60, 120],
+    [0, 20, 60, 120, 180],
   );
   assert.equal(errors.length, runs.length);
   assert.deepEqual(new Set(errors), new Set(['wait_timeout sweep failed']));
   failing = false;
-  await advance(30_000);
-  assert.equal(runs.at(-1), 180_000);
+  await advance(60_000);
+  assert.equal(runs.at(-1), 240_000);
   const recovered = runs.length;
-  await advance(6000);
+  await advance(sweepIntervals.waiting * 3);
   assert.equal(runs.length, recovered + 3);
-  assert.equal(errors.length, 6);
+  assert.equal(errors.length, 5);
   await app.close();
 });
 

@@ -46,7 +46,7 @@ export async function createEmailDeliveryComposition(
   const client = new Client({ connection, namespace: process.env.TEMPORAL_NAMESPACE ?? 'default' });
   let sender: ReturnType<typeof createEmailSender> | undefined;
   let running: Promise<void> | undefined;
-  const dispatchJob = createBackgroundJob('email-dispatch', 5);
+  const dispatchJob = createBackgroundJob('email-dispatch', 15);
   async function dispatch() {
     for (const id of await store.pending()) {
       try {
@@ -74,7 +74,7 @@ export async function createEmailDeliveryComposition(
         running = undefined;
       });
   }
-  const timer = setInterval(tick, 5000);
+  const timer = setInterval(tick, 15_000);
   tick();
   return {
     activities: {

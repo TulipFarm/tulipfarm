@@ -55,7 +55,7 @@ export function createRowAssignmentComposition(options: {
         running = undefined;
       });
   }
-  const timer = setInterval(tick, 3000);
+  const timer = setInterval(tick, 15_000);
   timer.unref();
   tick();
   return {
