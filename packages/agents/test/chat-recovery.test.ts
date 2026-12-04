@@ -215,6 +215,74 @@ test('each rejected tool request is logged, and after three the reply ends in pl
   assert.doesNotMatch(JSON.stringify(lines), /secret_customer_tool|not a table/);
 });
 
+test('apps.list batches with read tools and app draft file edits batch sequentially', async t => {
+  const executed = [];
+  const active = [];
+  const rejections = [];
+  const write = process.stdout.write.bind(process.stdout);
+  t.mock.method(process.stdout, 'write', (line, ...rest) => {
+    if (String(line).includes('"chat.tool-rejected"')) rejections.push(JSON.parse(line));
+    return write(line, ...rest);
+  });
+  const replies = [
+    nativeReply('anthropic', {
+      calls: [use('apps.list', {}), use('schema.inspect', { tableId })],
+    }),
+    nativeReply('anthropic', {
+      calls: [
+        use('apps.files.write', { appId: tableId, path: 'app.json', content: '{}' }),
+        use('apps.files.write', { appId: tableId, path: 'index.html', content: '<main />' }),
+        use('apps.files.delete', { appId: tableId, path: 'old.js' }),
+      ],
+    }),
+    nativeReply('anthropic', {
+      calls: [
+        use('apps.files.write', { appId: tableId, path: 'style.css', content: 'body{}' }),
+        use('apps.create', { title: 'Status', kind: 'public' }),
+      ],
+    }),
+    nativeReply('anthropic', { text: 'Updated the draft files.' }),
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json(replies.shift()));
+  const reply = await inferWithTools(
+    route,
+    [{ role: 'user', text: 'Update my app.' }],
+    async call => {
+      active.push(call.tool);
+      assert.equal(
+        call.tool.startsWith('apps.files.') ? active.filter(name => name.startsWith('apps.files.')).length : 1,
+        1,
+      );
+      await new Promise(resolve => setTimeout(resolve, 1));
+      executed.push(
+        call.tool === 'apps.files.write' || call.tool === 'apps.files.delete' ? `${call.tool}:${call.path}` : call.tool,
+      );
+      active.pop();
+      return { ok: true };
+    },
+    undefined,
+    false,
+    null,
+    {
+      workspaceApps: 'all',
+      preloadedTools: ['apps.list', 'apps.create', 'apps.files.write', 'apps.files.delete'],
+    },
+  );
+  t.mock.restoreAll();
+  assert.equal(reply.text, 'Updated the draft files.');
+  assert.deepEqual(executed, [
+    'apps.list',
+    'schema.inspect',
+    'apps.files.write:app.json',
+    'apps.files.write:index.html',
+    'apps.files.delete:old.js',
+  ]);
+  assert.deepEqual(
+    rejections.map(line => [line['error.type'], line.tool]),
+    [['write-batch', 'apps.create,apps.files.write']],
+  );
+});
+
 test('aborting the reply stops its pending model request and rejects with the abort reason', async t => {
   const controller = new AbortController();
   const lost = Object.assign(new Error('lease renewal timed out'), { code: 'wait_timeout' });

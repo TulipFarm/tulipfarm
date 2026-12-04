@@ -2197,6 +2197,8 @@ const agentAuthoringRefusal = (text: string) =>
     text,
   );
 const setupLookups = new Set(['agents.context', 'agents.status', 'slack.resolve']);
+const appDraftFileWrites = new Set(['apps.files.write', 'apps.files.delete']);
+const isAppDraftFileWrite = (call: FrameworkCall) => appDraftFileWrites.has(call.tool);
 const batchesWithReads = (call: FrameworkCall) => readOnlyCall(call) || setupLookups.has(call.tool);
 const writeAlone =
   'Not run. Request a tool that changes data alone, in its own response. Read-only tools can run together.';
@@ -6757,7 +6759,8 @@ export async function inferWithTools(
     let valid = resolved.flatMap(({ native, resolved }) =>
       resolved.ok ? [{ native, call: resolved.call, activity: resolved.activity }] : [],
     );
-    if (selected.calls.length > 1 && valid.some(({ call }) => !batchesWithReads(call))) {
+    const appDraftBatch = valid.length > 1 && valid.every(({ call }) => isAppDraftFileWrite(call));
+    if (selected.calls.length > 1 && !appDraftBatch && valid.some(({ call }) => !batchesWithReads(call))) {
       const reads = valid.filter(({ call }) => batchesWithReads(call));
       if (!reads.length) {
         reject(
@@ -6938,6 +6941,14 @@ export async function inferWithTools(
         const output = executedResult(entry.native, entry.call, value);
         outputs.push(output);
         guard.record(entry.call, output.output);
+        if (shown) images.push(shown);
+      }
+    } else if (appDraftBatch) {
+      for (const entry of valid) {
+        const { value, shown } = toolResultImages(
+          await execute(entry.call, entry.activity, entry === narrated ? narration : undefined),
+        );
+        outputs.push(executedResult(entry.native, entry.call, value));
         if (shown) images.push(shown);
       }
     } else if (valid.length === 1 && only) {
