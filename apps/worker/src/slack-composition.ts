@@ -269,7 +269,7 @@ export async function createSlackPromptComposition(
     }
     if (failures.length) throw new AggregateError(failures, 'Slack dispatch incomplete');
   }
-  const dispatchJob = createBackgroundJob('slack-dispatch', 2);
+  const dispatchJob = createBackgroundJob('slack-dispatch', 10);
   function tick() {
     if (stopped || running) return;
     running = dispatchJob
@@ -279,7 +279,7 @@ export async function createSlackPromptComposition(
         running = undefined;
       });
   }
-  const timer = setInterval(tick, 2000);
+  const timer = setInterval(tick, 10_000);
   timer.unref();
   tick();
   return {

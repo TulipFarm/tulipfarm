@@ -21,6 +21,7 @@ import { registerSecrets } from '../src/secrets.ts';
 import { registerGitHubAccounts } from '../src/github-accounts.ts';
 import { registerWorkspaces } from '../src/workspaces.ts';
 import { authConfig } from '../src/auth.ts';
+import { sweepIntervals } from '../src/background-sweep.ts';
 import { createSecretBody } from '../src/secrets-contracts.ts';
 
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
@@ -579,15 +580,15 @@ for (const failingWorkflow of ['executeTableProposal', 'prepareAgentSave']) {
       );
 
       failing = false;
-      context.mock.timers.tick(2000);
+      context.mock.timers.tick(sweepIntervals.waiting);
       await setImmediate();
       assert.deepEqual(starts, [...expectedStarts, ...expectedStarts]);
-      assert.equal(agentDispatchedAt, 1_800_000_002_000);
+      assert.equal(agentDispatchedAt, 1_800_000_000_000 + sweepIntervals.waiting);
       assert.equal(logs.length, 1);
     } finally {
       await app.close();
     }
-    context.mock.timers.tick(2000);
+    context.mock.timers.tick(sweepIntervals.waiting);
     await setImmediate();
     assert.equal(starts.length, 4);
   });

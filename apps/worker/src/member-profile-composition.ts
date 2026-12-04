@@ -4,8 +4,8 @@ import { workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 
 export function createMemberProfileComposition(options: Parameters<typeof createMemberProfileProjection>[0]) {
   const projection = createMemberProfileProjection(options);
-  const dispatchJob = createBackgroundJob('member-profile-dispatch', 5);
-  const projectionJob = createBackgroundJob('member-profile-projection', 5);
+  const dispatchJob = createBackgroundJob('member-profile-dispatch', 15);
+  const projectionJob = createBackgroundJob('member-profile-projection', 15);
   let after: string | null = null;
   let running: Promise<void> | undefined;
 
@@ -32,7 +32,7 @@ export function createMemberProfileComposition(options: Parameters<typeof create
       running = undefined;
     });
   }
-  const timer = setInterval(tick, 5000);
+  const timer = setInterval(tick, 15_000);
   timer.unref();
   tick();
   return {

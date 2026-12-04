@@ -339,7 +339,7 @@ export function createRecommendationComposition(
   });
   let stopped = false;
   let projection: Promise<void> | undefined;
-  const projectionJob = budget ? createBackgroundJob('recommendation-spend-projection', 2) : undefined;
+  const projectionJob = budget ? createBackgroundJob('recommendation-spend-projection', 15) : undefined;
   const timer = setInterval(() => {
     if (!stopped && !projection && budget && projectionJob)
       projection = projectionJob
@@ -348,7 +348,7 @@ export function createRecommendationComposition(
         .finally(() => {
           projection = undefined;
         });
-  }, 2000);
+  }, 15_000);
   timer.unref();
   return {
     activities,

@@ -11,7 +11,7 @@ type Sweep = {
   intervalMs?: number | undefined;
 };
 
-export const sweepIntervals = { waiting: 2000, recovery: 10_000, sync: 30_000 } as const;
+export const sweepIntervals = { waiting: 10_000, recovery: 30_000, sync: 30_000 } as const;
 const maxFailureBackoffMs = 60_000;
 
 export function sweepFailureBackoffMs(failures: number, intervalMs: number = sweepIntervals.waiting) {
