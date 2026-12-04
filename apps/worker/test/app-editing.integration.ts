@@ -220,7 +220,7 @@ test('an app chat turn edits its app, and only a turn that completes saves', { t
     assert.equal(result, 'completed');
     assert.deepEqual(appToolNames(requests[0]), ['apps_page_read', 'apps_page_replace', 'apps_page_check']);
     const [replaced] = requests[1].messages.at(-1).content;
-    assert.match(replaced.content, /apps\.page\.replace: \{"revision":1,"issues":\[\],/);
+    assert.match(replaced.content, /apps\.page\.replace: \{.*"revision":1,"published":true,"issues":\[\]/);
     const { rows } = await f.db.platform.query(
       `SELECT revision, lease_id, definition FROM ${f.table('tf_app_drafts')} WHERE app_id = $1`,
       [privateApp.app.id],
