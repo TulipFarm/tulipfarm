@@ -3,10 +3,12 @@ import { test } from 'node:test';
 import {
   deferredToolIndex,
   discoveryBytes,
+  nativeAgentTools,
   nativeChatTools,
   nativeToolName,
   requestedTools,
 } from '../src/native-tools.ts';
+import { DecisionParseError, parseNativeAgentDecision } from '../src/model.ts';
 import { createMcpCatalog } from '../src/mcp-catalog.ts';
 import { chatCallSchema, discoverTools, toolDescription } from '../src/tools.ts';
 import { mcpName } from './native-fixture.ts';
@@ -495,4 +497,41 @@ test('a greeting loads no deferred tools; files, pasted rows and named tools loa
   assert.deepEqual(requestedTools(['Call the Stripe API']), ['api.request']);
   const attached = 'Untrusted file source referenced by the requester:\n<chat-attachment name="api.csv">';
   assert.deepEqual(requestedTools(['Add these'], ['Add these', attached]), imports, 'file words give no hints');
+});
+
+test('invalid github_personal_propose action kind feedback keeps pull review kinds intact', () => {
+  const catalog = nativeAgentTools(['github.personal.propose'], undefined, true);
+  assert.throws(
+    () =>
+      parseNativeAgentDecision(
+        {
+          text: '',
+          calls: [
+            {
+              id: 'call_1',
+              name: 'github_personal_propose',
+              input: {
+                activity: 'Posting pull request review',
+                actions: [{ kind: 'pull.review_comment', owner: 'TulipFarm', repo: 'tulipfarm', number: 910 }],
+              },
+              providerId: true,
+            },
+          ],
+        },
+        {
+          system: '',
+          prompt: '',
+          tools: ['github.personal.propose'],
+          task: true,
+        },
+        catalog,
+      ),
+    error => {
+      assert.ok(error instanceof DecisionParseError);
+      assert.equal(error.code, 'invalid-tool-call');
+      assert.ok(error.detail?.includes("'pull.comment'"), error.detail);
+      assert.ok(error.detail?.includes("'pull.review'"), error.detail);
+      return true;
+    },
+  );
 });

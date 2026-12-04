@@ -3826,22 +3826,38 @@ export function createWorkflows(
       return isProgress(next) ? next : { kind: 'wait', seconds: 5 };
     }
     if (progress.kind === 'agent') {
+      let agentOutcome: {
+        taskId?: string | undefined;
+        result?: Awaited<ReturnType<AgentTaskClient['result']>> | undefined;
+        failed?: true;
+      };
       try {
         if (progress.request) {
-          const task = await options.agentTasks?.start(progress.workspaceId, progress.userId, progress.request);
-          const next = await advanceTransaction(value, undefined, { work: progress, taskId: task?.id });
-          return isProgress(next) ? next : { kind: 'wait', seconds: 2 };
+          if (typeof options.agentTasks?.start !== 'function') agentOutcome = { failed: true };
+          else {
+            const task = await options.agentTasks.start(progress.workspaceId, progress.userId, progress.request);
+            agentOutcome = { taskId: task?.id };
+          }
+        } else if (typeof options.agentTasks?.result !== 'function') {
+          agentOutcome = { failed: true };
+        } else {
+          const result = await options.agentTasks.result(progress.workspaceId, progress.userId, progress.taskId!);
+          agentOutcome = { result };
         }
-        const result = await options.agentTasks?.result(progress.workspaceId, progress.userId, progress.taskId!);
-        const next = await advanceTransaction(value, undefined, { work: progress, result });
-        return isProgress(next) ? next : { kind: 'wait', seconds: 2 };
+      } catch (error) {
+        log('warn', 'activity', 'call_failed', {
+          operation: progress.request ? 'workflow.agent.start' : 'workflow.agent.result',
+          outcome: 'error',
+          'error.type': error instanceof Error ? error.message.slice(0, 100) : 'unknown',
+        });
+        if (!(error instanceof AccessDenied || error instanceof z.ZodError)) return { kind: 'wait', seconds: 5 };
+        agentOutcome = { failed: true };
+      }
+      try {
+        const next = await advanceTransaction(value, undefined, { work: progress, ...agentOutcome });
+        return isProgress(next) ? next : { kind: 'wait', seconds: agentOutcome.failed ? 5 : 2 };
       } catch {
-        try {
-          const next = await advanceTransaction(value, undefined, { work: progress, failed: true });
-          return isProgress(next) ? next : { kind: 'wait', seconds: 5 };
-        } catch {
-          return { kind: 'wait', seconds: 5 };
-        }
+        return { kind: 'wait', seconds: 5 };
       }
     }
     if (progress.kind === 'decide') {

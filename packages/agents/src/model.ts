@@ -194,7 +194,7 @@ export class DecisionParseError extends Error {
 }
 
 function compactDetail(value: string) {
-  return value.replace(/\s+/gu, ' ').trim().slice(0, 400);
+  return value.replace(/\s+/gu, ' ').trim().slice(0, 2000);
 }
 
 export function decisionRejectionFromError(error: unknown): DecisionRejectionInfo {
