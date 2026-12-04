@@ -3833,10 +3833,15 @@ export function createWorkflows(
       };
       try {
         if (progress.request) {
-          const task = await options.agentTasks?.start(progress.workspaceId, progress.userId, progress.request);
-          agentOutcome = { taskId: task?.id };
+          if (typeof options.agentTasks?.start !== 'function') agentOutcome = { failed: true };
+          else {
+            const task = await options.agentTasks.start(progress.workspaceId, progress.userId, progress.request);
+            agentOutcome = { taskId: task?.id };
+          }
+        } else if (typeof options.agentTasks?.result !== 'function') {
+          agentOutcome = { failed: true };
         } else {
-          const result = await options.agentTasks?.result(progress.workspaceId, progress.userId, progress.taskId!);
+          const result = await options.agentTasks.result(progress.workspaceId, progress.userId, progress.taskId!);
           agentOutcome = { result };
         }
       } catch (error) {
