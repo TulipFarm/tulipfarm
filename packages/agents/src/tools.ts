@@ -729,6 +729,7 @@ export const readOnlyTools: ReadonlySet<ToolName> = new Set([
   'plans.read',
   'followups.list',
   ...taskReadTools,
+  'apps.list',
   'apps.status',
   'apps.files.list',
   'apps.files.read',
