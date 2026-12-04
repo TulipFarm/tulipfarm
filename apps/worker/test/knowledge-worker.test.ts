@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import { createKnowledgeWorker } from '../dist/knowledge-worker.js';
-import { workflowSource } from '../dist/workflow-source.js';
+import { workflowIsolateOptions, workflowSource } from '../dist/workflow-source.js';
 import { workerTelemetry } from '../dist/telemetry.js';
 import { temporalWorkflowInterceptorModule } from '../dist/temporal-tracing.js';
 
@@ -75,4 +75,41 @@ test('compiled workers load the prebuilt bundle that matches their workflow inte
   assert.match(custom.workflowsPath, /storage-workflows\.js$/);
   assert.equal(custom.workflowBundle, undefined);
   assert.deepEqual(custom.interceptors, { workflowModules: ['/elsewhere.js'] });
+});
+
+test('workflow isolate options bound cached workflows and thread pool size with env overrides', () => {
+  assert.deepEqual(workflowIsolateOptions('workflows', {}), {
+    reuseV8Context: true,
+    workflowThreadPoolSize: 1,
+    maxCachedWorkflows: 32,
+  });
+  for (const entry of ['recommendation-workflows', 'knowledge-all-workflows', 'storage-workflows'] as const)
+    assert.deepEqual(workflowIsolateOptions(entry, {}), {
+      reuseV8Context: true,
+      workflowThreadPoolSize: 1,
+      maxCachedWorkflows: 16,
+    });
+  assert.deepEqual(
+    workflowIsolateOptions('workflows', {
+      TEMPORAL_WORKFLOW_THREAD_POOL_SIZE: '2',
+      TEMPORAL_MAX_CACHED_WORKFLOWS: '0',
+    }),
+    {
+      reuseV8Context: true,
+      workflowThreadPoolSize: 2,
+      maxCachedWorkflows: 0,
+    },
+  );
+  assert.throws(
+    () => workflowIsolateOptions('workflows', { TEMPORAL_WORKFLOW_THREAD_POOL_SIZE: '0' }),
+    /TEMPORAL_WORKFLOW_THREAD_POOL_SIZE/,
+  );
+  assert.throws(
+    () => workflowIsolateOptions('workflows', { TEMPORAL_MAX_CACHED_WORKFLOWS: '1' }),
+    /TEMPORAL_MAX_CACHED_WORKFLOWS/,
+  );
+  assert.throws(
+    () => workflowIsolateOptions('workflows', { TEMPORAL_MAX_CACHED_WORKFLOWS: 'abc' }),
+    /TEMPORAL_MAX_CACHED_WORKFLOWS/,
+  );
 });

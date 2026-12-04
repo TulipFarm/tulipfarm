@@ -35,7 +35,7 @@ export async function createKnowledgeWorker(dependencies: {
   const activities = mergeActivities(dependencies.parts);
   const createWorker = dependencies.createWorker ?? Worker.create.bind(Worker);
   return createWorker({
-    ...workflowSource('knowledge-all-workflows', workerTelemetry(dependencies.telemetry)),
+    ...workflowSource('knowledge-all-workflows', workerTelemetry(dependencies.telemetry), env),
     connection: dependencies.connection,
     namespace: env.TEMPORAL_NAMESPACE ?? 'default',
     taskQueue: knowledgeTaskQueue(env),
