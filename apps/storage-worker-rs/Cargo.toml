@@ -1,0 +1,37 @@
+[package]
+name = "tulipfarm-storage-worker"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tulipfarm-storage-worker"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+deadpool-postgres.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+temporalio-client.workspace = true
+temporalio-common.workspace = true
+temporalio-macros.workspace = true
+temporalio-sdk.workspace = true
+temporalio-workflow.workspace = true
+tokio = { workspace = true, features = ["full"] }
+tokio-postgres.workspace = true
+tracing.workspace = true
+tulipfarm-access.workspace = true
+tulipfarm-config.workspace = true
+tulipfarm-db.workspace = true
+tulipfarm-keyring.workspace = true
+tulipfarm-object-storage.workspace = true
+tulipfarm-tables.workspace = true
+tulipfarm-telemetry.workspace = true
+tulipfarm-workspace-storage.workspace = true
+url.workspace = true
+uuid.workspace = true
