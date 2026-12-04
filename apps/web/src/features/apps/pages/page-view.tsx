@@ -62,17 +62,11 @@ export function AppPageView({
   const sending = useRef(new Set<string>());
 
   const goTo = (page: string, pageRow?: string) =>
-    draft
-      ? navigate({
-          to: '/$workspaceSlug/apps/$appSlug/edit',
-          params: { workspaceSlug: workspace.slug, appSlug: app.slug },
-          search: { page, ...(pageRow ? { row: pageRow } : {}) },
-        })
-      : navigate({
-          to: '/$workspaceSlug/apps/$appSlug/$page',
-          params: { workspaceSlug: workspace.slug, appSlug: app.slug, page },
-          search: pageRow ? { row: pageRow } : {},
-        });
+    navigate({
+      to: '/$workspaceSlug/apps/$appSlug/$page',
+      params: { workspaceSlug: workspace.slug, appSlug: app.slug, page },
+      search: pageRow ? { row: pageRow } : {},
+    });
 
   useEffect(() => {
     if (opened.current !== key) {
@@ -205,14 +199,7 @@ export function AppPageView({
           variant="outline"
           nativeButton={false}
           render={
-            draft ? (
-              <Link
-                to="/$workspaceSlug/apps/$appSlug/edit"
-                params={{ workspaceSlug: workspace.slug, appSlug: app.slug }}
-              />
-            ) : (
-              <Link to="/$workspaceSlug/apps/$appSlug" params={{ workspaceSlug: workspace.slug, appSlug: app.slug }} />
-            )
+            <Link to="/$workspaceSlug/apps/$appSlug" params={{ workspaceSlug: workspace.slug, appSlug: app.slug }} />
           }
         >
           Go to the app’s home page
@@ -276,18 +263,10 @@ export function AppPageView({
               nativeButton={false}
               aria-current={item.slug === page.slug ? 'page' : undefined}
               render={
-                draft ? (
-                  <Link
-                    to="/$workspaceSlug/apps/$appSlug/edit"
-                    params={{ workspaceSlug: workspace.slug, appSlug: app.slug }}
-                    search={{ page: item.slug }}
-                  />
-                ) : (
-                  <Link
-                    to="/$workspaceSlug/apps/$appSlug/$page"
-                    params={{ workspaceSlug: workspace.slug, appSlug: app.slug, page: item.slug }}
-                  />
-                )
+                <Link
+                  to="/$workspaceSlug/apps/$appSlug/$page"
+                  params={{ workspaceSlug: workspace.slug, appSlug: app.slug, page: item.slug }}
+                />
               }
             >
               {item.title}

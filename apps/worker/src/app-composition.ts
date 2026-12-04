@@ -69,6 +69,7 @@ export function createAppComposition(options: {
   const { reconcileAppServers, sweepServerArtifacts, ...serverActivities } = createAppServerActivities(work);
   return {
     activities: { ...activities, ...serverActivities },
+    platform,
     async reconcile(signal: AbortSignal) {
       const failures = (
         await Promise.allSettled([reconcileApps(signal), reconcileAppServers(signal), sweepServerArtifacts(signal)])

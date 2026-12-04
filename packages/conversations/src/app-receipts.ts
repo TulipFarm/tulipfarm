@@ -23,6 +23,15 @@ const builtSchema = z.object({
     .regex(/^[0-9a-f]{64}$/)
     .optional(),
   status: z.enum(['queued', 'running', 'succeeded', 'failed']),
+  published: z.boolean().optional(),
+  liveUrl: z.string().nullable().optional(),
+});
+
+const pageReplacedSchema = z.object({
+  appId: z.uuid(),
+  slug: z.string(),
+  title: z.string(),
+  published: z.boolean().optional(),
 });
 
 export async function appReferences(
@@ -30,7 +39,11 @@ export async function appReferences(
   actor: HumanActor,
   row: { tool: string; status: string; output?: unknown },
 ) {
-  if (row.status !== 'completed' || (row.tool !== 'apps.create' && row.tool !== buildTool)) return undefined;
+  if (
+    row.status !== 'completed' ||
+    (row.tool !== 'apps.create' && row.tool !== buildTool && row.tool !== 'apps.page.replace')
+  )
+    return undefined;
   const wrapped = z.object({ result: z.unknown() }).safeParse(row.output);
   if (!wrapped.success) return undefined;
   let buildId: string | undefined;
@@ -47,21 +60,36 @@ export async function appReferences(
               }
             : null;
         })()
-      : (() => {
-          const parsed = builtSchema.safeParse(wrapped.data.result);
-          if (!parsed.success) return null;
-          buildId = parsed.data.buildId;
-          return {
-            appId: parsed.data.appId,
-            slug: parsed.data.slug,
-            title: parsed.data.title,
-            kind: 'public',
-            buildStatus: parsed.data.status,
-          };
-        })();
+      : row.tool === 'apps.page.replace'
+        ? (() => {
+            const parsed = pageReplacedSchema.safeParse(wrapped.data.result);
+            return parsed.success
+              ? {
+                  appId: parsed.data.appId,
+                  slug: parsed.data.slug,
+                  title: parsed.data.title,
+                  kind: 'private',
+                  ...(parsed.data.published !== undefined ? { published: parsed.data.published } : {}),
+                }
+              : null;
+          })()
+        : (() => {
+            const parsed = builtSchema.safeParse(wrapped.data.result);
+            if (!parsed.success) return null;
+            buildId = parsed.data.buildId;
+            return {
+              appId: parsed.data.appId,
+              slug: parsed.data.slug,
+              title: parsed.data.title,
+              kind: 'public',
+              buildStatus: parsed.data.status,
+              ...(parsed.data.published !== undefined ? { published: parsed.data.published } : {}),
+              ...(parsed.data.liveUrl ? { liveUrl: parsed.data.liveUrl } : {}),
+            };
+          })();
   if (!candidate) return undefined;
   const found = await tx.client.query(
-    `SELECT a.slug, a.title, a.kind FROM ${table(tx, 'tf_apps')} a
+    `SELECT a.slug, a.title, a.kind, a.public_name, a.live_release_id FROM ${table(tx, 'tf_apps')} a
      JOIN ${table(tx, 'tf_app_grants')} g ON g.app_id = a.id
      JOIN ${table(tx, 'tf_memberships')} m ON m.id = $2 AND m.removed_at IS NULL
      WHERE a.id = $1 AND a.archived_at IS NULL AND (
@@ -72,7 +100,15 @@ export async function appReferences(
      LIMIT 1`,
     [candidate.appId, actor.membershipId],
   );
-  const current = found.rows[0] as { slug: string; title: string; kind: 'public' | 'private' } | undefined;
+  const current = found.rows[0] as
+    | {
+        slug: string;
+        title: string;
+        kind: 'public' | 'private';
+        public_name: string | null;
+        live_release_id: string | null;
+      }
+    | undefined;
   if (!current) return [];
   let buildStatus = candidate.buildStatus;
   if (buildId) {
@@ -83,6 +119,12 @@ export async function appReferences(
     const liveStatus = (build.rows[0] as { status: 'queued' | 'running' | 'succeeded' | 'failed' } | undefined)?.status;
     if (liveStatus) buildStatus = liveStatus;
   }
+  const sitesDomain = process.env.TULIPFARM_APP_SITES_DOMAIN?.trim().toLowerCase() || null;
+  const published = current.live_release_id !== null || candidate.published === true;
+  const liveUrl =
+    current.kind === 'public' && published && current.public_name && sitesDomain
+      ? `https://${current.public_name}.${sitesDomain}`
+      : candidate.liveUrl;
   return [
     {
       ...candidate,
@@ -90,6 +132,8 @@ export async function appReferences(
       title: current.title,
       kind: current.kind,
       ...(buildStatus ? { buildStatus } : {}),
+      ...(published ? { published: true } : {}),
+      ...(liveUrl ? { liveUrl } : {}),
     },
   ];
 }

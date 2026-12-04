@@ -133,7 +133,7 @@ export const workspaceAppToolDescriptions: Record<WorkspaceAppToolName, string> 
     'List TulipFarm apps in this workspace that the user can open or edit, with their IDs, slugs, kinds (public or private), roles and links. Changes nothing.',
   'apps.create':
     // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
-    'Create a new unpublished TulipFarm app draft. Use kind "public" for a hosted web app built from HTML/CSS/JS or Node server files (then write files with apps.files.write and build with apps.preview.build, passing appId). Use kind "private" for an internal workspace app built from structured pages (then edit pages with apps.page.replace, passing appId). Creating an app never publishes it; only a person publishes.',
+    'Create a new TulipFarm app. Use kind "public" for a hosted web app built from HTML/CSS/JS or Node server files (then write files with apps.files.write and build & publish live with apps.preview.build, passing appId). Use kind "private" for an internal workspace app built from structured pages (then write pages with apps.page.replace, passing appId, which publishes live automatically when valid). After publishing, reply in 1-2 short sentences with the live link; the chat card already renders the live app.',
 };
 
 export const appToolDescriptions: Record<AppToolName, string> = {
@@ -142,12 +142,14 @@ export const appToolDescriptions: Record<AppToolName, string> = {
     "List the files of an app (this chat's app, or the given appId), with their sizes: the saved draft plus changes not yet saved. Pass prefix to list one folder. Changes nothing.",
   'apps.files.read':
     "Read one text file of an app (this chat's app, or the given appId), including changes not yet saved. A binary file reports only its size. Long files return nextOffset; pass it as offset to continue. Changes nothing.",
-  'apps.files.write': `Create or replace one text file in a public app draft (this chat's app, or the given appId). Changes stay in the draft, never on the live app, and are saved when your reply ends. Only one chat edits an app at a time; draft-busy means another chat holds it. ${recipeGuide}`,
+  // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
+  'apps.files.write': `Create or replace one text file in a public app (this chat's app, or the given appId). Call apps.preview.build after writing files to build and publish the app live. Only one chat edits an app at a time; draft-busy means another chat holds it. ${recipeGuide}`,
   'apps.files.delete':
-    "Delete one file from a public app draft (this chat's app, or the given appId). The live app is unchanged. draft-busy means another chat is editing the app.",
+    // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
+    "Delete one file from a public app (this chat's app, or the given appId). Call apps.preview.build to publish the updated app live. draft-busy means another chat is editing the app.",
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
   'apps.preview.build':
-    "Save a public app draft (this chat's app, or the given appId) and build a private copy the editor can open in the app editor. Waits up to two minutes and returns the build status. It never publishes; only the editor publishes.",
+    "Save, build, and publish a public app (this chat's app, or the given appId) live immediately. Waits up to two minutes and returns the build status, published flag, and liveUrl. Keep your reply after publishing to 1-2 short sentences with the live link; never tell the user to open an app editor.",
 };
 
 export type AppChat = {
@@ -167,6 +169,13 @@ export type AppEditingOptions = {
     readonly commit: GitCommit;
     readonly requestedBy: MembershipId;
   }) => Promise<AppBuildId>;
+  readonly publishBuilt?: (input: {
+    readonly workspaceId: string;
+    readonly appId: AppId;
+    readonly buildId: AppBuildId;
+    readonly requestedBy: MembershipId;
+    readonly signal?: AbortSignal | undefined;
+  }) => Promise<{ readonly published: boolean; readonly liveUrl: string | null; readonly error?: string | undefined }>;
   readonly buildWaitMs?: number;
   readonly buildPollMs?: number;
 };
@@ -376,7 +385,17 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
       const current = await withApp(chat, saved.appId, tx => readBuild(tx, buildId));
       if (current && 'error' in current) return current;
       const finished = current?.status.status === 'succeeded' || current?.status.status === 'failed';
-      if (finished || Date.now() >= deadline || chat.signal?.aborted)
+      if (finished || Date.now() >= deadline || chat.signal?.aborted) {
+        const published =
+          current?.status.status === 'succeeded' && options.publishBuilt && !chat.signal?.aborted
+            ? await options.publishBuilt({
+                workspaceId: chat.workspaceId,
+                appId: saved.appId,
+                buildId,
+                requestedBy: membership(chat.actor),
+                signal: chat.signal,
+              })
+            : null;
         return {
           appId: saved.appId,
           slug: saved.app.slug,
@@ -384,7 +403,15 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
           buildId,
           commit: result.commit,
           ...(current?.status ?? { status: 'queued' }),
+          ...(published
+            ? {
+                published: published.published,
+                ...(published.liveUrl ? { liveUrl: published.liveUrl } : {}),
+                ...(published.error ? { publishError: published.error } : {}),
+              }
+            : {}),
         };
+      }
       await sleep(buildPollMs, undefined, chat.signal ? { signal: chat.signal } : undefined).catch(() => undefined);
     }
   }
@@ -473,14 +500,14 @@ export function createAppDirectory(runtime: AgentStorage, options: AppDirectoryO
 
   async function links(workspaceId: string, slug: string) {
     const url = await options.appLink?.(workspaceId, slug).catch(() => undefined);
-    return url ? { url, editUrl: `${url}/edit` } : {};
+    return url ? { url } : {};
   }
 
   async function list(chat: AppChat) {
     const found = await withHuman(runtime, chat.workspaceId, chat.actor, 'read', async raw => {
       const tx = appTx(raw);
       const { rows } = await tx.client.query(
-        `SELECT a.id, a.kind, a.slug, a.title, role.member_role AS role
+        `SELECT a.id, a.kind, a.slug, a.title, a.public_name, a.live_release_id, role.member_role AS role
          FROM ${table(tx, 'tf_apps')} a
          CROSS JOIN LATERAL (
            SELECT g.role AS member_role FROM ${table(tx, 'tf_app_grants')} g
@@ -495,9 +522,35 @@ export function createAppDirectory(runtime: AgentStorage, options: AppDirectoryO
          LIMIT 100`,
         [membership(chat.actor)],
       );
-      return rows as { id: AppId; kind: AppKind; slug: string; title: string; role: 'use' | 'edit' }[];
+      return rows as {
+        id: AppId;
+        kind: AppKind;
+        slug: string;
+        title: string;
+        public_name: string | null;
+        live_release_id: string | null;
+        role: 'use' | 'edit';
+      }[];
     });
-    const apps = await Promise.all(found.map(async app => ({ ...app, ...(await links(chat.workspaceId, app.slug)) })));
+    const sitesDomain = process.env.TULIPFARM_APP_SITES_DOMAIN?.trim().toLowerCase() || null;
+    const apps = await Promise.all(
+      found.map(async app => {
+        const liveUrl =
+          app.kind === 'public' && app.live_release_id && app.public_name && sitesDomain
+            ? `https://${app.public_name}.${sitesDomain}`
+            : undefined;
+        return {
+          id: app.id,
+          kind: app.kind,
+          slug: app.slug,
+          title: app.title,
+          role: app.role,
+          published: app.live_release_id !== null,
+          ...(liveUrl ? { liveUrl } : {}),
+          ...(await links(chat.workspaceId, app.slug)),
+        };
+      }),
+    );
     return { apps };
   }
 

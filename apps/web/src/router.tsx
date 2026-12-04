@@ -894,39 +894,12 @@ const appsRoute = createRoute({
   path: 'apps',
   component: lazyRouteComponent(routePage('appsList'), 'AppsPage'),
 });
-const newAppRoute = createRoute({
-  getParentRoute: () => workspaceRoute,
-  path: 'apps/new',
-  component: lazyRouteComponent(routePage('appsNew'), 'NewAppPage'),
-});
 const appPageSearch = z.object({ row: z.uuid().optional().catch(undefined) });
 const appRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'apps/$appSlug',
   validateSearch: search => appPageSearch.parse(search),
   component: lazyRouteComponent(routePage('appsPagesRoute'), 'AppHomePage'),
-});
-const appVersionsRoute = createRoute({
-  getParentRoute: () => workspaceRoute,
-  path: 'apps/$appSlug/versions',
-  component: lazyRouteComponent(routePage('appsVersions'), 'AppVersionsPage'),
-});
-const appEditRoute = createRoute({
-  getParentRoute: () => workspaceRoute,
-  path: 'apps/$appSlug/edit',
-  validateSearch: search =>
-    appPageSearch.extend({ page: z.string().max(80).optional().catch(undefined) }).parse(search),
-  component: lazyRouteComponent(routePage('appsEditPage'), 'AppEditPage'),
-});
-const appSettingsRoute = createRoute({
-  getParentRoute: () => workspaceRoute,
-  path: 'apps/$appSlug/settings',
-  component: lazyRouteComponent(routePage('appsSettings'), 'AppSettingsPage'),
-});
-const appDataAccessRoute = createRoute({
-  getParentRoute: () => workspaceRoute,
-  path: 'apps/$appSlug/data-access',
-  component: lazyRouteComponent(routePage('appsDataAccess'), 'AppDataAccessPage'),
 });
 const appPageRoute = createRoute({
   getParentRoute: () => workspaceRoute,
@@ -1193,12 +1166,7 @@ export const router = createRouter({
       taskRoute,
       tableEditRoute,
       appsRoute,
-      newAppRoute,
       appRoute,
-      appVersionsRoute,
-      appEditRoute,
-      appSettingsRoute,
-      appDataAccessRoute,
       appPageRoute,
     ]),
   ]),

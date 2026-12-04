@@ -11,10 +11,12 @@ import {
   appRole,
   discardDraftChanges,
   missingAppReferences,
+  publishAppVersion,
   readApp,
   readDraft,
   readDraftDefinition,
   writeDraftDefinition,
+  type AppRecord,
   type AppTransaction,
 } from '@tulipfarm/apps/store';
 import { chatApp, leasedApps, type AppChat } from './app-tools.ts';
@@ -58,10 +60,10 @@ export type AppPageToolName = AppPageToolCall['tool'];
 
 export const appPageToolDescriptions: Record<AppPageToolName, string> = {
   'apps.page.read':
-    "Read the draft pages of a private app (this chat's app, or the given appId), with the draft revision. The live app is unchanged until the editor publishes. Changes nothing.",
-  'apps.page.replace': `Replace one page of a private app (this chat's app, or the given appId), or add it when its ID is new, in the draft only. Pass the revision you last read; stale-draft means the draft changed, so read it again first. Returns the new revision and every issue the draft still has, by JSON path. An app holds at most ${appDefinitionLimits.pages} pages. Only one chat edits an app at a time; draft-busy means another chat holds it. Only the editor publishes.`,
+    "Read the pages of a private app (this chat's app, or the given appId), with the revision. Changes nothing.",
+  'apps.page.replace': `Replace one page of a private app (this chat's app, or the given appId), or add it when its ID is new. Pass the revision you last read; stale-draft means the app changed, so read it again first. When the app has no issues, it publishes live automatically. Returns the new revision, published flag, and any remaining issues by JSON path. An app holds at most ${appDefinitionLimits.pages} pages. Keep your reply after publishing to 1-2 short sentences; never tell the user to open an app editor.`,
   'apps.page.check':
-    "Check the draft pages of a private app (this chat's app, or the given appId), including that every table, field, file, workflow and agent they name still exists. Returns each issue with its JSON path, such as /pages/0/actions/1/pageId. Changes nothing.",
+    "Check the pages of a private app (this chat's app, or the given appId), including that every table, field, file, workflow and agent they name still exists. Returns each issue with its JSON path, such as /pages/0/actions/1/pageId. Changes nothing.",
 };
 
 type Failure = { readonly error: AppFailure['code']; readonly message: string; readonly retryable: boolean };
@@ -79,7 +81,7 @@ export function createAppPages(runtime: AgentStorage) {
   async function withApp<T>(
     chat: AppChat,
     requestedAppId: string | undefined,
-    action: (tx: AppTransaction, appId: AppId) => Promise<T>,
+    action: (tx: AppTransaction, appId: AppId, app: AppRecord) => Promise<T>,
   ): Promise<T | Failure> {
     return withHuman(runtime, chat.workspaceId, chat.actor, 'read', async (raw: AgentTransaction) => {
       const tx = { client: raw.client, schema: raw.schema };
@@ -95,7 +97,7 @@ export function createAppPages(runtime: AgentStorage) {
         (await appRole(tx, app.id, chat.actor.membershipId as MembershipId)) !== 'edit'
       )
         return failure({ code: 'forbidden', message: 'This chat cannot edit app pages', retryable: false });
-      return action(tx, app.id);
+      return action(tx, app.id, app);
     });
   }
 
@@ -116,7 +118,7 @@ export function createAppPages(runtime: AgentStorage) {
     });
 
   const replace = (chat: AppChat, requestedAppId: string | undefined, page: DraftPage, expectedRevision: number) =>
-    withApp(chat, requestedAppId, async (tx, appId) => {
+    withApp(chat, requestedAppId, async (tx, appId, app) => {
       const definition = { pages: withPage(draftPages((await readDraftDefinition(tx, appId))!.definition), page) };
       const written = await writeDraftDefinition(tx, {
         appId,
@@ -126,7 +128,26 @@ export function createAppPages(runtime: AgentStorage) {
         definition,
       });
       if (!written.ok) return failure(written.failure);
-      return { revision: written.revision, issues: await issues(tx, definition) };
+      const foundIssues = await issues(tx, definition);
+      let published = false;
+      if (foundIssues.length === 0) {
+        const result = await publishAppVersion(tx, {
+          appId,
+          requestId: `chat:${chat.conversationId}:${written.revision}`,
+          requestedBy: chat.actor.membershipId as MembershipId,
+          revision: written.revision,
+          generation: app.releaseGeneration,
+        });
+        published = result.ok;
+      }
+      return {
+        appId,
+        slug: app.slug,
+        title: app.title,
+        revision: written.revision,
+        published,
+        issues: foundIssues,
+      };
     });
 
   const check = (chat: AppChat, requestedAppId: string | undefined) =>

@@ -445,10 +445,16 @@ async function run() {
           async workspaceId => (await coreResources.flagContext({ workspaceId })).workspace?.slug,
           chatExecution,
           codingRuns,
-          appEditingFromEnvironment(coreResources.runtime, {
-            start: appBuilds!.start,
-            builders: () => appBuilders(appBuilder(), appHost()),
-          }),
+          appEditingFromEnvironment(
+            coreResources.runtime,
+            {
+              start: appBuilds!.start,
+              startPublish: appBuilds!.startPublish,
+              builders: () => appBuilders(appBuilder(), appHost()),
+            },
+            process.env,
+            apps?.platform,
+          ),
           undefined,
           coreResources.githubSubscriptions,
           chatObjects ?? undefined,

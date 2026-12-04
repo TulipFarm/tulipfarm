@@ -8,6 +8,8 @@ export const appReferenceSchema = z.object({
   title: z.string(),
   kind: z.enum(['public', 'private']).optional(),
   buildStatus: z.enum(['queued', 'running', 'succeeded', 'failed']).optional(),
+  published: z.boolean().optional(),
+  liveUrl: z.string().optional(),
 });
 export const legacyToolNames: Record<string, string> = {
   'resources.v2.list': 'tables.definitions',
