@@ -6,13 +6,12 @@ import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { WindowIcon } from '@tulipfarm/icons';
 import { workspaceRoute } from '@/router';
 import type { AppDetail } from '../api';
-import { AppGate, useWorkspaceAdmin } from '../app-page';
-import { AppActions, AppOverview } from '../overview';
+import { AppGate } from '../app-page';
+import { AppOverview } from '../overview';
 import { AppPageView } from './page-view';
 
 export function LivePage({ app, slug, missing }: { app: AppDetail; slug: string | undefined; missing?: ReactNode }) {
   const { workspace } = workspaceRoute.useRouteContext();
-  const admin = useWorkspaceAdmin(workspace.id);
   const { row } = useSearch({ strict: false }) as { row?: string };
   if (app.kind !== 'private')
     return (
@@ -34,16 +33,7 @@ export function LivePage({ app, slug, missing }: { app: AppDetail; slug: string 
         </Button>
       </StatePanel>
     );
-  return (
-    <AppPageView
-      app={app}
-      slug={slug}
-      row={row}
-      draft={false}
-      actions={<AppActions app={app} admin={admin} />}
-      missing={missing}
-    />
-  );
+  return <AppPageView app={app} slug={slug} row={row} draft={false} missing={missing} />;
 }
 
 export function AppHomePage() {

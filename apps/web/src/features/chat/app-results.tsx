@@ -1,47 +1,50 @@
 import { useNavigate } from '@tanstack/react-router';
 import { WindowIcon } from '@tulipfarm/icons';
 import { ResultCard } from '@tulipfarm/sprout/result-card';
-import type { ConversationMessage } from './conversation-api';
+import { appResults, type AppResultReference } from './app-result-helpers';
 
-export type AppResultReference = NonNullable<ConversationMessage['tools'][number]['apps']>[number];
-
-export function appResults(tools: ConversationMessage['tools']): AppResultReference[] {
-  const byId = new Map<string, AppResultReference>();
-  for (const tool of tools) {
-    if (tool.status !== 'completed' || !tool.apps?.length) continue;
-    for (const reference of tool.apps) {
-      const previous = byId.get(reference.appId);
-      byId.set(reference.appId, {
-        ...previous,
-        ...reference,
-        kind: reference.kind ?? previous?.kind,
-        buildStatus: reference.buildStatus ?? previous?.buildStatus,
-      });
-    }
-  }
-  return [...byId.values()];
-}
+export { appResults, type AppResultReference };
 
 function appStatus(reference: AppResultReference): string {
   const kindLabel = reference.kind === 'private' ? 'Private app' : 'Public app';
-  if (reference.buildStatus === 'succeeded') return `${kindLabel} · Draft built · Ready to open in the editor`;
-  if (reference.buildStatus === 'failed') return `${kindLabel} · Draft build failed · Open the editor to inspect`;
-  if (reference.buildStatus === 'queued' || reference.buildStatus === 'running') return `${kindLabel} · Draft building`;
-  return `${kindLabel} · Draft · Not published yet`;
+  if (reference.published && reference.liveUrl) return `${kindLabel} · Live`;
+  if (reference.published) return `${kindLabel} · Live`;
+  if (reference.buildStatus === 'failed') return `${kindLabel} · Build failed`;
+  if (reference.buildStatus === 'queued' || reference.buildStatus === 'running') return `${kindLabel} · Building`;
+  if (reference.buildStatus === 'succeeded') return `${kindLabel} · Built`;
+  return kindLabel;
 }
 
 export function AppResultCard({ workspaceSlug, reference }: { workspaceSlug: string; reference: AppResultReference }) {
   const navigate = useNavigate();
+  const isPrivate = reference.kind === 'private';
+  const privatePath = `/${workspaceSlug}/apps/${reference.slug}`;
+  const liveHref = isPrivate ? (reference.published ? privatePath : null) : (reference.liveUrl ?? null);
   const state =
-    reference.buildStatus === 'succeeded'
+    reference.published || reference.buildStatus === 'succeeded'
       ? 'success'
       : reference.buildStatus === 'failed'
         ? 'error'
         : reference.buildStatus === 'queued' || reference.buildStatus === 'running'
           ? 'running'
           : 'default';
+
+  const action = liveHref
+    ? {
+        label: 'Open',
+        onClick: () => {
+          if (isPrivate)
+            void navigate({
+              to: '/$workspaceSlug/apps/$appSlug',
+              params: { workspaceSlug, appSlug: reference.slug },
+            });
+          else window.open(liveHref, '_blank', 'noopener,noreferrer');
+        },
+      }
+    : undefined;
+
   return (
-    <div className="w-full">
+    <div className="flex w-full flex-col gap-2">
       <ResultCard
         title={reference.title}
         kind="Activity"
@@ -49,15 +52,29 @@ export function AppResultCard({ workspaceSlug, reference }: { workspaceSlug: str
         icon={<WindowIcon size="lg" />}
         state={state}
         status={appStatus(reference)}
-        action={{
-          label: 'Open in editor',
-          onClick: () =>
-            void navigate({
-              to: '/$workspaceSlug/apps/$appSlug/edit',
-              params: { workspaceSlug, appSlug: reference.slug },
-            }),
-        }}
+        action={action}
       />
+      {liveHref && (
+        <div className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="flex items-center justify-between border-b border-border bg-muted/40 px-3 py-1.5">
+            <a
+              href={liveHref}
+              target={isPrivate ? undefined : '_blank'}
+              rel={isPrivate ? undefined : 'noopener noreferrer'}
+              className="truncate text-xs text-muted-foreground underline hover:text-foreground"
+            >
+              {liveHref}
+            </a>
+          </div>
+          <iframe
+            src={liveHref}
+            title={reference.title}
+            sandbox={isPrivate ? undefined : 'allow-scripts allow-same-origin allow-forms allow-popups'}
+            loading="lazy"
+            className="h-96 w-full border-0 bg-background"
+          />
+        </div>
+      )}
     </div>
   );
 }
