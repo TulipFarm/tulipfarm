@@ -1,0 +1,82 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/tulipfarm-config",
+  "crates/tulipfarm-keyring",
+  "crates/tulipfarm-telemetry",
+  "crates/tulipfarm-db",
+  "crates/tulipfarm-object-storage",
+  "crates/tulipfarm-apps",
+  "apps/gateway-rs",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "AGPL-3.0-only"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+[workspace.dependencies]
+aes-gcm = "0.10"
+anyhow = "1"
+async-trait = "0.1"
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+deadpool-postgres = "0.14"
+futures-util = "0.3"
+hex = "0.4"
+hkdf = "0.12"
+hmac = "0.12"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "tls12", "native-tokio"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+percent-encoding = "2"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+rustls-pki-types = { version = "1", features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+thiserror = "2"
+tokio = { version = "1", default-features = false }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1", "with-uuid-1"] }
+tokio-postgres-rustls = "0.13"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-util = { version = "0.7", default-features = false }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+url = "2"
+uuid = { version = "1", features = ["serde", "v4"] }
+
+tulipfarm-config = { path = "crates/tulipfarm-config" }
+tulipfarm-keyring = { path = "crates/tulipfarm-keyring" }
+tulipfarm-telemetry = { path = "crates/tulipfarm-telemetry" }
+tulipfarm-db = { path = "crates/tulipfarm-db" }
+tulipfarm-object-storage = { path = "crates/tulipfarm-object-storage" }
+tulipfarm-apps = { path = "crates/tulipfarm-apps" }
+
+[profile.dev]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -10,6 +10,7 @@ import {
   codingRunLimitMs,
   createCodingRuns,
   runCodingJob,
+  type CodingJobOutcome,
   type CodingRunCall,
   type CodingRunServices,
   type CodingRuns,
@@ -191,8 +192,7 @@ export function createCodingRunActivities(
           },
           context.cancellationSignal,
         );
-        const { fullDiff: _fullDiff, status, ...rest } = outcome;
-        await settleTask(input, { ...rest, status: status === 'push-failed' ? 'failed' : status });
+        await settleTask(input, taskCodingRunResult(outcome));
       } finally {
         clearInterval(heartbeat);
       }
@@ -206,6 +206,11 @@ export function createCodingRunActivities(
         diffTruncated: false,
       }),
   };
+}
+
+export function taskCodingRunResult(outcome: CodingJobOutcome): TaskCodingRunResult {
+  const { fullDiff: _fullDiff, base: _base, pushed: _pushed, status, ...rest } = outcome;
+  return { ...rest, status: status === 'push-failed' ? 'failed' : status };
 }
 
 export function createCodingRunDispatcher() {

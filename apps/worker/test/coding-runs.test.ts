@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { taskCodingRunResultSchema } from '@tulipfarm/agents/coding-run-contracts';
 import { TokenPlanError } from '@tulipfarm/integrations/token-plans';
-import { codingRunServices } from '../src/coding-runs.ts';
+import { codingRunServices, taskCodingRunResult } from '../src/coding-runs.ts';
 
 function services(candidates, tokens) {
   const used = [];
@@ -62,4 +63,42 @@ test('a coding run has no plan while no plan gives a token', async () => {
   const signedOut = services([candidate], { [owner]: new TokenPlanError('copilot', 'reconnect-required') });
   assert.equal(await signedOut.value.plan(randomUUID(), randomUUID(), 'copilot'), null);
   assert.deepEqual(signedOut.used, []);
+});
+
+test('taskCodingRunResult strips internal git fields so task settlement parses strictly', () => {
+  const parsed = taskCodingRunResultSchema.parse(
+    taskCodingRunResult({
+      status: 'completed',
+      exitCode: 0,
+      message: 'Reviewed PR.',
+      files: [],
+      diff: '',
+      diffTruncated: false,
+      fullDiff: 'diff --git a/a.ts b/a.ts\n',
+      base: 'abc123',
+      pushed: false,
+    }),
+  );
+  assert.deepEqual(parsed, {
+    status: 'completed',
+    exitCode: 0,
+    message: 'Reviewed PR.',
+    files: [],
+    diff: '',
+    diffTruncated: false,
+  });
+  const pushFailed = taskCodingRunResultSchema.parse(
+    taskCodingRunResult({
+      status: 'push-failed',
+      exitCode: 0,
+      message: 'Push rejected.',
+      files: ['a.ts'],
+      diff: 'diff',
+      diffTruncated: false,
+      fullDiff: 'diff',
+      base: 'abc123',
+      pushed: false,
+    }),
+  );
+  assert.equal(pushFailed.status, 'failed');
 });
