@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -79,6 +80,12 @@ export function createAppBuildDispatcher() {
   };
   return { start, startPublish, close: () => connection.close() };
 }
+
+const derivedUuid = (...parts: string[]) => {
+  const hex = createHash('sha256').update(parts.join('\n')).digest('hex');
+  const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+};
 
 async function ensurePublicName(
   platform: Pool,
@@ -171,7 +178,7 @@ export function workerAppEditing(
               }
               return admitPublish(tx, {
                 appId,
-                requestId: `chat-publish:${buildId}`,
+                requestId: derivedUuid('chat-publish', buildId),
                 requestedBy,
                 buildId,
               });

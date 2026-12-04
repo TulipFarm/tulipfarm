@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   appDefinitionLimits,
@@ -74,6 +75,12 @@ const draftPagesSchema = z.object({ pages: z.array(z.looseObject({ id: z.string(
 
 const draftPages = (definition: unknown): DraftPage[] => draftPagesSchema.safeParse(definition).data?.pages ?? [];
 
+const derivedUuid = (...parts: string[]) => {
+  const hex = createHash('sha256').update(parts.join('\n')).digest('hex');
+  const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+};
+
 const withPage = (pages: readonly DraftPage[], page: DraftPage) =>
   pages.some(({ id }) => id === page.id) ? pages.map(item => (item.id === page.id ? page : item)) : [...pages, page];
 
@@ -133,7 +140,7 @@ export function createAppPages(runtime: AgentStorage) {
       if (foundIssues.length === 0) {
         const result = await publishAppVersion(tx, {
           appId,
-          requestId: `chat:${chat.conversationId}:${written.revision}`,
+          requestId: derivedUuid('chat-page-publish', chat.conversationId, String(written.revision)),
           requestedBy: chat.actor.membershipId as MembershipId,
           revision: written.revision,
           generation: app.releaseGeneration,
