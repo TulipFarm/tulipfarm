@@ -337,7 +337,7 @@ export function TriggerList({
         )}
       </div>
       {!items.length ? (
-        <p className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
+        <p className="rounded-xl border border-border p-4 text-sm text-muted-foreground">
           Runs only when started by hand.
         </p>
       ) : (

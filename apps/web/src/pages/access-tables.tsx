@@ -149,11 +149,6 @@ export function TableAccess({ page }: { page: AccessPage }) {
     .filter(entry => entry.rows.length);
   return (
     <section aria-label="Table access" className="flex flex-col gap-6">
-      <p className="max-w-3xl text-sm text-muted-foreground">
-        {admin
-          ? 'To change access, open the team or member and edit their access policies. Admins can use every table.'
-          : 'Access that your teams give you. Admins can use every table.'}
-      </p>
       {data.tables.length > 0 && (
         <div className="flex max-w-sm flex-col gap-2">
           <Label htmlFor="table-filter">Table</Label>

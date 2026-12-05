@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { workspaceRoute } from '@/router';
 import { Button } from '@tulipfarm/sprout/button';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { useWorkspaceSettings } from '@/features/settings/queries';
 import { SoulExplorer } from '@/features/soul-explorer/explorer';
@@ -32,7 +33,7 @@ function WorkspaceSoul({ workspaceId, slug }: { workspaceId: string; slug: strin
     settings.state.data.settings.canManage &&
     settings.state.data.membership.role === 'admin';
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <PageContent data-task-page="">
       <PageHeader
         title="Soul repository"
         back={{ label: 'Settings', link: <Link to="/$workspaceSlug/settings" params={{ workspaceSlug: slug }} /> }}
@@ -52,6 +53,6 @@ function WorkspaceSoul({ workspaceId, slug }: { workspaceId: string; slug: strin
           description="This screen requires workspace admin access."
         />
       )}
-    </div>
+    </PageContent>
   );
 }

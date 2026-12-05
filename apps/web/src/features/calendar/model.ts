@@ -114,13 +114,12 @@ export function itemIsPast(item: CalendarItem, now: Date, zone: string) {
 export function compactItemTime(item: CalendarItem, zone: string, startOnly = false) {
   if (item.time.kind === 'all-day') return 'All day';
   const formatter = new Intl.DateTimeFormat('en', { timeZone: zone, hour: 'numeric', minute: '2-digit' });
-  const clock = (at: string) =>
-    formatter.format(new Date(at)).replace(':00', '').replace(' AM', 'a').replace(' PM', 'p');
+  const clock = (at: string) => formatter.format(new Date(at)).replace(/\s/g, ' ').replace(':00 ', ' ');
   if (item.time.kind === 'point') return clock(item.time.at);
   const start = clock(item.time.start),
     end = clock(item.time.end);
   if (startOnly) return start;
-  return `${start.at(-1) === end.at(-1) ? start.slice(0, -1) : start}–${end}`;
+  return `${start.slice(-2) === end.slice(-2) ? start.slice(0, -3) : start}–${end}`;
 }
 export function calendarHourLabels(day: string, zone: string, secondZone: string | null) {
   const secondary =

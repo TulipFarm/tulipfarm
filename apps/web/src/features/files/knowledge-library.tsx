@@ -1,7 +1,16 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { knowledgeSaveSchema, type KnowledgeSave } from '@tulipfarm/knowledge/contracts';
+import { ChevronDownIcon } from '@tulipfarm/icons';
+import { Badge, type BadgeVariant } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
+import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@tulipfarm/sprout/dropdown-menu';
 import { Input } from '@tulipfarm/sprout/input';
 import { Label } from '@tulipfarm/sprout/label';
 import { Textarea } from '@tulipfarm/sprout/textarea';
@@ -28,6 +37,13 @@ const labels = {
   ready: 'Ready',
   failed: 'Failed',
   'ocr-unavailable': 'OCR unavailable',
+};
+const tones: Record<keyof typeof labels, BadgeVariant> = {
+  queued: 'secondary',
+  parsing: 'info',
+  ready: 'success',
+  failed: 'destructive',
+  'ocr-unavailable': 'warning',
 };
 
 const learnedDate = (value: string) => new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' });
@@ -113,7 +129,7 @@ function EntryForm({
   const note = !entry || entry.kind === 'note';
   return (
     <form
-      aria-label={entry ? 'Edit Knowledge entry' : 'Add Knowledge note'}
+      aria-label={entry ? 'Edit knowledge entry' : 'Add knowledge note'}
       noValidate
       onSubmit={event => {
         event.preventDefault();
@@ -370,31 +386,45 @@ export function KnowledgeLibrary({
     [personalKnowledgeKeys],
   );
   return (
-    <section aria-label="Your Knowledge" className="space-y-4">
+    <section aria-label="Your knowledge" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-medium">Your entries</h2>
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={() => setEditor({ entry: null })}>Add note</Button>
-          <Button variant="outline" onClick={() => setPicking(true)}>
-            Add from Files
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => void navigate({ to: '/$workspaceSlug/files', params: { workspaceSlug: slug } })}
-          >
-            Upload files
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => void navigate({ to: '/$workspaceSlug/integrations', params: { workspaceSlug: slug } })}
-          >
-            Connect a source
+        <div className="flex items-center gap-2">
+          <h2 className="text-lg font-medium">Your entries</h2>
+          <Button variant="ghost" size="sm" onClick={() => void refresh()}>
+            Refresh entries
           </Button>
         </div>
+        <div className="flex flex-wrap gap-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="ghost" />}>
+              More ways to add
+              <ChevronDownIcon size="sm" aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => setPicking(true)}>Add from Files</DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => void navigate({ to: '/$workspaceSlug/files', params: { workspaceSlug: slug } })}
+              >
+                Upload files
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => void navigate({ to: '/$workspaceSlug/integrations', params: { workspaceSlug: slug } })}
+              >
+                Connect a source
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button onClick={() => setEditor({ entry: null })}>Add note</Button>
+        </div>
       </div>
+      {delayed && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Automatic checks stopped. Refresh entries to check again.
+        </p>
+      )}
       <form
         role="search"
-        aria-label="Search your Knowledge"
+        aria-label="Search your knowledge"
         onSubmit={event => {
           event.preventDefault();
           setSearch(query.trim());
@@ -403,8 +433,8 @@ export function KnowledgeLibrary({
       >
         <Input
           type="search"
-          aria-label="Search Knowledge"
-          placeholder="Search Knowledge by keyword"
+          aria-label="Search knowledge"
+          placeholder="Search knowledge by keyword"
           maxLength={512}
           value={query}
           onChange={event => {
@@ -418,24 +448,19 @@ export function KnowledgeLibrary({
       </form>
       <CommandFeedback state={retry.state} retry={retry.retry} />
       {!search && (
-        <div role="group" aria-label="Show entries" className="flex gap-2">
-          <Button
-            size="sm"
-            variant={learnedOnly ? 'ghost' : 'secondary'}
-            aria-pressed={!learnedOnly}
-            onClick={() => setLearnedOnly(false)}
-          >
-            All
-          </Button>
-          <Button
-            size="sm"
-            variant={learnedOnly ? 'secondary' : 'ghost'}
-            aria-pressed={learnedOnly}
-            onClick={() => setLearnedOnly(true)}
-          >
-            Learned
-          </Button>
-        </div>
+        <ToggleGroup
+          aria-label="Show entries"
+          variant="outline"
+          spacing={0}
+          value={[learnedOnly ? 'learned' : 'all']}
+          onValueChange={value => {
+            const next = value[0];
+            if (next === 'all' || next === 'learned') setLearnedOnly(next === 'learned');
+          }}
+        >
+          <ToggleGroupItem value="all">All</ToggleGroupItem>
+          <ToggleGroupItem value="learned">Learned</ToggleGroupItem>
+        </ToggleGroup>
       )}
       {!search && learnedOnly && shown.length > 0 && (
         <p className="text-sm text-muted-foreground">
@@ -449,10 +474,13 @@ export function KnowledgeLibrary({
           {shown.map(entry => (
             <li key={entry.documentId} className="flex flex-wrap items-center justify-between gap-3 p-4">
               <div className="min-w-0">
-                <h3 className="break-words font-medium">{entry.title}</h3>
-                <p className="text-sm text-muted-foreground">
-                  {entry.kind === 'note' ? 'Note' : 'File'} · <span role="status">{labels[entry.parsing]}</span>
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="break-words font-medium">{entry.title}</h3>
+                  <span role="status">
+                    <Badge variant={tones[entry.parsing]}>{labels[entry.parsing]}</Badge>
+                  </span>
+                </div>
+                <p className="text-sm text-muted-foreground">{entry.kind === 'note' ? 'Note' : 'File'}</p>
                 <LearnedFrom entry={entry} slug={slug} />
                 {entry.failure && <p className="text-sm text-destructive">Reason: {entry.failure}</p>}
               </div>
@@ -488,13 +516,27 @@ export function KnowledgeLibrary({
           kind="empty"
           heading="h3"
           title="No personal entries yet"
-          description="Add a note, add a file from Files, upload files, or connect a source using the actions above."
-        />
+          description="Add a note, or bring in files and connected sources so agents can use them."
+        >
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="outline" onClick={() => setPicking(true)}>
+              Add from Files
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void navigate({ to: '/$workspaceSlug/files', params: { workspaceSlug: slug } })}
+            >
+              Upload files
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void navigate({ to: '/$workspaceSlug/integrations', params: { workspaceSlug: slug } })}
+            >
+              Connect a source
+            </Button>
+          </div>
+        </StatePanel>
       )}
-      {delayed && <p role="status">Automatic checks stopped. Refresh entries to check again.</p>}
-      <Button variant="ghost" onClick={() => void refresh()}>
-        Refresh entries
-      </Button>
       {editor && (
         <Dialog
           open
@@ -504,7 +546,7 @@ export function KnowledgeLibrary({
         >
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>{editor.entry ? 'Edit Knowledge entry' : 'Add a note'}</DialogTitle>
+              <DialogTitle>{editor.entry ? 'Edit knowledge entry' : 'Add a note'}</DialogTitle>
               <DialogDescription>Notes belong to you. Changes queue a new revision for parsing.</DialogDescription>
             </DialogHeader>
             <EntryEditor api={api} entry={editor.entry} onClose={() => setEditor(null)} onSaved={changed} />
@@ -523,8 +565,8 @@ export function KnowledgeLibrary({
               <DialogTitle>Remove {removing.title}?</DialogTitle>
               <DialogDescription>
                 {removing.learned
-                  ? 'This removes the entry from your Knowledge. Bud may learn it again if you share it in a later chat or task.'
-                  : 'This removes the Knowledge entry. The original in Files is not deleted.'}
+                  ? 'This removes the entry from your knowledge. Bud may learn it again if you share it in a later chat or task.'
+                  : 'This removes the knowledge entry. The original in Files is not deleted.'}
               </DialogDescription>
             </DialogHeader>
             <RemoveEntry api={api} entry={removing} onClose={() => setRemoving(null)} onRemoved={changed} />
@@ -536,7 +578,7 @@ export function KnowledgeLibrary({
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Add a file from Files</DialogTitle>
-              <DialogDescription>Choose a file you can read to add to your Knowledge.</DialogDescription>
+              <DialogDescription>Choose a file you can read to add to your knowledge.</DialogDescription>
             </DialogHeader>
             <FilePicker
               workspaceId={workspaceId}

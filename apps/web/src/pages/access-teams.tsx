@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { MoreIcon, UsersIcon } from '@tulipfarm/icons';
+import { AddIcon, MoreIcon, UsersIcon } from '@tulipfarm/icons';
 import type { PolicyPermission, Team } from '@tulipfarm/workspaces/governance-contracts';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Badge } from '@tulipfarm/sprout/badge';
@@ -115,7 +115,7 @@ function CreateTeam({ page, open, setOpen }: { page: AccessPage; open: boolean; 
     >
       <DialogContent size="form">
         <DialogHeader>
-          <DialogTitle>Create a team</DialogTitle>
+          <DialogTitle>New team</DialogTitle>
           <DialogDescription>
             Teams group people so you can give them access to tables together. You’ll be its manager.
           </DialogDescription>
@@ -175,7 +175,8 @@ export function TeamsList({ page }: { page: AccessPage }) {
     }));
   const create = (
     <Button disabled={page.busy} onClick={() => setCreating(true)}>
-      Create a team
+      <AddIcon size="md" aria-hidden="true" />
+      New team
     </Button>
   );
   return (

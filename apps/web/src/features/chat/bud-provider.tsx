@@ -411,7 +411,7 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
         ) : (
           <span className="flex flex-col items-start">
             <span>{open ? 'Minimize quick chat' : 'Bud quick chat'}</span>{' '}
-            <span className="text-xs font-normal text-muted-foreground">Separate private chat</span>
+            <span className="hidden text-xs font-normal text-muted-foreground sm:inline">Separate private chat</span>
           </span>
         )}
       </PopoverTrigger>

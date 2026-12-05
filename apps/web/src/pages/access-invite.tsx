@@ -38,7 +38,7 @@ import { tableKeys } from '@/features/tables/queries';
 import { TableRequestError } from '@/features/tables/request-state';
 import { useInvitations } from '@/features/governance/invitations';
 import { joinList, permissionSummary, scopeTarget, type PolicyRow } from '@/features/access/policies';
-import { NoPolicies, PolicyEditor, PolicyTable, scopeChoices, type ScopeChoice } from '@/features/access/policy-table';
+import { PolicyEditor, PolicyTable, scopeChoices, type ScopeChoice } from '@/features/access/policy-table';
 import type { AccessPage } from './governance';
 
 const failureMessages = {
@@ -660,10 +660,9 @@ export function InviteMembers({
             return { ok: true };
           }}
           empty={
-            <NoPolicies
-              title="No direct policies"
-              description="They’ll get only the access their role and teams give them."
-            />
+            <p className="text-sm text-muted-foreground">
+              No direct policies. They’ll get only the access their role and teams give them.
+            </p>
           }
         />
       </section>

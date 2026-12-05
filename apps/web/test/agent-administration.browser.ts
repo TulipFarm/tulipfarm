@@ -300,26 +300,26 @@ test(
           sharing
             .locator('div')
             .filter({ has: page.getByText(name, { exact: true }) })
-            .filter({ has: page.getByRole('checkbox', { name: 'invoke', exact: true }) })
+            .filter({ has: page.getByRole('checkbox', { name: 'Invoke', exact: true }) })
             .last();
         const engineeringAccess = row('Engineering');
         await engineeringAccess.waitFor();
         assert.deepEqual(
           await Promise.all(
-            ['read', 'edit', 'delete', 'invoke'].map(name =>
+            ['Read', 'Edit', 'Delete', 'Invoke'].map(name =>
               engineeringAccess.getByRole('checkbox', { name, exact: true }).getAttribute('aria-checked'),
             ),
           ),
           ['true', 'true', 'false', 'true'],
         );
         const supportAccess = row('Support');
-        await supportAccess.getByRole('checkbox', { name: 'edit', exact: true }).click();
+        await supportAccess.getByRole('checkbox', { name: 'Edit', exact: true }).click();
         await eventually(
-          () => supportAccess.getByRole('checkbox', { name: 'read', exact: true }).getAttribute('aria-checked'),
+          () => supportAccess.getByRole('checkbox', { name: 'Read', exact: true }).getAttribute('aria-checked'),
           'true',
         );
         assert.equal(
-          await supportAccess.getByRole('checkbox', { name: 'edit', exact: true }).getAttribute('aria-checked'),
+          await supportAccess.getByRole('checkbox', { name: 'Edit', exact: true }).getAttribute('aria-checked'),
           'true',
         );
         await ownership.getByText('Unsaved changes', { exact: true }).waitFor();
@@ -445,7 +445,7 @@ test(
 
         await ownership.getByRole('button', { name: 'Discard changes', exact: true }).click();
         await eventually(
-          () => supportAccess.getByRole('checkbox', { name: 'edit', exact: true }).getAttribute('aria-checked'),
+          () => supportAccess.getByRole('checkbox', { name: 'Edit', exact: true }).getAttribute('aria-checked'),
           'false',
         );
         assert.equal(await ownership.getByText('Unsaved changes', { exact: true }).count(), 0);
@@ -502,7 +502,7 @@ test(
         });
         assert.equal(await enrollment.getByText('Unsaved changes', { exact: true }).count(), 0);
 
-        await supportAccess.getByRole('checkbox', { name: 'invoke', exact: true }).click();
+        await supportAccess.getByRole('checkbox', { name: 'Invoke', exact: true }).click();
         failPolicy = true;
         const saveOwnership = ownership.getByRole('button', { name: 'Save sharing', exact: true });
         await saveOwnership.click();
@@ -549,7 +549,7 @@ test(
           'Support',
         );
         assert.equal(
-          await supportAccess.getByRole('checkbox', { name: 'invoke', exact: true }).getAttribute('aria-checked'),
+          await supportAccess.getByRole('checkbox', { name: 'Invoke', exact: true }).getAttribute('aria-checked'),
           'false',
         );
         assert.equal(await ownership.getByText('Unsaved changes', { exact: true }).count(), 0);

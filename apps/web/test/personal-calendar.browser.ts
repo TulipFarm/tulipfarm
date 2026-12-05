@@ -478,7 +478,7 @@ test(
         'runs never occupy duration slots',
       );
       assert.ok(await page.getByRole('region', { name: 'Scheduled runs, do not block time', exact: true }).isVisible());
-      assert.equal(await button('Morning brief').locator('.calendar-run-time').innerText(), '8a');
+      assert.equal(await button('Morning brief').locator('.calendar-run-time').innerText(), '8 AM');
       await page.getByRole('button', { name: 'Go to now', exact: true }).click();
       await page.waitForFunction(() => {
         const now = document.querySelector('.calendar-now')?.getBoundingClientRect(),
@@ -519,7 +519,7 @@ test(
       assert.match(await page.getByRole('dialog').innerText(), /9:00 AM – 10:00 AM/);
       await close();
       const short = button('Product check-in');
-      assert.equal(await short.locator('.calendar-entry-start').innerText(), '11:30a');
+      assert.equal(await short.locator('.calendar-entry-start').innerText(), '11:30');
       assert.equal(
         await short.locator('.calendar-entry-title').evaluate(element => element.scrollWidth <= element.clientWidth),
         true,

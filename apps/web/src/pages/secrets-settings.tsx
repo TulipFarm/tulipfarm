@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from '@tanstack/react-router';
-import { AddIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, MoreIcon } from '@tulipfarm/icons';
+import { AddIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, KeyIcon, MoreIcon } from '@tulipfarm/icons';
 import { workspaceRoute } from '@/router';
 import { editListed, useFeatureScope, useOptimisticUpdate } from '@/lib/query';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
@@ -201,6 +201,7 @@ function Secrets({ workspaceId }: { workspaceId: string }) {
           <StatePanel
             kind="empty"
             heading="h3"
+            icon={KeyIcon}
             title="No saved secrets yet"
             description="Add one here, or save one when an agent asks for it in a chat."
           />,
@@ -215,7 +216,11 @@ function Secrets({ workspaceId }: { workspaceId: string }) {
             Values you gave for a single chat or task. They are deleted when they expire.
           </p>
         </div>
-        {list(temporary, 'Secrets for one chat', <p className="text-sm text-muted-foreground">None right now.</p>)}
+        {status === 'ready' && temporary.length === 0 ? (
+          <p className="text-sm text-muted-foreground">None right now.</p>
+        ) : (
+          list(temporary, 'Secrets for one chat', <p className="text-sm text-muted-foreground">None right now.</p>)
+        )}
       </section>
       {action?.kind === 'add' && <AddSecretDialog workspaceId={workspaceId} people={people} close={close} />}
       {action && action.kind !== 'add' && (

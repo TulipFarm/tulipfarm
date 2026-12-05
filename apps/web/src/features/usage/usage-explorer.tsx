@@ -4,6 +4,7 @@ import {
   AddIcon,
   ArrowUpRightIcon,
   CalendarIcon,
+  ChartBarIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
@@ -235,6 +236,7 @@ function Explorer({
       ) : (
         <StatePanel
           kind="empty"
+          icon={ChartBarIcon}
           title={filterCount ? 'No usage matches these filters' : 'No usage in this range'}
           description={
             filterCount
@@ -250,7 +252,7 @@ function Explorer({
         </StatePanel>
       )}
 
-      <div className="space-y-2 text-sm text-muted-foreground">
+      <div className="max-w-prose space-y-2 text-sm text-muted-foreground">
         {report.truncated && (
           <p>
             Showing the busiest groups only. Add a filter or choose fewer groups to see the rest; totals and the chart
@@ -317,7 +319,7 @@ function SourceSummary({ context }: { context: Context }) {
         caption={
           connections.length
             ? `requests on ${connections.length} ${connections.length === 1 ? 'plan' : 'plans'} · ≈ ${formatUsd(plans.planValueUsd)} value, ${plans.credits > 0 ? `${measureInfo.credits.format(plans.credits)} credits charged` : 'no credits charged'}`
-            : 'requests · no plan used in this range'
+            : 'requests on members’ plans in this range'
         }
         onOpen={() => open('plan')}
         openLabel="See plan usage"

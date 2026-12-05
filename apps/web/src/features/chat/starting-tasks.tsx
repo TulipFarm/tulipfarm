@@ -121,8 +121,6 @@ export function StartingTasks({
         {cards.map((card, index) => (
           <SuggestionCard
             key={card.id}
-            index={index}
-            featured={index === 0}
             tone={tones[index % tones.length]!}
             disabled={disabled}
             onClick={() => choose(card.id)}

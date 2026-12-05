@@ -10,41 +10,6 @@
   padding-top: 4px;
 }
 
-/* New-chat home */
-.home-greeting {
-  position: relative;
-}
-
-.home-greeting::before {
-  position: absolute;
-  inset: -6rem -10rem -4rem;
-  z-index: -1;
-  background:
-    radial-gradient(closest-side at 30% 50%, color-mix(in oklab, var(--primary) 16%, transparent), transparent),
-    radial-gradient(closest-side at 55% 40%, color-mix(in oklab, var(--info) 12%, transparent), transparent);
-  background-size:
-    60% 100%,
-    50% 90%;
-  background-position:
-    0% 50%,
-    60% 0%;
-  background-repeat: no-repeat;
-  content: '';
-  pointer-events: none;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .home-greeting::before {
-    animation: home-drift 14s ease-in-out infinite alternate;
-  }
-}
-
-@keyframes home-drift {
-  to {
-    transform: translate3d(4%, 6%, 0) scale(1.08);
-  }
-}
-
 /* Start screen to conversation: the start screen fades away, the composer settles, and a chosen card becomes the sent message. */
 .chat-composer-transition {
   view-transition-name: chat-composer;

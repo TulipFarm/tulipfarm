@@ -65,7 +65,9 @@ export function CalendarEntry({
           {item.time.kind !== 'all-day' && (
             <span className="calendar-entry-time" aria-hidden="true">
               <span className="calendar-entry-range">{compactItemTime(item, zone)}</span>
-              <span className="calendar-entry-start">{compactItemTime(item, zone, true)}</span>
+              <span className="calendar-entry-start">
+                {compactItemTime(item, zone, true).replace(/(:\d\d) [AP]M$/, '$1')}
+              </span>
             </span>
           )}
           <span className="calendar-entry-source" title={item.source}>
@@ -464,8 +466,8 @@ export function CalendarBoard({
           </div>
           {items.some(item => item.time.kind === 'point') && (
             <div className="calendar-runs" role="region" aria-label="Scheduled runs, do not block time">
-              <div className="calendar-runs-label" title="Scheduled automation starts. These do not reserve your time.">
-                Runs<span>Time stays free</span>
+              <div className="calendar-runs-label" title="Scheduled workflow runs. They don't reserve your time.">
+                Runs
               </div>
               {days.map(value => {
                 const runs = items

@@ -11,7 +11,7 @@ export function HelpPage() {
   return (
     <PageContent>
       <PageHeader title="Help and support" description="Find the next step when your work is blocked." />
-      <section className="space-y-3">
+      <section className="max-w-prose space-y-3">
         <h2 className="text-lg font-medium">An agent cannot start</h2>
         <p>
           Check that its instructions are activated, you have run permission, and its selected model is available. A
@@ -26,7 +26,7 @@ export function HelpPage() {
           Open agents
         </Button>
       </section>
-      <section className="space-y-3">
+      <section className="max-w-prose space-y-3">
         <h2 className="text-lg font-medium">From a chat draft to the first run</h2>
         <ol className="list-decimal space-y-2 pl-5">
           <li>
@@ -44,7 +44,7 @@ export function HelpPage() {
           to follow, not permissions.
         </p>
       </section>
-      <section className="space-y-3">
+      <section className="max-w-prose space-y-3">
         <h2 className="text-lg font-medium">Using earlier steps in a workflow</h2>
         <p>
           A step can use a fixed value, the workflow input, or the output of an earlier step. It can only read steps
@@ -59,7 +59,7 @@ export function HelpPage() {
           Open workflows
         </Button>
       </section>
-      <section className="space-y-3">
+      <section className="max-w-prose space-y-3">
         <h2 className="text-lg font-medium">Who can see an agent or a file</h2>
         <p>
           An agent’s Access tab lists each person and team it is shared with. Read lets them see it, invoke lets them
@@ -68,7 +68,7 @@ export function HelpPage() {
           everyone in that project. Being a workspace admin does not add access.
         </p>
       </section>
-      <section className="space-y-3">
+      <section className="max-w-prose space-y-3">
         <h2 className="text-lg font-medium">Credits or models are unavailable</h2>
         <p>
           Ask an admin to check workspace credits and model access. An unavailable model does not erase your saved
@@ -91,14 +91,14 @@ export function HelpPage() {
           </Button>
         </div>
       </section>
-      <section className="space-y-3">
+      <section className="max-w-prose space-y-3">
         <h2 className="text-lg font-medium">A submitted change is unconfirmed</h2>
         <p>
           Use the status or recovery action beside the change. Do not create a replacement while the original outcome is
           unknown. Work already accepted by the server may continue after you leave.
         </p>
       </section>
-      <section className="space-y-3">
+      <section className="max-w-prose space-y-3">
         <h2 className="text-lg font-medium">Files and integrations</h2>
         <p>
           Personal chat files are stored for download. Tasks can read selected UTF-8 text, CSV, JSON, and Markdown files
@@ -114,7 +114,7 @@ export function HelpPage() {
         </Button>
       </section>
       {supportEmail && (
-        <section className="space-y-3 border-t pt-6">
+        <section className="max-w-prose space-y-3 border-t pt-6">
           <h2 className="text-lg font-medium">Contact TulipFarm</h2>
           <p>
             Email {supportEmail} with the action you tried, what happened, and any diagnostic reference. Never include

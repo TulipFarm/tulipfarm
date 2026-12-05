@@ -163,11 +163,11 @@ export function useRecommendations(workspaceId: string) {
   const failed = state.kind === 'error' || (state.kind === 'ready' && !!state.error);
   const messages = {
     loading: 'Loading saved recommendations.',
-    pending: 'New recommendations are waiting for a background update.',
-    running: 'Recommendations are updating in the background.',
+    pending: 'Fresh suggestions are on the way.',
+    running: 'Updating suggestions.',
     ready: null,
-    failed: 'The background update failed. You can still use the prompts below.',
-    'budget-paused': 'Background updates are paused at the platform spending limit.',
+    failed: "Suggestions couldn't refresh. The ones below still work.",
+    'budget-paused': 'Suggestions stopped refreshing at the platform spending limit.',
     unavailable: null,
   };
   return {

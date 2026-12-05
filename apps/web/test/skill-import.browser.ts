@@ -54,7 +54,8 @@ test('refused import links stay editable and missing imports offer a neutral res
     });
     const origin = server.resolvedUrls.local[0];
     await page.goto(`${origin}${fixture.workspace.slug}/skills`);
-    await page.getByRole('button', { name: 'Import skill', exact: true }).first().click();
+    await page.getByRole('button', { name: 'More ways to add', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Import skill', exact: true }).click();
     const input = page.getByLabel('Source URL');
     for (const [url, [, message]] of refused) {
       await input.fill(url);
@@ -134,7 +135,8 @@ test(
         return route.fulfill(fixture.respond(request.method(), request.url(), request.postDataJSON()));
       });
       await page.goto(`${server.resolvedUrls.local[0]}${fixture.workspace.slug}/skills`);
-      await page.getByRole('link', { name: 'Create manually', exact: true }).click();
+      await page.getByRole('button', { name: 'More ways to add', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Create manually', exact: true }).click();
       await page.getByRole('heading', { name: 'Create skill', exact: true }).waitFor();
       await page.getByRole('button', { name: 'Review skill', exact: true }).click();
       for (const message of ['Enter a name.', 'Enter a description.', 'Enter instructions.'])
@@ -357,7 +359,8 @@ test(
       await page.goto(`${server.resolvedUrls.local[0]}${fixture.workspace.slug}/skills`);
       await page.getByRole('heading', { name: 'No workspace skills yet' }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'Create skill', exact: true }).count(), 0);
-      await page.getByRole('button', { name: 'Import skill', exact: true }).first().click();
+      await page.getByRole('button', { name: 'More ways to add', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Import skill', exact: true }).click();
       await page.getByLabel('Source URL').fill('https://github.com/example/business-skills');
       await page.getByRole('button', { name: 'Find skills', exact: true }).click();
       await page.getByRole('group', { name: 'Choose skills to review' }).waitFor();
@@ -398,7 +401,7 @@ test(
       assert.equal(decisions.length, 2);
       assert.deepEqual(decisions[0].body, decisions[1].body);
       await page.getByRole('link', { name: 'Open monthly-close' }).click();
-      await page.getByRole('heading', { name: 'monthly-close', exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'monthly-close', exact: true, level: 2 }).waitFor();
       assert.equal(await page.getByRole('textbox').count(), 0, 'There is no manual skill editor');
       await page.getByRole('button', { name: 'Read package files', exact: true }).click();
       await page.getByRole('button', { name: 'SKILL.md', exact: true }).click();

@@ -7,7 +7,7 @@ import { Field } from '@tulipfarm/sprout/field';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Status } from '@tulipfarm/sprout/status';
-import { Disclosure } from '@/components/disclosure';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@tulipfarm/sprout/accordion';
 import { ChevronLeftIcon, TasksIcon } from '@tulipfarm/icons';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
@@ -279,7 +279,7 @@ function TaskDetail({ workspace, taskId }: { workspace: { id: string; slug: stri
           render={<Link to="/$workspaceSlug/agent-tasks" params={{ workspaceSlug: workspace.slug }} />}
         >
           <ChevronLeftIcon data-icon="inline-start" aria-hidden="true" />
-          Back to my tasks
+          Agent runs
         </Button>
       </nav>
       {read.delayed && (
@@ -304,7 +304,43 @@ function TaskDetail({ workspace, taskId }: { workspace: { id: string; slug: stri
       <TaskRead state={read.state} refresh={read.refresh}>
         {task => (
           <>
-            <TaskHeading workspaceId={workspace.id} task={task} />
+            <TaskHeading
+              workspaceId={workspace.id}
+              task={task}
+              actions={
+                task.agentLifecycle === 'active' &&
+                task.status !== 'completed' && (
+                  <Button
+                    variant="outline"
+                    disabled={pausing || task.status === 'paused'}
+                    onClick={() => {
+                      if (pausing) return;
+                      setPausing(true);
+                      setPauseError(false);
+                      void writesAllowed()
+                        .then(() =>
+                          fetch(`${apiOrigin}/v1/workspaces/${workspace.id}/agent-tasks/${taskId}/pause`, {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ expectedGeneration: task.generation }),
+                            signal: AbortSignal.timeout(30000),
+                          }),
+                        )
+                        .then(async response => {
+                          if (!response.ok) throw new Error('unconfirmed');
+                          await read.refresh();
+                        })
+                        .catch(() => setPauseError(true))
+                        .finally(() => setPausing(false));
+                    }}
+                  >
+                    {pausing ? 'Pausing task…' : 'Pause task'}
+                  </Button>
+                )
+              }
+            />
+            {pauseError && <p role="alert">Pause is unconfirmed. Check task status before continuing.</p>}
             {task.status !== 'completed' &&
               task.status !== 'failed' &&
               task.activity.some(activity => isBrowserTool(activity.tool)) && (
@@ -317,6 +353,42 @@ function TaskDetail({ workspace, taskId }: { workspace: { id: string; slug: stri
               workspaceId={workspace.id}
               task={task}
               refreshTask={read.refresh}
+              details={
+                <AccordionItem value="usage">
+                  <AccordionTrigger>Usage and technical details</AccordionTrigger>
+                  <AccordionContent keepMounted>
+                    <section aria-label="Task accounting" className="space-y-3">
+                      <dl className="grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <dt>Credits used</dt>
+                          <dd>{taskCredits(task.cost.chargedCreditUnits)}</dd>
+                        </div>
+                        <div>
+                          <dt>Credits reserved</dt>
+                          <dd>{taskCredits(task.cost.heldCreditUnits)}</dd>
+                        </div>
+                        <div>
+                          <dt>Tool calls</dt>
+                          <dd>
+                            {task.toolCalls} of {task.limits.toolCalls}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Active time</dt>
+                          <dd>
+                            {Number(task.activeMilliseconds) / 1000} seconds of {task.limits.activeMilliseconds / 60000}{' '}
+                            minutes
+                          </dd>
+                        </div>
+                      </dl>
+                      <p className="break-all text-sm text-muted-foreground">Task ID: {task.id}</p>
+                      <p className="break-all text-sm text-muted-foreground">
+                        Pinned definition {task.definitionRevision}
+                      </p>
+                    </section>
+                  </AccordionContent>
+                </AccordionItem>
+              }
             />
             {task.agentLifecycle !== 'active' && (
               <p role="status">
@@ -328,38 +400,6 @@ function TaskDetail({ workspace, taskId }: { workspace: { id: string; slug: stri
                 workspaceId={workspace.id}
                 origin={{ kind: 'task', id: taskId, agentId: task.agentId }}
               />
-            )}
-            {task.agentLifecycle === 'active' && task.status !== 'completed' && (
-              <div>
-                <Button
-                  variant="outline"
-                  disabled={pausing || task.status === 'paused'}
-                  onClick={() => {
-                    if (pausing) return;
-                    setPausing(true);
-                    setPauseError(false);
-                    void writesAllowed()
-                      .then(() =>
-                        fetch(`${apiOrigin}/v1/workspaces/${workspace.id}/agent-tasks/${taskId}/pause`, {
-                          method: 'POST',
-                          credentials: 'include',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ expectedGeneration: task.generation }),
-                          signal: AbortSignal.timeout(30000),
-                        }),
-                      )
-                      .then(async response => {
-                        if (!response.ok) throw new Error('unconfirmed');
-                        await read.refresh();
-                      })
-                      .catch(() => setPauseError(true))
-                      .finally(() => setPausing(false));
-                  }}
-                >
-                  {pausing ? 'Pausing task…' : 'Pause task'}
-                </Button>
-                {pauseError && <p role="alert">Pause is unconfirmed. Check task status before continuing.</p>}
-              </div>
             )}
             {task.agentLifecycle === 'active' && (
               <>
@@ -400,35 +440,6 @@ function TaskDetail({ workspace, taskId }: { workspace: { id: string; slug: stri
               running={pending(task)}
             />
             <TaskSlackActions workspaceId={workspace.id} taskId={taskId} refresh={read.refresh} />
-            <Disclosure title="Usage and technical details">
-              <section aria-label="Task accounting" className="space-y-3">
-                <dl className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <dt>Credits used</dt>
-                    <dd>{taskCredits(task.cost.chargedCreditUnits)}</dd>
-                  </div>
-                  <div>
-                    <dt>Credits reserved</dt>
-                    <dd>{taskCredits(task.cost.heldCreditUnits)}</dd>
-                  </div>
-                  <div>
-                    <dt>Tool calls</dt>
-                    <dd>
-                      {task.toolCalls} of {task.limits.toolCalls}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Active time</dt>
-                    <dd>
-                      {Number(task.activeMilliseconds) / 1000} seconds of {task.limits.activeMilliseconds / 60000}{' '}
-                      minutes
-                    </dd>
-                  </div>
-                </dl>
-                <p className="break-all text-sm text-muted-foreground">Task ID: {task.id}</p>
-                <p className="break-all text-sm text-muted-foreground">Pinned definition {task.definitionRevision}</p>
-              </section>
-            </Disclosure>
           </>
         )}
       </TaskRead>
@@ -487,18 +498,36 @@ function useTaskWait(workspaceId: string, task: TaskSummary) {
   return { label: taskStatusLabel(task), next: taskNextStep(task) };
 }
 
-function TaskHeading({ workspaceId, task }: { workspaceId: string; task: TaskSummary }) {
+function TaskHeading({ workspaceId, task, actions }: { workspaceId: string; task: TaskSummary; actions: ReactNode }) {
   const identity = useTaskIdentity(workspaceId, task.id, task.agentId, task.agentLifecycle);
   const wait = useTaskWait(workspaceId, task);
   return (
     <header className="space-y-3">
-      <h1 className="break-words text-2xl font-medium">
-        {identity.state.kind === 'ready' ? identity.state.data.title : 'Private agent task'}
-      </h1>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h1 className="min-w-0 flex-1 break-words text-2xl font-medium">
+          {identity.state.kind === 'ready' ? identity.state.data.title : 'Private agent task'}
+        </h1>
+        {actions && <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>}
+      </div>
       {identity.state.kind === 'ready' && (
-        <p className="break-words text-sm text-muted-foreground">
-          {identity.state.data.agent} · Started {taskTime(task.createdAt)} · Private to you
-        </p>
+        <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
+          <div className="space-y-0.5">
+            <dt className="text-muted-foreground">Agent</dt>
+            <dd className="break-words">{identity.state.data.agent}</dd>
+          </div>
+          <div className="space-y-0.5">
+            <dt className="text-muted-foreground">Started</dt>
+            <dd>
+              <time dateTime={task.createdAt} className="tabular-nums">
+                {taskTime(task.createdAt)}
+              </time>
+            </dd>
+          </div>
+          <div className="space-y-0.5">
+            <dt className="text-muted-foreground">Who can see it</dt>
+            <dd>Only you</dd>
+          </div>
+        </dl>
       )}
       {identity.state.kind === 'error' && (
         <div>
@@ -522,12 +551,14 @@ function TaskHistory({
   workspaceId,
   task,
   refreshTask,
+  details,
 }: {
   api: ReturnType<typeof taskApi>;
   taskId: string;
   workspaceId: string;
   task: TaskSummary;
   refreshTask: () => Promise<void>;
+  details: ReactNode;
 }) {
   const [fileError, setFileError] = useState('');
   const [downloading, setDownloading] = useState(false);
@@ -566,27 +597,33 @@ function TaskHistory({
             ) : (
               <p>No agent update for this request yet.</p>
             )}
-            <Disclosure title="Request and history">
-              {messages.length ? (
-                <ol className="space-y-4">
-                  {messages.map(message => (
-                    <li key={message.sequence} className="space-y-1 break-words">
-                      <h3 className="font-medium">{message.role === 'owner' ? 'You' : 'Agent'}</h3>
-                      <GitHubChatResponse workspaceId={workspaceId} chatId={taskId} task>
-                        {message.text}
-                      </GitHubChatResponse>
-                      {message.sources.length > 0 && (
-                        <p className="text-sm text-muted-foreground">
-                          {message.sources.length} explicit source references. Access is checked on each read.
-                        </p>
-                      )}
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p>No messages yet.</p>
-              )}
-            </Disclosure>
+            <Accordion multiple>
+              <AccordionItem value="history">
+                <AccordionTrigger>Request and history</AccordionTrigger>
+                <AccordionContent keepMounted>
+                  {messages.length ? (
+                    <ol className="space-y-4">
+                      {messages.map(message => (
+                        <li key={message.sequence} className="space-y-1 break-words">
+                          <h3 className="font-medium">{message.role === 'owner' ? 'You' : 'Agent'}</h3>
+                          <GitHubChatResponse workspaceId={workspaceId} chatId={taskId} task>
+                            {message.text}
+                          </GitHubChatResponse>
+                          {message.sources.length > 0 && (
+                            <p className="text-sm text-muted-foreground">
+                              {message.sources.length} explicit source references. Access is checked on each read.
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <p>No messages yet.</p>
+                  )}
+                </AccordionContent>
+              </AccordionItem>
+              {details}
+            </Accordion>
             <section aria-label="Retained files" className="space-y-2">
               {[
                 ...new Map(
@@ -611,6 +648,7 @@ function TaskHistory({
           </>
         )}
       </TaskRead>
+      {read.state.kind !== 'ready' && <Accordion multiple>{details}</Accordion>}
       {task.agentLifecycle === 'active' && (
         <TaskComposer
           api={api}

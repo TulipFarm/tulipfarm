@@ -190,7 +190,7 @@ async function environment(t, { entries = [], enabled = true, otherMember = fals
     await (await initialPages).finished();
     await page.clock.runFor(100);
   }
-  const library = page.locator('section[aria-label="Your Knowledge"]');
+  const library = page.locator('section[aria-label="Your knowledge"]');
   await library.getByRole('heading', { name: 'Your entries', exact: true }).waitFor();
   t.after(() => {
     assert.deepEqual(errors, [], 'no browser exceptions');
@@ -298,7 +298,8 @@ test(
     await library.getByRole('heading', { name: 'New note', exact: true }).waitFor();
     assert.equal(entries[0].title, 'New note');
     assert.equal(await library.getByText('No personal entries yet').count(), 0);
-    await library.getByRole('button', { name: 'Add from Files', exact: true }).click();
+    await library.getByRole('button', { name: 'More ways to add', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Add from Files', exact: true }).click();
     await page
       .getByRole('dialog', { name: 'Add a file from Files' })
       .getByRole('button', { name: 'Reference handbook.txt' })
@@ -312,17 +313,17 @@ test(
 
 test('search shows source passages and empty results without model requests', { timeout: 60000 }, async t => {
   const { page, library, requests } = await environment(t, { entries: [entry('Team handbook')] });
-  await library.getByRole('searchbox', { name: 'Search Knowledge' }).fill('manager');
+  await library.getByRole('searchbox', { name: 'Search knowledge' }).fill('manager');
   await library.getByRole('button', { name: 'Search', exact: true }).click();
   const hits = library.getByRole('list', { name: 'Matching passages' });
   await hits.getByText('Team handbook', { exact: true }).waitFor();
   await hits.getByText('Handbook policy: ask your manager for leave.').waitFor();
   await hits.getByText('Leave policy · Page 2').waitFor();
   assert.ok(requests.some(request => request.method === 'GET' && request.query === 'query=manager'));
-  await library.getByRole('searchbox', { name: 'Search Knowledge' }).fill('unmatched');
+  await library.getByRole('searchbox', { name: 'Search knowledge' }).fill('unmatched');
   await library.getByRole('button', { name: 'Search', exact: true }).click();
   await library.getByText('No matching passages.').waitFor();
-  await library.getByRole('searchbox', { name: 'Search Knowledge' }).fill('');
+  await library.getByRole('searchbox', { name: 'Search knowledge' }).fill('');
   await library.getByRole('heading', { name: 'Team handbook', exact: true }).waitFor();
   assert.equal(await page.getByText('Nothing indexed yet').count(), 0);
 });
@@ -342,7 +343,7 @@ test(
       await (await listed).finished();
     };
     await library.getByRole('button', { name: 'Edit Team handbook', exact: true }).click();
-    let dialog = page.getByRole('dialog', { name: 'Edit Knowledge entry' });
+    let dialog = page.getByRole('dialog', { name: 'Edit knowledge entry' });
     await dialog.getByLabel('Note text').fill('Revised policy: ask the team lead.');
     await dialog.getByLabel('Title', { exact: true }).fill('New handbook');
     await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
@@ -365,7 +366,7 @@ test(
     await refreshEntries();
     await library.getByRole('button', { name: 'Remove New handbook', exact: true }).click();
     dialog = page.getByRole('dialog', { name: 'Remove New handbook?' });
-    await dialog.getByText('This removes the Knowledge entry. The original in Files is not deleted.').waitFor();
+    await dialog.getByText('This removes the knowledge entry. The original in Files is not deleted.').waitFor();
     entries[0].revisionId = randomUUID();
     await dialog.getByRole('button', { name: 'Remove entry', exact: true }).click();
     await dialog.getByText(/This entry changed while you were working/).waitFor();
@@ -389,7 +390,7 @@ test('another member sees no personal entries or search passages', { timeout: 60
   try {
     await library.getByText('No personal entries yet').waitFor();
     assert.equal(await library.getByText('Private handbook').count(), 0);
-    await library.getByRole('searchbox', { name: 'Search Knowledge' }).fill('manager');
+    await library.getByRole('searchbox', { name: 'Search knowledge' }).fill('manager');
     const searched = page.waitForResponse(response => response.url().includes('/knowledge/search?query=manager'));
     await library.getByRole('button', { name: 'Search', exact: true }).click();
     assert.equal((await searched).status(), 200);

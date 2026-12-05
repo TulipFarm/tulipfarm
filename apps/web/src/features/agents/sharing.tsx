@@ -80,7 +80,7 @@ export function DefinitionSharing<P extends string>({
                           ])
                         }
                       />
-                      {permission}
+                      {`${permission.charAt(0).toUpperCase()}${permission.slice(1)}`}
                     </Label>
                   ))}
                 </div>
@@ -111,7 +111,7 @@ export function DefinitionSharing<P extends string>({
                           ])
                         }
                       />
-                      {permission}
+                      {`${permission.charAt(0).toUpperCase()}${permission.slice(1)}`}
                     </Label>
                   ))}
                 </div>

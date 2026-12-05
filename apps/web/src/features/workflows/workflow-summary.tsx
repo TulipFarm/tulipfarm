@@ -156,5 +156,6 @@ export function workflowState(workflow: Workflow): WorkflowState {
   if (workflow.enabled) return { mark: 'success', label: 'Active', detail: nextRun(workflow) };
   if (workflow.disabledReason)
     return { mark: 'error', label: `Disabled: ${disabledReasons[workflow.disabledReason].status}` };
+  if (!workflow.activeRevision) return { mark: 'pending', label: 'Draft' };
   return { mark: 'stopped', label: 'Disabled' };
 }

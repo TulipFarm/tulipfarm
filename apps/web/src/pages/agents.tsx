@@ -81,7 +81,6 @@ export function AgentsPage() {
         <ToggleGroup
           aria-label="Agent filter"
           variant="outline"
-          size="sm"
           spacing={0}
           value={[shelf]}
           onValueChange={value => {

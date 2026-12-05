@@ -159,7 +159,7 @@ try {
   delay = 250;
   await page.getByRole('button', { name: 'Try again' }).click();
   await page.getByRole('heading', { name: 'No teams yet' }).waitFor();
-  await page.getByRole('button', { name: 'Create a team', exact: true }).click();
+  await page.getByRole('button', { name: 'New team', exact: true }).click();
   await page.getByLabel('New team name').fill('Private operations');
   await page.getByRole('button', { name: 'Create team', exact: true }).dblclick();
   await page.getByRole('heading', { name: 'Private operations', exact: true }).waitFor();

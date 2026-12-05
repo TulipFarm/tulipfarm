@@ -508,7 +508,10 @@ opens when anything is connected. With nothing connected there are no tabs: the
 page is Browse with its search. Your apps shows bordered cards, apps needing
 attention first. Browse shows the apps this member can connect, then "Not
 available to connect" for apps nobody here can connect, each with its reason in
-a tooltip. Every row has a logo, a name that links to the app's page, a
+a tooltip. That section stays collapsed behind a Show/Hide `Collapsible` unless
+the member is searching or can connect nothing. Fewer than three connectable
+apps use an auto-fit grid so they fill the row without leaving a hole. Row
+descriptions wrap to two lines instead of truncating. Every row has a logo, a name that links to the app's page, a
 subtitle and one outlined action (Manage, Connect, Set up); urgent actions
 (Reconnect, Finish setup, Review tools) use `secondary`. A connected row's
 subtitle starts with a `Status` mark and the word "Connected" or "Needs
@@ -625,10 +628,10 @@ The greeting is dynamic (`pickHomeGreeting` in `greeting.ts`): each visit picks 
 title at random from templates that fit the local time of day, with extra ones
 for early mornings, Monday mornings, Fridays and weekends, and uses "Welcome"
 only on a first session. Templates hold `{name}` for the first name and have a
-plain form when there is no usable name. The name carries a gradient; the title
-has no emoji. The muted subtitle, drawn from its own time-of-day pool, types
-itself in. The draw happens once per visit, so it doesn't change on re-render.
-A soft drifting glow sits behind the greeting.
+plain form when there is no usable name. The whole title is one colour, with no
+accented name, glow or emoji. The muted subtitle, drawn from its own time-of-day
+pool, types itself in. The draw happens once per visit, so it doesn't change on
+re-render.
 The privacy fact belongs in the **Personal chat** control's tooltip, not the intro.
 Only the middle band scrolls, and it starts at the top: the start screen never
 auto-follows to the bottom as a conversation does. Add future home widgets, such
@@ -641,15 +644,13 @@ planning/drafting prompts, skipping any whose id or label is already shown; this
 implies no connected-data access. Preserve the saved-list loading, recovery, and
 privacy contract. Recovery reloads saved state, never starts generation.
 
-Show prompt cards as a bento grid (`components/chat-suggestions.tsx`): on
-desktop the first suggestion is a featured card spanning two rows, with a
-gradient wash, a large faded ghost of its icon and a **Start this** line; the
-setup card spans two columns; phones get one column. Each card has a tinted icon
-tile, its kind (**Suggested for you**, **Suggested task** or **Set up your
-workspace**) as a small uppercase label, provider marks on the right, and the
-prompt as the title. On hover a spotlight follows the pointer, the card lifts and
-an arrow slides in; cards enter with a short stagger. The whole card is the hit
-target, with keyboard focus. Choose icons from the action's meaning; source-picker
+Show prompt cards as an even grid (`components/chat-suggestions.tsx`): three
+equal cards in a row on desktop, the setup card spanning the full row below, and
+one column on phones. Each card has a tinted icon tile, its kind (**Suggested for
+you**, **Suggested task** or **Set up your workspace**) as a small sentence-case
+label, provider marks on the right, and the prompt as the title. Hover only
+tints the card; there is no spotlight, lift, arrow or entrance stagger. The whole
+card is the hit target, with keyboard focus. Choose icons from the action's meaning; source-picker
 actions show the actual provider. Disable the cards while the composer holds text
 or staged content. Honour reduced motion for every animation.
 
@@ -696,7 +697,9 @@ Show each title with its local activity date/time directly underneath, followed
 by a separate action-menu column. Do not leave a spacer column or send dates to
 the far side of a wide screen. Keep titles prominent, metadata muted, and each
 row keyboard-accessible. Search, scope, and Active/Archived form one toolbar;
-the selected status has an outlined surface. Preserve search recovery, rename
+the status filter is the same outline `ToggleGroup` at the default control height
+that every list page uses for its status or view filter (Tables, Agents,
+Workflows, Tasks, Skills, Knowledge). Preserve search recovery, rename
 validation, archive/Undo, deletion confirmation, and project isolation.
 
 The list has enough bottom space to scroll its final action clear of Bud.

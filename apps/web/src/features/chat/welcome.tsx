@@ -18,14 +18,10 @@ export function HomeWelcome({ name }: { name: string | undefined }) {
   const [subtitle, setSubtitle] = useState('');
   useEffect(() => setSubtitle(greeting.subtitle), [greeting.subtitle]);
   return (
-    <hgroup className="home-greeting isolate space-y-2">
+    <hgroup className="space-y-2">
       <h2 className="text-4xl font-semibold tracking-tight sm:text-5xl">
         {greeting.before}
-        {greeting.name && (
-          <span className="bg-linear-to-r from-primary-text to-primary bg-clip-text pb-1 text-transparent">
-            {greeting.name}
-          </span>
-        )}
+        {greeting.name}
         {greeting.after}
       </h2>
       <p className="min-h-8 text-2xl font-medium tracking-tight text-muted-foreground sm:min-h-9 sm:text-3xl">

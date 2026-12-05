@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
-import { MoreIcon } from '@tulipfarm/icons';
+import { GlobeIcon, MoreIcon } from '@tulipfarm/icons';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import {
   AlertDialog,
@@ -96,6 +96,7 @@ function Logins({ workspaceId }: { workspaceId: string }) {
           <StatePanel
             kind="empty"
             heading="h2"
+            icon={GlobeIcon}
             title="No browser logins yet"
             description="When you sign in to a website in a chat’s browser, choose Save login to keep it here."
           />

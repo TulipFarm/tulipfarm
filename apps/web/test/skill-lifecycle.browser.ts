@@ -331,7 +331,7 @@ test('people archive, restore, and delete a skill, and agents name an archived p
         await fits();
         await shot('archived-detail');
 
-        await page.getByRole('link', { name: 'Back to skills' }).click();
+        await page.getByRole('link', { name: 'Skills', exact: true }).click();
         await archivedToggle.click();
         const archivedRow = page
           .getByRole('table', { name: 'Archived skills' })
@@ -345,7 +345,7 @@ test('people archive, restore, and delete a skill, and agents name an archived p
         await archivedRow.waitFor();
         await page.getByRole('link', { name: procedure.name }).click();
         await page.getByRole('heading', { name: 'Restore or delete' }).waitFor();
-        await page.getByRole('link', { name: 'Back to skills' }).click();
+        await page.getByRole('link', { name: 'Skills', exact: true }).click();
         await page.getByRole('table', { name: 'Archived skills' }).waitFor();
         assert.equal(
           await archivedToggle.getAttribute('aria-pressed'),
