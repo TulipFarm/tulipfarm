@@ -40,7 +40,7 @@ export function agentSetupTriggerId(workflowTriggerId: string) {
 
 export class LinkedWorkflowConflict extends Error {}
 
-export const agentTriggerMinimumMinutes = 60;
+export const agentTriggerMinimumMinutes = 30;
 
 function nextRun(trigger: Extract<Trigger, { kind: 'interval' | 'cron' }>, now: Date) {
   try {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { openPullRequest, repositoryAccount } from '../src/workflow-coding-steps.ts';
+import { canPushRepository, ensureFork, openPullRequest, repositoryAccount } from '../src/workflow-coding-steps.ts';
 
 const job = {
   agent: 'claude-code',
@@ -58,14 +58,25 @@ test('a coding step uses the first active account that can push, skipping ones t
     token: 'token-writer',
     login: 'grace',
     id: 'writer-uid',
+    canPush: true,
   });
 });
 
-test('a reader is enough only when the step opens no pull request', async t => {
+test('a reader account is returned with canPush false so a pull request step can fork and open a cross-repo PR', async t => {
   stubFetch(t, () => [200, { permissions: { push: false } }]);
   const list = accounts([['reader', 'active', 'ada']]);
-  assert.equal(await repositoryAccount(list, 'w', member, job), null);
-  assert.equal((await repositoryAccount(list, 'w', member, { ...job, pullRequest: false })).login, 'ada');
+  assert.deepEqual(await repositoryAccount(list, 'w', member, job), {
+    token: 'token-reader',
+    login: 'ada',
+    id: 'reader-uid',
+    canPush: false,
+  });
+  assert.deepEqual(await repositoryAccount(list, 'w', member, { ...job, pullRequest: false }), {
+    token: 'token-reader',
+    login: 'ada',
+    id: 'reader-uid',
+    canPush: false,
+  });
 });
 
 test('a step uses only logins on for coding, and a named login only when it is on for coding', async t => {
@@ -101,4 +112,52 @@ test('a pull request is titled from the first non-empty prompt line, and a retry
     calls.at(-1).url,
     'https://api.github.com/repos/octo/app/pulls?state=open&head=octo%3Atulipfarm%2Fclaude-code-1',
   );
+});
+
+test('cross-repo fork pull requests send forkOwner:branch as head and look up duplicates under forkOwner', async t => {
+  let opened = false;
+  const pull = { number: 12, html_url: 'https://github.com/octo/app/pull/12' };
+  const calls = stubFetch(t, (_url, init) => {
+    if (init.method === 'POST') return opened ? [422, { message: 'exists' }] : ((opened = true), [201, pull]);
+    return [200, [pull]];
+  });
+  assert.deepEqual(await openPullRequest('t', job, 'tulipfarm/claude-code-1', 'main', 'body', 'ada'), {
+    number: 12,
+    url: pull.html_url,
+  });
+  assert.deepEqual(JSON.parse(calls[0].body), {
+    title: 'Fix the login bug',
+    head: 'ada:tulipfarm/claude-code-1',
+    base: 'main',
+    body: 'body',
+  });
+  assert.deepEqual(await openPullRequest('t', job, 'tulipfarm/claude-code-1', 'main', 'body', 'ada'), {
+    number: 12,
+    url: pull.html_url,
+  });
+  assert.equal(
+    calls.at(-1).url,
+    'https://api.github.com/repos/octo/app/pulls?state=open&head=ada%3Atulipfarm%2Fclaude-code-1',
+  );
+});
+
+test('ensureFork creates a fork, waits until its branches exist, and returns null when forking fails', async t => {
+  let branchChecks = 0;
+  const calls = stubFetch(t, (url, init) => {
+    if (init.method === 'POST' && url.endsWith('/repos/octo/app/forks'))
+      return [202, { full_name: 'ada/app', owner: { login: 'ada' } }];
+    if (url.endsWith('/repos/ada/app/branches?per_page=1')) {
+      branchChecks += 1;
+      return branchChecks === 1 ? [404, { message: 'Not Found' }] : [200, [{ name: 'main' }]];
+    }
+    return [403, { message: 'Forbidden' }];
+  });
+  assert.deepEqual(await ensureFork('t', 'octo/app', { pollMs: 0, maxAttempts: 3 }), {
+    fullName: 'ada/app',
+    owner: 'ada',
+  });
+  assert.equal(branchChecks, 2);
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(await ensureFork('t', 'private/blocked', { pollMs: 0 }), null);
+  assert.equal(await canPushRepository('t', 'private/blocked'), false);
 });

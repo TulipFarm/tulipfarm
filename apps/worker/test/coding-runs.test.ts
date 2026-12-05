@@ -101,4 +101,43 @@ test('taskCodingRunResult strips internal git fields so task settlement parses s
     }),
   );
   assert.equal(pushFailed.status, 'failed');
+  const preservedPushFailed = taskCodingRunResultSchema.parse({
+    ...taskCodingRunResult(
+      {
+        status: 'push-failed',
+        exitCode: 0,
+        message: 'Push rejected.',
+        files: ['a.ts'],
+        diff: 'diff',
+        diffTruncated: false,
+        fullDiff: 'diff',
+        base: 'abc123',
+        pushed: false,
+      },
+      { preservePushFailed: true },
+    ),
+    branch: null,
+    pullRequest: null,
+  });
+  assert.equal(preservedPushFailed.status, 'push-failed');
+  const withPr = taskCodingRunResultSchema.parse({
+    ...taskCodingRunResult(
+      {
+        status: 'completed',
+        exitCode: 0,
+        message: 'Opened PR.',
+        files: ['README.md'],
+        diff: 'diff',
+        diffTruncated: false,
+        fullDiff: 'diff',
+        base: 'main',
+        pushed: true,
+      },
+      { preservePushFailed: true },
+    ),
+    branch: 'tulipfarm/claude-code-12345678',
+    pullRequest: { number: 42, url: 'https://github.com/octo/awesome/pull/42' },
+  });
+  assert.equal(withPr.status, 'completed');
+  assert.deepEqual(withPr.pullRequest, { number: 42, url: 'https://github.com/octo/awesome/pull/42' });
 });

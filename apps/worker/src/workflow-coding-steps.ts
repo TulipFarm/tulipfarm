@@ -20,9 +20,41 @@ const headers = (token: string) => ({
   'user-agent': 'TulipFarm',
 });
 const repositorySchema = z.object({ permissions: z.object({ push: z.boolean() }).partial().optional() });
+const forkSchema = z.object({ full_name: z.string(), owner: z.object({ login: z.string() }) });
 const pullSchema = z.object({ number: z.number().int().positive(), html_url: z.string() });
 
-type Account = { token: string; login: string; id: string };
+type Account = { token: string; login: string; id: string; canPush: boolean };
+
+export async function canPushRepository(token: string, repository: string): Promise<boolean> {
+  const response = await fetch(`${github}/repos/${repository}`, { headers: headers(token) });
+  if (!response.ok) return false;
+  return Boolean(repositorySchema.parse(await response.json()).permissions?.push);
+}
+
+export async function ensureFork(
+  token: string,
+  repository: string,
+  options: { pollMs?: number; maxAttempts?: number } = {},
+): Promise<{ fullName: string; owner: string } | null> {
+  const response = await fetch(`${github}/repos/${repository}/forks`, {
+    method: 'POST',
+    headers: { ...headers(token), 'content-type': 'application/json' },
+    body: JSON.stringify({ default_branch_only: true }),
+  });
+  if (!response.ok) return null;
+  const fork = forkSchema.parse(await response.json());
+  const maxAttempts = options.maxAttempts ?? 10;
+  const pollMs = options.pollMs ?? 1500;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const ready = await fetch(`${github}/repos/${fork.full_name}/branches?per_page=1`, { headers: headers(token) });
+    if (ready.ok) {
+      const branches = (await ready.json()) as unknown;
+      if (Array.isArray(branches) && branches.length > 0) return { fullName: fork.full_name, owner: fork.owner.login };
+    }
+    if (attempt + 1 < maxAttempts && pollMs > 0) await new Promise(resolve => setTimeout(resolve, pollMs));
+  }
+  return { fullName: fork.full_name, owner: fork.owner.login };
+}
 
 export async function repositoryAccount(
   accounts: ReturnType<typeof createGitHubAccounts>,
@@ -42,14 +74,15 @@ export async function repositoryAccount(
     if (!token) continue;
     const response = await fetch(`${github}/repos/${job.repository}`, { headers: headers(token) });
     if (!response.ok) continue;
-    const found = { token, login: account.identity.login, id: account.identity.id };
-    if (repositorySchema.parse(await response.json()).permissions?.push) return found;
+    const canPush = Boolean(repositorySchema.parse(await response.json()).permissions?.push);
+    const found = { token, login: account.identity.login, id: account.identity.id, canPush };
+    if (canPush) return found;
     reader ??= found;
   }
-  return job.pullRequest ? null : reader;
+  return reader;
 }
 
-const firstLine = (text: string) =>
+export const firstLine = (text: string) =>
   Array.from(text.split('\n').find(line => line.trim()) ?? 'Changes from a coding agent')
     .slice(0, 72)
     .join('')
@@ -57,23 +90,26 @@ const firstLine = (text: string) =>
 
 export async function openPullRequest(
   token: string,
-  job: CodingStepJob,
+  job: Pick<CodingStepJob, 'repository' | 'prompt' | 'title'>,
   branch: string,
   base: string,
   body: string,
+  forkOwner?: string | null,
 ): Promise<{ number: number; url: string } | null> {
+  const upstreamOwner = job.repository.split('/')[0]!;
+  const headOwner = forkOwner && forkOwner.toLowerCase() !== upstreamOwner.toLowerCase() ? forkOwner : null;
+  const head = headOwner ? `${headOwner}:${branch}` : branch;
   const response = await fetch(`${github}/repos/${job.repository}/pulls`, {
     method: 'POST',
     headers: { ...headers(token), 'content-type': 'application/json' },
-    body: JSON.stringify({ title: job.title ?? firstLine(job.prompt), head: branch, base, body }),
+    body: JSON.stringify({ title: job.title ?? firstLine(job.prompt), head, base, body }),
   });
   if (response.ok) {
     const pull = pullSchema.parse(await response.json());
     return { number: pull.number, url: pull.html_url };
   }
-  const owner = job.repository.split('/')[0]!;
   const existing = await fetch(
-    `${github}/repos/${job.repository}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`,
+    `${github}/repos/${job.repository}/pulls?state=open&head=${encodeURIComponent(`${headOwner ?? upstreamOwner}:${branch}`)}`,
     { headers: headers(token) },
   );
   if (!existing.ok) return null;
@@ -134,6 +170,13 @@ export function createWorkflowCodingActivities(
     const account = await repositoryAccount(accounts, workspaceId, found, job);
     if (!account) return { kind: 'failed', error: 'github-account-required', message: '' } satisfies CodingStepResult;
     const branch = job.pullRequest ? `tulipfarm/${job.agent}-${jobId.slice(0, 8)}` : null;
+    const fork = branch && !account.canPush ? await ensureFork(account.token, job.repository).catch(() => null) : null;
+    if (branch && !account.canPush && !fork)
+      return {
+        kind: 'failed',
+        error: 'push-failed',
+        message: 'Could not fork the repository to open a pull request.',
+      } satisfies CodingStepResult;
     const outcome = await runCodingJob(
       backend,
       configuration,
@@ -154,6 +197,7 @@ export function createWorkflowCodingActivities(
                 name: account.login,
                 email: `${account.id}+${account.login}@users.noreply.github.com`,
                 message: job.title ?? firstLine(job.prompt),
+                ...(fork ? { repository: fork.fullName } : {}),
               },
             }
           : {}),
@@ -171,7 +215,9 @@ export function createWorkflowCodingActivities(
         `---`,
         `Opened by the TulipFarm workflow “${found.workflowName}”.`,
       ].join('\n');
-      pullRequest = await openPullRequest(account.token, job, branch, outcome.base, body).catch(() => null);
+      pullRequest = await openPullRequest(account.token, job, branch, outcome.base, body, fork?.owner).catch(
+        () => null,
+      );
       if (!pullRequest) return { kind: 'failed', error: 'pull-request-failed', message: '' } satisfies CodingStepResult;
     }
     return {

@@ -16,7 +16,7 @@ const reasons: Record<string, string> = {
   'workflow-sponsor-access-lost':
     'You no longer have the access this trigger needs to run on its own. Ask for that access, then retry setup.',
   'workflow-sponsor-required': `You need access to run this trigger before it can turn on. ${review}`,
-  'task-schedule-interval': `Schedules can run at most once an hour. ${review}`,
+  'task-schedule-interval': `Schedules can run at most once every 30 minutes. ${review}`,
   'schedule-invalid': `The schedule is not valid. ${review}`,
   'linked-workflow-changed': `This agent’s workflow changed after review. ${review}`,
   'linked-workflow-archived': `This agent’s workflow was archived. ${review}`,
