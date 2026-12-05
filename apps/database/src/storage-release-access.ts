@@ -136,6 +136,7 @@ export async function inspectProvisionerAccess(
       WHERE c.relkind IN ('r','p','v','m','f') AND a.attnum>0 AND NOT a.attisdropped
         AND has_column_privilege($1,c.oid,a.attnum,p) AND NOT ($3 AND
         ((c.nspname='app' AND ((c.relname='workspaces' AND (p='SELECT' OR (p='UPDATE' AND a.attname IN ('soul_commit','soul_bucket','soul_key','ready_at'))))
+          OR (c.relname='users' AND p='SELECT' AND a.attname IN ('id','name','email'))
           OR (c.relname='workspace_storage' AND p IN ('SELECT','UPDATE'))
           OR (c.relname='workspace_storage_operations' AND p IN ('SELECT','INSERT'))))
           OR (c.nspname='database_management' AND c.relname IN ('common_target','common_rollouts') AND c.relowner=$1::regrole)))
