@@ -155,6 +155,8 @@ export async function createSlackPromptComposition(
     throw error;
   }
   const client = new Client({ connection, namespace: process.env.TEMPORAL_NAMESPACE ?? 'default' });
+  const negativeCacheTtlMs = 5 * 60_000;
+  const uninstalledUntil = new Map<string, number>();
   let running: Promise<void> | undefined;
   let stopped = false;
   async function dispatch() {
@@ -169,8 +171,15 @@ export async function createSlackPromptComposition(
     };
     for (const workspaceId of await installations.next()) {
       if (stopped) return;
+      const now = Date.now();
+      const skipUntil = uninstalledUntil.get(workspaceId);
+      if (skipUntil !== undefined && skipUntil > now) continue;
       try {
-        if (!(await installations.installed(workspaceId))) continue;
+        if (!(await installations.installed(workspaceId))) {
+          uninstalledUntil.set(workspaceId, now + negativeCacheTtlMs);
+          continue;
+        }
+        uninstalledUntil.delete(workspaceId);
         await recovery.refresh(workspaceId);
         try {
           await inboxSlack.notify(workspaceId);
@@ -286,30 +295,35 @@ export async function createSlackPromptComposition(
     activities: {
       deliverSlackLinkPrompt: async (value: unknown) => {
         const work = slackPromptWorkSchema.parse(value);
+        uninstalledUntil.delete(work.workspaceId);
         await installations.requireInstalled(work.workspaceId);
         return prompts.process(work);
       },
       deliverSlackDirectMessage: async (value: unknown) => {
         const work = slackPromptWorkSchema.parse(value);
         if (!direct) throw new Error('slack-workspace-disabled');
+        uninstalledUntil.delete(work.workspaceId);
         await installations.requireInstalled(work.workspaceId);
         return direct.process(work);
       },
       admitSlackDirectMessageFiles: async (value: unknown) => {
         const work = slackPromptWorkSchema.parse(value);
         if (!direct) throw new Error('slack-workspace-disabled');
+        uninstalledUntil.delete(work.workspaceId);
         await installations.requireInstalled(work.workspaceId);
         return direct.admitFiles(work);
       },
       admitSlackDirectMessageUnreadFiles: async (value: unknown) => {
         const work = slackPromptWorkSchema.parse(value);
         if (!direct) throw new Error('slack-workspace-disabled');
+        uninstalledUntil.delete(work.workspaceId);
         await installations.requireInstalled(work.workspaceId);
         return direct.admitUnreadFiles(work);
       },
       deliverSlackChannelAgent: async (value: unknown) => {
         const work = slackPromptWorkSchema.parse(value);
         if (!channels) throw new Error('slack-workspace-disabled');
+        uninstalledUntil.delete(work.workspaceId);
         await installations.requireInstalled(work.workspaceId);
         const isDefault = await runtime.transaction(work.workspaceId, commonCompatibility, async tx =>
           Boolean(
