@@ -4,6 +4,10 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[lib]
+name = "tulipfarm_storage_worker"
+path = "src/lib.rs"
+
 [[bin]]
 name = "tulipfarm-storage-worker"
 path = "src/main.rs"
