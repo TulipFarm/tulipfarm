@@ -1,7 +1,7 @@
 import { Button } from '@tulipfarm/sprout/button';
 import type { ReactNode } from 'react';
 import { CodeBlock } from '@tulipfarm/sprout/code-block';
-import { Disclosure } from '@/components/disclosure';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@tulipfarm/sprout/collapsible';
 import {
   WorkflowStepIcon,
   workflowKindLabels,
@@ -96,14 +96,17 @@ export function StepDetails({
         </div>
       )}
       {content}
-      <Disclosure title="Details">
-        <div className="space-y-2 text-xs">
-          <p className="text-muted-foreground">Read-only configuration. Make changes in chat.</p>
-          <pre className="max-h-64 overflow-auto rounded-lg bg-muted p-3 text-xs">
-            {JSON.stringify(details.configuration, null, 2)}
-          </pre>
-        </div>
-      </Disclosure>
+      <div className="border-t pt-3 text-xs">
+        <Collapsible>
+          <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>Details</CollapsibleTrigger>
+          <CollapsibleContent>
+            <p className="my-2 text-muted-foreground">Read-only configuration. Make changes in chat.</p>
+            <pre className="max-h-64 overflow-auto rounded-lg bg-muted p-3 text-xs">
+              {JSON.stringify(details.configuration, null, 2)}
+            </pre>
+          </CollapsibleContent>
+        </Collapsible>
+      </div>
     </section>
   );
 }
