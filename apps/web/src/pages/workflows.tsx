@@ -471,7 +471,6 @@ function WorkflowPage({
                   <ToggleGroup
                     aria-label="Workflow filter"
                     variant="outline"
-                    size="sm"
                     spacing={0}
                     value={[shelf]}
                     onValueChange={value => {
@@ -1350,6 +1349,7 @@ function formatDuration(startedAt: string, finishedAt: string) {
   return `${Math.floor(minutes / 60)} hr ${minutes % 60} min`;
 }
 function disabledExplanation(workflow: Workflow) {
+  if (!workflow.disabledReason && !workflow.activeRevision) return "Draft. It won't run until you activate it.";
   if (!workflow.disabledReason) return 'Disabled. Saving does not activate it.';
   const reason = disabledReasons[workflow.disabledReason];
   return `Disabled automatically because ${reason.explanation(workflow)}. ${workflow.capabilities.manage ? reason.recovery : 'Ask a workflow manager to restore access or update its trigger.'}`;

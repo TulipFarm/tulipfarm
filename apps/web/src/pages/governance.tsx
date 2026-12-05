@@ -380,14 +380,20 @@ function AccessContent({
         recovery,
       }
     : null;
-  const members = { label: 'Members', link: <Link to="/$workspaceSlug/members" params={{ workspaceSlug }} /> };
+  const members = { label: 'Members & teams', link: <Link to="/$workspaceSlug/members" params={{ workspaceSlug }} /> };
   const header =
     section === 'grants' ? (
       <PageHeader
         titleId="governance-heading"
         focusable
         title="Table access"
-        description="Who can use each table, and which policy gives them that access."
+        description={
+          state.kind === 'admin'
+            ? 'Who can use each table and why. To change access, edit a team’s or member’s policies.'
+            : state.kind === 'member'
+              ? 'Tables your teams give you access to. Admins can use every table.'
+              : 'Who can use each table and why.'
+        }
       />
     ) : listing ? (
       <PageHeader
@@ -485,7 +491,7 @@ function AccessContent({
               {recovery}
             </div>
           )}
-          <p role="status" className="flex min-h-6 items-center gap-2">
+          <p role="status" className={busy || notice ? 'flex min-h-6 items-center gap-2' : 'sr-only'}>
             {busy ? (
               <>
                 <Spinner aria-hidden="true" />

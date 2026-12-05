@@ -15,6 +15,12 @@ import {
 import type { CodingAgent } from '@tulipfarm/agents/coding-run-contracts';
 import { codeSessionApi } from '@/features/code-sessions/api';
 
+const reviewerAgents: { value: CodingAgent; label: string }[] = [
+  { value: 'claude-code', label: 'Claude Code' },
+  { value: 'codex', label: 'Codex' },
+  { value: 'copilot', label: 'Copilot CLI' },
+];
+
 type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string };
 
 export function CodeSettingsPage() {
@@ -111,23 +117,26 @@ export function CodeSettingsPage() {
             label="Default reviewer"
             description="Coding agent that reviews pull requests opened by your code sessions."
           >
-            <div className="w-48">
+            <div className="flex w-48 justify-end">
               <Select
                 value={defaultReviewerAgent}
                 disabled={loading || save.kind === 'saving'}
                 onValueChange={next => {
-                  if (next === 'claude-code' || next === 'codex' || next === 'copilot') {
-                    setSettings(current => ({ ...current, reviewers: [{ agent: next }] }));
-                  }
+                  const agent = reviewerAgents.find(option => option.value === next)?.value;
+                  if (agent) setSettings(current => ({ ...current, reviewers: [{ agent }] }));
                 }}
               >
                 <SelectTrigger aria-label="Default reviewer">
-                  <SelectValue />
+                  <SelectValue>
+                    {reviewerAgents.find(option => option.value === defaultReviewerAgent)?.label}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="claude-code">Claude Code</SelectItem>
-                  <SelectItem value="codex">Codex</SelectItem>
-                  <SelectItem value="copilot">Copilot CLI</SelectItem>
+                  {reviewerAgents.map(option => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>

@@ -127,7 +127,18 @@ export function CreateSkillPage() {
                       ? { kind: 'blocked', reason: 'Check whether it started before trying again.' }
                       : { kind: 'ready' },
               }}
-              note="Starts a safety review, which uses workspace Credits when the review runs. The skill isn't saved or enabled until you approve it."
+              cancel={{
+                kind: 'leave',
+                label: 'Create in chat',
+                link: (
+                  <Link
+                    to="/$workspaceSlug"
+                    params={{ workspaceSlug: workspace.slug }}
+                    search={{ intent: 'create-skill' }}
+                  />
+                ),
+              }}
+              note="Starts a safety review, which uses workspace credits when the review runs. The skill isn't saved or enabled until you approve it."
             >
               {(write.state.kind === 'uncertain' || write.state.kind === 'rejected') && (
                 <div className="space-y-3">
@@ -160,19 +171,6 @@ export function CreateSkillPage() {
                   )}
                 </div>
               )}
-              <Button
-                variant="outline"
-                nativeButton={false}
-                render={
-                  <Link
-                    to="/$workspaceSlug"
-                    params={{ workspaceSlug: workspace.slug }}
-                    search={{ intent: 'create-skill' }}
-                  />
-                }
-              >
-                Create in chat
-              </Button>
             </FormFooter>
           </div>
         </Form>

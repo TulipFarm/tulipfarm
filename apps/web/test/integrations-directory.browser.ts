@@ -204,7 +204,9 @@ test('the integrations directory lists every app with one action per row', { tim
 
     await t.test('apps nobody here can connect show why instead of a button', async () => {
       await tab(/^Browse /).click();
-      const unavailable = page.getByRole('region', { name: 'Not available to connect' });
+      const unavailable = page.getByRole('region', { name: /^Not available to connect/ });
+      assert.equal(await unavailable.getByRole('listitem').filter({ hasText: 'Discord' }).isVisible(), false);
+      await unavailable.getByRole('button', { name: 'Show', exact: true }).click();
       const discord = unavailable.getByRole('listitem').filter({ hasText: 'Discord' });
       await discord.getByText('Coming soon', { exact: true }).waitFor();
       assert.equal(await discord.getByRole('button').count(), 0);

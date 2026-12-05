@@ -211,6 +211,7 @@
   --spacing: 0.25rem;
   /* App directories: up to three columns, each wide enough for a logo, a short line and a button. Pair with gap-x-8. */
   --grid-template-columns-apps: repeat(auto-fill, minmax(max(min(100%, 20rem), calc((100% - 4rem) / 3)), 1fr));
+  --grid-template-columns-apps-fit: repeat(auto-fit, minmax(max(min(100%, 20rem), calc((100% - 4rem) / 3)), 1fr));
   --text-xs: 0.75rem;
   --text-xs--line-height: 1rem;
   --text-sm: 0.8125rem;
@@ -503,8 +504,9 @@
     text-underline-offset: 4px;
   }
 
-  /* A pointer click on an auth step's button already shows where the visitor is; keep the underline for keyboards. */
-  [data-slot='auth-panel'] h1[tabindex='-1']:focus:not(:focus-visible) {
+  /* A pointer click on an auth step's button or a chat link already shows where the visitor is; keep the underline for keyboards. */
+  [data-slot='auth-panel'] h1[tabindex='-1']:focus:not(:focus-visible),
+  h1[data-slot='chat-title']:focus:not(:focus-visible) {
     text-decoration-line: none;
   }
 

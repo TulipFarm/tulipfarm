@@ -1,9 +1,10 @@
 import { cloneElement, useEffect, useId, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Link, Navigate, useLinkProps, useLocation, useNavigate } from '@tanstack/react-router';
-import { AddIcon, InfoIcon, PlugIcon } from '@tulipfarm/icons';
+import { AddIcon, ChevronDownIcon, InfoIcon, PlugIcon } from '@tulipfarm/icons';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@tulipfarm/sprout/collapsible';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { SearchField } from '@tulipfarm/sprout/search-field';
@@ -124,6 +125,7 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
   const hosted = !!mcp.capabilities?.hosted;
   const admin = membership?.role === 'admin';
   const needle = query.trim().toLowerCase();
+  const [showUnavailable, setShowUnavailable] = useState(false);
   const loading = mcp.loading || Object.values(statuses).some(status => status.kind === 'loading');
   const [patient, setPatient] = useState(true);
   useEffect(() => {
@@ -361,7 +363,7 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
                       {sorted.connectable.length > 0 ? (
                         <ul
                           aria-label={needle ? 'Search results' : 'Integrations you can connect'}
-                          className={gridClass}
+                          className={sorted.connectable.length < 3 ? fitGridClass : gridClass}
                         >
                           {sorted.connectable.map(entry => (
                             <li key={entryKey(entry)}>{renderEntry(entry)}</li>
@@ -376,14 +378,30 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
                       )}
                       {sorted.unavailable.length > 0 && (
                         <section aria-labelledby="section-unavailable" className="space-y-2">
-                          <h2 id="section-unavailable" className="text-sm font-medium text-muted-foreground">
-                            Not available to connect
-                          </h2>
-                          <ul className={gridClass}>
-                            {sorted.unavailable.map(entry => (
-                              <li key={entryKey(entry)}>{renderEntry(entry)}</li>
-                            ))}
-                          </ul>
+                          <Collapsible
+                            open={showUnavailable || !!needle || !sorted.connectable.length}
+                            onOpenChange={setShowUnavailable}
+                          >
+                            <div className="flex items-center gap-3 border-t pt-4">
+                              <h2 id="section-unavailable" className="text-sm font-medium text-muted-foreground">
+                                Not available to connect
+                                <span className="tabular-nums"> {sorted.unavailable.length}</span>
+                              </h2>
+                              {!needle && sorted.connectable.length > 0 && (
+                                <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>
+                                  {showUnavailable ? 'Hide' : 'Show'}
+                                  <ChevronDownIcon data-slot="collapsible-indicator" size="sm" aria-hidden="true" />
+                                </CollapsibleTrigger>
+                              )}
+                            </div>
+                            <CollapsibleContent>
+                              <ul className={`${gridClass} pt-2`}>
+                                {sorted.unavailable.map(entry => (
+                                  <li key={entryKey(entry)}>{renderEntry(entry)}</li>
+                                ))}
+                              </ul>
+                            </CollapsibleContent>
+                          </Collapsible>
                         </section>
                       )}
                       {mcp.capabilities ? (
@@ -651,6 +669,7 @@ const readableName = (name: string) =>
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const gridClass = '-mx-4 grid grid-cols-apps gap-x-8 gap-y-2';
+const fitGridClass = '-mx-4 grid grid-cols-apps-fit gap-x-8 gap-y-2';
 type Tone = 'muted' | 'warning' | 'error' | 'pending';
 type LinkProps = ReturnType<typeof useLinkProps>;
 
@@ -681,7 +700,7 @@ function Row({
         : null;
   return (
     <div
-      className={`app-row relative flex h-16 items-center gap-3 rounded-2xl px-4 transition-colors sm:h-20 sm:gap-4 ${link ? 'hover:bg-muted/60' : ''}`}
+      className={`app-row relative flex min-h-16 items-center gap-3 rounded-2xl px-4 py-2 transition-colors sm:min-h-20 sm:gap-4 ${link ? 'hover:bg-muted/60' : ''}`}
     >
       <span className="relative shrink-0">
         {icon}
@@ -713,7 +732,7 @@ function Row({
           </span>
         ) : (
           <span
-            className={`block truncate text-sm ${tone === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
+            className={`line-clamp-2 text-sm ${tone === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}
             title={description}
           >
             {description}

@@ -15,6 +15,7 @@ import {
 } from '@tulipfarm/icons';
 import { workspaceRoute } from '@/router';
 import { Button } from '@tulipfarm/sprout/button';
+import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import {
   AlertDialog,
@@ -404,30 +405,26 @@ function ConversationList({ api, projectId }: { api: ConversationApi; projectId:
                 onChange={showProject}
               />
             )}
-            <div role="group" aria-label="Chat status" className="flex gap-1 rounded-lg bg-muted p-1">
-              <Button
-                variant={archived ? 'ghost' : 'outline'}
-                aria-label="Active chats"
-                aria-pressed={!archived}
-                onClick={() => {
-                  setArchived(false);
+            <ToggleGroup
+              aria-label="Chat status"
+              variant="outline"
+              spacing={0}
+              value={[archived ? 'archived' : 'active']}
+              onValueChange={value => {
+                const next = value[0];
+                if ((next === 'active' || next === 'archived') && (next === 'archived') !== archived) {
+                  setArchived(next === 'archived');
                   setPages(1);
-                }}
-              >
+                }
+              }}
+            >
+              <ToggleGroupItem value="active" aria-label="Active chats">
                 Active
-              </Button>
-              <Button
-                variant={archived ? 'outline' : 'ghost'}
-                aria-label="Archived chats"
-                aria-pressed={archived}
-                onClick={() => {
-                  setArchived(true);
-                  setPages(1);
-                }}
-              >
+              </ToggleGroupItem>
+              <ToggleGroupItem value="archived" aria-label="Archived chats">
                 Archived
-              </Button>
-            </div>
+              </ToggleGroupItem>
+            </ToggleGroup>
           </div>
         </div>
         {list.state.kind === 'unavailable' && (

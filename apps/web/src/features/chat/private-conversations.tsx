@@ -115,7 +115,6 @@ import { FallbackChip } from './fallback-chip';
 import { fallbackStarts } from './reply-failure-copy';
 import { replyStats } from './reply-stats';
 import { MoveToProjectDialog, ProjectScopeSelect, useWorkspaceProjects } from '@/features/projects/project-scope';
-import { Bud } from './bud';
 import { useBud } from './bud-context';
 import { BudPreferences } from './bud-preferences';
 import './conversation.css';
@@ -1246,14 +1245,14 @@ function ConversationDetail({
         headerElement &&
         createPortal(
           <>
-            {!empty && !sharedChat && (draft || data) && <Bud />}
             {data ? (
-              <>
+              <div className="flex min-w-0 flex-1 items-center gap-1">
                 <h1
                   ref={heading}
                   tabIndex={-1}
                   title={data.chat.title}
-                  className="min-w-0 flex-1 truncate text-sm font-medium outline-none"
+                  data-slot="chat-title"
+                  className="min-w-0 truncate text-sm font-medium outline-none"
                 >
                   <TypedText text={data.chat.title} animate={!data.chat.titleManual && data.chat.titleRevision > 1} />
                 </h1>
@@ -1313,9 +1312,9 @@ function ConversationDetail({
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
-              </>
+              </div>
             ) : (
-              <span className="text-sm text-muted-foreground">
+              <span className="flex-1 text-sm text-muted-foreground">
                 {read.state.kind === 'loading' ? 'Loading chat…' : 'Chat unavailable'}
               </span>
             )}
@@ -1771,7 +1770,7 @@ function ConversationDetail({
               disabled={locked || !models.usable || (!!text && !(prefill?.prompt && text === prefill.prompt)) || staged}
               disabledReason={
                 !models.usable
-                  ? 'Waiting for an available AI model before starting a prompt.'
+                  ? 'No AI model is available to you yet. Ask a workspace admin to turn one on.'
                   : (!!text && !(prefill?.prompt && text === prefill.prompt)) || staged
                     ? 'Clear your current draft to use a suggested prompt.'
                     : null

@@ -142,10 +142,10 @@ test('personal agent creation and manager sharing retain inputs across failures'
     const robin = sharing
       .locator('div')
       .filter({ has: page.getByText('robin@example.test', { exact: true }) })
-      .filter({ has: page.getByRole('checkbox', { name: 'invoke', exact: true }) })
+      .filter({ has: page.getByRole('checkbox', { name: 'Invoke', exact: true }) })
       .last();
     assert.equal(await robin.count(), 1, await sharing.ariaSnapshot());
-    await robin.getByRole('checkbox', { name: 'invoke', exact: true }).check();
+    await robin.getByRole('checkbox', { name: 'Invoke', exact: true }).check();
     await page.getByRole('button', { name: 'Save sharing', exact: true }).click();
     await page.getByText('Administration saved.', { exact: true }).waitFor();
     assert.equal(shares.length, 1);

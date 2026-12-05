@@ -11,7 +11,6 @@ import { Skeleton, SkeletonGroup } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import {
-  ArrowRightIcon,
   BoxIcon,
   BuildingIcon,
   ChartLineIcon,
@@ -310,7 +309,6 @@ function PublicPackageBrowser({ packages }: { packages: PublicPackage[] }) {
                     entries.length > sectionSize && (
                       <Button variant="ghost" size="sm" onClick={() => setCategory(value)}>
                         See all {entries.length}
-                        <ArrowRightIcon data-icon="inline-end" aria-hidden="true" />
                       </Button>
                     )
                   }
@@ -423,9 +421,8 @@ function PublicPackageCard({ entry, featured }: { entry: PublicPackage; featured
           </div>
         </div>
       </CardContent>
-      <div className="mt-auto flex items-center justify-between gap-2 px-4 text-xs text-muted-foreground">
+      <div className="mt-auto flex items-center gap-2 px-4 text-xs text-muted-foreground">
         <span className="truncate">{entry.category}</span>
-        <span className="shrink-0 tabular-nums">v{entry.version}</span>
       </div>
     </Card>
   );

@@ -611,11 +611,17 @@ export function Records({
   };
   const header = (field: TableDefinition['definition']['fields'][number]) => {
     const direction = sortOf(field.id);
+    const align = field.kind === 'numeric' ? 'right' : 'left';
     if (!sortable(queryDefinition(table.definition).fields.find(item => item.id === field.id)!))
-      return <TableHead key={field.id}>{field.label}</TableHead>;
+      return (
+        <TableHead key={field.id} align={align}>
+          {field.label}
+        </TableHead>
+      );
     return (
       <TableSortHead
         key={field.id}
+        align={align}
         sorted={direction ?? false}
         clearsOnDescending
         disabled={locked || editing}
@@ -688,7 +694,7 @@ export function Records({
                   </div>
                 </TableCell>
                 {gridColumns.map(field => (
-                  <TableCell key={field.id}>
+                  <TableCell key={field.id} align={field.kind === 'numeric' ? 'right' : 'left'}>
                     <InlineCell
                       field={field}
                       record={record}
@@ -858,7 +864,7 @@ export function Records({
             <h2
               tabIndex={-1}
               aria-live={!summary && filtered ? 'polite' : undefined}
-              className="text-sm font-medium tabular-nums"
+              className="text-sm tabular-nums text-muted-foreground"
             >
               {summary || groupProblem ? 'Summary' : total || (systemKind === 'workspace-members' ? 'Members' : 'Rows')}
             </h2>

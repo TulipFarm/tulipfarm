@@ -28,7 +28,8 @@ type ImportNavigation = {
 export function ImportSkillForm({
   initialUrl = '',
   onOpen,
-}: { initialUrl?: string } & Pick<ImportNavigation, 'onOpen'>) {
+  titled = true,
+}: { initialUrl?: string; titled?: boolean } & Pick<ImportNavigation, 'onOpen'>) {
   const { workspace } = workspaceRoute.useRouteContext();
   const navigate = useNavigate();
   const api = useMemo(() => skillImportApi(workspace.id), [workspace.id]);
@@ -64,7 +65,7 @@ export function ImportSkillForm({
   const busy = write.state.kind === 'sending' || write.state.kind === 'uncertain';
   return (
     <section aria-label="Import skill" className="min-w-0 space-y-4 border-b pb-6">
-      <h2 className="text-base font-medium">Import skill</h2>
+      {titled && <h2 className="text-base font-medium">Import skill</h2>}
       <Form
         disabled={busy}
         onSubmit={() => {
@@ -105,7 +106,7 @@ export function ImportSkillForm({
               state: busy ? { kind: 'busy' } : { kind: 'ready' },
             }}
             error={error ? 'Fix the source URL to continue.' : undefined}
-            note="You choose what to install. Safety review uses workspace Credits."
+            note="You choose what to install. Safety review uses workspace credits."
           >
             {!error && (
               <WriteFeedback
@@ -135,7 +136,7 @@ export function ImportSkillPage() {
             link: <Link to="/$workspaceSlug/skills" params={{ workspaceSlug: workspace.slug }} />,
           }}
         />
-        <ImportSkillForm />
+        <ImportSkillForm titled={false} />
       </PageContent>
     </div>
   );
@@ -374,7 +375,7 @@ function ImportReview({
                     ? { kind: 'blocked', reason: 'Choose between 1 and 16 skills.' }
                     : { kind: 'ready' },
               }}
-              note="Review uses normal workspace Credits."
+              note="Review uses normal workspace credits."
             />
           </div>
         </Form>
@@ -591,7 +592,7 @@ function ImportReview({
         <StatePanel
           kind="success"
           title="Already up to date"
-          description="The source package has the same files. No review Credits were used and no saved revision changed."
+          description="The source package has the same files. No review credits were used and no saved revision changed."
         >
           {view.input.target && (
             <Button

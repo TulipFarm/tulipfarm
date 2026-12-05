@@ -182,6 +182,15 @@
   border: 0;
   background: transparent;
 }
+.calendar-entry[data-time-kind='point'][data-compact='true'] {
+  align-items: flex-start;
+  line-height: 15px;
+}
+.calendar-entry[data-time-kind='point'][data-compact='true'] .calendar-entry-title {
+  display: -webkit-box;
+  white-space: normal;
+  text-overflow: clip;
+}
 .calendar-event-position[data-short='true'] .calendar-entry {
   flex-direction: column;
   align-items: stretch;
@@ -269,6 +278,7 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  overflow-anchor: none;
   scrollbar-gutter: stable;
 }
 .calendar-time-content {
@@ -307,13 +317,6 @@
   padding: 8px;
   font-size: 11px;
   color: var(--foreground-secondary);
-}
-.calendar-runs-label > span {
-  display: block;
-  margin-top: 2px;
-  font-size: 10px;
-  line-height: 13px;
-  color: var(--muted-foreground);
 }
 .calendar-runs-day {
   min-width: 0;
@@ -753,8 +756,7 @@
     align-self: center;
     padding: 0;
   }
-  .calendar-runs-expanded,
-  .calendar-runs-label > span {
+  .calendar-runs-expanded {
     display: none;
   }
   .calendar-runs-label {

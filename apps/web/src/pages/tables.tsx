@@ -5,6 +5,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { CreateInChatSample, StatePanel } from '@tulipfarm/sprout/state-panel';
+import { SampleTable, SampleText, SampleWindow } from '@tulipfarm/sprout/state-sample';
 import { TableDetail } from '@/features/tables/tables';
 import { TaskBoard, TaskBoardSkeleton } from '@/features/task-board/task-board';
 import { canonicalTaskKey } from '@/features/task-board/task-api';
@@ -148,9 +149,13 @@ function SchemaInChat({ tableId }: { tableId?: string }) {
       <StatePanel
         kind="empty"
         icon={ChatIcon}
-        title="Build tables in chat"
-        description="Describe the fields and changes you need to the built-in assistant. Review the exact schema and row effects in your chat before approving execution."
-        sample={<CreateInChatSample />}
+        title={tableId ? 'Change fields in chat' : 'Build tables in chat'}
+        description={
+          tableId
+            ? 'Tell the built-in assistant which fields to add, rename, or remove. Review the exact changes and their effect on existing rows in your chat before approving.'
+            : 'Describe the fields and changes you need to the built-in assistant. Review the exact schema and row effects in your chat before approving execution.'
+        }
+        sample={tableId ? <EditFieldsSample /> : <CreateInChatSample />}
       >
         <Button
           nativeButton={false}
@@ -167,5 +172,27 @@ function SchemaInChat({ tableId }: { tableId?: string }) {
         </Button>
       </StatePanel>
     </PageContent>
+  );
+}
+
+function EditFieldsSample() {
+  return (
+    <SampleWindow icon={ChatIcon} trail={['New chat']}>
+      <div className="sprout-state-panel-samples-chat">
+        <p className="sprout-state-panel-samples-bubble">Add a renewal date to this table and make region required.</p>
+        <p className="sprout-state-panel-samples-reply">
+          I’ll change these fields. Existing rows keep their values. Review the changes before approving.
+        </p>
+        <div className="sprout-state-panel-samples-schema">
+          <SampleTable
+            columns={[{ label: 'Field', size: 'lg' }, { label: 'Change' }]}
+            rows={[
+              [<SampleText tone="strong">Renewal date</SampleText>, <SampleText tone="muted">Add date</SampleText>],
+              [<SampleText tone="strong">Region</SampleText>, <SampleText tone="muted">Make required</SampleText>],
+            ]}
+          />
+        </div>
+      </div>
+    </SampleWindow>
   );
 }

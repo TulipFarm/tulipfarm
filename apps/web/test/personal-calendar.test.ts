@@ -137,27 +137,27 @@ test('now and next use real time boundaries, selected items and local all-day da
 test('compact event times retain noon, midnight and zone distinctions', () => {
   assert.equal(
     compactItemTime(meeting('planning', '2026-10-05T09:30:00Z', '2026-10-05T10:30:00Z'), 'UTC'),
-    '9:30–10:30a',
+    '9:30–10:30 AM',
   );
   assert.equal(
     compactItemTime(meeting('noon', '2026-10-05T11:30:00Z', '2026-10-05T12:15:00Z'), 'UTC'),
-    '11:30a–12:15p',
+    '11:30 AM–12:15 PM',
   );
   assert.equal(
     compactItemTime(meeting('late', '2026-10-05T23:30:00Z', '2026-10-06T00:15:00Z'), 'UTC'),
-    '11:30p–12:15a',
+    '11:30 PM–12:15 AM',
   );
   assert.equal(
     compactItemTime(meeting('local', '2026-10-05T03:30:00Z', '2026-10-05T04:30:00Z'), 'Asia/Kolkata'),
-    '9–10a',
+    '9–10 AM',
   );
   assert.equal(
     compactItemTime(meeting('narrow', '2026-10-05T11:30:00Z', '2026-10-05T12:15:00Z'), 'UTC', true),
-    '11:30a',
+    '11:30 AM',
   );
   assert.equal(
     compactItemTime({ ...meeting('run', '', ''), time: { kind: 'point', at: '2026-10-05T09:00:00Z' } }, 'UTC'),
-    '9a',
+    '9 AM',
   );
   assert.equal(
     compactItemTime(

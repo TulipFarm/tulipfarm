@@ -31,7 +31,7 @@ export const importErrors: Record<string, string> = {
   'package-unavailable': 'The package is unavailable. Check the source and prepare it again.',
   'runtime-unavailable':
     'The isolated script runner is unavailable. Ask a workspace operator to check it, then retry this decision.',
-  'credits-unavailable': 'The safety review needs more Credits. Check workspace Credits, then start a new review.',
+  'credits-unavailable': 'The safety review needs more credits. Check workspace credits, then start a new review.',
 };
 export const skillDraftErrors: Record<string, string> = {
   ...importErrors,

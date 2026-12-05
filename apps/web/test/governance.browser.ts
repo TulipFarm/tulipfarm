@@ -276,7 +276,7 @@ try {
   readDelay = 400;
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await page.getByRole('heading', { name: 'No teams yet' }).waitFor();
-  await page.getByRole('button', { name: 'Create a team', exact: true }).first().click();
+  await page.getByRole('button', { name: 'New team', exact: true }).first().click();
   await teamName.fill('Operations');
   workspaceReadStatus = 503;
   const focusRead = page.waitForResponse(response => new URL(response.url()).pathname === '/v1/workspaces/acme');
@@ -321,7 +321,7 @@ try {
   const operations = snapshot.teams[0];
 
   await page.getByRole('link', { name: 'Teams', exact: true }).first().click();
-  await page.getByRole('button', { name: 'Create a team', exact: true }).click();
+  await page.getByRole('button', { name: 'New team', exact: true }).click();
   assert.equal(await teamName.inputValue(), '', 'a new dialog starts empty');
   const slowRefresh = { started: Promise.withResolvers(), release: Promise.withResolvers() };
   heldRead = slowRefresh;
@@ -348,7 +348,7 @@ try {
   assert.equal(teamAttempts.at(-1).id, uncertainAttempt.id);
   assert.equal(snapshot.teams.filter(team => team.id === uncertainAttempt.id).length, 1);
   await page.getByRole('link', { name: 'Teams', exact: true }).first().click();
-  await page.getByRole('button', { name: 'Create a team', exact: true }).click();
+  await page.getByRole('button', { name: 'New team', exact: true }).click();
   await teamName.fill('Finance');
   await createTeam.click();
   await page.getByRole('heading', { name: 'Finance', exact: true }).waitFor();

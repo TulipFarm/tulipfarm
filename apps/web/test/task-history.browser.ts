@@ -122,7 +122,7 @@ test(
       await captureBuilderScreenshot(page, 'tasks-before-return');
       await page.getByRole('link', { name: names[2], exact: true }).click();
       await page.getByRole('heading', { name: names[2], exact: true }).waitFor();
-      await page.getByRole('link', { name: 'Back to my tasks', exact: true }).click();
+      await page.getByRole('link', { name: 'Agent runs', exact: true }).click();
       await page.getByRole('link', { name: names[0], exact: true }).waitFor();
       const rows = page.getByRole('row').filter({ has: page.getByRole('link') });
       assert.ok((await rows.first().innerText()).includes(names[0]));

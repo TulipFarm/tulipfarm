@@ -93,11 +93,11 @@ function ExplorerSession({
   const revision = root.data?.revision ?? '';
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 pb-3">
         <div className="min-w-0 truncate text-xs text-muted-foreground">
           {revision ? (
             <>
-              Accepted revision <code title={revision}>{revision.slice(0, 12)}</code>
+              Saved version <code title={revision}>{revision.slice(0, 12)}</code>
             </>
           ) : (
             'Soul repository'
@@ -114,7 +114,7 @@ function ExplorerSession({
         <StatePanel
           kind="unavailable"
           title="Soul changed"
-          description="The saved revision or your file access changed. Refresh before opening another file."
+          description="The saved version or your file access changed. Refresh before opening another file."
         >
           <Button onClick={refresh}>Refresh Soul</Button>
         </StatePanel>
@@ -133,7 +133,7 @@ function ExplorerSession({
           <FileExplorer files={files} label="Soul" />
         </div>
       )}
-      <p className="border-t px-4 py-3 text-xs text-muted-foreground">
+      <p className="pt-3 text-xs text-muted-foreground">
         Read-only saved files, not live state or table rows. Only supported files you can access are shown.
       </p>
     </div>

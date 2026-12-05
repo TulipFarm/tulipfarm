@@ -208,10 +208,18 @@ function triggerFacts(trigger: Trigger, labels: WorkflowLabels): WorkflowStepDet
   }
   return facts;
 }
+export function keyLabel(key: string) {
+  const words = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .toLowerCase();
+  return words ? words[0]!.toUpperCase() + words.slice(1) : key;
+}
 function stepFacts(step: Step, labels: WorkflowLabels): WorkflowStepDetails['facts'] {
   const fields = (values: Record<string, WorkflowValue>, table = false) =>
     Object.entries(values).map(([id, value]) => ({
-      label: table ? (labels.fields?.[id] ?? 'Unavailable field') : id,
+      label: table ? (labels.fields?.[id] ?? 'Unavailable field') : keyLabel(id),
       value: describeValue(value),
     }));
   switch (step.kind) {
@@ -228,7 +236,7 @@ function stepFacts(step: Step, labels: WorkflowLabels): WorkflowStepDetails['fac
       return [
         { label: 'Input', value: describeValue(step.input) },
         ...Object.entries(step.questions).map(([key, question]) => ({
-          label: key,
+          label: keyLabel(key),
           value: question.question,
         })),
       ];

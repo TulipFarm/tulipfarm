@@ -233,15 +233,15 @@ try {
       buttons.map(button => button.getBoundingClientRect().height),
     );
     assert.ok(
-      chipHeights.every(height => height >= 44) && chipHeights[0] >= Math.max(...chipHeights.slice(1)),
-      `Cards keep touch targets and the featured card is the tallest: ${chipHeights}`,
+      chipHeights.every(height => height >= 44) && chipHeights.slice(0, 3).every(height => height === chipHeights[0]),
+      `Cards keep touch targets and the task cards share one height: ${chipHeights}`,
     );
     await shot('recommendations');
 
     {
       recommendations = { status: 200, json: { ...dynamic, status: 'pending', version: 2 } };
       await emit('changed', 2);
-      await page.getByText('New recommendations are waiting for a background update.').waitFor();
+      await page.getByText('Fresh suggestions are on the way.').waitFor();
       assert.equal(
         await region.getByRole('button', { name: /Triage my unread email/ }).count(),
         1,
@@ -250,11 +250,11 @@ try {
       await shot('pending');
       recommendations = { status: 200, json: { ...dynamic, status: 'budget-paused', version: 2 } };
       await emit('changed', 2);
-      await page.getByText('Background updates are paused at the platform spending limit.').waitFor();
+      await page.getByText('Suggestions stopped refreshing at the platform spending limit.').waitFor();
       await shot('budget-paused');
       recommendations = { status: 200, json: { ...dynamic, status: 'failed', version: 2 } };
       await emit('changed', 2);
-      await page.getByText('The background update failed. You can still use the prompts below.').waitFor();
+      await page.getByText("Suggestions couldn't refresh. The ones below still work.").waitFor();
       recommendations = {
         status: 200,
         json: {
@@ -288,7 +288,7 @@ try {
       await shot('invalidated');
       holdReads = false;
       for (const release of waitingReads.splice(0)) release();
-      await page.getByText('New recommendations are waiting for a background update.').waitFor();
+      await page.getByText('Fresh suggestions are on the way.').waitFor();
       assert.equal(
         await region.getByRole('button', { name: /customer emails/ }).count(),
         0,

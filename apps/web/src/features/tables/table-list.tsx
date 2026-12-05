@@ -70,7 +70,6 @@ export function TableList({
           <ToggleGroup
             aria-label="Show tables"
             variant="outline"
-            size="sm"
             spacing={0}
             value={[shelf]}
             onValueChange={value => {

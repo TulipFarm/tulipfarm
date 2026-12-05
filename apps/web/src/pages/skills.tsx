@@ -3,12 +3,20 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { workspaceRoute, skillDetailRoute } from '@/router';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
+import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { SearchField } from '@tulipfarm/sprout/search-field';
 import { SkillsSample, StatePanel } from '@tulipfarm/sprout/state-panel';
 import { DataList, DataListCell, DataListLink, DataListRow, DataListSecondary } from '@/components/data-list';
-import { AddIcon, BookOpenIcon } from '@tulipfarm/icons';
+import { AddIcon, BookOpenIcon, ChevronDownIcon } from '@tulipfarm/icons';
+import { Badge } from '@tulipfarm/sprout/badge';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@tulipfarm/sprout/dropdown-menu';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { Disclosure } from '@/components/disclosure';
 import { ReadFeedback, ReadError } from '@/components/read-feedback';
@@ -86,8 +94,16 @@ const skillViews = new Map<string, SkillListView>();
 const headingFocus = new Set<string>();
 const catalogKey = (userId: string, workspaceId: string) => `${userId}/${workspaceId}/skills`;
 
+const skillStatus = {
+  enabled: { label: 'Enabled', variant: 'success' },
+  disabled: { label: 'Disabled', variant: 'secondary' },
+  'needs-review': { label: 'Needs review', variant: 'warning' },
+  archived: { label: 'Archived', variant: 'secondary' },
+} as const;
+
 export function SkillsPage() {
   const { workspace, user } = workspaceRoute.useRouteContext();
+  const navigate = useNavigate();
   const api = useSkillApi(workspace.id);
   const key = catalogKey(user.id, workspace.id);
   const pages = useCatalogNavigation(key);
@@ -124,16 +140,22 @@ export function SkillsPage() {
           onChange={pages.setSearch}
         />
         <div className="flex min-w-0 flex-wrap gap-2">
-          <Button
-            variant="outline"
-            nativeButton={false}
-            render={<Link to="/$workspaceSlug/skills/new" params={{ workspaceSlug: workspace.slug }} />}
-          >
-            Create manually
-          </Button>
-          <Button variant="outline" onClick={() => setImportOpen(true)}>
-            Import skill
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="outline" />}>
+              More ways to add
+              <ChevronDownIcon size="md" aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" size="menu">
+              <DropdownMenuItem
+                onClick={() =>
+                  void navigate({ to: '/$workspaceSlug/skills/new', params: { workspaceSlug: workspace.slug } })
+                }
+              >
+                Create manually
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setImportOpen(true)}>Import skill</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             nativeButton={false}
             aria-description="Opens a chat with Bud"
@@ -150,25 +172,23 @@ export function SkillsPage() {
           </Button>
         </div>
       </div>
-      <div className="flex gap-1">
-        <Button
-          ref={activeToggle}
-          variant={archived ? 'ghost' : 'secondary'}
-          aria-label="Active skills"
-          aria-pressed={!archived}
-          onClick={() => show('visible')}
-        >
+      <ToggleGroup
+        aria-label="Skill status"
+        variant="outline"
+        spacing={0}
+        value={[archived ? 'archived' : 'visible']}
+        onValueChange={value => {
+          const next = value[0];
+          if ((next === 'visible' || next === 'archived') && (next === 'archived') !== archived) show(next);
+        }}
+      >
+        <ToggleGroupItem ref={activeToggle} value="visible" aria-label="Active skills">
           Active
-        </Button>
-        <Button
-          variant={archived ? 'secondary' : 'ghost'}
-          aria-label="Archived skills"
-          aria-pressed={archived}
-          onClick={() => show('archived')}
-        >
+        </ToggleGroupItem>
+        <ToggleGroupItem value="archived" aria-label="Archived skills">
           Archived
-        </Button>
-      </div>
+        </ToggleGroupItem>
+      </ToggleGroup>
       {importOpen && <ImportSkillForm />}
       <SkillRead state={read.state} refresh={read.refresh}>
         {data => (
@@ -200,14 +220,7 @@ export function SkillsPage() {
                       </DataListCell>
                       <DataListSecondary>{skill.source}</DataListSecondary>
                       <DataListCell>
-                        {
-                          {
-                            enabled: 'Enabled',
-                            disabled: 'Disabled',
-                            'needs-review': 'Needs review',
-                            archived: 'Archived',
-                          }[skill.status]
-                        }
+                        <Badge variant={skillStatus[skill.status].variant}>{skillStatus[skill.status].label}</Badge>
                       </DataListCell>
                     </DataListRow>
                   ))}
@@ -308,11 +321,11 @@ function SkillPage({ id }: { id: string }) {
   return (
     <PageContent>
       <PageHeader
-        back={{
-          label: 'Back to skills',
+        parent={{
+          label: 'Skills',
           link: <Link to="/$workspaceSlug/skills" params={{ workspaceSlug: workspace.slug }} />,
         }}
-        title="Workspace skill"
+        title={read.state.kind === 'ready' ? read.state.data.definition.name : 'Skill'}
       />
       {deleted ? (
         <p role="status">Skill deleted.</p>
@@ -479,28 +492,24 @@ function SkillContent({
               </div>
             </section>
           )}
-          <Disclosure title="Exact revision identifiers">
+          <Disclosure title="Version details">
             <dl className="space-y-3 text-sm">
               <div aria-label="Saved draft revision">
-                <dt className="font-medium">Saved draft SHA-256</dt>
+                <dt className="font-medium">Saved draft fingerprint</dt>
                 <dd className="break-all font-mono">{management.savedRevision}</dd>
               </div>
               <div aria-label="Reviewed revision">
-                <dt className="font-medium">Reviewed SHA-256</dt>
+                <dt className="font-medium">Reviewed version fingerprint</dt>
                 <dd className="break-all font-mono">{management.activeRevision ?? 'Not reviewed'}</dd>
               </div>
             </dl>
           </Disclosure>
-          <p className="text-sm text-muted-foreground">
-            Review applies to this exact saved revision. Existing agents keep their selected revision. Disabling blocks
-            every revision of this skill.
+          <p className="max-w-prose text-sm text-muted-foreground">
+            Reviewing approves this saved version for people with use access. It doesn't activate an agent or share the
+            skill. Existing agents keep the version they use, and disabling blocks every version.
           </p>
           {detail.canReview ? (
             <>
-              <p>
-                Review the saved procedure above. Enabling makes reviewed revisions reusable by people with explicit use
-                access. It does not activate an agent or share the skill.
-              </p>
               <div className="flex flex-wrap gap-2">
                 <Button
                   disabled={

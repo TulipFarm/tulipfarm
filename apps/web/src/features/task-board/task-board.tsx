@@ -227,7 +227,6 @@ export function TaskBoard({
       <div className="flex flex-wrap items-center gap-3">
         <ToggleGroup
           variant="outline"
-          size="sm"
           spacing={0}
           value={[show]}
           onValueChange={value => {

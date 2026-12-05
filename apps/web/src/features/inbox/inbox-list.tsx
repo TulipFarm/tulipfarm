@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
+import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { TableRequestError } from '@/features/tables/request-state';
 import { tableApi } from '@/features/tables/api';
@@ -94,10 +95,14 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
   const { items } = read.state.data;
   return (
     <section aria-label="Inbox" className="mx-auto w-full max-w-3xl space-y-4 overflow-auto p-6">
-      <div className="space-y-1">
-        <h1 className="text-xl font-semibold">Inbox</h1>
-        <p className="text-sm text-muted-foreground">Tasks assigned to you, agent questions, and mentions.</p>
-      </div>
+      <PageHeader
+        title="Inbox"
+        description={
+          items.length === 0 && codeRequests.length === 0
+            ? undefined
+            : 'Tasks assigned to you, agent questions, and mentions.'
+        }
+      />
       {tables.map(table => (
         <RowTitles
           key={table.tableId}

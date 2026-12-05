@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { Definition } from '@tulipfarm/workflows/contracts';
-import { ArrowUpRightIcon, BranchIcon, RefreshIcon } from '@tulipfarm/icons';
+import { BranchIcon, RefreshIcon } from '@tulipfarm/icons';
 import { ResultCard, type ResultAppAction } from '@tulipfarm/sprout/result-card';
 import { brandNames } from '@tulipfarm/sprout/brand-icon';
 import { Button } from '@tulipfarm/sprout/button';
@@ -79,7 +79,6 @@ export function WorkflowViewer({
       {onEdit && (
         <Button variant="outline" size="sm" onClick={onEdit}>
           Edit in chat
-          <ArrowUpRightIcon size="sm" aria-hidden="true" />
         </Button>
       )}
     </div>

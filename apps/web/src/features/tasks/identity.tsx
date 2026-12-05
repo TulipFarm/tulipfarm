@@ -35,7 +35,6 @@ export function TaskIdentity({ workspaceId, slug, task }: { workspaceId: string;
   return (
     <div className="grid min-w-0 grid-cols-1 gap-1">
       <DataListLink
-        tone="primary"
         render={<Link to="/$workspaceSlug/agent-tasks/$taskId" params={{ workspaceSlug: slug, taskId: task.id }} />}
       >
         {read.state.data.title}

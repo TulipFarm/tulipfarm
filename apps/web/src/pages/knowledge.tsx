@@ -3,7 +3,6 @@ import { useNavigate } from '@tanstack/react-router';
 import { Button } from '@tulipfarm/sprout/button';
 import {
   KnowledgeBase,
-  KnowledgeBaseActivity,
   KnowledgeBaseDiagram,
   KnowledgeBaseHeader,
   KnowledgeBaseSources,
@@ -14,6 +13,7 @@ import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { defaultKnowledgeProducts } from '@tulipfarm/knowledge/default-contracts';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
+import { Spinner } from '@tulipfarm/sprout/spinner';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { ReadFeedback, ReadError } from '@/components/read-feedback';
 import { integrations } from '@/features/integrations/catalog';
@@ -229,6 +229,50 @@ function workFor(source: Source, action: Action): Work {
 
 const emptyList: never[] = [];
 
+const counted = (value: number, one: string, many: string) =>
+  `${value.toLocaleString('en-US')} ${value === 1 ? one : many}`;
+
+function summaryDescription(sources: readonly Source[]) {
+  const passages = counted(
+    sources.reduce((sum, source) => sum + Math.max(0, source.chunks ?? 0), 0),
+    'passage',
+    'passages',
+  );
+  const searchable = sources.filter(source => source.status === 'connected' || source.status === 'paused').length;
+  if (sources.some(source => source.status === 'syncing' || source.status === 'queued'))
+    return 'Content is being read, split into passages, and indexed for search. Each source becomes searchable as soon as its sync finishes.';
+  if (sources.some(source => source.status === 'error') || searchable === 0) return undefined;
+  return searchable === sources.length
+    ? `Answers search ${passages} across ${counted(searchable, 'source', 'sources')} and cite the passage behind each one.`
+    : `Answers can cite ${passages}. Connect the rest to cover what your team already wrote.`;
+}
+
+function Activity({ sources }: { sources: readonly Source[] }) {
+  const linked = sources.filter(source => source.status !== 'available').length;
+  const syncing = sources.some(source => source.status === 'syncing' || source.status === 'queued');
+  const failed = sources.some(source => source.status === 'error');
+  const live = sources.some(source => source.status === 'connected' || source.status === 'paused');
+  const tone = syncing ? 'syncing' : failed ? 'attention' : live ? 'live' : 'idle';
+  const passages = sources.reduce((sum, source) => sum + Math.max(0, source.chunks ?? 0), 0);
+  return (
+    <div data-slot="knowledge-base-activity" data-tone={tone} className="sprout-knowledge-base-activity">
+      <span className="sprout-knowledge-base-activity-indicator" aria-hidden="true">
+        {syncing ? <Spinner size="sm" aria-hidden="true" /> : <span className="sprout-knowledge-base-activity-dot" />}
+      </span>
+      <span className="sprout-knowledge-base-activity-text">
+        <span className="sprout-knowledge-base-activity-label">
+          {syncing ? 'Indexing' : failed ? 'Needs attention' : live ? 'Live' : 'Idle'}
+        </span>
+        {linked > 0 && (
+          <span>
+            {counted(passages, 'passage', 'passages')} from {counted(linked, 'source', 'sources')}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
 function useManual<T extends Manual>(keys: string[], load: (signal: AbortSignal) => Promise<{ items: T[] }>): T[] {
   const read = useFeatureRead({
     key: [...keys, 'list'],
@@ -296,14 +340,14 @@ function KnowledgePanel({
     <div className="space-y-4">
       <CommandFeedback state={command.state} retry={command.retry} />
       <KnowledgeBase sources={sources}>
-        <KnowledgeBaseHeader subtitle="Your automatic Knowledge" />
+        <KnowledgeBaseHeader subtitle="Synced from your connected apps" />
         {sources.some(source => (source.chunks ?? 0) > 0) && (
           <KnowledgeBaseDiagram>
-            <KnowledgeBaseActivity />
+            <Activity sources={sources} />
           </KnowledgeBaseDiagram>
         )}
         {sources.some(source => (source.chunks ?? 0) > 0) && (
-          <KnowledgeBaseSummary>
+          <KnowledgeBaseSummary description={summaryDescription(sources)}>
             <Button
               size="sm"
               variant="outline"
@@ -334,7 +378,7 @@ export default function KnowledgePage() {
   return (
     <PageContent>
       <PageHeader title="Knowledge" description="Your notes, files, and connected sources." />
-      <ReadResult state={entries.state} label="your Knowledge" retry={entries.refresh}>
+      <ReadResult state={entries.state} label="your knowledge" retry={entries.refresh}>
         {items => (
           <KnowledgeLibrary
             workspaceId={workspace.id}
@@ -351,26 +395,26 @@ export default function KnowledgePage() {
       <ReadFeedback
         state={read.state}
         loading={
-          <div role="status" aria-label="Loading Knowledge" className="space-y-4 py-2">
+          <div role="status" aria-label="Loading knowledge" className="space-y-4 py-2">
             <Skeleton />
             <Skeleton />
             <Skeleton />
-            <span className="sr-only">Loading Knowledge…</span>
+            <span className="sr-only">Loading knowledge…</span>
           </div>
         }
         unavailable={() => (
-          <StatePanel kind="error" title="Knowledge is unavailable" description="You can't view Knowledge here.">
+          <StatePanel kind="error" title="Knowledge is unavailable" description="You can’t view knowledge here.">
             {null}
           </StatePanel>
         )}
-        errorTitle="Could not load Knowledge"
+        errorTitle="Could not load knowledge"
         retry={
           <Button variant="outline" onClick={() => void read.refresh()}>
             Try again
           </Button>
         }
         refreshError={message => <ReadError message={message} />}
-        refreshing="Refreshing Knowledge…"
+        refreshing="Refreshing knowledge…"
       >
         {data => <KnowledgePanel workspaceId={workspace.id} slug={workspace.slug} items={data.items} />}
       </ReadFeedback>
