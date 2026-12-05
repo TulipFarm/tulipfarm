@@ -22,7 +22,7 @@ export type SocialPublisherOptions = {
 };
 
 const pageSize = 10;
-const refreshIntervalMs = 60_000;
+const refreshIntervalMs = 300_000;
 
 function socialCallbackUrl(env: NodeJS.ProcessEnv) {
   const origin = env.BETTER_AUTH_URL ?? (env.NODE_ENV === 'production' ? undefined : 'http://localhost:3001');
@@ -69,10 +69,12 @@ export function createSocialPublisherComposition(options: SocialPublisherOptions
     return null;
   }
   const { accounts, publisher } = services;
-  const publishJob = createBackgroundJob('social-publisher', 15);
-  const refreshJob = createBackgroundJob('social-refresh', 60);
+  const publishJob = createBackgroundJob('social-publisher', 60);
+  const refreshJob = createBackgroundJob('social-refresh', 300);
   let running: Promise<void> | undefined;
   let refreshedAt = 0;
+  let sweepCursor: string | null = null;
+  let refreshCursor: string | null = null;
 
   async function everyWorkspace(each: (workspaceId: string) => Promise<unknown>, label: string) {
     const failures: unknown[] = [];
@@ -91,22 +93,60 @@ export function createSocialPublisherComposition(options: SocialPublisherOptions
     }
     if (failures.length) throw new AggregateError(failures, `${label} incomplete`);
   }
-  const sweep = () => everyWorkspace(workspaceId => publisher.sweep(workspaceId), 'Social publish sweep');
-  const refresh = () => everyWorkspace(workspaceId => accounts.refreshDue(workspaceId), 'Social refresh sweep');
+
+  async function onePage(
+    cursor: string | null,
+    setCursor: (next: string | null) => void,
+    each: (workspaceId: string) => Promise<unknown>,
+    label: string,
+  ) {
+    const failures: unknown[] = [];
+    const page = await options.discover(cursor);
+    for (const workspaceId of page) {
+      try {
+        await each(workspaceId);
+      } catch (error) {
+        if (!workspaceSchemaPending(error)) failures.push(error);
+      }
+    }
+    setCursor(page.length < pageSize ? null : page.at(-1)!);
+    if (failures.length) throw new AggregateError(failures, `${label} incomplete`);
+  }
+
+  const sweepAll = () => everyWorkspace(workspaceId => publisher.sweep(workspaceId), 'Social publish sweep');
+  const refreshAll = () => everyWorkspace(workspaceId => accounts.refreshDue(workspaceId), 'Social refresh sweep');
+  const sweepPage = () =>
+    onePage(
+      sweepCursor,
+      next => {
+        sweepCursor = next;
+      },
+      workspaceId => publisher.sweep(workspaceId),
+      'Social publish sweep',
+    );
+  const refreshPage = () =>
+    onePage(
+      refreshCursor,
+      next => {
+        refreshCursor = next;
+      },
+      workspaceId => accounts.refreshDue(workspaceId),
+      'Social refresh sweep',
+    );
 
   function tick(force = false) {
     if (running) return running;
     const refreshing = force || Date.now() - refreshedAt >= refreshIntervalMs;
     if (refreshing) refreshedAt = Date.now();
     running = (async () => {
-      if (refreshing) await refreshJob.run(refresh).catch(() => undefined);
-      await publishJob.run(sweep).catch(() => undefined);
+      if (refreshing) await refreshJob.run(force ? refreshAll : refreshPage).catch(() => undefined);
+      await publishJob.run(force ? sweepAll : sweepPage).catch(() => undefined);
     })().finally(() => {
       running = undefined;
     });
     return running;
   }
-  const timer = setInterval(() => void tick(), options.intervalMs ?? 15_000);
+  const timer = setInterval(() => void tick(), options.intervalMs ?? 60_000);
   timer.unref();
   tick();
   return {

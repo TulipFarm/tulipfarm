@@ -189,9 +189,9 @@ async function run() {
         ? createObjectCleanupSweep(coreResources.runtime, chatObjects)
         : undefined);
       const translations = createTableSearchSweep(coreResources.runtime, coreResources.readyTaskWorkspaces);
-      const cleanupJob = cleanup ? createBackgroundJob('object-cleanup', 60) : undefined;
-      const searchJob = createBackgroundJob('table-search', 60);
-      const namesJob = createBackgroundJob('table-names', 60);
+      const cleanupJob = cleanup ? createBackgroundJob('object-cleanup', 300) : undefined;
+      const searchJob = createBackgroundJob('table-search', 300);
+      const namesJob = createBackgroundJob('table-names', 300);
       const nameResources = coreResources;
       let namesCursor: string | null = null;
       const nameSweep = async () => {
@@ -212,7 +212,7 @@ async function run() {
         if (!workspaces.length) namesCursor = null;
         if (failures.length) throw new AggregateError(failures, 'Table name conversion sweep failed');
       };
-      const secretsJob = createBackgroundJob('secrets-expiry', 60);
+      const secretsJob = createBackgroundJob('secrets-expiry', 300);
       const secretsSweep = createSecretsSweep(coreResources.runtime, coreResources.readyTaskWorkspaces);
       sweepTelemetry.push(searchJob, namesJob, secretsJob, ...(cleanupJob ? [cleanupJob] : []));
       const sweep = () => {
@@ -235,7 +235,7 @@ async function run() {
           importSweep = undefined;
         });
       };
-      importTimer = setInterval(sweep, 60_000);
+      importTimer = setInterval(sweep, 300_000);
       importTimer.unref();
       sweep();
       const sweepHosted = createWorkspaceMcpHostedSweep(coreResources.runtime);

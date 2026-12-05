@@ -15,7 +15,7 @@ export function createAgentLessonComposition(options: {
     model: meteredLessonModel({ runtime: options.runtime, environment, eligible: catalogEligibility(environment) }),
     learned: learnedKnowledge(options.runtime),
   });
-  const job = createBackgroundJob('agent-lessons', 30);
+  const job = createBackgroundJob('agent-lessons', 120);
   let after: string | null = null;
   let running: Promise<void> | undefined;
 
@@ -43,7 +43,7 @@ export function createAgentLessonComposition(options: {
         running = undefined;
       });
   }
-  const timer = setInterval(tick, 30_000);
+  const timer = setInterval(tick, 120_000);
   timer.unref();
   return {
     async close() {
