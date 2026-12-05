@@ -323,6 +323,7 @@ export async function configureStorageReleaseLogin(
     }
     await transaction.query(`GRANT SELECT ON app.workspaces TO ${role}`);
     await transaction.query(`GRANT UPDATE (soul_commit, soul_bucket, soul_key, ready_at) ON app.workspaces TO ${role}`);
+    await transaction.query(`GRANT SELECT (id, name, email) ON app.users TO ${role}`);
     await transaction.query(`GRANT SELECT, UPDATE ON app.workspace_storage TO ${role}`);
     await transaction.query(`GRANT SELECT, INSERT ON app.workspace_storage_operations TO ${role}`);
     await transaction.query(`GRANT USAGE, CREATE ON SCHEMA database_management TO ${role}`);
