@@ -52,6 +52,19 @@ export const codingRunCallSchema = z.strictObject({
     .describe(
       "Login of one of the person's own GitHub accounts to clone with. Omit to use their first account turned on for coding.",
     ),
+  pullRequest: z
+    .boolean()
+    .optional()
+    .describe(
+      'When true in a task run, commits changes to a new branch (forking the repository automatically if the account lacks direct push access) and opens a pull request.',
+    ),
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(256)
+    .optional()
+    .describe('Optional pull request title when pullRequest is true. Defaults to the first line of task.'),
 });
 export type CodingRunCall = z.infer<typeof codingRunCallSchema>;
 
@@ -60,12 +73,25 @@ export const taskCodingRunResultSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('github-account-required'), instruction: z.string() }),
   z.strictObject({ status: z.literal('plan-changed'), message: z.string() }),
   z.strictObject({
-    status: z.enum(['completed', 'failed', 'timed-out', 'cancelled', 'clone-failed']),
+    status: z.enum([
+      'completed',
+      'failed',
+      'timed-out',
+      'cancelled',
+      'clone-failed',
+      'push-failed',
+      'pull-request-failed',
+    ]),
     exitCode: z.number().int().optional(),
     message: z.string(),
     files: z.array(z.string()),
     diff: z.string(),
     diffTruncated: z.boolean(),
+    branch: z.string().max(255).nullable().optional(),
+    pullRequest: z
+      .strictObject({ number: z.number().int().positive(), url: z.string().max(2048) })
+      .nullable()
+      .optional(),
     log: z.string().optional(),
   }),
 ]);

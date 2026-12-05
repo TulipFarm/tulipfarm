@@ -31,6 +31,7 @@ import {
   subscriptionsFromEnvironment,
   type PlanCredentials,
 } from './member-plans.ts';
+import { canPushRepository, ensureFork, firstLine, openPullRequest } from './workflow-coding-steps.ts';
 
 export type ChatCodingRuns = CodingRuns & { resume: ResumeCodingRun };
 export type CodingRunsFactory = (runtime: ConversationRuntime) => ChatCodingRuns | undefined;
@@ -176,6 +177,26 @@ export function createCodingRunActivities(
           });
           return;
         }
+        const branch = input.call.pullRequest ? `tulipfarm/${input.call.agent}-${input.callId.slice(0, 8)}` : null;
+        let fork: { fullName: string; owner: string } | null = null;
+        if (branch) {
+          const directPush = await canPushRepository(account.token, input.call.repository).catch(() => false);
+          if (!directPush) {
+            fork = await ensureFork(account.token, input.call.repository).catch(() => null);
+            if (!fork) {
+              await settleTask(input, {
+                status: 'push-failed',
+                message: 'Could not fork the repository to open a pull request.',
+                files: [],
+                diff: '',
+                diffTruncated: false,
+                branch: null,
+                pullRequest: null,
+              });
+              return;
+            }
+          }
+        }
         const outcome = await runCodingJob(
           backend,
           configuration,
@@ -189,9 +210,52 @@ export function createCodingRunActivities(
             model: input.call.model ?? null,
             planToken: plan.token,
             githubToken: account.token,
+            ...(branch
+              ? {
+                  push: {
+                    branch,
+                    name: account.login,
+                    email: `${account.login}@users.noreply.github.com`,
+                    message: input.call.title ?? firstLine(input.call.task),
+                    ...(fork ? { repository: fork.fullName } : {}),
+                  },
+                }
+              : {}),
           },
           context.cancellationSignal,
         );
+        if (branch && outcome.status === 'completed' && outcome.pushed && outcome.base) {
+          const body = [
+            Array.from(outcome.message).slice(0, 60000).join('') || 'A coding agent made these changes.',
+            '',
+            '---',
+            'Opened by a TulipFarm coding agent.',
+          ].join('\n');
+          const pullRequest = await openPullRequest(
+            account.token,
+            { repository: input.call.repository, prompt: input.call.task, title: input.call.title ?? null },
+            branch,
+            outcome.base,
+            body,
+            fork?.owner,
+          ).catch(() => null);
+          const baseResult = taskCodingRunResult(outcome, { preservePushFailed: true });
+          await settleTask(input, {
+            ...baseResult,
+            status: pullRequest ? 'completed' : 'pull-request-failed',
+            branch,
+            pullRequest,
+          });
+          return;
+        }
+        if (branch) {
+          await settleTask(input, {
+            ...taskCodingRunResult(outcome, { preservePushFailed: true }),
+            branch: outcome.pushed ? branch : null,
+            pullRequest: null,
+          });
+          return;
+        }
         await settleTask(input, taskCodingRunResult(outcome));
       } finally {
         clearInterval(heartbeat);
@@ -208,9 +272,12 @@ export function createCodingRunActivities(
   };
 }
 
-export function taskCodingRunResult(outcome: CodingJobOutcome): TaskCodingRunResult {
+export function taskCodingRunResult(
+  outcome: CodingJobOutcome,
+  options: { preservePushFailed?: boolean } = {},
+): Extract<TaskCodingRunResult, { files: string[] }> {
   const { fullDiff: _fullDiff, base: _base, pushed: _pushed, status, ...rest } = outcome;
-  return { ...rest, status: status === 'push-failed' ? 'failed' : status };
+  return { ...rest, status: status === 'push-failed' && !options.preservePushFailed ? 'failed' : status };
 }
 
 export function createCodingRunDispatcher() {

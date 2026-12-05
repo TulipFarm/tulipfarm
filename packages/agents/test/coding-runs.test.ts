@@ -337,6 +337,10 @@ test('Calls reject unsafe repositories and branches', () => {
   for (const model of ['gemini-4-neon', 'claude-sonnet-4-6', 'openai/gpt-5.3-codex', 'o4-mini:high'])
     assert.equal(parse({ model }), true, model);
   for (const model of ['', '-bad', '--model=x', 'has space', 'a;rm']) assert.equal(parse({ model }), false, model);
+  assert.equal(parse({ pullRequest: true, title: 'Add TulipFarm listing' }), true);
+  assert.equal(parse({ pullRequest: true, title: '   ' }), false);
+  assert.match(codingRunScript('claude-code'), /pushRepo=\$\{11\}/);
+  assert.match(codingRunScript('claude-code'), /target="https:\/\/github\.com\/\$pushRepo\.git"/);
 });
 
 function scriptFixture(t) {

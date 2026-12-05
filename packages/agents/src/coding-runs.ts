@@ -124,7 +124,7 @@ export function codingRunScript(agent: CodingAgent, tokenPrefix = '') {
         ]
       : [];
   return [
-    'repo=$1 task=$2 branch=$3 agent=$4 limit=$5 model=$6 push=$7 name=$8 email=$9 message=${10}',
+    'repo=$1 task=$2 branch=$3 agent=$4 limit=$5 model=$6 push=$7 name=$8 email=$9 message=${10} pushRepo=${11}',
     'work=$PWD out=$PWD/.tulipfarm-run',
     'mkdir -p "$out"',
     'export GIT_TERMINAL_PROMPT=0',
@@ -149,7 +149,9 @@ export function codingRunScript(agent: CodingAgent, tokenPrefix = '') {
     '    stage=push',
     '    git add --all >"$out/push.log" 2>&1',
     '    if git diff --cached --quiet || git -c user.name="$name" -c user.email="$email" commit --quiet --no-verify -m "$message" >>"$out/push.log" 2>&1; then',
-    '      if git push --quiet origin "HEAD:refs/heads/$push" >>"$out/push.log" 2>&1; then echo 1 >"$out/pushed"; stage=done; fi',
+    '      target=origin',
+    '      if [ -n "$pushRepo" ]; then target="https://github.com/$pushRepo.git"; fi',
+    '      if git push --quiet "$target" "HEAD:refs/heads/$push" >>"$out/push.log" 2>&1; then echo 1 >"$out/pushed"; stage=done; fi',
     '    fi',
     '  fi',
     'fi',
@@ -339,7 +341,7 @@ export type CodingJob = {
   model?: string | null;
   planToken: string;
   githubToken: string;
-  push?: { branch: string; name: string; email: string; message: string };
+  push?: { branch: string; name: string; email: string; message: string; repository?: string };
 };
 export type CodingJobOutcome = {
   status: 'completed' | 'failed' | 'timed-out' | 'cancelled' | 'clone-failed' | 'push-failed';
@@ -367,7 +369,9 @@ export async function runCodingJob(
   signal?: AbortSignal,
 ): Promise<CodingJobOutcome> {
   const agentSeconds = Math.floor(codingRunLimitMs / 1000) - Math.min(300, Math.floor(codingRunLimitMs / 4000));
-  const push = job.push ? [job.push.branch, job.push.name, job.push.email, job.push.message] : [];
+  const push = job.push
+    ? [job.push.branch, job.push.name, job.push.email, job.push.message, job.push.repository ?? '']
+    : [];
   const tokenPrefix = job.agent === 'copilot' ? copilotTokenPrefix(job.planToken) : '';
   const result = await runIsolated(
     backend,

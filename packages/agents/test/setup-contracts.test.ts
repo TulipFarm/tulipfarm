@@ -260,7 +260,11 @@ test('create agent discovery loads setup, Slack checks and publication status to
     }).success,
     true,
   );
-  assert.throws(() => previewAgentTriggerCadence({ kind: 'interval', minutes: 30 }), /task-schedule-interval/);
+  assert.throws(() => previewAgentTriggerCadence({ kind: 'interval', minutes: 15 }), /task-schedule-interval/);
+  assert.equal(
+    previewAgentTriggerCadence({ kind: 'interval', minutes: 30 }, new Date('2026-10-12T00:00:00.000Z')).nextRunAt,
+    '2026-10-12T00:30:00.000Z',
+  );
   assert.equal(
     previewAgentTriggerCadence({ kind: 'interval', minutes: 60 }, new Date('2026-10-12T00:00:00.000Z')).nextRunAt,
     '2026-10-12T01:00:00.000Z',
