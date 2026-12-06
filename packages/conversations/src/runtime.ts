@@ -3864,10 +3864,15 @@ export function createConversationExecutor(
     const grace = z.number().int().positive().parse(graceMs);
     return transaction(work.workspaceId, async tx => {
       await tx.client.query(
-        `UPDATE ${table(tx, 'tf_conversation_outbox')} o SET dispatched_at = clock_timestamp(), next_attempt_at = clock_timestamp() + CASE
-          WHEN EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_turns')} t WHERE t.id = o.turn_id AND t.status = 'waiting') THEN interval '30 seconds'
-          ELSE $4 * interval '1 millisecond' END
-        WHERE turn_id = $1 AND conversation_id = $2 AND generation = $3`,
+        `UPDATE ${table(tx, 'tf_conversation_outbox')} o
+        SET dispatched_at = clock_timestamp(),
+            next_attempt_at = clock_timestamp() + CASE
+              WHEN t.status <> 'waiting' THEN $4 * interval '1 millisecond'
+              WHEN clock_timestamp() - COALESCE(t.timing_state_since, (SELECT m.created_at FROM ${table(tx, 'tf_conversation_messages')} m WHERE m.id = t.source_message_id), clock_timestamp()) >= interval '1 hour' THEN interval '30 minutes'
+              WHEN clock_timestamp() - COALESCE(t.timing_state_since, (SELECT m.created_at FROM ${table(tx, 'tf_conversation_messages')} m WHERE m.id = t.source_message_id), clock_timestamp()) >= interval '5 minutes' THEN interval '5 minutes'
+              ELSE interval '30 seconds' END
+        FROM ${table(tx, 'tf_conversation_turns')} t
+        WHERE o.turn_id = $1 AND o.conversation_id = $2 AND o.generation = $3 AND t.id = o.turn_id`,
         [work.turnId, work.conversationId, work.generation, grace],
       );
       if (tx.commonVersion >= 1)
