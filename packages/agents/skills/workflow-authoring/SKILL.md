@@ -9,7 +9,7 @@ tools: workflows.list workflows.read workflows.draft workflows.providers
 
 Use this procedure when a person wants work to repeat or run automatically: on a schedule, when a row changes, from a webhook, or on demand. You prepare a draft; a human reviews it on a chat card.
 
-When the request also needs a table or an agent, prepare them first with their own skills; no plan is needed. To run one agent when something happens, such as a new row, put the trigger in that agent's setup (agent authoring), which passes the trigger's data to the agent; use a workflow only for other steps or several of them. Research the actual trigger and action support first. A saved draft does not prove activation or a successful end-to-end run.
+When the request also needs a table or an agent, prepare them first with their own skills; no plan is needed. When a workflow needs to store, track, or deduplicate structured data across runs (for example processed items, targets, or opened PRs), prefer a TulipFarm table (prepare it first with the `table-authoring` skill if none exists, then read and write rows with table steps) rather than scraping external APIs or storing state in code steps. To run one agent when something happens, such as a new row, put the trigger in that agent's setup (agent authoring), which passes the trigger's data to the agent; use a workflow only for other steps or several of them. Research the actual trigger and action support first. A saved draft does not prove activation or a successful end-to-end run.
 
 ## 1. Start from what exists
 

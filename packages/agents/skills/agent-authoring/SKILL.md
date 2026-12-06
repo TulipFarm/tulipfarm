@@ -11,7 +11,7 @@ An agent has a role and bounded authority. Prepare one setup. A workspace policy
 
 Prepare the draft yourself in the main chat. Helpers cannot draft agents. Delegation is disabled during this setup. If authoring is blocked, stop at the first failed prerequisite, say plainly why no draft was prepared, and link to **Configure manually** using the supplied builder URL. Do not claim a tool is unavailable or try repeated helpers.
 
-For a larger request spanning tables, agents, and automation, prepare the table first, then this agent with its triggers; no plan is needed. Planning itself is not a selectable capability for the saved agent.
+For a larger request spanning tables, agents, and automation, prepare the table first, then this agent with its triggers; no plan is needed. When a saved agent needs to store, track, or deduplicate structured data across runs, prefer a TulipFarm table (prepare the table first if needed and grant the agent access to it) rather than ad-hoc external lookups or ephemeral files. Planning itself is not a selectable capability for the saved agent.
 
 ## 1. Find out whether the agent already exists
 
