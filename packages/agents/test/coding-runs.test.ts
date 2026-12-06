@@ -12,6 +12,7 @@ import {
   createCodingRuns,
   planRequiredMessage,
   resolveCodingModel,
+  truncateCodingMessage,
 } from '../src/coding-runs.ts';
 import { discoverToolNames } from '../src/tools.ts';
 
@@ -478,4 +479,78 @@ test('The run script passes --model to the agent CLI only when a model is set', 
   const idx = args.indexOf('--model');
   assert.ok(idx >= 0, 'passes --model flag');
   assert.equal(args[idx + 1], 'claude-sonnet-4-6');
+});
+
+test('truncateCodingMessage preserves short messages, head and tail footers, and multibyte codepoints', () => {
+  assert.equal(truncateCodingMessage('short message', 100), 'short message');
+  assert.equal(truncateCodingMessage('exact', 5), 'exact');
+  assert.equal(truncateCodingMessage('anything', 0), '');
+  assert.equal(truncateCodingMessage('0123456789abcdef', 6), 'abcdef');
+
+  const opening = 'OPENING_CONTEXT: investigated the repository and ran tests.\n';
+  const footer = '\nRESULT_JSON: {"status":"ok","pr":42}';
+  const long = `${opening}${'x'.repeat(2000)}${footer}`;
+  const truncated = truncateCodingMessage(long, 200);
+  assert.equal(Array.from(truncated).length, 200);
+  assert.ok(truncated.startsWith('OPENING_CONTEXT:'));
+  assert.ok(truncated.includes('\n…[truncated]…\n'));
+  assert.ok(truncated.endsWith(footer));
+
+  const emojiText = `${'🚀'.repeat(30)}${'✨'.repeat(200)}RESULT_JSON: {"emoji":"🎉"}`;
+  const emojiTruncated = truncateCodingMessage(emojiText, 80);
+  assert.equal(Array.from(emojiTruncated).length, 80);
+  assert.ok(emojiTruncated.startsWith('🚀'));
+  assert.ok(emojiTruncated.endsWith('RESULT_JSON: {"emoji":"🎉"}'));
+  assert.equal(emojiTruncated.includes('\uFFFD'), false);
+});
+
+test('The run script head+tail truncates long agent messages for both claude-code and message.txt agents', t => {
+  const { root, run } = scriptFixture(t);
+  const footer = '\nRESULT_JSON: {"done":true,"count":7}';
+  const head = 'SUMMARY_START: completed analysis.\n';
+  const claudeMessage = `${head}${'a'.repeat(20000)}${footer}`;
+  writeFileSync(join(root, 'claude-result.json'), JSON.stringify({ result: claudeMessage }));
+  writeFileSync(join(root, 'bin', 'claude'), `#!/bin/bash\ncat "${join(root, 'claude-result.json')}"\n`);
+  chmodSync(join(root, 'bin', 'claude'), 0o755);
+  const claudeResult = run('long-claude');
+  assert.equal(claudeResult.stage, 'done');
+  assert.equal(Array.from(claudeResult.message).length, 16 * 1024);
+  assert.ok(claudeResult.message.startsWith(head));
+  assert.ok(claudeResult.message.includes('\n…[truncated]…\n'));
+  assert.ok(claudeResult.message.endsWith(footer));
+
+  const codexMessage = `${head}${'🚀'.repeat(20000)}${footer}`;
+  writeFileSync(join(root, 'codex-message.txt'), codexMessage);
+  writeFileSync(
+    join(root, 'bin', 'codex'),
+    `#!/bin/bash\ncp "${join(root, 'codex-message.txt')}" "$out/message.txt"\n`,
+  );
+  chmodSync(join(root, 'bin', 'codex'), 0o755);
+  const work = join(root, 'work-codex');
+  mkdirSync(work);
+  const output = spawnSync(
+    'bash',
+    ['-c', codingRunScript('codex'), 'coding-run', 'octo/app', 'long-codex', '', 'codex', '60', ''],
+    {
+      cwd: work,
+      encoding: 'utf8',
+      env: {
+        PATH: `${join(root, 'bin')}:${process.env.PATH}`,
+        HOME: root,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: `url.${root}/.insteadOf`,
+        GIT_CONFIG_VALUE_0: 'https://github.com/',
+      },
+    },
+  );
+  assert.equal(output.status, 0, output.stderr);
+  const line = output.stdout.split('\n').find(item => item.startsWith('TULIPFARM_CODING_RUN '));
+  const codexResult = JSON.parse(line.slice('TULIPFARM_CODING_RUN '.length));
+  assert.equal(codexResult.stage, 'done');
+  assert.equal(Array.from(codexResult.message).length, 16 * 1024);
+  assert.ok(codexResult.message.startsWith(head));
+  assert.ok(codexResult.message.includes('\n…[truncated]…\n'));
+  assert.ok(codexResult.message.endsWith(footer));
+  assert.equal(codexResult.message.includes('\uFFFD'), false);
 });

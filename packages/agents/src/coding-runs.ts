@@ -33,6 +33,19 @@ const diffBytes = 512 * 1024;
 const shownDiffBytes = 16 * 1024;
 const messageBytes = 16 * 1024;
 const marker = 'TULIPFARM_CODING_RUN ';
+const truncationSeparator = '\n…[truncated]…\n';
+const truncationSeparatorChars = Array.from(truncationSeparator).length;
+
+export function truncateCodingMessage(text: string, maxChars: number): string {
+  if (maxChars <= 0) return '';
+  const chars = Array.from(text);
+  if (chars.length <= maxChars) return text;
+  if (maxChars <= truncationSeparatorChars) return chars.slice(chars.length - maxChars).join('');
+  const budget = maxChars - truncationSeparatorChars;
+  const headChars = Math.floor(budget * 0.25);
+  const tailChars = budget - headChars;
+  return `${chars.slice(0, headChars).join('')}${truncationSeparator}${chars.slice(chars.length - tailChars).join('')}`;
+}
 
 export type CodingRunPlan = { connectionId: string; ownerMembershipId: string; token: string };
 export type CodingRunServices = {
@@ -102,15 +115,37 @@ const commands: Record<CodingAgent, string> = {
 const summary = `
 const fs = require('node:fs');
 const [out, stage, agent] = process.argv.slice(1);
+const sep = ${JSON.stringify(truncationSeparator)};
+const sepLen = Array.from(sep).length;
+const truncate = (text, max) => {
+  if (max <= 0) return '';
+  const chars = Array.from(text);
+  if (chars.length <= max) return text;
+  if (max <= sepLen) return chars.slice(chars.length - max).join('');
+  const budget = max - sepLen;
+  const head = Math.floor(budget * 0.25);
+  return chars.slice(0, head).join('') + sep + chars.slice(chars.length - (budget - head)).join('');
+};
 const read = (name, bytes) => { try { const b = fs.readFileSync(out + '/' + name); return [b.subarray(0, bytes).toString('utf8'), b.length > bytes]; } catch { return ['', false]; } };
+const readText = (name, bytes) => {
+  try {
+    const b = fs.readFileSync(out + '/' + name);
+    if (b.length <= bytes) return b.toString('utf8');
+    let h = Math.floor(bytes / 2);
+    while (h > 0 && (b[h] & 0xc0) === 0x80) h--;
+    let t = b.length - Math.floor(bytes / 2);
+    while (t < b.length && (b[t] & 0xc0) === 0x80) t++;
+    return b.subarray(0, h).toString('utf8') + sep + b.subarray(t).toString('utf8');
+  } catch { return ''; }
+};
 const tail = (name, bytes) => { try { const b = fs.readFileSync(out + '/' + name); return b.subarray(Math.max(0, b.length - bytes)).toString('utf8'); } catch { return ''; } };
 let message = '';
 if (agent === 'claude-code') { try { const r = JSON.parse(read('agent.json', ${outputBytes})[0]); message = typeof r.result === 'string' ? r.result : ''; } catch {} }
-else message = read('message.txt', ${messageBytes})[0];
+else message = readText('message.txt', ${outputBytes});
 const exit = read('agent.exit', 16)[0].trim();
 const [diff, diffTruncated] = read('diff.patch', ${diffBytes});
 process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({
-  stage, base: read('base.txt', 256)[0].trim(), pushed: read('pushed', 4)[0].trim() === '1', exitCode: exit === '' ? null : Number(exit), message: message.slice(0, ${messageBytes}),
+  stage, base: read('base.txt', 256)[0].trim(), pushed: read('pushed', 4)[0].trim() === '1', exitCode: exit === '' ? null : Number(exit), message: truncate(message, ${messageBytes}),
   files: read('files.txt', 65536)[0].split('\\n').filter(Boolean).slice(0, 500), diff, diffTruncated,
   log: stage === 'clone' ? tail('clone.log', 2048) : stage === 'push' ? tail('push.log', 2048) : tail('agent.log', 2048),
 }) + '\\n');

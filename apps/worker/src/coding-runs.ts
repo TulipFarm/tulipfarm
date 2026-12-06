@@ -10,6 +10,7 @@ import {
   codingRunLimitMs,
   createCodingRuns,
   runCodingJob,
+  truncateCodingMessage,
   type CodingJobOutcome,
   type CodingRunCall,
   type CodingRunServices,
@@ -226,7 +227,7 @@ export function createCodingRunActivities(
         );
         if (branch && outcome.status === 'completed' && outcome.pushed && outcome.base) {
           const body = [
-            Array.from(outcome.message).slice(0, 60000).join('') || 'A coding agent made these changes.',
+            truncateCodingMessage(outcome.message, 60000) || 'A coding agent made these changes.',
             '',
             '---',
             'Opened by a TulipFarm coding agent.',

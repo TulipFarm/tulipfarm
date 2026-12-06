@@ -4,7 +4,13 @@ import { z } from 'zod';
 import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
-import { codingAgentProviders, codingAgents, runCodingJob, type CodingJobOutcome } from '@tulipfarm/agents/coding-runs';
+import {
+  codingAgentProviders,
+  codingAgents,
+  runCodingJob,
+  truncateCodingMessage,
+  type CodingJobOutcome,
+} from '@tulipfarm/agents/coding-runs';
 import { createGitHubAccounts, githubConfiguration } from '@tulipfarm/github';
 import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import { log } from '@tulipfarm/observability';
@@ -117,7 +123,7 @@ export async function openPullRequest(
   return pull ? { number: pull.number, url: pull.html_url } : null;
 }
 
-function failure(outcome: CodingJobOutcome): CodingStepResult | null {
+export function failedCodingStepResult(outcome: CodingJobOutcome): CodingStepResult | null {
   const error =
     outcome.status === 'clone-failed'
       ? 'clone-failed'
@@ -132,8 +138,30 @@ function failure(outcome: CodingJobOutcome): CodingStepResult | null {
   return {
     kind: 'failed',
     error,
-    message: Array.from(outcome.message).slice(0, 4000).join(''),
+    message: truncateCodingMessage(outcome.message, 4000),
     ...(outcome.log ? { log: Array.from(outcome.log).slice(-4096).join('') } : {}),
+  };
+}
+
+export function completedCodingStepResult(
+  job: Pick<CodingStepJob, 'agent' | 'repository'>,
+  outcome: CodingJobOutcome,
+  branch: string | null,
+  pullRequest: { number: number; url: string } | null,
+): CodingStepResult {
+  return {
+    kind: 'completed',
+    output: {
+      status: outcome.files.length ? 'changed' : 'unchanged',
+      agent: job.agent,
+      repository: job.repository,
+      base: outcome.base,
+      message: truncateCodingMessage(outcome.message, 4000),
+      files: outcome.files.slice(0, 100),
+      diffTruncated: outcome.diffTruncated,
+      branch: outcome.pushed ? branch : null,
+      pullRequest,
+    },
   };
 }
 
@@ -204,13 +232,13 @@ export function createWorkflowCodingActivities(
       },
       signal,
     );
-    const failed = failure(outcome);
+    const failed = failedCodingStepResult(outcome);
     if (failed) return failed;
     let pullRequest: { number: number; url: string } | null = null;
     if (branch && outcome.pushed && outcome.base) {
       if (!(await workflows.codingJob(workspaceId, runId, stepId, jobId))) return null;
       const body = [
-        Array.from(outcome.message).slice(0, 60000).join('') || 'A coding agent made these changes.',
+        truncateCodingMessage(outcome.message, 60000) || 'A coding agent made these changes.',
         '',
         `---`,
         `Opened by the TulipFarm workflow “${found.workflowName}”.`,
@@ -220,20 +248,7 @@ export function createWorkflowCodingActivities(
       );
       if (!pullRequest) return { kind: 'failed', error: 'pull-request-failed', message: '' } satisfies CodingStepResult;
     }
-    return {
-      kind: 'completed',
-      output: {
-        status: outcome.files.length ? 'changed' : 'unchanged',
-        agent: job.agent,
-        repository: job.repository,
-        base: outcome.base,
-        message: Array.from(outcome.message).slice(0, 4000).join(''),
-        files: outcome.files.slice(0, 100),
-        diffTruncated: outcome.diffTruncated,
-        branch: outcome.pushed ? branch : null,
-        pullRequest,
-      },
-    } satisfies CodingStepResult;
+    return completedCodingStepResult(job, outcome, branch, pullRequest);
   }
 
   return {
