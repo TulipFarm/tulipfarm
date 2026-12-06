@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use temporalio_client::{ConnectionOptions, TlsOptions, Url};
@@ -44,9 +45,69 @@ pub struct StorageWorkerConfig {
     pub table_execution_cutover_rows: usize,
 }
 
+fn parse_env_file_into(path: &Path, env: &mut HashMap<String, String>) -> Result<()> {
+    let contents = std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read env file {}", path.display()))?;
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").map(str::trim).unwrap_or(line);
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.is_empty() || env.contains_key(key) {
+            continue;
+        }
+        let mut value = value.trim();
+        if value.len() >= 2
+            && ((value.starts_with('"') && value.ends_with('"'))
+                || (value.starts_with('\'') && value.ends_with('\'')))
+        {
+            value = &value[1..value.len() - 1];
+        }
+        env.insert(key.to_owned(), value.to_owned());
+    }
+    Ok(())
+}
+
+fn load_cli_env_files(
+    args: impl IntoIterator<Item = String>,
+    env: &mut HashMap<String, String>,
+) -> Result<()> {
+    let mut iter = args.into_iter().skip(1);
+    while let Some(arg) = iter.next() {
+        if let Some(path) = arg.strip_prefix("--env-file=") {
+            parse_env_file_into(Path::new(path), env)?;
+        } else if arg == "--env-file" {
+            let path = iter
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("--env-file requires a path"))?;
+            parse_env_file_into(Path::new(&path), env)?;
+        } else if let Some(path) = arg.strip_prefix("--env-file-if-exists=") {
+            let path = Path::new(path);
+            if path.exists() {
+                parse_env_file_into(path, env)?;
+            }
+        } else if arg == "--env-file-if-exists" {
+            let path = iter
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("--env-file-if-exists requires a path"))?;
+            let path = Path::new(&path);
+            if path.exists() {
+                parse_env_file_into(path, env)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 impl StorageWorkerConfig {
     pub fn from_process_env() -> Result<Self> {
-        let env = env_map_with_secret_files(SECRET_FILE_VARS)?;
+        let mut env = env_map_with_secret_files(SECRET_FILE_VARS)?;
+        load_cli_env_files(std::env::args(), &mut env)?;
         Self::from_env_map(env)
     }
 
@@ -153,4 +214,64 @@ fn parse_positive_usize(env: &HashMap<String, String>, key: &str, default: usize
         bail!("{key} must be a positive integer");
     }
     Ok(parsed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_cli_env_files_parses_values_without_overriding_existing_env() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "tulipfarm-storage-worker-env-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir)?;
+        let env_path = dir.join(".env.storage.local");
+        std::fs::write(
+            &env_path,
+            "# comment\n\nDATABASE_URL=\"postgres://from-file\"\nexport TEMPORAL_ADDRESS='127.0.0.1:7233'\nEXISTING=from-file\n",
+        )?;
+
+        let mut env = HashMap::from([("EXISTING".to_owned(), "from-process".to_owned())]);
+        let missing = dir.join("missing.env");
+        load_cli_env_files(
+            [
+                "tulipfarm-storage-worker".to_owned(),
+                format!("--env-file-if-exists={}", missing.display()),
+                format!("--env-file={}", env_path.display()),
+            ],
+            &mut env,
+        )?;
+
+        assert_eq!(
+            env.get("DATABASE_URL").map(String::as_str),
+            Some("postgres://from-file")
+        );
+        assert_eq!(
+            env.get("TEMPORAL_ADDRESS").map(String::as_str),
+            Some("127.0.0.1:7233")
+        );
+        assert_eq!(
+            env.get("EXISTING").map(String::as_str),
+            Some("from-process")
+        );
+
+        let result = load_cli_env_files(
+            [
+                "tulipfarm-storage-worker".to_owned(),
+                "--env-file".to_owned(),
+                missing.display().to_string(),
+            ],
+            &mut env,
+        );
+        let err = match result {
+            Ok(()) => bail!("expected missing --env-file to fail"),
+            Err(err) => err,
+        };
+        assert!(err.to_string().contains("failed to read env file"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
 }

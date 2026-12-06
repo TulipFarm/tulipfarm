@@ -5,7 +5,7 @@ Applies on top of the root [AGENTS.md](../../AGENTS.md).
 ## Code Map (`src/` is flat)
 
 - `src/worker.ts` — main Temporal worker process entry point (loads `@tulipfarm/extensions`).
-- `src/storage-worker.ts` — storage/background worker entry point (`dev:storage`).
+- `apps/storage-worker-rs` — Rust storage/background maintenance worker (`dev:storage`).
 - `src/workflows.ts`, `src/activities.ts` — core Temporal workflows and activities.
 - `src/conversation-workflows.ts`, `src/conversation-activities.ts` — chat turn and conversation execution.
 - `src/knowledge-*-workflows.ts`, `src/knowledge-*-activities.ts` — knowledge ingestion and indexing pipelines.

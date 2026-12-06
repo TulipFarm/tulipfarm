@@ -13,6 +13,7 @@ import { createWorkspaceMaintenance } from '@tulipfarm/workspaces/lifecycle';
 import { commonCompatibility, workspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { credentialKeyring, encryptCredential } from '../../../../packages/workspaces/src/credentials.ts';
 import { createMigrationCredentialResolver } from '@tulipfarm/workspaces/capabilities';
+import { storageWorkerBin } from '../../../worker/test/storage-worker-bin.ts';
 
 test(
   'real CLI tombstones, terminates jobs, removes only its aggregate workspace, and delayed setup Activity fails',
@@ -185,7 +186,7 @@ ${await readFile(new URL('../../migrations/0001_baseline.sql', import.meta.url),
       } finally {
         await maintenance.close();
       }
-      worker = spawn(process.execPath, ['src/storage-worker.ts'], {
+      worker = spawn(storageWorkerBin(), [], {
         cwd: new URL('../../../worker/', import.meta.url),
         env: process.env,
         stdio: ['ignore', 'ignore', 'pipe'],

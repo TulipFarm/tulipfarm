@@ -23,6 +23,7 @@ import { createAuth } from '../../api/src/auth.ts';
 import { buildApp } from '../../api/src/app.ts';
 import { createTemporalClient } from '../../api/src/temporal.ts';
 import { readMigrations } from '../../database/src/migrations.ts';
+import { storageWorkerBin } from './storage-worker-bin.ts';
 
 test(
   'two API workspaces complete through isolated maintenance, restricted logins, real R2 and retries',
@@ -233,7 +234,7 @@ test(
       const workerEnv = { ...process.env };
       delete workerEnv.DATABASE_URL;
       function startWorker() {
-        worker = spawn(process.execPath, ['src/storage-worker.ts'], {
+        worker = spawn(storageWorkerBin(), [], {
           cwd: new URL('..', import.meta.url),
           env: workerEnv,
           stdio: ['ignore', 'ignore', 'inherit'],

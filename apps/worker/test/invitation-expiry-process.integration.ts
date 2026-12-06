@@ -11,6 +11,7 @@ import { provisionTableRegistry } from '@tulipfarm/workspaces/table-registry';
 import { encryptCredential } from '../../../packages/workspaces/src/credentials.ts';
 import { encryptInvitationCopy } from '../../../packages/workspaces/src/invitation-copy.ts';
 import { fixture, connect, denied } from '../../../packages/workspace-storage/test/integration/fixture.ts';
+import { storageWorkerBin } from './storage-worker-bin.ts';
 
 test(
   'compiled maintenance startup clears expired invitation copies and recovers after process death with restricted credentials',
@@ -155,7 +156,7 @@ test(
         env[`WORKSPACE_${capability.toUpperCase()}_KEY`] = key.key.toString('hex');
       }
       function start() {
-        child = spawn(process.execPath, ['dist/storage-worker.js'], {
+        child = spawn(storageWorkerBin(), [], {
           cwd: new URL('..', import.meta.url),
           env,
           stdio: ['ignore', 'pipe', 'pipe'],

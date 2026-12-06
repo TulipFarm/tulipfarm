@@ -24,6 +24,7 @@ import {
   textValues,
 } from '../../../packages/tables/test/fixture.ts';
 import { readMigrations } from '../../database/src/migrations.ts';
+import { storageWorkerBin } from './storage-worker-bin.ts';
 
 function payloadText(value) {
   if (value instanceof Uint8Array) return Buffer.from(value).toString('utf8');
@@ -82,11 +83,18 @@ test(
       assert.fail(description);
     }
     function startWorker(entry, env) {
-      const worker = spawn(process.execPath, [entry], {
-        cwd: new URL('..', import.meta.url),
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      const worker =
+        entry === 'storage-worker'
+          ? spawn(storageWorkerBin(), [], {
+              cwd: new URL('..', import.meta.url),
+              env,
+              stdio: ['ignore', 'pipe', 'pipe'],
+            })
+          : spawn(process.execPath, [entry], {
+              cwd: new URL('..', import.meta.url),
+              env,
+              stdio: ['ignore', 'pipe', 'pipe'],
+            });
       worker.stdout.on('data', data => {
         workerOutput += data.toString();
       });
@@ -232,7 +240,7 @@ test(
         assert.equal(response.statusCode, status, response.body);
         return response.json();
       }
-      startWorker('dist/storage-worker.js', maintenanceEnv);
+      startWorker('storage-worker', maintenanceEnv);
       let ordinary = startWorker('dist/worker.js', ordinaryEnv);
       workspace = await request(
         'POST',

@@ -16,6 +16,7 @@ import { buildApp } from '../../api/src/app.ts';
 import { createTemporalClient } from '../../api/src/temporal.ts';
 import { readMigrations } from '../../database/src/migrations.ts';
 import { createWorkspaceMember } from '../../../packages/tables/test/fixture.ts';
+import { storageWorkerBin } from './storage-worker-bin.ts';
 
 test(
   'actual API and isolated workers execute approved chat table proposals with split credentials',
@@ -67,11 +68,18 @@ test(
       assert.fail(`${description}: ${workerOutput}`);
     }
     function startWorker(entry, env) {
-      const worker = spawn(process.execPath, [entry], {
-        cwd: new URL('..', import.meta.url),
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      const worker =
+        entry === 'storage-worker'
+          ? spawn(storageWorkerBin(), [], {
+              cwd: new URL('..', import.meta.url),
+              env,
+              stdio: ['ignore', 'pipe', 'pipe'],
+            })
+          : spawn(process.execPath, [entry], {
+              cwd: new URL('..', import.meta.url),
+              env,
+              stdio: ['ignore', 'pipe', 'pipe'],
+            });
       worker.stdout.on('data', data => {
         workerOutput = (workerOutput + data.toString()).slice(-20000);
       });
@@ -170,7 +178,7 @@ test(
       }
       app = buildApp();
       app.log.level = 'error';
-      startWorker('src/storage-worker.ts', maintenanceEnv);
+      startWorker('storage-worker', maintenanceEnv);
       let ordinary = startWorker('src/worker.ts', ordinaryEnv);
       for (const [index, headers] of users.entries()) {
         const workspace = await request(

@@ -49,7 +49,7 @@ jobs:
             dockerfile: apps/worker/Dockerfile
             target: worker
           - image: storage-maintenance
-            dockerfile: apps/worker/Dockerfile
+            dockerfile: apps/storage-worker-rs/Dockerfile
             target: storage-maintenance
           - image: render-worker
             dockerfile: apps/render-worker/Dockerfile
