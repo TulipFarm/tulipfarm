@@ -96,7 +96,7 @@ const commands: Record<CodingAgent, string> = {
   codex:
     'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; codex exec "${m[@]}" --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message "$out/message.txt" -- "$task" >"$out/agent.log" 2>&1 </dev/null',
   copilot:
-    'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; copilot "${m[@]}" --prompt="$task" --allow-all-tools >"$out/message.txt" 2>"$out/agent.log" </dev/null',
+    'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; copilot "${m[@]}" --prompt="$task" --silent --allow-all >"$out/message.txt" 2>"$out/agent.log" </dev/null',
 };
 
 const summary = `

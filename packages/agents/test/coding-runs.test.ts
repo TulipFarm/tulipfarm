@@ -309,6 +309,12 @@ test('Copilot coding runs split the GitHub token prefix so placeholder env vars 
   assert.match(started.command.args[1], /COPILOT_GITHUB_TOKEN='gho_'"\$COPILOT_GITHUB_TOKEN"/);
 });
 
+test('Copilot coding run script passes --silent and --allow-all', () => {
+  const script = codingRunScript('copilot');
+  assert.match(script, /copilot "\$\{m\[@\]\}" --prompt="\$task" --silent --allow-all >/);
+  assert.equal(script.includes('--allow-all-tools'), false);
+});
+
 test('An agent stopped by its own time limit reports timed-out with the work so far', async () => {
   const { backend } = fakeBackend({ stdout: summary({ exitCode: 124, log: 'Terminated' }) });
   const result = await approvedRun(backend, fakeServices(), call);
