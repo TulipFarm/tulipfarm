@@ -18,8 +18,8 @@ adds the current common stream, three restricted registry logins, and credential
 rotation to the existing run. It writes unique `qualification-final-*.json`
 reports with exclusive creation instead of replacing historical evidence.
 
-The script imports the same aggregate loader used by
-[storage-worker.ts](../../worker/src/storage-worker.ts):
+The script imports the same aggregate loader originally used by
+`apps/worker/src/storage-worker.ts`:
 `workspaceResourceMigrations(await agentCommonMigrations())`. It passes the six
 migrations to actual `provisionWorkspace` calls, including replay. It uses actual
 `provisionResourceRegistry`, `rotateWorkspaceCredentials`, `encryptCredential`,

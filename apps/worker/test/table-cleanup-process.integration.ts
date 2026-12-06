@@ -17,6 +17,7 @@ import { createTableExecution, createTablePublication, executionCompatibility } 
 import { createTableService } from '@tulipfarm/tables/service';
 import { provisionTableRegistry } from '@tulipfarm/workspaces/table-registry';
 import { encryptCredential } from '../../../packages/workspaces/src/credentials.ts';
+import { storageWorkerBin } from './storage-worker-bin.ts';
 
 test(
   'compiled cleanup startup and Temporal reconciliation preserve recovery and audit on the current stream',
@@ -260,7 +261,7 @@ test(
       env[`WORKSPACE_${capability.toUpperCase()}_KEY`] = key.key.toString('hex');
     }
     const start = () => {
-      child = spawn(process.execPath, ['dist/storage-worker.js'], {
+      child = spawn(storageWorkerBin(), [], {
         cwd: new URL('..', import.meta.url),
         env,
         stdio: ['ignore', 'pipe', 'pipe'],

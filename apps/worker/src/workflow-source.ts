@@ -4,12 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { WorkerOptions } from '@temporalio/worker';
 import { temporalWorkflowInterceptorModule } from './temporal-tracing.ts';
 
-export const workflowEntries = [
-  'workflows',
-  'recommendation-workflows',
-  'knowledge-all-workflows',
-  'storage-workflows',
-] as const;
+export const workflowEntries = ['workflows', 'recommendation-workflows', 'knowledge-all-workflows'] as const;
 
 export type WorkflowEntry = (typeof workflowEntries)[number];
 
@@ -17,7 +12,6 @@ const defaultMaxCachedWorkflows = {
   workflows: 32,
   'recommendation-workflows': 16,
   'knowledge-all-workflows': 16,
-  'storage-workflows': 16,
 } as const satisfies Record<WorkflowEntry, number>;
 
 function parseInteger(name: string, raw: string | undefined, fallback: number, valid: (value: number) => boolean) {

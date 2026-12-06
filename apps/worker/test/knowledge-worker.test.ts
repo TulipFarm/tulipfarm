@@ -71,8 +71,8 @@ test('compiled workers load the prebuilt bundle that matches their workflow inte
   assert.ok(existsSync(traced.workflowBundle.codePath));
   assert.deepEqual(traced.interceptors, { activity: [] }, 'the bundle already holds the workflow interceptors');
 
-  const custom = workflowSource('storage-workflows', { interceptors: { workflowModules: ['/elsewhere.js'] } });
-  assert.match(custom.workflowsPath, /storage-workflows\.js$/);
+  const custom = workflowSource('recommendation-workflows', { interceptors: { workflowModules: ['/elsewhere.js'] } });
+  assert.match(custom.workflowsPath, /recommendation-workflows\.js$/);
   assert.equal(custom.workflowBundle, undefined);
   assert.deepEqual(custom.interceptors, { workflowModules: ['/elsewhere.js'] });
 });
@@ -83,7 +83,7 @@ test('workflow isolate options bound cached workflows and thread pool size with 
     workflowThreadPoolSize: 1,
     maxCachedWorkflows: 32,
   });
-  for (const entry of ['recommendation-workflows', 'knowledge-all-workflows', 'storage-workflows'] as const)
+  for (const entry of ['recommendation-workflows', 'knowledge-all-workflows'] as const)
     assert.deepEqual(workflowIsolateOptions(entry, {}), {
       reuseV8Context: true,
       workflowThreadPoolSize: 1,

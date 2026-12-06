@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --env-file-if-exists=.env.local src/worker.ts",
-    "dev:storage": "node --env-file-if-exists=.env.storage.local src/storage-worker.ts",
+    "dev:storage": "cargo run --manifest-path ../../Cargo.toml --bin tulipfarm-storage-worker -- --env-file-if-exists=.env.storage.local",
     "build": "tsc -p tsconfig.json && node scripts/bundle-workflows.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.ts",
@@ -22,7 +22,7 @@
     "test:app-workflows": "node --test test/app-workflows.integration.ts",
     "test:conversation-workflows": "node --test test/conversation-workflows.integration.ts",
     "start": "node dist/worker.js",
-    "start:storage": "node dist/storage-worker.js"
+    "start:storage": "../../target/release/tulipfarm-storage-worker"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1141.0",

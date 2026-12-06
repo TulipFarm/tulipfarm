@@ -27,6 +27,7 @@ import { createTemporalClient } from '../../api/src/temporal.ts';
 import { readMigrations } from '../../database/src/migrations.ts';
 import { grantApplicationAccess } from '../../database/src/postgres.ts';
 import { startNativePostgres } from './capacity-native-postgres.ts';
+import { storageWorkerBin } from './storage-worker-bin.ts';
 
 const dimensions = {
   fixtureWorkspaces: 100,
@@ -412,11 +413,18 @@ test(
       throw new Error(`capacity-timeout:${name}`);
     }
     function startProcess(entry, env, label) {
-      const child = spawn(process.execPath, [fileURLToPath(new URL(entry, import.meta.url))], {
-        cwd: fileURLToPath(new URL('..', import.meta.url)),
-        env: { ...env, PGAPPNAME: label },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      const child =
+        entry === 'storage-worker'
+          ? spawn(storageWorkerBin(), [], {
+              cwd: fileURLToPath(new URL('..', import.meta.url)),
+              env: { ...env, PGAPPNAME: label },
+              stdio: ['ignore', 'pipe', 'pipe'],
+            })
+          : spawn(process.execPath, [fileURLToPath(new URL(entry, import.meta.url))], {
+              cwd: fileURLToPath(new URL('..', import.meta.url)),
+              env: { ...env, PGAPPNAME: label },
+              stdio: ['ignore', 'pipe', 'pipe'],
+            });
       child.capacityLabel = label;
       child.capacityLogs = '';
       for (const output of [child.stdout, child.stderr])
@@ -828,7 +836,7 @@ test(
       assert.equal(apiEnv.EMAIL_DELIVERY_DATABASE_URL, undefined);
       stage = 'process-start';
       phase = 'startup';
-      startProcess('../src/storage-worker.ts', maintenanceEnv, 'capacity-maintenance');
+      startProcess('storage-worker', maintenanceEnv, 'capacity-maintenance');
       for (let index = 0; index < 2; index++) startProcess('../src/worker.ts', ordinaryEnv, `capacity-worker-${index}`);
       const apis = [];
       for (let index = 0; index < 2; index++) {

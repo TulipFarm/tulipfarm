@@ -265,7 +265,7 @@ async function cleanup() {
 try {
   const sources = [
     'apps/database/test/qualify-workspace-storage.ts',
-    'apps/worker/src/storage-worker.ts',
+    'apps/storage-worker-rs/src/lib.rs',
     ...['provisioning', 'migrations', 'names', 'transactions'].map(name => `packages/workspace-storage/src/${name}.ts`),
     ...['provisioning', 'migrations', 'names', 'transactions', 'runtime'].map(
       name => `packages/workspace-storage/dist/${name}.js`,
