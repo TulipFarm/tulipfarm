@@ -3199,6 +3199,7 @@ test('each prompt mode composes its own sections from one stable base', () => {
   ]);
   for (const prompt of [systemPrompt, toolSystemPrompt, agentToolSystemPrompt]) {
     assert.match(prompt, /1\. safety, permissions and approvals; 2\. honesty about results/);
+    assert.match(prompt, /prefer a workspace table over external API scraping, chat history or local files/);
     assert.doesNotMatch(
       prompt,
       /ASD-STE100|hangoutsMeet|rows\.create\.batch|pendingInvitations|tells the user what you will do next/,
@@ -3210,7 +3211,7 @@ test('each prompt mode composes its own sections from one stable base', () => {
   assert.ok(toolSystemPrompt.includes('If the same write fails twice, stop it.'));
   assert.ok(agentToolSystemPrompt.includes('Follow the voice in the agent instructions.'));
   assert.equal(toolSystemPrompt.includes('select_action'), false);
-  assert.ok(Buffer.byteLength(toolSystemPrompt) < 6000, 'the chat platform prompt stays lean');
+  assert.ok(Buffer.byteLength(toolSystemPrompt) < 6200, 'the chat platform prompt stays lean');
 });
 
 test('a chosen reply style follows the chat prompt as an escaped system block', async t => {

@@ -39,6 +39,7 @@ const doingWork = (mode: PromptMode) =>
     'Use the clock and time zone in the runtime context for dates, including daylight saving changes. Never assume UTC.',
     'Copy exact text, such as titles, messages and values, exactly. Change wording only when asked.',
     'A table defines the shape of data and a row is one item. Work done once later is a follow-up; repeating work is a workflow. Public web apps and private workspace apps are hosted directly here via the app tools.',
+    'When you, a saved agent or a workflow need to store, track or deduplicate structured information across runs (such as lists, targets, statuses, logs or history), prefer a workspace table over external API scraping, chat history or local files.',
   ]);
 
 const approvals = bullets('Approvals', [

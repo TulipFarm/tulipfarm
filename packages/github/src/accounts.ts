@@ -61,8 +61,10 @@ const rowSchema = z.object({
   use_for_chat: z.boolean().default(true),
   use_for_coding: z.boolean().default(true),
   primary_for_knowledge: z.boolean().default(false),
+  created_at: z.date().optional(),
 });
 type Row = z.infer<typeof rowSchema>;
+const defaultIdentitySyncIntervalMs = 6 * 60 * 60 * 1000;
 const attemptSchema = z.object({
   account_id: z.uuid(),
   generation: z.number().int().positive(),
@@ -88,11 +90,33 @@ export function createGitHubAccounts(options: {
   installUrl?: string | null;
   fetcher?: typeof fetch;
   defaultKnowledge?: DefaultKnowledgeHook;
+  identitySyncIntervalMs?: number;
+  now?: () => number;
 }) {
   const configuration = options.configuration === null ? null : configurationSchema.parse(options.configuration);
   if (configuration && !options.keyring) throw new Error('GitHub credentials require an encryption keyring');
   const cipher = options.keyring ? credentialCipher(options.keyring) : null;
   const fetcher = options.fetcher ?? fetch;
+  const identitySyncIntervalMs = options.identitySyncIntervalMs ?? defaultIdentitySyncIntervalMs;
+  const now = options.now ?? Date.now;
+  const syncedAt = new Map<string, number>();
+  const syncKey = (workspaceId: string, row: Pick<Row, 'id' | 'generation'>) =>
+    `${workspaceId}:${row.id}:${row.generation}`;
+  const markSynced = (workspaceId: string, row: Pick<Row, 'id' | 'generation'>) => {
+    const key = syncKey(workspaceId, row);
+    if (syncedAt.size >= 10000 && !syncedAt.has(key)) {
+      const oldest = syncedAt.keys().next().value;
+      if (oldest !== undefined) syncedAt.delete(oldest);
+    }
+    syncedAt.set(key, now());
+  };
+  async function fetchIdentity(accessToken: string): Promise<z.infer<typeof identitySchema> | null> {
+    try {
+      return await identity(accessToken, fetcher);
+    } catch {
+      return null;
+    }
+  }
   const binding = (workspaceId: string, row: Row, purpose: 'token' | 'pkce' | 'refresh') => ({
     workspaceId,
     accountId: row.id,
@@ -373,6 +397,7 @@ export function createGitHubAccounts(options: {
           }
           return { workspaceId, account: metadata(await load(tx, actor, row.id)) };
         });
+        markSynced(workspaceId, prepared.row);
         if (automatic && intent) automatic.started?.(workspaceId, [intent]);
         return completed;
       } catch {
@@ -511,6 +536,11 @@ export function createGitHubAccounts(options: {
         row.state === 'active' &&
         row.identity !== null &&
         (expectedGeneration === undefined || row.generation === expectedGeneration);
+      const staleIdentity = (row: Row) => {
+        if (row.refresh_credential !== null) return false;
+        const last = syncedAt.get(syncKey(workspaceId, row)) ?? row.created_at?.getTime() ?? 0;
+        return now() - last >= identitySyncIntervalMs;
+      };
       const renew = async () => {
         const outcome = await authorized(workspaceId, principal, async (tx, actor) => {
           const row = await load(tx, actor, id);
@@ -528,21 +558,69 @@ export function createGitHubAccounts(options: {
             if (error instanceof GitHubCredentialRejected) return { kind: 'reject' as const, row };
             throw error;
           }
+          const who = await fetchIdentity(renewed.accessToken);
+          const renamed = Boolean(
+            who && row.identity && who.id === row.identity.id && who.login !== row.identity.login,
+          );
+          const nextIdentity = renamed ? who! : row.identity!;
           await tx.client.query(
-            `UPDATE ${relation(tx, 'accounts')} SET credential=$2,refresh_credential=$3,access_expires_at=clock_timestamp()+$4*interval '1 second',expires_at=clock_timestamp()+$5*interval '1 second' WHERE id=$1`,
+            `UPDATE ${relation(tx, 'accounts')} SET credential=$2,refresh_credential=$3,access_expires_at=clock_timestamp()+$4*interval '1 second',expires_at=clock_timestamp()+$5*interval '1 second',identity=$6 WHERE id=$1`,
             [
               row.id,
               cipher.encrypt(binding(workspaceId, row, 'token'), renewed.accessToken),
               cipher.encrypt(binding(workspaceId, row, 'refresh'), renewed.refreshToken),
               renewed.expiresIn,
               renewed.refreshExpiresIn,
+              nextIdentity,
             ],
           );
+          if (renamed && who && row.identity && hasMemberIdentities(tx)) {
+            await observeExternalHandle(tx, {
+              provider: 'github',
+              scope: identityProviders.github.defaultScope,
+              externalId: who.id,
+              handle: who.login,
+              priorHandle: row.identity.login,
+              source: 'oauth',
+            });
+          }
+          if (who) markSynced(workspaceId, row);
           return { kind: 'renewed' as const };
         });
         return outcome.kind === 'reject' ? revoke(outcome.row) : outcome;
       };
-      for (let renewals = 0; ; renewals++) {
+      const syncIdentity = async (row: Row, accessToken: string) => {
+        const who = await fetchIdentity(accessToken);
+        if (!who) return;
+        if (row.identity && who.id === row.identity.id && who.login !== row.identity.login) {
+          await authorized(workspaceId, principal, async (tx, actor) => {
+            const current = await load(tx, actor, id);
+            if (
+              !available(current) ||
+              current.generation !== row.generation ||
+              !current.identity ||
+              current.identity.id !== who.id ||
+              current.identity.login === who.login
+            )
+              return;
+            await tx.client.query(`UPDATE ${relation(tx, 'accounts')} SET identity=$2 WHERE id=$1`, [current.id, who]);
+            if (hasMemberIdentities(tx)) {
+              await observeExternalHandle(tx, {
+                provider: 'github',
+                scope: identityProviders.github.defaultScope,
+                externalId: who.id,
+                handle: who.login,
+                priorHandle: current.identity.login,
+                source: 'oauth',
+              });
+            }
+          });
+        }
+        markSynced(workspaceId, row);
+      };
+      let renewals = 0;
+      let synced = false;
+      for (;;) {
         const attempt = await authorized(workspaceId, principal, async (tx, actor) => {
           await beforeAccount?.(tx, actor);
           const row = await load(tx, actor, id, !shared);
@@ -554,6 +632,7 @@ export function createGitHubAccounts(options: {
             return { kind: 'reject' as const, row };
           if (renewals === 0 && staleAccess(row, 30 * 60 * 1000)) return { kind: 'renew' as const };
           const accessToken = cipher.decrypt(binding(workspaceId, row, 'token'), row.credential);
+          if (!synced && staleIdentity(row)) return { kind: 'sync-identity' as const, row, accessToken };
           try {
             return {
               kind: 'success' as const,
@@ -575,13 +654,22 @@ export function createGitHubAccounts(options: {
           }
         });
         const result = attempt.kind === 'reject' ? await revoke(attempt.row) : attempt;
+        if (result.kind === 'sync-identity') {
+          synced = true;
+          await syncIdentity(result.row, result.accessToken);
+          continue;
+        }
         if (result.kind === 'renew') {
+          renewals++;
           if ((await renew()).kind !== 'renewed') throw new GitHubAccountError('account-reconnect-required');
           continue;
         }
         if (result.kind === 'rejected' || (result.kind === 'retry' && renewals > 0))
           throw new GitHubAccountError('account-reconnect-required');
-        if (result.kind === 'retry') continue;
+        if (result.kind === 'retry') {
+          renewals++;
+          continue;
+        }
         return result.value;
       }
     },
