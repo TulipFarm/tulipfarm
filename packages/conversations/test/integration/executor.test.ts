@@ -667,3 +667,50 @@ test('a retried reply stays under the message it answers when a later message wa
     await f.close();
   }
 });
+
+test('acknowledging a waiting turn backs off outbox polling as wait duration grows', async () => {
+  const f = await conversationFixture();
+  try {
+    const { db, store, table, workspace: w } = f;
+    const id = randomUUID();
+    await store.create(w.id, w.userId, { chatId: id, commandId: randomUUID() });
+    const sent = await store.send(w.id, w.userId, id, {
+      commandId: randomUUID(),
+      messageId: randomUUID(),
+      parts: [{ kind: 'text', text: 'wait on external action' }],
+    });
+    const executor = createConversationExecutor(f.runtime, async () => 'unused');
+    const work = { workspaceId: w.id, conversationId: id, turnId: sent.turnId, generation: 0 };
+    await db.platform.query(
+      `UPDATE ${table('tf_conversation_turns')} SET status = 'waiting', lease_until = NULL, error_code = 'mcp-action-waiting' WHERE id = $1`,
+      [sent.turnId],
+    );
+    const delaySeconds = async () => {
+      await executor.acknowledge(work);
+      return Number(
+        (
+          await db.platform.query(
+            `SELECT extract(epoch FROM next_attempt_at - dispatched_at) AS seconds FROM ${table('tf_conversation_outbox')} WHERE turn_id = $1 AND generation = 0`,
+            [sent.turnId],
+          )
+        ).rows[0].seconds,
+      );
+    };
+    const initial = await delaySeconds();
+    assert.ok(initial >= 25 && initial <= 35, `expected ~30s, got ${initial}`);
+    await db.platform.query(
+      `UPDATE ${table('tf_conversation_turns')} SET timing_state_since = clock_timestamp() - interval '10 minutes' WHERE id = $1`,
+      [sent.turnId],
+    );
+    const medium = await delaySeconds();
+    assert.ok(medium >= 295 && medium <= 305, `expected ~300s, got ${medium}`);
+    await db.platform.query(
+      `UPDATE ${table('tf_conversation_turns')} SET timing_state_since = clock_timestamp() - interval '2 hours' WHERE id = $1`,
+      [sent.turnId],
+    );
+    const long = await delaySeconds();
+    assert.ok(long >= 1795 && long <= 1805, `expected ~1800s, got ${long}`);
+  } finally {
+    await f.close();
+  }
+});
