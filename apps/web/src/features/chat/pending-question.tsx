@@ -1,26 +1,206 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronUpIcon, HelpCircleIcon } from '@tulipfarm/icons';
+import { Button } from '@tulipfarm/sprout/button';
 
-const PendingQuestionsContext = createContext<{ pending: boolean; register: () => () => void } | null>(null);
+export type QuestionDockEntry = {
+  id: string;
+  prompt: string;
+};
+
+type QuestionDockState = {
+  entries: QuestionDockEntry[];
+  activeId: string | null;
+  collapsed: boolean;
+  target: HTMLDivElement | null;
+  focusRequest: number;
+  register: (entry: QuestionDockEntry) => void;
+  remove: (id: string) => void;
+  activate: (id: string) => void;
+  step: (delta: -1 | 1) => void;
+  collapse: () => void;
+  expand: () => void;
+  setTarget: (target: HTMLDivElement | null) => void;
+  setReturnFocus: (handler: (() => void) | null) => void;
+};
+
+const PendingQuestionsContext = createContext<QuestionDockState | null>(null);
 
 export function PendingQuestionsProvider({ children }: { children: ReactNode }) {
-  const [requests, setRequests] = useState<Set<symbol>>(() => new Set());
-  const register = useCallback(() => {
-    const key = Symbol();
-    setRequests(current => new Set(current).add(key));
-    return () =>
-      setRequests(current => {
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
+  const [entries, setEntries] = useState<QuestionDockEntry[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const [target, setTarget] = useState<HTMLDivElement | null>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
+  const returnFocusRef = useRef<(() => void) | null>(null);
+
+  const register = useCallback((entry: QuestionDockEntry) => {
+    setEntries(current => {
+      const existing = current.find(item => item.id === entry.id);
+      if (existing) {
+        if (existing.prompt === entry.prompt) return current;
+        return current.map(item => (item.id === entry.id ? entry : item));
+      }
+      setCollapsed(false);
+      return [...current, entry];
+    });
   }, []);
-  return <PendingQuestionsContext value={{ pending: requests.size > 0, register }}>{children}</PendingQuestionsContext>;
+
+  const remove = useCallback((id: string) => {
+    setEntries(current => {
+      const next = current.filter(item => item.id !== id);
+      if (next.length === 0) setCollapsed(false);
+      return next;
+    });
+  }, []);
+
+  const activeId = entries.find(item => item.id === selected)?.id ?? entries[0]?.id ?? null;
+
+  const activate = useCallback((id: string) => {
+    setSelected(id);
+    setCollapsed(false);
+    setFocusRequest(count => count + 1);
+  }, []);
+
+  const step = useCallback(
+    (delta: -1 | 1) => {
+      if (entries.length <= 1) return;
+      const currentIndex = entries.findIndex(item => item.id === activeId);
+      const safeIndex = currentIndex === -1 ? 0 : currentIndex;
+      const nextIndex = (safeIndex + delta + entries.length) % entries.length;
+      const next = entries[nextIndex];
+      if (!next) return;
+      setSelected(next.id);
+      setCollapsed(false);
+      setFocusRequest(count => count + 1);
+    },
+    [entries, activeId],
+  );
+
+  const collapse = useCallback(() => {
+    setCollapsed(true);
+    requestAnimationFrame(() => returnFocusRef.current?.());
+  }, []);
+
+  const expand = useCallback(() => {
+    setCollapsed(false);
+    setFocusRequest(count => count + 1);
+  }, []);
+
+  const setReturnFocus = useCallback((handler: (() => void) | null) => {
+    returnFocusRef.current = handler;
+  }, []);
+
+  const value = useMemo<QuestionDockState>(
+    () => ({
+      entries,
+      activeId,
+      collapsed,
+      target,
+      focusRequest,
+      register,
+      remove,
+      activate,
+      step,
+      collapse,
+      expand,
+      setTarget,
+      setReturnFocus,
+    }),
+    [
+      entries,
+      activeId,
+      collapsed,
+      target,
+      focusRequest,
+      register,
+      remove,
+      activate,
+      step,
+      collapse,
+      expand,
+      setReturnFocus,
+    ],
+  );
+
+  return <PendingQuestionsContext value={value}>{children}</PendingQuestionsContext>;
 }
 
 export function usePendingQuestion() {
-  return useContext(PendingQuestionsContext)?.pending ?? false;
+  return (useContext(PendingQuestionsContext)?.entries.length ?? 0) > 0;
 }
-export function useRegisterPendingQuestion(active: boolean) {
-  const register = useContext(PendingQuestionsContext)?.register;
-  useEffect(() => (active ? register?.() : undefined), [active, register]);
+
+export function useQuestionDockEntry(active: boolean, entry: QuestionDockEntry | null) {
+  const dock = useContext(PendingQuestionsContext);
+  const register = dock?.register;
+  const remove = dock?.remove;
+  const id = entry?.id ?? null;
+  const prompt = entry?.prompt ?? '';
+
+  useEffect(() => {
+    if (!active || !id) return;
+    register?.({ id, prompt });
+  }, [active, id, prompt, register]);
+
+  useEffect(() => {
+    if (!active || !id) return;
+    return () => remove?.(id);
+  }, [active, id, remove]);
+
+  if (!dock || !active || !id) return null;
+  const index = dock.entries.findIndex(item => item.id === id);
+  return {
+    target: dock.target,
+    active: dock.activeId === id,
+    collapsed: dock.collapsed,
+    focusRequest: dock.focusRequest,
+    index: index === -1 ? 0 : index,
+    count: dock.entries.length,
+    step: dock.step,
+    collapse: dock.collapse,
+    expand: dock.expand,
+  };
+}
+
+function plainPromptText(prompt: string) {
+  return prompt
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_`~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function QuestionDock({ onReturnFocus }: { onReturnFocus?: (() => void) | undefined }) {
+  const dock = useContext(PendingQuestionsContext);
+  const setReturnFocus = dock?.setReturnFocus;
+  useEffect(() => {
+    setReturnFocus?.(onReturnFocus ?? null);
+    return () => setReturnFocus?.(null);
+  }, [onReturnFocus, setReturnFocus]);
+
+  if (!dock) return null;
+  const activeEntry = dock.entries.find(item => item.id === dock.activeId) ?? null;
+  const activeIndex = activeEntry ? dock.entries.findIndex(item => item.id === activeEntry.id) : -1;
+
+  return (
+    <div hidden={!activeEntry} data-slot="question-dock" className="question-dock">
+      {activeEntry && dock.collapsed && (
+        <div className="question-dock-collapsed flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm text-card-foreground shadow-sm">
+          <span className="shrink-0 text-muted-foreground">
+            <HelpCircleIcon size="sm" aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1 truncate font-medium">{plainPromptText(activeEntry.prompt)}</span>
+          {dock.entries.length > 1 && (
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+              {activeIndex + 1}/{dock.entries.length}
+            </span>
+          )}
+          <Button size="sm" variant="ghost" aria-label="Expand question" onClick={dock.expand}>
+            <ChevronUpIcon size="sm" aria-hidden="true" />
+            Answer
+          </Button>
+        </div>
+      )}
+      <div ref={dock.setTarget} hidden={!activeEntry || dock.collapsed} />
+    </div>
+  );
 }

@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { BudPreference } from '@tulipfarm/conversations/bud-contracts';
+import { ChevronDownIcon, ChevronUpIcon, HelpCircleIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
 import { Form, FormFooter } from '@tulipfarm/sprout/form';
+import { Kbd } from '@tulipfarm/sprout/kbd';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { ChoiceList } from '@tulipfarm/sprout/choice-list';
 import { useBud } from './bud-context';
+import { useQuestionAutoFocus, useQuestionKeyboardShortcuts } from './question-dock-keyboard';
 
 const replyStyles = [
   { id: 'short', label: 'Short answers', value: 'Keep replies short and direct. Lead with the answer.' },
@@ -17,17 +20,98 @@ const replyStyles = [
   { id: 'custom', label: 'Custom', value: '' },
 ];
 
-function PreferenceCard({ preference }: { preference: BudPreference }) {
+function PreferenceCard({
+  preference,
+  onReturnFocus,
+}: {
+  preference: BudPreference;
+  onReturnFocus?: (() => void) | undefined;
+}) {
   const assistant = useBud();
+  const panelRef = useRef<HTMLElement>(null);
+  const arrowNavRef = useRef(false);
   const [answer, setAnswer] = useState('');
   const [style, setStyle] = useState<string[]>([]);
+  const [collapsed, setCollapsed] = useState(false);
+  const [focusRequest, setFocusRequest] = useState(0);
   const replyStyle = preference.topic === 'reply-style';
+  const showTextarea = !replyStyle || style[0] === 'custom';
   const value =
     replyStyle && style[0] !== 'custom' ? (replyStyles.find(item => item.id === style[0])?.value ?? '') : answer.trim();
+  const asking = preference.status === 'asking';
+
+  const selectReplyStyle = (chosenId: string, autoSubmit: boolean) => {
+    setStyle([chosenId]);
+    if (autoSubmit && chosenId !== 'custom' && assistant && !assistant.busy) {
+      const chosenValue = replyStyles.find(item => item.id === chosenId)?.value;
+      if (chosenValue) void assistant.command({ kind: 'answer-preference', id: preference.id, value: chosenValue });
+    }
+  };
+
+  useQuestionAutoFocus(panelRef, !!assistant && asking && !collapsed, focusRequest, preference.id);
+  useQuestionKeyboardShortcuts(!!assistant && asking && !collapsed, {
+    containerRef: panelRef,
+    disabled: assistant?.busy,
+    optionIds: replyStyle ? replyStyles.map(item => item.id) : undefined,
+    textMode: replyStyle && style[0] === 'custom',
+    onSelectOption: chosenId => selectReplyStyle(chosenId, true),
+    onExitText: replyStyle ? () => setStyle([]) : undefined,
+    onCollapse: () => {
+      setCollapsed(true);
+      requestAnimationFrame(() => onReturnFocus?.());
+    },
+  });
+
   if (!assistant) return null;
   const { command, busy } = assistant;
+
+  const collapse = () => {
+    setCollapsed(true);
+    requestAnimationFrame(() => onReturnFocus?.());
+  };
+  const expand = () => {
+    setCollapsed(false);
+    setFocusRequest(count => count + 1);
+  };
+
+  if (asking && collapsed) {
+    return (
+      <div className="question-dock-collapsed flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm text-card-foreground shadow-sm">
+        <span className="shrink-0 text-muted-foreground">
+          <HelpCircleIcon size="sm" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1 truncate font-medium">{preference.question}</span>
+        <Button size="sm" variant="ghost" aria-label="Expand question" onClick={expand}>
+          <ChevronUpIcon size="sm" aria-hidden="true" />
+          Answer
+        </Button>
+      </div>
+    );
+  }
+
   return (
-    <section aria-label="Personal preference" className="space-y-2 text-sm">
+    <section
+      ref={panelRef}
+      aria-label="Personal preference"
+      onKeyDownCapture={event => {
+        if (
+          event.key === 'ArrowUp' ||
+          event.key === 'ArrowDown' ||
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowRight'
+        ) {
+          arrowNavRef.current = true;
+        }
+      }}
+      onPointerDownCapture={() => {
+        arrowNavRef.current = false;
+      }}
+      className={
+        asking
+          ? 'question-panel question-panel-docked space-y-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-sm text-card-foreground shadow-sm'
+          : 'space-y-2 text-sm'
+      }
+    >
       {preference.status === 'saved' ? (
         <>
           <p role="status">Remembered for this workspace</p>
@@ -45,8 +129,22 @@ function PreferenceCard({ preference }: { preference: BudPreference }) {
         </>
       ) : (
         <>
-          <p>{preference.question}</p>
-          {preference.status === 'asking' ? (
+          {asking && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-muted-foreground">Question</span>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Minimize question"
+                title="Minimize (Esc)"
+                onClick={collapse}
+              >
+                <ChevronDownIcon size="sm" aria-hidden="true" />
+              </Button>
+            </div>
+          )}
+          <p className={asking ? 'font-medium' : undefined}>{preference.question}</p>
+          {asking ? (
             <Form
               label="Answer Bud's preference question"
               disabled={busy}
@@ -56,14 +154,20 @@ function PreferenceCard({ preference }: { preference: BudPreference }) {
             >
               {replyStyle && (
                 <ChoiceList
+                  layout="compact"
                   legend="Reply style"
                   options={replyStyles}
                   value={style}
-                  onChange={setStyle}
+                  onChange={next => {
+                    const fromArrow = arrowNavRef.current;
+                    arrowNavRef.current = false;
+                    if (next[0]) selectReplyStyle(next[0], !fromArrow);
+                    else setStyle([]);
+                  }}
                   disabled={busy}
                 />
               )}
-              {(!replyStyle || style[0] === 'custom') && (
+              {showTextarea && (
                 <Field
                   id={`bud-answer-${preference.id}`}
                   label="Your preference"
@@ -75,6 +179,30 @@ function PreferenceCard({ preference }: { preference: BudPreference }) {
               )}
               <FormFooter
                 layout="compact"
+                summary={
+                  <span className="hidden items-center gap-2 text-xs text-muted-foreground sm:inline-flex">
+                    {replyStyle && style[0] !== 'custom' && (
+                      <span className="inline-flex items-center gap-1">
+                        <Kbd variant="outline">1–{replyStyles.length}</Kbd>
+                        <span>select</span>
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1">
+                      <Kbd variant="outline">↵</Kbd>
+                      <span>save</span>
+                    </span>
+                    {showTextarea && (
+                      <span className="inline-flex items-center gap-1">
+                        <Kbd variant="outline">⇧↵</Kbd>
+                        <span>newline</span>
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1">
+                      <Kbd variant="outline">Esc</Kbd>
+                      <span>{replyStyle && style[0] === 'custom' ? 'choices' : 'hide'}</span>
+                    </span>
+                  </span>
+                }
                 dirty={!!value}
                 submit={{
                   label: 'Save answer',
@@ -123,7 +251,13 @@ function PreferenceCard({ preference }: { preference: BudPreference }) {
     </section>
   );
 }
-export function BudPreferences({ chatId }: { chatId: string }) {
+export function BudPreferences({
+  chatId,
+  onReturnFocus,
+}: {
+  chatId: string;
+  onReturnFocus?: (() => void) | undefined;
+}) {
   const assistant = useBud();
   if (!assistant) return null;
   const { state, busy, command, error, refresh } = assistant;
@@ -146,7 +280,7 @@ export function BudPreferences({ chatId }: { chatId: string }) {
           </Button>
         </div>
       )}
-      {preference && <PreferenceCard key={preference.id} preference={preference} />}
+      {preference && <PreferenceCard key={preference.id} preference={preference} onReturnFocus={onReturnFocus} />}
       {error && (state?.conversationId === chatId || preference) && (
         <div role="alert">
           <p>{error}</p>

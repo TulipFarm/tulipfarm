@@ -6,8 +6,96 @@
   border-color: color-mix(in srgb, var(--foreground) 16%, var(--card));
 }
 
+.question-panel-docked {
+  max-height: min(55vh, 28rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .question-panel [data-slot='form-footer'] {
   padding-top: 4px;
+}
+
+.question-panel-docked .sprout-a2ui {
+  gap: 8px;
+}
+
+.question-panel-docked .sprout-a2ui .sprout-message-response {
+  font-family: inherit;
+  font-size: var(--sprout-text-sm);
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+
+.question-panel-docked .sprout-a2ui .sprout-message-response strong {
+  color: var(--foreground);
+}
+
+.question-panel-docked .sprout-choice-group {
+  gap: 6px;
+}
+
+.question-panel-docked .sprout-choice-group-legend-text {
+  color: var(--foreground);
+  font-size: var(--sprout-text-sm);
+  font-weight: 500;
+}
+
+.question-panel-docked .sprout-choice-group-options {
+  display: grid;
+  gap: 6px;
+  counter-reset: docked-choice;
+}
+
+.question-panel-docked .sprout-checkbox-field {
+  counter-increment: docked-choice;
+}
+
+.question-panel-docked .sprout-checkbox-field-label {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--sprout-input);
+  border-radius: var(--sprout-radius-panel);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.question-panel-docked .sprout-checkbox-field-label:hover {
+  background: color-mix(in oklab, var(--sprout-hover) 60%, transparent);
+}
+
+.question-panel-docked .sprout-checkbox-field-label:has([data-checked]) {
+  border-color: color-mix(in oklab, var(--sprout-text) 35%, transparent);
+  background: var(--sprout-hover);
+}
+
+.question-panel-docked .sprout-checkbox-field-label::after {
+  content: counter(docked-choice);
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding-inline: 0.25rem;
+  border-radius: 0.25rem;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  font-size: 0.7rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.question-panel-docked .sprout-a2ui-action {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* Start screen to conversation: the start screen fades away, the composer settles, and a chosen card becomes the sent message. */

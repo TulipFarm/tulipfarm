@@ -103,7 +103,7 @@ import { skillApi } from '@/features/skills/api';
 import { TableHandoffNotice, useTableHandoff } from './table-handoff';
 import { SlackAction } from '@/features/agents/slack-action';
 import { ApprovalDock, ApprovalDockProvider } from './approval-dock';
-import { PendingQuestionsProvider, usePendingQuestion } from './pending-question';
+import { PendingQuestionsProvider, QuestionDock, usePendingQuestion } from './pending-question';
 import { McpCallReviewCard } from '@/features/workspace-mcp/call-review-card';
 import { IntegrationLinks } from './integration-links';
 import { UpcomingMeetings, showAllMeetingsPrompt } from './upcoming-meetings';
@@ -1844,12 +1844,13 @@ function ConversationDetail({
             </Alert>
           )}
           {notice}
-          <div data-slot="conversation-input" className={questionPending ? 'space-y-1' : 'space-y-3'}>
+          <div data-slot="conversation-input" className={questionPending ? 'space-y-1.5' : 'space-y-3'}>
             <div
-              className={compact ? 'max-h-64 space-y-3 overflow-y-auto overscroll-contain empty:hidden' : 'space-y-3'}
+              className={compact ? 'max-h-64 space-y-2 overflow-y-auto overscroll-contain empty:hidden' : 'space-y-2'}
             >
-              {!sharedChat && <BudPreferences chatId={chatId} />}
+              {!sharedChat && <BudPreferences chatId={chatId} onReturnFocus={() => composerInput.current?.focus()} />}
               <ApprovalDock />
+              <QuestionDock onReturnFocus={() => composerInput.current?.focus()} />
             </div>
             <Composer
               compact={compact}

@@ -369,15 +369,20 @@ test(
       ];
       await emit('changed');
       await page.getByText('How should I reply?', { exact: true }).waitFor();
-      await popup.getByRole('radio', { name: 'Short answers', exact: true }).check();
+      await popup.getByRole('radio', { name: 'Short answers', exact: true }).focus();
+      await page.keyboard.press('ArrowDown');
       assert.equal(
         commands.filter(command => command.kind === 'answer-preference').length,
         0,
-        'selecting a style is not saving',
+        'browsing reply styles with arrows does not save',
       );
-      await popup.getByRole('radio', { name: 'Detailed answers', exact: true }).check();
       await shot('bud-reply-styles');
       await popup.getByRole('radio', { name: 'Custom', exact: true }).check();
+      assert.equal(
+        commands.filter(command => command.kind === 'answer-preference').length,
+        0,
+        'selecting custom style does not save until submitted',
+      );
       await page.getByLabel('Your preference').fill('Keep replies short.');
       failSave = true;
       await page.getByRole('button', { name: 'Save answer', exact: true }).click();
@@ -529,7 +534,6 @@ test(
         await shot(`bud-styles-${width}`);
       }
       await popup.getByRole('radio', { name: 'Short answers', exact: true }).check();
-      await popup.getByRole('button', { name: 'Save answer', exact: true }).click();
       await popup.getByText('Remembered for this workspace', { exact: true }).waitFor();
       assert.equal(state.preferences[0].value, 'Keep replies short and direct. Lead with the answer.');
       await popup.getByRole('button', { name: 'Undo', exact: true }).click();

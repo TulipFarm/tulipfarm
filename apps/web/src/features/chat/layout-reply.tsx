@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { layoutPreviewHasRoot } from './layout-preview-ready.ts';
 import { A2uiSurface, sproutAdapters, type A2uiAdapterProps, type A2uiOutgoingMessage } from '@tulipfarm/sprout/a2ui';
 import { sproutCatalog } from '@tulipfarm/sprout/a2ui/catalog';
-import { PanelRightIcon } from '@tulipfarm/icons';
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, PanelRightIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
+import { Kbd } from '@tulipfarm/sprout/kbd';
 import { MessageBubble } from '@tulipfarm/sprout/message';
 import { ResultCard, type ResultCardKind } from '@tulipfarm/sprout/result-card';
 import { canvasSplitMinWidth } from '@tulipfarm/sprout/canvas';
@@ -29,6 +31,8 @@ import { useTableProposal } from '@/features/tables/hooks';
 import { proposalApi } from '@/features/tables/proposal-api';
 import { settleRendererCall, useRendererCalls } from './layout-calls';
 import { chosenLabels, optionLabels } from './layout-labels';
+import { useQuestionDockEntry } from './pending-question';
+import { useQuestionAutoFocus, useQuestionKeyboardShortcuts } from './question-dock-keyboard';
 
 const embedNames: Record<EmbedReference['kind'], { title: string; kind: ResultCardKind }> = {
   plan: { title: 'Plan', kind: 'Plan' },
@@ -265,6 +269,164 @@ function LayoutSurface({
   );
 }
 
+const interactiveFormComponents = new Set(['ChoicePicker', 'CheckBox', 'TextField', 'Slider', 'DateTimeInput']);
+
+function isInteractiveFormLayout(layout: Layout) {
+  if (layout.placement !== 'chat') return false;
+  let hasInput = false;
+  let hasButton = false;
+  for (const component of layoutComponentMap(layout).values()) {
+    const type = (component as { component?: unknown }).component;
+    if (typeof type !== 'string') continue;
+    if (interactiveFormComponents.has(type)) hasInput = true;
+    if (type === 'Button') hasButton = true;
+  }
+  return hasInput && hasButton;
+}
+
+function layoutFormPrompt(layout: Layout) {
+  if (layout.title?.trim()) return layout.title.trim();
+  for (const component of layoutComponentMap(layout).values()) {
+    const record = component as { component?: unknown; label?: unknown };
+    if (typeof record.component === 'string' && interactiveFormComponents.has(record.component)) {
+      if (typeof record.label === 'string' && record.label.trim()) return record.label.trim();
+    }
+  }
+  return 'Question';
+}
+
+function findChoiceControls(container: HTMLElement | null) {
+  if (!container) return [];
+  const roleControls = [
+    ...container.querySelectorAll<HTMLElement>(
+      '[role="checkbox"]:not([aria-disabled="true"]):not([aria-hidden="true"]), [role="radio"]:not([aria-disabled="true"]):not([aria-hidden="true"])',
+    ),
+  ];
+  if (roleControls.length > 0) return roleControls;
+  return [
+    ...container.querySelectorAll<HTMLElement>(
+      'input[type="checkbox"]:not(:disabled):not([aria-hidden="true"]), input[type="radio"]:not(:disabled):not([aria-hidden="true"])',
+    ),
+  ];
+}
+
+function DockedLayoutForm({
+  layout,
+  chatId,
+  messageId,
+  notice,
+  dock,
+}: {
+  layout: Layout;
+  chatId: string;
+  messageId: string;
+  notice: React.ReactNode;
+  dock: NonNullable<ReturnType<typeof useQuestionDockEntry>>;
+}) {
+  const id = useId();
+  const panelRef = useRef<HTMLElement>(null);
+  const [choiceCount, setChoiceCount] = useState(0);
+
+  useEffect(() => {
+    const update = () => setChoiceCount(findChoiceControls(panelRef.current).length);
+    update();
+    const frame = requestAnimationFrame(update);
+    return () => cancelAnimationFrame(frame);
+  }, [layout, messageId]);
+
+  useQuestionAutoFocus(panelRef, !dock.collapsed, dock.focusRequest, `layout:${messageId}`);
+
+  const optionIds = useMemo(
+    () => Array.from({ length: Math.min(choiceCount, 9) }, (_, index) => String(index)),
+    [choiceCount],
+  );
+
+  useQuestionKeyboardShortcuts(!dock.collapsed, {
+    containerRef: panelRef,
+    optionIds: optionIds.length > 0 ? optionIds : undefined,
+    onSelectOption: chosenIndex => {
+      const control = findChoiceControls(panelRef.current)[Number(chosenIndex)];
+      if (!control) return;
+      control.focus({ preventScroll: true });
+      control.click();
+    },
+    onSubmit: () => {
+      const button = panelRef.current?.querySelector<HTMLButtonElement>(
+        '.sprout-a2ui-button:not(:disabled):not([aria-disabled="true"])',
+      );
+      button?.click();
+    },
+    onCollapse: dock.collapse,
+    onStep: dock.count > 1 ? dock.step : undefined,
+  });
+
+  const maxNumberShortcut = Math.min(choiceCount, 9);
+
+  return (
+    <section
+      ref={panelRef}
+      data-layout="chat"
+      aria-labelledby={`${id}-title`}
+      className="question-panel question-panel-docked space-y-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-card-foreground shadow-sm"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+          <span id={`${id}-title`}>Question</span>
+          {dock.count > 1 && (
+            <div className="flex items-center gap-0.5">
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Previous question"
+                title="Previous question ([)"
+                onClick={() => dock.step(-1)}
+              >
+                <ChevronLeftIcon size="sm" aria-hidden="true" />
+              </Button>
+              <span className="px-1 tabular-nums">
+                {dock.index + 1}/{dock.count}
+              </span>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Next question"
+                title="Next question (])"
+                onClick={() => dock.step(1)}
+              >
+                <ChevronRightIcon size="sm" aria-hidden="true" />
+              </Button>
+            </div>
+          )}
+        </div>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Minimize question"
+          title="Minimize question (Esc)"
+          onClick={dock.collapse}
+        >
+          <ChevronDownIcon size="sm" aria-hidden="true" />
+        </Button>
+      </div>
+      <LayoutSurface layout={layout} chatId={chatId} size="compact" messageId={messageId} />
+      {notice}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/60 pt-2 text-xs text-muted-foreground">
+        {maxNumberShortcut > 0 && (
+          <span className="inline-flex items-center gap-1">
+            <Kbd>1–{maxNumberShortcut}</Kbd> toggle
+          </span>
+        )}
+        <span className="inline-flex items-center gap-1">
+          <Kbd>↵</Kbd> submit
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <Kbd>Esc</Kbd> minimize
+        </span>
+      </div>
+    </section>
+  );
+}
+
 export function LayoutReply({
   chatId,
   messageId,
@@ -280,9 +442,16 @@ export function LayoutReply({
 }) {
   const checked = useMemo(() => checkLayout(value, messageId), [value, messageId]);
   const canvas = useOptionalCanvas();
+  const host = canvas?.layoutHost ?? null;
   const opened = useRef(false);
   const layout = checked.ok ? checked.layout : null;
   const live = useRendererCalls(messageId);
+  const dockable = !!layout && isInteractiveFormLayout(layout) && !!host && !host.readOnly(messageId);
+  const dockEntry = useMemo(
+    () => (dockable && layout ? { id: `layout:${messageId}`, prompt: layoutFormPrompt(layout) } : null),
+    [dockable, layout, messageId],
+  );
+  const dock = useQuestionDockEntry(dockable, dockEntry);
   useEffect(() => {
     if (!layout || layout.placement !== 'canvas' || !canvas) return;
     const call = live.find(call => call.callRendererFunction.callFunction['@call'] === 'openInCanvas');
@@ -306,13 +475,21 @@ export function LayoutReply({
   const notice = layout.notice === 'layout-failed' && (
     <p className="text-xs text-muted-foreground">This reply couldn’t be laid out, so it’s shown as text.</p>
   );
-  if (layout.placement === 'chat')
+  if (layout.placement === 'chat') {
+    if (dock?.target) {
+      if (dock.collapsed || !dock.active) return null;
+      return createPortal(
+        <DockedLayoutForm layout={layout} chatId={chatId} messageId={messageId} notice={notice} dock={dock} />,
+        dock.target,
+      );
+    }
     return (
       <div data-layout="chat" className="w-full min-w-0 space-y-2 px-3 py-2">
         <LayoutSurface layout={layout} chatId={chatId} size="compact" messageId={messageId} />
         {notice}
       </div>
     );
+  }
   return (
     <div data-layout="canvas" className="w-full min-w-0 space-y-3 px-3 py-2">
       <p className="whitespace-pre-wrap break-words">{layout.summary}</p>
