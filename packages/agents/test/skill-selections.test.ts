@@ -200,6 +200,7 @@ test('built-in skills load from their directories and old pins resolve to the cu
       ['agent-authoring', 'latest'],
       ['workspace-skill-authoring', 'latest'],
       ['workflow-authoring', 'latest'],
+      ['browser-setup', 'latest'],
       ['word-document', 'latest'],
       ['excel-workbook', 'latest'],
       ['powerpoint-deck', 'latest'],
@@ -210,6 +211,8 @@ test('built-in skills load from their directories and old pins resolve to the cu
       ['planning', 'latest'],
     ],
   );
+  assert.match(readSkill('browser-setup').instructions, /secrets\.request/);
+  assert.match(readSkill('browser-setup').instructions, /about:blank/);
   for (const revision of ['1', '6', 'latest']) {
     const [resolved] = resolveSelectedSkills([{ id: 'table-authoring', revision }]);
     assert.equal(resolved.revision, revision);

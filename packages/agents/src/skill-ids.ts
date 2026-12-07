@@ -6,6 +6,7 @@ export const skillIdSchema = z.enum([
   'agent-authoring',
   'workspace-skill-authoring',
   'workflow-authoring',
+  'browser-setup',
   'word-document',
   'excel-workbook',
   'powerpoint-deck',

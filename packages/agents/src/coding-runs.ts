@@ -295,6 +295,12 @@ export function createCodingRuns(
     ): Promise<CodingRunWaiting | Extract<CodingRunResult, { status: 'plan-required' | 'github-account-required' }>> {
       const { workspaceId, actor, conversationId, turnId } = context;
       if (!agents.includes(call.agent)) throw new Error('coding-run-unavailable');
+      if (call.githubSecret)
+        return {
+          status: 'github-account-required',
+          instruction:
+            'githubSecret is only supported in saved-agent tasks and workflow coding steps. In interactive chat, omit githubSecret to use your connected GitHub account.',
+        };
       const provider = codingAgentProviders[call.agent];
       const plan = await services.plan(workspaceId, actor.membershipId, provider);
       if (!plan) return { status: 'plan-required', message: planRequiredMessage(call.agent) };

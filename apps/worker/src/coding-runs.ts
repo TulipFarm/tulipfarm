@@ -32,7 +32,16 @@ import {
   subscriptionsFromEnvironment,
   type PlanCredentials,
 } from './member-plans.ts';
-import { canPushRepository, ensureFork, firstLine, openPullRequest } from './workflow-coding-steps.ts';
+import { secretsServices } from './secrets-composition.ts';
+import {
+  canPushRepository,
+  ensureForkResult,
+  firstLine,
+  formatGitHubForkFailure,
+  formatGitHubPullRequestFailure,
+  openPullRequestResult,
+  secretGitHubAccount,
+} from './workflow-coding-steps.ts';
 
 export type ChatCodingRuns = CodingRuns & { resume: ResumeCodingRun };
 export type CodingRunsFactory = (runtime: ConversationRuntime) => ChatCodingRuns | undefined;
@@ -113,6 +122,7 @@ export function createCodingRunActivities(
   wakeTask?: (workspaceId: string, taskId: string) => Promise<void>,
 ) {
   const services = codingRunServices(runtime);
+  const secretService = secretsServices(runtime).secrets;
   const runs = createCodingRuns(backend, configuration, services);
   async function settleTask(input: TaskCodingRunWorkflowInput, result: TaskCodingRunResult) {
     const settled = await settleTaskCodingRun(runtime, {
@@ -164,30 +174,49 @@ export function createCodingRunActivities(
           });
           return;
         }
-        const account = await services.github(
-          input.workspaceId,
-          input.actor,
-          { taskId: input.taskId, runId: input.runId, callId: input.callId },
-          input.call.githubAccount ?? null,
-        );
+        const secretAccount = input.call.githubSecret
+          ? await secretGitHubAccount(
+              secretService,
+              input.workspaceId,
+              input.actor,
+              input.call.githubSecret,
+              input.call.repository,
+              { kind: 'task', taskId: input.taskId, runId: input.runId },
+            ).catch(() => null)
+          : null;
+        const account = input.call.githubSecret
+          ? secretAccount
+          : await services.github(
+              input.workspaceId,
+              input.actor,
+              { taskId: input.taskId, runId: input.runId, callId: input.callId },
+              input.call.githubAccount ?? null,
+            );
         if (!account) {
           await settleTask(input, {
             status: 'github-account-required',
-            instruction:
-              'Connect a personal GitHub account in Settings → Integrations and turn it on for coding runs, then try again.',
+            instruction: input.call.githubSecret
+              ? 'Save a GitHub token secret allowed for github.com and api.github.com (for example via browser-assisted setup) and pass its secret reference in githubSecret, then try again.'
+              : 'Connect a personal GitHub account in Settings → Integrations and turn it on for coding runs, then try again.',
           });
           return;
         }
         const branch = input.call.pullRequest ? `tulipfarm/${input.call.agent}-${input.callId.slice(0, 8)}` : null;
         let fork: { fullName: string; owner: string } | null = null;
         if (branch) {
-          const directPush = await canPushRepository(account.token, input.call.repository).catch(() => false);
+          const directPush = secretAccount
+            ? secretAccount.canPush
+            : await canPushRepository(account.token, input.call.repository).catch(() => false);
           if (!directPush) {
-            fork = await ensureFork(account.token, input.call.repository).catch(() => null);
-            if (!fork) {
+            const forkResult = await ensureForkResult(account.token, input.call.repository).catch(() => ({
+              ok: false as const,
+              status: 0,
+              message: 'network error',
+            }));
+            if (!forkResult.ok) {
               await settleTask(input, {
                 status: 'push-failed',
-                message: 'Could not fork the repository to open a pull request.',
+                message: formatGitHubForkFailure(input.call.repository, forkResult),
                 files: [],
                 diff: '',
                 diffTruncated: false,
@@ -196,6 +225,7 @@ export function createCodingRunActivities(
               });
               return;
             }
+            fork = { fullName: forkResult.fullName, owner: forkResult.owner };
           }
         }
         const outcome = await runCodingJob(
@@ -216,7 +246,9 @@ export function createCodingRunActivities(
                   push: {
                     branch,
                     name: account.login,
-                    email: `${account.login}@users.noreply.github.com`,
+                    email: secretAccount
+                      ? `${secretAccount.id}+${account.login}@users.noreply.github.com`
+                      : `${account.login}@users.noreply.github.com`,
                     message: input.call.title ?? firstLine(input.call.task),
                     ...(fork ? { repository: fork.fullName } : {}),
                   },
@@ -232,20 +264,28 @@ export function createCodingRunActivities(
             '---',
             'Opened by a TulipFarm coding agent.',
           ].join('\n');
-          const pullRequest = await openPullRequest(
+          const pullRequestResult = await openPullRequestResult(
             account.token,
             { repository: input.call.repository, prompt: input.call.task, title: input.call.title ?? null },
             branch,
             outcome.base,
             body,
             fork?.owner,
-          ).catch(() => null);
+          ).catch(() => ({ ok: false as const, status: 0, message: 'network error' }));
           const baseResult = taskCodingRunResult(outcome, { preservePushFailed: true });
           await settleTask(input, {
             ...baseResult,
-            status: pullRequest ? 'completed' : 'pull-request-failed',
+            ...(pullRequestResult.ok
+              ? {
+                  status: 'completed' as const,
+                  pullRequest: { number: pullRequestResult.number, url: pullRequestResult.url },
+                }
+              : {
+                  status: 'pull-request-failed' as const,
+                  message: formatGitHubPullRequestFailure(input.call.repository, pullRequestResult),
+                  pullRequest: null,
+                }),
             branch,
-            pullRequest,
           });
           return;
         }
