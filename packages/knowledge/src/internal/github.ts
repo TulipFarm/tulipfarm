@@ -174,6 +174,7 @@ export type GitHubSyncOptions = {
   concurrency: number;
   leaseRenewMs: number;
   idleRecheckMs: number;
+  fullReconcileMs: number;
   sleep: (ms: number) => Promise<void>;
   random: () => number;
 };
@@ -239,6 +240,7 @@ export function createGitHubKnowledge({
     concurrency: 4,
     leaseRenewMs: 60_000,
     idleRecheckMs: 10 * 60_000,
+    fullReconcileMs: 24 * 60 * 60_000,
     sleep: ms => wait(ms),
     random: Math.random,
     ...sync,
@@ -1282,24 +1284,7 @@ export function createGitHubKnowledge({
     item: GitHubItemObservation,
     supplied?: Supplied,
   ) {
-    if (await admit(work, token, s, item)) await complete(work, token, s, item, supplied);
-  }
-  async function ingestFile(
-    work: GitHubKnowledgeWork,
-    token: string,
-    s: Source,
-    items: readonly GitHubItemObservation[],
-    progress: () => Promise<void>,
-  ) {
-    const needed: FilePart[] = [];
-    for (const item of items)
-      if (await admit(work, token, s, item))
-        needed.push({
-          nativeId: item.nativeId,
-          path: item.path ?? null,
-          run: supplied => complete(work, token, s, item, supplied),
-        });
-    await readParts(work, s, items[0]?.repositoryId ?? '', needed, progress);
+    if ((await admitBatch(work, token, s, [item])).has(item.nativeId)) await complete(work, token, s, item, supplied);
   }
   async function readParts(
     work: GitHubKnowledgeWork,
@@ -1352,67 +1337,139 @@ export function createGitHubKnowledge({
       await progress();
     }
   }
-  async function admit(work: GitHubKnowledgeWork, token: string, s: Source, item: GitHubItemObservation) {
-    const documentId = identity(`${s.source_id}:github:${item.nativeId}`);
-    const previous = await fenced(work, token, async tx => {
-      const prior = z
-        .object({ source_revision: z.string(), failure: z.string().nullable() })
-        .optional()
+  async function admitBatch(
+    work: GitHubKnowledgeWork,
+    token: string,
+    s: Source,
+    items: readonly GitHubItemObservation[],
+  ): Promise<Set<string>> {
+    if (!items.length) return new Set();
+    const deduped = new Map<string, GitHubItemObservation>();
+    for (const item of items) deduped.set(item.nativeId, item);
+    const unique = [...deduped.values()];
+    const nativeIds = unique.map(item => item.nativeId);
+    const documentIds = new Map(
+      unique.map(item => [item.nativeId, identity(`${s.source_id}:github:${item.nativeId}`)]),
+    );
+    return fenced(work, token, async tx => {
+      const priorRows = z
+        .array(z.object({ native_id: z.string(), source_revision: z.string(), failure: z.string().nullable() }))
         .parse(
           (
             await tx.client.query(
-              `SELECT source_revision,failure FROM ${table(tx, 'github_items')} WHERE source_id=$1 AND native_id=$2`,
-              [s.source_id, item.nativeId],
+              `SELECT native_id,source_revision,failure FROM ${table(tx, 'github_items')} WHERE source_id=$1 AND native_id=ANY($2::text[])`,
+              [s.source_id, nativeIds],
             )
-          ).rows[0],
+          ).rows,
         );
-      if (prior && (prior.source_revision !== item.sourceRevision || item.coverage !== 'supported'))
-        await clear(tx, documentId);
+      const priors = new Map(priorRows.map(row => [row.native_id, row]));
+      const toClear: string[] = [];
+      for (const item of unique) {
+        const prior = priors.get(item.nativeId);
+        if (prior && (prior.source_revision !== item.sourceRevision || item.coverage !== 'supported'))
+          toClear.push(documentIds.get(item.nativeId)!);
+      }
+      if (toClear.length) {
+        await tx.client.query(
+          `UPDATE ${table(tx, 'documents')} SET lexical_publication_id=NULL WHERE id=ANY($1::uuid[])`,
+          [toClear],
+        );
+        await tx.client.query(`DELETE FROM ${table(tx, 'access_proofs')} WHERE document_id=ANY($1::uuid[])`, [toClear]);
+      }
+      const hasPath = storesPath(tx);
+      const failures = unique.map(item => (item.coverage === 'supported' ? null : item.coverage));
+      const paths = unique.map(item => item.path ?? null);
       await tx.client.query(
-        `INSERT INTO ${table(tx, 'github_items')} (source_id,native_id,repository_id,kind,source_revision,seen_generation,failure${storesPath(tx) ? ',path' : ''}) VALUES ($1,$2,$3,$4,$5,$6,$7${storesPath(tx) ? ',$8' : ''})
-        ON CONFLICT(source_id,native_id) DO UPDATE SET source_revision=EXCLUDED.source_revision,seen_generation=EXCLUDED.seen_generation,${storesPath(tx) ? `path=COALESCE(EXCLUDED.path,${table(tx, 'github_items')}.path),` : ''}failure=CASE WHEN ${table(tx, 'github_items')}.source_revision=EXCLUDED.source_revision AND EXCLUDED.failure IS NULL THEN ${table(tx, 'github_items')}.failure ELSE EXCLUDED.failure END`,
+        `INSERT INTO ${table(tx, 'github_items')} (source_id,native_id,repository_id,kind,source_revision,seen_generation,failure${hasPath ? ',path' : ''})
+        SELECT $1,u.native_id,u.repository_id,u.kind,u.source_revision,$2,u.failure${hasPath ? ',u.path' : ''}
+        FROM unnest($3::text[],$4::text[],$5::text[],$6::text[],$7::text[]${hasPath ? ',$8::text[]' : ''})
+        AS u(native_id,repository_id,kind,source_revision,failure${hasPath ? ',path' : ''})
+        ON CONFLICT(source_id,native_id) DO UPDATE SET source_revision=EXCLUDED.source_revision,seen_generation=EXCLUDED.seen_generation,${hasPath ? `path=COALESCE(EXCLUDED.path,${table(tx, 'github_items')}.path),` : ''}failure=CASE WHEN ${table(tx, 'github_items')}.source_revision=EXCLUDED.source_revision AND EXCLUDED.failure IS NULL THEN ${table(tx, 'github_items')}.failure ELSE EXCLUDED.failure END`,
         [
           s.source_id,
-          item.nativeId,
-          item.repositoryId,
-          item.kind,
-          item.sourceRevision,
           s.reconciliation,
-          item.coverage === 'supported' ? null : item.coverage,
-          ...(storesPath(tx) ? [item.path ?? null] : []),
+          nativeIds,
+          unique.map(item => item.repositoryId),
+          unique.map(item => item.kind),
+          unique.map(item => item.sourceRevision),
+          failures,
+          ...(hasPath ? [paths] : []),
         ],
       );
-      if (item.coverage !== 'supported') return undefined;
-      if (prior?.source_revision === item.sourceRevision && prior.failure === 'too-large') return 'too-large' as const;
-      if (await waitsForRoom(tx, s.source_id, item.nativeId, documentId)) return 'full' as const;
-      return z
-        .object({ id: uuidSchema, source_revision: z.string(), lexical_publication_id: uuidSchema.nullable() })
-        .optional()
+      const candidates = unique.filter(item => {
+        if (item.coverage !== 'supported') return false;
+        const prior = priors.get(item.nativeId);
+        return !(prior?.source_revision === item.sourceRevision && prior.failure === 'too-large');
+      });
+      if (!candidates.length) return new Set<string>();
+      const candidateDocIds = candidates.map(item => documentIds.get(item.nativeId)!);
+      const docRows = z
+        .array(
+          z.object({
+            id: uuidSchema,
+            tombstoned: z.boolean(),
+            revision_id: uuidSchema.nullable(),
+            source_revision: z.string().nullable(),
+            lexical_publication_id: uuidSchema.nullable(),
+          }),
+        )
         .parse(
           (
             await tx.client.query(
-              `SELECT r.id,r.source_revision,d.lexical_publication_id FROM ${table(tx, 'documents')} d JOIN ${table(tx, 'revisions')} r ON r.id=d.observed_revision_id WHERE d.id=$1 AND d.tombstoned_at IS NULL`,
-              [documentId],
+              `SELECT d.id,d.tombstoned_at IS NOT NULL AS tombstoned,r.id AS revision_id,r.source_revision,d.lexical_publication_id FROM ${table(tx, 'documents')} d LEFT JOIN ${table(tx, 'revisions')} r ON r.id=d.observed_revision_id WHERE d.id=ANY($1::uuid[])`,
+              [candidateDocIds],
             )
-          ).rows[0],
+          ).rows,
         );
+      const docsById = new Map(docRows.map(row => [row.id, row]));
+      const full = candidates.some(item => !docsById.has(documentIds.get(item.nativeId)!))
+        ? await documentsFull(tx)
+        : false;
+      const resourceLimited: string[] = [];
+      const checkFailed: { nativeId: string; revisionId: string }[] = [];
+      const needed = new Set<string>();
+      for (const item of candidates) {
+        const docId = documentIds.get(item.nativeId)!;
+        const doc = docsById.get(docId);
+        if (!doc) {
+          if (full) {
+            resourceLimited.push(item.nativeId);
+            continue;
+          }
+          needed.add(item.nativeId);
+          continue;
+        }
+        if (doc.tombstoned || !doc.revision_id || doc.source_revision !== item.sourceRevision) {
+          needed.add(item.nativeId);
+          continue;
+        }
+        if (doc.lexical_publication_id) continue;
+        checkFailed.push({ nativeId: item.nativeId, revisionId: doc.revision_id });
+      }
+      if (resourceLimited.length) {
+        await tx.client.query(
+          `UPDATE ${table(tx, 'github_items')} SET failure='resource-limited' WHERE source_id=$1 AND native_id=ANY($2::text[])`,
+          [s.source_id, resourceLimited],
+        );
+      }
+      if (checkFailed.length) {
+        const failedRows = z
+          .array(z.object({ revision_id: uuidSchema }))
+          .parse(
+            (
+              await tx.client.query(
+                `SELECT revision_id FROM ${table(tx, 'work')} WHERE revision_id=ANY($1::uuid[]) AND parsing='failed' AND (failure<>'provider' OR attempts>=3)`,
+                [checkFailed.map(entry => entry.revisionId)],
+              )
+            ).rows,
+          );
+        const failedRevisions = new Set(failedRows.map(row => row.revision_id));
+        for (const entry of checkFailed) {
+          if (!failedRevisions.has(entry.revisionId)) needed.add(entry.nativeId);
+        }
+      }
+      return needed;
     });
-    if (item.coverage !== 'supported' || previous === 'too-large' || previous === 'full') return false;
-    if (previous?.source_revision === item.sourceRevision && previous.lexical_publication_id) return false;
-    return !(
-      previous?.source_revision === item.sourceRevision &&
-      (await fenced(
-        work,
-        token,
-        async tx =>
-          (
-            await tx.client.query(
-              `SELECT 1 FROM ${table(tx, 'work')} WHERE revision_id=$1 AND parsing='failed' AND (failure<>'provider' OR attempts>=3)`,
-              [previous.id],
-            )
-          ).rowCount,
-      ))
-    );
   }
   async function complete(
     work: GitHubKnowledgeWork,
@@ -1790,7 +1847,7 @@ export function createGitHubKnowledge({
         cursor.pages === 0 &&
         !cursor.reconcile &&
         cursor.reconciledAt !== undefined &&
-        clock.now() - Date.parse(cursor.reconciledAt) < tuning.idleRecheckMs
+        clock.now() - Date.parse(cursor.reconciledAt) < tuning.fullReconcileMs
           ? 'incremental'
           : 'full';
     const incremental = cursor.mode === 'incremental';
@@ -1904,8 +1961,10 @@ export function createGitHubKnowledge({
             page.removed?.some(id => !/^(doc|code):/.test(id) || !id.slice(id.indexOf(':')).startsWith(prefix))
           )
             throw new GitHubCorpusError('invalid-response');
+          const needed = await admitBatch(work, token, claim, page.observations);
           const units: GitHubItemObservation[][] = [];
           for (const item of page.observations) {
+            if (!needed.has(item.nativeId)) continue;
             const unit = units.at(-1);
             const last = unit?.[0];
             if (
@@ -1919,12 +1978,21 @@ export function createGitHubKnowledge({
               unit.push(item);
             else units.push([item]);
           }
-          const { failure } = await bounded(units, tuning.concurrency, async unit => {
-            if (unit.length === 1) await ingest(work, token, claim, unit[0] as GitHubItemObservation);
-            else await ingestFile(work, token, claim, unit, beat);
-            await beat();
-          });
-          if (failure) throw failure.error;
+          if (units.length) {
+            const { failure } = await bounded(units, tuning.concurrency, async unit => {
+              if (unit.length === 1) await complete(work, token, claim, unit[0] as GitHubItemObservation);
+              else {
+                const parts: FilePart[] = unit.map(item => ({
+                  nativeId: item.nativeId,
+                  path: item.path ?? null,
+                  run: supplied => complete(work, token, claim, item, supplied),
+                }));
+                await readParts(work, claim, unit[0]?.repositoryId ?? '', parts, beat);
+              }
+              await beat();
+            });
+            if (failure) throw failure.error;
+          }
           if (page.removed?.length)
             await forget(
               page.removed,
