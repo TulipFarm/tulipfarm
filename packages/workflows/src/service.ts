@@ -3453,6 +3453,7 @@ export function createWorkflows(
                 title:
                   typeof title === 'string' && title.trim() ? Array.from(title.trim()).slice(0, 256).join('') : null,
                 githubAccount: step.githubAccount ?? null,
+                githubSecret: step.githubSecret ?? null,
                 planConnectionId: step.planConnectionId ?? null,
               });
             } catch {

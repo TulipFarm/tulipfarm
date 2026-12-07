@@ -1,6 +1,7 @@
 import { Context } from '@temporalio/activity';
 import { Client, Connection } from '@temporalio/client';
 import { z } from 'zod';
+import type { HumanActor } from '@tulipfarm/access';
 import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
@@ -14,9 +15,13 @@ import {
 import { createGitHubAccounts, githubConfiguration } from '@tulipfarm/github';
 import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import { log } from '@tulipfarm/observability';
+import type { SecretOrigin, Secrets } from '@tulipfarm/secrets';
+import { recordUse, resolveForSend } from '@tulipfarm/secrets/send';
+import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { createWorkflows, type CodingStepRunner } from '@tulipfarm/workflows';
 import type { CodingStepJob, CodingStepResult } from '@tulipfarm/workflows/contracts';
 import { codingRunServices } from './coding-runs.ts';
+import { secretsServices } from './secrets-composition.ts';
 
 const github = 'https://api.github.com';
 const headers = (token: string) => ({
@@ -28,8 +33,34 @@ const headers = (token: string) => ({
 const repositorySchema = z.object({ permissions: z.object({ push: z.boolean() }).partial().optional() });
 const forkSchema = z.object({ full_name: z.string(), owner: z.object({ login: z.string() }) });
 const pullSchema = z.object({ number: z.number().int().positive(), html_url: z.string() });
+const githubUserSchema = z.object({
+  id: z.union([z.number().int().positive(), z.string().min(1)]),
+  login: z.string().min(1),
+});
+const githubErrorSchema = z.object({ message: z.string() });
 
 type Account = { token: string; login: string; id: string; canPush: boolean };
+export type GitHubFailure = { status: number; message: string };
+export type ForkResult = { ok: true; fullName: string; owner: string } | ({ ok: false } & GitHubFailure);
+export type PullRequestResult = { ok: true; number: number; url: string } | ({ ok: false } & GitHubFailure);
+
+async function readGitHubError(response: Response): Promise<GitHubFailure> {
+  const parsed = githubErrorSchema.safeParse(await response.json().catch(() => null));
+  const message = parsed.success ? parsed.data.message.trim().slice(0, 300) : '';
+  return { status: response.status, message };
+}
+
+export function formatGitHubForkFailure(repository: string, detail: GitHubFailure): string {
+  if (detail.status === 403 && /integration|accessible/i.test(detail.message))
+    return `Could not fork ${repository} (GitHub 403: ${detail.message}). GitHub App accounts cannot fork or open pull requests on third-party repositories where the app is not installed; set githubSecret to a saved GitHub token secret with public_repo access (for example via browser-assisted setup).`;
+  return `Could not fork ${repository} (GitHub ${detail.status}${detail.message ? `: ${detail.message}` : ''}).`;
+}
+
+export function formatGitHubPullRequestFailure(repository: string, detail: GitHubFailure): string {
+  if (detail.status === 403 && /integration|accessible/i.test(detail.message))
+    return `Could not open a pull request on ${repository} (GitHub 403: ${detail.message}). GitHub App accounts cannot open pull requests on third-party repositories where the app is not installed; set githubSecret to a saved GitHub token secret with public_repo access (for example via browser-assisted setup).`;
+  return `Could not open a pull request on ${repository} (GitHub ${detail.status}${detail.message ? `: ${detail.message}` : ''}).`;
+}
 
 export async function canPushRepository(token: string, repository: string): Promise<boolean> {
   const response = await fetch(`${github}/repos/${repository}`, { headers: headers(token) });
@@ -37,17 +68,17 @@ export async function canPushRepository(token: string, repository: string): Prom
   return Boolean(repositorySchema.parse(await response.json()).permissions?.push);
 }
 
-export async function ensureFork(
+export async function ensureForkResult(
   token: string,
   repository: string,
   options: { pollMs?: number; maxAttempts?: number } = {},
-): Promise<{ fullName: string; owner: string } | null> {
+): Promise<ForkResult> {
   const response = await fetch(`${github}/repos/${repository}/forks`, {
     method: 'POST',
     headers: { ...headers(token), 'content-type': 'application/json' },
     body: JSON.stringify({ default_branch_only: true }),
   });
-  if (!response.ok) return null;
+  if (!response.ok) return { ok: false, ...(await readGitHubError(response)) };
   const fork = forkSchema.parse(await response.json());
   const maxAttempts = options.maxAttempts ?? 10;
   const pollMs = options.pollMs ?? 1500;
@@ -55,11 +86,97 @@ export async function ensureFork(
     const ready = await fetch(`${github}/repos/${fork.full_name}/branches?per_page=1`, { headers: headers(token) });
     if (ready.ok) {
       const branches = (await ready.json()) as unknown;
-      if (Array.isArray(branches) && branches.length > 0) return { fullName: fork.full_name, owner: fork.owner.login };
+      if (Array.isArray(branches) && branches.length > 0)
+        return { ok: true, fullName: fork.full_name, owner: fork.owner.login };
     }
     if (attempt + 1 < maxAttempts && pollMs > 0) await new Promise(resolve => setTimeout(resolve, pollMs));
   }
-  return { fullName: fork.full_name, owner: fork.owner.login };
+  return { ok: true, fullName: fork.full_name, owner: fork.owner.login };
+}
+
+export async function ensureFork(
+  token: string,
+  repository: string,
+  options: { pollMs?: number; maxAttempts?: number } = {},
+): Promise<{ fullName: string; owner: string } | null> {
+  const result = await ensureForkResult(token, repository, options);
+  return result.ok ? { fullName: result.fullName, owner: result.owner } : null;
+}
+
+export function allowsGitHubSecretDestinations(destinations: ReadonlyArray<{ kind: string; value: string }>): boolean {
+  const hasHost = (host: string) =>
+    destinations.some(destination => destination.kind === 'host' && destination.value === host);
+  return hasHost('api.github.com') && hasHost('github.com');
+}
+
+export async function secretGitHubAccount(
+  secrets: Pick<Secrets, 'capabilities' | 'internal' | 'privateHosts'>,
+  workspaceId: string,
+  actor: HumanActor,
+  secretRef: string,
+  repository: string,
+  origin?: SecretOrigin,
+): Promise<Account | null> {
+  if (!secrets.capabilities().enabled) return null;
+  const token = await secrets.internal
+    .authorized(workspaceId, actor, async tx => {
+      const apiUrl = `${github}/user`;
+      const gitUrl = `https://github.com/${repository}.git`;
+      const resolveHandle = async (handle: Parameters<typeof resolveForSend>[2]['secret']) => {
+        const apiResolved = await resolveForSend(secrets as Secrets, tx, {
+          workspaceId,
+          membershipId: actor.membershipId,
+          secret: handle,
+          url: apiUrl,
+        });
+        await resolveForSend(secrets as Secrets, tx, {
+          workspaceId,
+          membershipId: actor.membershipId,
+          secret: handle,
+          url: gitUrl,
+        });
+        return apiResolved;
+      };
+      let resolved: Awaited<ReturnType<typeof resolveForSend>> | null = null;
+      if (origin) {
+        resolved = await resolveHandle({ kind: 'reference', referenceId: secretRef, origin }).catch(() => null);
+      }
+      if (!resolved) {
+        const refRow = z
+          .object({ secret_id: z.uuid() })
+          .optional()
+          .parse(
+            (
+              await tx.client.query(
+                `SELECT secret_id FROM ${qualified(tx.schema, 'tf_secret_references')} WHERE id = $1 AND membership_id = $2`,
+                [secretRef, actor.membershipId],
+              )
+            ).rows[0],
+          );
+        const secretId = refRow?.secret_id ?? secretRef;
+        resolved = await resolveHandle({ kind: 'secret', secretId });
+      }
+      if ((resolved.kind !== 'token' && resolved.kind !== 'api-key') || !('value' in resolved.value)) return null;
+      if (!allowsGitHubSecretDestinations(resolved.destinations)) return null;
+      await recordUse(secrets as Secrets, tx, {
+        secretId: resolved.secretId,
+        membershipId: actor.membershipId,
+        tool: 'coding.run',
+        url: apiUrl,
+        ...(origin ? { origin } : {}),
+      });
+      return resolved.value.value;
+    })
+    .catch(() => null);
+  if (!token) return null;
+  const [userResponse, repoResponse] = await Promise.all([
+    fetch(`${github}/user`, { headers: headers(token) }),
+    fetch(`${github}/repos/${repository}`, { headers: headers(token) }),
+  ]);
+  if (!userResponse.ok || !repoResponse.ok) return null;
+  const user = githubUserSchema.parse(await userResponse.json());
+  const canPush = Boolean(repositorySchema.parse(await repoResponse.json()).permissions?.push);
+  return { token, login: user.login, id: String(user.id), canPush };
 }
 
 export async function repositoryAccount(
@@ -94,14 +211,14 @@ export const firstLine = (text: string) =>
     .join('')
     .trim();
 
-export async function openPullRequest(
+export async function openPullRequestResult(
   token: string,
   job: Pick<CodingStepJob, 'repository' | 'prompt' | 'title'>,
   branch: string,
   base: string,
   body: string,
   forkOwner?: string | null,
-): Promise<{ number: number; url: string } | null> {
+): Promise<PullRequestResult> {
   const upstreamOwner = job.repository.split('/')[0]!;
   const headOwner = forkOwner && forkOwner.toLowerCase() !== upstreamOwner.toLowerCase() ? forkOwner : null;
   const head = headOwner ? `${headOwner}:${branch}` : branch;
@@ -112,15 +229,28 @@ export async function openPullRequest(
   });
   if (response.ok) {
     const pull = pullSchema.parse(await response.json());
-    return { number: pull.number, url: pull.html_url };
+    return { ok: true, number: pull.number, url: pull.html_url };
   }
+  const failure = await readGitHubError(response);
   const existing = await fetch(
     `${github}/repos/${job.repository}/pulls?state=open&head=${encodeURIComponent(`${headOwner ?? upstreamOwner}:${branch}`)}`,
     { headers: headers(token) },
   );
-  if (!existing.ok) return null;
+  if (!existing.ok) return { ok: false, ...failure };
   const [pull] = z.array(pullSchema).parse(await existing.json());
-  return pull ? { number: pull.number, url: pull.html_url } : null;
+  return pull ? { ok: true, number: pull.number, url: pull.html_url } : { ok: false, ...failure };
+}
+
+export async function openPullRequest(
+  token: string,
+  job: Pick<CodingStepJob, 'repository' | 'prompt' | 'title'>,
+  branch: string,
+  base: string,
+  body: string,
+  forkOwner?: string | null,
+): Promise<{ number: number; url: string } | null> {
+  const result = await openPullRequestResult(token, job, branch, base, body, forkOwner);
+  return result.ok ? { number: result.number, url: result.url } : null;
 }
 
 export function failedCodingStepResult(outcome: CodingJobOutcome): CodingStepResult | null {
@@ -173,6 +303,7 @@ export function createWorkflowCodingActivities(
 ) {
   const workflows = createWorkflows(runtime);
   const services = codingRunServices(runtime);
+  const secretService = secretsServices(runtime, env).secrets;
   const settings = githubConfiguration(env);
   const accounts = createGitHubAccounts({
     runtime,
@@ -195,16 +326,32 @@ export function createWorkflowCodingActivities(
       job.planConnectionId,
     );
     if (!plan) return { kind: 'failed', error: 'plan-required', message: '' } satisfies CodingStepResult;
-    const account = await repositoryAccount(accounts, workspaceId, found, job);
+    const account = job.githubSecret
+      ? await secretGitHubAccount(
+          secretService,
+          workspaceId,
+          { kind: 'human', userId: found.userId, membershipId: found.membershipId },
+          job.githubSecret,
+          job.repository,
+        ).catch(() => null)
+      : await repositoryAccount(accounts, workspaceId, found, job);
     if (!account) return { kind: 'failed', error: 'github-account-required', message: '' } satisfies CodingStepResult;
     const branch = job.pullRequest ? `tulipfarm/${job.agent}-${jobId.slice(0, 8)}` : null;
-    const fork = branch && !account.canPush ? await ensureFork(account.token, job.repository).catch(() => null) : null;
-    if (branch && !account.canPush && !fork)
-      return {
-        kind: 'failed',
-        error: 'push-failed',
-        message: 'Could not fork the repository to open a pull request.',
-      } satisfies CodingStepResult;
+    let fork: { fullName: string; owner: string } | null = null;
+    if (branch && !account.canPush) {
+      const forkResult = await ensureForkResult(account.token, job.repository).catch(() => ({
+        ok: false as const,
+        status: 0,
+        message: 'network error',
+      }));
+      if (!forkResult.ok)
+        return {
+          kind: 'failed',
+          error: 'push-failed',
+          message: formatGitHubForkFailure(job.repository, forkResult),
+        } satisfies CodingStepResult;
+      fork = { fullName: forkResult.fullName, owner: forkResult.owner };
+    }
     const outcome = await runCodingJob(
       backend,
       configuration,
@@ -243,10 +390,21 @@ export function createWorkflowCodingActivities(
         `---`,
         `Opened by the TulipFarm workflow “${found.workflowName}”.`,
       ].join('\n');
-      pullRequest = await openPullRequest(account.token, job, branch, outcome.base, body, fork?.owner).catch(
-        () => null,
-      );
-      if (!pullRequest) return { kind: 'failed', error: 'pull-request-failed', message: '' } satisfies CodingStepResult;
+      const pullRequestResult = await openPullRequestResult(
+        account.token,
+        job,
+        branch,
+        outcome.base,
+        body,
+        fork?.owner,
+      ).catch(() => ({ ok: false as const, status: 0, message: 'network error' }));
+      if (!pullRequestResult.ok)
+        return {
+          kind: 'failed',
+          error: 'pull-request-failed',
+          message: formatGitHubPullRequestFailure(job.repository, pullRequestResult),
+        } satisfies CodingStepResult;
+      pullRequest = { number: pullRequestResult.number, url: pullRequestResult.url };
     }
     return completedCodingStepResult(job, outcome, branch, pullRequest);
   }

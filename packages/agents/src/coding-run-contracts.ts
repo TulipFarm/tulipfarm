@@ -52,6 +52,12 @@ export const codingRunCallSchema = z.strictObject({
     .describe(
       "Login of one of the person's own GitHub accounts to clone with. Omit to use their first account turned on for coding.",
     ),
+  githubSecret: z
+    .uuid()
+    .optional()
+    .describe(
+      'Optional secret reference or saved secret ID (allowed for github.com and api.github.com) used to clone, fork and open pull requests, especially on third-party public repositories where the GitHub App is not installed.',
+    ),
   pullRequest: z
     .boolean()
     .optional()

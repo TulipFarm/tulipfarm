@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  allowsGitHubSecretDestinations,
   canPushRepository,
   completedCodingStepResult,
   ensureFork,
+  ensureForkResult,
   failedCodingStepResult,
+  formatGitHubForkFailure,
+  formatGitHubPullRequestFailure,
   openPullRequest,
+  openPullRequestResult,
   repositoryAccount,
+  secretGitHubAccount,
 } from '../src/workflow-coding-steps.ts';
 
 const job = {
@@ -198,4 +204,67 @@ test('coding step results preserve opening text and trailing RESULT_JSON footer 
   assert.ok(failed.message.startsWith(opening));
   assert.ok(failed.message.includes('\n…[truncated]…\n'));
   assert.ok(failed.message.endsWith(footer));
+});
+
+test('fork and pull request failure results include GitHub status, message, and githubSecret guidance on 403 integration errors', async t => {
+  stubFetch(t, (_url, init) => {
+    if (init.method === 'POST') return [403, { message: 'Resource not accessible by integration' }];
+    return [404, { message: 'Not Found' }];
+  });
+  const fork = await ensureForkResult('ghu_token', 'upstream/list', { pollMs: 0 });
+  assert.deepEqual(fork, { ok: false, status: 403, message: 'Resource not accessible by integration' });
+  const forkMessage = formatGitHubForkFailure('upstream/list', fork);
+  assert.match(forkMessage, /GitHub 403: Resource not accessible by integration/);
+  assert.match(forkMessage, /githubSecret/);
+
+  const pr = await openPullRequestResult('ghu_token', job, 'tulipfarm/claude-code-1', 'main', 'body', 'ada');
+  assert.deepEqual(pr, { ok: false, status: 403, message: 'Resource not accessible by integration' });
+  const prMessage = formatGitHubPullRequestFailure('octo/app', pr);
+  assert.match(prMessage, /GitHub 403: Resource not accessible by integration/);
+  assert.match(prMessage, /githubSecret/);
+
+  assert.equal(
+    formatGitHubForkFailure('upstream/list', { status: 404, message: 'Not Found' }),
+    'Could not fork upstream/list (GitHub 404: Not Found).',
+  );
+});
+
+test('allowsGitHubSecretDestinations requires host-level github.com and api.github.com entries', () => {
+  assert.equal(
+    allowsGitHubSecretDestinations([
+      { kind: 'host', value: 'github.com' },
+      { kind: 'host', value: 'api.github.com' },
+    ]),
+    true,
+  );
+  assert.equal(
+    allowsGitHubSecretDestinations([
+      { kind: 'endpoint', value: 'https://api.github.com/user' },
+      { kind: 'endpoint', value: 'https://github.com/upstream/list.git' },
+    ]),
+    false,
+  );
+  assert.equal(allowsGitHubSecretDestinations([{ kind: 'host', value: 'api.github.com' }]), false);
+});
+
+test('secretGitHubAccount returns null when secrets are disabled or lookup fails', async () => {
+  const disabled = {
+    capabilities: () => ({ enabled: false }),
+    privateHosts: () => false,
+    internal: {
+      authorized: async () => {
+        throw new Error('should not be called');
+      },
+    },
+  };
+  assert.equal(
+    await secretGitHubAccount(
+      disabled as never,
+      'w',
+      { kind: 'human', userId: 'u', membershipId: 'm' },
+      '00000000-0000-4000-8000-000000000001',
+      'upstream/list',
+    ),
+    null,
+  );
 });

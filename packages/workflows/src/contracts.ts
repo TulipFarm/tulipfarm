@@ -254,6 +254,7 @@ export const stepSchema = z.discriminatedUnion('kind', [
     pullRequest: z.boolean().default(true),
     title: valueSchema.optional(),
     githubAccount: githubLoginSchema.optional(),
+    githubSecret: idSchema.optional(),
     planConnectionId: idSchema.optional(),
   }),
   httpStepSchema,
@@ -318,6 +319,7 @@ export const codingStepJobSchema = z.strictObject({
   pullRequest: z.boolean(),
   title: z.string().min(1).max(256).nullable(),
   githubAccount: githubLoginSchema.nullable().default(null),
+  githubSecret: idSchema.nullable().default(null),
   planConnectionId: idSchema.nullable().default(null),
 });
 export type CodingStepJob = z.infer<typeof codingStepJobSchema>;
