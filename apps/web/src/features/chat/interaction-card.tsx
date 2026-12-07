@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { CheckIcon, HelpCircleIcon } from '@tulipfarm/icons';
-import { useRegisterPendingQuestion } from './pending-question';
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, HelpCircleIcon } from '@tulipfarm/icons';
+import { useQuestionDockEntry } from './pending-question';
+import { useQuestionAutoFocus, useQuestionKeyboardShortcuts } from './question-dock-keyboard';
 import { useResultAttention } from './canvas-state';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
@@ -17,6 +19,7 @@ import {
 } from '@tulipfarm/sprout/combobox';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@tulipfarm/sprout/collapsible';
 import { ChatConfirmation, type ConfirmationState } from '@tulipfarm/sprout/chat-confirmation';
+import { Kbd } from '@tulipfarm/sprout/kbd';
 import { Label } from '@tulipfarm/sprout/label';
 import { Form, FormFooter } from '@tulipfarm/sprout/form';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
@@ -57,15 +60,16 @@ export function InteractionCard({
   const region = useRef<HTMLDivElement>(null);
   const result = useRef<HTMLDivElement>(null);
   const submittedHere = useRef(false);
-  const pending = read.state.kind === 'ready' && interactionPending(read.state.data);
-  const secrets =
-    read.state.kind === 'ready' && read.state.data.kind === 'information' && !isQuestion(read.state.data.request);
-  useRegisterPendingQuestion(kind === 'request' && pending && !writeDenied && !secrets);
+  const interaction = read.state.kind === 'ready' ? read.state.data : null;
+  const pending = interaction !== null && interactionPending(interaction);
+  const secrets = interaction?.kind === 'information' && !isQuestion(interaction.request);
+  const dockable = kind === 'request' && pending && !writeDenied && interaction?.kind === 'information';
+  const dock = useQuestionDockEntry(dockable, dockable ? { id: requestId, prompt: interaction.request.prompt } : null);
   useEffect(() => {
-    if (kind !== 'request' || !pending || secrets) return;
+    if (dock || kind !== 'request' || !pending || secrets) return;
     const frame = requestAnimationFrame(() => region.current?.scrollIntoView({ block: 'nearest' }));
     return () => cancelAnimationFrame(frame);
-  }, [kind, pending, secrets]);
+  }, [dock, kind, pending, secrets]);
   useResultAttention(
     `interaction:${kind}:${requestId}`,
     pending,
@@ -102,7 +106,6 @@ export function InteractionCard({
         : write.state.kind === 'accepted'
           ? 'Your response is saved. Waiting for the updated request.'
           : 'Checking the request, then you can review your retained answer.';
-  const interaction = read.state.kind === 'ready' ? read.state.data : null;
   const submit = (command: InteractionCommand) => {
     if (locked || !pending) return;
     submittedHere.current = region.current?.contains(document.activeElement) ?? false;
@@ -157,7 +160,7 @@ export function InteractionCard({
       )}
     </div>
   );
-  return (
+  const content = (
     <div
       ref={region}
       aria-label={kind === 'request' ? 'Information request' : 'Table approval'}
@@ -192,6 +195,18 @@ export function InteractionCard({
                   locked={locked}
                   blockedReason={blockedReason}
                   sending={write.state.kind === 'sending'}
+                  dock={
+                    dock
+                      ? {
+                          index: dock.index,
+                          count: dock.count,
+                          collapsed: dock.collapsed,
+                          focusRequest: dock.focusRequest,
+                          step: dock.step,
+                          collapse: dock.collapse,
+                        }
+                      : undefined
+                  }
                   submit={answer =>
                     submit({
                       kind: 'answer',
@@ -216,6 +231,18 @@ export function InteractionCard({
               ) : (
                 <SecretRequestCard
                   request={interaction.request}
+                  dock={
+                    dock
+                      ? {
+                          index: dock.index,
+                          count: dock.count,
+                          collapsed: dock.collapsed,
+                          focusRequest: dock.focusRequest,
+                          step: dock.step,
+                          collapse: dock.collapse,
+                        }
+                      : undefined
+                  }
                   onSettled={async () => {
                     await read.refresh();
                   }}
@@ -299,6 +326,9 @@ export function InteractionCard({
       {metadata}
     </div>
   );
+
+  if (dock && dock.target) return dock.active ? createPortal(content, dock.target) : null;
+  return content;
 }
 
 function confirmationState(
@@ -311,11 +341,21 @@ function confirmationState(
   return { kind: 'pending' };
 }
 
+type QuestionDockProps = {
+  index: number;
+  count: number;
+  collapsed: boolean;
+  focusRequest: number;
+  step: (delta: -1 | 1) => void;
+  collapse: () => void;
+};
+
 function InformationCard({
   request,
   locked,
   blockedReason,
   sending,
+  dock,
   submit,
   cancel,
 }: {
@@ -323,14 +363,18 @@ function InformationCard({
   locked: boolean;
   blockedReason: string;
   sending: boolean;
+  dock?: QuestionDockProps | undefined;
   submit: (answer: Extract<InteractionCommand, { kind: 'answer' }>['answer']) => void;
   cancel: () => void;
 }) {
   const id = useId();
+  const panelRef = useRef<HTMLElement>(null);
+  const arrowNavRef = useRef(false);
   const [text, setText] = useState('');
   const [choices, setChoices] = useState<string[]>([]);
   const [typed, setTyped] = useState(false);
   const [attempted, setAttempted] = useState(false);
+  const isSingleChoice = request.answerSchema.kind === 'choices' && !request.answerSchema.multiple;
   const pending = request.status === 'pending';
   const textAnswer = request.answerSchema.kind === 'text' || typed;
   const validation = textAnswer ? textError(text) : choices.length ? null : 'Choose an answer.';
@@ -349,6 +393,9 @@ function InformationCard({
         ? undefined
         : answer.choiceIds.map(id => labels.get(id) ?? 'Unavailable choice').join(', ')
     : undefined;
+
+  useQuestionAutoFocus(panelRef, pending && !!dock && !dock.collapsed, dock?.focusRequest ?? 0, request.id);
+
   if (!pending)
     return (
       <section aria-labelledby={`${id}-title`} className="space-y-1">
@@ -378,12 +425,107 @@ function InformationCard({
         )}
       </section>
     );
+
+  const isChoiceList =
+    request.answerSchema.kind === 'choices' &&
+    !(request.answerSchema.searchable && !request.answerSchema.multiple) &&
+    !typed;
+  const maxNumberShortcut =
+    request.answerSchema.kind === 'choices' ? Math.min(request.answerSchema.choices.length, 9) : 0;
+
+  useQuestionKeyboardShortcuts(!!dock && !dock.collapsed && !locked, {
+    containerRef: panelRef,
+    disabled: locked,
+    multiple: request.answerSchema.kind === 'choices' ? request.answerSchema.multiple : false,
+    optionIds:
+      isChoiceList && request.answerSchema.kind === 'choices'
+        ? request.answerSchema.choices.map(choice => choice.id)
+        : undefined,
+    allowTextShortcut: isChoiceList && request.answerSchema.kind === 'choices' && !!request.answerSchema.allowText,
+    textMode: typed,
+    allowEnterInCombobox: choices.length > 0,
+    onSelectOption: chosenId => {
+      if (isSingleChoice) {
+        setChoices([chosenId]);
+        setTyped(false);
+        submit({ kind: 'choices', choiceIds: [chosenId] });
+        return;
+      }
+      setChoices(current =>
+        current.includes(chosenId) ? current.filter(item => item !== chosenId) : [...current, chosenId],
+      );
+    },
+    onOpenText: () => setTyped(true),
+    onExitText: () => setTyped(false),
+    onCollapse: dock?.collapse,
+    onStep: dock && dock.count > 1 ? dock.step : undefined,
+  });
+
   return (
     <section
+      ref={panelRef}
       aria-labelledby={`${id}-title`}
-      className="question-panel space-y-1 rounded-xl border border-border bg-card px-3 py-2 text-card-foreground"
+      onKeyDownCapture={event => {
+        if (
+          event.key === 'ArrowUp' ||
+          event.key === 'ArrowDown' ||
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowRight'
+        ) {
+          arrowNavRef.current = true;
+        }
+      }}
+      onPointerDownCapture={() => {
+        arrowNavRef.current = false;
+      }}
+      className={
+        dock
+          ? 'question-panel question-panel-docked space-y-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-card-foreground shadow-sm'
+          : 'question-panel space-y-1 rounded-xl border border-border bg-card px-3 py-2 text-card-foreground'
+      }
     >
       <UnsavedChanges dirty={!!text || choices.length > 0} />
+      {dock && (
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <span>Question</span>
+            {dock.count > 1 && (
+              <div className="flex items-center gap-0.5">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Previous question"
+                  title="Previous question ([)"
+                  onClick={() => dock.step(-1)}
+                >
+                  <ChevronLeftIcon size="sm" aria-hidden="true" />
+                </Button>
+                <span className="px-1 tabular-nums">
+                  {dock.index + 1}/{dock.count}
+                </span>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Next question"
+                  title="Next question (])"
+                  onClick={() => dock.step(1)}
+                >
+                  <ChevronRightIcon size="sm" aria-hidden="true" />
+                </Button>
+              </div>
+            )}
+          </div>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Minimize question"
+            title="Minimize (Esc)"
+            onClick={dock.collapse}
+          >
+            <ChevronDownIcon size="sm" aria-hidden="true" />
+          </Button>
+        </div>
+      )}
       <h4 id={`${id}-title`} className="min-w-0 whitespace-pre-wrap break-words text-sm font-medium">
         <QuestionPrompt>{request.prompt}</QuestionPrompt>
       </h4>
@@ -398,7 +540,9 @@ function InformationCard({
       >
         {request.answerSchema.kind === 'text' ? (
           <div className="space-y-2">
-            <Label htmlFor={`${id}-answer`}>Your answer</Label>
+            <div className={dock ? 'sr-only' : undefined}>
+              <Label htmlFor={`${id}-answer`}>Your answer</Label>
+            </div>
             <Textarea
               id={`${id}-answer`}
               placeholder="Type your answer…"
@@ -417,7 +561,10 @@ function InformationCard({
             value={choices[0] ?? null}
             disabled={locked}
             error={error ?? undefined}
-            onChange={value => setChoices(value ? [value] : [])}
+            onChange={value => {
+              setChoices(value ? [value] : []);
+              if (value && !locked) submit({ kind: 'choices', choiceIds: [value] });
+            }}
           />
         ) : (
           <ChoiceList
@@ -429,8 +576,13 @@ function InformationCard({
             disabled={locked}
             error={!typed ? (error ?? undefined) : undefined}
             onChange={value => {
+              const fromArrow = arrowNavRef.current;
+              arrowNavRef.current = false;
               setChoices(value);
               setTyped(false);
+              if (isSingleChoice && !fromArrow && value[0] && !locked) {
+                submit({ kind: 'choices', choiceIds: [value[0]] });
+              }
             }}
             textOption={
               request.answerSchema.allowText
@@ -452,7 +604,7 @@ function InformationCard({
         <FormFooter
           layout="compact"
           summary={
-            <div className="flex flex-wrap items-start gap-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {request.answerSchema.kind === 'choices' && request.answerSchema.allowText && (
                 <Button
                   variant="ghost"
@@ -464,6 +616,36 @@ function InformationCard({
                 >
                   {typed ? 'Use a listed answer' : 'Other answer'}
                 </Button>
+              )}
+              {dock && (
+                <span className="hidden items-center gap-2 text-xs text-muted-foreground sm:inline-flex">
+                  {isChoiceList && maxNumberShortcut > 0 && (
+                    <span className="inline-flex items-center gap-1">
+                      <Kbd variant="outline">{maxNumberShortcut > 1 ? `1–${maxNumberShortcut}` : '1'}</Kbd>
+                      <span>select</span>
+                    </span>
+                  )}
+                  {isChoiceList && request.answerSchema.kind === 'choices' && request.answerSchema.allowText && (
+                    <span className="inline-flex items-center gap-1">
+                      <Kbd variant="outline">O</Kbd>
+                      <span>other</span>
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1">
+                    <Kbd variant="outline">↵</Kbd>
+                    <span>continue</span>
+                  </span>
+                  {textAnswer && (
+                    <span className="inline-flex items-center gap-1">
+                      <Kbd variant="outline">⇧↵</Kbd>
+                      <span>newline</span>
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1">
+                    <Kbd variant="outline">Esc</Kbd>
+                    <span>{typed ? 'choices' : 'hide'}</span>
+                  </span>
+                </span>
               )}
             </div>
           }

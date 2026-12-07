@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { z } from 'zod';
-import { ArrowUpIcon } from '@tulipfarm/icons';
+import { ArrowUpIcon, ChevronDownIcon, ChevronUpIcon, HelpCircleIcon } from '@tulipfarm/icons';
 import { onboardingAgentName, starterAgents, type StarterAgentId } from '@tulipfarm/workspaces/onboarding-catalog';
 import {
   interviewStages,
@@ -15,12 +15,14 @@ import { Button } from '@tulipfarm/sprout/button';
 import { ChoiceList } from '@tulipfarm/sprout/choice-list';
 import { Form, FormFooter } from '@tulipfarm/sprout/form';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@tulipfarm/sprout/input-group';
+import { Kbd } from '@tulipfarm/sprout/kbd';
 import { Message, MessageBubble, MessageContent } from '@tulipfarm/sprout/message';
 import { MessageResponse } from '@tulipfarm/sprout/message-response';
 import { ToolActivity } from '@tulipfarm/sprout/tool-activity';
 import { apiOrigin } from '@/lib/auth';
 import { cachedVisitor, guideVisitor } from '@/features/auth/guide-visitor';
 import { AuthVerification } from '@/features/auth/verification';
+import { useQuestionAutoFocus, useQuestionKeyboardShortcuts } from '@/features/chat/question-dock-keyboard';
 import '@/features/chat/conversation.css';
 
 const chatKey = 'tulipfarm:signup-chat';
@@ -91,15 +93,84 @@ function UserMessage({ children }: { children: string }) {
   );
 }
 
-function QuestionCard({ options, onAnswer }: { options: string[]; onAnswer: (answer: string) => void }) {
+function QuestionCard({
+  options,
+  onAnswer,
+  onReturnFocus,
+}: {
+  options: string[];
+  onAnswer: (answer: string) => void;
+  onReturnFocus: () => void;
+}) {
+  const panelRef = useRef<HTMLElement>(null);
+  const arrowNavRef = useRef(false);
   const [choice, setChoice] = useState<string[]>(options.length === 1 ? [options[0]!] : []);
   const [attempted, setAttempted] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [focusRequest, setFocusRequest] = useState(0);
   const error = attempted && !choice.length ? 'Choose an answer, or type your own below.' : undefined;
+  const maxNumberShortcut = Math.min(options.length, 9);
+
+  const collapse = () => {
+    setCollapsed(true);
+    requestAnimationFrame(() => onReturnFocus());
+  };
+  const expand = () => {
+    setCollapsed(false);
+    setFocusRequest(count => count + 1);
+  };
+
+  useQuestionAutoFocus(panelRef, !collapsed, focusRequest, options.join('|'));
+  useQuestionKeyboardShortcuts(!collapsed, {
+    containerRef: panelRef,
+    optionIds: options,
+    onSelectOption: chosen => {
+      setChoice([chosen]);
+      onAnswer(chosen);
+    },
+    onCollapse: collapse,
+  });
+
+  if (collapsed) {
+    return (
+      <div className="question-dock-collapsed flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm text-card-foreground shadow-sm">
+        <span className="shrink-0 text-muted-foreground">
+          <HelpCircleIcon size="sm" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1 truncate font-medium">Suggested answers</span>
+        <Button size="sm" variant="ghost" aria-label="Expand question" onClick={expand}>
+          <ChevronUpIcon size="sm" aria-hidden="true" />
+          Answer
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <section
+      ref={panelRef}
       aria-label="Suggested answers"
-      className="question-panel space-y-1 rounded-xl border border-border bg-card px-3 py-2 text-card-foreground"
+      onKeyDownCapture={event => {
+        if (
+          event.key === 'ArrowUp' ||
+          event.key === 'ArrowDown' ||
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowRight'
+        ) {
+          arrowNavRef.current = true;
+        }
+      }}
+      onPointerDownCapture={() => {
+        arrowNavRef.current = false;
+      }}
+      className="question-panel question-panel-docked space-y-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-card-foreground shadow-sm"
     >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-muted-foreground">Suggested answers</span>
+        <Button size="icon-sm" variant="ghost" aria-label="Minimize question" title="Minimize (Esc)" onClick={collapse}>
+          <ChevronDownIcon size="sm" aria-hidden="true" />
+        </Button>
+      </div>
       <Form
         onSubmit={() => {
           setAttempted(true);
@@ -113,10 +184,33 @@ function QuestionCard({ options, onAnswer }: { options: string[]; onAnswer: (ans
           options={options.map(option => ({ id: option, label: option }))}
           value={choice}
           error={error}
-          onChange={setChoice}
+          onChange={next => {
+            const fromArrow = arrowNavRef.current;
+            arrowNavRef.current = false;
+            setChoice(next);
+            if (!fromArrow && next[0]) onAnswer(next[0]);
+          }}
         />
         <FormFooter
           layout="compact"
+          summary={
+            <span className="hidden items-center gap-2 text-xs text-muted-foreground sm:inline-flex">
+              {maxNumberShortcut > 0 && (
+                <span className="inline-flex items-center gap-1">
+                  <Kbd variant="outline">{maxNumberShortcut > 1 ? `1–${maxNumberShortcut}` : '1'}</Kbd>
+                  <span>select</span>
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1">
+                <Kbd variant="outline">↵</Kbd>
+                <span>continue</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Kbd variant="outline">Esc</Kbd>
+                <span>hide</span>
+              </span>
+            </span>
+          }
           dirty={choice.length > 0}
           submit={{ label: 'Continue', pendingLabel: 'Sending…', state: { kind: 'ready' } }}
         >
@@ -166,9 +260,6 @@ export function OnboardingChatWindow({
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' });
   }, [chat.messages.length, chat.stage, thinking]);
-  useEffect(() => {
-    if (!thinking && chat.stage !== 'signup') input.current?.focus({ preventScroll: true });
-  }, [thinking, chat.stage]);
 
   const onToken = useCallback((token: string | null) => setChallenge(token), []);
   const visitorToken = () => guideVisitor(challenge);
@@ -233,6 +324,12 @@ export function OnboardingChatWindow({
 
   const lastAssistant = chat.messages.map(message => message.role).lastIndexOf('assistant');
   const options = chat.suggestions.filter(option => !/^skip$/i.test(option));
+  const showQuestionDock = lastAssistant !== -1 && !thinking && chat.stage !== 'agents' && options.length > 0;
+  const showAgentDock = lastAssistant !== -1 && !thinking && chat.stage === 'agents';
+  const hasDockedQuestion = showQuestionDock || showAgentDock;
+  useEffect(() => {
+    if (!thinking && chat.stage !== 'signup' && !hasDockedQuestion) input.current?.focus({ preventScroll: true });
+  }, [thinking, chat.stage, hasDockedQuestion]);
   return (
     <div className="flex h-svh flex-col bg-background">
       <header className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-6">
@@ -273,23 +370,6 @@ export function OnboardingChatWindow({
                   ) : (
                     <UserMessage>{message.text}</UserMessage>
                   )}
-                  {index === lastAssistant && !thinking && chat.stage !== 'agents' && options.length > 0 && (
-                    <QuestionCard key={index} options={options} onAnswer={answer => void send(answer)} />
-                  )}
-                  {index === lastAssistant && !thinking && chat.stage === 'agents' && (
-                    <AgentPicker
-                      key={index}
-                      agents={chat.agents as StarterAgentId[]}
-                      selected={profile.selectedAgents}
-                      onDone={selected => {
-                        const next = { ...profile, selectedAgents: selected };
-                        onProfileChange(next);
-                        const names = selected.map(id => starterAgents.find(agent => agent.id === id)?.name ?? id);
-                        if (selected.length) void send(`I’d like ${names.join(', ')}.`, 'agents', next);
-                        else void send('Skip for now', 'message', next);
-                      }}
-                    />
-                  )}
                   {index === lastAssistant && chat.stage === 'signup' && !thinking && (
                     <div className="rounded-xl border border-border bg-card p-4 sm:p-6">{signup}</div>
                   )}
@@ -317,6 +397,29 @@ export function OnboardingChatWindow({
                   Skip and continue to sign-up
                 </Button>
               </div>
+              {showQuestionDock && (
+                <QuestionCard
+                  key={lastAssistant}
+                  options={options}
+                  onAnswer={answer => void send(answer)}
+                  onReturnFocus={() => input.current?.focus({ preventScroll: true })}
+                />
+              )}
+              {showAgentDock && (
+                <AgentPicker
+                  key={lastAssistant}
+                  agents={chat.agents as StarterAgentId[]}
+                  selected={profile.selectedAgents}
+                  onReturnFocus={() => input.current?.focus({ preventScroll: true })}
+                  onDone={selected => {
+                    const next = { ...profile, selectedAgents: selected };
+                    onProfileChange(next);
+                    const names = selected.map(id => starterAgents.find(agent => agent.id === id)?.name ?? id);
+                    if (selected.length) void send(`I’d like ${names.join(', ')}.`, 'agents', next);
+                    else void send('Skip for now', 'message', next);
+                  }}
+                />
+              )}
               <form
                 aria-label="Message composer"
                 onSubmit={event => {
@@ -369,20 +472,70 @@ function AgentPicker({
   agents,
   selected: initial,
   onDone,
+  onReturnFocus,
 }: {
   agents: StarterAgentId[];
   selected: StarterAgentId[];
   onDone: (selected: StarterAgentId[]) => void;
+  onReturnFocus: () => void;
 }) {
+  const panelRef = useRef<HTMLElement>(null);
   const suggestions = agents.flatMap(id => starterAgents.filter(agent => agent.id === id));
   const [selected, setSelected] = useState<string[]>(
     suggestions.length === 1 ? [suggestions[0]!.id] : initial.filter(id => agents.includes(id)),
   );
+  const [collapsed, setCollapsed] = useState(false);
+  const [focusRequest, setFocusRequest] = useState(0);
+  const maxNumberShortcut = Math.min(suggestions.length, 9);
+
+  const collapse = () => {
+    setCollapsed(true);
+    requestAnimationFrame(() => onReturnFocus());
+  };
+  const expand = () => {
+    setCollapsed(false);
+    setFocusRequest(count => count + 1);
+  };
+
+  useQuestionAutoFocus(panelRef, !collapsed, focusRequest, agents.join('|'));
+  useQuestionKeyboardShortcuts(!collapsed, {
+    containerRef: panelRef,
+    optionIds: suggestions.map(agent => agent.id),
+    multiple: true,
+    onSelectOption: chosen =>
+      setSelected(current =>
+        current.includes(chosen) ? current.filter(item => item !== chosen) : [...current, chosen],
+      ),
+    onCollapse: collapse,
+  });
+
+  if (collapsed) {
+    return (
+      <div className="question-dock-collapsed flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm text-card-foreground shadow-sm">
+        <span className="shrink-0 text-muted-foreground">
+          <HelpCircleIcon size="sm" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1 truncate font-medium">Suggested agents</span>
+        <Button size="sm" variant="ghost" aria-label="Expand question" onClick={expand}>
+          <ChevronUpIcon size="sm" aria-hidden="true" />
+          Answer
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <section
+      ref={panelRef}
       aria-label="Suggested agents"
-      className="question-panel space-y-1 rounded-xl border border-border bg-card px-3 py-2 text-card-foreground"
+      className="question-panel question-panel-docked space-y-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-card-foreground shadow-sm"
     >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-muted-foreground">Suggested agents</span>
+        <Button size="icon-sm" variant="ghost" aria-label="Minimize question" title="Minimize (Esc)" onClick={collapse}>
+          <ChevronDownIcon size="sm" aria-hidden="true" />
+        </Button>
+      </div>
       <Form onSubmit={() => onDone(selected as StarterAgentId[])}>
         <ChoiceList
           layout="compact"
@@ -394,6 +547,24 @@ function AgentPicker({
         />
         <FormFooter
           layout="compact"
+          summary={
+            <span className="hidden items-center gap-2 text-xs text-muted-foreground sm:inline-flex">
+              {maxNumberShortcut > 0 && (
+                <span className="inline-flex items-center gap-1">
+                  <Kbd variant="outline">{maxNumberShortcut > 1 ? `1–${maxNumberShortcut}` : '1'}</Kbd>
+                  <span>toggle</span>
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1">
+                <Kbd variant="outline">↵</Kbd>
+                <span>continue</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Kbd variant="outline">Esc</Kbd>
+                <span>hide</span>
+              </span>
+            </span>
+          }
           dirty={selected.length > 0}
           submit={{
             label: selected.length

@@ -9,7 +9,7 @@ import { createWorkspaceFixture } from './workspace.fixture.ts';
 import { chatCatalog } from './chat-catalog.fixture.ts';
 
 test(
-  'choice questions render inline Markdown below activity and retain answers through retries, reload and skip',
+  'choice questions dock above the composer with keyboard shortcuts, auto-submit single-select, and retain answers through retries, reload and skip',
   { timeout: 120000 },
   async () => {
     const port = 5778,
@@ -184,6 +184,7 @@ test(
       });
       const load = () => page.goto(`${origin}/${workspace.slug}/chat/${chatId}`);
       const dock = page.getByRole('region', { name: 'Conversation', exact: true });
+      const questionDock = page.locator('[data-slot="question-dock"]');
       const plainPrompt = 'Who should send the Slack message? Use sender_id or the guide.';
       const question = page.getByRole('region', { name: plainPrompt, exact: true });
       const formattedQuestion = async () => {
@@ -218,7 +219,7 @@ test(
       await dock.getByRole('button', { name: 'Retry loading request' }).waitFor();
       failRead = false;
       await dock.getByRole('button', { name: 'Retry loading request' }).click();
-      const recommended = dock.getByRole('radio', { name: /TulipFarm app.*Recommended/ });
+      const recommended = question.getByRole('radio', { name: /TulipFarm app.*Recommended/ });
       await recommended.waitFor();
       await formattedQuestion();
       const canvas = page.getByRole('region', { name: 'Canvas', exact: true });
@@ -229,34 +230,28 @@ test(
       await activity.getByRole('button', { expanded: false }).click();
       assert.equal(await activity.locator('[data-tool-id]').count(), 3, 'chat activity excludes both skill reads');
       assert.equal(await page.getByRole('button', { name: /Hide canvas/ }).count(), 0);
-      assert.equal(
-        await page
-          .getByRole('region', { name: 'Conversation', exact: true })
-          .getByRole('radio', { name: /TulipFarm app/ })
-          .count(),
-        1,
-      );
+      assert.equal(await question.getByRole('radio', { name: /TulipFarm app/ }).count(), 1);
       assert.equal(await recommended.isChecked(), false, 'recommendation does not choose an answer');
-      assert.equal(await dock.getByRole('button', { name: 'Continue', exact: true }).isEnabled(), true);
-      await dock.getByRole('button', { name: 'Continue', exact: true }).click();
-      await dock.getByText('Choose an answer.', { exact: true }).waitFor();
+      assert.equal(await question.getByRole('button', { name: 'Continue', exact: true }).isEnabled(), true);
+      await question.getByRole('button', { name: 'Continue', exact: true }).click();
+      await question.getByText('Choose an answer.', { exact: true }).waitFor();
       assert.equal(
         await recommended.evaluate(element => element === document.activeElement),
         true,
         'invalid submit focuses the first answer',
       );
       assert.equal(answers.length, 0, 'validation does not send a command');
-      assert.equal(await dock.getByText('Response needed', { exact: true }).count(), 0);
+      assert.equal(await question.getByText('Response needed', { exact: true }).count(), 0);
       assert.equal(
-        await dock.getByRole('button', { name: 'Details', exact: true }).count(),
+        await question.getByRole('button', { name: 'Details', exact: true }).count(),
         0,
         'routine request details are absent',
       );
-      const rows = dock.locator(
+      const rows = question.locator(
         '[data-slot="choice-list"] label[data-recommended], [data-slot="choice-list"] label:has(input[type="radio"])',
       );
       assert.equal(await rows.count(), 2, 'custom answer does not take a row until requested');
-      assert.equal(await dock.getByRole('textbox', { name: 'Your answer' }).count(), 0);
+      assert.equal(await question.getByRole('textbox', { name: 'Your answer' }).count(), 0);
       const rowStyle = await rows.evaluateAll(elements =>
         elements.map(element => {
           const style = getComputedStyle(element);
@@ -276,62 +271,59 @@ test(
         'recommendation has a distinct success badge',
       );
       const input = page.locator('[contenteditable="true"]').first();
-      const questionBox = await dock.boundingBox(),
+      const conversationBox = await dock.boundingBox(),
+        cardBox = await question.boundingBox(),
         inputBox = await input.boundingBox();
-      assert.ok(questionBox.y + questionBox.height <= inputBox.y, 'transcript ends above composer');
+      assert.ok(conversationBox.y + conversationBox.height <= inputBox.y, 'transcript ends above composer');
+      assert.ok(cardBox.y + cardBox.height <= inputBox.y + 2, 'docked question sits above composer');
       await activity.getByRole('button', { expanded: true }).click();
-      const activityBox = await activity.boundingBox(),
-        cardBox = await question.boundingBox();
-      assert.ok(cardBox.y - activityBox.y - activityBox.height <= 40, 'question directly follows Tool activity');
-      await recommended.check();
+      await input.focus();
+      await page.keyboard.press('ArrowUp');
+      assert.equal(
+        await recommended.evaluate(element => element === document.activeElement),
+        true,
+        'ArrowUp from an empty composer jumps focus into the docked question',
+      );
+      await page.keyboard.press('Escape');
+      assert.equal(await question.count(), 0, 'Escape minimizes the docked question');
+      await page.getByRole('button', { name: 'Expand question', exact: true }).click();
+      await recommended.waitFor();
       await capture('pending-desktop');
       await page.setViewportSize({ width: 375, height: 844 });
       await formattedQuestion();
       await capture('pending-mobile');
       await page.setViewportSize({ width: 375, height: 480 });
-      await input.focus();
       await recommended.focus();
-      await page.keyboard.press('Space');
-      assert.equal(await recommended.isChecked(), true, 'keyboard can select an answer with the composer open');
-      await page.keyboard.press('Tab');
-      await page.keyboard.press('Tab');
-      await page.keyboard.press('Tab');
+      await page.keyboard.press('ArrowDown');
       assert.equal(
-        await page
-          .getByRole('button', { name: 'Continue', exact: true })
-          .evaluate(element => element === document.activeElement),
+        await question.getByRole('radio', { name: /My personal Slack account/ }).isChecked(),
         true,
+        'arrow keys browse single-select choices without auto-submitting',
       );
-      const focusedBox = await page.getByRole('button', { name: 'Continue', exact: true }).boundingBox();
-      const viewportBox = await dock.boundingBox();
-      assert.ok(
-        focusedBox.y >= viewportBox.y && focusedBox.y + focusedBox.height <= viewportBox.y + viewportBox.height,
-        'keyboard keeps the answer action in the visible transcript',
-      );
+      assert.equal(answers.length, 0, 'arrow navigation does not submit');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       await page.setViewportSize({ width: 1440, height: 1000 });
-      const custom = dock.getByRole('textbox', { name: 'Your answer', exact: true });
-      await dock.getByRole('button', { name: 'Other answer', exact: true }).click();
+      const custom = question.getByRole('textbox', { name: 'Your answer', exact: true });
+      await question.getByRole('button', { name: 'Other answer', exact: true }).click();
       assert.equal(
         await custom.evaluate(element => element === document.activeElement),
         true,
         'opening Other focuses its input',
       );
       await custom.fill('Keep this draft.');
-      await recommended.check();
-      assert.equal(await custom.count(), 0, 'switching to a choice collapses the custom input');
-      await dock.getByRole('button', { name: 'Other answer', exact: true }).click();
+      await page.keyboard.press('Escape');
+      assert.equal(await custom.count(), 0, 'Escape collapses the custom input');
+      await question.getByRole('button', { name: 'Other answer', exact: true }).click();
       assert.equal(await custom.inputValue(), 'Keep this draft.', 'reopening Other retains the draft');
       assert.equal(await recommended.count(), 1, 'listed options remain available while typing a custom answer');
       assert.equal(await recommended.isChecked(), false, 'typing is an alternative to the selected choices');
       await custom.fill('   ');
-      await dock.getByRole('button', { name: 'Continue', exact: true }).click();
-      await dock.getByText('Enter your answer.', { exact: true }).waitFor();
+      await question.getByRole('button', { name: 'Continue', exact: true }).click();
+      await question.getByText('Enter your answer.', { exact: true }).waitFor();
       assert.equal(answers.length, 0, 'blank custom answer is not submitted');
-      await recommended.check();
-      await dock.getByRole('button', { name: 'Continue', exact: true }).click();
+      await recommended.click();
       assert.equal(await recommended.isDisabled(), true, 'pending writes lock the answer options');
-      await dock.getByRole('button', { name: 'Retry same response' }).click();
+      await questionDock.getByRole('button', { name: 'Retry same response' }).click();
       await answered('TulipFarm app (Recommended)');
       await formattedQuestion();
       await capture('answered-desktop');
@@ -343,7 +335,7 @@ test(
       assert.deepEqual(answers[1].answer, { kind: 'choices', choiceIds: ['app'] });
       await load();
       await answered('TulipFarm app (Recommended)');
-      assert.equal(await dock.getByRole('button', { name: 'Continue', exact: true }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Continue', exact: true }).count(), 0);
       assert.equal(await page.getByText('Your answer was recorded.', { exact: true }).count(), 0);
       assert.equal(
         await page.getByText('A response was recorded', { exact: false }).count(),
@@ -379,41 +371,48 @@ test(
       await recommended.waitFor();
       await formattedQuestion();
       const arrivedBox = await question.boundingBox(),
-        timelineBox = await dock.boundingBox();
+        composerBox = await input.boundingBox();
       assert.ok(
-        arrivedBox.y >= timelineBox.y && arrivedBox.y + arrivedBox.height <= timelineBox.y + timelineBox.height,
-        'a new question is scrolled into view',
+        arrivedBox.y >= 0 && arrivedBox.y + arrivedBox.height <= composerBox.y + 2,
+        'a new question stays visible docked above the composer even when scrolled up',
       );
+      await page
+        .locator('h1, header')
+        .first()
+        .click()
+        .catch(() => {});
+      await page.keyboard.press('1');
+      await answered('TulipFarm app (Recommended)');
+      assert.deepEqual(answers.at(-1).answer, { kind: 'choices', choiceIds: ['app'] });
       historyLength = 0;
       view.status = 'pending';
       view.response = null;
       await load();
-      await dock.getByRole('button', { name: 'Other answer', exact: true }).click();
-      await dock.getByRole('textbox', { name: 'Your answer' }).fill('Use a different channel first.');
+      await question.getByRole('button', { name: 'Other answer', exact: true }).click();
+      await question.getByRole('textbox', { name: 'Your answer' }).fill('Use a different channel first.');
       failRead = true;
-      await dock.getByText('Could not refresh this request.', { exact: false }).waitFor();
+      await questionDock.getByText('Could not refresh this request.', { exact: false }).waitFor();
       assert.equal(await custom.inputValue(), 'Use a different channel first.');
-      assert.equal(await dock.getByRole('button', { name: 'Continue', exact: true }).isDisabled(), true);
-      await dock
+      assert.equal(await question.getByRole('button', { name: 'Continue', exact: true }).isDisabled(), true);
+      await questionDock
         .locator('[data-slot="request-status"]')
         .getByText('Could not check this request', { exact: true })
         .waitFor();
       failRead = false;
-      await dock.getByRole('button', { name: 'Try again', exact: true }).click();
+      await questionDock.getByRole('button', { name: 'Try again', exact: true }).click();
       await page.waitForFunction(() => !document.querySelector('[data-slot="choice-text"] textarea')?.disabled);
-      await dock.getByRole('button', { name: 'Continue', exact: true }).click();
+      await question.getByRole('button', { name: 'Continue', exact: true }).click();
       await answered('Use a different channel first.');
       assert.deepEqual(answers.at(-1).answer, { kind: 'text', text: 'Use a different channel first.' });
       view.status = 'pending';
       view.response = null;
       await load();
-      await recommended.check();
       failWrite = 'rejected';
-      await dock.getByRole('button', { name: 'Continue', exact: true }).click();
-      await dock.getByText('This request or proposal changed.', { exact: false }).waitFor();
-      await dock.getByRole('button', { name: 'Review retained response' }).click();
+      await recommended.click();
+      await questionDock.getByText('This request or proposal changed.', { exact: false }).waitFor();
+      await questionDock.getByRole('button', { name: 'Review retained response' }).click();
       assert.equal(await recommended.isChecked(), true, 'rejected answers survive status review without Details');
-      await dock.getByRole('button', { name: 'Continue', exact: true }).click();
+      await question.getByRole('button', { name: 'Continue', exact: true }).click();
       await answered('TulipFarm app (Recommended)');
       view.status = 'pending';
       view.response = null;
@@ -428,8 +427,8 @@ test(
         await delay(500);
       }
       assert.equal(requestReads, spent, 'status checks pause after their budget');
-      assert.equal(await dock.locator('[data-slot="request-status"]').count(), 0);
-      const footer = dock.locator('[data-slot="form-footer"]');
+      assert.equal(await question.locator('[data-slot="request-status"]').count(), 0);
+      const footer = question.locator('[data-slot="form-footer"]');
       await footer.waitFor();
       assert.equal(
         await footer.getByRole('button', { name: 'Details', exact: true }).count(),
@@ -437,16 +436,16 @@ test(
         'request details stay outside answer controls',
       );
       assert.equal(
-        await dock.getByRole('button', { name: 'Try again', exact: true }).count(),
+        await question.getByRole('button', { name: 'Try again', exact: true }).count(),
         0,
         'spent polling does not add a recovery control',
       );
       assert.equal(
-        await dock.getByRole('button', { name: 'Continue', exact: true }).isEnabled(),
+        await question.getByRole('button', { name: 'Continue', exact: true }).isEnabled(),
         true,
         'paused polling does not block an answer',
       );
-      assert.equal(await dock.getByRole('button', { name: 'Details', exact: true }).count(), 0);
+      assert.equal(await question.getByRole('button', { name: 'Details', exact: true }).count(), 0);
       assert.equal(await canvas.count(), 0);
       await page.setViewportSize({ width: 375, height: 844 });
       await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
@@ -471,7 +470,7 @@ test(
         else await page.screenshot({ path });
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      await dock.getByRole('button', { name: 'Skip', exact: true }).click();
+      await question.getByRole('button', { name: 'Skip', exact: true }).click();
       await page.clock.runFor(1000);
       await page.getByText('This request was cancelled without an answer.', { exact: true }).waitFor();
       await page.clock.resume();
@@ -485,7 +484,7 @@ test(
             ? { id: randomUUID(), answer: { kind: 'text', text: 'A'.repeat(200) }, createdAt: workspace.createdAt }
             : null;
         await load();
-        const heading = dock.getByRole('heading', { name: /Safe.*emphasis.*removed.*value/ });
+        const heading = page.getByRole('heading', { name: /Safe.*emphasis.*removed.*value/ });
         await heading.waitFor();
         assert.equal(await heading.locator('strong').textContent(), 'Safe');
         assert.equal(await heading.locator('em').textContent(), 'emphasis');
@@ -508,9 +507,12 @@ test(
           'long recorded answers wrap on mobile',
         );
         if (status === 'pending') {
-          const activityBox = await activity.boundingBox(),
-            cardBox = await heading.locator('xpath=..').boundingBox();
-          assert.ok(cardBox.y >= activityBox.y + activityBox.height, 'an inline request follows its own Tool activity');
+          const headingBox = await heading.boundingBox(),
+            mobileComposerBox = await input.boundingBox();
+          assert.ok(
+            headingBox.y + headingBox.height <= mobileComposerBox.y,
+            'an inline pending request docks above the composer',
+          );
         }
       }
       assert.deepEqual(errors, []);

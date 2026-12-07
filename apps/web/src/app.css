@@ -251,6 +251,7 @@
   --radius: var(--sprout-radius-control);
   --primary: var(--sprout-primary);
   --primary-foreground: var(--sprout-on-primary);
+  --sprout-primary-foreground: var(--sprout-on-primary);
   --primary-hover: var(--sprout-primary-hover);
   --primary-active: var(--sprout-primary-active);
   --background: var(--sprout-canvas);
