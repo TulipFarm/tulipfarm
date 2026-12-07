@@ -2,6 +2,8 @@
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @import '@fontsource-variable/inter';
+@import '@fontsource-variable/source-serif-4/standard.css';
+@import '@fontsource-variable/source-serif-4/standard-italic.css';
 @import '@tulipfarm/sprout/styles.css';
 @import '@tulipfarm/sprout/themes/tulipfarm.css';
 @import './app.css';

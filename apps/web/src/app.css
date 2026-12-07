@@ -44,19 +44,19 @@
 
 /* Tighter vertical rhythm in the workspace sidebar while preserving mobile tap targets and collapsed alignment. */
 [data-sprout-sidebar] .sprout-sidebar-group {
-  padding: 12px 8px 0;
+  padding: 18px 8px 0;
 }
 
 [data-sprout-sidebar] .sprout-sidebar-group:first-child {
-  padding-top: 4px;
+  padding-top: 6px;
 }
 
 [data-sprout-sidebar] .sprout-sidebar-group:last-child {
-  padding-bottom: 10px;
+  padding-bottom: 12px;
 }
 
 [data-sprout-sidebar] .sprout-sidebar-group-label {
-  padding: 0 10px 3px;
+  padding: 0 10px 6px;
   font-size: var(--text-xs);
   font-weight: 500;
   line-height: 16px;
@@ -68,13 +68,17 @@
 }
 
 [data-sprout-sidebar]:not(.sprout-sidebar-mobile) .sprout-sidebar-menu {
-  gap: 1px;
+  gap: 2px;
 }
 
 [data-sprout-sidebar]:not(.sprout-sidebar-mobile) .sprout-sidebar-menu-button {
-  min-height: 30px;
-  padding-block: 4px;
+  min-height: 34px;
+  padding-block: 6px;
   gap: 8px;
+}
+
+[data-sprout-sidebar] .sprout-sidebar-menu-button[data-active] {
+  font-weight: 400;
 }
 
 [data-sprout-sidebar]:not(.sprout-sidebar-mobile):not([data-state='collapsed']) .sprout-sidebar-menu-button {
@@ -88,7 +92,7 @@
 }
 
 [data-sprout-sidebar]:not(.sprout-sidebar-mobile) .sprout-sidebar-menu-action {
-  top: 3px;
+  top: 5px;
   width: 24px;
   height: 24px;
 }
@@ -137,6 +141,7 @@
 
 @theme inline {
   --font-sans: var(--sprout-font);
+  --font-serif: var(--chat-font);
   --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
   --font-heading: var(--font-sans);
   --color-background: var(--background);
@@ -321,6 +326,10 @@
 }
 
 @layer base {
+  :root,
+  [data-sprout-theme='tulipfarm'] {
+    --chat-font: 'Source Serif 4 Variable', 'Source Serif 4', ui-serif, Georgia, serif;
+  }
   * {
     @apply border-border;
     scrollbar-width: thin;
@@ -483,6 +492,18 @@
 }
 
 @layer components {
+  .sprout-message-response {
+    font-family: var(--chat-font);
+    font-optical-sizing: auto;
+    font-size: 1rem;
+    font-weight: 400;
+    line-height: 1.65;
+  }
+
+  .sprout-message-response :is(strong, b) {
+    font-weight: 600;
+  }
+
   /* sprout 0.1.0 resets the chrome-mode description margin, which beats PageContent's gap. */
   .sprout-page-content > .sprout-page-header-description:not(:last-child) {
     margin-block-end: var(--sprout-page-content-gap);
