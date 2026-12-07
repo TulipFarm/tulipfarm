@@ -16,9 +16,11 @@ import {
   transform,
   triggerSummary,
   waitUntilInstant,
+  workflowInboxItemSchema,
   workflowRepositorySchema,
 } from '../src/contracts.ts';
 import { githubWorkflowPayload } from '../src/github-triggers.ts';
+import { workflowInboxFailureSummary } from '../src/service.ts';
 
 test('a one-off trigger summary names the local date and time', () => {
   assert.equal(
@@ -812,4 +814,39 @@ test('a GitHub star run carries the sender profile and the repository star count
     stars: 12,
   });
   assert.equal(githubWorkflowPayload('watch', body).stars, 12);
+});
+
+test('workflow inbox items validate waiting and action_required entries and format actionable failure summaries', () => {
+  const waiting = workflowInboxItemSchema.parse({
+    id: '11111111-1111-4111-8111-111111111111',
+    kind: 'waiting',
+    workflowId: '22222222-2222-4222-8222-222222222222',
+    workflowName: 'OSS Listing PRs',
+    runId: '11111111-1111-4111-8111-111111111111',
+    stepId: 'approve',
+    taskId: '33333333-3333-4333-8333-333333333333',
+    summary: 'Approve opening a PR on awesome-ai',
+    createdAt: '2026-12-07T10:00:00Z',
+  });
+  assert.equal(waiting.kind, 'waiting');
+  const failed = workflowInboxItemSchema.parse({
+    id: '44444444-4444-4444-8444-444444444444',
+    kind: 'action_required',
+    workflowId: '22222222-2222-4222-8222-222222222222',
+    workflowName: 'OSS Listing PRs',
+    runId: '44444444-4444-4444-8444-444444444444',
+    stepId: 'code',
+    error: 'coding-push-failed',
+    summary: workflowInboxFailureSummary(
+      'coding-push-failed',
+      'GitHub rejected the push. Set githubSecret to a workspace secret with a GitHub PAT.',
+    ),
+    createdAt: '2026-12-07T10:05:00Z',
+  });
+  assert.equal(failed.kind, 'action_required');
+  assert.match(failed.summary ?? '', /githubSecret/);
+  assert.match(workflowInboxFailureSummary('coding-github-account-required'), /githubSecret/);
+  assert.equal(workflowInboxFailureSummary('custom-code'), 'Workflow run failed (custom-code).');
+  assert.equal(workflowInboxFailureSummary(null), 'Workflow run failed.');
+  assert.equal(workflowInboxFailureSummary('coding-push-failed', 'a'.repeat(600)).length, 500);
 });

@@ -10,7 +10,7 @@ import { useRowTitles } from '@/features/tables/hooks';
 import { codeSessionApi, type OpenCodeSessionRequestItem } from '@/features/code-sessions/api';
 import { useFlag } from '@/lib/feature-flags';
 import { CodeSessionRequestCard } from '@/features/code-sessions/CodeSessionRequestCard';
-import { markDone, useInbox, type Inbox } from './inbox';
+import { isWorkflowInboxItem, markDone, useInbox, type Inbox } from './inbox';
 
 const kindLabels: Record<Inbox['items'][number]['kind'], string> = {
   assigned: 'Assigned to you',
@@ -18,6 +18,7 @@ const kindLabels: Record<Inbox['items'][number]['kind'], string> = {
   finished: 'Agent finished',
   mention: 'Mentioned you',
   reminder: 'Reminder',
+  action_required: 'Action required',
 };
 
 function RowTitles({
@@ -77,7 +78,8 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
     const byTable = new Map<string, string[]>();
     if (read.state.kind === 'ready')
       for (const item of read.state.data.items)
-        byTable.set(item.tableId, [...new Set([...(byTable.get(item.tableId) ?? []), item.rowId])]);
+        if (!isWorkflowInboxItem(item))
+          byTable.set(item.tableId, [...new Set([...(byTable.get(item.tableId) ?? []), item.rowId])]);
     return [...byTable].map(([tableId, rowIds]) => ({ tableId, rowIds: rowIds.sort() }));
   }, [read.state]);
   if (read.state.kind === 'error')
@@ -100,7 +102,7 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
         description={
           items.length === 0 && codeRequests.length === 0
             ? undefined
-            : 'Tasks assigned to you, agent questions, and mentions.'
+            : 'Approvals, workflow actions, tasks assigned to you, agent questions, and mentions.'
         }
       />
       {tables.map(table => (
@@ -149,76 +151,153 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
         <StatePanel
           kind="empty"
           title="Nothing needs you"
-          description="Tasks assigned to you, questions from your agents, and mentions show up here."
+          description="Workflow approvals, failed runs, tasks assigned to you, agent questions, and mentions show up here."
         />
       ) : (
         <ul className="divide-y rounded-md border">
-          {items.map(item => (
-            <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <Badge variant={item.kind === 'waiting' ? 'warning' : 'secondary'}>{kindLabels[item.kind]}</Badge>
-                  <span className="text-muted-foreground">{item.taskKey ?? item.tableName}</span>
-                  <span className="text-muted-foreground">
-                    {new Date(item.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
-                  </span>
+          {items.map(item =>
+            isWorkflowInboxItem(item) ? (
+              <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <Badge variant={item.kind === 'action_required' ? 'destructive' : 'warning'}>
+                      {item.kind === 'waiting' ? 'Approval needed' : kindLabels[item.kind]}
+                    </Badge>
+                    <span className="text-muted-foreground">Workflow</span>
+                    <span className="text-muted-foreground">
+                      {new Date(item.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                    </span>
+                  </div>
+                  <p className="truncate text-sm font-medium">{item.workflowName}</p>
+                  {item.summary && <p className="line-clamp-2 text-sm text-muted-foreground">{item.summary}</p>}
                 </div>
-                {titles[item.rowId] && <p className="truncate text-sm font-medium">{titles[item.rowId]}</p>}
-                {item.summary && <p className="truncate text-sm text-muted-foreground">{item.summary}</p>}
-              </div>
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  nativeButton={false}
-                  render={
-                    item.taskKey ? (
-                      <Link to="/$workspaceSlug/tasks/$key" params={{ workspaceSlug, key: item.taskKey }} />
-                    ) : (
-                      <Link
-                        to="/$workspaceSlug/tables/$tableId"
-                        params={{ workspaceSlug, tableId: item.tableId }}
-                        search={{ row: item.rowId }}
-                      />
-                    )
-                  }
-                >
-                  {item.taskKey ? 'Open task' : 'Open record'}
-                </Button>
-                {item.taskId && (
+                <div className="flex gap-2">
                   <Button
                     size="sm"
                     variant="outline"
                     nativeButton={false}
                     render={
-                      <Link to="/$workspaceSlug/agent-tasks/$taskId" params={{ workspaceSlug, taskId: item.taskId }} />
+                      <Link
+                        to="/$workspaceSlug/workflows/$workflowId"
+                        params={{ workspaceSlug, workflowId: item.workflowId }}
+                        search={{ view: 'runs', run: item.runId }}
+                      />
                     }
                   >
-                    Open run
+                    {item.kind === 'waiting' ? 'Review run' : 'Open run'}
                   </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy === item.id}
-                  onClick={() => {
-                    setBusy(item.id);
-                    setError(null);
-                    void markDone(workspaceId, item.id)
-                      .then(() => read.refresh())
-                      .catch((failure: unknown) =>
-                        setError(
-                          failure instanceof TableRequestError ? failure.message : 'The item could not be marked done.',
-                        ),
+                  {item.taskId && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      nativeButton={false}
+                      render={
+                        <Link
+                          to="/$workspaceSlug/agent-tasks/$taskId"
+                          params={{ workspaceSlug, taskId: item.taskId }}
+                        />
+                      }
+                    >
+                      Review task
+                    </Button>
+                  )}
+                  {item.kind === 'action_required' && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy === item.id}
+                      onClick={() => {
+                        setBusy(item.id);
+                        setError(null);
+                        void markDone(workspaceId, item.id)
+                          .then(() => read.refresh())
+                          .catch((failure: unknown) =>
+                            setError(
+                              failure instanceof TableRequestError
+                                ? failure.message
+                                : 'The item could not be marked done.',
+                            ),
+                          )
+                          .finally(() => setBusy(null));
+                      }}
+                    >
+                      Mark done
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ) : (
+              <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <Badge variant={item.kind === 'waiting' ? 'warning' : 'secondary'}>{kindLabels[item.kind]}</Badge>
+                    <span className="text-muted-foreground">{item.taskKey ?? item.tableName}</span>
+                    <span className="text-muted-foreground">
+                      {new Date(item.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                    </span>
+                  </div>
+                  {titles[item.rowId] && <p className="truncate text-sm font-medium">{titles[item.rowId]}</p>}
+                  {item.summary && <p className="truncate text-sm text-muted-foreground">{item.summary}</p>}
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    nativeButton={false}
+                    render={
+                      item.taskKey ? (
+                        <Link to="/$workspaceSlug/tasks/$key" params={{ workspaceSlug, key: item.taskKey }} />
+                      ) : (
+                        <Link
+                          to="/$workspaceSlug/tables/$tableId"
+                          params={{ workspaceSlug, tableId: item.tableId }}
+                          search={{ row: item.rowId }}
+                        />
                       )
-                      .finally(() => setBusy(null));
-                  }}
-                >
-                  Mark done
-                </Button>
-              </div>
-            </li>
-          ))}
+                    }
+                  >
+                    {item.taskKey ? 'Open task' : 'Open record'}
+                  </Button>
+                  {item.taskId && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      nativeButton={false}
+                      render={
+                        <Link
+                          to="/$workspaceSlug/agent-tasks/$taskId"
+                          params={{ workspaceSlug, taskId: item.taskId }}
+                        />
+                      }
+                    >
+                      Open run
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy === item.id}
+                    onClick={() => {
+                      setBusy(item.id);
+                      setError(null);
+                      void markDone(workspaceId, item.id)
+                        .then(() => read.refresh())
+                        .catch((failure: unknown) =>
+                          setError(
+                            failure instanceof TableRequestError
+                              ? failure.message
+                              : 'The item could not be marked done.',
+                          ),
+                        )
+                        .finally(() => setBusy(null));
+                    }}
+                  >
+                    Mark done
+                  </Button>
+                </div>
+              </li>
+            ),
+          )}
         </ul>
       )}
     </section>

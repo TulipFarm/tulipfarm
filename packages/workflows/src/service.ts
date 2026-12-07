@@ -50,6 +50,8 @@ import {
   payloadSchema,
   receiptSchema,
   withheldOutput,
+  workflowInboxItemSchema,
+  type WorkflowInboxItem,
   resolveSlackText,
   slackTextOrigin,
   resolveValue,
@@ -276,6 +278,38 @@ const gmailReplayIdentity = (value: z.infer<typeof payloadSchema>) =>
   value !== null && typeof value === 'object' && !Array.isArray(value) && 'messageId' in value
     ? value.messageId
     : value;
+
+const workflowInboxErrorSummaries: Record<string, string> = {
+  'coding-github-account-required': 'Connect a GitHub account (or set githubSecret) for this workflow coding step.',
+  'coding-plan-required': 'Connect a coding agent plan enabled for coding runs to run this workflow.',
+  'coding-push-failed': 'Could not push or fork the repository to open a pull request.',
+  'coding-pull-request-failed': 'Could not open a pull request on GitHub.',
+  'slack-account-not-linked': 'Reconnect your Slack account so this workflow can send messages.',
+  'slack-app-not-in-channel': 'Add the TulipFarm app to the Slack channel used by this workflow.',
+  'slack-requester-not-in-channel': 'Join the Slack channel used by this workflow.',
+  'slack-destination-unavailable': 'Reconnect the Slack channel destination used by this workflow.',
+  'human-input-expired': 'A human approval or input step timed out before receiving a response.',
+  'table-input-invalid': 'A table step received missing or invalid input.',
+  'missing-value': 'A value needed by a step is missing.',
+  'wait-until-invalid': 'A wait step received an invalid date or time.',
+  'agent-task-failed': 'An agent step in this workflow failed and needs attention.',
+};
+
+export function workflowInboxFailureSummary(error: string | null, stepMessage?: string | null): string {
+  const detail = stepMessage?.trim();
+  if (detail) return Array.from(detail).slice(0, 500).join('');
+  if (error && Object.hasOwn(workflowInboxErrorSummaries, error)) return workflowInboxErrorSummaries[error]!;
+  return error ? `Workflow run failed (${error}).` : 'Workflow run failed.';
+}
+
+const workflowWaitingOutputSchema = z
+  .object({
+    provider: z.string().optional(),
+    status: z.string().optional(),
+    taskId: idSchema.optional(),
+    pauseReason: z.string().nullable().optional(),
+  })
+  .loose();
 
 export function createWorkflows(
   runtime: WorkflowRuntime,
@@ -922,6 +956,202 @@ export function createWorkflows(
           });
         }
         return workflowCalendarSchema.parse({ workflows, actions, more });
+      },
+      'write',
+    );
+  }
+  async function inboxItems(workspaceId: string, user: string): Promise<WorkflowInboxItem[]> {
+    return memberTransaction(
+      workspaceId,
+      user,
+      async tx => {
+        const actor = await workflowMember(tx, user);
+        if (tx.commonVersion < 1) return [];
+        const hasDismissals =
+          (
+            await tx.client.query('SELECT to_regclass($1) IS NOT NULL AS ok', [
+              table(tx, 'tf_workflow_inbox_dismissals'),
+            ])
+          ).rows[0]?.ok === true;
+        const visibleRunsSql = `((r.membership_id=$1 AND r.sponsorship_id IS NULL) OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_run_audience')} a WHERE a.run_id=r.id AND a.membership_id=$1))`;
+        const waitingRuns = (
+          await tx.client.query(
+            `SELECT r.id,w.id AS "workflowId",rev.definition->>'name' AS "workflowName",${utcInstant('COALESCE(r.started_at,r.created_at)')} AS at
+            FROM ${table(tx, 'tf_workflow_runs')} r
+            JOIN ${table(tx, 'tf_workflows')} w ON w.id=r.workflow_id
+            JOIN ${table(tx, 'tf_workflow_revisions')} rev ON rev.workflow_id=w.id AND rev.id=w.revision
+            WHERE r.status='waiting' AND ${unarchived(tx, 'w')} AND ${readableWorkflow(tx, 'w', '$1')} AND ${visibleRunsSql}
+            ORDER BY r.created_at DESC,r.id DESC LIMIT 100`,
+            [actor.membershipId],
+          )
+        ).rows;
+        const items: WorkflowInboxItem[] = [];
+        const seenWaitingRuns = new Set<string>();
+        const invokeGrant = new Map<string, boolean>();
+        for (const run of waitingRuns) {
+          let canInvoke = invokeGrant.get(run.workflowId);
+          if (canInvoke === undefined) {
+            canInvoke = await hasGrant(tx, actor.membershipId, run.workflowId, 'invoke');
+            invokeGrant.set(run.workflowId, canInvoke);
+          }
+          if (!canInvoke) continue;
+          try {
+            await requireRunAccess(tx, actor.membershipId, run.workflowId, run.id, false);
+          } catch (error) {
+            if (error instanceof AccessDenied) continue;
+            throw error;
+          }
+          const steps = (
+            await tx.client.query(
+              `SELECT step_id,prompt,output FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status='waiting' ORDER BY ordinal`,
+              [run.id],
+            )
+          ).rows;
+          const workflowName = typeof run.workflowName === 'string' && run.workflowName ? run.workflowName : 'Workflow';
+          for (const step of steps) {
+            if (typeof step.prompt === 'string' && step.prompt.trim()) {
+              seenWaitingRuns.add(run.id);
+              items.push({
+                id: run.id,
+                kind: 'waiting',
+                workflowId: run.workflowId,
+                workflowName,
+                runId: run.id,
+                stepId: step.step_id,
+                summary: Array.from(step.prompt.trim()).slice(0, 500).join(''),
+                createdAt: run.at,
+              });
+              break;
+            }
+            const parsed = workflowWaitingOutputSchema.safeParse(step.output);
+            if (!parsed.success) continue;
+            if (parsed.data.provider === 'slack' && parsed.data.status === 'pending') {
+              seenWaitingRuns.add(run.id);
+              items.push({
+                id: run.id,
+                kind: 'waiting',
+                workflowId: run.workflowId,
+                workflowName,
+                runId: run.id,
+                stepId: step.step_id,
+                summary: 'Approval required before sending Slack message',
+                createdAt: run.at,
+              });
+              break;
+            }
+            if (
+              parsed.data.taskId &&
+              (parsed.data.status === 'waiting-approval' || parsed.data.status === 'waiting-clarification')
+            ) {
+              seenWaitingRuns.add(run.id);
+              const reason = parsed.data.pauseReason?.trim();
+              items.push({
+                id: run.id,
+                kind: 'waiting',
+                workflowId: run.workflowId,
+                workflowName,
+                runId: run.id,
+                stepId: step.step_id,
+                taskId: parsed.data.taskId,
+                summary: reason
+                  ? Array.from(reason).slice(0, 500).join('')
+                  : parsed.data.status === 'waiting-approval'
+                    ? 'Agent step waiting for approval'
+                    : 'Agent step waiting for clarification',
+                createdAt: run.at,
+              });
+              break;
+            }
+          }
+        }
+        const failedRuns = (
+          await tx.client.query(
+            `SELECT latest.id,latest."workflowId",latest."workflowName",latest.error,latest.at
+            FROM (
+              SELECT DISTINCT ON (w.id)
+                r.id,
+                w.id AS "workflowId",
+                rev.definition->>'name' AS "workflowName",
+                r.status,
+                r.error,
+                ${utcInstant('COALESCE(r.finished_at,r.started_at,r.created_at)')} AS at
+              FROM ${table(tx, 'tf_workflows')} w
+              JOIN ${table(tx, 'tf_workflow_revisions')} rev ON rev.workflow_id=w.id AND rev.id=w.revision
+              JOIN ${table(tx, 'tf_workflow_runs')} r ON r.workflow_id=w.id AND ${visibleRunsSql}
+              WHERE ${unarchived(tx, 'w')} AND ${readableWorkflow(tx, 'w', '$1')}
+              ORDER BY w.id,r.created_at DESC,r.id DESC
+            ) latest
+            WHERE latest.status='failed'${hasDismissals ? ` AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_inbox_dismissals')} d WHERE d.membership_id=$1 AND d.run_id=latest.id)` : ''}
+            ORDER BY latest.at DESC,latest.id DESC LIMIT 100`,
+            [actor.membershipId],
+          )
+        ).rows;
+        for (const latest of failedRuns) {
+          if (seenWaitingRuns.has(latest.id)) continue;
+          try {
+            await requireRunAccess(tx, actor.membershipId, latest.workflowId, latest.id, false);
+          } catch (error) {
+            if (error instanceof AccessDenied) continue;
+            throw error;
+          }
+          const failedStep = (
+            await tx.client.query(
+              `SELECT step_id,output->'result'->>'message' AS message FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status<>'completed' AND output->'result'->>'kind'='failed' AND output->'result'->>'message' IS NOT NULL ORDER BY ordinal DESC LIMIT 1`,
+              [latest.id],
+            )
+          ).rows[0];
+          items.push({
+            id: latest.id,
+            kind: 'action_required',
+            workflowId: latest.workflowId,
+            workflowName:
+              typeof latest.workflowName === 'string' && latest.workflowName ? latest.workflowName : 'Workflow',
+            runId: latest.id,
+            ...(failedStep?.step_id ? { stepId: failedStep.step_id } : {}),
+            ...(typeof latest.error === 'string' && latest.error ? { error: latest.error } : {}),
+            summary: workflowInboxFailureSummary(
+              typeof latest.error === 'string' ? latest.error : null,
+              typeof failedStep?.message === 'string' ? failedStep.message : null,
+            ),
+            createdAt: latest.at,
+          });
+        }
+        items.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+        return z.array(workflowInboxItemSchema).parse(items.slice(0, 100));
+      },
+      'read',
+    );
+  }
+  async function dismissInboxItem(workspaceId: string, user: string, runId: string): Promise<boolean> {
+    const id = idSchema.parse(runId);
+    return memberTransaction(
+      workspaceId,
+      user,
+      async tx => {
+        const actor = await workflowMember(tx, user);
+        if (tx.commonVersion < 1) return false;
+        const hasDismissals =
+          (
+            await tx.client.query('SELECT to_regclass($1) IS NOT NULL AS ok', [
+              table(tx, 'tf_workflow_inbox_dismissals'),
+            ])
+          ).rows[0]?.ok === true;
+        if (!hasDismissals) return false;
+        const run = (
+          await tx.client.query(`SELECT id,workflow_id,status FROM ${table(tx, 'tf_workflow_runs')} WHERE id=$1`, [id])
+        ).rows[0];
+        if (!run || run.status !== 'failed') return false;
+        try {
+          await requireRunAccess(tx, actor.membershipId, run.workflow_id, run.id, false);
+        } catch (error) {
+          if (error instanceof AccessDenied) return false;
+          throw error;
+        }
+        await tx.client.query(
+          `INSERT INTO ${table(tx, 'tf_workflow_inbox_dismissals')} (membership_id,run_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+          [actor.membershipId, run.id],
+        );
+        return true;
       },
       'write',
     );
@@ -4177,6 +4407,8 @@ export function createWorkflows(
     definition,
     runDetail,
     calendar,
+    inboxItems,
+    dismissInboxItem,
     followCalendar,
     recent,
     usingTable,

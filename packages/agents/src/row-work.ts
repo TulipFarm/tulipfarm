@@ -152,21 +152,21 @@ export const rowAttachmentsInputSchema = z
   .refine(change => change.add.length + change.remove.length > 0);
 export const rowAttachmentsSchema = z.object({ attachments: z.array(rowAttachmentSchema) });
 
+export const rowInboxItemSchema = z.object({
+  id: z.uuid(),
+  kind: z.enum(['assigned', 'waiting', 'finished', 'mention', 'reminder']),
+  tableId: z.uuid(),
+  tableName: z.string(),
+  rowId: z.uuid(),
+  taskId: z.uuid().optional(),
+  reminderId: z.uuid().optional(),
+  taskKey: z.string().optional(),
+  summary: z.string().nullable(),
+  createdAt: z.string(),
+});
+
 export const inboxSchema = z.object({
-  items: z.array(
-    z.object({
-      id: z.uuid(),
-      kind: z.enum(['assigned', 'waiting', 'finished', 'mention', 'reminder']),
-      tableId: z.uuid(),
-      tableName: z.string(),
-      rowId: z.uuid(),
-      taskId: z.uuid().optional(),
-      reminderId: z.uuid().optional(),
-      taskKey: z.string().optional(),
-      summary: z.string().nullable(),
-      createdAt: z.string(),
-    }),
-  ),
+  items: z.array(rowInboxItemSchema),
   open: z.number(),
 });
 export type Inbox = z.infer<typeof inboxSchema>;
