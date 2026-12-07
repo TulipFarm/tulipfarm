@@ -380,7 +380,7 @@ export function registerStorageComposition(
   });
   registerWorkspaceMembers(app, { auth: dependencies.auth, runtime });
   registerActors(app, { auth: dependencies.auth, runtime });
-  registerRowWork(app, { auth: dependencies.auth, runtime, rowAttachments });
+  registerRowWork(app, { auth: dependencies.auth, runtime, rowAttachments, workflows });
   registerIntegrations(app, {
     auth: dependencies.auth,
     service: createIntegrationService({ runtime, keyring: integrationCredentialKeyring() }),

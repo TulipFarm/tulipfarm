@@ -8,13 +8,13 @@ import {
   assignmentLimitsSchema,
   commentInputSchema,
   createRowWork,
-  inboxSchema,
   inboxSlackInputSchema,
   inboxSlackSchema,
   reminderInputSchema,
   remindersSchema,
   rowAttachmentsInputSchema,
   rowAttachmentsSchema,
+  rowInboxItemSchema,
   rowThreadSchema,
   taskActivitySchema,
   taskDetailSchema,
@@ -22,6 +22,7 @@ import {
   TaskReminderError,
   tasksTableSchema,
 } from '@tulipfarm/agents/row-work';
+import { workflowInboxItemSchema, type WorkflowInboxItem } from '@tulipfarm/workflows/contracts';
 import { createRowAttachments, rowAttachmentSchema } from '@tulipfarm/agents/row-attachments';
 import { createTaskClarifications, TaskClarificationError } from '@tulipfarm/agents/task-clarifications';
 import { AttachmentError, attachmentLimit } from '@tulipfarm/conversations/attachments';
@@ -41,8 +42,18 @@ export function registerRowWork(
     auth: Pick<ReturnType<typeof registerAuth>['auth'], 'api'>;
     runtime: Parameters<typeof createRowWork>[0] & Parameters<typeof createTaskClarifications>[0]['runtime'];
     rowAttachments?: ReturnType<typeof createRowAttachments> | undefined;
+    workflows?:
+      | {
+          inboxItems: (workspaceId: string, userId: string) => Promise<WorkflowInboxItem[]>;
+          dismissInboxItem: (workspaceId: string, userId: string, runId: string) => Promise<boolean>;
+        }
+      | undefined;
   },
 ) {
+  const workspaceInboxSchema = z.object({
+    items: z.array(z.union([rowInboxItemSchema, workflowInboxItemSchema])),
+    open: z.number(),
+  });
   const files = dependencies.rowAttachments;
   const rowFiles = () => {
     if (!files) throw new StorageUnavailableError('disabled');
@@ -391,12 +402,20 @@ export function registerRowWork(
         schema: {
           operationId: 'workspaceInbox',
           params: validation.json(workspace),
-          response: { 200: validation.json(inboxSchema), ...errors },
+          response: { 200: validation.json(workspaceInboxSchema), ...errors },
         },
       },
-      request => {
+      async request => {
         const p = workspace.parse(request.params);
-        return service.inbox(p.workspaceId, user(request));
+        const currentUser = user(request);
+        const [rowInbox, workflowItems] = await Promise.all([
+          service.inbox(p.workspaceId, currentUser),
+          dependencies.workflows ? dependencies.workflows.inboxItems(p.workspaceId, currentUser) : Promise.resolve([]),
+        ]);
+        const items = [...rowInbox.items, ...workflowItems]
+          .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+          .slice(0, 100);
+        return { items, open: rowInbox.open + workflowItems.length };
       },
     );
     routes.post(
@@ -410,7 +429,14 @@ export function registerRowWork(
       },
       async request => {
         const p = inboxItem.parse(request.params);
-        await service.markDone(p.workspaceId, user(request), p.itemId);
+        const currentUser = user(request);
+        try {
+          await service.markDone(p.workspaceId, currentUser, p.itemId);
+        } catch (error) {
+          if (!(error instanceof AccessDenied) || !dependencies.workflows) throw error;
+          const dismissed = await dependencies.workflows.dismissInboxItem(p.workspaceId, currentUser, p.itemId);
+          if (!dismissed) throw error;
+        }
         return { ok: true as const };
       },
     );

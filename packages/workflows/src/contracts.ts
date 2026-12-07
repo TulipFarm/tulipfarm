@@ -1038,6 +1038,19 @@ export const runDetailSchema = z.object({
 export type DefinitionView = z.infer<typeof definitionViewSchema>;
 export type RunDetail = z.infer<typeof runDetailSchema>;
 export type Progress = { kind: 'continue' } | { kind: 'wait'; seconds: number } | { kind: 'done' };
+export const workflowInboxItemSchema = z.object({
+  id: idSchema,
+  kind: z.enum(['waiting', 'action_required']),
+  workflowId: idSchema,
+  workflowName: z.string(),
+  runId: idSchema,
+  stepId: name.optional(),
+  taskId: idSchema.optional(),
+  error: z.string().optional(),
+  summary: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type WorkflowInboxItem = z.infer<typeof workflowInboxItemSchema>;
 
 export const businessWorkflowId = (work: Work) => `business-workflow-v1-${work.workspaceId}-${work.runId}`;
 export const wakeSignal = 'wakeBusinessWorkflow';

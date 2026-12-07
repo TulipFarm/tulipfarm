@@ -5,24 +5,40 @@ import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { useFeatureRead } from '@/lib/query';
 import { TableRequestError } from '@/features/tables/request-state';
 
-const inboxSchema = z.object({
-  items: z.array(
-    z.object({
-      id: z.uuid(),
-      kind: z.enum(['assigned', 'waiting', 'finished', 'mention', 'reminder']),
-      tableId: z.uuid(),
-      tableName: z.string(),
-      rowId: z.uuid(),
-      taskId: z.uuid().optional(),
-      reminderId: z.uuid().optional(),
-      taskKey: z.string().optional(),
-      summary: z.string().nullable(),
-      createdAt: z.string(),
-    }),
-  ),
+const rowInboxItemSchema = z.object({
+  id: z.uuid(),
+  kind: z.enum(['assigned', 'waiting', 'finished', 'mention', 'reminder']),
+  tableId: z.uuid(),
+  tableName: z.string(),
+  rowId: z.uuid(),
+  taskId: z.uuid().optional(),
+  reminderId: z.uuid().optional(),
+  taskKey: z.string().optional(),
+  summary: z.string().nullable(),
+  createdAt: z.string(),
+});
+
+const workflowInboxItemSchema = z.object({
+  id: z.uuid(),
+  kind: z.enum(['waiting', 'action_required']),
+  workflowId: z.uuid(),
+  workflowName: z.string(),
+  runId: z.uuid(),
+  stepId: z.string().optional(),
+  taskId: z.uuid().optional(),
+  error: z.string().optional(),
+  summary: z.string().nullable(),
+  createdAt: z.string(),
+});
+
+export const inboxSchema = z.object({
+  items: z.array(z.union([rowInboxItemSchema, workflowInboxItemSchema])),
   open: z.number(),
 });
 export type Inbox = z.infer<typeof inboxSchema>;
+export type InboxItem = Inbox['items'][number];
+export type WorkflowInboxItem = z.infer<typeof workflowInboxItemSchema>;
+export const isWorkflowInboxItem = (item: InboxItem): item is WorkflowInboxItem => 'workflowId' in item;
 
 const inboxUrl = (workspaceId: string) => `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/inbox`;
 
