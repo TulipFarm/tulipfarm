@@ -1673,6 +1673,29 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
             await pass();
             assert.equal(calls[0][1].head, head(calls[0][0], 1), 'marks advance after each completed listing');
             assert.equal(await dueNow(), true, 'a change during a pass starts another pass at once');
+
+            calls.length = 0;
+            await db.platform.query(
+              `UPDATE ${table('github_sources')} SET cursor=jsonb_set(cursor,'{reconciledAt}',to_jsonb(to_char(clock_timestamp()-interval '15 minutes','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))) WHERE source_id=$1`,
+              [sourceId],
+            );
+            await pass();
+            assert.ok(
+              calls.every(([, mark]) => mark?.head !== undefined),
+              'a scheduled recheck after idleRecheckMs stays incremental until fullReconcileMs elapses',
+            );
+
+            calls.length = 0;
+            observations = listed;
+            await db.platform.query(
+              `UPDATE ${table('github_sources')} SET cursor=jsonb_set(cursor,'{reconciledAt}',to_jsonb(to_char(clock_timestamp()-interval '25 hours','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))) WHERE source_id=$1`,
+              [sourceId],
+            );
+            await pass();
+            assert.ok(
+              calls.every(([, mark]) => mark === undefined),
+              'a pass after fullReconcileMs runs a full reconciliation',
+            );
           } finally {
             state.lister = null;
           }
