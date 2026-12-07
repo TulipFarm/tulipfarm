@@ -990,8 +990,7 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
           assert.equal(await page.getByRole('button', { name: 'Stop reply', exact: true }).count(), 0);
         }
         await screenshot(page, 'queued-question-reloaded');
-        await dock.getByRole('radio', { name: /Tuesday/ }).check();
-        await dock.getByRole('button', { name: 'Continue', exact: true }).click();
+        await page.getByRole('radio', { name: /Tuesday/ }).click();
         await page.getByText('This message will be answered after the reply above.', { exact: true }).waitFor();
         await page.getByRole('button', { name: 'Stop reply', exact: true }).waitFor();
         history[0].turn.status = 'processing';
