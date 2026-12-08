@@ -215,6 +215,10 @@
       "types": "./dist/inbox-slack.d.ts",
       "default": "./dist/inbox-slack.js"
     },
+    "./task-origin-routing": {
+      "types": "./dist/task-origin-routing.d.ts",
+      "default": "./dist/task-origin-routing.js"
+    },
     "./task-reminders": {
       "types": "./dist/task-reminders.d.ts",
       "default": "./dist/task-reminders.js"

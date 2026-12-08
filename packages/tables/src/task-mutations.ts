@@ -15,6 +15,7 @@ import {
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { allocateTaskKey, taskKeysReady } from './task-keys.ts';
 import { privateTasksInstalled } from './task-privacy.ts';
+import { taskOriginInstalled } from './task-origin.ts';
 
 type Tx = AuthorizationTransaction;
 const relation = (tx: Tx, name: string) => qualified(tx.schema, name);
@@ -194,6 +195,11 @@ export async function finishTaskWrite(tx: Tx, input: TaskWrite, plan: TaskPlan) 
       );
     if (plan.tasks && (await privateTasksInstalled(tx)))
       await tx.client.query(`DELETE FROM ${relation(tx, 'tf_private_tasks')} WHERE table_id=$1 AND row_id=$2`, [
+        input.tableId,
+        input.recordId,
+      ]);
+    if (plan.tasks && (await taskOriginInstalled(tx)))
+      await tx.client.query(`DELETE FROM ${relation(tx, 'tf_task_origin_channels')} WHERE table_id=$1 AND row_id=$2`, [
         input.tableId,
         input.recordId,
       ]);
