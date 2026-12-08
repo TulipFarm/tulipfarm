@@ -302,7 +302,11 @@ test(
       await popup.waitFor();
       assert.equal(await popup.getByRole('combobox').count(), 0, 'no position selector');
       assert.equal(
-        await popup.getByRole('button', { name: /canvas|Model:|Add files and more|Mode:|Chat actions/i }).count(),
+        await popup
+          .getByRole('button', {
+            name: /canvas|Model:|Add files or run commands|Add files and more|Mode:|Chat actions/i,
+          })
+          .count(),
         0,
         'full-chat controls are absent',
       );
@@ -351,7 +355,7 @@ test(
         'full chat has no empty Canvas',
       );
       await modelPicker(page).waitFor();
-      await page.getByRole('button', { name: 'Add files and more', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Add files or run commands', exact: true }).waitFor();
       await clearEditor(composer);
       await page.goBack();
       await page.getByRole('button', { name: /Open quick chat$/ }).click();

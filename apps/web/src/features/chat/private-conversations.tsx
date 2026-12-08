@@ -86,7 +86,8 @@ import {
 } from '@/features/code-sessions/CodeSessionSetup';
 import type { CodeModeAvailability, TurnMode } from '@tulipfarm/agents/code-session-contracts';
 import { ConversationFileReference, ConversationGoogleFileReference, useRichFileMentions } from './file-mentions';
-import { SentSkill, SkillUse, StagedSkill, useRichSkillPicker } from './skill-picker';
+import { SentSkill, SkillUse } from './skill-picker';
+import { useSlashCommandPicker } from './slash-commands';
 import type { RichTextEditorHandle } from '@tulipfarm/sprout/rich-text-editor';
 import { emptyChatDocument } from './editor-extensions';
 import { RichMessage } from './rich-message';
@@ -590,6 +591,7 @@ function ConversationDetail({
   const validContent = contentResult.success ? contentResult.data : null;
   const text = validContent ? chatDocumentText(validContent) : '';
   const composerInput = useRef<RichTextEditorHandle>(null);
+  const composerFileInput = useRef<HTMLInputElement>(null);
   const canvas = useCanvas();
   useLiveBrowserOpening(workspace.id, chatId, activityTools, privateChat && !compact);
   const { setOpen: setNavigationOpen } = useSidebar();
@@ -676,7 +678,20 @@ function ConversationDetail({
     else focus();
     canvas.consumeComposer(request.id);
   }, [canvas.composerRequest, canvas.consumeComposer]);
-  const skills = useRichSkillPicker(workspace.id, composerInput, privateChat || (draft && !sharedChat));
+  const skills = useSlashCommandPicker({
+    workspaceId: workspace.id,
+    input: composerInput,
+    content,
+    enabled: !compact,
+    skillsEnabled: privateChat || (draft && !sharedChat),
+    canCompact: !draft && !compact && uploads.files.length === 0 && mentions.references.length === 0,
+    onCompact: () => entryCommands.current.compact(),
+    onUploadFile: () => composerFileInput.current?.click(),
+    mode: !sharedChat && !compact ? { value: mode, onChange: handleModeChange } : undefined,
+    model: models.model,
+    models: models.choices,
+    onModelChange: models.select,
+  });
   useEffect(() => {
     if (!prefill?.skill || sharedChat) return;
     const selected = prefill.skill,
@@ -729,7 +744,7 @@ function ConversationDetail({
     [skills.extension, mentions.extensions],
   );
   const picker = skills.suggestion
-    ? { id: 'skill-suggestions', activeId: `skill-option-${skills.suggestion.active}`, panel: skills.panel }
+    ? { id: 'slash-suggestions', activeId: `slash-option-${skills.suggestion.active}`, panel: skills.panel }
     : mentions.suggestion
       ? { id: 'file-suggestions', activeId: `file-option-${mentions.suggestion.active}`, panel: mentions.panel }
       : undefined;
@@ -1104,7 +1119,10 @@ function ConversationDetail({
     if (live) void GitHubChatResponse.preload();
   }, [live]);
   const empty = data?.messages.length === 0 && !pending && incomingTurns.length === 0 && !packages.active;
-  const commands: { retryHandoff: (compactionId: string) => void; control: ControlTurn } = {
+  const commands: { compact: () => void; retryHandoff: (compactionId: string) => void; control: ControlTurn } = {
+    compact: () => {
+      if (!locked && models.usable && !staged) post(textDocument('/compact'), [{ kind: 'compact' }], null, []);
+    },
     retryHandoff: compactionId => {
       if (!locked && models.usable) post(textDocument('Retry handoff'), [{ kind: 'compact', compactionId }], null, []);
     },
@@ -1856,14 +1874,22 @@ function ConversationDetail({
               compact={compact}
               minRows={1}
               inputRef={composerInput}
+              fileInputRef={composerFileInput}
               content={draftSent ? emptyRichDocument() : content}
               onContentChange={setContent}
               onSend={send}
               canSend={!locked && canSend && sendAvailable}
               placeholder={
-                compact ? 'Reply…' : empty ? (composerPlaceholder ?? 'What would you like to get done?') : 'Reply…'
+                compact
+                  ? 'Reply…'
+                  : empty
+                    ? (composerPlaceholder ??
+                      'What would you like to get done? / for commands, @ for files, agents, or people')
+                    : 'Reply — / for commands, @ for files, agents, or people'
               }
               mode={!sharedChat && !compact ? { value: mode, onChange: handleModeChange } : undefined}
+              onOpenCommands={!compact ? skills.toggle : undefined}
+              commandsOpen={!!skills.suggestion}
               codeHeader={
                 !sharedChat && !compact && mode === 'code' ? (
                   <CodeSessionBar
@@ -1910,11 +1936,9 @@ function ConversationDetail({
               validation={validation}
               onFiles={uploads.add}
               attachments={
-                !draftSent && (staged || uploads.error || mentions.notice) ? (
+                !draftSent &&
+                (uploads.files.length > 0 || mentions.references.length > 0 || uploads.error || mentions.notice) ? (
                   <div className="space-y-2">
-                    {skills.staged && (
-                      <StagedSkill skill={skills.staged} disabled={write.locked} onRemove={skills.remove} />
-                    )}
                     <StagedAttachments
                       uploads={uploads}
                       disabled={write.locked}

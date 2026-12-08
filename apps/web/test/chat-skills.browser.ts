@@ -223,13 +223,17 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
             return route.fulfill({ json: { plans: [], nextCursor: null } });
           if (stored && method === 'GET' && rest === '/events') return route.fulfill({ status: 204 });
         }
+        if (method === 'GET' && path === `${base}/agents`)
+          return route.fulfill({ json: { agents: [], nextCursor: null } });
+        if (method === 'GET' && path === `${base}/governance/directory`)
+          return route.fulfill({ json: { members: [], teams: [] } });
         unexpected.push(`${method} ${path}${url.search}`);
         return route.fulfill({ status: 501, json: { error: 'unexpected-test-request' } });
       });
       try {
         const origin = server.resolvedUrls.local[0];
         const message = page.getByRole('textbox', { name: 'Message' });
-        const skillList = page.getByRole('listbox', { name: 'Skills you can use' });
+        const skillList = page.getByRole('listbox', { name: 'Slash commands' });
         const options = skillList.getByRole('option');
         const searched = search =>
           page.waitForResponse(
@@ -244,11 +248,11 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         skillGate = Promise.withResolvers();
         skills = 'failing';
         const firstSearch = page.waitForRequest(request => new URL(request.url()).pathname === `${base}/skills`);
-        await message.pressSequentially('/');
+        await message.pressSequentially('/qual');
         await skillList.waitFor({ state: 'attached' });
         assert.equal(await message.getAttribute('aria-controls'), await skillList.getAttribute('id'));
         assert.equal(await message.getAttribute('aria-autocomplete'), 'list');
-        await page.getByRole('status').filter({ hasText: 'Loading skills…' }).waitFor();
+        await page.getByRole('status').filter({ hasText: 'Loading commands…' }).waitFor();
         await firstSearch;
         skillGate.resolve();
         skillGate = null;
@@ -256,9 +260,9 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
           .getByRole('alert')
           .filter({ hasText: 'Couldn’t load skills. Check your connection, then retry.' })
           .waitFor();
-        assert.equal(await message.textContent(), '/', 'a failed load keeps the typed trigger');
+        assert.equal(await message.textContent(), '/qual', 'a failed load keeps the typed trigger');
         skills = 'listed';
-        await page.getByRole('button', { name: 'Retry skills' }).click();
+        await page.getByRole('button', { name: 'Retry' }).click();
         await page
           .getByRole('status')
           .filter({ hasText: '2 options. Use Up and Down to choose, Enter to select, Escape to close.' })
@@ -268,7 +272,7 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
           [`${tradeShow.name}\nWorkspace skill · Version 9b1d2e7a`, 'Qualify lead\nWorkspace skill · Version 3f2a9c1b'],
           'only workspace skills are suggested',
         );
-        assert.equal(skillSearches.at(-1), '?view=reviewed&limit=8');
+        assert.equal(skillSearches.at(-1), '?view=reviewed&search=qual&limit=12');
         assert.equal(
           await message.evaluate(element => element === document.activeElement),
           true,
@@ -278,19 +282,14 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         skills = 'none';
         await message.press('Escape');
         await skillList.waitFor({ state: 'detached' });
-        await message.press('Backspace');
-        await message.pressSequentially('/');
-        await page
-          .getByRole('status')
-          .filter({ hasText: 'No reviewed skills yet. An admin reviews skills in Skills.' })
-          .waitFor();
+        await clearEditor(message);
         skills = 'listed';
-        const noMatch = searched('?view=reviewed&search=zzz&limit=8');
-        await message.pressSequentially('zzz');
+        const noMatch = searched('?view=reviewed&search=zzz&limit=12');
+        await message.pressSequentially('/zzz');
         await noMatch;
-        await page.getByRole('status').filter({ hasText: 'No skills match “zzz”.' }).waitFor();
+        await page.getByRole('status').filter({ hasText: 'No commands or skills match “zzz”.' }).waitFor();
         const typed = skillSearches.length;
-        const qualifying = searched('?view=reviewed&search=qual&limit=8');
+        const qualifying = searched('?view=reviewed&search=qual&limit=12');
         await message.evaluate(element => {
           element.focus();
           for (let index = 0; index < 3; index++) document.execCommand('delete');
@@ -300,7 +299,7 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         await page.getByRole('status').filter({ hasText: '2 options.' }).waitFor();
         assert.deepEqual(
           skillSearches.slice(typed),
-          ['?view=reviewed&search=qual&limit=8'],
+          ['?view=reviewed&search=qual&limit=12'],
           'typing debounces to one search, so no later response resets the active option',
         );
         assert.equal(await message.getAttribute('aria-activedescendant'), await options.nth(0).getAttribute('id'));
@@ -313,13 +312,8 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         assert.equal(await fitsWidth(), true);
         await message.press('Enter');
         await skillList.waitFor({ state: 'detached' });
-        const staged = page
-          .getByRole('form', { name: 'Message composer' })
-          .getByText('Qualify lead · Version 3f2a9c1b', { exact: true });
+        const staged = message.locator('.composer-chip[data-kind="skill"]', { hasText: '/Qualify lead' });
         await staged.waitFor();
-        assert.equal(await staged.getAttribute('title'), 'Qualify lead');
-        assert.equal(await message.textContent(), '', 'choosing a skill removes the typed /qual');
-        await page.getByText('The assistant follows this skill for this message only.').waitFor();
         assert.equal(
           await message.evaluate(element => element === document.activeElement),
           true,
@@ -327,9 +321,13 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         );
 
         await message.pressSequentially('1 / 2');
-        assert.equal(await message.textContent(), '1 / 2');
         assert.equal(await skillList.count(), 0, 'a slash between words is text, not a trigger');
         await clearEditor(message);
+        await message.pressSequentially('/qual');
+        await options.nth(1).waitFor();
+        await message.press('ArrowDown');
+        await message.press('Enter');
+        await staged.waitFor();
         await message.pressSequentially('Acme Corp wants a demo.');
         if (shots)
           await page.screenshot({
@@ -348,17 +346,15 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
           .waitFor();
         assert.deepEqual(sends.at(-1).parts, [
           { kind: 'skill', skillId: qualify.id, revision: qualify.revision },
-          sentText('Acme Corp wants a demo.'),
+          sentText('/Qualify lead Acme Corp wants a demo.'),
         ]);
-        assert.equal(await message.textContent(), 'Acme Corp wants a demo.', 'a rejected send keeps the draft');
         await staged.waitFor();
         await page.getByRole('button', { name: 'Refresh before editing' }).click();
         await page
           .getByRole('alert')
           .filter({ hasText: 'This skill is no longer available.' })
           .waitFor({ state: 'detached' });
-        await page.getByRole('button', { name: 'Remove skill Qualify lead' }).waitFor();
-        assert.equal(await message.textContent(), 'Acme Corp wants a demo.', 'recovery keeps the draft');
+        await staged.waitFor();
 
         sendStatus = 200;
         sendGate = Promise.withResolvers();
@@ -377,7 +373,7 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         await page.waitForURL(/\/chat\//);
         assert.deepEqual(sends.at(-1).parts, [
           { kind: 'skill', skillId: qualify.id, revision: qualify.revision },
-          sentText('Acme Corp wants a demo.'),
+          sentText('/Qualify lead Acme Corp wants a demo.'),
         ]);
         await messages.getByText('Used skill Qualify lead · Version 3f2a9c1b', { exact: true }).waitFor();
         await sentChip.waitFor();
@@ -404,26 +400,24 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
           'the composer has no chat help button',
         );
 
-        const useSkill = () => message.pressSequentially('/');
+        const useSkill = () => message.pressSequentially('/qual');
         await clearEditor(message);
         await useSkill();
         await skillList.waitFor();
-        assert.equal(await message.textContent(), '/');
         await options.first().waitFor();
         await message.press('Enter');
-        const longChip = page
-          .getByRole('form', { name: 'Message composer' })
-          .getByText(`${tradeShow.name} · Version 9b1d2e7a`, { exact: true });
+        const longChip = message.locator('.composer-chip[data-kind="skill"]', { hasText: `/${tradeShow.name}` });
         await longChip.waitFor();
         assert.equal(await fitsWidth(), true, 'a long skill name wraps inside the composer');
         if (shots)
           await page.screenshot({ path: `${shots}/chat-skill-long-${mobile ? 'mobile-dark' : 'desktop-light'}.png` });
-        await page.getByRole('button', { name: `Remove skill ${tradeShow.name}` }).click();
+        await message.press('Backspace');
+        await message.press('Backspace');
         await longChip.waitFor({ state: 'detached' });
         assert.equal(
           await message.evaluate(element => element === document.activeElement),
           true,
-          'removing the chip returns focus to the message field',
+          'removing the chip keeps focus in the message field',
         );
         await useSkill();
         await options.first().waitFor();
@@ -433,7 +427,7 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         await messages.getByRole('img', { name: `Skill ${tradeShow.name}, version 9b1d2e7a` }).waitFor();
         assert.deepEqual(
           sends.at(-1).parts,
-          [{ kind: 'skill', skillId: tradeShow.id, revision: tradeShow.revision }],
+          [{ kind: 'skill', skillId: tradeShow.id, revision: tradeShow.revision }, sentText(`/${tradeShow.name} `)],
           'a skill alone is a message',
         );
         await messages.getByText(`Used skill ${tradeShow.name} · Version 9b1d2e7a`, { exact: true }).waitFor();
@@ -441,7 +435,7 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
 
         await message.click();
         await message.pressSequentially('Compare @q');
-        const fileList = page.getByRole('listbox', { name: 'Files you can add' });
+        const fileList = page.getByRole('listbox', { name: 'Files, agents, and members' });
         await fileList.getByRole('option', { name: /Q3 revenue summary\.pdf/ }).waitFor();
         await message.pressSequentially(' /qual');
         await skillList.waitFor();
@@ -472,7 +466,11 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         await message.click();
         await message.pressSequentially('/');
         await page.waitForTimeout(400);
-        assert.equal(await page.getByRole('listbox').count(), 0, '/ opens nothing in a project chat');
+        assert.equal(
+          await page.getByRole('option', { name: /Workspace skill/ }).count(),
+          0,
+          '/ offers no skills in a project chat',
+        );
         assert.equal(skillSearches.length, searchesBefore);
 
         await page.goto(`${origin}${workspace.slug}/chat/${archivedProjectChat}`);

@@ -368,8 +368,8 @@ try {
     await route.fulfill({ json: uploaded.get(id) });
   });
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Add files and more', exact: true }).click();
-  await page.getByRole('menuitem', { name: /^Upload from computer/ }).click();
+  await page.getByRole('button', { name: 'Add files or run commands', exact: true }).click();
+  await page.getByRole('option', { name: /^File/ }).click();
   await (await chooser).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Customer notes') });
   await page.getByRole('button', { name: 'Retry notes.txt' }).waitFor();
   await page.getByLabel('Message', { exact: true }).fill('Keep this upload draft');
@@ -827,8 +827,8 @@ try {
   await page.getByRole('region', { name: 'Conversation', exact: true }).getByRole('heading', { level: 2 }).waitFor();
   const beforeAttachment = chats.length;
   const draftChooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Add files and more', exact: true }).click();
-  await page.getByRole('menuitem', { name: /^Upload from computer/ }).click();
+  await page.getByRole('button', { name: 'Add files or run commands', exact: true }).click();
+  await page.getByRole('option', { name: /^File/ }).click();
   await (
     await draftChooser
   ).setFiles({ name: 'draft.txt', mimeType: 'text/plain', buffer: Buffer.from('Draft attachment') });
