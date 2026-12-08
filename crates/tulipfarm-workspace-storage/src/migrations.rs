@@ -329,3 +329,17 @@ fn render_migration_sql(sql: &str, names: &crate::names::WorkspaceNames) -> Stri
         .replace("{{confirmation}}", &escape_identifier(&names.confirmation))
         .replace("{{customOwner}}", &escape_identifier(&names.custom_owner))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::EMBEDDED_COMMON_MIGRATIONS;
+    use tulipfarm_db::COMMON_COMPATIBILITY_MAX;
+
+    #[test]
+    fn common_compatibility_max_matches_embedded_migrations() {
+        assert_eq!(
+            i32::try_from(EMBEDDED_COMMON_MIGRATIONS.len()),
+            Ok(COMMON_COMPATIBILITY_MAX)
+        );
+    }
+}

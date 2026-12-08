@@ -11,6 +11,7 @@ if (!previous?.endsWith('.sql') || !added?.endsWith('.sql') || !Number.isInteger
 const next = count + 1;
 const escape = value => value.replaceAll('.', '\\.');
 const rules = [
+  [new RegExp(`(pub const COMMON_COMPATIBILITY_MAX:\\s*i32\\s*=\\s*)${count};`, 'g'), `$1${next};`],
   [new RegExp(`(minimum:\\s*[\\w.]+,\\s*maximum:\\s*)${count}\\b(?!\\s*[-+*/.])`, 'g'), `$1${next}`],
   [new RegExp(`("minimum":\\s*\\d+,\\s*"maximum":\\s*)${count}\\b`, 'g'), `$1${next}`],
   [new RegExp(`(\\b(?:migrations|stream|baseline|tf_common_migrations)\\.length,\\s*)${count}\\)`, 'g'), `$1${next})`],
@@ -27,9 +28,12 @@ const rules = [
   [new RegExp(`(['"])${escape(previous)}\\1(\\]\\);\\n)`, 'g'), `$1${previous}$1, $1${added}$1$2`],
 ];
 const changed = [];
-for await (const path of glob(['packages/**/*.{ts,mjs}', 'apps/**/*.{ts,mjs}', 'tooling/*.ts', 'infra/**/*.{mjs,py}'], {
-  exclude: name => name === 'node_modules' || name === 'dist',
-})) {
+for await (const path of glob(
+  ['packages/**/*.{ts,mjs}', 'apps/**/*.{ts,mjs}', 'crates/**/*.rs', 'tooling/*.ts', 'infra/**/*.{mjs,py}'],
+  {
+    exclude: name => name === 'node_modules' || name === 'dist' || name === 'target',
+  },
+)) {
   if (path.endsWith('bump-common-compatibility.ts')) continue;
   const source = await readFile(path, 'utf8');
   let updated = source;
