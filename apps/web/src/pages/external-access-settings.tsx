@@ -14,6 +14,7 @@ import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Switch } from '@tulipfarm/sprout/switch';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { workspaceRoute } from '@/router';
 import { apiOrigin } from '@/lib/auth';
 import { useFeatureChanges, useFeatureRead } from '@/lib/query';
@@ -71,6 +72,7 @@ export function ExternalAccessSettingsPage() {
           />
         ) : (
           <div className="space-y-6">
+            {settings.state.refreshing && <RefreshingIndicator label="Refreshing API settings…" />}
             <AccessSwitch
               enabled={settings.state.data.enabled}
               admin={settings.state.data.admin}
@@ -173,6 +175,7 @@ function Tokens({
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
+      {tokens.state.kind === 'ready' && tokens.state.refreshing && <RefreshingIndicator label="Refreshing tokens…" />}
       {tokens.state.kind === 'loading' ? (
         <div className="space-y-3 p-4" aria-busy="true">
           <Skeleton />

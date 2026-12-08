@@ -4,6 +4,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { WindowIcon } from '@tulipfarm/icons';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { workspaceRoute } from '@/router';
 import { useOwnMembership } from '@/features/governance/queries';
 import type { AppDetail } from './api';
@@ -90,5 +91,10 @@ export function AppGate({ children }: { children: (app: AppDetail) => ReactNode 
       <LoadFailed title="Could not load this app" message={detail.state.message} retry={() => void detail.refresh()} />
     );
   if (detail.state.kind === 'loading') return <Loading label="Loading app" />;
-  return children(detail.state.data);
+  return (
+    <>
+      {(list.state.refreshing || detail.state.refreshing) && <RefreshingIndicator label="Refreshing app…" />}
+      {children(detail.state.data)}
+    </>
+  );
 }

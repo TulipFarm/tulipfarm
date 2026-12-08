@@ -6,6 +6,7 @@ import {
   DataListRow,
   DataListSecondary,
 } from '@/components/data-list';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Link, useElementScrollRestoration } from '@tanstack/react-router';
 import {
@@ -1161,9 +1162,7 @@ function Listing({
     );
   return (
     <>
-      <p role="status" className="sr-only">
-        {state.refreshing ? 'Updating files…' : ''}
-      </p>
+      {state.refreshing && <RefreshingIndicator label="Updating files…" />}
       {state.error && (
         <div className="flex flex-wrap items-center gap-2">
           <Alert variant="destructive">

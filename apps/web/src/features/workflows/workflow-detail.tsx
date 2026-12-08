@@ -6,6 +6,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Disclosure } from '@/components/disclosure';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import type { ReadState } from '@/features/tables/request-state';
 import { taskApi } from '@/features/tasks/api';
 import { taskReads } from '@/features/tasks/queries';
@@ -55,9 +56,14 @@ export function WorkflowRead<T>({
         </Button>
       </StatePanel>
     );
-  return children(
-    state.data,
-    state.error ? 'Refresh failed. This is the last checked view, not the latest state.' : undefined,
+  return (
+    <>
+      {state.refreshing && <RefreshingIndicator label="Refreshing workflow…" />}
+      {children(
+        state.data,
+        state.error ? 'Refresh failed. This is the last checked view, not the latest state.' : undefined,
+      )}
+    </>
   );
 }
 export function WorkflowDefinition({

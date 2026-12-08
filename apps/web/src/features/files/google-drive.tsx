@@ -23,6 +23,7 @@ import {
 } from '@tulipfarm/sprout/dropdown-menu';
 import { SearchField } from '@tulipfarm/sprout/search-field';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { useFeatureRead, useFeatureScope } from '@/lib/query';
 import { googleReadable } from '@/features/chat/file-mentions';
@@ -380,9 +381,7 @@ function Browser({
         })()
       ) : (
         <>
-          <p role="status" className="sr-only">
-            {list.state.refreshing ? 'Updating Google Drive files…' : ''}
-          </p>
+          {list.state.refreshing && <RefreshingIndicator label="Updating Google Drive files…" />}
           {list.state.error && page && (
             <div className="flex flex-wrap items-center gap-2">
               <Alert variant="destructive">

@@ -54,6 +54,7 @@ import {
   SearchHint,
 } from '@tulipfarm/sprout/search-dialog';
 import { useFeatureChanges, type useFeatureRead } from '@/lib/query';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { calendarApi, type ProviderCalendar } from '@/features/calendar/api';
 import {
   calendarKinds,
@@ -101,6 +102,8 @@ function SourceStatus({ label, read }: { label: string; read: Read }) {
         </Button>
       </div>
     );
+  if (read.state.kind === 'ready' && read.state.refreshing)
+    return <RefreshingIndicator label={`Refreshing ${label}…`} inline />;
   return null;
 }
 function ZoneSelect({

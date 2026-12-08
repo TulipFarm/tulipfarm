@@ -86,11 +86,7 @@ export function TableRead<T>({
           </ReadError>
         </div>
       )}
-      refreshing={
-        <p role="status" className="text-sm text-muted-foreground">
-          Refreshing status…
-        </p>
-      }
+      refreshing="Refreshing status…"
     >
       {children}
     </ReadFeedback>

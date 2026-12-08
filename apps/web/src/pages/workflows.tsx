@@ -25,6 +25,7 @@ import { Status, type StatusState } from '@tulipfarm/sprout/status';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import { workspaceRoute, workspaceWorkflowsRoute } from '@/router';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { apiOrigin } from '@/lib/auth';
 import { UnsavedChanges, samePage } from '@/features/tables/feedback';
 import { workflowRequest as request, WorkflowRequestError as RequestError } from '@/features/workflows/api';
@@ -407,6 +408,10 @@ function WorkflowPage({
             : undefined
         }
       />
+      {((read.state.kind === 'ready' && read.state.refreshing) ||
+        (shelf === 'archived' && archivedRead.state.kind === 'ready' && archivedRead.state.refreshing)) && (
+        <RefreshingIndicator label="Refreshing workflows…" />
+      )}
       {read.state.kind === 'loading' && (
         <StatePanel kind="loading" title="Loading workflows" description="Checking your workspace access." />
       )}

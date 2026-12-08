@@ -3,6 +3,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Spinner } from '@tulipfarm/sprout/spinner';
+import { RefreshingIndicator } from '@/components/read-feedback';
 
 export function GoogleReadFeedback({
   busy,
@@ -17,12 +18,15 @@ export function GoogleReadFeedback({
 }) {
   return (
     <>
-      {busy && (
-        <p role="status" className={hasData ? 'sr-only' : 'flex items-center gap-2'}>
-          <Spinner aria-hidden="true" />
-          {hasData ? `Refreshing ${title}…` : `Loading ${title}…`}
-        </p>
-      )}
+      {busy &&
+        (hasData ? (
+          <RefreshingIndicator label={`Refreshing ${title}…`} />
+        ) : (
+          <p role="status" className="flex items-center gap-2">
+            <Spinner aria-hidden="true" />
+            {`Loading ${title}…`}
+          </p>
+        ))}
       {error &&
         (hasData ? (
           <Alert variant="destructive">

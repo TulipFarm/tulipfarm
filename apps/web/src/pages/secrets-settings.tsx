@@ -2,6 +2,7 @@ import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from '@tanstack/react-router';
 import { AddIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, KeyIcon, MoreIcon } from '@tulipfarm/icons';
 import { workspaceRoute } from '@/router';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { editListed, useFeatureScope, useOptimisticUpdate } from '@/lib/query';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import {
@@ -182,6 +183,7 @@ function Secrets({ workspaceId }: { workspaceId: string }) {
   );
   return (
     <div className="space-y-8 pb-20">
+      {read.state.kind === 'ready' && read.state.refreshing && <RefreshingIndicator label="Refreshing secrets…" />}
       <section aria-labelledby="saved-secrets" className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div className="space-y-1">
