@@ -39,10 +39,18 @@ export async function endRunBrowser(input: {
   workspaceId: string;
   sessionId: string;
   owner: () => Promise<BrowserLoginsPrincipal | undefined>;
+  saveTaskState?: () => Promise<void>;
 }) {
   const { client, sessionId } = input;
   if (!(await client.state(sessionId))) return;
   const actor = await input.owner();
   if (actor) await saveBackBrowserLogins({ ...input, actor });
+  if (input.saveTaskState) {
+    try {
+      await input.saveTaskState();
+    } catch (error) {
+      log('warn', 'activity', 'call_failed', { operation: 'browser.task-state-save', ...errorAttributes(error) });
+    }
+  }
   await client.close(sessionId);
 }
