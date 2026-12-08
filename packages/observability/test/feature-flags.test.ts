@@ -267,7 +267,7 @@ test('a snapshot uses evaluateMany once per scope; false decides, missing and fa
   assert.equal(singles.length, 0);
   assert.deepEqual(
     batches.map(([, scope]) => scope),
-    ['global', 'workspace', 'global', 'workspace'],
+    ['workspace', 'workspace'],
   );
   for (const [flags, scope] of batches) for (const name of flags) assert.equal(featureFlags[name].scope, scope);
   assert.deepEqual(snapshot, {
@@ -295,7 +295,6 @@ test('a snapshot uses evaluateMany once per scope; false decides, missing and fa
     'decisions-table-query-filter': false,
     'decisions-eval-judge': false,
     'knowledge-retention-purge': true,
-    'chat-onboarding': false,
   });
   assert.deepEqual(failed, {
     'external-access': false,
@@ -322,6 +321,5 @@ test('a snapshot uses evaluateMany once per scope; false decides, missing and fa
     'decisions-table-query-filter': false,
     'decisions-eval-judge': false,
     'knowledge-retention-purge': true,
-    'chat-onboarding': false,
   });
 });

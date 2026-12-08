@@ -99,39 +99,9 @@ test('website lookup accepts only a homepage whose domain matches the business n
   assert.equal(matchesName('ab.com', 'AB'), false, 'Too short to match safely');
 });
 
-test('model turns move one stage at a time, except that follow-ups are optional', async () => {
-  const { applyModelTurn } = await import('../src/onboarding-interviewer.ts');
-  const { emptyOnboardingProfile } = await import('@tulipfarm/workspaces/onboarding-interview');
-  const turn = next_stage => ({
-    reply: 'Okay.',
-    site_summary: null,
-    goal_id: null,
-    goal_text: null,
-    about: null,
-    persona: null,
-    answer: null,
-    next_stage,
-    suggestions: [],
-    agents: [],
-  });
-  const request = (stage, kind = 'message') => ({
-    message: 'Hello',
-    kind,
-    stage,
-    profile: emptyOnboardingProfile,
-    workspaceName: 'Basecamp',
-    visitorName: null,
-  });
-  assert.equal(applyModelTurn(request('about', 'open'), turn('agents')).stage, 'about');
-  assert.equal(applyModelTurn(request('about'), turn('agents')).stage, 'goal');
-  assert.equal(applyModelTurn(request('goal'), turn('agents')).stage, 'agents');
-  assert.equal(applyModelTurn(request('goal'), turn('signup')).stage, 'agents');
-  assert.ok(applyModelTurn(request('goal'), turn('agents')).agents.length > 0, 'Agents fall back to the goal');
-});
-
 test('Bud continues the chat with the picked agents and remembers the business', async () => {
   const { onboardingSeed } = await import('../src/onboarding-continuation.ts');
-  const { emptyOnboardingProfile } = await import('@tulipfarm/workspaces/onboarding-interview');
+  const { emptyOnboardingProfile } = await import('@tulipfarm/workspaces/onboarding-contracts');
   const seed = onboardingSeed({
     workspaceName: 'Basecamp',
     messages: [
@@ -186,7 +156,7 @@ test('Bud continues the chat with the picked agents and remembers the business',
 
 test('onboarding website note formats crawled and pre-indexed website data', async () => {
   const { onboardingWebsiteNote } = await import('../src/onboarding-continuation.ts');
-  const { emptyOnboardingProfile } = await import('@tulipfarm/workspaces/onboarding-interview');
+  const { emptyOnboardingProfile } = await import('@tulipfarm/workspaces/onboarding-contracts');
 
   assert.equal(
     onboardingWebsiteNote({ workspaceName: 'Basecamp', messages: [], profile: emptyOnboardingProfile }),
@@ -237,7 +207,7 @@ test('onboarding website note formats crawled and pre-indexed website data', asy
 
 test('Bud onboarding seeds workspace Knowledge in background for fast and completed website crawls', async t => {
   const { registerBud } = await import('../src/bud.ts');
-  const { emptyOnboardingProfile } = await import('@tulipfarm/workspaces/onboarding-interview');
+  const { emptyOnboardingProfile } = await import('@tulipfarm/workspaces/onboarding-contracts');
   const workspaceId = '11111111-1111-4111-8111-111111111111';
   const userId = '22222222-2222-4222-8222-222222222222';
   const budState = {
@@ -407,7 +377,7 @@ test('Bud onboarding seeds workspace Knowledge in background for fast and comple
 
 test('saveOnboarding retries cleanly when slug is omitted and JSONB reorders keys', async () => {
   const { saveOnboarding, OnboardingConflict } = await import('@tulipfarm/workspaces/onboarding');
-  const { emptyOnboardingProfile } = await import('@tulipfarm/workspaces/onboarding-interview');
+  const { emptyOnboardingProfile } = await import('@tulipfarm/workspaces/onboarding-contracts');
   const token = 'a'.repeat(64);
   let storedRow: { id: string; details: unknown; expires_at: Date } | null = null;
   let slugChecks = 0;

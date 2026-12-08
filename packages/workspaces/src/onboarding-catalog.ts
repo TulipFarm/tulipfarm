@@ -1,5 +1,3 @@
-export const onboardingAgentName = 'TulipFarm';
-
 export const onboardingGoals = [
   { id: 'customers', label: 'Win more customers' },
   { id: 'customer-messages', label: 'Answer customer messages' },
@@ -12,14 +10,6 @@ export const onboardingGoalIds = onboardingGoals.map(goal => goal.id) as [Onboar
 
 export const onboardingPersonas = ['solo', 'small-business', 'agency', 'nonprofit', 'family', 'other'] as const;
 export type OnboardingPersona = (typeof onboardingPersonas)[number];
-
-export const aboutPlaceholders: Record<OnboardingGoalId, string> = {
-  customers: 'We’re a 4-person bakery taking orders on Instagram.',
-  'customer-messages': 'We’re a dental clinic. Patients email us to book and reschedule.',
-  admin: 'I’m a freelance designer juggling quotes, invoices and receipts.',
-  household: 'We’re a family of four with two jobs, two kids and one calendar.',
-  other: 'We’re a 10-person agency building websites for local shops.',
-};
 
 export const starterAgents = [
   {
@@ -116,7 +106,3 @@ export const starterAgents = [
 export type StarterAgent = (typeof starterAgents)[number];
 export type StarterAgentId = StarterAgent['id'];
 export const starterAgentIds = starterAgents.map(agent => agent.id) as [StarterAgentId, ...StarterAgentId[]];
-
-export function suggestStarterAgents(goal: OnboardingGoalId | null): StarterAgent[] {
-  return starterAgents.filter(agent => (agent.goals as readonly OnboardingGoalId[]).includes(goal ?? 'other'));
-}

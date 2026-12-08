@@ -9,7 +9,6 @@ const optionsSchema = z.object({
   passwordResetEmail: z.boolean().default(false),
   google: z.boolean().default(false),
   magicLink: z.boolean().default(false),
-  chatOnboarding: z.boolean().default(false),
 });
 const PublicQueryContext = createContext<QueryClient | null>(null);
 

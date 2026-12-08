@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { helloBlueprintSchema, type HelloBlueprint } from '@tulipfarm/agents/onboarding-helper';
-import { onboardingProfileSchema, type OnboardingProfile } from '@tulipfarm/workspaces/onboarding-contracts';
-import { emptyOnboardingProfile } from '@tulipfarm/workspaces/onboarding-interview';
+import {
+  emptyOnboardingProfile,
+  onboardingProfileSchema,
+  type OnboardingProfile,
+} from '@tulipfarm/workspaces/onboarding-contracts';
 
 const helloChatKey = 'tulipfarm:hello-chat:v2';
 const signupChatKey = 'tulipfarm:signup-chat';

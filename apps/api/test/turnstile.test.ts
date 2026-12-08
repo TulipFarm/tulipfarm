@@ -210,7 +210,6 @@ test('HTTP options expose only the public key and preflight permits challenge to
       turnstileSiteKey: config.siteKey,
       google: false,
       magicLink: true,
-      chatOnboarding: true,
     });
     assert.equal(options.headers['cache-control'], 'no-store');
     const preflight = await app.inject({
