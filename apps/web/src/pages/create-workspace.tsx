@@ -7,7 +7,7 @@ import { Label } from '@tulipfarm/sprout/label';
 import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
 import { Spinner } from '@tulipfarm/sprout/spinner';
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@tulipfarm/sprout/input-group';
-import { emptyOnboardingProfile } from '@tulipfarm/workspaces/onboarding-interview';
+import { emptyOnboardingProfile } from '@tulipfarm/workspaces/onboarding-contracts';
 import { suggestWorkspaceSlug, workspaceSlugError } from '@/lib/workspace-slug';
 import { createWorkspace, WorkspaceRequestError } from '@/lib/workspaces';
 import { useWorkspaceChanges } from '@/features/workspaces/changes';

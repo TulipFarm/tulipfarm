@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { starterAgentIds, starterAgents, type StarterAgentId } from '@tulipfarm/workspaces/onboarding-catalog';
-import { onboardingProfileSchema, type OnboardingProfile } from '@tulipfarm/workspaces/onboarding-contracts';
-import { emptyOnboardingProfile } from '@tulipfarm/workspaces/onboarding-interview';
+import {
+  emptyOnboardingProfile,
+  onboardingProfileSchema,
+  type OnboardingProfile,
+} from '@tulipfarm/workspaces/onboarding-contracts';
 
 export const onboardingHelperAgent = Object.freeze({
   id: 'onboarding-helper',

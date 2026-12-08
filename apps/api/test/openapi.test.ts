@@ -226,8 +226,6 @@ test('v1 documentation describes the routes and their response contracts', async
         '/v1/public/guide/hello',
         '/v1/public/guide/business',
         '/v1/public/guide/knowledge',
-        '/v1/public/guide/onboarding',
-        '/v1/public/guide/website',
         '/v1/public/guide/signup',
         '/v1/public/guide/google',
         '/v1/atlassian/oauth/callback',

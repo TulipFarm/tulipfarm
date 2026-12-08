@@ -11,13 +11,7 @@ import {
   helloHelperRequestSchema,
   helloHelperTurnSchema,
 } from '@tulipfarm/agents/onboarding-helper';
-import {
-  interviewRequestSchema,
-  interviewTurnSchema,
-  onboardingDetailsSchema,
-  onboardingTokenSchema,
-} from '@tulipfarm/workspaces/onboarding-contracts';
-import { ruleTurn } from '@tulipfarm/workspaces/onboarding-interview';
+import { onboardingDetailsSchema, onboardingTokenSchema } from '@tulipfarm/workspaces/onboarding-contracts';
 import { helloOnboardingAgent } from './hello-onboarding-agent.ts';
 import {
   businessLookupRequestSchema,
@@ -27,9 +21,8 @@ import {
   knowledgePreviewResponseSchema,
   lookupOnboardingBusiness,
 } from './onboarding-business.ts';
-import { onboardingInterviewer } from './onboarding-interviewer.ts';
 import { findWebsite } from './onboarding-website.ts';
-import { readOnboardingSite, siteLine } from './onboarding-site.ts';
+import { readOnboardingSite } from './onboarding-site.ts';
 import { saveOnboarding, OnboardingConflict, OnboardingUnavailable } from '@tulipfarm/workspaces/onboarding';
 import { authConfig, type registerAuth } from './auth.ts';
 import { guideAccess, guideTokens, GuideUnavailable } from './public-guide-access.ts';
@@ -68,28 +61,11 @@ function recentHistory(messages: GuideMessage[]) {
   return kept;
 }
 
-const websiteLookupSchema = z
-  .object({
-    name: z.string().trim().min(2).max(80),
-    language: z
-      .string()
-      .regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/)
-      .max(35)
-      .optional(),
-    timeZone: z
-      .string()
-      .regex(/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/)
-      .max(64)
-      .optional(),
-  })
-  .strict();
-
 export type PublicGuideDependencies = {
   origins: string[];
   tokens: ReturnType<typeof guideTokens>;
   access: ReturnType<typeof guideAccess>;
   model: ReturnType<typeof publicGuideModel>;
-  interviewer: ReturnType<typeof onboardingInterviewer>;
   helloHelper?: ReturnType<typeof helloOnboardingAgent>;
   readSite: typeof readOnboardingSite;
   findWebsite: typeof findWebsite;
@@ -286,31 +262,6 @@ export function registerPublicGuideRoutes(app: FastifyInstance, deps: PublicGuid
       },
     );
     routes.post(
-      '/public/guide/website',
-      {
-        bodyLimit: 2048,
-        validatorCompiler: validator(websiteLookupSchema),
-        schema: {
-          operationId: 'publicGuideWebsiteV1',
-          tags: ['Public guide'],
-          summary: 'Find the website of a business from its name, for signup step 1',
-          body: json(websiteLookupSchema),
-          response: { 200: json(z.object({ website: z.string().nullable() })) },
-        },
-      },
-      async request => {
-        const id = await visitor(request);
-        const body = websiteLookupSchema.parse(request.body);
-        await deps.access.lookup(normalizeIP(request.ip), id);
-        const website = await deps.findWebsite(
-          body.name,
-          { language: body.language, timeZone: body.timeZone },
-          AbortSignal.timeout(10_000),
-        );
-        return { website };
-      },
-    );
-    routes.post(
       '/public/guide/business',
       {
         bodyLimit: 4096,
@@ -359,59 +310,6 @@ export function registerPublicGuideRoutes(app: FastifyInstance, deps: PublicGuid
             readSite: deps.readSite,
             ...(deps.helloHelper ? { synthesize: deps.helloHelper.synthesizeKnowledge } : {}),
           });
-        } finally {
-          clearTimeout(deadline);
-          controllers.delete(controller);
-        }
-      },
-    );
-    routes.post(
-      '/public/guide/onboarding',
-      {
-        bodyLimit: 24_000,
-        validatorCompiler: validator(interviewRequestSchema),
-        schema: {
-          operationId: 'publicGuideOnboardingV1',
-          tags: ['Public guide'],
-          summary: 'Take one onboarding chat turn: TulipFarm replies, updates the answers and picks the next stage',
-          body: json(interviewRequestSchema),
-          response: { 200: json(interviewTurnSchema) },
-        },
-      },
-      async request => {
-        const id = await visitor(request);
-        const body = interviewRequestSchema.parse(request.body);
-        const history = deps.tokens.readConversation(id, body.conversation);
-        const controller = new AbortController();
-        const deadline = setTimeout(() => controller.abort(new Error('guide-timeout')), guideLimits.timeoutMs);
-        controllers.add(controller);
-        try {
-          const release = deps.model ? await deps.access.turn(normalizeIP(request.ip), id, controller) : async () => {};
-          let turn;
-          const site =
-            body.kind === 'open' && body.profile.website
-              ? await deps.readSite(body.profile.website, controller.signal)
-              : null;
-          const input = body.kind === 'open' ? { ...body, profile: { ...body.profile, site: siteLine(site) } } : body;
-          try {
-            turn = await deps.interviewer(history, input, controller.signal, site);
-          } catch (error) {
-            request.log.warn({ err: error }, 'Onboarding interviewer fell back to rules');
-            turn = ruleTurn(input);
-          } finally {
-            await release();
-          }
-          return {
-            ...turn,
-            conversation: deps.tokens.conversation(
-              id,
-              recentHistory([
-                ...history,
-                ...(input.message ? [{ role: 'user' as const, content: input.message }] : []),
-                { role: 'assistant', content: turn.reply },
-              ]),
-            ),
-          };
         } finally {
           clearTimeout(deadline);
           controllers.delete(controller);
@@ -556,7 +454,6 @@ export function registerPublicGuide(app: FastifyInstance, { auth, pool: authPool
     tokens,
     access: guideAccess(pool, config.secret),
     model: publicGuideModel(),
-    interviewer: onboardingInterviewer(),
     helloHelper: helloOnboardingAgent(),
     readSite: readOnboardingSite,
     findWebsite,
