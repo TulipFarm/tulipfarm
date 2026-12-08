@@ -31,6 +31,10 @@
       "types": "./dist/authoring-assistance.d.ts",
       "default": "./dist/authoring-assistance.js"
     },
+    "./onboarding-helper": {
+      "types": "./dist/onboarding-helper.d.ts",
+      "default": "./dist/onboarding-helper.js"
+    },
     "./skill-previews": {
       "types": "./dist/skill-previews.d.ts",
       "default": "./dist/skill-previews.js"

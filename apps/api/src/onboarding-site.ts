@@ -1,6 +1,6 @@
-import { fetchPublicText } from '@tulipfarm/agents/web-fetch';
+import { discoverPublicFavicon, fetchPublicText } from '@tulipfarm/agents/web-fetch';
 
-export type OnboardingSite = { title: string; description: string; text: string };
+export type OnboardingSite = { title: string; description: string; text: string; favicon?: string | undefined };
 
 export const siteReadLimits = { deadlineMs: 12_000, textChars: 4000 };
 
@@ -27,14 +27,15 @@ export async function readOnboardingSite(website: string, signal: AbortSignal): 
     const timer = setTimeout(() => resolve(null), siteReadLimits.deadlineMs);
     signal.addEventListener('abort', () => (clearTimeout(timer), resolve(null)), { once: true });
   });
-  const read = fetchPublicText(website)
-    .then(result => {
+  const read = Promise.all([fetchPublicText(website), discoverPublicFavicon(website, signal)])
+    .then(([result, favicon]) => {
       const page = result.pages[0];
       if (!page || page.status !== 'read') return null;
-      const site = {
+      const site: OnboardingSite = {
         title: clean(page.title, 200),
         description: clean(page.description, 400),
         text: plainLines(page.text).join('\n').slice(0, siteReadLimits.textChars),
+        ...(favicon ? { favicon } : {}),
       };
       return site.title || site.description || site.text ? site : null;
     })

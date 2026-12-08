@@ -16,6 +16,7 @@ import { onboardingChatMessages } from '@/features/auth/onboarding-interview';
 import { findWebsite, guideVisitor } from '@/features/auth/guide-visitor';
 import { AuthVerification } from '@/features/auth/verification';
 import { useAuthOptions } from '@/features/auth/public-query';
+import { helloChatMessages, helloChatProfile } from '@/features/hello/hello-storage';
 import { suggestWorkspaceSlug, workspaceSlugError } from '@/lib/workspace-slug';
 
 const accountType = 'business';
@@ -61,7 +62,7 @@ export function useOnboardingFields(disabled: boolean) {
   const [draft] = useState(readWorkspaceDraft);
   const [name, setName] = useState(draft?.name ?? '');
   const [customSlug, setCustomSlug] = useState<string | null>(draft?.customSlug ?? null);
-  const [chatProfile, setProfile] = useState<OnboardingProfile | undefined>(draft?.profile);
+  const [chatProfile, setProfile] = useState<OnboardingProfile | undefined>(() => draft?.profile ?? helloChatProfile());
   const [website, setWebsite] = useState(draft?.website ?? '');
   const [personName, setPersonName] = useState(draft?.personName ?? '');
   const [websiteSource, setWebsiteSource] = useState<'typed' | 'found' | null>(draft?.website ? 'typed' : null);
@@ -166,12 +167,16 @@ export function useOnboardingFields(disabled: boolean) {
   }
   async function prepare() {
     setSubmitted(true);
+    const helloMessages = helloChatMessages();
+    const messages = helloMessages.length > 0 ? helloMessages : onboardingChatMessages();
+    const resolvedProfile =
+      profile ?? (helloMessages.length > 0 ? (helloChatProfile() ?? emptyOnboardingProfile) : undefined);
     const parsed = onboardingDetailsSchema.safeParse({
       name,
       slug,
       accountType,
-      messages: onboardingChatMessages(),
-      profile,
+      messages,
+      profile: resolvedProfile,
     });
     if (!parsed.success) throw new Error('Enter a workspace name and a valid workspace URL.');
     const details = JSON.stringify(parsed.data);
