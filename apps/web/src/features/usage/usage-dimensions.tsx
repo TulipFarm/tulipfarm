@@ -22,6 +22,7 @@ const providers: Record<string, { name: string; brand?: Brand }> = {
   xai: { name: 'xAI', brand: 'grok' },
   google: { name: 'Google', brand: 'gemini' },
   azure: { name: 'Microsoft Azure' },
+  'github-copilot': { name: 'GitHub Copilot', brand: 'github' },
   'openai-compatible': { name: 'OpenAI-compatible' },
   chatgpt: { name: 'ChatGPT plan', brand: 'openai' },
   claude: { name: 'Claude plan', brand: 'claude' },

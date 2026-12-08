@@ -9,6 +9,7 @@ export const defaultModelEndpoints = Object.freeze({
   openai: 'https://api.openai.com/',
   xai: 'https://api.x.ai/',
   google: 'https://generativelanguage.googleapis.com/',
+  'github-copilot': copilotPlanEndpoint,
   chatgpt: chatGptEndpoint,
   claude: claudePlanEndpoint,
   copilot: copilotPlanEndpoint,
@@ -61,6 +62,7 @@ export function modelEndpointProblem(
   const shape = modelEndpointShapeProblem(endpoint);
   if (shape) return shape;
   if (
+    provider === 'github-copilot' ||
     provider === 'chatgpt' ||
     provider === 'claude' ||
     provider === 'copilot' ||

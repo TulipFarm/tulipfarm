@@ -11,6 +11,7 @@ import {
   type InferenceUsage,
 } from './inference.ts';
 import { agentAuthoringLimits, AgentAuthoringError } from './authoring-assistance-contracts.ts';
+import { planSessionFetch } from './plan-sessions.ts';
 import { withoutReasoningMarkup } from './reasoning-markup.ts';
 
 type Message = { role: 'user' | 'assistant'; content: string };
@@ -60,6 +61,7 @@ function wire(config: Route, system: string, messages: readonly Message[]) {
     case 'byok-xai':
     case 'byok-openai-compatible':
       throw new Error(`${config.provider}-member-required`);
+    case 'github-copilot':
     case 'openai':
     case 'xai':
     case 'openai-compatible':
@@ -342,13 +344,16 @@ export function prepareAgentAuthoringInference(
       return observeInference({ provider: config.provider, model: config.model, operation: 'chat' }, async report => {
         try {
           signal.throwIfAborted();
-          const response = await fetcher(request.url, {
-            method: 'POST',
-            headers: request.headers,
-            body,
-            redirect: 'error',
-            signal,
-          });
+          const response =
+            config.provider === 'github-copilot'
+              ? await planSessionFetch('copilot', config.apiKey, body, signal)
+              : await fetcher(request.url, {
+                  method: 'POST',
+                  headers: request.headers,
+                  body,
+                  redirect: 'error',
+                  signal,
+                });
           onAnswered?.();
           let json: unknown;
           try {

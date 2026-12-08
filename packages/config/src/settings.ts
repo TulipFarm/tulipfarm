@@ -1171,6 +1171,16 @@ export const settings: readonly Setting[] = [
     selfHost: { section: 'models', commented: true },
   },
   {
+    name: 'GITHUB_COPILOT_TOKEN',
+    group: 'Models',
+    services: apps,
+    requirement: 'conditional',
+    secret: true,
+    requirementNote: 'One provider key',
+    description: 'GitHub token for server-configured `github-copilot` model catalog routes.',
+    selfHost: { section: 'models', commented: true },
+  },
+  {
     name: 'TYPESAFE_API_KEY',
     group: 'Models',
     services: apps,

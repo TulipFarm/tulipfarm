@@ -257,6 +257,12 @@ catalog`. `loadModelCatalog(env)` returns the served catalog and
   still required. Members see them only after connecting a plan whose ChatGPT
   model list includes the route's `model`. See
   [`self-host/README.md`](../../self-host/README.md#chatgpt-plan).
+- **Server-level GitHub Copilot (`github-copilot`).** Unlike a per-member
+  `copilot` plan route, a `github-copilot` route reads a server GitHub token
+  from `GITHUB_COPILOT_TOKEN` (or a custom `apiKeyEnv` declared in `providers`)
+  and runs through the Copilot SDK for all workspaces, including as the default,
+  role, or fallback model. Its endpoint is fixed to `https://api.githubcopilot.com/`
+  (`endpointEnv` is not allowed).
 - **Removed settings.** `MODEL_FAMILIES`, `MODEL_PAUSED_FAMILIES`,
   `MODEL_DEFAULT_FAMILY`, `MODEL_CATALOG_MODE` and the `*_MODEL_FAMILY` role
   settings stop startup, naming what replaces each in the catalog
