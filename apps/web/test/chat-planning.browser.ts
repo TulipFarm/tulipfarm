@@ -182,8 +182,8 @@ test(
       await page.goto(url);
       await page.getByRole('textbox', { name: 'Message' }).waitFor();
       await page.getByRole('status', { name: 'Loading plans' }).waitFor({ state: 'detached' });
-      await page.getByRole('button', { name: 'Mode: Default' }).click();
-      await page.getByRole('menuitemradio', { name: /^Plan/ }).click();
+      await page.getByRole('button', { name: 'Add files or run commands', exact: true }).click();
+      await page.getByRole('option', { name: /^Plan/ }).click();
       await page.getByRole('textbox', { name: 'Message' }).fill('Check access before making the plan.');
       await page.getByRole('button', { name: 'Send message' }).click();
       const check = page.getByRole('button', { name: 'Check message status', exact: true });

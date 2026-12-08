@@ -108,7 +108,7 @@ test(
 
       await editor.click();
       await editor.pressSequentially('/comp');
-      const list = page.getByRole('listbox', { name: 'Skills you can use' });
+      const list = page.getByRole('listbox', { name: 'Slash commands' });
       await list.waitFor({ state: 'attached' });
       const option = list.getByRole('option').first();
       if (shots)
@@ -116,19 +116,14 @@ test(
           .waitFor({ timeout: 2000 })
           .catch(() => {})
           .then(() => page.screenshot({ path: `${shots}/compact-picker.png` }));
-      await option.filter({ hasText: '/compact' }).waitFor();
-      await option.filter({ hasText: 'Summarize earlier messages to free context.' }).waitFor();
+      await option.filter({ hasText: 'Compact' }).waitFor();
+      await option.filter({ hasText: 'Compact older conversation history' }).waitFor();
       await editor.press('Enter');
       await list.waitFor({ state: 'detached' });
-      assert.equal((await editor.textContent()).trim(), '/compact', 'choosing the option types the command');
-      await editor.pressSequentially('keep the decisions');
-      assert.equal(await list.count(), 0, 'a typed command hides the picker so Enter sends');
-      await editor.press('Enter');
 
-      await messages.getByText('keep the decisions').waitFor();
       if (shots) await page.screenshot({ path: `${shots}/compact-sent.png` });
       assert.equal(sends.length, 2);
-      assert.deepEqual(sends[1].parts, [{ kind: 'compact', prompt: 'keep the decisions' }]);
+      assert.deepEqual(sends[1].parts, [{ kind: 'compact' }]);
       assert.deepEqual(errors, []);
     } finally {
       await context.close();

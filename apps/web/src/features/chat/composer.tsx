@@ -1,4 +1,14 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type Ref } from 'react';
+import {
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from 'react';
 import type { Extensions } from '@tiptap/core';
 import { editorDocument, type ChatDraft } from './editor-document';
 import { packageReferenceExtension } from './package-reference';
@@ -52,11 +62,14 @@ export type ComposerModel = Model & {
   planUsage?: PlanUsage | undefined;
 };
 
+export type ChatMode = 'normal' | 'plan' | 'code';
+
 type ComposerProps = {
   compact?: boolean;
   minRows?: number | undefined;
   content: ChatDraft;
   inputRef?: Ref<RichTextEditorHandle>;
+  fileInputRef?: RefObject<HTMLInputElement | null>;
   onContentChange: (content: ChatDraft) => void;
   onSend: () => void;
   onStop?: (() => void) | undefined;
@@ -79,6 +92,8 @@ type ComposerProps = {
     onChange: (persona: Persona | null) => void;
   };
   mode?: { value: ChatMode; onChange: (mode: ChatMode) => void } | undefined;
+  onOpenCommands?: (() => void) | undefined;
+  commandsOpen?: boolean | undefined;
   codeHeader?: ReactNode;
   codeNotice?: ReactNode;
   codeAgentPicker?: ReactNode;
@@ -99,6 +114,7 @@ export function Composer({
   minRows,
   content,
   inputRef,
+  fileInputRef,
   onContentChange,
   onSend,
   onStop,
@@ -116,6 +132,8 @@ export function Composer({
   planAccount,
   persona,
   mode,
+  onOpenCommands,
+  commandsOpen = false,
   codeHeader,
   codeNotice,
   codeAgentPicker,
@@ -124,7 +142,8 @@ export function Composer({
   extensions,
   picker,
 }: ComposerProps) {
-  const fileInput = useRef<HTMLInputElement>(null);
+  const internalFileInput = useRef<HTMLInputElement>(null);
+  const fileInput = fileInputRef ?? internalFileInput;
   const form = useRef<HTMLFormElement>(null);
   const [panelBelow, setPanelBelow] = useState(false);
   const questionPending = usePendingQuestion();
@@ -242,7 +261,7 @@ export function Composer({
                         ? 'Describe what to build, fix, or refactor…'
                         : persona?.value?.kind === 'agent'
                           ? `Ask ${persona.value.agent.label} anything…`
-                          : (placeholder ?? 'Ask anything…')
+                          : (placeholder ?? 'Ask anything — / for commands, @ for files, agents, or people')
                   }
                   value={editorValue}
                   disabled={disabled || sending}
@@ -259,8 +278,29 @@ export function Composer({
                       <div className="flex min-w-0 items-center gap-0.5">
                         {!compact && !condensed && (
                           <>
-                            <AddMenu disabled={disabled || sending} upload={() => fileInput.current?.click()} />
-                            {mode && (
+                            {onOpenCommands ? (
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <InputGroupButton
+                                      size="icon"
+                                      variant="ghost"
+                                      aria-label="Add files or run commands"
+                                      aria-expanded={commandsOpen}
+                                      disabled={disabled || sending}
+                                      onMouseDown={event => event.preventDefault()}
+                                      onClick={onOpenCommands}
+                                    />
+                                  }
+                                >
+                                  <AddIcon size="md" aria-hidden="true" />
+                                </TooltipTrigger>
+                                <TooltipContent>Add files or run commands (/)</TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              <AddMenu disabled={disabled || sending} upload={() => fileInput.current?.click()} />
+                            )}
+                            {mode && (!onOpenCommands || mode.value !== 'normal') && (
                               <ModeMenu value={mode.value} onChange={mode.onChange} disabled={disabled || sending} />
                             )}
                             {persona && (
@@ -462,8 +502,6 @@ function AddMenu({ disabled, upload }: { disabled: boolean; upload: () => void }
     </DropdownMenu>
   );
 }
-
-type ChatMode = 'normal' | 'plan' | 'code';
 
 function ModeMenu({
   value,
