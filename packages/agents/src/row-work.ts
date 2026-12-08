@@ -19,7 +19,8 @@ import {
   taskKeysReady,
   taskNumberOf,
 } from '@tulipfarm/tables/task-keys';
-import { runStateOf, TaskTableError, taskFields } from '@tulipfarm/tables/tasks-table';
+import { isBudAgent, runStateOf, TaskTableError, taskFields } from '@tulipfarm/tables/tasks-table';
+import { hiddenPrivateTaskIds, privateTasksInstalled, privateTaskVisible } from '@tulipfarm/tables/task-privacy';
 import { deliverComment, deliverRowFiles, rowExists, wakeRow } from './row-assignments.ts';
 import {
   cancelReminder,
@@ -223,6 +224,7 @@ const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : S
 async function requireRow(tx: AgentTransaction, actor: HumanActor, tableId: string, rowId: string) {
   await requireTablePermission(tx, actor, tableId, 'table.row.read');
   if (!(await rowExists(tx, tableId, rowId))) throw new AccessDenied();
+  if (!(await privateTaskVisible(tx, actor.membershipId, tableId, rowId))) throw new AccessDenied();
 }
 
 async function threadEvent(tx: AgentTransaction, actor: HumanActor, tableId: string, rowId: string, type: string) {
@@ -233,6 +235,7 @@ async function threadEvent(tx: AgentTransaction, actor: HumanActor, tableId: str
 }
 
 async function mayInvoke(tx: AgentTransaction, actor: HumanActor, agentId: string) {
+  if (isBudAgent(agentId)) return privateTasksInstalled(tx);
   return Boolean(
     (
       await tx.client.query(
@@ -447,14 +450,18 @@ export function createRowWork(
             : null,
           note: row.note ? { body: row.note, createdAt: iso(row.note_at) } : null,
         }));
+        const hidden = await hiddenPrivateTaskIds(tx, actor.membershipId, tableId);
+        const visibleTasks = hidden.size ? tasks.filter(task => !hidden.has(task.rowId)) : tasks;
         const comments = (
           await tx.client.query(
             `SELECT row_id,count(*)::int AS count FROM ${relation(tx, 'tf_row_thread_items')}
              WHERE table_id=$1 AND kind='comment' AND deleted_at IS NULL GROUP BY row_id LIMIT 2000`,
             [tableId],
           )
-        ).rows.map(row => ({ rowId: row.row_id, count: row.count }));
-        return taskActivitySchema.parse({ tableId, tasks, comments, me: actor.membershipId });
+        ).rows
+          .filter(row => !hidden.has(row.row_id))
+          .map(row => ({ rowId: row.row_id, count: row.count }));
+        return taskActivitySchema.parse({ tableId, tasks: visibleTasks, comments, me: actor.membershipId });
       }),
 
     taskKeys: (workspaceId: string, userId: string) =>
@@ -462,7 +469,9 @@ export function createRowWork(
         const tableId = await tasksTableId(tx);
         if (!tableId) return taskKeysSchema.parse({ tableId: null, keys: [] });
         await requireTablePermission(tx, actor, tableId, 'table.row.read');
-        return taskKeysSchema.parse({ tableId, keys: await allTaskKeys(tx, tableId) });
+        const hidden = await hiddenPrivateTaskIds(tx, actor.membershipId, tableId);
+        const all = await allTaskKeys(tx, tableId);
+        return taskKeysSchema.parse({ tableId, keys: hidden.size ? all.filter(item => !hidden.has(item.rowId)) : all });
       }),
 
     taskByKey: (workspaceId: string, userId: string, key: string) =>
@@ -798,12 +807,13 @@ async function readLimits(tx: AgentTransaction): Promise<AssignmentLimits> {
       `SELECT concurrent,time_zone AS "timeZone",daily_credits AS "dailyCredits" FROM ${relation(tx, 'tf_workspace_assignment_limits')}`,
     )
   ).rows[0];
+  const builtInColumn = await privateTasksInstalled(tx);
   const agents = (
     await tx.client.query(
       `SELECT a.id AS "agentId",a.display_name AS name,COALESCE(l.concurrent,3) AS concurrent,l.daily_runs AS "dailyRuns",
         l.daily_credits AS "dailyCredits"
       FROM ${relation(tx, 'tf_agents')} a LEFT JOIN ${relation(tx, 'tf_agent_assignment_limits')} l ON l.agent_id=a.id
-      WHERE a.saved_revision IS NOT NULL AND a.deleted_at IS NULL ORDER BY lower(a.display_name),a.id`,
+      WHERE (${builtInColumn ? `a.built_in = 'bud' OR ` : ''}a.saved_revision IS NOT NULL) AND a.deleted_at IS NULL ORDER BY ${builtInColumn ? `(a.built_in = 'bud') DESC,` : ''}lower(a.display_name),a.id`,
     )
   ).rows;
   return assignmentLimitsSchema.parse({

@@ -15,6 +15,8 @@ import {
   uuidSchema,
 } from '@tulipfarm/access';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
+import { isBudAgent } from '@tulipfarm/tables/tasks-table';
+import { privateTasksInstalled } from '@tulipfarm/tables/task-privacy';
 import { agentDefinitionSchema, maximumTaskLimits, scopeSchema, toolNameSchema } from './contracts.ts';
 import {
   protectedSourceClosure,
@@ -142,7 +144,13 @@ export function createAgentTasks(
     return row;
   }
   async function eligible(tx: AgentTransaction, actor: HumanActor, agentId: string, activationId?: string) {
-    await requireTaskInvocation(tx, actor, agentId);
+    const bud = isBudAgent(agentId);
+    if (!bud) await requireTaskInvocation(tx, actor, agentId);
+    const savedCheck = bud
+      ? (await privateTasksInstalled(tx))
+        ? `g.built_in = 'bud'`
+        : 'false'
+      : `EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_saved_revisions')} s WHERE s.agent_id=a.agent_id AND s.definition_revision=a.definition_revision)`;
     const rows = z
       .array(
         z.object({
@@ -159,7 +167,7 @@ export function createAgentTasks(
           await tx.client.query(
             `SELECT a.id,a.definition_revision AS revision,d.definition,a.scope,a.activated_at,
             (dense_rank() OVER (ORDER BY a.activated_at DESC NULLS LAST))::text AS activation_rank
-            FROM ${relation(tx, 'tf_agent_activations')} a JOIN ${relation(tx, 'tf_agents')} g ON g.id=a.agent_id JOIN ${relation(tx, 'tf_agent_definitions')} d ON d.agent_id=a.agent_id AND d.revision=a.definition_revision WHERE a.agent_id=$1 AND a.revoked_at IS NULL AND ${activationId ? 'true' : currentActivation(tx)} AND g.enabled AND ($2::uuid IS NULL OR a.id=$2) AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_saved_revisions')} s WHERE s.agent_id=a.agent_id AND s.definition_revision=a.definition_revision) ORDER BY a.activated_at DESC NULLS LAST,a.id DESC`,
+            FROM ${relation(tx, 'tf_agent_activations')} a JOIN ${relation(tx, 'tf_agents')} g ON g.id=a.agent_id JOIN ${relation(tx, 'tf_agent_definitions')} d ON d.agent_id=a.agent_id AND d.revision=a.definition_revision WHERE a.agent_id=$1 AND a.revoked_at IS NULL AND ${activationId ? 'true' : currentActivation(tx)} AND g.enabled AND ($2::uuid IS NULL OR a.id=$2) AND ${savedCheck} ORDER BY a.activated_at DESC NULLS LAST,a.id DESC`,
             [agentId, activationId ?? null],
           )
         ).rows,

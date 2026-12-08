@@ -78,6 +78,7 @@ import type { SkillExecutionFactory } from './skill-execution.ts';
 import { skillImportInputSchema, skillImportSelectionSchema } from './skill-import-contracts.ts';
 import { SkillPackageError } from './skill-package-contracts.ts';
 import { agentCompatibility, currentActivation, relation, type AgentStorage, type AgentTransaction } from './store.ts';
+import { markTaskPrivate } from '@tulipfarm/tables/task-privacy';
 import { createRowWork } from './row-work.ts';
 import { TaskReminderError, tasksTableId } from './task-reminders.ts';
 import {
@@ -3896,7 +3897,7 @@ export function createChatTools(
               tableId: tasks.tableId,
               revision: tasks.generation.revision,
               record: task?.record ?? null,
-              values: await taskValues(tx, tasks.tableId, call),
+              values: await taskValues(tx, tasks.tableId, call, { defaultToBud: true }),
             };
           });
           if (call.tool === 'tasks.update' && !Object.keys(target.values).length)
@@ -3934,7 +3935,23 @@ export function createChatTools(
           const key = await read(async tx => {
             const tasks = await readableTasks(tx, actor);
             const number = await taskNumberOf(tx, tasks.tableId, rowId);
-            return number !== null && (await readRecord(tx, tasks.generation, rowId)) ? formatTaskKey(number) : null;
+            const record = number !== null ? await readRecord(tx, tasks.generation, rowId) : null;
+            if (record && call.tool === 'tasks.create' && context.origin?.conversationId) {
+              const conv = (
+                await tx.client.query<{ kind: string }>(
+                  `SELECT kind FROM ${relation(tx, 'tf_conversations')} WHERE id=$1`,
+                  [context.origin.conversationId],
+                )
+              ).rows[0];
+              if (conv?.kind === 'private')
+                await markTaskPrivate(tx, {
+                  tableId: tasks.tableId,
+                  rowId,
+                  ownerMembershipId: actor.membershipId,
+                  originConversationId: context.origin.conversationId,
+                });
+            }
+            return record && number !== null ? formatTaskKey(number) : null;
           });
           const result: Record<string, unknown> = {
             ...(written.result && typeof written.result === 'object' ? written.result : { result: written.result }),

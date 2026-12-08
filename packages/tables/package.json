@@ -69,6 +69,10 @@
       "types": "./dist/task-keys.d.ts",
       "default": "./dist/task-keys.js"
     },
+    "./task-privacy": {
+      "types": "./dist/task-privacy.d.ts",
+      "default": "./dist/task-privacy.js"
+    },
     "./tasks-table": {
       "types": "./dist/tasks-table.d.ts",
       "default": "./dist/tasks-table.js"
