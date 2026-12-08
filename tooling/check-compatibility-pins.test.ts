@@ -36,6 +36,10 @@ test('sources and tests use the current common compatibility maximum unless they
   assert.deepEqual(
     stale,
     [],
-    `Stale compatibility pins below ${current}. Import the module's exported range, or list a historical-stream pin in tooling/check-compatibility-pins.test.mjs.`,
+    `Stale compatibility pins below ${current}. Import the module's exported range, or list a historical-stream pin in tooling/check-compatibility-pins.test.ts.`,
   );
+  const rustDbPath = 'crates/tulipfarm-db/src/lib.rs';
+  const rustDb = await readFile(new URL(rustDbPath, root), 'utf8');
+  const rustMax = Number(rustDb.match(/pub const COMMON_COMPATIBILITY_MAX:\s*i32\s*=\s*(\d+);/)?.[1]);
+  assert.equal(rustMax, current, `${rustDbPath} COMMON_COMPATIBILITY_MAX must match ${definition} (${current})`);
 });
