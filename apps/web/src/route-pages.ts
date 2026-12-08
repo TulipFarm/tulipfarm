@@ -1,6 +1,7 @@
 export const governance = () => import('@/pages/governance');
 export const workspace = () => import('@/pages/workspace');
 export const auth = () => import('@/pages/auth');
+export const hello = () => import('@/pages/hello');
 export const password = () => import('@/pages/password');
 export const onboarding = () => import('@/pages/onboarding');
 export const tables = () => import('@/pages/tables');

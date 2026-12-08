@@ -1,9 +1,11 @@
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { takeOnboardingProfile } from '@tulipfarm/workspaces/onboarding';
-import { onboardingSeed } from './onboarding-continuation.ts';
+import { takeOnboardingProfile, type SavedOnboardingProfile } from '@tulipfarm/workspaces/onboarding';
+import { onboardingSeed, onboardingWebsiteIds, onboardingWebsiteNote } from './onboarding-continuation.ts';
+import { crawlBusinessKnowledge } from './onboarding-business.ts';
 import type { FastifyInstance } from 'fastify';
 import { AccessDenied } from '@tulipfarm/access';
+import type { createLocalKnowledge } from '@tulipfarm/knowledge';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { BudConflict, type createBudAssistant } from '@tulipfarm/conversations/bud-assistant';
 import { budCommandSchema, budStateSchema } from '@tulipfarm/conversations/bud-contracts';
@@ -13,6 +15,8 @@ import { authConfig, type registerAuth } from './auth.ts';
 import { authenticateRoutes } from './authenticated-routes.ts';
 import { routeValidation } from './route-validation.ts';
 import { requestBoundaryError } from './security.ts';
+
+const onboardingCrawlTimeoutMs = 25_000;
 
 const params = z.strictObject({ workspaceId: z.uuid() });
 const validation = routeValidation({
@@ -47,8 +51,67 @@ export function registerBud(
     auth: Pick<ReturnType<typeof registerAuth>['auth'], 'api'>;
     service: ReturnType<typeof createBudAssistant>;
     pool?: Pool;
+    knowledge?: Pick<ReturnType<typeof createLocalKnowledge>, 'save'>;
+    crawlWebsite?: typeof crawlBusinessKnowledge;
   },
 ) {
+  const shutdown = new AbortController();
+  const pendingKnowledge = new Set<Promise<void>>();
+  const crawlWebsite = dependencies.crawlWebsite ?? crawlBusinessKnowledge;
+
+  app.addHook('onClose', async () => {
+    shutdown.abort();
+    await Promise.allSettled(pendingKnowledge);
+  });
+
+  function scheduleOnboardingKnowledge(workspaceId: string, userId: string, saved: SavedOnboardingProfile) {
+    const knowledge = dependencies.knowledge;
+    if (!knowledge || shutdown.signal.aborted || (!saved.profile.website && !saved.profile.site)) return;
+    const work = (async () => {
+      try {
+        const task =
+          saved.profile.goal?.text ?? saved.messages.find(message => message.role === 'user')?.content.trim();
+        let crawled: Awaited<ReturnType<typeof crawlWebsite>> | null = null;
+        if (saved.profile.website && !saved.profile.site) {
+          const crawlController = new AbortController();
+          const onShutdown = () => crawlController.abort();
+          shutdown.signal.addEventListener('abort', onShutdown, { once: true });
+          const timer = setTimeout(() => crawlController.abort(), onboardingCrawlTimeoutMs);
+          timer.unref();
+          try {
+            crawled = await crawlWebsite(
+              { name: saved.workspaceName, website: saved.profile.website, ...(task ? { task } : {}) },
+              crawlController.signal,
+            ).catch(() => null);
+          } finally {
+            clearTimeout(timer);
+            shutdown.signal.removeEventListener('abort', onShutdown);
+          }
+        }
+        if (shutdown.signal.aborted) return;
+        const note = onboardingWebsiteNote(saved, crawled);
+        if (!note) return;
+        const { documentId, commandId } = onboardingWebsiteIds(
+          workspaceId,
+          saved.profile.website ?? saved.workspaceName,
+        );
+        await knowledge.save(workspaceId, userId, {
+          commandId,
+          documentId,
+          expectedRevisionId: null,
+          title: note.title,
+          input: { kind: 'note', text: note.text },
+        });
+      } catch (error) {
+        if (!shutdown.signal.aborted) {
+          app.log.warn({ err: error, workspaceId }, 'Onboarding website knowledge seed failed');
+        }
+      }
+    })();
+    pendingKnowledge.add(work);
+    void work.finally(() => pendingKnowledge.delete(work));
+  }
+
   app.register(async routes => {
     validation.install(routes);
     const user = authenticateRoutes(routes, dependencies.auth, { origin: authConfig().webOrigin });
@@ -82,11 +145,14 @@ export function registerBud(
       async request => {
         const { workspaceId } = params.parse(request.params);
         const userId = user(request);
+        let taken: SavedOnboardingProfile | null = null;
         const continued =
           dependencies.pool &&
-          (await takeOnboardingProfile(dependencies.pool, workspaceId, userId, saved =>
-            dependencies.service.continueOnboarding(workspaceId, userId, onboardingSeed(saved)),
-          ));
+          (await takeOnboardingProfile(dependencies.pool, workspaceId, userId, async saved => {
+            taken = saved;
+            return dependencies.service.continueOnboarding(workspaceId, userId, onboardingSeed(saved));
+          }));
+        if (taken) scheduleOnboardingKnowledge(workspaceId, userId, taken);
         return continued || dependencies.service.read(workspaceId, userId);
       },
     );

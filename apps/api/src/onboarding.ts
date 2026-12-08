@@ -15,6 +15,7 @@ import {
   resumeOnboarding,
   expireOnboarding,
   keepOnboardingProfile,
+  pickWorkspaceSlug,
   OnboardingConflict,
   OnboardingUnavailable,
   workspaceUrlAvailable,
@@ -23,10 +24,16 @@ import { createWorkspace, WorkspaceConflict, WorkspaceNotFound } from '@tulipfar
 import type { WorkspaceStore } from '@tulipfarm/workspaces/storage';
 import { authConfig, type registerAuth } from './auth.ts';
 import { createTurnstileVerifier, turnstileConfig } from './turnstile.ts';
+import { routeValidation } from './route-validation.ts';
 import { workspaceUpdatingError } from './security.ts';
 import { requestSession } from './request-session.ts';
 
-const json = (schema: z.ZodType) => z.toJSONSchema(schema, { target: 'openapi-3.0' });
+const validation = routeValidation({
+  target: 'openapi-3.0',
+  missing: 'Missing onboarding validator',
+  invalid: error => error,
+});
+const json = validation.json;
 const errorSchema = json(z.object({ error: z.string() }));
 
 export function registerOnboarding(
@@ -53,11 +60,14 @@ export function registerOnboarding(
     cleanupJob.close();
   });
   app.register(async routes => {
+    validation.install(routes);
     routes.addHook('onRequest', async (_request, reply) => {
       reply.header('Cache-Control', 'no-store');
     });
     routes.setErrorHandler((error, _request, reply) => {
       if (workspaceUpdatingError(error, reply)) return;
+      if (error instanceof z.ZodError)
+        return reply.code(400).send({ error: error.issues[0]?.message ?? 'Invalid request.' });
       if (error instanceof OnboardingUnavailable || error instanceof WorkspaceNotFound)
         return reply.code(404).send({ error: error.message });
       if (error instanceof OnboardingConflict || error instanceof WorkspaceConflict)
@@ -87,7 +97,7 @@ export function registerOnboarding(
     routes.post(
       '/onboarding/drafts',
       {
-        bodyLimit: 16_384,
+        bodyLimit: 96_000,
         schema: {
           operationId: 'saveOnboardingV1',
           tags: ['Onboarding'],
@@ -147,16 +157,44 @@ export function registerOnboarding(
         if (!store) return reply.code(503).send({ error: 'Workspace storage is unavailable.' });
         const input = completeOnboardingSchema.parse(request.body);
         const saved = await resumeOnboarding(pool, input.token, session.user.id);
-        const workspace: Workspace = await createWorkspace(
-          store,
-          session.user.id,
-          {
-            requestId: saved.id,
-            name: saved.details.name,
-            slug: saved.details.slug,
-          },
-          () => verify(input.challengeToken ?? null),
-        );
+        let verified = false;
+        const verifyOnce = async () => {
+          if (verified) return;
+          await verify(input.challengeToken ?? null);
+          verified = true;
+        };
+        const attemptCreate = (slug: string) =>
+          createWorkspace(
+            store,
+            session.user.id,
+            {
+              requestId: saved.id,
+              name: saved.details.name,
+              slug,
+            },
+            verifyOnce,
+          );
+        let workspace: Workspace;
+        if (!saved.details.autoSlug) {
+          workspace = await attemptCreate(saved.details.slug);
+        } else {
+          let slug = (await workspaceUrlAvailable(pool, saved.details.slug))
+            ? saved.details.slug
+            : await pickWorkspaceSlug(pool, saved.details.name);
+          let created: Workspace | null = null;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              created = await attemptCreate(slug);
+              break;
+            } catch (error) {
+              const isSlugTaken =
+                error instanceof WorkspaceConflict && error.message === 'This workspace URL is already taken.';
+              if (!isSlugTaken || attempt === 2) throw error;
+              slug = await pickWorkspaceSlug(pool, saved.details.name);
+            }
+          }
+          workspace = created!;
+        }
         await keepOnboardingProfile(pool, workspace.id, session.user.id, saved.details).catch((error: unknown) =>
           request.log.error({ err: error }, 'Onboarding profile could not be kept'),
         );

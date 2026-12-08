@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Turnstile, type TurnstileInstance } from '@marsidev/react-turnstile';
+import { AlertCircleIcon } from '@tulipfarm/icons';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 
@@ -87,14 +88,17 @@ export function TurnstileChallenge({
         </p>
       )}
       {state.kind === 'error' && (
-        <>
-          <Alert variant="destructive">
-            <AlertDescription>{state.message}</AlertDescription>
-          </Alert>
-          <Button type="button" variant="outline" onClick={retry}>
-            {state.reload ? 'Reload page' : 'Retry verification'}
-          </Button>
-        </>
+        <Alert variant="destructive">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <AlertCircleIcon className="size-4 shrink-0" aria-hidden="true" />
+              <AlertDescription>{state.message}</AlertDescription>
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={retry}>
+              {state.reload ? 'Reload page' : 'Retry verification'}
+            </Button>
+          </div>
+        </Alert>
       )}
     </div>
   );

@@ -17,6 +17,7 @@ import { persistedReads } from '@/lib/query/persisted-reads';
 import { useOnboardingFields } from '@/features/auth/onboarding-fields';
 import { OnboardingChatWindow, clearOnboardingChat } from '@/features/auth/onboarding-interview';
 import { PublicAuthQueryProvider, useAuthOptions } from '@/features/auth/public-query';
+import { hasHelloChat } from '@/features/hello/hello-storage';
 
 export function RegisterPage() {
   const [pending, setPending] = useState(false);
@@ -193,6 +194,7 @@ function WorkspaceSignup() {
           </AuthLayout>
         }
         onForm={() => {
+          if (hasHelloChat()) return;
           workspace.setProfile(undefined);
           clearOnboardingChat();
         }}
@@ -203,7 +205,8 @@ function WorkspaceSignup() {
 
 function AccountStep({ chat, form, onForm }: { chat: ReactNode; form: ReactNode; onForm: () => void }) {
   const options = useAuthOptions();
-  const chatOn = options.data?.chatOnboarding === true;
+  const fromHello = hasHelloChat();
+  const chatOn = options.data?.chatOnboarding === true && !fromHello;
   const clear = useRef(onForm);
   clear.current = onForm;
   useEffect(() => {

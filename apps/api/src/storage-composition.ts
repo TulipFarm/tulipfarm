@@ -139,7 +139,12 @@ export function registerStorageComposition(
   registerCredits(app, { runtime, auth: dependencies.auth });
   registerRecommendations(app, { runtime, auth: dependencies.auth });
   keepConfiguration();
-  registerBud(app, { auth: dependencies.auth, service: createBudAssistant(runtime), pool: dependencies.pool });
+  registerBud(app, {
+    auth: dependencies.auth,
+    service: createBudAssistant(runtime),
+    pool: dependencies.pool,
+    knowledge: services.knowledge.service,
+  });
   registerSkills(app, { runtime, auth: dependencies.auth });
   const wakeTask = taskWake(app, temporal);
   const wakeTaskAction = taskActionWake(app, runtime, wakeTask, wake);

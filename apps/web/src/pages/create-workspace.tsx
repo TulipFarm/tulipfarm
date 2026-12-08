@@ -7,13 +7,21 @@ import { Label } from '@tulipfarm/sprout/label';
 import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
 import { Spinner } from '@tulipfarm/sprout/spinner';
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@tulipfarm/sprout/input-group';
+import { emptyOnboardingProfile } from '@tulipfarm/workspaces/onboarding-interview';
 import { suggestWorkspaceSlug, workspaceSlugError } from '@/lib/workspace-slug';
 import { createWorkspace, WorkspaceRequestError } from '@/lib/workspaces';
 import { useWorkspaceChanges } from '@/features/workspaces/changes';
 import { AuthVerification } from '@/features/auth/verification';
 import { PublicAuthQueryProvider } from '@/features/auth/public-query';
+import { clearHelloChat, hasHelloChat, helloChatMessages, helloChatProfile } from '@/features/hello/hello-storage';
 import { authClient } from '@/lib/auth';
-import { resumeOnboarding } from '@/lib/onboarding';
+import {
+  completeOnboarding,
+  markOnboardingToContinue,
+  newOnboardingToken,
+  resumeOnboarding,
+  saveOnboarding,
+} from '@/lib/onboarding';
 import { WorkspaceSignupPage } from './auth';
 
 export function CreateWorkspacePage() {
@@ -89,12 +97,28 @@ function SignedInCreateWorkspacePage() {
               submitting.current = true;
               setSaving(true);
               try {
-                const workspace = await createWorkspace({
-                  requestId,
-                  slug,
-                  name: name.trim(),
-                  ...(challengeToken ? { challengeToken } : {}),
-                });
+                const carryHello = hasHelloChat();
+                let workspace;
+                if (carryHello) {
+                  const token = newOnboardingToken();
+                  await saveOnboarding(token, {
+                    name: name.trim(),
+                    slug,
+                    accountType: 'business',
+                    messages: helloChatMessages(),
+                    profile: helloChatProfile() ?? emptyOnboardingProfile,
+                  });
+                  workspace = await completeOnboarding(token, challengeToken);
+                  clearHelloChat();
+                  markOnboardingToContinue(workspace.id);
+                } else {
+                  workspace = await createWorkspace({
+                    requestId,
+                    slug,
+                    name: name.trim(),
+                    ...(challengeToken ? { challengeToken } : {}),
+                  });
+                }
                 await changes.changed();
                 if (workspace.status === 'ready') {
                   if (redirect) await navigate({ href: redirect, replace: true });

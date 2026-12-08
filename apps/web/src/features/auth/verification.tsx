@@ -1,3 +1,4 @@
+import { AlertCircleIcon } from '@tulipfarm/icons';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { Spinner } from '@tulipfarm/sprout/spinner';
@@ -30,13 +31,16 @@ export function AuthVerification({
       </p>
     );
   return (
-    <div className="space-y-3">
-      <Alert variant="destructive">
-        <AlertDescription>Could not load verification. Please try again.</AlertDescription>
-      </Alert>
-      <Button type="button" variant="outline" onClick={() => void options.refetch()}>
-        Retry verification
-      </Button>
-    </div>
+    <Alert variant="destructive">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <AlertCircleIcon className="size-4 shrink-0" aria-hidden="true" />
+          <AlertDescription>Could not load verification. Please try again.</AlertDescription>
+        </div>
+        <Button type="button" variant="outline" size="sm" onClick={() => void options.refetch()}>
+          Retry verification
+        </Button>
+      </div>
+    </Alert>
   );
 }

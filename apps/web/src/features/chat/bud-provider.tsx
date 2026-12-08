@@ -143,8 +143,13 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
     };
   }, []);
   const ready = !!data;
+  const continued = useRef<string | null>(null);
   useEffect(() => {
-    if (!ready || !takeOnboardingToContinue(workspace.id)) return;
+    if (!ready) return;
+    const marked = takeOnboardingToContinue(workspace.id);
+    if (!marked && !(data.onboarding === 'active' && !data.conversationId)) return;
+    if (continued.current === workspace.id) return;
+    continued.current = workspace.id;
     void continueOnboarding(workspace.id)
       .then(async next => {
         if (!mounted.current || !current()) return;
@@ -158,7 +163,18 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
         });
       })
       .catch(() => {});
-  }, [ready, workspace.id, workspace.slug, current, runtime, scope, changes, navigate]);
+  }, [
+    ready,
+    data?.onboarding,
+    data?.conversationId,
+    workspace.id,
+    workspace.slug,
+    current,
+    runtime,
+    scope,
+    changes,
+    navigate,
+  ]);
   const command = useCallback(
     async (input: BudCommand) => {
       if (writing.current || !current()) return null;

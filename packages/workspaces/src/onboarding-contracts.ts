@@ -39,6 +39,7 @@ export const onboardingDetailsSchema = createWorkspaceSchema
   .pick({ name: true, slug: true })
   .extend({
     accountType: z.enum(['personal', 'business']),
+    autoSlug: z.boolean().optional(),
     messages: z
       .array(
         z
@@ -53,10 +54,15 @@ export const onboardingDetailsSchema = createWorkspaceSchema
     profile: onboardingProfileSchema.optional(),
   })
   .strict();
+export const saveOnboardingDetailsSchema = onboardingDetailsSchema
+  .extend({
+    slug: onboardingDetailsSchema.shape.slug.optional(),
+  })
+  .strict();
 export const saveOnboardingSchema = z
   .object({
     token: onboardingTokenSchema,
-    details: onboardingDetailsSchema,
+    details: saveOnboardingDetailsSchema,
   })
   .strict();
 export const resumeOnboardingSchema = z.object({ token: onboardingTokenSchema }).strict();
@@ -69,6 +75,7 @@ export const onboardingDraftSchema = z.object({
   expiresAt: z.iso.datetime(),
 });
 export type OnboardingDetails = z.infer<typeof onboardingDetailsSchema>;
+export type SaveOnboardingDetails = z.infer<typeof saveOnboardingDetailsSchema>;
 
 export const interviewStages = ['about', 'goal', 'follow-up', 'agents', 'signup'] as const;
 export type InterviewStage = (typeof interviewStages)[number];

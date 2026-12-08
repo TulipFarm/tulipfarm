@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { Link } from '@tanstack/react-router';
 import { z } from 'zod';
-import { MailCheckIcon } from '@tulipfarm/icons';
+import { ArrowLeftIcon, MailCheckIcon } from '@tulipfarm/icons';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { Field, FieldSeparator } from '@tulipfarm/sprout/field';
@@ -193,6 +193,7 @@ export function AuthForm({
   workspace,
   linkLabel,
   providersFirst,
+  chooseMethodFirst,
   email,
   redirect,
   name,
@@ -207,6 +208,7 @@ export function AuthForm({
   workspace?: WorkspaceDraft;
   linkLabel?: string | undefined;
   providersFirst?: boolean;
+  chooseMethodFirst?: boolean;
   email?: string;
   redirect?: string;
 }) {
@@ -215,6 +217,7 @@ export function AuthForm({
   const emailLink = options.data?.magicLink === true;
   const googleSignIn = options.data?.google === true;
   const emailForm = !options.data || passwordSignIn || emailLink;
+  const [method, setMethod] = useState<'choose' | 'email'>(chooseMethodFirst ? 'choose' : 'email');
   const [passwordInput, setPasswordInput] = useState('');
   const linkRequested = useRef(false);
   const [submittedMode, setSubmittedMode] = useState<'password' | 'link'>('password');
@@ -229,6 +232,14 @@ export function AuthForm({
     if (early.email && email === undefined) setEmailInput(early.email);
     if (early.focused) document.getElementById('email')?.focus();
   }, [email]);
+  useEffect(() => {
+    if (!chooseMethodFirst || method !== 'email') return;
+    const frame = requestAnimationFrame(() => {
+      const target = withName && !name?.trim() ? 'name' : 'email';
+      document.getElementById(target)?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [chooseMethodFirst, method, name, withName]);
   const [submitted, setSubmitted] = useState(false);
   const nameError = submitted && withName && !nameInput.trim() ? 'Enter your name.' : undefined;
   const emailError =
@@ -240,6 +251,7 @@ export function AuthForm({
       : 'Enter your password.';
   const passwordError = submitted && submittedMode === 'password' ? passwordProblem : undefined;
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
+  const resolvedChallengeToken = challengeToken ?? (options.data && !options.data.turnstileSiteKey ? '' : null);
   const [challengeAttempt, setChallengeAttempt] = useState(0);
   const [recipient, setRecipient] = useState<{ email: string; name: string | undefined } | null>(null);
   const [resendAt, setResendAt] = useState(0);
@@ -291,21 +303,21 @@ export function AuthForm({
       setError('Check the highlighted fields to continue.');
       return 'invalid';
     }
-    if (submitting.current || challengeToken === null) return;
+    if (submitting.current || resolvedChallengeToken === null) return;
     submitting.current = true;
     const address = { email: emailInput.trim(), name: withName ? nameInput.trim() : undefined };
     void (mode === 'password' ? submitPassword(address) : sendLink(address));
   }
 
   async function submitPassword({ email, name }: { email: string; name: string | undefined }) {
-    if (challengeToken === null) return;
+    if (resolvedChallengeToken === null) return;
     setPending(true);
     setError('');
     let leaving = false;
     try {
       const { callbackURL } = await callbacks();
       const request = {
-        headers: challengeToken ? { 'x-captcha-response': challengeToken } : {},
+        headers: resolvedChallengeToken ? { 'x-captcha-response': resolvedChallengeToken } : {},
         signal: AbortSignal.timeout(15000),
       };
       const result =
@@ -340,7 +352,7 @@ export function AuthForm({
   }
 
   async function sendLink(address: { email: string; name: string | undefined }) {
-    if (challengeToken === null) return;
+    if (resolvedChallengeToken === null) return;
     const { email } = address;
     setRecipient(address);
     setPending(true);
@@ -350,7 +362,7 @@ export function AuthForm({
       const result = await authClient.signIn.magicLink(
         { ...address, callbackURL, newUserCallbackURL, errorCallbackURL },
         {
-          headers: challengeToken ? { 'x-captcha-response': challengeToken } : {},
+          headers: resolvedChallengeToken ? { 'x-captcha-response': resolvedChallengeToken } : {},
           signal: AbortSignal.timeout(15000),
         },
       );
@@ -384,6 +396,7 @@ export function AuthForm({
 
   async function signInWithGoogle() {
     if (submitting.current) return;
+    if (workspace && !workspace.validate()) return;
     submitting.current = true;
     setPending(true);
     setError('');
@@ -438,10 +451,10 @@ export function AuthForm({
         <div className="grid">
           <Button
             size="lg"
-            disabled={pending || cooldown > 0 || challengeToken === null}
+            disabled={pending || cooldown > 0 || resolvedChallengeToken === null}
             aria-busy={pending}
             onClick={() => {
-              if (submitting.current || !recipient || challengeToken === null || cooldown) return;
+              if (submitting.current || !recipient || resolvedChallengeToken === null || cooldown) return;
               submitting.current = true;
               void sendLink(recipient);
             }}
@@ -496,23 +509,79 @@ export function AuthForm({
 
   if (!emailForm && !googleSignIn) return <NoSignInMethod />;
 
+  if (chooseMethodFirst && method === 'choose') {
+    return (
+      <div className="space-y-3">
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+        <div className={googleSignIn && emailForm ? 'grid gap-2 sm:grid-cols-2' : 'grid gap-2'}>
+          {googleSignIn && (
+            <Button type="button" variant="outline" size="md" disabled={pending} onClick={signInWithGoogle}>
+              <GoogleLogo />
+              {googleLabel}
+            </Button>
+          )}
+          {emailForm && (
+            <Button
+              type="button"
+              variant={googleSignIn ? 'outline' : 'default'}
+              size="md"
+              disabled={pending}
+              onClick={() => {
+                if (workspace && !workspace.validate()) return;
+                setError('');
+                setMethod('email');
+              }}
+            >
+              Continue with email
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const inputScale = chooseMethodFirst ? 'md' : 'lg';
+
   return (
-    <div className="space-y-6">
+    <div className={chooseMethodFirst ? 'space-y-3' : 'space-y-6'}>
+      {chooseMethodFirst && (
+        <div className="flex items-center justify-between gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={pending}
+            onClick={() => {
+              setError('');
+              setSubmitted(false);
+              setMethod('choose');
+            }}
+          >
+            <ArrowLeftIcon size="xs" aria-hidden="true" />
+            {googleSignIn ? 'Other sign-in options' : 'Back'}
+          </Button>
+        </div>
+      )}
       {!emailForm && error && (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
-      {providersFirst && google}
-      {providersFirst && separator}
+      {!chooseMethodFirst && providersFirst && google}
+      {!chooseMethodFirst && providersFirst && separator}
       {emailForm && (
         <Form onSubmit={submit} disabled={pending}>
-          <div className="space-y-5">
+          <div className={chooseMethodFirst ? 'space-y-3.5' : 'space-y-5'}>
             {withName && !name?.trim() && (
               <Field id="name" label="Name" required error={nameError}>
                 <Input
+                  type="text"
                   name="name"
-                  scale="lg"
+                  scale={inputScale}
                   placeholder="Ada Lovelace"
                   autoComplete="name"
                   maxLength={80}
@@ -531,7 +600,7 @@ export function AuthForm({
               <Input
                 name="email"
                 type="email"
-                scale="lg"
+                scale={inputScale}
                 placeholder="you@company.com"
                 autoComplete="email"
                 value={emailInput}
@@ -551,7 +620,7 @@ export function AuthForm({
                   <Input
                     name="password"
                     type="password"
-                    scale="lg"
+                    scale={inputScale}
                     autoComplete={withName ? 'new-password' : 'current-password'}
                     maxLength={passwordLength.max}
                     value={passwordInput}
@@ -577,7 +646,7 @@ export function AuthForm({
                 pendingLabel: passwordSignIn && submittedMode === 'password' ? 'Signing in…' : 'Sending email…',
                 state: pending
                   ? { kind: 'busy' }
-                  : challengeToken === null
+                  : resolvedChallengeToken === null
                     ? { kind: 'blocked', reason: 'Complete verification to continue.' }
                     : { kind: 'ready' },
               }}
@@ -585,7 +654,7 @@ export function AuthForm({
                 passwordSignIn && emailLink
                   ? {
                       label: linkLabel ?? submitLabel,
-                      disabled: pending || challengeToken === null,
+                      disabled: pending || resolvedChallengeToken === null,
                       onSelect: () => {
                         linkRequested.current = true;
                       },
@@ -596,8 +665,8 @@ export function AuthForm({
           </div>
         </Form>
       )}
-      {!providersFirst && separator}
-      {!providersFirst && google}
+      {!chooseMethodFirst && !providersFirst && separator}
+      {!chooseMethodFirst && !providersFirst && google}
     </div>
   );
 }
