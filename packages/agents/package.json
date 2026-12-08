@@ -219,6 +219,10 @@
       "types": "./dist/task-origin-routing.d.ts",
       "default": "./dist/task-origin-routing.js"
     },
+    "./wait-conditions": {
+      "types": "./dist/wait-conditions.d.ts",
+      "default": "./dist/wait-conditions.js"
+    },
     "./task-reminders": {
       "types": "./dist/task-reminders.d.ts",
       "default": "./dist/task-reminders.js"
