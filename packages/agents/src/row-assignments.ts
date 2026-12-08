@@ -13,6 +13,12 @@ import { agentDefinitionSchema } from './contracts.ts';
 import { loadAgentEscalationPolicy, resolveEscalationRecipients } from './escalation-recipients.ts';
 import { listRowAttachments, type RowAttachment } from './row-attachments.ts';
 import { createRowClarification, parseClarificationBlock } from './task-clarifications.ts';
+import {
+  cancelRowWaitConditions,
+  parseWaitForLine,
+  replaceRowWaitConditions,
+  type WaitConditionSpec,
+} from './wait-conditions.ts';
 
 const runLimits = { toolCalls: 100, activeMilliseconds: 300000, credits: 100 };
 const creditUnit = '1000000000000';
@@ -69,10 +75,12 @@ export function readRunReply(text: string, now = new Date()) {
   let outcome = 'continue' as Outcome;
   let reason: string | null = null;
   let wakeAt: Date | null = null;
+  const waitFor: WaitConditionSpec[] = [];
   const kept: string[] = [];
   for (const line of text.split('\n')) {
     const status = /^\s*\**STATUS:\**\s*(done|waiting|continue)\b\s*(.*)$/i.exec(line);
     const wake = /^\s*\**WAKE:\**\s*(\S+)\s*$/i.exec(line);
+    const wait = parseWaitForLine(line);
     if (status) {
       outcome = status[1]!.toLowerCase() as Outcome;
       reason = status[2]?.trim().slice(0, 200) || null;
@@ -80,9 +88,11 @@ export function readRunReply(text: string, now = new Date()) {
       const at = new Date(wake[1]!);
       if (!Number.isNaN(at.getTime()) && at > now && at.getTime() - now.getTime() <= maxWakeDays * 86400000)
         wakeAt = at;
+    } else if (wait) {
+      waitFor.push(wait);
     } else kept.push(line);
   }
-  return { outcome, reason, wakeAt, note: kept.join('\n').trim() };
+  return { outcome, reason, wakeAt, waitFor, note: kept.join('\n').trim() };
 }
 
 function displayValue(definition: TableDefinition, fieldId: string, values: TableValues): string | null {
@@ -238,7 +248,7 @@ async function runBrief(tx: AgentTransaction, tableId: string, rowId: string, ag
     'If inputs are still genuinely missing or ambiguous, gather ALL missing items into ONE structured clarification form instead of asking piecemeal. Include a fenced JSON block right after a "CLARIFICATION:" line with shape {"title":"...","summary":"...","fields":[{"id":"...","kind":"github_account|github_repository|select|text","label":"Plain label","description":"optional","required":true}]} (for select include "options":[{"value":"...","label":"..."}]). Use plain-language labels like "GitHub account" or "Repository", never vague terms like "GitHub source".',
     'Your reply is posted to the row thread as a progress note: say what you did, what you are waiting for and what comes next.',
     'End your reply with exactly one line: "STATUS: done" when the work is finished, "STATUS: waiting <short reason>" when you need a person, or "STATUS: continue" to keep working later.',
-    `With "STATUS: continue" you may add a line "WAKE: <ISO 8601 time>" up to ${maxWakeDays} days ahead to be woken then.`,
+    `With "STATUS: continue" you may add a line "WAKE: <ISO 8601 time>" up to ${maxWakeDays} days ahead to be woken then, and optional "WAIT_FOR: http <https://...>" or "WAIT_FOR: email from=<addr> subject=<text> thread=<id>" lines to wake on external events.`,
   ].join('\n');
   return { text: text.length > 8000 ? `${text.slice(0, 7000)}\n…\n${text.slice(-900)}` : text, sources };
 }
@@ -529,6 +539,12 @@ export function createRowAssignments(options: {
             `UPDATE ${relation(tx, 'tf_row_assignments')} SET wake_at=$3 WHERE table_id=$1 AND row_id=$2`,
             [row.table_id, row.row_id, parsed.wakeAt],
           );
+        if (row.status === 'completed' && parsed.outcome === 'continue' && parsed.waitFor.length > 0) {
+          const expiresAt = parsed.wakeAt ?? new Date(Date.now() + maxWakeDays * 86400000);
+          await replaceRowWaitConditions(tx, row.table_id, row.row_id, parsed.waitFor, expiresAt);
+        } else if (state === 'done' || state === 'failed' || state === 'stopped') {
+          await cancelRowWaitConditions(tx, row.table_id, row.row_id);
+        }
         await syncRunState(tx, row.table_id, row.row_id, state);
         if (state === 'waiting') {
           const summary = visibleNote || reason || 'Waiting for a person';
