@@ -73,7 +73,7 @@ function insertSkillChip(editor: Editor, skill: SkillReference, range?: Range) {
     { type: 'composerMention', attrs: { kind: 'skill', id: skill.skillId, label: skill.name, image: null } },
     { type: 'text', text: ' ' },
   ];
-  const chain = editor.chain().focus();
+  const chain = range ? editor.chain().focus() : editor.chain();
   if (range) {
     chain.insertContentAt(range, chip);
   } else {

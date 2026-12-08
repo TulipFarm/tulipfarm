@@ -703,7 +703,7 @@ function ConversationDetail({
         name: selected.id === 'agent-authoring' ? 'Set up an agent for review' : 'Create a reusable skill',
       });
       setComposerPlaceholder(prefill.placeholder);
-      if (!text.trim()) selectPrefill('');
+      if (!text.trim()) composerInput.current?.focus();
       onPrefillApplied?.();
       return () => controller.abort();
     }
