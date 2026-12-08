@@ -96,6 +96,9 @@ import {
 } from './task-telemetry.ts';
 import { errorAttributes, log } from '@tulipfarm/observability';
 import { readPersonalMemoryContext } from '@tulipfarm/conversations/personal-memory';
+import { isBudAgent } from '@tulipfarm/tables/tasks-table';
+import { privateTaskOwner } from '@tulipfarm/tables/task-privacy';
+import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { readAgentLessonsContext } from './agent-lessons.ts';
 import { messageLinks } from '@tulipfarm/conversations/links';
 import { defaultImageInputLimits, type ResolvedModel } from '@tulipfarm/config';
@@ -111,6 +114,21 @@ import { modelCallTimeoutMs } from '@tulipfarm/config/timeouts';
 
 const compatibility = commonCompatibility;
 type Transaction = Parameters<Parameters<AgentStorage['transaction']>[2]>[0];
+async function taskPersonalMemoryAllowed(tx: Transaction, taskId: string, agentId: string): Promise<boolean> {
+  if (!isBudAgent(agentId)) return true;
+  if (!(await relationInstalled(tx.client, relation(tx, 'tf_row_assignments')))) return true;
+  const row = (
+    await tx.client.query<{ table_id: string; row_id: string }>(
+      `SELECT table_id,row_id FROM ${relation(tx, 'tf_row_assignments')} WHERE current_task_id=$1
+       UNION ALL
+       SELECT table_id,row_id FROM ${relation(tx, 'tf_row_assignment_runs')} WHERE task_id=$1
+       LIMIT 1`,
+      [taskId],
+    )
+  ).rows[0];
+  if (!row) return true;
+  return (await privateTaskOwner(tx, row.table_id, row.row_id)) !== null;
+}
 const stepSchema = z.object({
   run_id: z.uuid(),
   step: z.number().int(),
@@ -976,7 +994,9 @@ export function createTaskRuntime(
           `UPDATE ${relation(tx, 'tf_agent_task_steps')} SET mcp_sources=$3 WHERE run_id=$1 AND step=$2`,
           [runId, step.step, JSON.stringify(await taskMcpSources(tx, owner, taskId, runId))],
         );
-      const personalMemory = await readPersonalMemoryContext(tx, owner);
+      const personalMemory = (await taskPersonalMemoryAllowed(tx, taskId, task.agentId))
+        ? await readPersonalMemoryContext(tx, owner)
+        : undefined;
       const lessons = await readAgentLessonsContext(workspaceId, task.agentId);
       const input = agentModelInputSchema.parse({
         prompt,
@@ -984,7 +1004,7 @@ export function createTaskRuntime(
         scope: task.scope,
         procedures: c.procedures,
         task: true,
-        personalMemory,
+        ...(personalMemory !== undefined ? { personalMemory } : {}),
         ...(lessons ? { lessons } : {}),
         ...(catalog ? { mcp: catalog.model } : {}),
         ...(materializing?.content ? { files: materializing.content } : {}),
@@ -1294,8 +1314,9 @@ export function createTaskRuntime(
           );
           if (canonicalJson(current.model) !== canonicalJson(claim.input.mcp)) throw new AccessDenied();
         }
-        const personalMemory = await readPersonalMemoryContext(tx, c.owner);
-        const input = { ...claim.input, personalMemory };
+        const personalMemory =
+          claim.input.personalMemory !== undefined ? await readPersonalMemoryContext(tx, c.owner) : undefined;
+        const input = personalMemory !== undefined ? { ...claim.input, personalMemory } : { ...claim.input };
         if (Buffer.byteLength(JSON.stringify(input)) > Buffer.byteLength(JSON.stringify(claim.input)))
           return { request: Promise.resolve({ ...failed('unavailable'), dispatch: 'not-started' as const }) };
         request = model

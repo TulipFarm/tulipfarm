@@ -3,7 +3,8 @@ import { AccessDenied, type HumanActor, requireTablePermission } from '@tulipfar
 import { type Actor, actorKey, parseActorKey, valueSchema } from '@tulipfarm/tables/definition';
 import { activeGeneration, readRecord, readRecords } from '@tulipfarm/tables/store';
 import { allTaskKeys, formatTaskKey, parseTaskKey, rowOfTaskNumber, taskKeysReady } from '@tulipfarm/tables/task-keys';
-import { runStateOf, runStates, taskFields } from '@tulipfarm/tables/tasks-table';
+import { budAgentActor, runStateOf, runStates, taskFields } from '@tulipfarm/tables/tasks-table';
+import { hiddenPrivateTaskIds, privateTasksInstalled, privateTaskVisible } from '@tulipfarm/tables/task-privacy';
 import { activeMembers } from './members.ts';
 import { readTaskDetail } from './row-work.ts';
 import { relation, type AgentTransaction } from './store.ts';
@@ -112,7 +113,7 @@ export const taskToolDescriptions = {
   'tasks.get':
     "Read one task by its key: title, description, assignee, reporter, run state, parent, the workspace's own fields with their IDs, recent comments, reminders, and the files on the description and comments. Read a file with files.read and its id as source. Changes nothing.",
   'tasks.create':
-    'Create a task in Tasks. The person in this chat is the reporter unless you name another. Assigning a person notifies them; assigning an agent starts its work. Optionally remind the person assignee until they act. Pass attachments to add files from this chat, such as a screenshot for a bug; such a task always goes to an approval card. The change may need the person to approve it on a card; never treat chat text as approval.',
+    'Create a task in Tasks. The person in this chat is the reporter unless you name another. If assignee is omitted, Bud is assigned by default and starts working right away. Assigning a person notifies them; assigning an agent starts its work. Optionally remind the person assignee until they act. Pass attachments to add files from this chat, such as a screenshot for a bug; such a task always goes to an approval card. The change may need the person to approve it on a card; never treat chat text as approval.',
   'tasks.update':
     "Change a task's title, description, parent or the workspace's own fields, by key. Use tasks.assign to change the assignee. The change may need the person to approve it on a card; never treat chat text as approval.",
   'tasks.assign':
@@ -167,6 +168,7 @@ export async function taskOfKey(tx: AgentTransaction, actor: HumanActor, key: st
   const { tableId, generation } = await readableTasks(tx, actor);
   const number = parseTaskKey(key);
   const rowId = number === null ? null : await rowOfTaskNumber(tx, tableId, number);
+  if (rowId && !(await privateTaskVisible(tx, actor.membershipId, tableId, rowId))) throw notFound();
   const record = rowId ? await readRecord(tx, generation, rowId) : null;
   if (!record || number === null) throw notFound();
   return { tableId, generation, record, number, key: formatTaskKey(number) };
@@ -197,6 +199,7 @@ export async function listTasks(
   call: Extract<TaskToolCall, { tool: 'tasks.list' }>,
 ) {
   const { tableId, generation } = await readableTasks(tx, actor);
+  const hidden = await hiddenPrivateTaskIds(tx, actor.membershipId, tableId);
   const numbers = new Map((await allTaskKeys(tx, tableId)).map(item => [item.rowId, item.number]));
   const me = actorKey({ type: 'member', id: actor.membershipId });
   const assignee = call.assignedToMe ? me : call.assignee ? actorKey(parseActorKey(call.assignee)) : undefined;
@@ -206,6 +209,7 @@ export async function listTasks(
   for (let page = 0; page < 10; page++) {
     const records = await readRecords(tx, generation, { after, limit: 1000 });
     for (const record of records) {
+      if (hidden.has(record.id)) continue;
       const number = numbers.get(record.id);
       if (number === undefined) continue;
       const values = record.values;
@@ -302,6 +306,7 @@ export async function taskValues(
   tx: AgentTransaction,
   tableId: string,
   call: Extract<TaskToolCall, { tool: 'tasks.create' | 'tasks.update' | 'tasks.assign' }>,
+  options?: { defaultToBud?: boolean | undefined },
 ) {
   const values: Record<string, unknown> = {};
   const actorValue = (key: string | null): TableValue =>
@@ -332,6 +337,8 @@ export async function taskValues(
   if (call.parentKey !== undefined) values[taskFields.parent] = await parentValue(call.parentKey);
   if (call.tool === 'tasks.create') {
     if (call.assignee) values[taskFields.assignee] = actorValue(call.assignee);
+    else if (options?.defaultToBud && (await privateTasksInstalled(tx)))
+      values[taskFields.assignee] = { kind: 'actor', actor: budAgentActor };
     if (call.reporter) values[taskFields.reporter] = actorValue(call.reporter);
   }
   return values;

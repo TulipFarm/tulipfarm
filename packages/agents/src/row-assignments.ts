@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AccessDenied, definitionGrantPredicate, requireTablePermission } from '@tulipfarm/access';
 import { activeGeneration, readRecord, writeRunState } from '@tulipfarm/tables/store';
 import { taskFields, type RunState } from '@tulipfarm/tables/tasks-table';
+import { privateTasksInstalled } from '@tulipfarm/tables/task-privacy';
 import type { TableDefinition, TableValues } from '@tulipfarm/tables/definition';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { lockTask } from './task-approval-gate.ts';
@@ -294,14 +295,15 @@ async function blocker(
   tx: AgentTransaction,
   row: { table_id: string; agent_id: string; sponsor_membership_id: string },
 ) {
+  const builtInColumn = await privateTasksInstalled(tx);
   const facts = z
     .object({ agent_usable: z.boolean(), user_id: z.string().nullable(), may_invoke: z.boolean().nullable() })
     .optional()
     .parse(
       (
         await tx.client.query(
-          `SELECT (ag.saved_revision IS NOT NULL AND ag.deleted_at IS NULL AND ag.enabled) AS agent_usable,m.user_id,
-            ${definitionGrantPredicate(tx, 'agent', 'ag.id', '$2::uuid', "'invoke'")} AS may_invoke
+          `SELECT ((${builtInColumn ? `ag.built_in = 'bud' OR ` : ''}ag.saved_revision IS NOT NULL) AND ag.deleted_at IS NULL AND ag.enabled) AS agent_usable,m.user_id,
+            ${builtInColumn ? `(ag.built_in = 'bud' OR ${definitionGrantPredicate(tx, 'agent', 'ag.id', '$2::uuid', "'invoke'")})` : definitionGrantPredicate(tx, 'agent', 'ag.id', '$2::uuid', "'invoke'")} AS may_invoke
           FROM ${relation(tx, 'tf_agents')} ag
           LEFT JOIN ${relation(tx, 'tf_memberships')} m ON m.id=$2 AND m.removed_at IS NULL
           WHERE ag.id=$1`,

@@ -57,6 +57,7 @@ import {
 import { bindCurrentMemberQuery, runRowsQuery, runSummaryQuery } from './query-execution.ts';
 import { workspaceMemberFields, workspaceMemberMutationSchema, WorkspaceMemberError } from './workspace-members.ts';
 import { tasksTable } from './task-mutations.ts';
+import { hiddenPrivateTaskIds, privateTasksInstalled, privateTaskVisible } from './task-privacy.ts';
 
 export const listPageCountLimit = 10000;
 
@@ -270,6 +271,23 @@ export function createTableService(
     await requireTablePermission(tx, actor, tableId, permission);
   }
 
+  async function viewerMembershipId(tx: TableTransaction, actor: Actor): Promise<string | null> {
+    if (actor.kind === 'human') return actor.membershipId;
+    if (actor.kind === 'app') return actor.viewer?.membershipId ?? null;
+    const row = (
+      await tx.client.query<{ membership_id: string | null }>(
+        `SELECT membership_id FROM ${table(tx, 'tf_agent_runs')} WHERE id=$1`,
+        [actor.runId],
+      )
+    ).rows[0];
+    return row?.membership_id ?? null;
+  }
+
+  async function isTasksTable(tx: TableTransaction, tableId: string): Promise<boolean> {
+    const registration = await tasksTable(tx);
+    return registration?.coreDefinition.id === tableId;
+  }
+
   async function read(
     workspaceId: string,
     principal: string | Actor,
@@ -279,6 +297,11 @@ export function createTableService(
     return authorized(workspaceId, principal, async (tx, actor) => {
       const generation = await activeFor(tx, actor, request.tableId);
       if (generation.revision !== request.revision) throw new store.GenerationError('stale-generation');
+      if (
+        (await isTasksTable(tx, request.tableId)) &&
+        !(await privateTaskVisible(tx, await viewerMembershipId(tx, actor), request.tableId, request.recordId))
+      )
+        return null;
       const record = await store.readRecord(tx, generation, request.recordId);
       if (!record) return null;
       const [view = record] = await marked(tx, actor, [record]);
@@ -308,7 +331,11 @@ export function createTableService(
         limit: request.limit,
         ...(request.ids ? { ids: request.ids } : {}),
       });
-      return marked(tx, actor, records);
+      const hidden = (await isTasksTable(tx, request.tableId))
+        ? await hiddenPrivateTaskIds(tx, await viewerMembershipId(tx, actor), request.tableId)
+        : null;
+      const visible = hidden?.size ? records.filter(record => !hidden.has(record.id)) : records;
+      return marked(tx, actor, visible);
     });
   }
 
@@ -321,6 +348,12 @@ export function createTableService(
     await requireNoMcpDerived(tx, [], actor);
     await permit(tx, actor, mutation.tableId, 'table.row.read');
     if (mutation.kind !== 'restore') await permit(tx, actor, mutation.tableId, `table.row.${mutation.kind}`);
+    if (
+      mutation.kind !== 'create' &&
+      (await isTasksTable(tx, mutation.tableId)) &&
+      !(await privateTaskVisible(tx, await viewerMembershipId(tx, actor), mutation.tableId, mutation.recordId))
+    )
+      throw new AccessDenied();
     if (actor.kind === 'agent' && !hooks.admitMutation) throw new AccessDenied();
     await hooks.admitMutation?.(tx, actor, mutation);
     return writeRecord(
@@ -467,10 +500,19 @@ export function createTableService(
     return authorized(workspaceId, principal, async (tx, actor) => {
       const generation = await activeFor(tx, actor, request.tableId);
       if (generation.revision !== request.revision) throw new store.GenerationError('stale-generation');
+      const predicates: string[] = [];
+      const parameters: unknown[] = [];
+      if ((await isTasksTable(tx, request.tableId)) && (await privateTasksInstalled(tx))) {
+        const membershipId = await viewerMembershipId(tx, actor);
+        parameters.push(request.tableId, membershipId);
+        predicates.push(
+          `NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_private_tasks')} pt WHERE pt.table_id=$1 AND pt.row_id=id AND ($2::uuid IS NULL OR pt.owner_membership_id<>$2))`,
+        );
+      }
       const page = await queryPage(tx, generation, request.query, {
         fields: generation.definition.fields,
-        predicates: [],
-        parameters: [],
+        predicates,
+        parameters,
       });
       return { ...page, records: await marked(tx, actor, page.records) };
     });
@@ -491,6 +533,11 @@ export function createTableService(
       .parse(input);
     return authorized(workspaceId, principal, async (tx, actor) => {
       await permit(tx, actor, request.tableId, 'table.row.read');
+      if (
+        (await isTasksTable(tx, request.tableId)) &&
+        !(await privateTaskVisible(tx, await viewerMembershipId(tx, actor), request.tableId, request.recordId))
+      )
+        throw new AccessDenied();
       const rows = await tx.client.query(
         `SELECT id,token,actor,operation,field_ids,outcome,created_at,recoverable_until,CASE WHEN recoverable_until>clock_timestamp() THEN values ELSE NULL END AS values,CASE WHEN recoverable_until>clock_timestamp() THEN before_values ELSE NULL END AS before_values FROM ${table(tx, 'tf_table_row_history')} WHERE table_id=$1 AND row_id=$2 AND ($3::uuid IS NULL OR id>$3) ORDER BY id LIMIT $4`,
         [request.tableId, request.recordId, request.after ?? null, request.limit],
