@@ -313,6 +313,17 @@ test('providers name environment variables, never secrets', () => {
     }),
     /^providers\.foundry: /,
   );
+  rejects(
+    catalog([model(routes('my-copilot'))], {
+      providers: { 'my-copilot': { type: 'github-copilot', endpointEnv: 'COPILOT_URL' } },
+    }),
+    /^providers\.my-copilot\.endpointEnv: Provider type "github-copilot" uses the GitHub Copilot endpoint/,
+  );
+  assert.deepEqual(problems(catalog([model({ ...routes('github-copilot'), default: true, roles: ['fallback'] })])), []);
+  rejects(
+    catalog([model({ ...routes('github-copilot'), capabilities: { api: 'responses' } })]),
+    /^models\.0\.capabilities\.api: Provider type github-copilot does not support this API/,
+  );
 });
 
 test('pricing needs a base rate and unambiguous tiers', () => {

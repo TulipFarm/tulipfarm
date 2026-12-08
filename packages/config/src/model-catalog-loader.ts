@@ -159,13 +159,13 @@ export function modelCatalogEnvNames(catalog: ModelCatalogFile): readonly string
     .filter(key => !isPlanProvider(key))
     .flatMap(key => {
       const provider = providerOf(catalog, key);
-      return [provider.apiKeyEnv, provider.endpointEnv];
+      return [provider.apiKeyEnv, provider.endpointEnv].filter(Boolean);
     });
 }
 
 const publicPrefix = /^(VITE_|NEXT_PUBLIC_|PUBLIC_)/;
 const builtInModelVariable =
-  /^(VITE_|NEXT_PUBLIC_|PUBLIC_)(MODEL_|AZURE_FOUNDRY_|ANTHROPIC_API_KEY|OPENAI_API_KEY|XAI_API_KEY|GEMINI_API_KEY)/;
+  /^(VITE_|NEXT_PUBLIC_|PUBLIC_)(MODEL_|AZURE_FOUNDRY_|ANTHROPIC_API_KEY|OPENAI_API_KEY|XAI_API_KEY|GEMINI_API_KEY|GITHUB_COPILOT_TOKEN)/;
 
 const servedCatalogs = new WeakMap<ModelCatalogFile, Map<string, ServedModelCatalog>>();
 
@@ -210,7 +210,7 @@ export function loadModelCatalog(env: Env = process.env): ServedModelCatalog {
         continue;
       }
       const endpointRequired = provider.type === 'azure' || provider.type === 'openai-compatible';
-      const configured = value(env, provider.endpointEnv);
+      const configured = provider.endpointEnv ? value(env, provider.endpointEnv) : undefined;
       needed.push(endpointRequired ? `${provider.apiKeyEnv} and ${provider.endpointEnv}` : provider.apiKeyEnv);
       if (!value(env, provider.apiKeyEnv) || (endpointRequired && !configured)) continue;
       const where = `${at}.routes.${index}: ${provider.endpointEnv}`;
