@@ -11,6 +11,7 @@ import {
   browserOpenSchema,
   browserLoadLoginSchema,
   browserSiteStateRequestSchema,
+  browserSiteStateSchema,
   browserSessionIdSchema,
   browserTypeSecretSchema,
 } from '@tulipfarm/browser/contracts';
@@ -138,6 +139,14 @@ export function createBrowserHostServer(host: BrowserHost, token: string): Serve
           response,
           200,
           await host.loadLogin(sessionId, parse(browserLoadLoginSchema, await readJson(request, maxLoginBody))),
+        );
+      case 'GET storage-state':
+        return send(response, 200, await host.storageState(sessionId));
+      case 'POST storage-state':
+        return send(
+          response,
+          200,
+          await host.loadStorageState(sessionId, parse(browserSiteStateSchema, await readJson(request, maxLoginBody))),
         );
       case 'POST site-state': {
         const { site } = parse(browserSiteStateRequestSchema, await readJson(request));

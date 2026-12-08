@@ -18,6 +18,10 @@
     "./login-contracts": {
       "types": "./dist/login-contracts.d.ts",
       "default": "./dist/login-contracts.js"
+    },
+    "./task-state": {
+      "types": "./dist/task-state.d.ts",
+      "default": "./dist/task-state.js"
     }
   },
   "scripts": {

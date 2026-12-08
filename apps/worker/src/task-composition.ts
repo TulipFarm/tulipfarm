@@ -30,6 +30,7 @@ import type { SkillClient } from '@tulipfarm/workflow-snippets/skill-protocol';
 import { secretsServices, taskBrowserSecrets, taskSecretsAccess } from './secrets-composition.ts';
 import { browserSessionId, createBrowserHostClient } from '@tulipfarm/browser';
 import { createBrowserLogins } from '@tulipfarm/browser/logins';
+import { createTaskBrowserState } from '@tulipfarm/browser/task-state';
 import { browserHostConfiguration } from '@tulipfarm/config/browser-host';
 import { browserHost as extensionBrowserHost } from '@tulipfarm/extensions';
 import { integrationCredentialKeyring } from '@tulipfarm/integrations';
@@ -60,6 +61,22 @@ export function createTaskComposition(
   const secrets = secretsServices(runtime);
   const browserHost = extensionBrowserHost() ?? browserHostConfiguration();
   const browserLogins = createBrowserLogins({ runtime, keyring: () => integrationCredentialKeyring() });
+  const taskBrowserState = createTaskBrowserState({ runtime, keyring: () => integrationCredentialKeyring() });
+  async function assignedRowForTask(workspaceId: string, taskId: string) {
+    return runtime.transaction(workspaceId, commonCompatibility, async tx => {
+      const row = await tx.client.query<{
+        table_id: string;
+        row_id: string;
+        sponsor_membership_id: string;
+      }>(
+        `SELECT table_id, row_id, sponsor_membership_id
+         FROM ${qualified(tx.schema, 'tf_row_assignments')}
+         WHERE current_task_id = $1`,
+        [taskId],
+      );
+      return row.rows[0] ?? null;
+    });
+  }
   const browser: TaskBrowser | undefined = browserHost
     ? {
         client: createBrowserHostClient(browserHost),
@@ -69,6 +86,17 @@ export function createTaskComposition(
         loadLogin: async ({ workspaceId, actor, sessionId, loginId }) => {
           const login = await browserLogins.use(workspaceId, actor, loginId);
           await browser!.client.loadLogin(sessionId, { id: login.id, site: login.site, state: login.state });
+        },
+        loadTaskState: async ({ workspaceId, taskId, sessionId }) => {
+          if (!taskBrowserState.enabled()) return;
+          const assigned = await assignedRowForTask(workspaceId, taskId);
+          if (!assigned) return;
+          const saved = await taskBrowserState.load(workspaceId, {
+            tableId: assigned.table_id,
+            rowId: assigned.row_id,
+            sponsorMembershipId: assigned.sponsor_membership_id,
+          });
+          if (saved) await browser!.client.loadStorageState(sessionId, saved);
         },
       }
     : undefined;
@@ -131,6 +159,18 @@ export function createTaskComposition(
           );
           return row.rows[0]?.owner_user_id;
         }),
+      saveTaskState: async () => {
+        if (!taskBrowserState.enabled()) return;
+        const assigned = await assignedRowForTask(workspaceId, taskId);
+        if (!assigned) return;
+        const snapshot = await browser.client.storageState(sessionId);
+        await taskBrowserState.save(workspaceId, {
+          tableId: assigned.table_id,
+          rowId: assigned.row_id,
+          sponsorMembershipId: assigned.sponsor_membership_id,
+          state: snapshot,
+        });
+      },
     });
     await browser.meter?.({ workspaceId, taskId, sessionId })?.end();
   }
