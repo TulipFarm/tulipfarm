@@ -79,6 +79,7 @@ import { skillImportInputSchema, skillImportSelectionSchema } from './skill-impo
 import { SkillPackageError } from './skill-package-contracts.ts';
 import { agentCompatibility, currentActivation, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { markTaskPrivate } from '@tulipfarm/tables/task-privacy';
+import { recordTaskOrigin } from '@tulipfarm/tables/task-origin';
 import { createRowWork } from './row-work.ts';
 import { TaskReminderError, tasksTableId } from './task-reminders.ts';
 import {
@@ -3950,6 +3951,12 @@ export function createChatTools(
                   ownerMembershipId: actor.membershipId,
                   originConversationId: context.origin.conversationId,
                 });
+              await recordTaskOrigin(tx, {
+                tableId: tasks.tableId,
+                rowId,
+                conversationId: context.origin.conversationId,
+                creatorMembershipId: actor.membershipId,
+              });
             }
             return record && number !== null ? formatTaskKey(number) : null;
           });

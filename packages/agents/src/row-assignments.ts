@@ -4,6 +4,7 @@ import { AccessDenied, definitionGrantPredicate, requireTablePermission } from '
 import { activeGeneration, readRecord, writeRunState } from '@tulipfarm/tables/store';
 import { taskFields, type RunState } from '@tulipfarm/tables/tasks-table';
 import { privateTasksInstalled } from '@tulipfarm/tables/task-privacy';
+import { enqueueTaskOriginUpdate } from '@tulipfarm/tables/task-origin';
 import type { TableDefinition, TableValues } from '@tulipfarm/tables/definition';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { lockTask } from './task-approval-gate.ts';
@@ -529,9 +530,28 @@ export function createRowAssignments(options: {
             [row.table_id, row.row_id, parsed.wakeAt],
           );
         await syncRunState(tx, row.table_id, row.row_id, state);
-        if (state === 'waiting') await notifySponsor(tx, row, 'waiting', taskId, reason ?? 'Waiting for a person');
-        if (state === 'done' || state === 'failed')
+        if (state === 'waiting') {
+          const summary = visibleNote || reason || 'Waiting for a person';
+          await notifySponsor(tx, row, 'waiting', taskId, reason ?? 'Waiting for a person');
+          await enqueueTaskOriginUpdate(tx, {
+            tableId: row.table_id,
+            rowId: row.row_id,
+            milestone: 'waiting',
+            sourceId: taskId,
+            summary,
+          });
+        }
+        if (state === 'done' || state === 'failed') {
+          const summary = visibleNote || (state === 'done' ? 'Done' : (reason ?? 'Failed'));
           await notifySponsor(tx, row, 'finished', taskId, state === 'done' ? 'Done' : (reason ?? 'Failed'));
+          await enqueueTaskOriginUpdate(tx, {
+            tableId: row.table_id,
+            rowId: row.row_id,
+            milestone: state,
+            sourceId: taskId,
+            summary,
+          });
+        }
       }
       return { stops, installed: true };
     });
@@ -727,15 +747,30 @@ export function createRowAssignments(options: {
           `UPDATE ${relation(tx, 'tf_row_assignments')} SET current_task_id=$3,updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2 AND current_task_id IS NULL`,
           [claimed.tableId, claimed.rowId, taskId],
         );
+        await enqueueTaskOriginUpdate(tx, {
+          tableId: claimed.tableId,
+          rowId: claimed.rowId,
+          milestone: 'working',
+          sourceId: taskId,
+          summary: 'Started working',
+        });
         return;
       }
       if (current.generation !== claimed.generation || current.run_state !== 'working') return;
+      const failureId = randomUUID();
       await tx.client.query(
         `UPDATE ${relation(tx, 'tf_row_assignments')} SET run_state='waiting',reason=$3,updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
         [claimed.tableId, claimed.rowId, failure ?? 'The run could not start'],
       );
       await syncRunState(tx, claimed.tableId, claimed.rowId, 'waiting');
-      await notifySponsor(tx, current, 'waiting', randomUUID(), failure ?? 'The run could not start');
+      await notifySponsor(tx, current, 'waiting', failureId, failure ?? 'The run could not start');
+      await enqueueTaskOriginUpdate(tx, {
+        tableId: claimed.tableId,
+        rowId: claimed.rowId,
+        milestone: 'waiting',
+        sourceId: failureId,
+        summary: failure ?? 'The run could not start',
+      });
     });
   }
 
