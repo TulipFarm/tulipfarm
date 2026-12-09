@@ -38,6 +38,16 @@ export function shellRead(method, path, workspace) {
         preferences: [],
       },
     };
+  if (path.endsWith('/coach'))
+    return {
+      json: {
+        mode: 'quiet',
+        progress: { completed: 0, total: 0 },
+        starter: [],
+        card: null,
+        signals: { signedInWithGoogle: false, emailDomainKind: 'business' },
+      },
+    };
   if (path.endsWith('/conversations/pinned')) return { json: { chats: [] } };
   if (path.endsWith('/agents/recent')) return { json: [] };
   if (path.endsWith('/recommendations') || path.endsWith('/recommendations/events'))

@@ -45,6 +45,16 @@ export function workspaceShellReads(workspaceId) {
         preferences: [],
       },
     ],
+    [
+      `${base}/coach`,
+      {
+        mode: 'quiet',
+        progress: { completed: 0, total: 0 },
+        starter: [],
+        card: null,
+        signals: { signedInWithGoogle: false, emailDomainKind: 'business' },
+      },
+    ],
   ];
 }
 
