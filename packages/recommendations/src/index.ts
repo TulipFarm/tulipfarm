@@ -13,6 +13,8 @@ import {
 import { fallbackRecommendations } from './rules.ts';
 
 export * from './contracts.ts';
+export * from './coach-contracts.ts';
+export * from './coach.ts';
 export * from './rules.ts';
 export * from './context.ts';
 

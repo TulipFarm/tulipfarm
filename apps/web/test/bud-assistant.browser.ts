@@ -434,6 +434,7 @@ test(
       await page.emulateMedia({ colorScheme: 'light' });
       await page.keyboard.press('Escape');
       await page.getByRole('dialog').waitFor({ state: 'hidden' });
+      await page.setViewportSize({ width: 1440, height: 1000 });
       const pageInput = page.getByRole('textbox', { name: 'Search chat titles', exact: true });
       await pageInput.fill('I am still typing');
       state.nudge = {
@@ -452,6 +453,11 @@ test(
       );
       await pageInput.evaluate(element => element.blur());
       await page.getByRole('region', { name: 'Bud suggestion' }).waitFor();
+      assert.equal(
+        await dock.getByRole('region', { name: 'Bud suggestion' }).count(),
+        0,
+        'proactive suggestion renders in the sidebar rather than beside the Bud launcher',
+      );
       assert.equal(await page.getByRole('dialog').count(), 0, 'the question never opens chat by itself');
       await shot('bud-nudge');
       await page.getByRole('button', { name: 'Dismiss', exact: true }).click();

@@ -1,0 +1,1277 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import {
+  currentMember,
+  definitionGrantPredicate,
+  humanTableGrantPredicate,
+  lockAuthorization,
+  type AuthorizationTransaction,
+  type HumanActor,
+} from '@tulipfarm/access';
+import {
+  PersonalMemoryUnavailable,
+  readPersonalMemory,
+  replacePersonalMemory,
+} from '@tulipfarm/conversations/personal-memory';
+import { readableWorkflow } from '@tulipfarm/workflows/authorization';
+import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import {
+  recommendationCompatibility,
+  recommendationEventChannel,
+  recordRecommendationChange,
+} from '@tulipfarm/workspace-storage/recommendations';
+import {
+  coachCardSchema,
+  coachStateSchema,
+  type CoachBrand,
+  type CoachCard,
+  type CoachChoice,
+  type CoachSignals,
+  type CoachState,
+  type CoachStep,
+  type CoachTopic,
+  type CoachVisual,
+} from './coach-contracts.ts';
+import type { Recommendation } from './contracts.ts';
+import { readSavedRecommendations } from './index.ts';
+
+type CoachTransaction = AuthorizationTransaction & { workspaceId: string; commonVersion: number };
+
+const personalEmailDomains = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'msn.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'yahoo.com',
+  'ymail.com',
+  'proton.me',
+  'protonmail.com',
+  'fastmail.com',
+  'hey.com',
+  'aol.com',
+]);
+
+export type CoachDirection = 'engineering' | 'marketing' | 'support' | 'operations';
+
+export type CoachAgentSnapshot = {
+  id: string;
+  name: string;
+  instructions: string;
+  hasSlackBinding: boolean;
+  hasSchedule: boolean;
+};
+
+export type CoachEntitySnapshot = {
+  id: string;
+  name: string;
+};
+
+export type CoachSynthesisInput = {
+  signals: CoachSignals;
+  bubblesEnabled: boolean;
+  snoozed: boolean;
+  dismissedFingerprints: ReadonlySet<string>;
+  answeredFingerprints: ReadonlySet<string>;
+  google: { gmail: boolean; calendar: boolean; drive: boolean };
+  hasSlack: boolean;
+  hasGitHub: boolean;
+  hasKnowledge: boolean;
+  hasFiles: boolean;
+  hasTeammates: boolean;
+  memoryText: string;
+  agents: readonly CoachAgentSnapshot[];
+  tables: readonly CoachEntitySnapshot[];
+  workflows: readonly CoachEntitySnapshot[];
+  savedRecommendations: readonly Recommendation[];
+};
+
+const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+export const starterCollapsedFingerprint = hash(['coach:starter-collapsed:v1']);
+
+export function classifyEmailDomain(email: string | null | undefined): 'business' | 'personal' {
+  if (!email) return 'business';
+  const at = email.lastIndexOf('@');
+  if (at === -1) return 'business';
+  const domain = email
+    .slice(at + 1)
+    .trim()
+    .toLowerCase();
+  if (!domain) return 'business';
+  return personalEmailDomains.has(domain) ? 'personal' : 'business';
+}
+
+const ticketAgentPattern =
+  /\b(ticket|support|triage|alert|incident|helpdesk|issue|bug|inbox|lead|escalation|oncall)\b/i;
+const engineeringPattern =
+  /\b(engineer|engineering|github|pr|pull request|deploy|code|bug|sprint|repo|ci|incident|release|dev)\b/i;
+const marketingPattern =
+  /\b(marketing|campaign|content|seo|growth|launch|newsletter|social|blog|competitor|brand|copy)\b/i;
+const supportPattern = /\b(support|ticket|customer|helpdesk|onboarding|crm|sla|escalation|triage|churn)\b/i;
+const opsPattern =
+  /\b(ops|operations|finance|invoice|procurement|vendor|compliance|founder|executive|leadership|calendar)\b/i;
+
+export function inferCoachDirection(input: {
+  memoryText: string;
+  agents: readonly CoachAgentSnapshot[];
+  tables: readonly CoachEntitySnapshot[];
+  workflows: readonly CoachEntitySnapshot[];
+  hasGitHub: boolean;
+}): CoachDirection | null {
+  const corpus = [
+    input.memoryText,
+    ...input.agents.map(agent => `${agent.name} ${agent.instructions}`),
+    ...input.tables.map(table => table.name),
+    ...input.workflows.map(workflow => workflow.name),
+  ].join('\n');
+
+  const scores: Record<CoachDirection, number> = {
+    engineering: (input.hasGitHub ? 2 : 0) + (engineeringPattern.test(corpus) ? 3 : 0),
+    marketing: marketingPattern.test(corpus) ? 3 : 0,
+    support: supportPattern.test(corpus) ? 3 : 0,
+    operations: opsPattern.test(corpus) ? 2 : 0,
+  };
+
+  let best: CoachDirection | null = null;
+  let bestScore = 0;
+  for (const direction of ['engineering', 'marketing', 'support', 'operations'] as const) {
+    if (scores[direction] > bestScore) {
+      best = direction;
+      bestScore = scores[direction];
+    }
+  }
+  return best;
+}
+
+function makeCard(data: Omit<CoachCard, 'fingerprint'> & { facts: unknown }): CoachCard {
+  const { facts, ...rest } = data;
+  return coachCardSchema.parse({
+    ...rest,
+    fingerprint: hash([rest.id, facts]),
+  });
+}
+
+function missingGoogleChoices(google: CoachSynthesisInput['google']): CoachChoice[] {
+  const choices: CoachChoice[] = [];
+  if (!google.gmail) {
+    choices.push({
+      id: 'connect-gmail',
+      label: 'Connect Gmail',
+      description: 'Triage priority threads, follow-ups, and draft replies.',
+      visual: 'inbox',
+      brands: ['gmail'],
+      action: { kind: 'connect', provider: 'google', googleApp: 'gmail' },
+    });
+  }
+  if (!google.calendar) {
+    choices.push({
+      id: 'connect-calendar',
+      label: 'Connect Google Calendar',
+      description: 'Prepare meeting briefs and catch scheduling conflicts.',
+      visual: 'google',
+      brands: ['google-calendar'],
+      action: { kind: 'connect', provider: 'google', googleApp: 'calendar' },
+    });
+  }
+  if (!google.drive) {
+    choices.push({
+      id: 'connect-drive',
+      label: 'Connect Google Drive',
+      description: 'Search docs, specs, and sheets right inside your workspace.',
+      visual: 'knowledge',
+      brands: ['google-drive'],
+      action: { kind: 'connect', provider: 'google', googleApp: 'drive' },
+    });
+  }
+  return choices;
+}
+
+function starterBuildChoices(direction: CoachDirection | null): CoachChoice[] {
+  if (direction === 'engineering') {
+    return [
+      {
+        id: 'build-eng-triage',
+        label: 'Bug & PR triage agent',
+        description: 'Classify incoming issues and summarize release blockers.',
+        visual: 'code',
+        brands: ['github'],
+        action: {
+          kind: 'prompt',
+          prompt:
+            'Help me create an engineering triage agent that tracks open bugs and PR blockers, and propose the setup for my review.',
+        },
+      },
+      {
+        id: 'build-eng-table',
+        label: 'Release & incident tracker',
+        description: 'A structured table for incidents, owners, and ship status.',
+        visual: 'table',
+        action: {
+          kind: 'prompt',
+          prompt: 'Create a structured table to track releases, owners, target dates, and open blockers.',
+        },
+      },
+      {
+        id: 'build-eng-workflow',
+        label: 'Daily engineering standup brief',
+        description: 'Automated morning digest of active work and blockers.',
+        visual: 'workflow',
+        action: {
+          kind: 'prompt',
+          prompt: 'Design a recurring weekday engineering standup summary workflow I can review and enable.',
+        },
+      },
+    ];
+  }
+  if (direction === 'marketing') {
+    return [
+      {
+        id: 'build-mkt-table',
+        label: 'Campaign & launch tracker',
+        description: 'Track launches, channels, owners, and key milestones.',
+        visual: 'table',
+        action: {
+          kind: 'prompt',
+          prompt: 'Create a marketing campaign tracker table with channel, launch date, owner, status, and goal.',
+        },
+      },
+      {
+        id: 'build-mkt-agent',
+        label: 'Content & research agent',
+        description: 'Draft launch copy and monitor competitor positioning.',
+        visual: 'agent',
+        action: {
+          kind: 'prompt',
+          prompt: 'Help me create a marketing research and content agent grounded in our brand and docs.',
+        },
+      },
+      {
+        id: 'build-mkt-workflow',
+        label: 'Weekly marketing digest',
+        description: 'Summarize campaign updates and next-week priorities.',
+        visual: 'workflow',
+        action: {
+          kind: 'prompt',
+          prompt: 'Build a weekly marketing briefing workflow that summarizes active campaigns for review.',
+        },
+      },
+    ];
+  }
+  return [
+    {
+      id: 'build-support-agent',
+      label: 'Support & ticket agent',
+      description: 'Triage incoming requests and route urgent updates.',
+      visual: 'agent',
+      brands: ['slack'],
+      action: {
+        kind: 'prompt',
+        prompt: 'Help me set up a support ticket triage agent that categorizes issues and flags urgent escalations.',
+      },
+    },
+    {
+      id: 'build-ops-table',
+      label: 'Live operations tracker',
+      description: 'Structure accounts, requests, or tasks in a live table.',
+      visual: 'table',
+      action: {
+        kind: 'prompt',
+        prompt: 'Create a structured table to track our active customer requests, status, priority, and owner.',
+      },
+    },
+    {
+      id: 'build-brief-workflow',
+      label: 'Morning action briefing',
+      description: 'Start each day with priorities from your real workspace.',
+      visual: 'workflow',
+      action: {
+        kind: 'prompt',
+        prompt: 'Create a morning briefing workflow that pulls together my top priorities and pending items.',
+      },
+    },
+  ];
+}
+
+function buildStarterSteps(input: CoachSynthesisInput, direction: CoachDirection | null): CoachStep[] {
+  const anyGoogle = input.google.gmail || input.google.calendar || input.google.drive;
+  const anyIntegration = anyGoogle || input.hasSlack || input.hasGitHub;
+  const unwiredAgent =
+    input.agents.find(agent => ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding) ??
+    input.agents.find(agent => !agent.hasSlackBinding);
+
+  const steps: CoachStep[] = [];
+
+  if (input.signals.signedInWithGoogle) {
+    const remainingGoogle = missingGoogleChoices(input.google);
+    steps.push({
+      id: 'starter-google',
+      label: anyGoogle ? 'Google Workspace connected' : 'Connect Gmail, Calendar & Drive',
+      completed: anyGoogle,
+      card: makeCard({
+        id: 'starter-google',
+        kind: 'action',
+        title: 'Connect your Google Workspace',
+        description: 'You signed in with Google — link Gmail, Calendar, or Drive so agents work on real context.',
+        visual: 'google',
+        brands: ['gmail', 'google-calendar', 'google-drive'],
+        ctaLabel: 'Choose apps',
+        choices:
+          remainingGoogle.length > 0
+            ? remainingGoogle
+            : missingGoogleChoices({ gmail: false, calendar: false, drive: false }),
+        facts: { google: input.google },
+      }),
+    });
+  } else {
+    steps.push({
+      id: 'starter-tools',
+      label: anyIntegration ? 'Workspace tools connected' : 'Connect your daily tools',
+      completed: anyIntegration,
+      card: makeCard({
+        id: 'starter-tools',
+        kind: 'action',
+        title: 'Connect your daily tools',
+        description: 'Give agents live context from Gmail, Slack, or GitHub instead of starting from scratch.',
+        visual: 'channels',
+        brands: ['gmail', 'slack', 'github'],
+        ctaLabel: 'Connect tools',
+        choices: [
+          {
+            id: 'connect-gmail',
+            label: 'Connect Gmail',
+            description: 'Read threads, summarize follow-ups, and draft replies.',
+            visual: 'inbox',
+            brands: ['gmail'],
+            action: { kind: 'connect', provider: 'google', googleApp: 'gmail' },
+          },
+          {
+            id: 'connect-slack',
+            label: 'Connect Slack',
+            description: 'Receive agent notifications and collaborate in channels.',
+            visual: 'channels',
+            brands: ['slack'],
+            action: { kind: 'connect', provider: 'slack' },
+          },
+          {
+            id: 'connect-github',
+            label: 'Connect GitHub',
+            description: 'Track PRs, issues, and repository activity directly.',
+            visual: 'code',
+            brands: ['github'],
+            action: { kind: 'connect', provider: 'github' },
+          },
+        ],
+        facts: { anyIntegration },
+      }),
+    });
+  }
+
+  if (unwiredAgent) {
+    steps.push({
+      id: 'starter-agent-slack',
+      label: `Connect ${unwiredAgent.name} to Slack`,
+      completed: unwiredAgent.hasSlackBinding,
+      card: makeCard({
+        id: 'starter-agent-slack',
+        kind: 'action',
+        title: `Set up Slack alerts for ${unwiredAgent.name}`,
+        description: input.hasSlack
+          ? `Route ${unwiredAgent.name} updates to a Slack channel so nothing gets missed.`
+          : `Connect Slack to let ${unwiredAgent.name} post alerts and respond in channels.`,
+        visual: 'channels',
+        brands: ['slack'],
+        ctaLabel: input.hasSlack ? 'Configure Slack' : 'Connect Slack',
+        action: input.hasSlack
+          ? { kind: 'open', destination: 'agents', entityId: unwiredAgent.id, tab: 'slack' }
+          : { kind: 'connect', provider: 'slack' },
+        facts: { agentId: unwiredAgent.id, hasSlack: input.hasSlack, hasSlackBinding: unwiredAgent.hasSlackBinding },
+      }),
+    });
+  } else if (direction === 'engineering' || input.hasGitHub) {
+    steps.push({
+      id: 'starter-github',
+      label: input.hasGitHub ? 'GitHub connected' : 'Connect GitHub repositories',
+      completed: input.hasGitHub,
+      card: makeCard({
+        id: 'starter-github',
+        kind: 'action',
+        title: 'Connect GitHub repositories',
+        description: 'Link your repos so agents can track pull requests, issues, and releases.',
+        visual: 'code',
+        brands: ['github'],
+        ctaLabel: 'Connect GitHub',
+        action: { kind: 'connect', provider: 'github' },
+        facts: { hasGitHub: input.hasGitHub },
+      }),
+    });
+  } else if (input.signals.emailDomainKind === 'business' && !input.hasSlack) {
+    steps.push({
+      id: 'starter-slack',
+      label: 'Connect Slack workspace',
+      completed: input.hasSlack,
+      card: makeCard({
+        id: 'starter-slack',
+        kind: 'action',
+        title: 'Connect Slack for team alerts',
+        description: 'Let agents notify channels, handle mentions, and post summaries.',
+        visual: 'channels',
+        brands: ['slack'],
+        ctaLabel: 'Connect Slack',
+        action: { kind: 'connect', provider: 'slack' },
+        facts: { hasSlack: input.hasSlack },
+      }),
+    });
+  } else {
+    const grounded = input.hasKnowledge || input.hasFiles;
+    steps.push({
+      id: 'starter-knowledge',
+      label: grounded ? 'Workspace knowledge added' : 'Add docs or files',
+      completed: grounded,
+      card: makeCard({
+        id: 'starter-knowledge',
+        kind: 'action',
+        title: 'Ground agents in your docs',
+        description: 'Upload files or add knowledge sources so every answer reflects your real business.',
+        visual: 'knowledge',
+        brands: input.signals.signedInWithGoogle ? ['google-drive'] : [],
+        ctaLabel: 'Add knowledge',
+        choices: [
+          {
+            id: 'open-files',
+            label: 'Upload workspace files',
+            description: 'Drop PDFs, decks, specs, or CSVs to share with agents.',
+            visual: 'knowledge',
+            action: { kind: 'open', destination: 'files' },
+          },
+          {
+            id: 'open-knowledge',
+            label: 'Add a knowledge source',
+            description: 'Index notes, Drive folders, Slack channels, or repos.',
+            visual: 'knowledge',
+            brands: input.signals.signedInWithGoogle ? ['google-drive'] : [],
+            action: { kind: 'open', destination: 'knowledge' },
+          },
+        ],
+        facts: { grounded },
+      }),
+    });
+  }
+
+  const hasBuiltWork = input.agents.length > 0 || input.tables.length > 0 || input.workflows.length > 0;
+  steps.push({
+    id: 'starter-build',
+    label: hasBuiltWork ? 'First agent or tracker live' : 'Launch your first agent or tracker',
+    completed: hasBuiltWork,
+    card: makeCard({
+      id: 'starter-build',
+      kind: 'action',
+      title: 'Put TulipFarm to work',
+      description: 'Pick one real operational flow to stand up right now — no mock data or tours.',
+      visual: 'agent',
+      brands: [],
+      ctaLabel: 'Pick a flow',
+      choices: starterBuildChoices(direction),
+      facts: { hasBuiltWork, direction },
+    }),
+  });
+
+  if (input.signals.emailDomainKind === 'business' || input.hasTeammates) {
+    steps.push({
+      id: 'starter-team',
+      label: input.hasTeammates ? 'Team invited' : 'Invite a teammate',
+      completed: input.hasTeammates,
+      card: makeCard({
+        id: 'starter-team',
+        kind: 'action',
+        title: 'Bring your team in',
+        description: 'Share agents, tables, and approvals with your teammates under clear permissions.',
+        visual: 'team',
+        brands: [],
+        ctaLabel: 'Invite team',
+        action: { kind: 'open', destination: 'members' },
+        facts: { hasTeammates: input.hasTeammates },
+      }),
+    });
+  }
+
+  return steps.slice(0, 4);
+}
+
+function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDirection | null): CoachCard[] {
+  const candidates: CoachCard[] = [];
+
+  const priorityUnwiredAgent =
+    input.agents.find(agent => ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding) ??
+    input.agents.find(agent => !agent.hasSlackBinding);
+
+  if (priorityUnwiredAgent) {
+    const isTicketLike = ticketAgentPattern.test(priorityUnwiredAgent.name);
+    candidates.push(
+      makeCard({
+        id: `agent-slack-${priorityUnwiredAgent.id}`,
+        kind: 'action',
+        title: isTicketLike
+          ? `Set up Slack alerts for ${priorityUnwiredAgent.name}`
+          : `Connect ${priorityUnwiredAgent.name} to Slack`,
+        description: input.hasSlack
+          ? `Your ${priorityUnwiredAgent.name} agent isn't wired to Slack yet. Pick a channel for live notifications.`
+          : `You created ${priorityUnwiredAgent.name} — connect Slack so it can send real-time notifications.`,
+        visual: 'channels',
+        brands: ['slack'],
+        ctaLabel: input.hasSlack ? 'Set up Slack' : 'Connect Slack',
+        action: input.hasSlack
+          ? { kind: 'open', destination: 'agents', entityId: priorityUnwiredAgent.id, tab: 'slack' }
+          : undefined,
+        choices: input.hasSlack
+          ? undefined
+          : [
+              {
+                id: 'connect-slack-for-agent',
+                label: 'Connect Slack workspace',
+                description: `Install Slack to route ${priorityUnwiredAgent.name} updates into channels.`,
+                visual: 'channels',
+                brands: ['slack'],
+                action: { kind: 'connect', provider: 'slack' },
+              },
+              {
+                id: 'open-agent-slack-tab',
+                label: `Review ${priorityUnwiredAgent.name}`,
+                description: 'Inspect instructions, permissions, and triggers.',
+                visual: 'agent',
+                action: { kind: 'open', destination: 'agents', entityId: priorityUnwiredAgent.id, tab: 'slack' },
+              },
+            ],
+        facts: {
+          agentId: priorityUnwiredAgent.id,
+          hasSlack: input.hasSlack,
+          hasSlackBinding: priorityUnwiredAgent.hasSlackBinding,
+        },
+      }),
+    );
+  }
+
+  if (input.signals.signedInWithGoogle) {
+    const missingGoogle = missingGoogleChoices(input.google);
+    if (missingGoogle.length > 0) {
+      const someConnected = input.google.gmail || input.google.calendar || input.google.drive;
+      const missingBrands: CoachBrand[] = [
+        ...(input.google.gmail ? [] : (['gmail'] as const)),
+        ...(input.google.calendar ? [] : (['google-calendar'] as const)),
+        ...(input.google.drive ? [] : (['google-drive'] as const)),
+      ];
+      const names = missingGoogle.map(choice => choice.label.replace(/^Connect\s+/, ''));
+      const singleMissing = missingGoogle.length === 1 ? missingGoogle[0] : undefined;
+      candidates.push(
+        makeCard({
+          id: 'google-workspace-connect',
+          kind: 'action',
+          title: someConnected ? `Add ${names.join(' & ')}` : 'Connect Gmail, Calendar & Drive',
+          description: someConnected
+            ? 'Finish linking your Google apps so agents can connect emails, meetings, and docs.'
+            : 'Signed in with Google? Connect your apps in one click to start working on real data.',
+          visual: 'google',
+          brands: missingBrands,
+          ctaLabel: singleMissing ? singleMissing.label : 'Connect Google',
+          action: singleMissing ? singleMissing.action : undefined,
+          choices: singleMissing ? undefined : missingGoogle,
+          facts: { signedInWithGoogle: true, google: input.google },
+        }),
+      );
+    }
+  }
+
+  const unscheduledAgent = input.agents.find(agent => !agent.hasSchedule);
+  if (unscheduledAgent && input.workflows.length === 0) {
+    candidates.push(
+      makeCard({
+        id: `agent-trigger-${unscheduledAgent.id}`,
+        kind: 'action',
+        title: `Run ${unscheduledAgent.name} automatically`,
+        description: `Add a schedule or trigger so ${unscheduledAgent.name} works proactively without manual nudges.`,
+        visual: 'workflow',
+        brands: [],
+        ctaLabel: 'Add trigger',
+        action: { kind: 'open', destination: 'agents', entityId: unscheduledAgent.id, tab: 'triggers' },
+        facts: { agentId: unscheduledAgent.id, hasSchedule: false, workflows: input.workflows.length },
+      }),
+    );
+  }
+
+  if (!input.memoryText.trim() || !direction) {
+    candidates.push(
+      makeCard({
+        id: 'question-focus',
+        kind: 'question',
+        title: 'What are you focusing on first?',
+        description: 'Pick one so Bud tailors your agents, tables, and recommendations.',
+        visual: 'agent',
+        brands: [],
+        choices: [
+          {
+            id: 'focus-engineering',
+            label: 'Engineering & shipping',
+            action: {
+              kind: 'answer',
+              topic: 'focus',
+              value: 'Engineering, GitHub PRs, issue triage, and technical operations',
+            },
+          },
+          {
+            id: 'focus-marketing',
+            label: 'Marketing & growth',
+            action: {
+              kind: 'answer',
+              topic: 'focus',
+              value: 'Marketing campaigns, content, launches, and competitor research',
+            },
+          },
+          {
+            id: 'focus-support',
+            label: 'Support & ops',
+            action: {
+              kind: 'answer',
+              topic: 'focus',
+              value: 'Customer support tickets, Slack alerts, and operations trackers',
+            },
+          },
+          {
+            id: 'focus-leadership',
+            label: 'Founder & leadership',
+            action: {
+              kind: 'answer',
+              topic: 'focus',
+              value: 'Executive briefings, calendar prep, and cross-functional tracking',
+            },
+          },
+        ],
+        facts: { hasMemory: Boolean(input.memoryText.trim()), direction },
+      }),
+    );
+  }
+
+  if (direction === 'engineering' && !input.hasGitHub) {
+    candidates.push(
+      makeCard({
+        id: 'direction-eng-github',
+        kind: 'action',
+        title: 'Connect GitHub for PR & issue context',
+        description: 'Track pull requests, triage bugs, and automate release notes from your repositories.',
+        visual: 'code',
+        brands: ['github'],
+        ctaLabel: 'Connect GitHub',
+        action: { kind: 'connect', provider: 'github' },
+        facts: { direction, hasGitHub: false },
+      }),
+    );
+  }
+
+  if (direction === 'marketing' && !input.google.drive) {
+    candidates.push(
+      makeCard({
+        id: 'direction-mkt-drive',
+        kind: 'action',
+        title: 'Connect Google Drive for campaign docs',
+        description: 'Pull briefs, launch plans, and sheets directly into your marketing agents.',
+        visual: 'knowledge',
+        brands: ['google-drive'],
+        ctaLabel: 'Connect Drive',
+        action: { kind: 'connect', provider: 'google', googleApp: 'drive' },
+        facts: { direction, hasDrive: false },
+      }),
+    );
+  }
+
+  if ((direction === 'support' || direction === 'operations') && !input.hasSlack) {
+    candidates.push(
+      makeCard({
+        id: 'direction-ops-slack',
+        kind: 'action',
+        title: 'Connect Slack for live alerts',
+        description: 'Route ticket escalations, daily summaries, and approvals straight to Slack.',
+        visual: 'channels',
+        brands: ['slack'],
+        ctaLabel: 'Connect Slack',
+        action: { kind: 'connect', provider: 'slack' },
+        facts: { direction, hasSlack: false },
+      }),
+    );
+  }
+
+  const firstTable = input.tables[0];
+  if (firstTable && input.workflows.length === 0) {
+    candidates.push(
+      makeCard({
+        id: `table-automate-${firstTable.id}`,
+        kind: 'action',
+        title: `Automate updates for ${firstTable.name}`,
+        description: `Create a recurring check or alert workflow around your ${firstTable.name} table.`,
+        visual: 'table',
+        brands: input.hasSlack ? ['slack'] : [],
+        ctaLabel: 'Explore automations',
+        choices: [
+          {
+            id: 'table-digest',
+            label: `Weekly ${firstTable.name} digest`,
+            description: 'Summarize new and overdue rows for your team.',
+            visual: 'workflow',
+            action: {
+              kind: 'prompt',
+              prompt: `Build a weekly summary workflow for my "${firstTable.name}" table highlighting new, blocked, or overdue items.`,
+            },
+          },
+          {
+            id: 'table-open',
+            label: `Open ${firstTable.name}`,
+            description: 'Review columns, rows, and views directly.',
+            visual: 'table',
+            action: { kind: 'open', destination: 'tables', entityId: firstTable.id },
+          },
+        ],
+        facts: { tableId: firstTable.id, workflows: input.workflows.length },
+      }),
+    );
+  }
+
+  for (const item of input.savedRecommendations) {
+    if (item.kind !== 'prompt' || item.action.kind !== 'prompt') continue;
+    const visual: CoachVisual = item.brands.includes('github')
+      ? 'code'
+      : item.brands.includes('slack')
+        ? 'channels'
+        : item.brands.includes('gmail')
+          ? 'inbox'
+          : item.brands.includes('google-calendar')
+            ? 'google'
+            : 'agent';
+    candidates.push(
+      makeCard({
+        id: `rec-${item.id}`,
+        kind: 'action',
+        title: item.label.slice(0, 120),
+        description: 'Tailored from your live workspace context — click to run in chat.',
+        visual,
+        brands: item.brands,
+        ctaLabel: 'Run with Bud',
+        action: { kind: 'prompt', prompt: item.action.prompt },
+        facts: { id: item.id, label: item.label, facts: item.facts ?? '' },
+      }),
+    );
+  }
+
+  if (
+    input.memoryText.trim() &&
+    !/reply style|concise|detailed|bullet/i.test(input.memoryText) &&
+    input.agents.length + input.tables.length + input.workflows.length > 0
+  ) {
+    candidates.push(
+      makeCard({
+        id: 'question-reply-style',
+        kind: 'question',
+        title: 'How should Bud reply to you?',
+        description: 'Your preference saves to personal memory for every future response.',
+        visual: 'agent',
+        brands: [],
+        choices: [
+          {
+            id: 'style-concise',
+            label: 'Short bullets',
+            action: {
+              kind: 'answer',
+              topic: 'reply-style',
+              value: 'Keep replies concise with scannable bullet points and lead with the answer',
+            },
+          },
+          {
+            id: 'style-action',
+            label: 'Action-first drafts',
+            action: {
+              kind: 'answer',
+              topic: 'reply-style',
+              value: 'Lead with a ready-to-review draft or concrete next action before explaining',
+            },
+          },
+          {
+            id: 'style-detailed',
+            label: 'Full context',
+            action: {
+              kind: 'answer',
+              topic: 'reply-style',
+              value: 'Give thorough explanations with full supporting context and trade-offs',
+            },
+          },
+        ],
+        facts: { hasStyle: false },
+      }),
+    );
+  }
+
+  if (!input.hasKnowledge && !input.hasFiles) {
+    candidates.push(
+      makeCard({
+        id: 'add-workspace-knowledge',
+        kind: 'action',
+        title: 'Ground answers in your docs',
+        description: 'Upload specs, playbooks, or customer docs so every agent works from real context.',
+        visual: 'knowledge',
+        brands: [],
+        ctaLabel: 'Add docs',
+        choices: [
+          {
+            id: 'upload-files',
+            label: 'Upload files',
+            description: 'Add PDFs, docs, or spreadsheets directly.',
+            visual: 'knowledge',
+            action: { kind: 'open', destination: 'files' },
+          },
+          {
+            id: 'connect-knowledge',
+            label: 'Open Knowledge',
+            description: 'Create notes or index connected tools.',
+            visual: 'knowledge',
+            action: { kind: 'open', destination: 'knowledge' },
+          },
+        ],
+        facts: { hasKnowledge: false, hasFiles: false },
+      }),
+    );
+  }
+
+  if (input.signals.emailDomainKind === 'business' && !input.hasTeammates) {
+    candidates.push(
+      makeCard({
+        id: 'invite-teammate',
+        kind: 'action',
+        title: 'Invite a teammate',
+        description: 'Share agents, live tables, and review approvals with your team.',
+        visual: 'team',
+        brands: [],
+        ctaLabel: 'Invite team',
+        action: { kind: 'open', destination: 'members' },
+        facts: { hasTeammates: false },
+      }),
+    );
+  }
+
+  return candidates;
+}
+
+export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
+  if (!input.bubblesEnabled || input.snoozed) {
+    return coachStateSchema.parse({
+      mode: 'quiet',
+      progress: { completed: 0, total: 0 },
+      starter: [],
+      card: null,
+      signals: input.signals,
+    });
+  }
+
+  const direction = inferCoachDirection({
+    memoryText: input.memoryText,
+    agents: input.agents,
+    tables: input.tables,
+    workflows: input.workflows,
+    hasGitHub: input.hasGitHub,
+  });
+
+  const starter = buildStarterSteps(input, direction);
+  const completedCount = starter.filter(step => step.completed).length;
+  const starterCollapsed = input.dismissedFingerprints.has(starterCollapsedFingerprint);
+  const ongoingCandidates = buildOngoingCandidates(input, direction);
+  const nextCard =
+    ongoingCandidates.find(
+      candidate =>
+        !input.dismissedFingerprints.has(candidate.fingerprint) &&
+        !input.answeredFingerprints.has(candidate.fingerprint),
+    ) ?? null;
+
+  const starterThreshold = Math.min(3, starter.length);
+  const showStarter = starter.length > 0 && completedCount < starterThreshold && !starterCollapsed;
+
+  if (showStarter) {
+    return coachStateSchema.parse({
+      mode: 'starter',
+      progress: { completed: completedCount, total: starter.length },
+      starter,
+      card: nextCard,
+      signals: input.signals,
+    });
+  }
+
+  if (nextCard) {
+    return coachStateSchema.parse({
+      mode: 'ongoing',
+      progress: { completed: completedCount, total: starter.length },
+      starter,
+      card: nextCard,
+      signals: input.signals,
+    });
+  }
+
+  return coachStateSchema.parse({
+    mode: 'quiet',
+    progress: { completed: completedCount, total: starter.length },
+    starter,
+    card: null,
+    signals: input.signals,
+  });
+}
+
+async function notifyCoachChange(tx: AuthorizationTransaction, workspaceId: string, membershipId: string) {
+  await tx.client.query(
+    `SELECT pg_notify($1,json_build_object('workspaceId',$2::uuid,'membershipId',$3::uuid,
+    'version',COALESCE((SELECT generation FROM ${qualified(tx.schema, 'tf_recommendation_refresh')} WHERE membership_id=$3),0),'kind','changed')::text)`,
+    [recommendationEventChannel, workspaceId, membershipId],
+  );
+}
+
+const googleScopePrefix = 'https://www.googleapis.com/auth/';
+function hasGoogleScope(scopes: readonly string[], names: readonly string[]) {
+  return names.some(name => scopes.includes(`${googleScopePrefix}${name}`));
+}
+
+export async function readCoachState(
+  tx: CoachTransaction,
+  actor: HumanActor,
+  signals: CoachSignals,
+): Promise<CoachState> {
+  if (tx.commonVersion < recommendationCompatibility.minimum) {
+    return coachStateSchema.parse({
+      mode: 'quiet',
+      progress: { completed: 0, total: 0 },
+      starter: [],
+      card: null,
+      signals,
+    });
+  }
+
+  await lockAuthorization(tx);
+  const member = await currentMember(tx, actor);
+  const table = (name: string) => qualified(tx.schema, name);
+
+  const budRow = z
+    .object({
+      bubbles_enabled: z.boolean(),
+      snoozed_until: z.date().nullable(),
+    })
+    .optional()
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT bubbles_enabled, snoozed_until FROM ${table('tf_bud_state')} WHERE membership_id=$1`,
+          [actor.membershipId],
+        )
+      ).rows[0],
+    );
+
+  const bubblesEnabled = budRow?.bubbles_enabled ?? true;
+  const snoozed = budRow?.snoozed_until ? budRow.snoozed_until.getTime() > Date.now() : false;
+
+  if (!bubblesEnabled || snoozed) {
+    return coachStateSchema.parse({
+      mode: 'quiet',
+      progress: { completed: 0, total: 0 },
+      starter: [],
+      card: null,
+      signals,
+    });
+  }
+
+  const nudgeRows = z
+    .array(z.object({ fingerprint: z.string(), status: z.string() }))
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT fingerprint, status FROM ${table('tf_bud_nudges')} WHERE membership_id=$1 AND status IN ('dismissed','answered')`,
+          [actor.membershipId],
+        )
+      ).rows,
+    );
+  const dismissedFingerprints = new Set(
+    nudgeRows.filter(row => row.status === 'dismissed').map(row => row.fingerprint),
+  );
+  const answeredFingerprints = new Set(nudgeRows.filter(row => row.status === 'answered').map(row => row.fingerprint));
+
+  const googleRows = z
+    .array(z.object({ scopes: z.array(z.string()) }))
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT scopes FROM ${table('tf_google_integrations')} WHERE membership_id=$1 AND user_id=$2 AND status='connected' AND credential IS NOT NULL LIMIT 12`,
+          [actor.membershipId, actor.userId],
+        )
+      ).rows,
+    );
+  const allGoogleScopes = googleRows.flatMap(row => row.scopes);
+  const google = {
+    gmail:
+      hasGoogleScope(allGoogleScopes, ['gmail.modify', 'gmail.readonly']) ||
+      allGoogleScopes.includes('https://mail.google.com/'),
+    calendar: hasGoogleScope(allGoogleScopes, [
+      'calendar',
+      'calendar.readonly',
+      'calendar.events',
+      'calendar.events.readonly',
+    ]),
+    drive: hasGoogleScope(allGoogleScopes, ['drive', 'drive.readonly', 'documents', 'documents.readonly']),
+  };
+
+  const { found: hasSlack } = z.object({ found: z.boolean() }).parse(
+    (
+      await tx.client.query(
+        `SELECT EXISTS(
+          SELECT 1 FROM ${table('tf_slack_installations')} i
+          WHERE i.state='active' AND i.bot_credential IS NOT NULL
+            AND EXISTS (SELECT 1 FROM ${table('tf_slack_installation_grants')} g WHERE g.installation_id=i.id AND
+              (g.membership_id=$1 OR EXISTS(SELECT 1 FROM ${table('tf_member_teams')} mt WHERE mt.team_id=g.team_id AND mt.membership_id=$1)))
+        ) AS found`,
+        [actor.membershipId],
+      )
+    ).rows[0],
+  );
+
+  const { found: hasGitHub } = z.object({ found: z.boolean() }).parse(
+    (
+      await tx.client.query(
+        `SELECT (
+          EXISTS(
+            SELECT 1 FROM ${table('tf_github_accounts')}
+            WHERE owner_membership_id=$1 AND state='active' AND credential IS NOT NULL AND (expires_at IS NULL OR expires_at>now())
+          )
+          OR EXISTS(
+            SELECT 1 FROM ${table('tf_integrations')} c
+            WHERE c.enabled AND c.deleted_at IS NULL AND (
+              EXISTS(SELECT 1 FROM ${table('tf_integration_person_grants')} g WHERE g.integration_id=c.id AND g.membership_id=$1 AND g.permission='use')
+              OR EXISTS(SELECT 1 FROM ${table('tf_integration_grants')} g JOIN ${table('tf_member_teams')} mt ON mt.team_id=g.team_id WHERE g.integration_id=c.id AND mt.membership_id=$1 AND g.permission='use')
+            )
+          )
+        ) AS found`,
+        [actor.membershipId],
+      )
+    ).rows[0],
+  );
+
+  const {
+    has_knowledge: hasKnowledge,
+    has_files: hasFiles,
+    has_teammates: hasTeammates,
+  } = z.object({ has_knowledge: z.boolean(), has_files: z.boolean(), has_teammates: z.boolean() }).parse(
+    (
+      await tx.client.query(
+        `SELECT
+            EXISTS(SELECT 1 FROM ${table('tf_knowledge_sources')} WHERE owner_membership_id=$1 AND state='active') AS has_knowledge,
+            EXISTS(SELECT 1 FROM ${table('tf_files')} WHERE creator_membership_id=$1 AND kind='file' AND object_owner='files' AND ready AND trashed_at IS NULL AND deleting_at IS NULL) AS has_files,
+            EXISTS(
+              SELECT 1 FROM ${table('tf_memberships')} WHERE removed_at IS NULL AND id<>$1
+              UNION ALL
+              SELECT 1 FROM ${table('tf_invitations')} WHERE revoked_at IS NULL AND consumed_membership_id IS NULL AND expires_at>now()
+            ) AS has_teammates`,
+        [actor.membershipId],
+      )
+    ).rows[0],
+  );
+
+  const agentRows = z
+    .array(
+      z.object({
+        id: z.uuid(),
+        name: z.string(),
+        instructions: z.string(),
+        has_slack_binding: z.boolean(),
+        has_schedule: z.boolean(),
+      }),
+    )
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT a.id,
+            left(COALESCE(d.definition->>'name', a.display_name), 120) AS name,
+            left(COALESCE(d.definition->>'instructions', ''), 600) AS instructions,
+            EXISTS(
+              SELECT 1 FROM ${table('tf_slack_channel_attachments')} s
+              JOIN ${table('tf_slack_installations')} i ON i.id=s.installation_id AND i.generation=s.generation AND i.state='active'
+              WHERE s.agent_id=a.id
+            ) AS has_slack_binding,
+            EXISTS(
+              SELECT 1 FROM ${table('tf_agent_schedules')} sc
+              JOIN ${table('tf_agent_activations')} act ON act.id=sc.activation_id
+              WHERE act.agent_id=a.id AND act.revoked_at IS NULL AND sc.revoked_at IS NULL
+            ) AS has_schedule
+          FROM ${table('tf_agents')} a
+          LEFT JOIN LATERAL (
+            SELECT v.definition_revision FROM ${table('tf_agent_activations')} v
+            WHERE v.agent_id=a.id AND v.revoked_at IS NULL
+            ORDER BY v.activated_at DESC NULLS LAST, v.id DESC LIMIT 1
+          ) active ON true
+          LEFT JOIN ${table('tf_agent_definitions')} d ON d.agent_id=a.id AND d.revision=COALESCE(active.definition_revision, a.saved_revision)
+          WHERE a.enabled AND a.deleted_at IS NULL AND ${definitionGrantPredicate(tx, 'agent', 'a.id', '$1', "'read'")}
+          ORDER BY a.id DESC LIMIT 12`,
+          [actor.membershipId],
+        )
+      ).rows,
+    );
+
+  const tableGrant =
+    member.role === 'admin'
+      ? 'true'
+      : await humanTableGrantPredicate(tx, {
+          membershipId: '$1',
+          assetId: 'generation.table_id',
+          permissions: "ARRAY['table.row.read']::text[]",
+        });
+  const tableRows = z.array(z.object({ id: z.uuid(), name: z.string() })).parse(
+    (
+      await tx.client.query(
+        `SELECT generation.table_id AS id, left(COALESCE(generation.definition->>'label', 'Table'), 120) AS name
+          FROM ${table('tf_table_generations')} generation
+          JOIN ${table('tf_table_catalog')} c ON c.id=generation.table_id
+          WHERE generation.state='active' AND c.archived_at IS NULL AND ${tableGrant}
+          ORDER BY generation.table_id DESC LIMIT 12`,
+        member.role === 'admin' ? [] : [actor.membershipId],
+      )
+    ).rows,
+  );
+
+  const workflowRows = z.array(z.object({ id: z.uuid(), name: z.string() })).parse(
+    (
+      await tx.client.query(
+        `SELECT w.id, left(COALESCE(r.definition->>'name', 'Workflow'), 120) AS name
+          FROM ${table('tf_workflows')} w
+          JOIN ${table('tf_workflow_revisions')} r ON r.workflow_id=w.id AND r.id=w.active_revision
+          WHERE w.enabled AND w.archived_at IS NULL AND ${readableWorkflow(tx, 'w', '$1')}
+          ORDER BY w.id DESC LIMIT 12`,
+        [actor.membershipId],
+      )
+    ).rows,
+  );
+
+  const memory = await readPersonalMemory(tx, actor).catch((error: unknown) => {
+    if (error instanceof PersonalMemoryUnavailable) return undefined;
+    throw error;
+  });
+
+  const saved = await readSavedRecommendations(tx, actor.membershipId);
+  const savedRecommendations = saved.status === 'ready' ? saved.items : [];
+
+  return synthesizeCoachState({
+    signals,
+    bubblesEnabled,
+    snoozed,
+    dismissedFingerprints,
+    answeredFingerprints,
+    google,
+    hasSlack,
+    hasGitHub,
+    hasKnowledge,
+    hasFiles,
+    hasTeammates,
+    memoryText: memory?.content ?? '',
+    agents: agentRows.map(row => ({
+      id: row.id,
+      name: row.name,
+      instructions: row.instructions,
+      hasSlackBinding: row.has_slack_binding,
+      hasSchedule: row.has_schedule,
+    })),
+    tables: tableRows,
+    workflows: workflowRows,
+    savedRecommendations,
+  });
+}
+
+export async function dismissCoachCard(
+  tx: CoachTransaction,
+  actor: HumanActor,
+  input: { fingerprint: string; suggestionId: string },
+) {
+  await lockAuthorization(tx);
+  await currentMember(tx, actor);
+  await tx.client.query(
+    `INSERT INTO ${qualified(tx.schema, 'tf_bud_nudges')}(membership_id, fingerprint, suggestion_id, status)
+    VALUES ($1, $2, $3, 'dismissed')
+    ON CONFLICT (membership_id, fingerprint) DO UPDATE SET status='dismissed', suggestion_id=EXCLUDED.suggestion_id`,
+    [actor.membershipId, input.fingerprint, input.suggestionId],
+  );
+  await notifyCoachChange(tx, tx.workspaceId, actor.membershipId);
+}
+
+export async function snoozeCoach(tx: CoachTransaction, actor: HumanActor, hours: 4 | 24 | 48) {
+  await lockAuthorization(tx);
+  await currentMember(tx, actor);
+  const snoozedUntil = new Date(Date.now() + hours * 3_600_000).toISOString();
+  await tx.client.query(
+    `INSERT INTO ${qualified(tx.schema, 'tf_bud_state')}(membership_id, onboarding, snoozed_until)
+    VALUES ($1, 'ineligible', $2::timestamptz)
+    ON CONFLICT (membership_id) DO UPDATE SET snoozed_until=EXCLUDED.snoozed_until`,
+    [actor.membershipId, snoozedUntil],
+  );
+  await notifyCoachChange(tx, tx.workspaceId, actor.membershipId);
+}
+
+const topicLabels: Record<CoachTopic, string> = {
+  focus: 'Primary focus',
+  'reply-style': 'Reply style',
+  'workflow-goal': 'Workflow goal',
+};
+
+export async function answerCoachQuestion(
+  tx: CoachTransaction,
+  actor: HumanActor,
+  input: { fingerprint: string; suggestionId: string; topic: CoachTopic; value: string },
+) {
+  await lockAuthorization(tx);
+  await currentMember(tx, actor);
+  await tx.client.query(
+    `INSERT INTO ${qualified(tx.schema, 'tf_bud_nudges')}(membership_id, fingerprint, suggestion_id, status)
+    VALUES ($1, $2, $3, 'answered')
+    ON CONFLICT (membership_id, fingerprint) DO UPDATE SET status='answered', suggestion_id=EXCLUDED.suggestion_id`,
+    [actor.membershipId, input.fingerprint, input.suggestionId],
+  );
+  const memory = await readPersonalMemory(tx, actor).catch((error: unknown) => {
+    if (error instanceof PersonalMemoryUnavailable) return undefined;
+    throw error;
+  });
+  if (memory) {
+    const line = `- ${topicLabels[input.topic]}: ${input.value.trim()}`;
+    const existing = memory.content.trim();
+    if (!existing.includes(line)) {
+      const next = existing ? `${existing}\n${line}` : line;
+      await replacePersonalMemory(tx, actor, next, memory.revision).catch((error: unknown) => {
+        if (error instanceof PersonalMemoryUnavailable) return;
+        throw error;
+      });
+    }
+  }
+  await recordRecommendationChange(tx, {
+    id: randomUUID(),
+    kind: 'memory',
+    sourceId: actor.membershipId,
+    membershipIds: [actor.membershipId],
+    invalidate: false,
+  });
+  await notifyCoachChange(tx, tx.workspaceId, actor.membershipId);
+}
+
+export async function setCoachStarterCollapsed(tx: CoachTransaction, actor: HumanActor, collapsed: boolean) {
+  await lockAuthorization(tx);
+  await currentMember(tx, actor);
+  if (collapsed) {
+    await tx.client.query(
+      `INSERT INTO ${qualified(tx.schema, 'tf_bud_nudges')}(membership_id, fingerprint, suggestion_id, status)
+      VALUES ($1, $2, 'coach-starter-collapsed', 'dismissed')
+      ON CONFLICT (membership_id, fingerprint) DO UPDATE SET status='dismissed'`,
+      [actor.membershipId, starterCollapsedFingerprint],
+    );
+  } else {
+    await tx.client.query(
+      `DELETE FROM ${qualified(tx.schema, 'tf_bud_nudges')} WHERE membership_id=$1 AND fingerprint=$2`,
+      [actor.membershipId, starterCollapsedFingerprint],
+    );
+  }
+  await notifyCoachChange(tx, tx.workspaceId, actor.membershipId);
+}

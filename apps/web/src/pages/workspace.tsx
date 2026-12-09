@@ -97,6 +97,7 @@ import { PageChromeContext } from '@tulipfarm/sprout/page-header';
 import { ChatHeaderContext } from '@/features/chat/header-context';
 import { useOwnMembership } from '@/features/governance/queries';
 import { BudProvider } from '@/features/chat/bud-provider';
+import { SidebarCoach } from '@/features/coach/sidebar-coach';
 import { WorkspaceQueryProvider } from '@/lib/query';
 import { setAnalyticsWorkspace } from '@/lib/analytics';
 import { setFlagWorkspace, useFlag } from '@/lib/feature-flags';
@@ -897,7 +898,7 @@ function saveNavigationOpen(open: boolean) {
 }
 
 function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; backHref: string }) {
-  const { workspace } = workspaceRoute.useRouteContext();
+  const { workspace, membershipId } = workspaceRoute.useRouteContext();
   const { setOpenMobile } = useSidebar();
   const settingsMode = useSettingsMode();
   usePreloadSidebarCode(workspace.slug);
@@ -968,6 +969,9 @@ function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; bac
                 <PeopleItems />
                 <StandardNavItem page={settings} />
               </>
+            )}
+            {!settingsMode && workspace.status === 'ready' && membershipId && (
+              <SidebarCoach key={workspace.id} workspaceId={workspace.id} workspaceSlug={workspace.slug} />
             )}
             {creditsShown && workspace.status === 'ready' && (
               <SidebarMenuItem>
@@ -1227,6 +1231,91 @@ function WorkspaceShellContent() {
       });
     }
   }, [onCalendar]);
+  const budActive = workspace.status !== 'provisioning' && !(SidebarMockPage && workspace.slug === 'sidebar-mock');
+  const workspaceBody = (
+    <>
+      <WorkspaceNavigation onSearch={() => setSearchOpen(true)} backHref={lastWorkspaceHref} />
+      <main
+        id="workspace-main-content"
+        tabIndex={-1}
+        className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background focus:outline-none"
+      >
+        {workspaceStale && <ReconnectBanner showMessage={!onIntegrations} />}
+        {workspace.status === 'ready' && (
+          <ReauthorizationBanner key={workspace.id} workspaceId={workspace.id} slug={workspace.slug} />
+        )}
+        {membershipId && workspace.status === 'ready' && (
+          <CreditsBanner key={`credits-${workspace.id}`} workspaceId={workspace.id} slug={workspace.slug} />
+        )}
+        <header
+          aria-label="Workspace header"
+          className={`group/header @container flex h-(--sprout-bar-height) shrink-0 items-center gap-2 border-b px-3 ${onCalendar ? 'pointer-coarse:h-14' : ''}`}
+        >
+          <SidebarTrigger>
+            <SidebarLeftIcon size="md" aria-hidden="true" />
+          </SidebarTrigger>
+          <div ref={setHeaderElement} className="flex min-w-0 flex-1 items-center gap-2" />
+          <div ref={setActionsElement} className="flex shrink-0 items-center gap-2" />
+          {membershipId && workspace.status === 'ready' && currentPage !== members && (
+            <Suspense fallback={null}>
+              <InviteMembersPrompt
+                key={workspace.id}
+                userId={user.id}
+                workspaceId={workspace.id}
+                workspaceSlug={workspace.slug}
+              />
+            </Suspense>
+          )}
+          {!onCalendar && (
+            <span
+              title={workspace.name}
+              className="max-w-24 truncate text-xs text-muted-foreground md:hidden @max-xs:hidden max-sm:group-has-data-[slot=page-actions]/header:hidden"
+            >
+              {workspace.name}
+            </span>
+          )}
+        </header>
+        {workspace.status === 'provisioning' ? (
+          <Suspense fallback={null}>
+            <WorkspaceSetup key={workspace.slug} name={workspace.name} slug={workspace.slug} />
+          </Suspense>
+        ) : SidebarMockPage && workspace.slug === 'sidebar-mock' ? (
+          <Suspense fallback={<p role="status">Opening mock...</p>}>
+            <SidebarMockPage />
+          </Suspense>
+        ) : (
+          <div
+            data-scroll-restoration-id={workspacePageScroller}
+            data-viewport-content=""
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+          >
+            <Outlet />
+          </div>
+        )}
+      </main>
+      {searchUsed &&
+        (membershipId ? (
+          <WorkspaceSearchWithSecrets
+            open={searchOpen}
+            onOpenChange={setSearchOpen}
+            workspaceId={workspace.id}
+            workspaceSlug={workspace.slug}
+            workspaceReady={workspace.status === 'ready'}
+            onToggleSidebar={toggleSidebar}
+          />
+        ) : (
+          <WorkspaceSearchMount
+            open={searchOpen}
+            onOpenChange={setSearchOpen}
+            workspaceId={workspace.id}
+            workspaceSlug={workspace.slug}
+            workspaceReady={false}
+            secretsEnabled={false}
+            onToggleSidebar={toggleSidebar}
+          />
+        ))}
+    </>
+  );
   return (
     <TooltipProvider>
       {membershipId && workspace.status === 'ready' && (
@@ -1247,92 +1336,17 @@ function WorkspaceShellContent() {
                 }
           }
         >
-          <WorkspaceNavigation onSearch={() => setSearchOpen(true)} backHref={lastWorkspaceHref} />
-          <main
-            id="workspace-main-content"
-            tabIndex={-1}
-            className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background focus:outline-none"
-          >
-            {workspaceStale && <ReconnectBanner showMessage={!onIntegrations} />}
-            {workspace.status === 'ready' && (
-              <ReauthorizationBanner key={workspace.id} workspaceId={workspace.id} slug={workspace.slug} />
-            )}
-            {membershipId && workspace.status === 'ready' && (
-              <CreditsBanner key={`credits-${workspace.id}`} workspaceId={workspace.id} slug={workspace.slug} />
-            )}
-            <header
-              aria-label="Workspace header"
-              className={`group/header @container flex h-(--sprout-bar-height) shrink-0 items-center gap-2 border-b px-3 ${onCalendar ? 'pointer-coarse:h-14' : ''}`}
-            >
-              <SidebarTrigger>
-                <SidebarLeftIcon size="md" aria-hidden="true" />
-              </SidebarTrigger>
-              <div ref={setHeaderElement} className="flex min-w-0 flex-1 items-center gap-2" />
-              <div ref={setActionsElement} className="flex shrink-0 items-center gap-2" />
-              {membershipId && workspace.status === 'ready' && currentPage !== members && (
-                <Suspense fallback={null}>
-                  <InviteMembersPrompt
-                    key={workspace.id}
-                    userId={user.id}
-                    workspaceId={workspace.id}
-                    workspaceSlug={workspace.slug}
-                  />
-                </Suspense>
+          <PageChromeContext value={chrome}>
+            <ChatHeaderContext value={headerElement}>
+              {budActive ? (
+                <BudProvider key={workspace.id} headerActions={actionsElement}>
+                  {workspaceBody}
+                </BudProvider>
+              ) : (
+                workspaceBody
               )}
-              {!onCalendar && (
-                <span
-                  title={workspace.name}
-                  className="max-w-24 truncate text-xs text-muted-foreground md:hidden @max-xs:hidden max-sm:group-has-data-[slot=page-actions]/header:hidden"
-                >
-                  {workspace.name}
-                </span>
-              )}
-            </header>
-            <PageChromeContext value={chrome}>
-              <ChatHeaderContext value={headerElement}>
-                {workspace.status === 'provisioning' ? (
-                  <Suspense fallback={null}>
-                    <WorkspaceSetup key={workspace.slug} name={workspace.name} slug={workspace.slug} />
-                  </Suspense>
-                ) : SidebarMockPage && workspace.slug === 'sidebar-mock' ? (
-                  <Suspense fallback={<p role="status">Opening mock...</p>}>
-                    <SidebarMockPage />
-                  </Suspense>
-                ) : (
-                  <BudProvider key={workspace.id} headerActions={actionsElement}>
-                    <div
-                      data-scroll-restoration-id={workspacePageScroller}
-                      data-viewport-content=""
-                      className="flex min-h-0 flex-1 flex-col overflow-y-auto"
-                    >
-                      <Outlet />
-                    </div>
-                  </BudProvider>
-                )}
-              </ChatHeaderContext>
-            </PageChromeContext>
-          </main>
-          {searchUsed &&
-            (membershipId ? (
-              <WorkspaceSearchWithSecrets
-                open={searchOpen}
-                onOpenChange={setSearchOpen}
-                workspaceId={workspace.id}
-                workspaceSlug={workspace.slug}
-                workspaceReady={workspace.status === 'ready'}
-                onToggleSidebar={toggleSidebar}
-              />
-            ) : (
-              <WorkspaceSearchMount
-                open={searchOpen}
-                onOpenChange={setSearchOpen}
-                workspaceId={workspace.id}
-                workspaceSlug={workspace.slug}
-                workspaceReady={false}
-                secretsEnabled={false}
-                onToggleSidebar={toggleSidebar}
-              />
-            ))}
+            </ChatHeaderContext>
+          </PageChromeContext>
         </SidebarProvider>
       </div>
       <Toaster />

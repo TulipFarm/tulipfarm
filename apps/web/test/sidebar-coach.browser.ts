@@ -1,0 +1,361 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { chromium } from 'playwright';
+import { fallbackRecommendations } from '@tulipfarm/recommendations';
+import type { CoachState } from '@tulipfarm/recommendations/coach-contracts';
+import { chatCatalog } from './chat-catalog.fixture.ts';
+import { membership, credits } from './chat-query.fixture.ts';
+
+test(
+  'Sidebar coach renders dynamic starter, visual choice popover, entity deep-links, inline questions, and collapsed rail',
+  { timeout: 180000 },
+  async () => {
+    const port = Number(process.env.COACH_PORT ?? 5329);
+    const origin = `http://127.0.0.1:${port}`;
+    const vite = spawn(
+      process.execPath,
+      ['test/serve-built-app.ts', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+      {
+        cwd: new URL('..', import.meta.url),
+        stdio: 'ignore',
+      },
+    );
+    let browser;
+    try {
+      for (let attempt = 0; ; attempt++) {
+        if (
+          await fetch(origin).then(
+            response => response.ok,
+            () => false,
+          )
+        )
+          break;
+        assert.ok(attempt < 200 && vite.exitCode === null, 'Vite starts');
+        await delay(100);
+      }
+      browser = await chromium.launch({
+        headless: process.env.CHAT_BROWSER_HEADED !== '1',
+        args: ['--enable-unsafe-swiftshader'],
+      });
+      const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
+      page.setDefaultTimeout(15000);
+      const errors: string[] = [];
+      const coachCalls: { path: string; body: unknown }[] = [];
+      const googleBegins: string[] = [];
+      page.on('pageerror', error => errors.push(String(error)));
+
+      await page.addInitScript(() => {
+        const streams: EventTarget[] = [];
+        window.EventSource = class extends EventTarget {
+          readyState = 0;
+          url: string;
+          constructor(url: string | URL) {
+            super();
+            this.url = String(url);
+            streams.push(this);
+            setTimeout(() => {
+              if (this.readyState !== 2) {
+                this.readyState = 1;
+                this.dispatchEvent(new Event('open'));
+              }
+            }, 0);
+          }
+          close() {
+            this.readyState = 2;
+          }
+        } as unknown as typeof EventSource;
+        (window as unknown as Record<string, unknown>).coachEvent = (data: Record<string, unknown>) => {
+          for (const stream of streams) {
+            const s = stream as unknown as { readyState: number; url: string };
+            if (s.readyState === 1 && s.url.endsWith('/recommendations/events')) {
+              stream.dispatchEvent(new MessageEvent(String(data.kind), { data: JSON.stringify(data) }));
+            }
+          }
+        };
+      });
+
+      const workspace = {
+        id: randomUUID(),
+        slug: 'acme',
+        name: 'Acme',
+        status: 'ready',
+        createdAt: new Date().toISOString(),
+        soulCommit: 'a'.repeat(40),
+      };
+      const agentId = randomUUID();
+
+      const starterState: CoachState = {
+        mode: 'starter',
+        progress: { completed: 1, total: 3 },
+        starter: [
+          {
+            id: 'connect-google-workspace',
+            label: 'Connect your Google apps',
+            completed: false,
+            card: {
+              id: 'connect-google-workspace',
+              fingerprint: '1'.repeat(64),
+              kind: 'action',
+              title: 'Connect your Google Workspace',
+              description: 'Pick which Google apps to connect first.',
+              visual: 'google',
+              brands: ['gmail', 'google-calendar', 'google-drive'],
+              ctaLabel: 'Connect Google',
+              choices: [
+                {
+                  id: 'connect-gmail',
+                  label: 'Connect Gmail',
+                  description: 'Read threads and draft replies.',
+                  visual: 'inbox',
+                  brands: ['gmail'],
+                  action: { kind: 'connect', provider: 'google', googleApp: 'gmail' },
+                },
+                {
+                  id: 'connect-calendar',
+                  label: 'Connect Google Calendar',
+                  description: 'Brief you before upcoming meetings.',
+                  visual: 'google',
+                  brands: ['google-calendar'],
+                  action: { kind: 'connect', provider: 'google', googleApp: 'calendar' },
+                },
+                {
+                  id: 'connect-drive',
+                  label: 'Connect Google Drive',
+                  description: 'Search and reference your docs.',
+                  visual: 'knowledge',
+                  brands: ['google-drive'],
+                  action: { kind: 'connect', provider: 'google', googleApp: 'drive' },
+                },
+              ],
+            },
+          },
+          {
+            id: 'create-first-agent',
+            label: 'Create your first agent',
+            completed: true,
+            card: {
+              id: 'create-first-agent',
+              fingerprint: '2'.repeat(64),
+              kind: 'action',
+              title: 'Create your first agent',
+              description: 'Give an agent a job.',
+              visual: 'agent',
+              brands: [],
+              ctaLabel: 'Create agent',
+              action: { kind: 'open', destination: 'agents' },
+            },
+          },
+          {
+            id: 'agent-slack-alert',
+            label: 'Notify Slack for Ticket Agent',
+            completed: false,
+            card: {
+              id: 'agent-slack-alert',
+              fingerprint: '3'.repeat(64),
+              kind: 'action',
+              title: 'Add Slack updates to Ticket Agent',
+              description: 'Route Ticket Agent updates to a Slack channel.',
+              visual: 'channels',
+              brands: ['slack'],
+              ctaLabel: 'Open Slack setup',
+              action: { kind: 'open', destination: 'agents', entityId: agentId, tab: 'slack' },
+            },
+          },
+        ],
+        card: null,
+        signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
+      };
+
+      const questionState: CoachState = {
+        mode: 'ongoing',
+        progress: { completed: 3, total: 3 },
+        starter: [],
+        card: {
+          id: 'ask-primary-focus',
+          fingerprint: '4'.repeat(64),
+          kind: 'question',
+          title: 'What are you focused on here?',
+          description: 'Pick one so suggestions match how you work.',
+          visual: 'agent',
+          brands: [],
+          choices: [
+            {
+              id: 'focus-eng',
+              label: 'Engineering',
+              action: { kind: 'answer', topic: 'focus', value: 'Engineering and PR workflows' },
+            },
+            {
+              id: 'focus-ops',
+              label: 'Operations',
+              action: { kind: 'answer', topic: 'focus', value: 'Team operations' },
+            },
+          ],
+        },
+        signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
+      };
+
+      const ongoingActionState: CoachState = {
+        mode: 'ongoing',
+        progress: { completed: 3, total: 3 },
+        starter: [],
+        card: {
+          id: 'agent-slack-alert',
+          fingerprint: '5'.repeat(64),
+          kind: 'action',
+          title: 'Add Slack updates to Ticket Agent',
+          description: 'Route Ticket Agent alerts to Slack.',
+          visual: 'channels',
+          brands: ['slack'],
+          ctaLabel: 'Set up Slack',
+          action: { kind: 'open', destination: 'agents', entityId: agentId, tab: 'slack' },
+        },
+        signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
+      };
+
+      const quietState: CoachState = {
+        mode: 'quiet',
+        progress: { completed: 3, total: 3 },
+        starter: [],
+        card: null,
+        signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
+      };
+
+      let currentCoach: CoachState = starterState;
+
+      await page.route('**/v1/**', async route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (path === '/v1/feature-flags') return route.fulfill({ json: {} });
+        if (path === '/v1/auth/get-session')
+          return route.fulfill({
+            json: {
+              session: { id: 'coach-session', userId: 'ada' },
+              user: { id: 'ada', name: 'Ada', email: 'ada@acme.io' },
+            },
+          });
+        if (path === '/v1/workspaces') return route.fulfill({ json: [workspace] });
+        if (path === '/v1/workspaces/acme') return route.fulfill({ json: workspace });
+        if (path.endsWith('/governance/me')) return route.fulfill({ json: membership });
+        if (path.endsWith('/credits')) return route.fulfill({ json: credits });
+        if (path.endsWith('/model-catalog')) return route.fulfill({ json: chatCatalog });
+        if (path.endsWith('/recommendations'))
+          return route.fulfill({
+            json: { onboarding: false, status: 'ready', version: 1, items: fallbackRecommendations },
+          });
+        if (path.endsWith('/bud'))
+          return route.fulfill({
+            json: {
+              conversationId: null,
+              onboarding: 'skipped',
+              bubblesEnabled: true,
+              snoozedUntil: null,
+              nudge: null,
+              preferences: [],
+            },
+          });
+        if (path.endsWith('/coach')) return route.fulfill({ json: currentCoach });
+        if (path.endsWith('/coach/starter')) {
+          coachCalls.push({ path: '/coach/starter', body: request.postDataJSON() });
+          currentCoach = questionState;
+          return route.fulfill({ json: currentCoach });
+        }
+        if (path.endsWith('/coach/answer')) {
+          coachCalls.push({ path: '/coach/answer', body: request.postDataJSON() });
+          currentCoach = ongoingActionState;
+          return route.fulfill({ json: currentCoach });
+        }
+        if (path.endsWith('/coach/dismiss')) {
+          coachCalls.push({ path: '/coach/dismiss', body: request.postDataJSON() });
+          currentCoach = quietState;
+          return route.fulfill({ json: currentCoach });
+        }
+        if (path.endsWith('/google-workspace/begin')) {
+          const url = new URL(request.url());
+          googleBegins.push(url.searchParams.get('app') ?? '');
+          return route.fulfill({ status: 400, json: { error: 'not-configured' } });
+        }
+        if (path.endsWith('/conversations')) return route.fulfill({ json: { chats: [], nextCursor: null } });
+        if (path.endsWith('/agents/' + agentId))
+          return route.fulfill({
+            json: {
+              id: agentId,
+              name: 'Ticket Agent',
+              description: 'Triages support tickets',
+              instructions: 'Triage incoming tickets.',
+              status: 'active',
+              revision: 1,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            },
+          });
+        return route.fulfill({ status: 404, json: { error: 'unavailable' } });
+      });
+
+      await page.goto(`${origin}/acme/chat`);
+      const starter = page.getByRole('region', { name: 'Getting started' });
+      await starter.waitFor();
+      await starter.getByText('1/3', { exact: true }).waitFor();
+
+      await starter.getByRole('button', { name: 'Connect your Google apps' }).click();
+      const popover = page.getByRole('dialog');
+      await popover.waitFor();
+      await popover.getByText('Connect Gmail', { exact: true }).waitFor();
+      await popover.getByText('Connect Google Calendar', { exact: true }).waitFor();
+      await popover.getByText('Connect Google Drive', { exact: true }).waitFor();
+
+      await popover.getByRole('button', { name: 'Start' }).first().click();
+      await page.waitForURL('**/acme/integrations');
+      assert.deepEqual(googleBegins, ['gmail'], 'clicking Connect Gmail starts real Google OAuth for gmail');
+
+      await page.goto(`${origin}/acme/chat`);
+      await starter.waitFor();
+      await starter.getByRole('button', { name: 'Getting started options' }).click();
+      await page.getByRole('menuitem', { name: 'Hide checklist' }).click();
+
+      const coachRegion = page.getByRole('region', { name: 'Workspace coach' });
+      await coachRegion.waitFor();
+      await coachRegion.getByText('What are you focused on here?', { exact: true }).waitFor();
+      await coachRegion.getByRole('button', { name: 'Engineering', exact: true }).click();
+      await coachRegion.getByText('Add Slack updates to Ticket Agent', { exact: true }).waitFor();
+      assert.equal(
+        coachCalls.some(call => call.path === '/coach/answer'),
+        true,
+      );
+      await coachRegion.getByRole('button', { name: 'Set up Slack', exact: true }).click();
+      await page.waitForURL(`**/acme/agents/${agentId}?tab=slack`);
+
+      await page.goto(`${origin}/acme/chat`);
+      await coachRegion.waitFor();
+      await coachRegion.getByRole('button', { name: 'Dismiss', exact: true }).click();
+      await coachRegion.waitFor({ state: 'hidden' });
+      assert.equal(
+        coachCalls.some(call => call.path === '/coach/dismiss'),
+        true,
+      );
+
+      currentCoach = starterState;
+      await page.evaluate(data => (window as unknown as { coachEvent: (d: unknown) => void }).coachEvent(data), {
+        kind: 'changed',
+        workspaceId: workspace.id,
+        membershipId: membership.membershipId,
+        version: 2,
+      });
+      await starter.waitFor();
+
+      await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).click();
+      await page.locator('[data-sprout-sidebar][data-state="collapsed"]').waitFor();
+      const collapsedTrigger = page.getByRole('button', { name: 'Getting started (1/3)', exact: true });
+      await collapsedTrigger.waitFor();
+      await collapsedTrigger.click();
+      await page.getByRole('dialog').getByText('Getting started', { exact: true }).waitFor();
+
+      assert.deepEqual(errors, [], 'no uncaught page errors');
+    } finally {
+      await browser?.close();
+      vite.kill();
+    }
+  },
+);

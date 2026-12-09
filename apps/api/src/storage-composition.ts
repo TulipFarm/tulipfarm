@@ -10,6 +10,7 @@ import { registerRowWork } from './row-work.ts';
 import { registerWorkspaceSettings } from './workspace-settings.ts';
 import { registerSoulExplorer } from './soul-explorer.ts';
 import { registerCredits } from './credits.ts';
+import { registerCoach } from './coach.ts';
 import { registerRecommendations } from './recommendations.ts';
 import { registerRecommendationEvents } from './recommendation-events.ts';
 import { recommendationEligibility } from '@tulipfarm/recommendations/configuration';
@@ -137,6 +138,7 @@ export function registerStorageComposition(
   } = services;
   const { confirmation, approvalRequests, replies, conversations, followUps, gmail } = services;
   registerCredits(app, { runtime, auth: dependencies.auth });
+  registerCoach(app, { runtime, auth: dependencies.auth, identity: dependencies.pool });
   registerRecommendations(app, { runtime, auth: dependencies.auth });
   keepConfiguration();
   registerBud(app, {

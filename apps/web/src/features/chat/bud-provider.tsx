@@ -302,7 +302,7 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
     }
   };
   const nudge = data?.nudge?.presented ? data.nudge : null;
-  const acceptNudge = async () => {
+  const acceptNudge = useCallback(async () => {
     if (!nudge) return;
     const next = await command({ kind: 'open-nudge', fingerprint: nudge.fingerprint });
     if (!next) return;
@@ -316,13 +316,14 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
       setOpen(true);
       if (next.conversationId) void changes.created(next.conversationId);
     }
-  };
+  }, [nudge, command, navigate, workspace.slug, changes]);
   const context = useMemo(
     () => ({
       state: data,
       busy,
       error: failure,
       command,
+      acceptNudge,
       refresh: () => {
         setError(null);
         void read.refresh();
@@ -330,25 +331,7 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
       returnFromSetup,
       mainHost: setMainHost,
     }),
-    [data, busy, failure, command, read.refresh, returnFromSetup],
-  );
-  const suggestion = nudge && !open && (
-    <section aria-label="Bud suggestion" className="rounded-xl border bg-popover p-3 text-sm shadow-lg">
-      <p>{nudge.question}</p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <Button size="sm" disabled={busy} onClick={() => void acceptNudge()}>
-          Let's do it
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => void command({ kind: 'dismiss', fingerprint: nudge.fingerprint })}
-        >
-          Dismiss
-        </Button>
-      </div>
-    </section>
+    [data, busy, failure, command, acceptNudge, read.refresh, returnFromSetup],
   );
   const failureNotice = failure && (
     <div role="alert" className="rounded-lg border bg-popover p-2 text-sm">
@@ -369,14 +352,11 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
           : `fixed z-40 flex max-w-xs flex-col gap-2 ${budCornerClasses[position.corner]}`
       }
     >
-      {docked
-        ? (suggestion || failureNotice) && (
-            <div className="fixed inset-x-4 top-14 z-50 grid gap-2 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-72">
-              {suggestion}
-              {failureNotice}
-            </div>
-          )
-        : suggestion}
+      {docked && failureNotice && (
+        <div className="fixed inset-x-4 top-14 z-50 grid gap-2 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-72">
+          {failureNotice}
+        </div>
+      )}
       <PopoverTrigger
         ref={launcher}
         render={<BudLauncher docked={docked} variant={docked ? 'ghost' : 'outline'} />}

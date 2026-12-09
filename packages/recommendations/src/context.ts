@@ -368,9 +368,24 @@ export async function collectRecommendationContext(transaction: Transaction, act
   const withoutDraftSources = (id: string) => `NOT EXISTS (SELECT 1 FROM ${table('tf_chat_authoring_drafts')} d
     JOIN ${table('tf_chat_authoring_decisions')} decision ON decision.draft_id=d.id
     WHERE d.proposal->>'targetId'=(${id})::text AND d.sources<>'[]'::jsonb)`;
-  for (const row of await candidates(
-    `SELECT a.id::text,left(COALESCE(d.definition->>'name',a.display_name),160) AS label,d.revision,
-      left(COALESCE(d.definition->>'instructions',''),2000) AS content,md5(d.definition::text) AS digest
+  for (const row of z
+    .array(candidateSchema.extend({ has_slack_binding: z.boolean(), has_schedule: z.boolean() }))
+    .max(12)
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT a.id::text,left(COALESCE(d.definition->>'name',a.display_name),160) AS label,d.revision,
+      left(COALESCE(d.definition->>'instructions',''),2000) AS content,md5(d.definition::text) AS digest,
+      EXISTS(
+        SELECT 1 FROM ${table('tf_slack_channel_attachments')} s
+        JOIN ${table('tf_slack_installations')} i ON i.id=s.installation_id AND i.generation=s.generation AND i.state='active'
+        WHERE s.agent_id=a.id
+      ) AS has_slack_binding,
+      EXISTS(
+        SELECT 1 FROM ${table('tf_agent_schedules')} sc
+        JOIN ${table('tf_agent_activations')} act ON act.id=sc.activation_id
+        WHERE act.agent_id=a.id AND act.revoked_at IS NULL AND sc.revoked_at IS NULL
+      ) AS has_schedule
     FROM ${table('tf_agents')} a JOIN LATERAL (SELECT v.definition_revision FROM ${table('tf_agent_activations')} v
       WHERE v.agent_id=a.id AND v.revoked_at IS NULL ORDER BY v.activated_at DESC NULLS LAST,v.id DESC LIMIT 1) active ON true
     JOIN ${table('tf_agent_definitions')} d ON d.agent_id=a.id AND d.revision=active.definition_revision
@@ -381,9 +396,22 @@ export async function collectRecommendationContext(transaction: Transaction, act
         SELECT 1 FROM jsonb_array_elements(COALESCE(d.definition->'skills','[]'::jsonb)) selected
         JOIN ${table('tf_workspace_skills')} referenced ON referenced.id::text=selected->>'id')
     ORDER BY a.id LIMIT 12`,
-    [actor.membershipId],
-  ))
-    add('agent', row);
+          [actor.membershipId],
+        )
+      ).rows,
+    )) {
+    const { has_slack_binding, has_schedule, ...agentRow } = row;
+    add(
+      'agent',
+      { ...agentRow, digest: hash([agentRow.digest, has_slack_binding, has_schedule]) },
+      {
+        capabilities: [
+          has_slack_binding ? 'agent.slack.connected' : 'agent.slack.unconfigured',
+          has_schedule ? 'agent.schedule.configured' : 'agent.schedule.unconfigured',
+        ],
+      },
+    );
+  }
   for (const row of await candidates(
     `SELECT s.id::text,left(COALESCE(r.definition->>'name','Skill'),160) AS label,r.revision,
       left(COALESCE(r.definition->>'description','') || E'\\n' || COALESCE(r.definition->>'instructions',''),2000) AS content,md5(r.definition::text) AS digest
