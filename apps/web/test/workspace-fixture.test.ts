@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createWorkspaceFixture, workspaceShellReads, serveWorkspaceShellEvent } from './workspace.fixture.ts';
 import { budStateSchema } from '@tulipfarm/conversations/bud-contracts';
+import { coachStateSchema } from '@tulipfarm/recommendations/coach-contracts';
 
 test('browser workspace fixtures reject invalid and reserved routes before navigation', () => {
   assert.throws(() => createWorkspaceFixture({ slug: 'qa' }), /Invalid workspace URL/);
@@ -21,6 +22,7 @@ test('workspace shell fixtures keep idle Bud valid and handle only explicit shel
   const { workspace } = createWorkspaceFixture();
   const reads = new Map(workspaceShellReads(workspace.id));
   assert.equal(budStateSchema.parse(reads.get(`/v1/workspaces/${workspace.id}/bud`)).bubblesEnabled, false);
+  assert.equal(coachStateSchema.parse(reads.get(`/v1/workspaces/${workspace.id}/coach`)).mode, 'quiet');
   const responses: unknown[] = [];
   const route = (method: string, path: string) => ({
     request: () => ({ method: () => method, url: () => `http://localhost${path}` }),

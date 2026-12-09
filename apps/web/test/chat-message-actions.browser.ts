@@ -113,6 +113,16 @@ test(
               preferences: [],
             },
           });
+        if (path.endsWith('/coach'))
+          return route.fulfill({
+            json: {
+              mode: 'quiet',
+              progress: { completed: 0, total: 0 },
+              starter: [],
+              card: null,
+              signals: { signedInWithGoogle: false, emailDomainKind: 'business' },
+            },
+          });
         if (path.endsWith('/recommendations/events'))
           return route.fulfill({ status: 503, json: { error: 'recommendations-unavailable' } });
         if (path.endsWith('/projects')) return route.fulfill({ json: [] });

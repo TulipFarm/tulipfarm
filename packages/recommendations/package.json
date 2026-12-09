@@ -11,6 +11,14 @@
       "types": "./dist/contracts.d.ts",
       "default": "./dist/contracts.js"
     },
+    "./coach": {
+      "types": "./dist/coach.d.ts",
+      "default": "./dist/coach.js"
+    },
+    "./coach-contracts": {
+      "types": "./dist/coach-contracts.d.ts",
+      "default": "./dist/coach-contracts.js"
+    },
     "./budget": {
       "types": "./dist/budget.d.ts",
       "default": "./dist/budget.js"

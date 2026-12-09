@@ -1,0 +1,119 @@
+import { z } from 'zod';
+
+export const coachBrandSchema = z.enum(['gmail', 'google-calendar', 'google-drive', 'slack', 'github', 'jira']);
+export type CoachBrand = z.infer<typeof coachBrandSchema>;
+
+export const coachVisualSchema = z.enum([
+  'google',
+  'channels',
+  'knowledge',
+  'inbox',
+  'agent',
+  'workflow',
+  'table',
+  'code',
+  'team',
+]);
+export type CoachVisual = z.infer<typeof coachVisualSchema>;
+
+export const coachTopicSchema = z.enum(['focus', 'reply-style', 'workflow-goal']);
+export type CoachTopic = z.infer<typeof coachTopicSchema>;
+
+export const coachGoogleAppSchema = z.enum(['gmail', 'calendar', 'drive']);
+export type CoachGoogleApp = z.infer<typeof coachGoogleAppSchema>;
+
+export const coachActionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('connect'),
+    provider: z.enum(['google', 'slack', 'github']),
+    googleApp: coachGoogleAppSchema.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('open'),
+    destination: z.enum(['integrations', 'files', 'knowledge', 'members', 'agents', 'workflows', 'tables']),
+    sourcePicker: z.enum(['github', 'slack', 'google']).optional(),
+    entityId: z.uuid().optional(),
+    tab: z.string().min(1).max(40).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('prompt'),
+    prompt: z.string().trim().min(1).max(2000),
+  }),
+  z.strictObject({
+    kind: z.literal('answer'),
+    topic: coachTopicSchema,
+    value: z.string().trim().min(1).max(240),
+    followUpPrompt: z.string().trim().min(1).max(2000).optional(),
+  }),
+]);
+export type CoachAction = z.infer<typeof coachActionSchema>;
+
+export const coachChoiceSchema = z.strictObject({
+  id: z.string().min(1).max(100),
+  label: z.string().trim().min(1).max(80),
+  description: z.string().trim().min(1).max(140).optional(),
+  visual: coachVisualSchema.optional(),
+  brands: z.array(coachBrandSchema).max(3).optional(),
+  action: coachActionSchema,
+});
+export type CoachChoice = z.infer<typeof coachChoiceSchema>;
+
+export const coachCardSchema = z.strictObject({
+  id: z.string().min(1).max(100),
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  kind: z.enum(['action', 'question']),
+  title: z.string().trim().min(1).max(120),
+  description: z.string().trim().min(1).max(220),
+  visual: coachVisualSchema,
+  brands: z.array(coachBrandSchema).max(4),
+  ctaLabel: z.string().trim().min(1).max(40).optional(),
+  action: coachActionSchema.optional(),
+  choices: z.array(coachChoiceSchema).max(4).optional(),
+});
+export type CoachCard = z.infer<typeof coachCardSchema>;
+
+export const coachStepSchema = z.strictObject({
+  id: z.string().min(1).max(100),
+  label: z.string().trim().min(1).max(80),
+  completed: z.boolean(),
+  card: coachCardSchema,
+});
+export type CoachStep = z.infer<typeof coachStepSchema>;
+
+export const coachSignalsSchema = z.strictObject({
+  signedInWithGoogle: z.boolean(),
+  emailDomainKind: z.enum(['business', 'personal']),
+});
+export type CoachSignals = z.infer<typeof coachSignalsSchema>;
+
+export const coachStateSchema = z.strictObject({
+  mode: z.enum(['starter', 'ongoing', 'quiet']),
+  progress: z.strictObject({
+    completed: z.number().int().nonnegative(),
+    total: z.number().int().nonnegative(),
+  }),
+  starter: z.array(coachStepSchema).max(4),
+  card: coachCardSchema.nullable(),
+  signals: coachSignalsSchema,
+});
+export type CoachState = z.infer<typeof coachStateSchema>;
+
+export const coachDismissSchema = z.strictObject({
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  suggestionId: z.string().min(1).max(100),
+});
+
+export const coachSnoozeSchema = z.strictObject({
+  hours: z.union([z.literal(4), z.literal(24), z.literal(48)]),
+});
+
+export const coachAnswerSchema = z.strictObject({
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  suggestionId: z.string().min(1).max(100),
+  topic: coachTopicSchema,
+  value: z.string().trim().min(1).max(240),
+});
+
+export const coachStarterSchema = z.strictObject({
+  collapsed: z.boolean(),
+});
