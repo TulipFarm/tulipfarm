@@ -251,7 +251,7 @@ export type MaintenanceView = z.infer<typeof maintenanceViewSchema>;
 export type ConversationCommand =
   | ({ kind: 'draft-decision'; chatId: string; draftId: string } & z.infer<typeof draftDecisionSchema>)
   | InteractionCommand
-  | { kind: 'create'; chatId: string; commandId: string; projectId?: string | null }
+  | { kind: 'create'; chatId: string; commandId: string; projectId?: string | null; agentId?: string | null }
   | { kind: 'move'; chatId: string; commandId: string; projectId: string }
   | {
       kind: 'send';
@@ -540,6 +540,7 @@ export function conversationApi(workspaceId: string, denied: (status: number) =>
             await request(path, 'PUT', signal, {
               commandId,
               ...(command.projectId ? { projectId: command.projectId } : {}),
+              ...(command.agentId ? { agentId: command.agentId } : {}),
             }),
           );
         case 'move':
@@ -615,6 +616,7 @@ export function draftConversationApi(
   chatId: string,
   onCreated: () => void = () => {},
   projectId: string | null = null,
+  agentId: string | null = null,
 ): ConversationApi {
   const commandId = crypto.randomUUID();
   const createdAt = new Date().toISOString();
@@ -622,7 +624,9 @@ export function draftConversationApi(
   let creating: Promise<void> | null = null;
   async function ensureCreated(signal: AbortSignal, create?: (requestId: string) => Promise<unknown>) {
     if (created) return;
-    creating ??= (create ? create(commandId) : api.command({ kind: 'create', chatId, commandId, projectId }, signal))
+    creating ??= (
+      create ? create(commandId) : api.command({ kind: 'create', chatId, commandId, projectId, agentId }, signal)
+    )
       .then(() => {
         created = true;
         onCreated();
@@ -650,6 +654,7 @@ export function draftConversationApi(
           activityAt: createdAt,
           createdAt,
           projectId,
+          agentId,
         },
         messages: [],
         nextBefore: null,

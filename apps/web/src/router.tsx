@@ -113,6 +113,8 @@ const EditTablePage = lazyRouteComponent(routePage('tables'), 'EditTablePage');
 const AgentsPage = lazyRouteComponent(routePage('agents'), 'AgentsPage');
 const NewAgentPage = lazyRouteComponent(routePage('agents'), 'NewAgentPage');
 const AgentDetailPage = lazyRouteComponent(routePage('agents'), 'AgentDetailPage');
+const AgentChatPage = lazyRouteComponent(routePage('agents'), 'AgentChatPage');
+const AgentEditPage = lazyRouteComponent(routePage('agents'), 'AgentEditPage');
 const ProjectsPage = lazyRouteComponent(routePage('projects'), 'ProjectsPage');
 const FilesPage = lazyRouteComponent(routePage('files'), 'FilesPage');
 const FilePage = lazyRouteComponent(routePage('file'), 'FilePage');
@@ -869,6 +871,23 @@ export const agentDetailRoute = createRoute({
   validateSearch: search => z.object({ tab: z.enum(agentTabValues).optional().catch(undefined) }).parse(search),
   component: AgentDetailPage,
 });
+export const agentChatRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'agents/$agentId/chats/$chatId',
+  component: AgentChatPage,
+});
+export const agentEditRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'agents/$agentId/edit',
+  validateSearch: search =>
+    z
+      .object({
+        tab: z.enum(agentTabValues).optional().catch(undefined),
+        sub: z.enum(['evals', 'lessons']).optional().catch(undefined),
+      })
+      .parse(search),
+  component: AgentEditPage,
+});
 export const workspaceWorkflowsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'workflows',
@@ -1122,6 +1141,8 @@ export const router = createRouter({
       agentTaskRoute,
       newAgentRoute,
       agentDetailRoute,
+      agentChatRoute,
+      agentEditRoute,
       workspaceProjectsRoute,
       filesRoute,
       fileRoute,

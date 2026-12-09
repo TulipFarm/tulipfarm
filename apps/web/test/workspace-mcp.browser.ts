@@ -750,8 +750,9 @@ try {
   });
   actions = [];
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await go(`/agents/${agentId}`);
+  await go(`/agents/${agentId}/edit`);
   await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
+  await page.getByRole('button', { name: 'Custom MCP permissions', exact: true }).click();
   await page.getByRole('region', { name: 'Agent MCP allowlist' }).waitFor();
   const allowlist = page.getByRole('region', { name: 'Agent MCP allowlist' });
   assert.equal(await allowlist.getByText(/Private account Ada|Private customer service/).count(), 0);
@@ -770,8 +771,8 @@ try {
   assert.deepEqual(writes.find(write => write.suffix === '/ordinary-agent-save').body.definition.mcp, [
     { id: slot.slotId, serverIdentity: slot.serverIdentity, tools: slot.tools },
   ]);
-  await page.getByRole('tab', { name: 'Overview', exact: true }).click();
-  await page.getByRole('button', { name: 'Single-step request', exact: true }).click();
+  await page.getByRole('tab', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Single-step request test', exact: true }).click();
   await page.getByRole('region', { name: 'Agent chat', exact: true }).waitFor();
   assert.equal(
     await page
@@ -780,6 +781,7 @@ try {
       .count(),
     0,
   );
+  await page.getByRole('button', { name: 'Run as a one-off task', exact: true }).click();
   await page.getByRole('textbox', { name: 'What should this agent do?' }).fill('Inspect the private customer.');
   const start = page.getByRole('region', { name: 'Run agent now' });
   await start.getByRole('checkbox', { name: /Private customer service/ }).check();
@@ -804,7 +806,8 @@ try {
   const taskStarts = () => writes.filter(write => write.suffix === '/task-start');
   for (const dispatchEnabled of [false, true]) {
     dispatch = dispatchEnabled;
-    await go(`/agents/${agentId}`);
+    await go(`/agents/${agentId}/edit?tab=settings`);
+    await page.getByRole('button', { name: 'Run as a one-off task', exact: true }).click();
     const textOnly = page.getByRole('region', { name: 'Run agent now' });
     await textOnly.getByText('No integrations selected. This task has no custom MCP tools.', { exact: true }).waitFor();
     await page

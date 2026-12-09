@@ -269,8 +269,8 @@ test(
           await route.fulfill({ json });
         });
 
-        await page.goto(`${origin}/acme/agents/${agentId}`);
-        await page.getByRole('heading', { name: 'Customer reviewer', exact: true }).waitFor();
+        await page.goto(`${origin}/acme/agents/${agentId}/edit?tab=execution`);
+        await page.getByRole('heading', { name: 'Edit Customer reviewer', exact: true }).waitFor();
         const openTab = name => page.getByRole('tab', { name, exact: true }).click();
         await page.getByText('Execution off', { exact: true }).waitFor();
         await page
@@ -282,10 +282,10 @@ test(
           'true',
         );
         await eventually(() => isFocused(page.getByRole('checkbox', { name: 'Enable execution', exact: true })), true);
-        await openTab('Access');
+        await openTab('Access & data');
         const ownership = page.getByRole('region', { name: 'Placement and sharing', exact: true });
         const enrollment = page.getByRole('region', { name: 'Team enrollment', exact: true });
-        const execution = page.getByRole('region', { name: 'Execution', exact: true });
+        const execution = page.getByRole('region', { name: 'Execution & run limits', exact: true });
         const slack = page.getByRole('region', { name: 'Slack destinations', exact: true });
         const activations = page.getByRole('region', { name: 'Agent activations', exact: true });
         await ownership.waitFor();
@@ -340,6 +340,7 @@ test(
         await eventually(() => isFocused(enableExecution), true);
         assert.equal(await enableExecution.getAttribute('aria-checked'), 'false');
 
+        await openTab('Triggers & Slack');
         const destinationTeam = slack.getByRole('combobox', { name: 'Destination team', exact: true });
         await slack.getByText('Escalations', { exact: true }).waitFor();
         const revokeDestination = slack.getByRole('button', { name: 'Revoke destination', exact: true });
@@ -369,6 +370,7 @@ test(
         await slack.getByText('Unsaved changes', { exact: true }).waitFor();
         assert.deepEqual(destinationWrites, []);
 
+        await openTab('Access & data');
         const dataScope = page.getByRole('region', { name: 'What data it can use', exact: true });
         const noData = dataScope.getByText('No business tables or outgoing Slack destinations allowed.', {
           exact: true,
@@ -412,14 +414,14 @@ test(
           await page.setViewportSize(device.viewport);
         }
 
-        await openTab('Access');
+        await openTab('Access & data');
         await enrollment.getByRole('checkbox', { name: 'Support', exact: true }).click();
         await enrollment.getByText('Unsaved changes', { exact: true }).waitFor();
-        await openTab('Activation');
         await dataScope.getByRole('button', { name: 'Save data access', exact: true }).click();
         await dataScope.getByText('Administration saved.', { exact: true }).waitFor();
         assert.deepEqual(dataScopeWrites, [{ version: 1, scope: widened }]);
         assert.equal(await dataScope.getByText('Unsaved changes', { exact: true }).count(), 0);
+        await openTab('Activation');
         await execution.getByRole('button', { name: 'Save execution settings', exact: true }).click();
         await execution.getByText('Administration saved.', { exact: true }).waitFor();
         assert.equal(await page.getByText('Administration saved.', { exact: true }).count(), 1);
@@ -434,7 +436,7 @@ test(
           },
         ]);
         assert.equal(await dataScope.getByText('Unsaved changes', { exact: true }).count(), 0);
-        await openTab('Access');
+        await openTab('Access & data');
         await enrollment.getByText('Unsaved changes', { exact: true }).waitFor();
         assert.equal(
           await enrollment.getByRole('checkbox', { name: 'Support', exact: true }).getAttribute('aria-checked'),
@@ -555,7 +557,7 @@ test(
         assert.equal(await ownership.getByText('Unsaved changes', { exact: true }).count(), 0);
         await eventually(() => saveOwnership.isDisabled(), false);
 
-        await openTab('Activation');
+        await openTab('Triggers & Slack');
         await slack.getByRole('combobox', { name: 'Destination team', exact: true }).click();
         await page.getByRole('option', { name: 'Support', exact: true }).click();
         await slack.getByLabel('Destination name', { exact: true }).fill('Sales alerts');
@@ -574,7 +576,7 @@ test(
         assert.equal(await addDestination.getAttribute('aria-describedby'), null);
         assert.equal(destinationWrites.length, 1);
 
-        await openTab('Triggers');
+        await openTab('Triggers & Slack');
         const triggerWorkflows = page.getByRole('region', { name: 'Agent triggers', exact: true });
         const linked = triggerWorkflows.getByRole('list', { name: "This agent's workflow", exact: true });
         await linked.getByRole('link', { name: 'Customer reviewer: Every hour', exact: true }).waitFor();

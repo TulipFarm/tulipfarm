@@ -212,7 +212,7 @@ test('existing-agent instructions save and activation in the real app', { timeou
         }
         await route.fulfill({ status, json });
       });
-      await page.goto(`${origin}/acme/agents/${id}?tab=${tab}`);
+      await page.goto(`${origin}/acme/agents/${id}/edit?tab=${tab}`);
       if (tab === 'instructions') await page.getByRole('textbox', { name: 'Instructions', exact: true }).waitFor();
       return { page, errors };
     }
@@ -224,7 +224,7 @@ test('existing-agent instructions save and activation in the real app', { timeou
 
     await t.test('open Instructions, edit, save and activate: no tab change or extra confirmation', async () => {
       const state = fixture();
-      const { page, errors } = await open(state, 'overview');
+      const { page, errors } = await open(state, 'execution');
       await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
       await instructions(page).fill('Answer with the latest handbook instructions.');
       await save(page).click();
@@ -234,7 +234,10 @@ test('existing-agent instructions save and activation in the real app', { timeou
         ['save', 'activate'],
       );
       assert.deepEqual(state.writes[1].input.scope, scope);
-      assert.match(page.url(), /tab=instructions/);
+      assert.equal(
+        await page.getByRole('tab', { name: 'Instructions', exact: true }).getAttribute('aria-selected'),
+        'true',
+      );
       assert.equal(await page.getByRole('alertdialog').count(), 0);
       assert.equal(await page.locator('#agent-definition-form [role="status"]').count(), 1);
       assert.deepEqual(errors, []);
@@ -290,7 +293,10 @@ test('existing-agent instructions save and activation in the real app', { timeou
       await live(page).waitFor();
       assert.deepEqual(state.writes[0].input.definition.tools, ['web.fetch']);
       assert.deepEqual(state.writes[1].input.scope, scope);
-      assert.match(page.url(), /tab=instructions/);
+      assert.equal(
+        await page.getByRole('tab', { name: 'Instructions', exact: true }).getAttribute('aria-selected'),
+        'true',
+      );
     });
 
     await t.test('the review lists where a browser agent can go and the logins it loads', async () => {

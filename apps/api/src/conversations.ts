@@ -68,13 +68,14 @@ const responseParams = requestParams.extend({ responseId: z.uuid() });
 const uploadParams = chatParams.extend({ uploadId: z.uuid() });
 const compactionParams = chatParams.extend({ compactionId: z.uuid() });
 const commandBody = z.strictObject({ commandId: z.uuid() });
-const createBody = commandBody.extend({ projectId: z.uuid().optional() });
+const createBody = commandBody.extend({ projectId: z.uuid().optional(), agentId: z.uuid().optional() });
 const moveBody = moveChatSchema;
 const sendBody = (model = loadModelCatalog().defaultModel.id) =>
   sendMessageSchema.omit({ messageId: true }).extend({ model: conversationModelSchema.default(model) });
 const patchBody = z.union([renameChatSchema, archiveChatSchema, pinChatSchema]);
 const listQuery = z.strictObject({
   projectId: z.uuid().optional(),
+  agentId: z.uuid().optional(),
   archived: z.enum(['true', 'false']).optional(),
   query: z.string().max(640).optional(),
   cursor: z
@@ -99,6 +100,7 @@ const listPagesBody = pageRead.extend({
   archived: z.boolean(),
   query: z.string().max(640),
   projectId: z.uuid().optional(),
+  agentId: z.uuid().optional(),
   cursor: z
     .string()
     .max(512)
@@ -550,6 +552,7 @@ export function registerConversations(
           query: query.query ?? '',
           cursor: decodeCursor(query.cursor),
           ...(query.projectId ? { projectId: query.projectId } : {}),
+          ...(query.agentId ? { agentId: query.agentId } : {}),
         });
         const value = {
           chats: result.chats,
@@ -584,6 +587,7 @@ export function registerConversations(
               query: input.query,
               cursor: decodeCursor(cursor ?? undefined),
               ...(input.projectId ? { projectId: input.projectId } : {}),
+              ...(input.agentId ? { agentId: input.agentId } : {}),
             });
             return {
               chats: result.chats,

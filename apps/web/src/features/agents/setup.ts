@@ -1,67 +1,69 @@
 import type { AgentDetail } from './api';
-import type { AgentTab } from './tab-values.ts';
-export { agentTabValues, type AgentTab } from './tab-values.ts';
+import type { AgentEditTab } from './tab-values.ts';
+export {
+  agentEditTabValues,
+  agentTabValues,
+  normalizeEditTab,
+  type AgentEditTab,
+  type AgentTab,
+} from './tab-values.ts';
 
-export const agentTabs: readonly {
-  value: AgentTab;
+export function canEditAgent(capabilities: readonly string[]) {
+  return capabilities.includes('edit') || capabilities.includes('manage') || capabilities.includes('delete');
+}
+
+export const agentEditTabs: readonly {
+  value: AgentEditTab;
   label: string;
   description: string;
-  requires: 'edit' | 'manage' | 'invoke' | null;
+  visible: (capabilities: readonly string[]) => boolean;
 }[] = [
-  {
-    value: 'overview',
-    label: 'Overview',
-    description: 'Check setup, then start a task with this agent.',
-    requires: null,
-  },
   {
     value: 'instructions',
     label: 'Instructions',
-    description: 'The role, model, skills, and actions this agent may use.',
-    requires: 'edit',
+    description: 'Role, model, skills, permitted actions, and default context.',
+    visible: capabilities => capabilities.includes('edit'),
   },
   {
     value: 'access',
-    label: 'Access',
-    description: 'Who can use or manage this agent, and whose team permissions it runs with.',
-    requires: 'manage',
+    label: 'Access & data',
+    description: 'Who can use or manage this agent, team enrollment, and allowed tables.',
+    visible: capabilities => capabilities.includes('manage'),
   },
   {
     value: 'execution',
     label: 'Activation',
-    description:
-      'Turn this agent on, limit the tables and Slack channels it may use, and publish your latest instructions.',
-    requires: 'manage',
+    description: 'Turn execution on, set run limits, and publish your latest instructions.',
+    visible: capabilities => capabilities.includes('manage'),
   },
   {
-    value: 'slack',
-    label: 'Slack',
-    description: 'Attach this agent to a Slack channel so people can ask it there.',
-    requires: 'invoke',
-  },
-  {
-    value: 'schedules',
-    label: 'Triggers',
-    description: 'See the workflows that start this agent.',
-    requires: 'manage',
+    value: 'triggers',
+    label: 'Triggers & Slack',
+    description: 'Workflow triggers, attached Slack channels, and Slack posting settings.',
+    visible: capabilities => capabilities.includes('manage') || capabilities.includes('invoke'),
   },
   {
     value: 'evals',
-    label: 'Evals',
-    description: 'Check that this agent still handles your important requests after you change it.',
-    requires: 'invoke',
+    label: 'Evals & lessons',
+    description: 'Test cases to verify behavior and lessons learned from past runs.',
+    visible: capabilities => capabilities.includes('invoke') || capabilities.includes('edit'),
   },
   {
-    value: 'lessons',
-    label: 'Lessons',
-    description: 'What this agent learned from earlier tasks, and changes it suggests.',
-    requires: 'edit',
+    value: 'settings',
+    label: 'Settings',
+    description: 'Limits, technical details, archiving, and deletion.',
+    visible: capabilities => canEditAgent(capabilities),
   },
-  { value: 'settings', label: 'Settings', description: 'Technical details and deletion.', requires: null },
 ];
 
+export const agentTabs = agentEditTabs;
+
+export function visibleEditTabs(capabilities: readonly string[]) {
+  return agentEditTabs.filter(tab => tab.visible(capabilities));
+}
+
 export function visibleTabs(capabilities: readonly string[]) {
-  return agentTabs.filter(tab => tab.requires === null || capabilities.includes(tab.requires));
+  return visibleEditTabs(capabilities);
 }
 
 export type AgentStatus = { kind: 'draft' | 'active' | 'earlier' | 'off'; label: string };
@@ -85,7 +87,7 @@ export function agentStatus(
 }
 
 export type SetupLink =
-  | { kind: 'tab'; label: string; tab: AgentTab; target: string }
+  | { kind: 'tab'; label: string; tab: AgentEditTab; target: string }
   | { kind: 'models'; label: string }
   | { kind: 'retry-models'; label: string };
 export type SetupStep = {
