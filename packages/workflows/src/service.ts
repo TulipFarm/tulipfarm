@@ -1188,6 +1188,8 @@ export function createWorkflows(
             FROM (
               SELECT DISTINCT ON (w.id)
                 r.id,
+                r.revision,
+                w.revision AS "currentRevision",
                 w.id AS "workflowId",
                 rev.definition->>'name' AS "workflowName",
                 r.status,
@@ -1200,7 +1202,11 @@ export function createWorkflows(
               ORDER BY w.id,r.created_at DESC,r.id DESC
             ) latest
             ${hasFailureNotifications ? `LEFT JOIN ${table(tx, 'tf_workflow_failure_notifications')} fn ON fn.workflow_id=latest."workflowId" AND fn.resolved_at IS NULL` : ''}
-            WHERE latest.status='failed'${hasDismissals ? ` AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_inbox_dismissals')} d WHERE d.membership_id=$1 AND d.run_id=latest.id)` : ''}
+            WHERE latest.status='failed' AND latest.revision=latest."currentRevision"${
+              hasFailureNotifications
+                ? ` AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_failure_notifications')} fnr WHERE fnr.workflow_id=latest."workflowId" AND fnr.latest_run_id=latest.id AND fnr.resolved_at IS NOT NULL)`
+                : ''
+            }${hasDismissals ? ` AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_inbox_dismissals')} d WHERE d.membership_id=$1 AND d.run_id=latest.id)` : ''}
             ORDER BY latest.at DESC,latest.id DESC LIMIT 100`,
             [actor.membershipId],
           )
@@ -2469,6 +2475,49 @@ export function createWorkflows(
       if (result.rowCount) woken.add(idSchema.parse(runId));
       await auditWorkflow(tx, actor.membershipId, 'workflow.cancel', runId);
       return { saved: true };
+    });
+  }
+  async function retry(workspaceId: string, user: string, workflowId: string, runId: string) {
+    return memberWakeAfter(workspaceId, user, async (tx, woken) => {
+      const actor = await workflowMember(tx, user);
+      const wfId = idSchema.parse(workflowId);
+      const rId = idSchema.parse(runId);
+      await requireRunAccess(tx, actor.membershipId, wfId, rId, true);
+      await requireUnarchived(tx, wfId);
+      const workflowRow = (
+        await tx.client.query(
+          `SELECT revision,active_revision,enabled FROM ${table(tx, 'tf_workflows')} WHERE id=$1 FOR UPDATE`,
+          [wfId],
+        )
+      ).rows[0];
+      if (!workflowRow) throw new AccessDenied();
+      const runRow = (
+        await tx.client.query(
+          `SELECT status FROM ${table(tx, 'tf_workflow_runs')} WHERE id=$1 AND workflow_id=$2 FOR UPDATE`,
+          [rId, wfId],
+        )
+      ).rows[0];
+      if (!runRow) throw new AccessDenied();
+      if (runRow.status !== 'failed' && runRow.status !== 'blocked') throw new WorkflowConflict('run-not-retryable');
+      if (!workflowRow.enabled) {
+        if (!(await hasGrant(tx, actor.membershipId, wfId, 'manage'))) throw new WorkflowConflict('workflow-disabled');
+        await tx.client.query(
+          `UPDATE ${table(tx, 'tf_workflows')} SET enabled=true,active_revision=COALESCE(active_revision,revision),updated_at=clock_timestamp() WHERE id=$1`,
+          [wfId],
+        );
+      }
+      const targetRevision = idSchema.parse(workflowRow.active_revision ?? workflowRow.revision);
+      await tx.client.query(`DELETE FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status<>'completed'`, [
+        rId,
+      ]);
+      await tx.client.query(
+        `UPDATE ${table(tx, 'tf_workflow_runs')} SET revision=$2,status='queued',error=NULL,finished_at=NULL,dispatched_at=NULL WHERE id=$1`,
+        [rId, targetRevision],
+      );
+      await resolveWorkflowFailureNotification(tx, wfId);
+      woken.add(rId);
+      await auditWorkflow(tx, actor.membershipId, 'workflow.retry', rId);
+      return { runId: rId, saved: true };
     });
   }
   async function webhookKey(
@@ -4528,6 +4577,7 @@ export function createWorkflows(
     history,
     respond,
     cancel,
+    retry,
     webhookKey,
     revokePreviousWebhookKey,
     webhook,

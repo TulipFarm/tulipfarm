@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { z } from 'zod';
 import { withheldOutputSchema, type RunDetail, type Step } from '@tulipfarm/workflows/contracts';
@@ -13,6 +13,7 @@ import { taskReads } from '@/features/tasks/queries';
 import { taskStatusLabel } from '@/features/tasks/status';
 import { useFeatureRead } from '@/lib/query';
 import { workspaceRoute } from '@/router';
+import { workflowRequest } from './api';
 import { useWorkflowDefinition, useWorkflowRun } from './queries';
 import { NamedWorkflowViewer } from './named-viewer';
 import { runStepProgress, workflowRunStates } from './run-projection';
@@ -190,6 +191,8 @@ export function WorkflowRun({
                   workspaceId={workspaceId}
                   workflowId={workflowId}
                   runId={runId}
+                  runStatus={detail.run.status}
+                  onRetried={() => void read.refresh()}
                   agent={detail.definition.steps.some(step => step.id === id && step.kind === 'agent')}
                   receipt={detail.run.steps.find(step => step.stepId === id)}
                   error={states[id] === 'failed' ? detail.run.error : null}
@@ -208,6 +211,8 @@ function RunStepDetail({
   workspaceId,
   workflowId,
   runId,
+  runStatus,
+  onRetried,
   agent,
   receipt,
   error,
@@ -217,6 +222,8 @@ function RunStepDetail({
   workspaceId: string;
   workflowId: string;
   runId: string;
+  runStatus: RunDetail['run']['status'];
+  onRetried: () => void;
   agent: boolean;
   receipt: RunDetail['run']['steps'][number] | undefined;
   error: string | null;
@@ -225,7 +232,21 @@ function RunStepDetail({
 }) {
   const navigate = useNavigate();
   const { workspaceSlug } = workspaceRoute.useParams();
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const stepMessage = extractStepFailureMessage(receipt?.output);
+  const retryRun = async () => {
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      await workflowRequest(`/workspaces/${workspaceId}/workflows/${workflowId}/runs/${runId}/retry`, 'POST', {});
+      onRetried();
+    } catch {
+      setRetryError('Could not queue retry. Check that the workflow is active and try again.');
+    } finally {
+      setRetrying(false);
+    }
+  };
   const failure = error && (
     <div role="alert" className="space-y-2 text-destructive">
       <p>
@@ -235,6 +256,11 @@ function RunStepDetail({
       </p>
       {stepMessage && <p className="text-xs text-foreground">{stepMessage}</p>}
       <div className="flex flex-wrap items-center gap-2">
+        {(runStatus === 'failed' || runStatus === 'blocked') && (
+          <Button size="sm" variant="default" disabled={retrying} onClick={() => void retryRun()}>
+            {retrying ? 'Retrying…' : 'Retry from failed step'}
+          </Button>
+        )}
         <Button
           size="sm"
           variant="outline"
@@ -256,6 +282,7 @@ function RunStepDetail({
         </Button>
         <span className="font-mono text-xs">{error}</span>
       </div>
+      {retryError && <p className="text-xs text-destructive">{retryError}</p>}
     </div>
   );
   if (!receipt) return failure || null;

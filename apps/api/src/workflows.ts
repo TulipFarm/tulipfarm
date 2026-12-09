@@ -642,6 +642,23 @@ export function registerWorkflows(
         return service.cancel(workspaceId, user(request), workflowId, runId);
       },
     );
+    routes.post(
+      `${base}/:workflowId/runs/:runId/retry`,
+      {
+        logLevel: 'silent',
+        schema: schema(
+          'retryWorkflowRunV1',
+          'Retry a failed or blocked workflow run from its last completed step',
+          run,
+          z.object({ runId: idSchema, saved: z.literal(true) }),
+          z.strictObject({}),
+        ),
+      },
+      request => {
+        const { workspaceId, workflowId, runId } = run.parse(request.params);
+        return service.retry(workspaceId, user(request), workflowId, runId);
+      },
+    );
     routes.put(
       `${base}/:workflowId/webhook-key`,
       {

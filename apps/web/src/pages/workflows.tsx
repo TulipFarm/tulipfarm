@@ -292,6 +292,8 @@ function WorkflowPage({
         selection.observed(workflow);
         notice = workflow.enabled ? workflowLiveMessage(workflow) : 'Workflow disabled. It will not start new runs.';
       } else if (command.path.endsWith('/cancel')) notice = 'Cancellation requested. Check the run status.';
+      else if (command.path.endsWith('/retry'))
+        notice = 'Retry queued from the last completed step. Follow its progress below.';
       else if (command.path.endsWith('/input')) notice = 'Your response was recorded. The run can now resume.';
       else if (command.path.endsWith('/runs')) {
         openRun(z.object({ runId: z.string() }).parse(result).runId);
@@ -1100,6 +1102,22 @@ function WorkflowPage({
                                 </p>
                               </div>
                               <div className="flex flex-wrap gap-2">
+                                {(run.status === 'failed' || run.status === 'blocked') && !selected.archivedAt && (
+                                  <Button
+                                    variant="default"
+                                    size="sm"
+                                    disabled={blocked || !selected.capabilities.invoke}
+                                    onClick={() =>
+                                      void execute({
+                                        path: `${base}/${selected.id}/runs/${run.id}/retry`,
+                                        method: 'POST',
+                                        body: {},
+                                      })
+                                    }
+                                  >
+                                    Retry from failed step
+                                  </Button>
+                                )}
                                 {['queued', 'running', 'waiting'].includes(run.status) && !selected.archivedAt && (
                                   <Button
                                     variant="ghost"

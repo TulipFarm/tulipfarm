@@ -663,6 +663,16 @@ export type ConversationPlanning = {
 export type ConversationSecrets = {
   enabled(): boolean;
   prepare(call: unknown): { ok: true; prompt: string; request: unknown } | { ok: false; result: unknown };
+  preflight?: (
+    tx: AuthorizationTransaction,
+    input: {
+      workspaceId: string;
+      conversationId: string;
+      turnId: string;
+      membershipId: string;
+      request: unknown;
+    },
+  ) => Promise<{ ok: true } | { ok: false; result: unknown }>;
   create(
     tx: AuthorizationTransaction,
     input: {
@@ -2561,6 +2571,25 @@ export function createConversationExecutor(
                 await saveOutput(tx, output);
               });
               return output;
+            }
+            if (secrets.preflight) {
+              const check = await guarded(async (tx, context) =>
+                secrets.preflight!(tx, {
+                  workspaceId: fence.workspaceId,
+                  conversationId: fence.conversationId,
+                  turnId: fence.turnId,
+                  membershipId: context.actor.membershipId,
+                  request: prepared.request,
+                }),
+              );
+              if (!check.ok) {
+                const output = { result: check.result, sources: [] };
+                await guarded(async tx => {
+                  await receipt(tx, 'failed');
+                  await saveOutput(tx, output);
+                });
+                return output;
+              }
             }
             await guarded(async (tx, context) => {
               await receipt(tx, 'running');
