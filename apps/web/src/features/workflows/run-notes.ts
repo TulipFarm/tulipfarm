@@ -11,6 +11,7 @@ import {
   type runSchema,
 } from '@tulipfarm/workflows/contracts';
 import { runInputPaths } from './run-input.ts';
+import { workflowFailureGuidance } from './failure-guidance.ts';
 
 const scheduledInput = z.object({
   scheduledFor: z.iso.datetime(),
@@ -87,7 +88,7 @@ const runErrors: Record<string, string> = {
 };
 
 export function runErrorNote(error: string) {
-  return Object.hasOwn(runErrors, error) ? runErrors[error] : null;
+  return workflowFailureGuidance(error)?.explanation ?? (Object.hasOwn(runErrors, error) ? runErrors[error] : null);
 }
 
 export function inputErrorNote(error: string, steps: Definition['steps'], input: unknown) {

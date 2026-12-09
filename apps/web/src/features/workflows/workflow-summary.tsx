@@ -148,6 +148,11 @@ export const disabledReasons: Record<
     explanation: () => 'too many connected-app events waited to start runs',
     recovery: 'Activate the saved revision to discard the waiting events and collect only new ones.',
   },
+  'consecutive-failures': {
+    status: 'paused after failures',
+    explanation: () => '3 consecutive runs failed, so it was paused automatically to stop burning credits',
+    recovery: 'Fix the failing step, then activate the workflow again.',
+  },
 };
 export function workflowState(workflow: Workflow): WorkflowState {
   if (workflow.archivedAt) return { mark: 'stopped', label: 'Archived', detail: formatTime(workflow.archivedAt) };

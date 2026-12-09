@@ -36,6 +36,7 @@ import { ChatCanvasToggle, ChatWithCanvas } from './canvas-items';
 import { CanvasProvider, useCanvas, useResultAttention, type LayoutHost } from './canvas-state';
 import { WorkflowCanvasButton, workflowCanvasItem } from './workflow-canvas';
 import { useWorkflowHandoff, WorkflowHandoffNotice } from './workflow-handoff';
+import { fixTaskPrompt, fixWorkflowPrompt } from '@/features/workflows/failure-guidance';
 import type { WorkflowReference } from '@/features/workflows/workflow-detail';
 import { recordChangesForTools } from './record-changes';
 import { AppResultCard, appResults } from './app-results';
@@ -416,43 +417,58 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
           prompt: publicPackageInstallPrompt(searchIntent.packageName, searchIntent.packageVersion),
           autoSend: true,
         }
-      : intent === 'create-agent'
+      : intent === 'fix-workflow' && searchIntent.workflowId
         ? {
-            prompt: '',
-            placeholder: 'Describe the job, for example "Answer questions about my Customers table"',
-            skill: { id: 'agent-authoring', revision: 'latest' },
+            prompt: fixWorkflowPrompt({
+              workflowId: searchIntent.workflowId,
+              runId: searchIntent.runId,
+              error: searchIntent.error,
+              stepId: searchIntent.stepId,
+            }),
+            autoSend: true,
           }
-        : intent === 'create-skill'
+        : intent === 'fix-task' && searchIntent.taskId
           ? {
-              prompt: '',
-              placeholder: 'Describe the task, for example "Write a weekly customer update"',
-              skill: { id: 'workspace-skill-authoring', revision: 'latest' },
+              prompt: fixTaskPrompt(searchIntent.taskId),
+              autoSend: true,
             }
-          : intent === 'improve-agent' && searchIntent.agentId && searchIntent.suggestion
+          : intent === 'create-agent'
             ? {
-                prompt: improveAgentPrompt(searchIntent.agentId, searchIntent.suggestion),
+                prompt: '',
+                placeholder: 'Describe the job, for example "Answer questions about my Customers table"',
                 skill: { id: 'agent-authoring', revision: 'latest' },
               }
-            : intent === 'edit-skill' && skillIntent.id && skillIntent.version
+            : intent === 'create-skill'
               ? {
-                  prompt: `Help me edit skill ${skillIntent.id}, starting from saved version ${skillIntent.version}. Read the skill first, ask what I want to change, and preserve unrelated files. Prepare the changes for my review.`,
+                  prompt: '',
+                  placeholder: 'Describe the task, for example "Write a weekly customer update"',
+                  skill: { id: 'workspace-skill-authoring', revision: 'latest' },
                 }
-              : intent === 'use-skill' && skillIntent.id && skillIntent.revision
-                ? { prompt: '', skill: { id: skillIntent.id, revision: skillIntent.revision } }
-                : intent === 'create-table'
-                  ? { prompt: createTablePrompt }
-                  : intent === 'create-workflow'
-                    ? {
-                        prompt:
-                          'Help me create a workflow. Ask what should start it, which steps and agents it needs, and who should act. Use configured connected sources when needed. Prepare a workflow draft for my review, without saving or activating it.',
-                      }
-                    : workflowHandoff?.kind === 'ready'
-                      ? { prompt: workflowHandoff.prompt, workflow: workflowHandoff.reference }
-                      : tableHandoff?.kind === 'ready'
-                        ? { prompt: tableHandoff.prompt }
-                        : early
-                          ? { prompt: early.text, autoSend: early.send, typed: true }
-                          : null;
+              : intent === 'improve-agent' && searchIntent.agentId && searchIntent.suggestion
+                ? {
+                    prompt: improveAgentPrompt(searchIntent.agentId, searchIntent.suggestion),
+                    skill: { id: 'agent-authoring', revision: 'latest' },
+                  }
+                : intent === 'edit-skill' && skillIntent.id && skillIntent.version
+                  ? {
+                      prompt: `Help me edit skill ${skillIntent.id}, starting from saved version ${skillIntent.version}. Read the skill first, ask what I want to change, and preserve unrelated files. Prepare the changes for my review.`,
+                    }
+                  : intent === 'use-skill' && skillIntent.id && skillIntent.revision
+                    ? { prompt: '', skill: { id: skillIntent.id, revision: skillIntent.revision } }
+                    : intent === 'create-table'
+                      ? { prompt: createTablePrompt }
+                      : intent === 'create-workflow'
+                        ? {
+                            prompt:
+                              'Help me create a workflow. Ask what should start it, which steps and agents it needs, and who should act. Use configured connected sources when needed. Prepare a workflow draft for my review, without saving or activating it.',
+                          }
+                        : workflowHandoff?.kind === 'ready'
+                          ? { prompt: workflowHandoff.prompt, workflow: workflowHandoff.reference }
+                          : tableHandoff?.kind === 'ready'
+                            ? { prompt: tableHandoff.prompt }
+                            : early
+                              ? { prompt: early.text, autoSend: early.send, typed: true }
+                              : null;
   const consumePrefill = () => {
     void navigate({
       to: '/$workspaceSlug',

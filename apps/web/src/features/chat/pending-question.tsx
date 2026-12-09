@@ -32,6 +32,15 @@ export function PendingQuestionsProvider({ children }: { children: ReactNode }) 
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   const returnFocusRef = useRef<(() => void) | null>(null);
+  const returnFocusFrameRef = useRef<number | null>(null);
+
+  const cancelReturnFocus = useCallback(() => {
+    if (returnFocusFrameRef.current === null) return;
+    cancelAnimationFrame(returnFocusFrameRef.current);
+    returnFocusFrameRef.current = null;
+  }, []);
+
+  useEffect(() => cancelReturnFocus, [cancelReturnFocus]);
 
   const register = useCallback((entry: QuestionDockEntry) => {
     setEntries(current => {
@@ -55,11 +64,15 @@ export function PendingQuestionsProvider({ children }: { children: ReactNode }) 
 
   const activeId = entries.find(item => item.id === selected)?.id ?? entries[0]?.id ?? null;
 
-  const activate = useCallback((id: string) => {
-    setSelected(id);
-    setCollapsed(false);
-    setFocusRequest(count => count + 1);
-  }, []);
+  const activate = useCallback(
+    (id: string) => {
+      cancelReturnFocus();
+      setSelected(id);
+      setCollapsed(false);
+      setFocusRequest(count => count + 1);
+    },
+    [cancelReturnFocus],
+  );
 
   const step = useCallback(
     (delta: -1 | 1) => {
@@ -69,22 +82,28 @@ export function PendingQuestionsProvider({ children }: { children: ReactNode }) 
       const nextIndex = (safeIndex + delta + entries.length) % entries.length;
       const next = entries[nextIndex];
       if (!next) return;
+      cancelReturnFocus();
       setSelected(next.id);
       setCollapsed(false);
       setFocusRequest(count => count + 1);
     },
-    [entries, activeId],
+    [entries, activeId, cancelReturnFocus],
   );
 
   const collapse = useCallback(() => {
+    cancelReturnFocus();
     setCollapsed(true);
-    requestAnimationFrame(() => returnFocusRef.current?.());
-  }, []);
+    returnFocusFrameRef.current = requestAnimationFrame(() => {
+      returnFocusFrameRef.current = null;
+      returnFocusRef.current?.();
+    });
+  }, [cancelReturnFocus]);
 
   const expand = useCallback(() => {
+    cancelReturnFocus();
     setCollapsed(false);
     setFocusRequest(count => count + 1);
-  }, []);
+  }, [cancelReturnFocus]);
 
   const setReturnFocus = useCallback((handler: (() => void) | null) => {
     returnFocusRef.current = handler;
@@ -126,7 +145,8 @@ export function PendingQuestionsProvider({ children }: { children: ReactNode }) 
 }
 
 export function usePendingQuestion() {
-  return (useContext(PendingQuestionsContext)?.entries.length ?? 0) > 0;
+  const dock = useContext(PendingQuestionsContext);
+  return !!dock && dock.entries.length > 0 && !dock.collapsed;
 }
 
 export function useQuestionDockEntry(active: boolean, entry: QuestionDockEntry | null) {

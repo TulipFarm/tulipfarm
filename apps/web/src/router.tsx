@@ -650,6 +650,8 @@ export const newChatSearch = chatScopeSearch.extend({
       'use-skill',
       'create-workflow',
       'edit-workflow',
+      'fix-workflow',
+      'fix-task',
       'install-package',
       'improve-agent',
     ])
@@ -658,6 +660,10 @@ export const newChatSearch = chatScopeSearch.extend({
   agentId: z.uuid().optional().catch(undefined),
   suggestion: z.string().min(1).max(400).optional().catch(undefined),
   workflowId: z.uuid().optional().catch(undefined),
+  runId: z.uuid().optional().catch(undefined),
+  stepId: z.string().min(1).max(120).optional().catch(undefined),
+  error: z.string().min(1).max(120).optional().catch(undefined),
+  taskId: z.uuid().optional().catch(undefined),
   tableId: z.uuid().optional().catch(undefined),
   skillId: z.uuid().optional().catch(undefined),
   skillRevision: z

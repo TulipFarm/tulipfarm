@@ -17,6 +17,7 @@ const kindLabels: Record<Inbox['items'][number]['kind'], string> = {
   assigned: 'Assigned to you',
   waiting: 'Waiting for you',
   finished: 'Agent finished',
+  failed: 'Agent failed',
   mention: 'Mentioned you',
   reminder: 'Reminder',
   action_required: 'Action required',
@@ -160,20 +161,49 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
           {items.map(item =>
             isWorkflowInboxItem(item) ? (
               <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
-                <div className="min-w-0 space-y-1">
+                <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <Badge variant={item.kind === 'action_required' ? 'destructive' : 'warning'}>
-                      {item.kind === 'waiting' ? 'Approval needed' : kindLabels[item.kind]}
+                      {item.kind === 'waiting'
+                        ? 'Approval needed'
+                        : item.autoPaused
+                          ? 'Workflow paused'
+                          : kindLabels[item.kind]}
                     </Badge>
+                    {item.failureCount && item.failureCount > 1 && (
+                      <Badge variant="secondary">Failed ×{item.failureCount}</Badge>
+                    )}
                     <span className="text-muted-foreground">Workflow</span>
                     <span className="text-muted-foreground">
                       {new Date(item.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                     </span>
                   </div>
                   <p className="truncate text-sm font-medium">{item.workflowName}</p>
-                  {item.summary && <p className="line-clamp-2 text-sm text-muted-foreground">{item.summary}</p>}
+                  {item.summary && <p className="text-sm text-muted-foreground">{item.summary}</p>}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  {item.kind === 'action_required' && (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      nativeButton={false}
+                      render={
+                        <Link
+                          to="/$workspaceSlug"
+                          params={{ workspaceSlug }}
+                          search={{
+                            intent: 'fix-workflow',
+                            workflowId: item.workflowId,
+                            runId: item.runId,
+                            ...(item.error ? { error: item.error } : {}),
+                            ...(item.stepId ? { stepId: item.stepId } : {}),
+                          }}
+                        />
+                      }
+                    >
+                      Fix with Bud
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="outline"
@@ -230,18 +260,40 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
               </li>
             ) : (
               <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
-                <div className="min-w-0 space-y-1">
+                <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <Badge variant={item.kind === 'waiting' ? 'warning' : 'secondary'}>{kindLabels[item.kind]}</Badge>
+                    <Badge
+                      variant={
+                        item.kind === 'failed' ? 'destructive' : item.kind === 'waiting' ? 'warning' : 'secondary'
+                      }
+                    >
+                      {kindLabels[item.kind]}
+                    </Badge>
                     <span className="text-muted-foreground">{item.taskKey ?? item.tableName}</span>
                     <span className="text-muted-foreground">
                       {new Date(item.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                     </span>
                   </div>
                   {titles[item.rowId] && <p className="truncate text-sm font-medium">{titles[item.rowId]}</p>}
-                  {item.summary && <p className="truncate text-sm text-muted-foreground">{item.summary}</p>}
+                  {item.summary && <p className="text-sm text-muted-foreground">{item.summary}</p>}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  {item.kind === 'failed' && item.taskId && (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      nativeButton={false}
+                      render={
+                        <Link
+                          to="/$workspaceSlug"
+                          params={{ workspaceSlug }}
+                          search={{ intent: 'fix-task', taskId: item.taskId }}
+                        />
+                      }
+                    >
+                      Fix with Bud
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="outline"

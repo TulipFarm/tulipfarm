@@ -8,6 +8,7 @@ import { enqueueTaskOriginUpdate } from '@tulipfarm/tables/task-origin';
 import type { TableDefinition, TableValues } from '@tulipfarm/tables/definition';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { lockTask } from './task-approval-gate.ts';
+import { recordsTaskFailure } from './task-pause.ts';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { agentDefinitionSchema } from './contracts.ts';
 import { loadAgentEscalationPolicy, resolveEscalationRecipients } from './escalation-recipients.ts';
@@ -39,6 +40,10 @@ const pauseReasons: Record<string, string> = {
   plan: 'Its plan was stopped',
   approval: 'Waiting for approval',
   decision: "The agent couldn't continue",
+};
+const failureReasons: Record<string, string> = {
+  'authority-revoked': 'Agent permissions or activation changed before the run could finish',
+  internal: 'The run failed unexpectedly',
 };
 
 type Starter = (
@@ -284,10 +289,14 @@ async function postNote(
 async function notifySponsor(
   tx: AgentTransaction,
   assignment: { table_id: string; row_id: string; sponsor_membership_id: string; agent_id?: string },
-  kind: 'waiting' | 'finished',
+  kind: 'waiting' | 'finished' | 'failed',
   sourceId: string,
   summary: string,
 ) {
+  const effectiveKind =
+    kind === 'failed' && !(await relationInstalled(tx.client, relation(tx, 'tf_workflow_failure_notifications')))
+      ? 'finished'
+      : kind;
   const policy =
     kind === 'waiting' && assignment.agent_id ? await loadAgentEscalationPolicy(tx, assignment.agent_id) : undefined;
   const recipients =
@@ -297,7 +306,15 @@ async function notifySponsor(
   for (const membershipId of recipients) {
     await tx.client.query(
       `INSERT INTO ${relation(tx, 'tf_inbox_items')}(id,membership_id,kind,table_id,row_id,source_id,summary) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
-      [randomUUID(), membershipId, kind, assignment.table_id, assignment.row_id, sourceId, summary.slice(0, 500)],
+      [
+        randomUUID(),
+        membershipId,
+        effectiveKind,
+        assignment.table_id,
+        assignment.row_id,
+        sourceId,
+        summary.slice(0, 500),
+      ],
     );
   }
 }
@@ -366,6 +383,7 @@ export function createRowAssignments(options: {
           assignmentSchema.extend({
             status: z.string().nullable(),
             pause_reason: z.string().nullable(),
+            failure_reason: z.string().nullable(),
             run_generation: z.coerce.number().nullable(),
             owner_user: z.string().nullable(),
             flow_id: z.string().nullable(),
@@ -374,7 +392,7 @@ export function createRowAssignments(options: {
         .parse(
           (
             await tx.client.query(
-              `SELECT a.*,t.status,t.pause_reason,r.generation AS run_generation,t.owner_user_id AS owner_user,t.flow_id::text AS flow_id
+              `SELECT a.*,t.status,t.pause_reason,${recordsTaskFailure(tx) ? 't.failure_reason' : 'NULL::text AS failure_reason'},r.generation AS run_generation,t.owner_user_id AS owner_user,t.flow_id::text AS flow_id
               FROM ${relation(tx, 'tf_row_assignments')} a
               LEFT JOIN ${relation(tx, 'tf_agent_tasks')} t ON t.id=a.current_task_id
               LEFT JOIN ${relation(tx, 'tf_row_assignment_runs')} r ON r.task_id=a.current_task_id
@@ -485,7 +503,8 @@ export function createRowAssignments(options: {
           [outcome, state, reason] = ['waiting', 'waiting', 'Asked a question'];
         else if (row.status === 'paused')
           [outcome, state, reason] = ['waiting', 'waiting', pauseReasons[row.pause_reason ?? ''] ?? 'Paused'];
-        else [outcome, state, reason] = ['failed', 'failed', 'The run failed'];
+        else
+          [outcome, state, reason] = ['failed', 'failed', failureReasons[row.failure_reason ?? ''] ?? 'The run failed'];
         let persistedClarification = false;
         if (state === 'waiting') {
           const fallbackDraft =
@@ -559,7 +578,13 @@ export function createRowAssignments(options: {
         }
         if (state === 'done' || state === 'failed') {
           const summary = visibleNote || (state === 'done' ? 'Done' : (reason ?? 'Failed'));
-          await notifySponsor(tx, row, 'finished', taskId, state === 'done' ? 'Done' : (reason ?? 'Failed'));
+          await notifySponsor(
+            tx,
+            row,
+            state === 'failed' ? 'failed' : 'finished',
+            taskId,
+            state === 'done' ? 'Done' : (reason ?? 'The run failed'),
+          );
           await enqueueTaskOriginUpdate(tx, {
             tableId: row.table_id,
             rowId: row.row_id,

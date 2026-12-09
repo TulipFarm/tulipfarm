@@ -17,6 +17,7 @@ import { useWorkflowDefinition, useWorkflowRun } from './queries';
 import { NamedWorkflowViewer } from './named-viewer';
 import { runStepProgress, workflowRunStates } from './run-projection';
 import { inputErrorNote, runErrorNote, runNote, stepNote, stepStatusLabel } from './run-notes';
+import { extractStepFailureMessage } from './failure-guidance';
 import { startedByPerson } from './triggers';
 
 export type WorkflowReference =
@@ -187,6 +188,8 @@ export function WorkflowRun({
               ) : (
                 <RunStepDetail
                   workspaceId={workspaceId}
+                  workflowId={workflowId}
+                  runId={runId}
                   agent={detail.definition.steps.some(step => step.id === id && step.kind === 'agent')}
                   receipt={detail.run.steps.find(step => step.stepId === id)}
                   error={states[id] === 'failed' ? detail.run.error : null}
@@ -203,6 +206,8 @@ export function WorkflowRun({
 }
 function RunStepDetail({
   workspaceId,
+  workflowId,
+  runId,
   agent,
   receipt,
   error,
@@ -210,19 +215,48 @@ function RunStepDetail({
   input,
 }: {
   workspaceId: string;
+  workflowId: string;
+  runId: string;
   agent: boolean;
   receipt: RunDetail['run']['steps'][number] | undefined;
   error: string | null;
   step: Step | undefined;
   input: unknown;
 }) {
+  const navigate = useNavigate();
+  const { workspaceSlug } = workspaceRoute.useParams();
+  const stepMessage = extractStepFailureMessage(receipt?.output);
   const failure = error && (
-    <p role="alert" className="text-destructive">
-      {inputErrorNote(error, step ? [step] : [], input) ??
-        runErrorNote(error) ??
-        'This step could not complete. Check its settings and input, then run the workflow again.'}
-      <span className="block font-mono text-xs">{error}</span>
-    </p>
+    <div role="alert" className="space-y-2 text-destructive">
+      <p>
+        {inputErrorNote(error, step ? [step] : [], input) ??
+          runErrorNote(error) ??
+          'This step could not complete. Check its settings and input, then run the workflow again.'}
+      </p>
+      {stepMessage && <p className="text-xs text-foreground">{stepMessage}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            void navigate({
+              to: '/$workspaceSlug',
+              params: { workspaceSlug },
+              search: {
+                intent: 'fix-workflow',
+                workflowId,
+                runId,
+                error,
+                ...(step ? { stepId: step.id } : {}),
+              },
+            })
+          }
+        >
+          Fix with Bud
+        </Button>
+        <span className="font-mono text-xs">{error}</span>
+      </div>
+    </div>
   );
   if (!receipt) return failure || null;
   if (withheldOutputSchema.safeParse(receipt.output).success)

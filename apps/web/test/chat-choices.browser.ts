@@ -286,6 +286,7 @@ test(
       );
       await page.keyboard.press('Escape');
       assert.equal(await question.count(), 0, 'Escape minimizes the docked question');
+      await page.waitForFunction(() => document.activeElement?.getAttribute('contenteditable') === 'true');
       await page.getByRole('button', { name: 'Expand question', exact: true }).click();
       await recommended.waitFor();
       await capture('pending-desktop');

@@ -9,6 +9,11 @@ const kinds = [
   { kind: 'assigned', label: 'Assigned to you', description: 'Someone assigns you a task.' },
   { kind: 'waiting', label: 'Waiting for you', description: 'An agent needs your answer or approval.' },
   { kind: 'finished', label: 'Agent finished', description: 'An agent finishes a task you’re following.' },
+  {
+    kind: 'failed',
+    label: 'Failures & paused workflows',
+    description: 'A workflow fails, pauses after consecutive failures, or an agent task fails.',
+  },
   { kind: 'mention', label: 'Mentioned you', description: 'Someone mentions you in a task.' },
   { kind: 'reminder', label: 'Reminders', description: 'A reminder you or a teammate set on a task comes due.' },
 ] as const;
@@ -19,6 +24,7 @@ const preferencesSchema = z.object({
     assigned: z.boolean(),
     waiting: z.boolean(),
     finished: z.boolean(),
+    failed: z.boolean().default(true),
     mention: z.boolean(),
     reminder: z.boolean(),
   }),

@@ -10,7 +10,7 @@ import { Button, jumpTo } from '@tulipfarm/sprout/button';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { Label } from '@tulipfarm/sprout/label';
 import { WorkflowsSample, StatePanel } from '@tulipfarm/sprout/state-panel';
-import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
+import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
 import {
   AlertDialog,
   AlertDialogContent,
@@ -48,7 +48,8 @@ import {
 import { WorkflowRunForm } from '@/features/workflows/run-form';
 import { WorkflowSlackAction } from '@/features/workflows/slack-step';
 import { AgentStepStatus } from '@/features/workflows/agent-step-status';
-import { runIsLive, runNote } from '@/features/workflows/run-notes';
+import { runIsLive, runNote, runErrorNote } from '@/features/workflows/run-notes';
+import { extractStepFailureMessage, workflowFailureGuidance } from '@/features/workflows/failure-guidance';
 import { webhookTriggers } from '@/features/workflows/webhook-status';
 import { TriggerList } from '@/features/workflows/trigger-list';
 import { CodingStepAccounts } from '@/features/workflows/coding-step-accounts';
@@ -136,7 +137,7 @@ function WorkflowPage({
     [error, setError] = useState('');
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [focusTarget, setFocusTarget] = useState<
-    'workflow-views' | 'workflow-run-diagram' | 'run-input' | `webhook-setup-${string}` | null
+    'workflow-views' | 'workflow-run-diagram' | 'run-input' | 'coding-step-accounts' | `webhook-setup-${string}` | null
   >(null);
   const [webhookKey, setWebhookKey] = useState<IssuedWebhookKey | null>(null);
   const [testRun, setTestRun] = useState<{ workflowId: string; triggerId: string; runId: string } | null>(null);
@@ -187,12 +188,13 @@ function WorkflowPage({
   }, [selected?.id, link.start]);
   const historyRead = useWorkflowRuns(
     workspaceId,
-    view === 'runs' ? (selected?.id ?? null) : null,
-    runStatus,
-    runPages,
-    runTrigger,
+    selected ? selected.id : null,
+    view === 'runs' ? runStatus : null,
+    view === 'runs' ? runPages : 1,
+    view === 'runs' ? runTrigger : null,
   );
   const runs = historyRead.state.kind === 'ready' ? historyRead.state.data.runs : null;
+  const latestFailedRun = !runStatus && !runTrigger && runs && runs[0]?.status === 'failed' ? runs[0] : null;
   const olderRuns = historyRead.state.kind === 'ready' && historyRead.state.data.nextCursor !== null;
   const blocked = busy || pending !== null;
   const deny = useCallback(() => {
@@ -689,6 +691,7 @@ function WorkflowPage({
               ) : (
                 <>
                   {!selected.enabled &&
+                    selected.disabledReason !== 'consecutive-failures' &&
                     (selected.disabledReason ? (
                       <Alert variant="destructive">
                         <AlertDescription>{disabledExplanation(selected)}</AlertDescription>
@@ -698,6 +701,87 @@ function WorkflowPage({
                         <AlertDescription>{disabledExplanation(selected)}</AlertDescription>
                       </Alert>
                     ))}
+                  {(selected.disabledReason === 'consecutive-failures' || latestFailedRun) &&
+                    (() => {
+                      const failedStep = latestFailedRun?.steps
+                        .slice()
+                        .reverse()
+                        .find(step => extractStepFailureMessage(step.output) !== null);
+                      const stepMessage = failedStep ? extractStepFailureMessage(failedStep.output) : null;
+                      const guidance = workflowFailureGuidance(latestFailedRun?.error);
+                      const autoPaused = selected.disabledReason === 'consecutive-failures';
+                      return (
+                        <Alert variant="destructive" role="alert">
+                          <AlertTitle>
+                            {autoPaused
+                              ? 'Paused after 3 consecutive failed runs'
+                              : (guidance?.headline ?? 'Latest run failed')}
+                          </AlertTitle>
+                          <AlertDescription>
+                            <div className="space-y-3">
+                              <p>
+                                {autoPaused ? `${disabledExplanation(selected)} ` : ''}
+                                {(latestFailedRun?.error && runErrorNote(latestFailedRun.error)) ||
+                                  stepMessage ||
+                                  'Open the failed run or ask Bud to diagnose and fix the issue.'}
+                              </p>
+                              {stepMessage && latestFailedRun?.error && runErrorNote(latestFailedRun.error) && (
+                                <p className="text-xs text-foreground">{stepMessage}</p>
+                              )}
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  size="sm"
+                                  variant="default"
+                                  onClick={() =>
+                                    void navigate({
+                                      to: '/$workspaceSlug',
+                                      params: { workspaceSlug },
+                                      search: {
+                                        intent: 'fix-workflow',
+                                        workflowId: selected.id,
+                                        ...(latestFailedRun ? { runId: latestFailedRun.id } : {}),
+                                        ...(latestFailedRun?.error ? { error: latestFailedRun.error } : {}),
+                                        ...(failedStep ? { stepId: failedStep.stepId } : {}),
+                                      },
+                                    })
+                                  }
+                                >
+                                  Fix with Bud
+                                </Button>
+                                {guidance?.directAction?.target === 'coding-accounts' &&
+                                  selected.capabilities.manage && (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        setView('settings');
+                                        setFocusTarget('coding-step-accounts');
+                                      }}
+                                    >
+                                      {guidance.directAction.label}
+                                    </Button>
+                                  )}
+                                {guidance?.directAction?.target === 'integrations' && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    nativeButton={false}
+                                    render={<Link to="/$workspaceSlug/integrations" params={{ workspaceSlug }} />}
+                                  >
+                                    {guidance.directAction.label}
+                                  </Button>
+                                )}
+                                {latestFailedRun && (
+                                  <Button size="sm" variant="outline" onClick={() => openRun(latestFailedRun.id)}>
+                                    Inspect failed run
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          </AlertDescription>
+                        </Alert>
+                      );
+                    })()}
                 </>
               )}
               <Tabs

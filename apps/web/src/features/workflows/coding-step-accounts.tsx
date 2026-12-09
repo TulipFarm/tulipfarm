@@ -5,6 +5,7 @@ import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Label } from '@tulipfarm/sprout/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { useGitHubAccounts } from '@/features/integrations/queries';
+import { useSecrets } from '@/features/secrets/queries';
 import { accountLabel, useOwnPlans, type PlanProvider } from '@/features/models/plan-accounts';
 import { providerLabels } from '@/features/models/subscription-sharing';
 import { workflowRequest, WorkflowRequestError } from './api';
@@ -20,6 +21,7 @@ const agents: Record<CodingStep['agent'], { name: string; provider: PlanProvider
 };
 
 const firstOn = 'first';
+const appToken = 'app';
 
 export function CodingStepAccounts({
   workspaceId,
@@ -40,11 +42,15 @@ export function CodingStepAccounts({
   const [failure, setFailure] = useState<string | null>(null);
   if (!steps.length || !editable) return null;
 
-  async function save(step: CodingStep, change: Partial<Pick<CodingStep, 'githubAccount' | 'planConnectionId'>>) {
+  async function save(
+    step: CodingStep,
+    change: Partial<Pick<CodingStep, 'githubAccount' | 'githubSecret' | 'planConnectionId'>>,
+  ) {
     setBusy(true);
     setFailure(null);
     const next: CodingStep = { ...step, ...change };
     if (!next.githubAccount) delete next.githubAccount;
+    if (!next.githubSecret) delete next.githubSecret;
     if (!next.planConnectionId) delete next.planConnectionId;
     try {
       const result = await workflowRequest(`/workspaces/${workspaceId}/workflows/${workflow.id}`, 'PUT', {
@@ -108,7 +114,7 @@ function CodingStepRow({
   workspaceId: string;
   step: CodingStep;
   disabled: boolean;
-  onChange: (change: Partial<Pick<CodingStep, 'githubAccount' | 'planConnectionId'>>) => void;
+  onChange: (change: Partial<Pick<CodingStep, 'githubAccount' | 'githubSecret' | 'planConnectionId'>>) => void;
 }) {
   const id = useId();
   const agent = agents[step.agent];
@@ -116,6 +122,7 @@ function CodingStepRow({
     plan => plan.state === 'connected' && (plan.useForCoding || plan.connectionId === step.planConnectionId),
   );
   const github = useGitHubAccounts(workspaceId);
+  const secrets = useSecrets(workspaceId, true);
   const logins =
     github.state.kind === 'ready'
       ? github.state.data.accounts.flatMap(account =>
@@ -137,10 +144,16 @@ function CodingStepRow({
     { value: firstOn, label: 'First login with Coding on' },
     ...logins.map(item => ({ value: item.login, label: `@${item.login}${item.on ? '' : ' (Coding off)'}` })),
   ];
+  const secretOptions = [
+    { value: appToken, label: 'GitHub App token (default)' },
+    ...(secrets.state.kind === 'ready'
+      ? secrets.state.data.map(secret => ({ value: secret.id, label: secret.name }))
+      : []),
+  ];
   const repository =
     step.repository.kind === 'literal' ? String(step.repository.value) : describeValue(step.repository);
   return (
-    <li className="grid gap-3 px-4 py-3 sm:grid-cols-3 sm:items-end">
+    <li className="grid gap-3 px-4 py-3 sm:grid-cols-4 sm:items-end">
       <div className="min-w-0 space-y-0.5">
         <p className="truncate text-sm font-medium">{agent.name}</p>
         <p className="truncate text-sm text-muted-foreground">{repository}</p>
@@ -160,6 +173,14 @@ function CodingStepRow({
         value={step.githubAccount ?? firstOn}
         disabled={disabled}
         onChange={value => onChange({ githubAccount: value === firstOn ? undefined : value })}
+      />
+      <AccountSelect
+        id={`${id}-github-secret`}
+        label="GitHub token secret"
+        options={secretOptions}
+        value={step.githubSecret ?? appToken}
+        disabled={disabled}
+        onChange={value => onChange({ githubSecret: value === appToken ? undefined : value })}
       />
     </li>
   );

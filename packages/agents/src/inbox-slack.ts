@@ -12,6 +12,7 @@ const kindText: Record<string, string> = {
   assigned: 'Assigned to you',
   waiting: 'Waiting for you',
   finished: 'Agent finished',
+  failed: 'Agent failed',
   mention: 'You were mentioned',
   reminder: 'Reminder',
 };
@@ -38,9 +39,23 @@ const claimedSchema = z.object({
   kind: z.string(),
   table_id: z.uuid(),
   row_id: z.uuid(),
+  source_id: z.string().nullable(),
   summary: z.string().nullable(),
   membership_id: z.uuid(),
   user_id: z.string(),
+  slack_user_id: z.string(),
+});
+
+const claimedWorkflowFailureSchema = z.object({
+  workflow_id: z.uuid(),
+  latest_run_id: z.uuid(),
+  step_id: z.string().nullable(),
+  error_code: z.string().nullable(),
+  summary: z.string(),
+  failure_count: z.number(),
+  auto_paused: z.boolean(),
+  notify_paused: z.boolean(),
+  workflow_name: z.string(),
   slack_user_id: z.string(),
 });
 
@@ -56,6 +71,12 @@ export function createInboxSlackNotifier(options: {
   cipher: ReturnType<typeof slackCredentialCipher>;
   rowLink: (workspaceId: string, tableId: string, rowId: string) => Promise<string | undefined>;
   taskLink?: (workspaceId: string, key: string) => Promise<string | undefined>;
+  workflowLink?: (workspaceId: string, workflowId: string, runId?: string) => Promise<string | undefined>;
+  fixWorkflowLink?: (
+    workspaceId: string,
+    input: { workflowId: string; runId: string; error?: string | null; stepId?: string | null },
+  ) => Promise<string | undefined>;
+  fixTaskLink?: (workspaceId: string, taskId: string) => Promise<string | undefined>;
   fetcher?: typeof fetch;
 }) {
   const { runtime } = options;
@@ -95,7 +116,7 @@ export function createInboxSlackNotifier(options: {
               UPDATE ${relation(tx, 'tf_inbox_items')} i SET notified_at=clock_timestamp() FROM due WHERE i.id=due.id
               RETURNING i.*
             )
-            SELECT m.id,m.kind,m.table_id,m.row_id,m.summary,m.membership_id,ms.user_id,s.slack_user_id
+            SELECT m.id,m.kind,m.table_id,m.row_id,m.source_id,m.summary,m.membership_id,ms.user_id,s.slack_user_id
             FROM marked m
             JOIN ${relation(tx, 'tf_memberships')} ms ON ms.id=m.membership_id AND ms.removed_at IS NULL
             JOIN ${relation(tx, 'tf_slack_identities')} s ON s.membership_id=m.membership_id AND s.installation_id=$1
@@ -208,6 +229,74 @@ export function createInboxSlackNotifier(options: {
     });
   }
 
+  async function claimWorkflowFailures(workspaceId: string) {
+    return runtime.transaction(workspaceId, agentCompatibility, async tx => {
+      if (!(await relationInstalled(tx.client, relation(tx, 'tf_workflow_failure_notifications')))) return null;
+      const installed = z
+        .object({ id: z.uuid(), generation: z.number(), bot_credential: z.unknown() })
+        .optional()
+        .parse(
+          (
+            await tx.client.query(
+              `SELECT id,generation,bot_credential FROM ${relation(tx, 'tf_slack_installations')} WHERE app_id=$1 AND state='active'`,
+              [options.appId],
+            )
+          ).rows[0],
+        );
+      if (!installed) {
+        await tx.client.query(
+          `UPDATE ${relation(tx, 'tf_workflow_failure_notifications')}
+          SET notified_at=COALESCE(notified_at,clock_timestamp()),
+              paused_notified_at=CASE WHEN auto_paused THEN COALESCE(paused_notified_at,clock_timestamp()) ELSE paused_notified_at END
+          WHERE resolved_at IS NULL AND (notified_at IS NULL OR (auto_paused AND paused_notified_at IS NULL))`,
+        );
+        return null;
+      }
+      const failures = z.array(claimedWorkflowFailureSchema).parse(
+        (
+          await tx.client.query(
+            `WITH due AS (
+              SELECT workflow_id,(auto_paused AND paused_notified_at IS NULL) AS notify_paused
+              FROM ${relation(tx, 'tf_workflow_failure_notifications')}
+              WHERE resolved_at IS NULL AND (notified_at IS NULL OR (auto_paused AND paused_notified_at IS NULL))
+              ORDER BY updated_at LIMIT 20 FOR UPDATE SKIP LOCKED
+            ), marked AS (
+              UPDATE ${relation(tx, 'tf_workflow_failure_notifications')} fn
+              SET notified_at=COALESCE(fn.notified_at,clock_timestamp()),
+                  paused_notified_at=CASE WHEN due.notify_paused THEN clock_timestamp() ELSE fn.paused_notified_at END
+              FROM due WHERE fn.workflow_id=due.workflow_id
+              RETURNING fn.workflow_id,fn.latest_run_id,fn.step_id,fn.error_code,fn.summary,fn.failure_count,fn.auto_paused,due.notify_paused,fn.recipient_membership_id
+            )
+            SELECT m.workflow_id,m.latest_run_id,m.step_id,m.error_code,m.summary,m.failure_count,m.auto_paused,m.notify_paused,
+              COALESCE(NULLIF(rev.definition->>'name',''),'Workflow') AS workflow_name,
+              s.slack_user_id
+            FROM marked m
+            JOIN ${relation(tx, 'tf_workflows')} w ON w.id=m.workflow_id
+            JOIN ${relation(tx, 'tf_workflow_revisions')} rev ON rev.workflow_id=w.id AND rev.id=w.revision
+            JOIN ${relation(tx, 'tf_memberships')} ms ON ms.id=COALESCE(m.recipient_membership_id,w.sponsor_membership_id,w.membership_id) AND ms.removed_at IS NULL
+            JOIN ${relation(tx, 'tf_slack_identities')} s ON s.membership_id=ms.id AND s.installation_id=$1
+              AND s.generation=$2 AND s.state<>'revoked'
+            WHERE NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_inbox_slack_muted')} x WHERE x.membership_id=ms.id AND x.kind='failed')
+            ORDER BY m.workflow_id`,
+            [installed.id, installed.generation],
+          )
+        ).rows,
+      );
+      return { installed, failures };
+    });
+  }
+
+  async function retryWorkflowFailure(workspaceId: string, workflowId: string, notifyPaused: boolean) {
+    await runtime.transaction(workspaceId, agentCompatibility, tx =>
+      tx.client.query(
+        notifyPaused
+          ? `UPDATE ${relation(tx, 'tf_workflow_failure_notifications')} SET paused_notified_at=NULL WHERE workflow_id=$1`
+          : `UPDATE ${relation(tx, 'tf_workflow_failure_notifications')} SET notified_at=NULL WHERE workflow_id=$1`,
+        [workflowId],
+      ),
+    );
+  }
+
   async function retry(workspaceId: string, itemId: string) {
     await runtime.transaction(workspaceId, agentCompatibility, tx =>
       tx.client.query(`UPDATE ${relation(tx, 'tf_inbox_items')} SET notified_at=NULL WHERE id=$1`, [itemId]),
@@ -244,9 +333,13 @@ export function createInboxSlackNotifier(options: {
               ? await options.taskLink(workspaceId, key)
               : await options.rowLink(workspaceId, item.table_id, item.row_id);
           const name = plain(key ? `${key} ${row.title ?? 'Untitled task'}` : (row.title ?? 'Untitled row'));
+          const fixLink =
+            item.kind === 'failed' && item.source_id && options.fixTaskLink
+              ? await options.fixTaskLink(workspaceId, item.source_id)
+              : undefined;
           const text = [
             `*${kindText[item.kind] ?? 'Inbox'}*: ${plain(item.summary ?? '')}`.replace(/: $/, ''),
-            `${link ? `[${name}](${link})` : name} in ${plain(row.table)}`,
+            `${link ? `[${name}](${link})` : name} in ${plain(row.table)}${fixLink ? ` · [Fix with Bud](${fixLink})` : ''}`,
           ].join('\n');
           const clarificationBlocks = clarification
             ? [
@@ -325,6 +418,59 @@ export function createInboxSlackNotifier(options: {
           } else if (outcome.kind === 'retry') {
             await retryOriginUpdate(workspaceId, update.id);
           }
+        } catch {}
+      }
+    }
+    const workflowClaimed = await claimWorkflowFailures(workspaceId);
+    if (workflowClaimed?.failures.length) {
+      const token = options.cipher.decrypt(
+        {
+          workspaceId,
+          installationId: workflowClaimed.installed.id,
+          generation: workflowClaimed.installed.generation,
+          kind: 'bot',
+        },
+        workflowClaimed.installed.bot_credential,
+      );
+      for (const failure of workflowClaimed.failures) {
+        try {
+          const wfLink = options.workflowLink
+            ? await options.workflowLink(workspaceId, failure.workflow_id, failure.latest_run_id)
+            : undefined;
+          const fixLink = options.fixWorkflowLink
+            ? await options.fixWorkflowLink(workspaceId, {
+                workflowId: failure.workflow_id,
+                runId: failure.latest_run_id,
+                error: failure.error_code,
+                stepId: failure.step_id,
+              })
+            : undefined;
+          const wfName = plain(failure.workflow_name);
+          const heading = failure.notify_paused
+            ? `*Workflow paused after ${failure.failure_count} consecutive failures*: ${wfName}`
+            : `*Workflow failing*: ${wfName}`;
+          const links = [
+            ...(fixLink ? [`[Fix with Bud](${fixLink})`] : []),
+            ...(wfLink ? [`[Open workflow](${wfLink})`] : []),
+          ].join(' · ');
+          const text = [
+            heading,
+            plain(failure.summary),
+            ...(failure.notify_paused
+              ? ['Paused automatically so it stops failing. Fix the issue and turn the workflow back on.']
+              : []),
+            ...(links ? [links] : []),
+          ].join('\n');
+          const channel = await openBotDirectMessage(token, failure.slack_user_id, options.fetcher);
+          const outcome = await postBotMessage({
+            token,
+            channel,
+            text,
+            ...(options.fetcher ? { fetcher: options.fetcher } : {}),
+          });
+          if (outcome.kind === 'sent') sent += 1;
+          else if (outcome.kind === 'retry')
+            await retryWorkflowFailure(workspaceId, failure.workflow_id, failure.notify_paused);
         } catch {}
       }
     }
