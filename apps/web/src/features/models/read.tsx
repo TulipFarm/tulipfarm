@@ -67,11 +67,7 @@ export function ModelRead<T>({
           </ReadError>
         </div>
       )}
-      refreshing={
-        <p role="status" className="sr-only">
-          Refreshing {label}…
-        </p>
-      }
+      refreshing={`Refreshing ${label}…`}
     >
       {children}
     </ReadFeedback>

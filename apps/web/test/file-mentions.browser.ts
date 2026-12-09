@@ -147,6 +147,10 @@ test(
             json: { state: 'disconnected', teamId: null, canManage: false, linked: false, scopes: [] },
           });
         if (method === 'GET' && path.endsWith('/agents/recent')) return route.fulfill({ json: [] });
+        if (method === 'GET' && path.endsWith('/agents'))
+          return route.fulfill({ json: { agents: [], nextCursor: null } });
+        if (method === 'GET' && path.endsWith('/governance/directory'))
+          return route.fulfill({ json: { members: [], teams: [] } });
         if (method === 'GET' && path.endsWith('/governance')) return route.fulfill({ json: governance });
         if (method === 'GET' && /\/github\/chats\/[\w-]+\/selection$/.test(path))
           return route.fulfill({ json: { accountId: null, generation: null, version: 0 } });
@@ -162,7 +166,7 @@ test(
       await editor.pressSequentially('**Important**');
       await editor.locator('strong').waitFor();
       await editor.pressSequentially(' review @q');
-      const list = page.getByRole('listbox', { name: 'Files you can add' });
+      const list = page.getByRole('listbox', { name: 'Files, agents, and members' });
       await list.waitFor();
       await list.getByRole('option').filter({ hasText: revenue.name }).waitFor();
       assert.equal(await editor.getAttribute('aria-controls'), await list.getAttribute('id'));

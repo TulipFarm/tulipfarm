@@ -7,6 +7,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { FormSection } from '@tulipfarm/sprout/form';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Switch } from '@tulipfarm/sprout/switch';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { useFeatureRead } from '@/lib/query';
 import { workflowRequest, WorkflowRequestError } from '@/features/workflows/api';
 import { describeGitHubTrigger, type GitHubNames } from '@/features/workflows/definition-description';
@@ -62,6 +63,11 @@ export function AgentTriggerWorkflows({
       description="Triggers start this agent on a schedule, from a webhook, or when a connected app changes."
     >
       {loading && <StatePanel kind="loading" title="Loading triggers" description="Finding this agent's workflow." />}
+      {ready &&
+        ((state.kind === 'ready' && state.refreshing) ||
+          (linked.state.kind === 'ready' && linked.state.refreshing)) && (
+          <RefreshingIndicator label="Refreshing triggers…" />
+        )}
       {failed && (
         <StatePanel kind="error" title="Triggers could not load" description="The agent is unaffected.">
           <Button

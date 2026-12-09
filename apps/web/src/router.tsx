@@ -79,6 +79,7 @@ const RecoveryNotice = lazy(() =>
 );
 const LoginPage = lazyRouteComponent(() => import('@/pages/login'), 'LoginPage');
 const RegisterPage = lazyRouteComponent(routePage('auth'), 'RegisterPage');
+const HelloPage = lazyRouteComponent(routePage('hello'), 'HelloPage');
 const ForgotPasswordPage = lazyRouteComponent(routePage('password'), 'ForgotPasswordPage');
 const ResetPasswordPage = lazyRouteComponent(routePage('password'), 'ResetPasswordPage');
 const VerifyEmailPage = lazyRouteComponent(routePage('auth'), 'VerifyEmailPage');
@@ -527,6 +528,16 @@ const registerRoute = createRoute({
   component: RegisterPage,
   validateSearch: authSearch,
   beforeLoad: redirectAuthenticated,
+});
+function helloSearch(search: Record<string, unknown>): { prompt?: string } {
+  const prompt = typeof search.prompt === 'string' ? search.prompt.trim().slice(0, 1000) : '';
+  return prompt ? { prompt } : {};
+}
+const helloRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/hello',
+  component: HelloPage,
+  validateSearch: helloSearch,
 });
 const forgotPasswordRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -1123,6 +1134,7 @@ export const router = createRouter({
     workspaceSetupRoute,
     loginRoute,
     registerRoute,
+    helloRoute,
     forgotPasswordRoute,
     resetPasswordRoute,
     verifyEmailRoute,

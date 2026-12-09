@@ -42,7 +42,9 @@ test(
       const composer = page
         .getByRole('region', { name: 'Personal conversations' })
         .getByRole('textbox', { name: 'Message' });
-      await composer.locator('[data-placeholder="What would you like to get done?"]').waitFor();
+      await composer
+        .locator('[data-placeholder="What would you like to get done? / for commands, @ for files, agents, or people"]')
+        .waitFor();
       assert.equal(
         await page.getByRole('button', { name: 'Start this chat in: Personal chats', exact: true }).innerText(),
         'Personal chat',
@@ -59,7 +61,9 @@ test(
       await budEditor.locator('[data-placeholder="Reply…"]').waitFor();
       await budEditor.fill('Keep this private draft');
       await page.getByRole('button', { name: 'Minimize chat', exact: true }).click();
-      await composer.locator('[data-placeholder="What would you like to get done?"]').waitFor();
+      await composer
+        .locator('[data-placeholder="What would you like to get done? / for commands, @ for files, agents, or people"]')
+        .waitFor();
       await page.getByRole('button', { name: /Open quick chat$/ }).click();
       assert.equal(await budEditor.innerText(), 'Keep this private draft');
       await page.getByRole('button', { name: 'Minimize chat', exact: true }).click();

@@ -35,10 +35,22 @@ export const onboardingProfileSchema = z
   .strict();
 export type OnboardingProfile = z.infer<typeof onboardingProfileSchema>;
 
+export const emptyOnboardingProfile: OnboardingProfile = {
+  goal: null,
+  about: null,
+  website: null,
+  site: null,
+  persona: null,
+  answers: [],
+  selectedAgents: [],
+  agentRequests: [],
+};
+
 export const onboardingDetailsSchema = createWorkspaceSchema
   .pick({ name: true, slug: true })
   .extend({
     accountType: z.enum(['personal', 'business']),
+    autoSlug: z.boolean().optional(),
     messages: z
       .array(
         z
@@ -53,10 +65,15 @@ export const onboardingDetailsSchema = createWorkspaceSchema
     profile: onboardingProfileSchema.optional(),
   })
   .strict();
+export const saveOnboardingDetailsSchema = onboardingDetailsSchema
+  .extend({
+    slug: onboardingDetailsSchema.shape.slug.optional(),
+  })
+  .strict();
 export const saveOnboardingSchema = z
   .object({
     token: onboardingTokenSchema,
-    details: onboardingDetailsSchema,
+    details: saveOnboardingDetailsSchema,
   })
   .strict();
 export const resumeOnboardingSchema = z.object({ token: onboardingTokenSchema }).strict();
@@ -69,33 +86,4 @@ export const onboardingDraftSchema = z.object({
   expiresAt: z.iso.datetime(),
 });
 export type OnboardingDetails = z.infer<typeof onboardingDetailsSchema>;
-
-export const interviewStages = ['about', 'goal', 'follow-up', 'agents', 'signup'] as const;
-export type InterviewStage = (typeof interviewStages)[number];
-export const interviewRequestSchema = z
-  .object({
-    message: z.string().trim().max(1200),
-    conversation: z.string().max(16_000).optional(),
-    workspaceName: createWorkspaceSchema.shape.name,
-    visitorName: z.string().trim().max(80).nullable().default(null),
-    stage: z.enum(interviewStages),
-    profile: onboardingProfileSchema,
-    kind: z.enum(['open', 'message', 'agents', 'skip']).default('message'),
-  })
-  .strict()
-  .refine(request => request.kind === 'open' || request.kind === 'skip' || request.message.length > 0, {
-    path: ['message'],
-    message: 'Type a message.',
-  });
-export type InterviewRequest = z.infer<typeof interviewRequestSchema>;
-export const interviewTurnSchema = z
-  .object({
-    reply: z.string().min(1).max(1200),
-    stage: z.enum(interviewStages),
-    profile: onboardingProfileSchema,
-    suggestions: z.array(z.string().min(1).max(60)).max(5),
-    agents: z.array(z.enum(starterAgentIds)).max(starterAgentIds.length),
-    conversation: z.string().max(16_000).optional(),
-  })
-  .strict();
-export type InterviewTurn = z.infer<typeof interviewTurnSchema>;
+export type SaveOnboardingDetails = z.infer<typeof saveOnboardingDetailsSchema>;

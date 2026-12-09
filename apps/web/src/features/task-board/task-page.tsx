@@ -24,6 +24,7 @@ import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Status, type StatusState } from '@tulipfarm/sprout/status';
 import { toast } from '@tulipfarm/sprout/toast';
 import { BareText } from '@/components/ui/bare-text';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { useFeatureChanges, useFeatureRead } from '@/lib/query';
 import { tableApi, type TableApi, type TableDataRow, type TableDefinition } from '@/features/tables/api';
 import { FieldInput } from '@/features/tables/field-input';
@@ -94,6 +95,7 @@ export function TaskView({
       workspace={workspace}
       task={task}
       back={back}
+      refreshing={read.state.refreshing}
       refresh={async () => void (await read.refresh())}
     />
   );
@@ -103,11 +105,13 @@ function TaskLoaded({
   workspace,
   task,
   back,
+  refreshing,
   refresh,
 }: {
   workspace: TableWorkspace;
   task: TaskDetail;
   back: Omit<TaskBoardSearch, 'task'>;
+  refreshing: boolean;
   refresh: () => Promise<void>;
 }) {
   const navigate = useNavigate();
@@ -202,6 +206,7 @@ function TaskLoaded({
         }}
         actions={
           <div className="flex items-center gap-2">
+            {refreshing && <RefreshingIndicator label="Refreshing task…" inline />}
             <Button variant="outline" size="sm" onClick={() => void copy()}>
               <CopyIcon size="sm" aria-hidden="true" />
               Copy link

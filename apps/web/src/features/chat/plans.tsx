@@ -33,6 +33,7 @@ import type { StatusState } from '@tulipfarm/sprout/status';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs';
 import type { TaskTreeTask } from '@tulipfarm/sprout/task-tree';
 import { lazyCard } from '@/components/lazy-card';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { TableRequestError } from '@/features/tables/request-state';
 import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson } from '@/lib/http';
@@ -671,15 +672,18 @@ export function ChatPlans({
     );
   if (!plans?.length) return null;
   return (
-    <ul aria-label="Plans in this chat" className="mt-8 flex flex-col gap-2">
-      {[...plans]
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-        .map(plan => (
-          <li key={plan.id}>
-            <PlanReference api={api} workspaceId={workspaceId} chatId={chatId} plan={plan} tools={tools} />
-          </li>
-        ))}
-    </ul>
+    <>
+      {read.state.kind === 'ready' && read.state.refreshing && <RefreshingIndicator label="Refreshing plans…" />}
+      <ul aria-label="Plans in this chat" className="mt-8 flex flex-col gap-2">
+        {[...plans]
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          .map(plan => (
+            <li key={plan.id}>
+              <PlanReference api={api} workspaceId={workspaceId} chatId={chatId} plan={plan} tools={tools} />
+            </li>
+          ))}
+      </ul>
+    </>
   );
 }
 
@@ -737,6 +741,9 @@ function PlanReference({
         <TaskTree tasks={planTree(view)} summary={planProgress(view.counts)} />
       ) : (
         <p className="text-xs text-muted-foreground tabular-nums">{planProgress(current.counts)}</p>
+      )}
+      {read.state.kind === 'ready' && read.state.refreshing && !failed && (
+        <RefreshingIndicator label="Refreshing plan…" inline />
       )}
       {failed && (
         <div className="flex flex-wrap items-center gap-2">

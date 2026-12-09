@@ -16,6 +16,23 @@ const kindText: Record<string, string> = {
   reminder: 'Reminder',
 };
 
+const milestoneText: Record<string, string> = {
+  working: 'Working',
+  waiting: 'Needs you',
+  done: 'Done',
+  failed: 'Failed',
+};
+
+const originUpdateSchema = z.object({
+  id: z.uuid(),
+  table_id: z.uuid(),
+  row_id: z.uuid(),
+  milestone: z.enum(['working', 'waiting', 'done', 'failed']),
+  summary: z.string(),
+  slack_channel: z.string(),
+  slack_thread_ts: z.string(),
+});
+
 const claimedSchema = z.object({
   id: z.uuid(),
   kind: z.string(),
@@ -136,69 +153,180 @@ export function createInboxSlackNotifier(options: {
     });
   }
 
+  async function claimOriginUpdates(workspaceId: string, taskKeys: boolean) {
+    return runtime.transaction(workspaceId, agentCompatibility, async tx => {
+      if (!(await relationInstalled(tx.client, relation(tx, 'tf_task_origin_updates')))) return null;
+      const installed = z
+        .object({ id: z.uuid(), generation: z.number(), bot_credential: z.unknown() })
+        .optional()
+        .parse(
+          (
+            await tx.client.query(
+              `SELECT id,generation,bot_credential FROM ${relation(tx, 'tf_slack_installations')} WHERE app_id=$1 AND state='active'`,
+              [options.appId],
+            )
+          ).rows[0],
+        );
+      if (!installed) return null;
+      const updates = z.array(originUpdateSchema).parse(
+        (
+          await tx.client.query(
+            `WITH due AS (
+              SELECT u.id FROM ${relation(tx, 'tf_task_origin_updates')} u
+              JOIN ${relation(tx, 'tf_task_origin_channels')} c
+                ON c.table_id = u.table_id AND c.row_id = u.row_id
+              WHERE u.delivered_at IS NULL
+                AND c.channel_kind = 'slack'
+                AND c.slack_installation_id = $1
+                AND c.slack_generation = $2
+                AND c.slack_channel IS NOT NULL
+                AND c.slack_thread_ts IS NOT NULL
+              ORDER BY u.created_at LIMIT 20 FOR UPDATE OF u SKIP LOCKED
+            ), marked AS (
+              UPDATE ${relation(tx, 'tf_task_origin_updates')} u SET delivered_at = clock_timestamp()
+              FROM due WHERE u.id = due.id
+              RETURNING u.id, u.table_id, u.row_id, u.milestone, u.summary, u.created_at
+            )
+            SELECT m.id, m.table_id, m.row_id, m.milestone, m.summary, c.slack_channel, c.slack_thread_ts
+            FROM marked m
+            JOIN ${relation(tx, 'tf_task_origin_channels')} c
+              ON c.table_id = m.table_id AND c.row_id = m.row_id
+            ORDER BY m.created_at`,
+            [installed.id, installed.generation],
+          )
+        ).rows,
+      );
+      const tasksId = taskKeys ? await tasksTableId(tx) : null;
+      const messages = [];
+      for (const update of updates) {
+        const row = await rowTitle(tx, update.table_id, update.row_id);
+        if (!row) continue;
+        const number = update.table_id === tasksId ? await taskNumberOf(tx, update.table_id, update.row_id) : null;
+        messages.push({ update, row, key: number === null ? null : formatTaskKey(number) });
+      }
+      return { installed, messages };
+    });
+  }
+
   async function retry(workspaceId: string, itemId: string) {
     await runtime.transaction(workspaceId, agentCompatibility, tx =>
       tx.client.query(`UPDATE ${relation(tx, 'tf_inbox_items')} SET notified_at=NULL WHERE id=$1`, [itemId]),
     );
   }
 
-  async function notify(workspaceId: string) {
-    const claimed = await claim(workspaceId, Boolean(options.taskLink));
-    if (!claimed?.messages.length) return 0;
-    const token = options.cipher.decrypt(
-      { workspaceId, installationId: claimed.installed.id, generation: claimed.installed.generation, kind: 'bot' },
-      claimed.installed.bot_credential,
+  async function retryOriginUpdate(workspaceId: string, updateId: string) {
+    await runtime.transaction(workspaceId, agentCompatibility, tx =>
+      tx.client.query(`UPDATE ${relation(tx, 'tf_task_origin_updates')} SET delivered_at=NULL WHERE id=$1`, [updateId]),
     );
+  }
+
+  async function recordOriginDeliveredTs(workspaceId: string, updateId: string, ts: string) {
+    await runtime.transaction(workspaceId, agentCompatibility, tx =>
+      tx.client.query(`UPDATE ${relation(tx, 'tf_task_origin_updates')} SET delivered_ts=$2 WHERE id=$1`, [
+        updateId,
+        ts,
+      ]),
+    );
+  }
+
+  async function notify(workspaceId: string) {
     let sent = 0;
-    for (const { item, row, key, clarification } of claimed.messages) {
-      try {
-        const link =
-          key && options.taskLink
-            ? await options.taskLink(workspaceId, key)
-            : await options.rowLink(workspaceId, item.table_id, item.row_id);
-        const name = plain(key ? `${key} ${row.title ?? 'Untitled task'}` : (row.title ?? 'Untitled row'));
-        const text = [
-          `*${kindText[item.kind] ?? 'Inbox'}*: ${plain(item.summary ?? '')}`.replace(/: $/, ''),
-          `${link ? `[${name}](${link})` : name} in ${plain(row.table)}`,
-        ].join('\n');
-        const clarificationBlocks = clarification
-          ? [
-              {
-                type: 'section' as const,
-                text: {
-                  type: 'mrkdwn' as const,
-                  text: [
-                    `*${plain(clarification.title)}*`,
-                    ...(clarification.summary ? [plain(clarification.summary)] : []),
-                    ...clarification.fields.map(f => `• ${plain(f.label)}`),
-                  ].join('\n'),
-                },
-              },
-              {
-                type: 'actions' as const,
-                elements: [
-                  {
-                    type: 'button' as const,
-                    action_id: `tf_task_clarify:${clarification.id}`,
-                    style: 'primary' as const,
-                    text: { type: 'plain_text' as const, text: 'Answer in Slack' },
-                    value: clarification.id,
+    const claimed = await claim(workspaceId, Boolean(options.taskLink));
+    if (claimed?.messages.length) {
+      const token = options.cipher.decrypt(
+        { workspaceId, installationId: claimed.installed.id, generation: claimed.installed.generation, kind: 'bot' },
+        claimed.installed.bot_credential,
+      );
+      for (const { item, row, key, clarification } of claimed.messages) {
+        try {
+          const link =
+            key && options.taskLink
+              ? await options.taskLink(workspaceId, key)
+              : await options.rowLink(workspaceId, item.table_id, item.row_id);
+          const name = plain(key ? `${key} ${row.title ?? 'Untitled task'}` : (row.title ?? 'Untitled row'));
+          const text = [
+            `*${kindText[item.kind] ?? 'Inbox'}*: ${plain(item.summary ?? '')}`.replace(/: $/, ''),
+            `${link ? `[${name}](${link})` : name} in ${plain(row.table)}`,
+          ].join('\n');
+          const clarificationBlocks = clarification
+            ? [
+                {
+                  type: 'section' as const,
+                  text: {
+                    type: 'mrkdwn' as const,
+                    text: [
+                      `*${plain(clarification.title)}*`,
+                      ...(clarification.summary ? [plain(clarification.summary)] : []),
+                      ...clarification.fields.map(f => `• ${plain(f.label)}`),
+                    ].join('\n'),
                   },
-                ],
-              },
-            ]
-          : undefined;
-        const channel = await openBotDirectMessage(token, item.slack_user_id, options.fetcher);
-        const outcome = await postBotMessage({
-          token,
-          channel,
-          text,
-          ...(clarificationBlocks ? { blocks: clarificationBlocks as never } : {}),
-          ...(options.fetcher ? { fetcher: options.fetcher } : {}),
-        });
-        if (outcome.kind === 'sent') sent += 1;
-        else if (outcome.kind === 'retry') await retry(workspaceId, item.id);
-      } catch {}
+                },
+                {
+                  type: 'actions' as const,
+                  elements: [
+                    {
+                      type: 'button' as const,
+                      action_id: `tf_task_clarify:${clarification.id}`,
+                      style: 'primary' as const,
+                      text: { type: 'plain_text' as const, text: 'Answer in Slack' },
+                      value: clarification.id,
+                    },
+                  ],
+                },
+              ]
+            : undefined;
+          const channel = await openBotDirectMessage(token, item.slack_user_id, options.fetcher);
+          const outcome = await postBotMessage({
+            token,
+            channel,
+            text,
+            ...(clarificationBlocks ? { blocks: clarificationBlocks as never } : {}),
+            ...(options.fetcher ? { fetcher: options.fetcher } : {}),
+          });
+          if (outcome.kind === 'sent') sent += 1;
+          else if (outcome.kind === 'retry') await retry(workspaceId, item.id);
+        } catch {}
+      }
+    }
+    const originClaimed = await claimOriginUpdates(workspaceId, Boolean(options.taskLink));
+    if (originClaimed?.messages.length) {
+      const token = options.cipher.decrypt(
+        {
+          workspaceId,
+          installationId: originClaimed.installed.id,
+          generation: originClaimed.installed.generation,
+          kind: 'bot',
+        },
+        originClaimed.installed.bot_credential,
+      );
+      for (const { update, row, key } of originClaimed.messages) {
+        try {
+          const link =
+            key && options.taskLink
+              ? await options.taskLink(workspaceId, key)
+              : await options.rowLink(workspaceId, update.table_id, update.row_id);
+          const name = plain(key ? `${key} ${row.title ?? 'Untitled task'}` : (row.title ?? 'Untitled task'));
+          const text = [
+            `*${milestoneText[update.milestone] ?? update.milestone}* · ${link ? `[${name}](${link})` : name}`,
+            plain(update.summary),
+          ]
+            .filter(Boolean)
+            .join('\n');
+          const outcome = await postBotMessage({
+            token,
+            channel: update.slack_channel,
+            rootTs: update.slack_thread_ts,
+            text,
+            ...(options.fetcher ? { fetcher: options.fetcher } : {}),
+          });
+          if (outcome.kind === 'sent') {
+            sent += 1;
+            await recordOriginDeliveredTs(workspaceId, update.id, outcome.ts);
+          } else if (outcome.kind === 'retry') {
+            await retryOriginUpdate(workspaceId, update.id);
+          }
+        } catch {}
+      }
     }
     return sent;
   }

@@ -10,6 +10,7 @@ import {
 } from '@tulipfarm/sprout/dialog';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { fileKind, formatFileSize, type FileKind } from '@/lib/file-viewer';
 import { useFeatureRead } from '@/lib/query';
 import { fileKeys, roleLabels, type FilesApi, type FileSummary } from './api';
@@ -118,14 +119,19 @@ export function DetailsDialog({
       ],
     ];
     body = (
-      <dl className="divide-y rounded-lg border">
-        {rows.map(([label, value]) => (
-          <div key={label} className="grid gap-1 px-3 py-2 sm:grid-cols-3 sm:gap-3">
-            <dt className="text-sm text-muted-foreground">{label}</dt>
-            <dd className="min-w-0 break-words text-sm text-foreground sm:col-span-2">{value}</dd>
-          </div>
-        ))}
-      </dl>
+      <div className="space-y-2">
+        {(details.state.refreshing || (sharing.state.kind === 'ready' && sharing.state.refreshing)) && (
+          <RefreshingIndicator label="Refreshing details…" inline />
+        )}
+        <dl className="divide-y rounded-lg border">
+          {rows.map(([label, value]) => (
+            <div key={label} className="grid gap-1 px-3 py-2 sm:grid-cols-3 sm:gap-3">
+              <dt className="text-sm text-muted-foreground">{label}</dt>
+              <dd className="min-w-0 break-words text-sm text-foreground sm:col-span-2">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
     );
   }
   return (

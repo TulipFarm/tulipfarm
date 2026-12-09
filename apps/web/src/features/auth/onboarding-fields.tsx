@@ -1,21 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
-import { EditIcon } from '@tulipfarm/icons';
-import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
 import { Input } from '@tulipfarm/sprout/input';
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@tulipfarm/sprout/input-group';
 import {
+  emptyOnboardingProfile,
   onboardingDetailsSchema,
   onboardingProfileSchema,
   type OnboardingProfile,
 } from '@tulipfarm/workspaces/onboarding-contracts';
-import { emptyOnboardingProfile } from '@tulipfarm/workspaces/onboarding-interview';
 import { newOnboardingToken, saveOnboarding, workspaceUrlAvailable } from '@/lib/onboarding';
-import { onboardingChatMessages } from '@/features/auth/onboarding-interview';
-import { findWebsite, guideVisitor } from '@/features/auth/guide-visitor';
-import { AuthVerification } from '@/features/auth/verification';
-import { useAuthOptions } from '@/features/auth/public-query';
+import { helloChatMessages, helloChatProfile } from '@/features/hello/hello-storage';
 import { suggestWorkspaceSlug, workspaceSlugError } from '@/lib/workspace-slug';
 
 const accountType = 'business';
@@ -23,8 +18,6 @@ const workspaceDraftKey = 'tulipfarm:signup-workspace';
 const workspaceDraftSchema = z.object({
   name: z.string().max(80),
   customSlug: z.string().max(48).nullable(),
-  website: z.string().max(200).default(''),
-  personName: z.string().max(80).default(''),
   profile: onboardingProfileSchema.optional().catch(undefined),
   expiresAt: z.number(),
 });
@@ -37,19 +30,6 @@ function readWorkspaceDraft() {
   return null;
 }
 
-function normalizeWebsite(value: string) {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    const url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
-    if (!['http:', 'https:'].includes(url.protocol) || !url.hostname.includes('.') || url.username || url.password)
-      return null;
-    return url.href.length <= 200 ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
 function clearWorkspaceDraft() {
   try {
     sessionStorage.removeItem(workspaceDraftKey);
@@ -57,21 +37,10 @@ function clearWorkspaceDraft() {
 }
 
 export function useOnboardingFields(disabled: boolean) {
-  const chatOn = useAuthOptions().data?.chatOnboarding === true;
   const [draft] = useState(readWorkspaceDraft);
   const [name, setName] = useState(draft?.name ?? '');
   const [customSlug, setCustomSlug] = useState<string | null>(draft?.customSlug ?? null);
-  const [chatProfile, setProfile] = useState<OnboardingProfile | undefined>(draft?.profile);
-  const [website, setWebsite] = useState(draft?.website ?? '');
-  const [personName, setPersonName] = useState(draft?.personName ?? '');
-  const [websiteSource, setWebsiteSource] = useState<'typed' | 'found' | null>(draft?.website ? 'typed' : null);
-  const [lookingUp, setLookingUp] = useState(false);
-  const [challenge, setChallenge] = useState<string | null>(null);
-  const [editingSlug, setEditingSlug] = useState(draft?.customSlug != null);
-  const websiteURL = normalizeWebsite(website);
-  const websiteInvalid = website.trim() !== '' && websiteURL === null;
-  const profile =
-    chatProfile || websiteURL ? { ...(chatProfile ?? emptyOnboardingProfile), website: websiteURL } : undefined;
+  const [profile] = useState<OnboardingProfile | undefined>(() => draft?.profile ?? helloChatProfile());
   const [submitted, setSubmitted] = useState(false);
   const [availabilityError, setAvailabilityError] = useState<{ slug: string; message: string } | null>(null);
   const checking = useRef<{ slug: string; promise: Promise<boolean> } | null>(null);
@@ -82,55 +51,19 @@ export function useOnboardingFields(disabled: boolean) {
   currentSlug.current = slug;
   useEffect(() => {
     try {
-      if (!name && customSlug === null && !chatProfile && !website && !personName) clearWorkspaceDraft();
+      if (!name && customSlug === null && !profile) clearWorkspaceDraft();
       else
         sessionStorage.setItem(
           workspaceDraftKey,
           JSON.stringify({
             name,
             customSlug,
-            website,
-            personName,
-            profile: chatProfile,
+            profile,
             expiresAt: Date.now() + 24 * 60 * 60 * 1000,
           }),
         );
     } catch {}
-  }, [name, customSlug, chatProfile, website, personName]);
-  const trimmedName = name.trim();
-  const typedWebsite = websiteSource === 'typed';
-  const lookedUp = useRef(new Map<string, string | null>());
-  useEffect(() => {
-    if (!chatOn || typedWebsite || trimmedName.length < 2) return;
-    if (lookedUp.current.has(trimmedName)) {
-      const found = lookedUp.current.get(trimmedName) ?? null;
-      setWebsite(found ?? '');
-      setWebsiteSource(found ? 'found' : null);
-      return;
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      setLookingUp(true);
-      void guideVisitor(challenge)
-        .then(visitor => findWebsite(visitor, trimmedName, controller.signal))
-        .then(found => {
-          lookedUp.current.set(trimmedName, found);
-          if (controller.signal.aborted) return;
-          setWebsite(found ?? '');
-          setWebsiteSource(found ? 'found' : null);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!controller.signal.aborted) setLookingUp(false);
-        });
-    }, 700);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-      setLookingUp(false);
-    };
-  }, [chatOn, trimmedName, typedWebsite, challenge]);
-  const onChallenge = useCallback((token: string | null) => setChallenge(token), []);
+  }, [name, customSlug, profile]);
   const checkAvailability = useCallback((value: string) => {
     clearTimeout(debounce.current);
     if (checking.current?.slug === value) return checking.current.promise;
@@ -161,17 +94,19 @@ export function useOnboardingFields(disabled: boolean) {
   }, [slug, checkAvailability]);
   function validate() {
     setSubmitted(true);
-    if (chatOn && (websiteInvalid || !personName.trim())) return false;
     return onboardingDetailsSchema.safeParse({ name, slug, accountType, messages: [], profile }).success;
   }
   async function prepare() {
     setSubmitted(true);
+    const messages = helloChatMessages();
+    const resolvedProfile =
+      profile ?? (messages.length > 0 ? (helloChatProfile() ?? emptyOnboardingProfile) : undefined);
     const parsed = onboardingDetailsSchema.safeParse({
       name,
       slug,
       accountType,
-      messages: onboardingChatMessages(),
-      profile,
+      messages,
+      profile: resolvedProfile,
     });
     if (!parsed.success) throw new Error('Enter a workspace name and a valid workspace URL.');
     const details = JSON.stringify(parsed.data);
@@ -195,7 +130,7 @@ export function useOnboardingFields(disabled: boolean) {
     <div className="grid gap-5">
       <Field
         id="onboarding-workspace-name"
-        label={chatOn ? 'Business or workspace name' : 'Workspace name'}
+        label="Workspace name"
         required
         disabled={disabled}
         error={submitted && !name.trim() ? 'Enter a workspace name.' : undefined}
@@ -210,104 +145,30 @@ export function useOnboardingFields(disabled: boolean) {
           onChange={event => setName(event.target.value)}
         />
       </Field>
-      {!chatOn || editingSlug || slugError ? (
-        <Field
-          id="onboarding-workspace-slug"
-          label="Workspace URL"
-          required
-          disabled={disabled}
-          helper="You can’t change this later."
-          error={slugError}
-        >
-          <InputGroup size="lg">
-            <InputGroupAddon>
-              <InputGroupText>{window.location.host}/</InputGroupText>
-            </InputGroupAddon>
-            <InputGroupInput
-              name="workspace-slug"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="acme-studio"
-              maxLength={48}
-              value={slug}
-              onChange={event => setCustomSlug(event.target.value)}
-            />
-          </InputGroup>
-        </Field>
-      ) : (
-        slug && (
-          <div className="-mt-3 flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
-            <span className="truncate">
-              {window.location.host}/<span className="font-medium text-foreground">{slug}</span>
-            </span>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              disabled={disabled}
-              aria-label="Edit workspace URL"
-              onClick={() => setEditingSlug(true)}
-            >
-              <EditIcon aria-hidden="true" />
-            </Button>
-          </div>
-        )
-      )}
-      {chatOn && (
-        <>
-          <Field
-            id="onboarding-person-name"
-            label="Your name"
-            required
-            disabled={disabled}
-            error={submitted && !personName.trim() ? 'Enter your name.' : undefined}
-          >
-            <Input
-              name="name"
-              scale="lg"
-              autoComplete="name"
-              placeholder="Ada Lovelace"
-              maxLength={80}
-              value={personName}
-              onChange={event => setPersonName(event.target.value)}
-            />
-          </Field>
-          <Field
-            id="onboarding-workspace-website"
-            label="Website"
-            optional
-            disabled={disabled}
-            helper={
-              lookingUp
-                ? 'Looking for your website…'
-                : websiteSource === 'found'
-                  ? 'We found this on the web. Change it if it’s not yours.'
-                  : 'Helps us suggest the right agents.'
-            }
-            error={submitted && websiteInvalid ? 'Enter a website address, like acme-studio.com.' : undefined}
-          >
-            <Input
-              name="workspace-website"
-              type="url"
-              inputMode="url"
-              scale="lg"
-              autoComplete="url"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="acme-studio.com"
-              maxLength={200}
-              value={website}
-              onChange={event => {
-                setWebsite(event.target.value);
-                setWebsiteSource(event.target.value.trim() ? 'typed' : null);
-              }}
-            />
-          </Field>
-          <div className="sr-only">
-            <AuthVerification action="public_guide" onToken={onChallenge} />
-          </div>
-        </>
-      )}
+      <Field
+        id="onboarding-workspace-slug"
+        label="Workspace URL"
+        required
+        disabled={disabled}
+        helper="You can’t change this later."
+        error={slugError}
+      >
+        <InputGroup size="lg">
+          <InputGroupAddon>
+            <InputGroupText>{window.location.host}/</InputGroupText>
+          </InputGroupAddon>
+          <InputGroupInput
+            name="workspace-slug"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="acme-studio"
+            maxLength={48}
+            value={slug}
+            onChange={event => setCustomSlug(event.target.value)}
+          />
+        </InputGroup>
+      </Field>
     </div>
   );
   return {
@@ -316,8 +177,5 @@ export function useOnboardingFields(disabled: boolean) {
     validate,
     checkAvailability: () => checkAvailability(slug),
     details: { name: name.trim(), slug },
-    profile,
-    setProfile,
-    personName: personName.trim(),
   };
 }

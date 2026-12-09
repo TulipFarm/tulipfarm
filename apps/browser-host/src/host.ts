@@ -1230,6 +1230,67 @@ export async function createBrowserHost(options: HostOptions) {
     });
   }
 
+  async function loadStorageState(sessionId: string, state: BrowserSiteState): Promise<BrowserSessionState> {
+    const session = get(sessionId);
+    return session.run(async () => {
+      if (state.cookies.length) await session.context.addCookies(state.cookies);
+      const load = ++session.loads;
+      for (const { origin, localStorage } of state.origins) {
+        if (!localStorage.length) continue;
+        let normalizedOrigin: string;
+        try {
+          normalizedOrigin = new URL(origin).origin;
+        } catch {
+          continue;
+        }
+        await session.context.addInitScript(
+          ({ origin, items, marker, load }) => {
+            const page = globalThis as unknown as {
+              location: { origin: string };
+              localStorage: {
+                getItem(name: string): string | null;
+                setItem(name: string, value: string): void;
+                clear(): void;
+              };
+            };
+            if (page.location.origin !== origin || Number(page.localStorage.getItem(marker) ?? 0) >= load) return;
+            page.localStorage.clear();
+            for (const { name, value } of items) page.localStorage.setItem(name, value);
+            page.localStorage.setItem(marker, String(load));
+          },
+          { origin: normalizedOrigin, items: localStorage, marker: loadMarker, load },
+        );
+      }
+      await session.emitState();
+      return session.state();
+    });
+  }
+
+  async function storageState(sessionId: string): Promise<BrowserSiteState> {
+    const session = get(sessionId);
+    return session.run(async () => {
+      const state = await session.context.storageState();
+      return {
+        cookies: state.cookies
+          .slice(0, 1000)
+          .map(({ name, value, domain, path, expires, httpOnly, secure, sameSite }) => ({
+            name,
+            value,
+            domain,
+            path,
+            expires,
+            httpOnly,
+            secure,
+            sameSite,
+          })),
+        origins: state.origins.slice(0, 100).map(({ origin, localStorage }) => ({
+          origin,
+          localStorage: localStorage.filter(({ name }) => !name.startsWith(markerPrefix)).slice(0, 2000),
+        })),
+      };
+    });
+  }
+
   async function siteState(sessionId: string, site: string): Promise<BrowserSiteState> {
     const session = get(sessionId);
     return session.run(async () => {
@@ -1350,6 +1411,8 @@ export async function createBrowserHost(options: HostOptions) {
     takeDownload,
     needsPerson,
     loadLogin,
+    loadStorageState,
+    storageState,
     siteState,
     input,
     subscribe,

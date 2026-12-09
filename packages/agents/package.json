@@ -31,6 +31,10 @@
       "types": "./dist/authoring-assistance.d.ts",
       "default": "./dist/authoring-assistance.js"
     },
+    "./onboarding-helper": {
+      "types": "./dist/onboarding-helper.d.ts",
+      "default": "./dist/onboarding-helper.js"
+    },
     "./skill-previews": {
       "types": "./dist/skill-previews.d.ts",
       "default": "./dist/skill-previews.js"
@@ -210,6 +214,14 @@
     "./inbox-slack": {
       "types": "./dist/inbox-slack.d.ts",
       "default": "./dist/inbox-slack.js"
+    },
+    "./task-origin-routing": {
+      "types": "./dist/task-origin-routing.d.ts",
+      "default": "./dist/task-origin-routing.js"
+    },
+    "./wait-conditions": {
+      "types": "./dist/wait-conditions.d.ts",
+      "default": "./dist/wait-conditions.js"
     },
     "./task-reminders": {
       "types": "./dist/task-reminders.d.ts",

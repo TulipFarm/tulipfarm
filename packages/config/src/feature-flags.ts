@@ -169,13 +169,6 @@ export const featureFlags = {
     scope: 'workspace',
     env: 'FEATURE_FLAG_DECISIONS_EVAL_JUDGE',
   },
-  'chat-onboarding': {
-    description:
-      'Signup step 2 becomes a chat with the TulipFarm onboarding agent: it asks the goal and a line about the business, suggests starter agents, and signs the person up in the chat. Off keeps the account form. Signed-out visitors read it from /v1/auth/options.',
-    default: 'development',
-    scope: 'global',
-    env: 'FEATURE_FLAG_CHAT_ONBOARDING',
-  },
   'knowledge-retention-purge': {
     description:
       'Deletes removed Knowledge for good once its 30-day retention has passed: tombstoned documents with their revisions, originals and chunks, then removed sources with no documents left. Off keeps them, as a kill switch.',

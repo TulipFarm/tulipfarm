@@ -37,16 +37,3 @@ export function guideVisitor(challengeToken: string | null) {
     });
   return pending;
 }
-
-export async function findWebsite(visitor: string, name: string, signal: AbortSignal) {
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const response = await fetch(`${apiOrigin}/v1/public/guide/website`, {
-    method: 'POST',
-    credentials: 'omit',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${visitor}` },
-    body: JSON.stringify({ name, language: navigator.language, ...(timeZone && { timeZone }) }),
-    signal,
-  });
-  if (!response.ok) throw new Error(`guide-website-${response.status}`);
-  return z.object({ website: z.string().nullable() }).parse(await response.json()).website;
-}

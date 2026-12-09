@@ -3,6 +3,7 @@ import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { useFeatureChanges } from '@/lib/query';
 import type { ReadState } from '@/features/tables/request-state';
 
@@ -56,7 +57,12 @@ export function ReadResult<T>({
         </Button>
       </StatePanel>
     );
-  return children(state.data);
+  return (
+    <>
+      {state.refreshing && <RefreshingIndicator label={`Refreshing ${label}…`} />}
+      {children(state.data)}
+    </>
+  );
 }
 
 export function CommandFeedback({

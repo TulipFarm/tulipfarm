@@ -189,6 +189,7 @@ export type TaskBrowser = {
   loadLogin?:
     | ((input: { workspaceId: string; actor: HumanActor; sessionId: string; loginId: string }) => Promise<void>)
     | undefined;
+  loadTaskState?: ((input: { workspaceId: string; taskId: string; sessionId: string }) => Promise<void>) | undefined;
 };
 export type TaskSecretsAccess = {
   tools: TaskSecretTools;
@@ -382,6 +383,9 @@ export function createAgentExecutor(options: Options) {
               })
           : undefined,
         opened: async () => {
+          await browser
+            .loadTaskState?.({ workspaceId: ids.workspaceId, taskId: task.taskId, sessionId })
+            .catch(() => undefined);
           for (const loginId of task.settings?.logins ?? [])
             await browser
               .loadLogin?.({ workspaceId: ids.workspaceId, actor, sessionId, loginId })

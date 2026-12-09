@@ -22,6 +22,7 @@ import {
   DropdownMenuTrigger,
 } from '@tulipfarm/sprout/dropdown-menu';
 import { FileContent, FileError, LoadingFile } from '@tulipfarm/sprout/file-viewer';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { fileRenderers } from '@/features/files/viewer/renderers';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
@@ -214,6 +215,7 @@ function Viewer({
   return (
     <Page>
       {backLink}
+      {read.state.refreshing && <RefreshingIndicator label="Refreshing file…" />}
       <PageHeader
         title={item.name}
         description={[item.size === null ? null : formatFileSize(item.size), owner].filter(Boolean).join(' · ')}

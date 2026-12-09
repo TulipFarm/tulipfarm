@@ -1,7 +1,7 @@
 import {
   onboardingDraftSchema,
   workspaceUrlAvailabilitySchema,
-  type OnboardingDetails,
+  type SaveOnboardingDetails,
 } from '@tulipfarm/workspaces/onboarding-contracts';
 import { workspaceSchema } from '@tulipfarm/workspaces/contracts';
 import { apiOrigin } from './auth';
@@ -26,7 +26,7 @@ async function request(path: string, body: unknown) {
     );
   return data;
 }
-export async function saveOnboarding(token: string, details: OnboardingDetails) {
+export async function saveOnboarding(token: string, details: SaveOnboardingDetails) {
   return onboardingDraftSchema.parse(await request('drafts', { token, details }));
 }
 export async function workspaceUrlAvailable(slug: string) {

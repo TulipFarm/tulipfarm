@@ -4,6 +4,7 @@ import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { TableRequestError } from '@/features/tables/request-state';
 import { tableApi } from '@/features/tables/api';
 import { useRowTitles } from '@/features/tables/hooks';
@@ -105,6 +106,7 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
             : 'Approvals, workflow actions, tasks assigned to you, agent questions, and mentions.'
         }
       />
+      {read.state.refreshing && <RefreshingIndicator label="Refreshing inbox…" />}
       {tables.map(table => (
         <RowTitles
           key={table.tableId}

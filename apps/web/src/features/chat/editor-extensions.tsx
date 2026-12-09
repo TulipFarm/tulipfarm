@@ -4,12 +4,16 @@ import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tip
 import Suggestion, { type SuggestionKeyDownProps, type SuggestionProps } from '@tiptap/suggestion';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import type { ReactNode } from 'react';
+import { BookOpenIcon } from '@tulipfarm/icons';
 import { FileTypeIcon } from '@tulipfarm/sprout/attachment';
-import { MentionList, MentionOption, MentionStatus } from '@tulipfarm/sprout/mention-list';
+import { EntityAvatar } from '@tulipfarm/sprout/avatar';
+import { MentionGroup, MentionList, MentionOption, MentionStatus } from '@tulipfarm/sprout/mention-list';
+import { AgentMark } from '@/components/agent-mark';
 
 export type FileNodeMetadata = { name: string; mediaType: string };
 export type EditorSuggestionItem = {
   id: string;
+  group?: string;
   title: string;
   description?: string;
   media?: ReactNode;
@@ -29,13 +33,55 @@ export type EditorSuggestionState = {
 
 export const emptyChatDocument: ChatDocument['doc'] = { type: 'doc', content: [{ type: 'paragraph' }] };
 
+function renderSuggestionItems(state: NonNullable<EditorSuggestionState>) {
+  const hasGroups = state.items.some(item => item.group);
+  if (!hasGroups) {
+    return state.items.map((item, index) => (
+      <MentionOption
+        key={item.id}
+        id={`${state.key}-option-${index}`}
+        active={index === state.active}
+        onSelect={() => state.select(index)}
+        media={item.media}
+        title={item.title}
+        description={item.description}
+      />
+    ));
+  }
+  const sections: { group: string; entries: { item: EditorSuggestionItem; index: number }[] }[] = [];
+  for (let index = 0; index < state.items.length; index++) {
+    const item = state.items[index]!;
+    const group = item.group ?? 'Other';
+    const last = sections[sections.length - 1];
+    if (last && last.group === group) last.entries.push({ item, index });
+    else sections.push({ group, entries: [{ item, index }] });
+  }
+  return sections.map(section => (
+    <MentionGroup key={section.group} label={section.group}>
+      {section.entries.map(({ item, index }) => (
+        <MentionOption
+          key={item.id}
+          id={`${state.key}-option-${index}`}
+          active={index === state.active}
+          onSelect={() => state.select(index)}
+          media={item.media}
+          title={item.title}
+          description={item.description}
+        />
+      ))}
+    </MentionGroup>
+  ));
+}
+
 export function EditorSuggestionPanel({
   state,
+  layout = 'default',
   loading = 'Searching…',
   empty,
   error = { message: 'Couldn’t load suggestions. Check your connection, then retry.', retry: 'Retry' },
 }: {
   state: NonNullable<EditorSuggestionState>;
+  layout?: 'default' | 'command';
   loading?: string;
   empty: string | ((query: string) => string);
   error?: { message: string; retry: string };
@@ -49,7 +95,7 @@ export function EditorSuggestionPanel({
   ) : (
     <MentionStatus tone="empty">{typeof empty === 'string' ? empty : empty(state.query)}</MentionStatus>
   );
-  return (
+  const list = (
     <MentionList
       id={`${state.key}-suggestions`}
       label={state.label}
@@ -60,19 +106,10 @@ export function EditorSuggestionPanel({
           : undefined
       }
     >
-      {state.items.map((item, index) => (
-        <MentionOption
-          key={item.id}
-          id={`${state.key}-option-${index}`}
-          active={index === state.active}
-          onSelect={() => state.select(index)}
-          media={item.media}
-          title={item.title}
-          description={item.description}
-        />
-      ))}
+      {renderSuggestionItems(state)}
     </MentionList>
   );
+  return layout === 'command' ? <div className="slash-command-panel">{list}</div> : list;
 }
 
 export function fileReferenceExtension(resolve: (source: string, id: string) => FileNodeMetadata | null) {
@@ -99,9 +136,65 @@ export function fileReferenceExtension(resolve: (source: string, id: string) => 
         const metadata = resolve(String(props.node.attrs.source), String(props.node.attrs.id));
         return (
           <NodeViewWrapper as="span" contentEditable={false}>
-            <span className="mx-0.5 inline-flex max-w-64 items-center gap-1 rounded-md border bg-card px-1.5 py-0.5 align-baseline text-sm text-foreground">
-              <FileTypeIcon name={metadata?.name ?? ''} mediaType={metadata?.mediaType ?? ''} />
+            <span className="composer-chip" data-kind="file">
+              <span className="composer-chip-file-icon" aria-hidden="true">
+                <FileTypeIcon name={metadata?.name ?? ''} mediaType={metadata?.mediaType ?? ''} />
+              </span>
               <span className="truncate">{metadata?.name ?? 'File'}</span>
+            </span>
+          </NodeViewWrapper>
+        );
+      });
+    },
+  });
+}
+
+export type ComposerMentionKind = 'skill' | 'agent' | 'member';
+
+export function composerMentionExtension() {
+  return Node.create({
+    name: 'composerMention',
+    inline: true,
+    group: 'inline',
+    atom: true,
+    selectable: true,
+    addAttributes() {
+      return {
+        kind: { default: 'agent' },
+        id: { default: '' },
+        label: { default: '' },
+        image: { default: null },
+      };
+    },
+    parseHTML() {
+      return [{ tag: 'span[data-composer-mention]' }];
+    },
+    renderHTML({ HTMLAttributes }) {
+      return ['span', mergeAttributes(HTMLAttributes, { 'data-composer-mention': '' })];
+    },
+    addNodeView() {
+      return ReactNodeViewRenderer((props: NodeViewProps) => {
+        const kind = String(props.node.attrs.kind) as ComposerMentionKind;
+        const id = String(props.node.attrs.id ?? '');
+        const label = String(props.node.attrs.label ?? '');
+        const image = typeof props.node.attrs.image === 'string' ? props.node.attrs.image : null;
+        return (
+          <NodeViewWrapper as="span" contentEditable={false}>
+            <span className="composer-chip" data-kind={kind}>
+              {kind === 'skill' ? (
+                <span className="composer-chip-icon" aria-hidden="true">
+                  <BookOpenIcon size="sm" />
+                </span>
+              ) : kind === 'agent' ? (
+                <span className="composer-chip-avatar" aria-hidden="true">
+                  <AgentMark agentId={id} size={24} />
+                </span>
+              ) : (
+                <span className="composer-chip-avatar" aria-hidden="true">
+                  <EntityAvatar seed={id} name={label} image={image} size="sm" />
+                </span>
+              )}
+              <span className="truncate">{kind === 'skill' ? `/${label}` : label}</span>
             </span>
           </NodeViewWrapper>
         );

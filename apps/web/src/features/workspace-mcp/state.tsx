@@ -98,11 +98,7 @@ export function McpRead<T>({
           {retry}
         </div>
       )}
-      refreshing={
-        <p role="status" className="sr-only">
-          Checking {label.toLowerCase()}…
-        </p>
-      }
+      refreshing={`Checking ${label.toLowerCase()}…`}
     >
       {data => children(data, state.kind !== 'ready' || !!state.error || state.refreshing)}
     </ReadFeedback>

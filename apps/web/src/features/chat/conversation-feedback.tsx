@@ -45,6 +45,7 @@ export function ConversationRead<T>({
           </div>
         )
       }
+      refreshing="Refreshing chats…"
     >
       {children}
     </ReadFeedback>

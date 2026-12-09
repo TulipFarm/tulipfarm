@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { definitionGrantPredicate, type HumanActor, lockAndResolveHuman } from '@tulipfarm/access';
 import { activeMemberProfiles } from './members.ts';
+import { privateTasksInstalled } from '@tulipfarm/tables/task-privacy';
 import { relation, type AgentTransaction } from './store.ts';
 
 export const actorDirectorySchema = z.object({
@@ -19,13 +20,14 @@ export type ActorDirectory = z.infer<typeof actorDirectorySchema>;
 
 export async function actorDirectory(tx: AgentTransaction, actor: HumanActor): Promise<ActorDirectory> {
   const members = await activeMemberProfiles(tx);
+  const builtInColumn = await privateTasksInstalled(tx);
   const agents = z.array(z.object({ id: z.uuid(), name: z.string(), available: z.boolean() })).parse(
     (
       await tx.client.query(
-        `SELECT a.id,a.display_name AS name,${definitionGrantPredicate(tx, 'agent', 'a.id', '$1::uuid', "'invoke'")} AS available
+        `SELECT a.id,a.display_name AS name,${builtInColumn ? `(a.built_in = 'bud' OR ${definitionGrantPredicate(tx, 'agent', 'a.id', '$1::uuid', "'invoke'")})` : definitionGrantPredicate(tx, 'agent', 'a.id', '$1::uuid', "'invoke'")} AS available
           FROM ${relation(tx, 'tf_agents')} a
-          WHERE a.saved_revision IS NOT NULL AND a.deleted_at IS NULL AND a.enabled
-          ORDER BY lower(a.display_name),a.id`,
+          WHERE (${builtInColumn ? `a.built_in = 'bud' OR ` : ''}a.saved_revision IS NOT NULL) AND a.deleted_at IS NULL AND a.enabled
+          ORDER BY ${builtInColumn ? `(a.built_in = 'bud') DESC,` : ''}lower(a.display_name),a.id`,
         [actor.membershipId],
       )
     ).rows,

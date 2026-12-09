@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from '@tulipfarm/sprout/dropdown-menu';
 import { useFeatureRead } from '@/lib/query';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { loadMemberAccess } from '@/lib/governance';
 import { governanceKeys } from '@/features/governance/queries';
 import { useConfirmation } from '@/features/access/confirm';
@@ -66,7 +67,12 @@ export function MemberDetail({ page, membershipId }: { page: AccessPage; members
         </Button>
       </StatePanel>
     );
-  return <Detail page={page} access={read.state.data} stale={!!read.state.error} />;
+  return (
+    <>
+      {read.state.refreshing && <RefreshingIndicator label="Refreshing member access…" />}
+      <Detail page={page} access={read.state.data} stale={!!read.state.error} />
+    </>
+  );
 }
 
 function Detail({ page, access, stale }: { page: AccessPage; access: MemberAccess; stale: boolean }) {

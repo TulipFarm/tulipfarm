@@ -1,6 +1,7 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { PinIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
+import { Spinner } from '@tulipfarm/sprout/spinner';
 import {
   SidebarMenuSkeleton,
   SidebarMenuSubButton,
@@ -115,7 +116,8 @@ export function SidebarRecentItem({
       )}
       {refreshing && (
         <SidebarMenuSubItem>
-          <p role="status" className="px-2 text-xs text-sidebar-muted-foreground">
+          <p role="status" className="inline-flex items-center gap-1.5 px-2 text-xs text-sidebar-muted-foreground">
+            <Spinner size="sm" aria-hidden="true" />
             Updating recent items...
           </p>
         </SidebarMenuSubItem>

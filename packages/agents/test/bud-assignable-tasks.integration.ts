@@ -1,0 +1,210 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { AccessDenied, lockAndResolveHuman } from '@tulipfarm/access';
+import { createWorkspaceRuntime, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
+import { createTableService } from '@tulipfarm/tables/service';
+import { activeGeneration } from '@tulipfarm/tables/store';
+import { budAgentActor, budAgentId, taskFields } from '@tulipfarm/tables/tasks-table';
+import { markTaskPrivate } from '@tulipfarm/tables/task-privacy';
+import { fixture, loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
+import { createActorDirectory } from '../src/actors.ts';
+import { createRowAssignments } from '../src/row-assignments.ts';
+import { createRowWork } from '../src/row-work.ts';
+import { createSavedAgentService } from '../src/saved-service.ts';
+import { listTasks, taskOfKey, taskValues } from '../src/task-tools.ts';
+import { createAgentTasks } from '../src/tasks.ts';
+
+async function setup(t: test.TestContext) {
+  const db = await fixture();
+  let runtime: ReturnType<typeof createWorkspaceRuntime> | undefined;
+  t.after(async () => {
+    await runtime?.close();
+    await db.close();
+  });
+  await loadPlatformBaseline(db.platform);
+  const workspace = await db.create(await workspaceTableMigrations());
+  const s = `"${workspace.names.schema}"`;
+  runtime = createWorkspaceRuntime({
+    resolveCredential: async () => ({
+      workspaceId: workspace.id,
+      generation: 1,
+      connectionString: db.login(workspace),
+    }),
+    replicaCount: 1,
+    reservedConnections: 2,
+    databaseConnectionBudget: 30,
+  });
+  const query = async (sql: string, params?: unknown[]) => (await db.platform.query(sql, params)).rows;
+  const otherUserId = randomUUID();
+  const otherMembershipId = randomUUID();
+  await query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'member')`, [
+    otherMembershipId,
+    otherUserId,
+  ]);
+  const [{ id: tableId }] = (await query(
+    `SELECT core_definition->>'id' AS id FROM ${s}.tf_system_tables WHERE kind='tasks'`,
+  )) as [{ id: string }];
+  const { revision: tableRevision } = await runtime.transaction(workspace.id, commonCompatibility, tx =>
+    activeGeneration(tx, tableId),
+  );
+  const tables = createTableService(runtime, { readableFiles: async () => new Set() }, commonCompatibility);
+  return {
+    runtime,
+    workspace,
+    otherUserId,
+    otherMembershipId,
+    tableId,
+    tableRevision,
+    tables,
+    query,
+    s,
+  };
+}
+
+test('built-in Bud is assignable, starts runs without saved-agent setup, and stays out of saved agents list', async t => {
+  const { runtime, workspace, tableId, tableRevision, tables } = await setup(t);
+  const actors = createActorDirectory(runtime);
+  const directory = await actors.read(workspace.id, workspace.userId, commonCompatibility);
+  assert.equal(directory.agents[0]?.id, budAgentId);
+  assert.equal(directory.agents[0]?.name, 'Bud');
+  assert.equal(directory.agents[0]?.available, true);
+
+  const saved = createSavedAgentService(runtime);
+  const savedList = await saved.list(workspace.id, workspace.userId, {});
+  assert.equal(
+    savedList.agents.some(agent => agent.id === budAgentId),
+    false,
+  );
+
+  const defaultValues = await runtime.transaction(workspace.id, commonCompatibility, tx =>
+    taskValues(tx, tableId, { tool: 'tasks.create', title: 'File visa' }, { defaultToBud: true }),
+  );
+  assert.deepEqual(defaultValues[taskFields.assignee], { kind: 'actor', actor: budAgentActor });
+
+  const boardValues = await runtime.transaction(workspace.id, commonCompatibility, tx =>
+    taskValues(tx, tableId, { tool: 'tasks.create', title: 'Board task' }),
+  );
+  assert.equal(boardValues[taskFields.assignee], undefined);
+
+  const recordId = randomUUID();
+  await tables.mutate(workspace.id, workspace.userId, {
+    tableId,
+    revision: tableRevision,
+    kind: 'create',
+    recordId,
+    values: {
+      [taskFields.title]: { kind: 'text', value: 'Claim airline refund' },
+      [taskFields.assignee]: { kind: 'actor', actor: budAgentActor },
+    },
+  });
+
+  const agentTasks = createAgentTasks(runtime);
+  const woken: string[] = [];
+  const assignments = createRowAssignments({
+    runtime,
+    start: (wsId, userId, input) => agentTasks.startForWorkflow(wsId, userId, input),
+    pause: async () => {},
+    wake: async (_wsId, taskId) => {
+      woken.push(taskId);
+    },
+  });
+
+  await assignments.step(workspace.id);
+  assert.equal(woken.length, 1);
+
+  const rowWork = createRowWork(runtime, commonCompatibility);
+  const thread = await rowWork.thread(workspace.id, workspace.userId, tableId, recordId);
+  assert.equal(thread.assignment?.agentId, budAgentId);
+  assert.equal(thread.assignment?.runState, 'working');
+  assert.equal(thread.assignment?.canRunNow, true);
+});
+
+test('private tasks are visible only to their creator across tables, task tools, and row work', async t => {
+  const { runtime, workspace, otherUserId, tableId, tableRevision, tables } = await setup(t);
+  const privateId = randomUUID();
+  const sharedId = randomUUID();
+
+  await tables.mutate(workspace.id, workspace.userId, {
+    tableId,
+    revision: tableRevision,
+    kind: 'create',
+    recordId: privateId,
+    values: {
+      [taskFields.title]: { kind: 'text', value: 'Private visa errand' },
+      [taskFields.assignee]: { kind: 'actor', actor: budAgentActor },
+    },
+  });
+  await runtime.transaction(workspace.id, commonCompatibility, tx =>
+    markTaskPrivate(tx, { tableId, rowId: privateId, ownerMembershipId: workspace.membershipId }),
+  );
+
+  await tables.mutate(workspace.id, workspace.userId, {
+    tableId,
+    revision: tableRevision,
+    kind: 'create',
+    recordId: sharedId,
+    values: {
+      [taskFields.title]: { kind: 'text', value: 'Shared team task' },
+    },
+  });
+
+  const ownerPage = await tables.listPage(workspace.id, workspace.userId, {
+    tableId,
+    revision: tableRevision,
+    query: { limit: 20 },
+  });
+  assert.equal(ownerPage.records.length, 2);
+
+  const otherPage = await tables.listPage(workspace.id, otherUserId, {
+    tableId,
+    revision: tableRevision,
+    query: { limit: 20 },
+  });
+  assert.deepEqual(
+    otherPage.records.map(record => record.id),
+    [sharedId],
+  );
+  assert.equal(
+    await tables.read(workspace.id, otherUserId, { tableId, revision: tableRevision, recordId: privateId }),
+    null,
+  );
+
+  const ownerList = await runtime.transaction(workspace.id, commonCompatibility, async tx => {
+    const actor = await lockAndResolveHuman(tx, workspace.userId);
+    return listTasks(tx, actor, { tool: 'tasks.list', limit: 20 });
+  });
+  assert.equal(ownerList.tasks.length, 2);
+  const privateKey = ownerList.tasks.find(task => task.title === 'Private visa errand')?.key;
+  assert.ok(privateKey);
+
+  const otherList = await runtime.transaction(workspace.id, commonCompatibility, async tx => {
+    const actor = await lockAndResolveHuman(tx, otherUserId);
+    return listTasks(tx, actor, { tool: 'tasks.list', limit: 20 });
+  });
+  assert.deepEqual(
+    otherList.tasks.map(task => task.title),
+    ['Shared team task'],
+  );
+
+  await assert.rejects(
+    runtime.transaction(workspace.id, commonCompatibility, async tx => {
+      const actor = await lockAndResolveHuman(tx, otherUserId);
+      return taskOfKey(tx, actor, privateKey);
+    }),
+  );
+
+  const rowWork = createRowWork(runtime, commonCompatibility);
+  await assert.rejects(rowWork.thread(workspace.id, otherUserId, tableId, privateId), AccessDenied);
+  const otherKeys = await rowWork.taskKeys(workspace.id, otherUserId);
+  assert.deepEqual(
+    otherKeys.keys.map(item => item.rowId),
+    [sharedId],
+  );
+  const otherActivity = await rowWork.taskActivity(workspace.id, otherUserId);
+  assert.equal(
+    otherActivity.tasks.some(task => task.rowId === privateId),
+    false,
+  );
+});

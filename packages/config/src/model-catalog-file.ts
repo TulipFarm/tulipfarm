@@ -26,6 +26,7 @@ export const modelProviderDefaults = Object.freeze({
   xai: { apiKeyEnv: 'XAI_API_KEY', endpointEnv: 'XAI_BASE_URL' },
   google: { apiKeyEnv: 'GEMINI_API_KEY', endpointEnv: 'GEMINI_BASE_URL' },
   azure: { apiKeyEnv: 'AZURE_FOUNDRY_API_KEY', endpointEnv: 'AZURE_FOUNDRY_ENDPOINT' },
+  'github-copilot': { apiKeyEnv: 'GITHUB_COPILOT_TOKEN', endpointEnv: '' },
 } as const);
 type BuiltInProvider = keyof typeof modelProviderDefaults;
 const builtInProviders = Object.keys(modelProviderDefaults) as BuiltInProvider[];
@@ -122,7 +123,7 @@ const routeSchema = z
       .string()
       .regex(/^[a-z][a-z0-9-]{0,49}$/)
       .describe(
-        "A key in `providers`, or a built-in provider (anthropic, openai, xai, google, azure) with its standard variables, or chatgpt, claude or copilot for a member's own plan",
+        "A key in `providers`, or a built-in provider (anthropic, openai, xai, google, azure, github-copilot) with its standard variables, or chatgpt, claude or copilot for a member's own plan",
       ),
     model: z
       .string()
@@ -420,6 +421,11 @@ function catalogProblems(catalog: CatalogShape): Issue[] {
       for (const field of ['apiKeyEnv', 'endpointEnv'] as const)
         if (!provider[field])
           issues.push({ path: ['providers', key, field], message: 'Required for type "openai-compatible"' });
+    if (provider.type === 'github-copilot' && provider.endpointEnv)
+      issues.push({
+        path: ['providers', key, 'endpointEnv'],
+        message: 'Provider type "github-copilot" uses the GitHub Copilot endpoint; do not set endpointEnv',
+      });
   }
   const seen = new Set<string>();
   const roleOwners = new Map<string, number>();

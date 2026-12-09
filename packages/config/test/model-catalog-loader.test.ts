@@ -409,7 +409,44 @@ test('model keys and endpoints never use a public prefix', () => {
     'NEXT_PUBLIC_GATEWAY_URL',
     'PUBLIC_GATEWAY_API_KEY',
     'VITE_ANTHROPIC_API_KEY',
+    'VITE_GITHUB_COPILOT_TOKEN',
   ])
     assert.throws(() => loadModelCatalog({ ...env, [exposed]: 'x' }), new RegExp(`${exposed} would reach the browser`));
   assert.equal(loadModelCatalog({ ...env, VITE_UNRELATED: 'x' }).defaultModel.id, 'local');
+});
+
+test('github-copilot routes use GITHUB_COPILOT_TOKEN or a custom apiKeyEnv with a fixed endpoint', () => {
+  const copilotCatalog = catalog(
+    [
+      model('copilot-main', {
+        default: true,
+        roles: ['fallback'],
+        routes: [{ provider: 'github-copilot', model: 'claude-sonnet-4.6' }],
+      }),
+      model('copilot-custom', {
+        routes: [{ provider: 'personal-copilot', model: 'gpt-5.4' }],
+      }),
+    ],
+    {
+      providers: {
+        'personal-copilot': { type: 'github-copilot', apiKeyEnv: 'PERSONAL_COPILOT_TOKEN' },
+      },
+    },
+  );
+  const served = loadModelCatalog({
+    MODEL_CATALOG: JSON.stringify(copilotCatalog),
+    GITHUB_COPILOT_TOKEN: 'gho-default',
+    PERSONAL_COPILOT_TOKEN: 'gho-custom',
+  });
+  assert.deepEqual(
+    [served.defaultModel.route.provider, served.defaultModel.route.apiKeyEnv, served.defaultModel.route.endpoint],
+    ['github-copilot', 'GITHUB_COPILOT_TOKEN', 'https://api.githubcopilot.com/'],
+  );
+  assert.equal(served.role('fallback').id, 'copilot-main');
+  const custom = served.model('copilot-custom');
+  assert.deepEqual(
+    [custom.route.provider, custom.route.type, custom.route.apiKeyEnv, custom.route.endpoint],
+    ['personal-copilot', 'github-copilot', 'PERSONAL_COPILOT_TOKEN', 'https://api.githubcopilot.com/'],
+  );
+  assert.throws(() => loadModelCatalog({ MODEL_CATALOG: JSON.stringify(copilotCatalog) }), /GITHUB_COPILOT_TOKEN/);
 });

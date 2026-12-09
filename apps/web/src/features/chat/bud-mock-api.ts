@@ -304,7 +304,167 @@ function installBudMock() {
       if ((start === 'result-cards' || start === 'compaction') && path.endsWith('/github/accounts'))
         return Response.json({ configured: false, accounts: [] });
       if (path.endsWith('/projects')) return Response.json([]);
-      if (path.endsWith('/skills')) return Response.json({ workspace: [], nextCursor: null });
+      if (path.endsWith('/skills')) {
+        const search = (url.searchParams.get('search') ?? '').trim().toLowerCase();
+        const skills = [
+          {
+            id: '11111111-1111-4111-8111-111111111101',
+            revision: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+            name: 'pitch-deck-builder',
+            description: 'Structure and refine investor pitch decks with metrics and narrative',
+            source: 'Workspace skill',
+            status: 'enabled',
+          },
+          {
+            id: '11111111-1111-4111-8111-111111111102',
+            revision: 'b2c3d4e5f60718293a4b5c6d7e8f90123456789a',
+            name: 'invoice-reconciler',
+            description: 'Match incoming invoices against bank statements and flag variances',
+            source: 'Workspace skill',
+            status: 'enabled',
+          },
+          {
+            id: '11111111-1111-4111-8111-111111111103',
+            revision: 'c3d4e5f60718293a4b5c6d7e8f90123456789ab1',
+            name: 'weekly-ops-digest',
+            description: 'Compile open tasks, SLA risks, and team highlights into a brief',
+            source: 'Workspace skill',
+            status: 'enabled',
+          },
+          {
+            id: '11111111-1111-4111-8111-111111111104',
+            revision: 'd4e5f60718293a4b5c6d7e8f90123456789ab1c2',
+            name: 'customer-triage',
+            description: 'Classify support requests by urgency and draft an initial reply',
+            source: 'Workspace skill',
+            status: 'enabled',
+          },
+        ].filter(item => !search || item.name.includes(search) || item.description.toLowerCase().includes(search));
+        return Response.json({ workspace: skills, nextCursor: null });
+      }
+      if (path.endsWith('/files/suggestions')) {
+        const search = (url.searchParams.get('query') ?? '').trim().toLowerCase();
+        const items = [
+          {
+            id: '22222222-2222-4222-8222-222222222201',
+            kind: 'file',
+            name: 'Series-A-Pitch-Deck.pdf',
+            parentId: null,
+            creatorMembershipId: id,
+            mediaType: 'application/pdf',
+            size: 2_480_120,
+            trashed: false,
+            role: 'editor',
+            deletion: null,
+          },
+          {
+            id: '22222222-2222-4222-8222-222222222202',
+            kind: 'file',
+            name: 'Q4-Revenue-Model.xlsx',
+            parentId: null,
+            creatorMembershipId: id,
+            mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            size: 184_320,
+            trashed: false,
+            role: 'editor',
+            deletion: null,
+          },
+          {
+            id: '22222222-2222-4222-8222-222222222203',
+            kind: 'file',
+            name: 'Customer-Onboarding-Flow.png',
+            parentId: null,
+            creatorMembershipId: id,
+            mediaType: 'image/png',
+            size: 612_480,
+            trashed: false,
+            role: 'editor',
+            deletion: null,
+          },
+          {
+            id: '22222222-2222-4222-8222-222222222204',
+            kind: 'file',
+            name: 'Stripe-Export.csv',
+            parentId: null,
+            creatorMembershipId: id,
+            mediaType: 'text/csv',
+            size: 42_910,
+            trashed: false,
+            role: 'editor',
+            deletion: null,
+          },
+          {
+            id: '22222222-2222-4222-8222-222222222205',
+            kind: 'file',
+            name: 'Pricing-Notes.md',
+            parentId: null,
+            creatorMembershipId: id,
+            mediaType: 'text/markdown',
+            size: 8_420,
+            trashed: false,
+            role: 'editor',
+            deletion: null,
+          },
+        ].filter(item => !search || item.name.toLowerCase().includes(search));
+        return Response.json({ items, next: null });
+      }
+      if (path.endsWith('/agents')) {
+        const search = (url.searchParams.get('search') ?? '').trim().toLowerCase();
+        const agents = [
+          {
+            id: '33333333-3333-4333-8333-333333333301',
+            name: 'Operations',
+            owningTeamId: null,
+            savedRevision: 'a'.repeat(40),
+            definitionRevision: '1'.repeat(64),
+          },
+          {
+            id: '33333333-3333-4333-8333-333333333302',
+            name: 'Bookkeeper',
+            owningTeamId: null,
+            savedRevision: 'b'.repeat(40),
+            definitionRevision: '2'.repeat(64),
+          },
+          {
+            id: '33333333-3333-4333-8333-333333333303',
+            name: 'Support',
+            owningTeamId: null,
+            savedRevision: 'c'.repeat(40),
+            definitionRevision: '3'.repeat(64),
+          },
+        ].filter(item => !search || item.name.toLowerCase().includes(search));
+        return Response.json({ agents, nextCursor: null });
+      }
+      if (path.endsWith('/governance/directory')) {
+        return Response.json({
+          members: [
+            {
+              id: '44444444-4444-4444-8444-444444444401',
+              name: 'Dhruv Jain',
+              email: 'dhruv@tulipfarm.ai',
+              image: null,
+              role: 'admin',
+              workspaceMemberId: null,
+            },
+            {
+              id: '44444444-4444-4444-8444-444444444402',
+              name: 'Aanya Patel',
+              email: 'aanya@tulipfarm.ai',
+              image: null,
+              role: 'member',
+              workspaceMemberId: null,
+            },
+            {
+              id: '44444444-4444-4444-8444-444444444403',
+              name: 'Marcus Chen',
+              email: 'marcus@tulipfarm.ai',
+              image: null,
+              role: 'member',
+              workspaceMemberId: null,
+            },
+          ],
+        });
+      }
       if (path.endsWith('/google-workspace/availability')) return Response.json({ configured: false });
       if (path.endsWith('/slack/status'))
         return Response.json({ state: 'disconnected', canManage: false, linked: false, scopes: [] });

@@ -9,6 +9,7 @@ test('a run reply ends with a status line, which is removed from the progress no
     outcome: 'done',
     reason: null,
     wakeAt: null,
+    waitFor: [],
     note: 'Sent the quote.',
   });
   const waiting = readRunReply('Drafted it.\nSTATUS: waiting Which supplier should I use?', now);

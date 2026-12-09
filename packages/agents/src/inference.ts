@@ -185,6 +185,7 @@ export const inferenceRouteSchema = z
     z.strictObject({ provider: z.literal('openai'), ...routeFields, apiKey: credentialSchema }),
     z.strictObject({ provider: z.literal('xai'), ...routeFields, apiKey: credentialSchema }),
     z.strictObject({ provider: z.literal('google'), ...routeFields, apiKey: credentialSchema }),
+    z.strictObject({ provider: z.literal('github-copilot'), ...routeFields, apiKey: credentialSchema }),
     z.strictObject({ provider: z.literal('chatgpt'), ...routeFields, accessToken: credentialSchema.optional() }),
     z.strictObject({ provider: z.literal('claude'), ...routeFields, accessToken: credentialSchema.optional() }),
     z.strictObject({ provider: z.literal('copilot'), ...routeFields, accessToken: credentialSchema.optional() }),
@@ -241,6 +242,7 @@ export type OpenAiShapedRoute = Extract<
       | 'openai'
       | 'xai'
       | 'openai-compatible'
+      | 'github-copilot'
       | 'chatgpt'
       | 'copilot'
       | 'byok-openai'
@@ -264,8 +266,31 @@ export function isPlanRoute<T extends { provider: string }>(
 ): route is Extract<T, { provider: PlanRouteProvider }> {
   return (planRouteProviders as readonly string[]).includes(route.provider);
 }
-const planSessionRoute = (route: { provider: string }): route is { provider: PlanSessionProvider } =>
-  route.provider === 'claude' || route.provider === 'copilot';
+const planSessionRoute = (route: { provider: string }): route is { provider: PlanSessionProvider | 'github-copilot' } =>
+  route.provider === 'claude' || route.provider === 'copilot' || route.provider === 'github-copilot';
+function dispatchProviderRequest(
+  route: ParsedRoute,
+  url: string,
+  headers: Record<string, string>,
+  body: string,
+  signal: AbortSignal,
+): Promise<Response> {
+  if (planSessionRoute(route)) {
+    return planSessionFetch(
+      route.provider === 'github-copilot' ? 'copilot' : route.provider,
+      route.provider === 'github-copilot' ? route.apiKey : (route.accessToken ?? ''),
+      body,
+      signal,
+    );
+  }
+  return providerFetch(url, {
+    method: 'POST',
+    headers,
+    body,
+    redirect: 'manual',
+    signal,
+  });
+}
 const anthropicKey = (config: Extract<ParsedRoute, { provider: 'anthropic' | 'claude' | 'byok-anthropic' }>) =>
   config.provider === 'claude'
     ? {}
@@ -274,6 +299,8 @@ const googleKey = (config: Extract<ParsedRoute, { provider: 'google' | 'byok-goo
   config.provider === 'byok-google' ? (config.accessToken ?? '') : config.apiKey;
 
 export function openAiWire(config: OpenAiShapedRoute) {
+  if (config.provider === 'github-copilot')
+    return { base: config.endpoint, auth: { authorization: 'Bearer ' + config.apiKey } };
   if (config.provider === 'chatgpt' || config.provider === 'copilot')
     return { base: config.endpoint, auth: { authorization: 'Bearer ' + (config.accessToken ?? '') } };
   if (
@@ -685,6 +712,7 @@ function usage(route: CapableRoute, body: unknown): InferenceUsage {
         cacheWrite1h: ttl?.ephemeral_1h_input_tokens ?? 0,
       };
     }
+    case 'github-copilot':
     case 'chatgpt':
     case 'copilot':
     case 'openai':
@@ -839,6 +867,12 @@ export function httpFailure(
     if (has('plan_not_eligible')) return `${provider}-not-eligible`;
     if (has('plan_unavailable')) return 'unavailable';
   }
+  if (provider === 'github-copilot') {
+    if (has('plan_usage_limit')) return 'quota';
+    if (has('plan_reconnect')) return 'authentication';
+    if (has('plan_not_eligible')) return 'permission';
+    if (has('plan_unavailable')) return 'unavailable';
+  }
   if (isByokProvider(provider)) {
     const wire = httpFailure(status, body, byokWireProvider(provider), retryAfterMs);
     if (wire === 'authentication') return `${provider}-reconnect`;
@@ -982,6 +1016,7 @@ function decision(
       if (data.stop_reason !== 'tool_use' || calls.length !== 1 || call?.name !== 'select_action') return invalid;
       return { kind: 'decision', value: call.input };
     }
+    case 'github-copilot':
     case 'chatgpt':
     case 'copilot':
     case 'openai':
@@ -1123,13 +1158,7 @@ export async function inferDecision(
             request = serialized;
             const received = await observeProviderResponse(
               async () => {
-                const response = await providerFetch(wire.url, {
-                  method: 'POST',
-                  headers: wire.headers,
-                  body: serialized,
-                  redirect: 'manual',
-                  signal,
-                });
+                const response = await dispatchProviderRequest(config.data, wire.url, wire.headers, serialized, signal);
                 status = response.status;
                 retryAfterMs = headerRetryAfterMs(response.headers);
                 attribution = {
@@ -1461,6 +1490,7 @@ function chatWire(
             : {}),
         },
       };
+    case 'github-copilot':
     case 'chatgpt':
     case 'copilot':
     case 'openai':
@@ -1738,6 +1768,7 @@ function nativeStep(route: CapableRoute, body: unknown): NativeStep {
       );
       return step(data.content.flatMap(block => (block.type === 'text' ? [block.text] : [])).join(''), calls, null);
     }
+    case 'github-copilot':
     case 'chatgpt':
     case 'copilot':
     case 'openai':
@@ -1960,6 +1991,7 @@ function nativeWire(
         },
       };
     }
+    case 'github-copilot':
     case 'chatgpt':
     case 'copilot':
     case 'openai':
@@ -2279,15 +2311,15 @@ async function checkTaskCompletion(
             '\nFor this private task, set hasAnswerContent to true only if the candidate gives a substantive answer, a necessary question, or a clear blocker with recovery. Set hasToolBackedResult to true only if the candidate reports an outcome supported by completed tool receipts. Earlier tool activity alone does not make a progress message an answer. Otherwise both flags are false.',
           z.toJSONSchema(completionCheckSchema),
         );
-        const response = await providerFetch(wire.url, {
-          method: 'POST',
-          headers: wire.headers,
-          body: serializeChatRequest(wire.body),
-          redirect: 'manual',
-          signal: signal
+        const response = await dispatchProviderRequest(
+          route,
+          wire.url,
+          wire.headers,
+          serializeChatRequest(wire.body),
+          signal
             ? AbortSignal.any([signal, AbortSignal.timeout(route.timeoutMs)])
             : AbortSignal.timeout(route.timeoutMs),
-        });
+        );
         const body: unknown = await response.json();
         accounting.usage = usage(route, body);
         reportUsage(report, accounting.usage, body);
@@ -3808,17 +3840,12 @@ async function sendChatRequest<T>(
         const deadline = signal
           ? AbortSignal.any([AbortSignal.timeout(target.timeoutMs), signal])
           : AbortSignal.timeout(target.timeoutMs);
-        const response = await (
-          planSessionRoute(target)
-            ? planSessionFetch(target.provider, target.accessToken ?? '', serialized, deadline)
-            : providerFetch(streamFormat ? streamUrl(streamFormat, wire.url) : wire.url, {
-                method: 'POST',
-                headers:
-                  target.provider === 'chatgpt' ? { ...wire.headers, accept: 'text/event-stream' } : wire.headers,
-                body: serialized,
-                redirect: 'manual',
-                signal: deadline,
-              })
+        const response = await dispatchProviderRequest(
+          target,
+          streamFormat ? streamUrl(streamFormat, wire.url) : wire.url,
+          target.provider === 'chatgpt' ? { ...wire.headers, accept: 'text/event-stream' } : wire.headers,
+          serialized,
+          deadline,
         ).catch(async (error: unknown) => {
           await observeChatDetail('settle', async () => onUsage?.({ kind: 'unknown' }, { rejected: true })).catch(
             () => undefined,
@@ -3961,6 +3988,7 @@ function contentAnswer(route: CapableRoute, body: unknown): ContentInferenceResu
       if (parsed.data.stop_reason === 'max_tokens') return { kind: 'truncated', text };
       return parsed.data.stop_reason === 'end_turn' ? { kind: 'answer', text } : undefined;
     }
+    case 'github-copilot':
     case 'chatgpt':
     case 'copilot':
     case 'openai':
@@ -7073,15 +7101,15 @@ export async function inferSpecialist(
         return observeInference({ provider: config.provider, model: config.model, operation: 'chat' }, async report => {
           const { response, json } = await observeProviderResponse(
             async () => {
-              const response = await providerFetch(wire.url, {
-                method: 'POST',
-                headers: wire.headers,
-                body: serialized,
-                redirect: 'manual',
-                signal: live?.signal
+              const response = await dispatchProviderRequest(
+                config,
+                wire.url,
+                wire.headers,
+                serialized,
+                live?.signal
                   ? AbortSignal.any([AbortSignal.timeout(config.timeoutMs), live.signal])
                   : AbortSignal.timeout(config.timeoutMs),
-              }).catch(async (error: unknown) => {
+              ).catch(async (error: unknown) => {
                 await observeChatDetail('settle', () => onUsage({ kind: 'unknown' }, { rejected: true })).catch(
                   () => undefined,
                 );
@@ -7332,13 +7360,13 @@ export async function inferWithSystem(
     return observeInference({ provider: config.provider, model: config.model, operation: 'chat' }, async report => {
       const { response, json } = await observeProviderResponse(
         async () => {
-          const response = await providerFetch(url, {
-            method: 'POST',
+          const response = await dispatchProviderRequest(
+            config,
+            url,
             headers,
-            body: serialized,
-            redirect: 'manual',
-            signal: AbortSignal.timeout(config.timeoutMs),
-          }).catch(async (error: unknown) => {
+            serialized,
+            AbortSignal.timeout(config.timeoutMs),
+          ).catch(async (error: unknown) => {
             await observeChatDetail('settle', async () => onUsage?.({ kind: 'unknown' })).catch(() => undefined);
             throw error;
           });
@@ -7392,13 +7420,13 @@ export async function inferText(
       const serialized = serializeChatRequest(body);
       const { response, json } = await observeProviderResponse(
         async () => {
-          const response = await providerFetch(url, {
-            method: 'POST',
+          const response = await dispatchProviderRequest(
+            config,
+            url,
             headers,
-            body: serialized,
-            redirect: 'manual',
-            signal: AbortSignal.timeout(config.timeoutMs),
-          }).catch(async (error: unknown) => {
+            serialized,
+            AbortSignal.timeout(config.timeoutMs),
+          ).catch(async (error: unknown) => {
             await observeChatDetail('settle', async () => onUsage?.({ kind: 'unknown' })).catch(() => undefined);
             throw error;
           });

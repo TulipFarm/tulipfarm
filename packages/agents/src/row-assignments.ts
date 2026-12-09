@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { AccessDenied, definitionGrantPredicate, requireTablePermission } from '@tulipfarm/access';
 import { activeGeneration, readRecord, writeRunState } from '@tulipfarm/tables/store';
 import { taskFields, type RunState } from '@tulipfarm/tables/tasks-table';
+import { privateTasksInstalled } from '@tulipfarm/tables/task-privacy';
+import { enqueueTaskOriginUpdate } from '@tulipfarm/tables/task-origin';
 import type { TableDefinition, TableValues } from '@tulipfarm/tables/definition';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { lockTask } from './task-approval-gate.ts';
@@ -11,6 +13,12 @@ import { agentDefinitionSchema } from './contracts.ts';
 import { loadAgentEscalationPolicy, resolveEscalationRecipients } from './escalation-recipients.ts';
 import { listRowAttachments, type RowAttachment } from './row-attachments.ts';
 import { createRowClarification, parseClarificationBlock } from './task-clarifications.ts';
+import {
+  cancelRowWaitConditions,
+  parseWaitForLine,
+  replaceRowWaitConditions,
+  type WaitConditionSpec,
+} from './wait-conditions.ts';
 
 const runLimits = { toolCalls: 100, activeMilliseconds: 300000, credits: 100 };
 const creditUnit = '1000000000000';
@@ -67,10 +75,12 @@ export function readRunReply(text: string, now = new Date()) {
   let outcome = 'continue' as Outcome;
   let reason: string | null = null;
   let wakeAt: Date | null = null;
+  const waitFor: WaitConditionSpec[] = [];
   const kept: string[] = [];
   for (const line of text.split('\n')) {
     const status = /^\s*\**STATUS:\**\s*(done|waiting|continue)\b\s*(.*)$/i.exec(line);
     const wake = /^\s*\**WAKE:\**\s*(\S+)\s*$/i.exec(line);
+    const wait = parseWaitForLine(line);
     if (status) {
       outcome = status[1]!.toLowerCase() as Outcome;
       reason = status[2]?.trim().slice(0, 200) || null;
@@ -78,9 +88,11 @@ export function readRunReply(text: string, now = new Date()) {
       const at = new Date(wake[1]!);
       if (!Number.isNaN(at.getTime()) && at > now && at.getTime() - now.getTime() <= maxWakeDays * 86400000)
         wakeAt = at;
+    } else if (wait) {
+      waitFor.push(wait);
     } else kept.push(line);
   }
-  return { outcome, reason, wakeAt, note: kept.join('\n').trim() };
+  return { outcome, reason, wakeAt, waitFor, note: kept.join('\n').trim() };
 }
 
 function displayValue(definition: TableDefinition, fieldId: string, values: TableValues): string | null {
@@ -236,7 +248,7 @@ async function runBrief(tx: AgentTransaction, tableId: string, rowId: string, ag
     'If inputs are still genuinely missing or ambiguous, gather ALL missing items into ONE structured clarification form instead of asking piecemeal. Include a fenced JSON block right after a "CLARIFICATION:" line with shape {"title":"...","summary":"...","fields":[{"id":"...","kind":"github_account|github_repository|select|text","label":"Plain label","description":"optional","required":true}]} (for select include "options":[{"value":"...","label":"..."}]). Use plain-language labels like "GitHub account" or "Repository", never vague terms like "GitHub source".',
     'Your reply is posted to the row thread as a progress note: say what you did, what you are waiting for and what comes next.',
     'End your reply with exactly one line: "STATUS: done" when the work is finished, "STATUS: waiting <short reason>" when you need a person, or "STATUS: continue" to keep working later.',
-    `With "STATUS: continue" you may add a line "WAKE: <ISO 8601 time>" up to ${maxWakeDays} days ahead to be woken then.`,
+    `With "STATUS: continue" you may add a line "WAKE: <ISO 8601 time>" up to ${maxWakeDays} days ahead to be woken then, and optional "WAIT_FOR: http <https://...>" or "WAIT_FOR: email from=<addr> subject=<text> thread=<id>" lines to wake on external events.`,
   ].join('\n');
   return { text: text.length > 8000 ? `${text.slice(0, 7000)}\n…\n${text.slice(-900)}` : text, sources };
 }
@@ -294,14 +306,15 @@ async function blocker(
   tx: AgentTransaction,
   row: { table_id: string; agent_id: string; sponsor_membership_id: string },
 ) {
+  const builtInColumn = await privateTasksInstalled(tx);
   const facts = z
     .object({ agent_usable: z.boolean(), user_id: z.string().nullable(), may_invoke: z.boolean().nullable() })
     .optional()
     .parse(
       (
         await tx.client.query(
-          `SELECT (ag.saved_revision IS NOT NULL AND ag.deleted_at IS NULL AND ag.enabled) AS agent_usable,m.user_id,
-            ${definitionGrantPredicate(tx, 'agent', 'ag.id', '$2::uuid', "'invoke'")} AS may_invoke
+          `SELECT ((${builtInColumn ? `ag.built_in = 'bud' OR ` : ''}ag.saved_revision IS NOT NULL) AND ag.deleted_at IS NULL AND ag.enabled) AS agent_usable,m.user_id,
+            ${builtInColumn ? `(ag.built_in = 'bud' OR ${definitionGrantPredicate(tx, 'agent', 'ag.id', '$2::uuid', "'invoke'")})` : definitionGrantPredicate(tx, 'agent', 'ag.id', '$2::uuid', "'invoke'")} AS may_invoke
           FROM ${relation(tx, 'tf_agents')} ag
           LEFT JOIN ${relation(tx, 'tf_memberships')} m ON m.id=$2 AND m.removed_at IS NULL
           WHERE ag.id=$1`,
@@ -526,10 +539,35 @@ export function createRowAssignments(options: {
             `UPDATE ${relation(tx, 'tf_row_assignments')} SET wake_at=$3 WHERE table_id=$1 AND row_id=$2`,
             [row.table_id, row.row_id, parsed.wakeAt],
           );
+        if (row.status === 'completed' && parsed.outcome === 'continue' && parsed.waitFor.length > 0) {
+          const expiresAt = parsed.wakeAt ?? new Date(Date.now() + maxWakeDays * 86400000);
+          await replaceRowWaitConditions(tx, row.table_id, row.row_id, parsed.waitFor, expiresAt);
+        } else if (state === 'done' || state === 'failed' || state === 'stopped') {
+          await cancelRowWaitConditions(tx, row.table_id, row.row_id);
+        }
         await syncRunState(tx, row.table_id, row.row_id, state);
-        if (state === 'waiting') await notifySponsor(tx, row, 'waiting', taskId, reason ?? 'Waiting for a person');
-        if (state === 'done' || state === 'failed')
+        if (state === 'waiting') {
+          const summary = visibleNote || reason || 'Waiting for a person';
+          await notifySponsor(tx, row, 'waiting', taskId, reason ?? 'Waiting for a person');
+          await enqueueTaskOriginUpdate(tx, {
+            tableId: row.table_id,
+            rowId: row.row_id,
+            milestone: 'waiting',
+            sourceId: taskId,
+            summary,
+          });
+        }
+        if (state === 'done' || state === 'failed') {
+          const summary = visibleNote || (state === 'done' ? 'Done' : (reason ?? 'Failed'));
           await notifySponsor(tx, row, 'finished', taskId, state === 'done' ? 'Done' : (reason ?? 'Failed'));
+          await enqueueTaskOriginUpdate(tx, {
+            tableId: row.table_id,
+            rowId: row.row_id,
+            milestone: state,
+            sourceId: taskId,
+            summary,
+          });
+        }
       }
       return { stops, installed: true };
     });
@@ -725,15 +763,30 @@ export function createRowAssignments(options: {
           `UPDATE ${relation(tx, 'tf_row_assignments')} SET current_task_id=$3,updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2 AND current_task_id IS NULL`,
           [claimed.tableId, claimed.rowId, taskId],
         );
+        await enqueueTaskOriginUpdate(tx, {
+          tableId: claimed.tableId,
+          rowId: claimed.rowId,
+          milestone: 'working',
+          sourceId: taskId,
+          summary: 'Started working',
+        });
         return;
       }
       if (current.generation !== claimed.generation || current.run_state !== 'working') return;
+      const failureId = randomUUID();
       await tx.client.query(
         `UPDATE ${relation(tx, 'tf_row_assignments')} SET run_state='waiting',reason=$3,updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
         [claimed.tableId, claimed.rowId, failure ?? 'The run could not start'],
       );
       await syncRunState(tx, claimed.tableId, claimed.rowId, 'waiting');
-      await notifySponsor(tx, current, 'waiting', randomUUID(), failure ?? 'The run could not start');
+      await notifySponsor(tx, current, 'waiting', failureId, failure ?? 'The run could not start');
+      await enqueueTaskOriginUpdate(tx, {
+        tableId: claimed.tableId,
+        rowId: claimed.rowId,
+        milestone: 'waiting',
+        sourceId: failureId,
+        summary: failure ?? 'The run could not start',
+      });
     });
   }
 

@@ -9,7 +9,6 @@ const optionsSchema = z.object({
   passwordResetEmail: z.boolean().default(false),
   google: z.boolean().default(false),
   magicLink: z.boolean().default(false),
-  chatOnboarding: z.boolean().default(false),
 });
 const PublicQueryContext = createContext<QueryClient | null>(null);
 
@@ -59,9 +58,10 @@ export function authOptionsQuery() {
     queryKey: ['public', 'auth', 'options'],
     staleTime: 15 * 60_000,
     gcTime: 30 * 60_000,
-    retry: false,
+    retry: (failureCount, error) => failureCount < 2 && error instanceof TypeError,
+    retryDelay: 1_000,
     refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
+    refetchOnReconnect: true,
     networkMode: 'always',
     queryFn: async ({ signal }) => {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);

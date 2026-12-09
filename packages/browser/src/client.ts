@@ -234,6 +234,16 @@ export function createBrowserHostClient(
       const connection = (await resolveExisting(sessionId, AbortSignal.timeout(60_000)))!;
       return browserSessionStateSchema.parse(await call(connection, 'POST', `${session(sessionId)}/logins`, login));
     },
+    async loadStorageState(sessionId: string, state: BrowserSiteState): Promise<BrowserSessionState> {
+      const connection = (await resolveExisting(sessionId, AbortSignal.timeout(60_000)))!;
+      return browserSessionStateSchema.parse(
+        await call(connection, 'POST', `${session(sessionId)}/storage-state`, state),
+      );
+    },
+    async storageState(sessionId: string): Promise<BrowserSiteState> {
+      const connection = (await resolveExisting(sessionId, AbortSignal.timeout(60_000)))!;
+      return browserSiteStateSchema.parse(await call(connection, 'GET', `${session(sessionId)}/storage-state`));
+    },
     async siteState(sessionId: string, site: string): Promise<BrowserSiteState> {
       const connection = (await resolveExisting(sessionId, AbortSignal.timeout(60_000)))!;
       return browserSiteStateSchema.parse(await call(connection, 'POST', `${session(sessionId)}/site-state`, { site }));

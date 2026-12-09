@@ -8,6 +8,11 @@ import {
 } from './definition.ts';
 type FieldId = z.infer<typeof fieldIdSchema>;
 
+export const budAgentId = '00000000-0000-4000-8000-000000000b0d';
+export const budAgentActivationId = '00000000-0000-4000-8000-000000000b0e';
+export const budAgentActor = Object.freeze({ type: 'agent' as const, id: budAgentId });
+export const isBudAgent = (agentId: string | null | undefined) => agentId?.toLowerCase() === budAgentId;
+
 export const taskFields = Object.freeze({
   title: fieldIdSchema.parse('5b1d3c2e-7f40-4a8e-9c61-2d0a7e4b5101'),
   description: fieldIdSchema.parse('5b1d3c2e-7f40-4a8e-9c61-2d0a7e4b5102'),

@@ -452,3 +452,108 @@ export async function searchPublicWeb(input: {
     };
   }
 }
+
+const faviconLimits = { deadlineMs: 4500, headBytes: 65_536, maxRedirects: 3 };
+
+function parseFaviconFromHtml(html: string, baseUrl: string): string | null {
+  const headEnd = html.search(/<\/head>/i);
+  const head = headEnd >= 0 ? html.slice(0, headEnd) : html;
+  const linkTags = head.match(/<link\b[^>]*>/gi) ?? [];
+  const candidates: { url: string; score: number }[] = [];
+
+  for (const tag of linkTags) {
+    const relMatch = tag.match(/\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const hrefMatch = tag.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const rel = (relMatch?.[1] ?? relMatch?.[2] ?? relMatch?.[3] ?? '').toLowerCase();
+    const rawHref = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? '').trim();
+    if (!rel || !rawHref || !/\bicon\b/.test(rel)) continue;
+    if (/^data:/i.test(rawHref)) continue;
+    let resolved: string;
+    try {
+      resolved = new URL(rawHref, baseUrl).href;
+    } catch {
+      continue;
+    }
+    const parsed = publicWebUrlSchema.safeParse(resolved);
+    if (!parsed.success || parsed.data.length > 300) continue;
+    const typeMatch = tag.match(/\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const type = (typeMatch?.[1] ?? typeMatch?.[2] ?? typeMatch?.[3] ?? '').toLowerCase();
+    let score = 1;
+    if (rel.includes('apple-touch-icon')) score = 4;
+    else if (type.includes('svg') || /\.svg(\?|$)/i.test(resolved)) score = 3;
+    else if (type.includes('png') || /\.png(\?|$)/i.test(resolved)) score = 3;
+    else if (rel.includes('shortcut') || rel === 'icon') score = 2;
+    candidates.push({ url: parsed.data, score });
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  if (candidates[0]) return candidates[0].url;
+  try {
+    const fallback = new URL('/favicon.ico', baseUrl).href;
+    const parsed = publicWebUrlSchema.safeParse(fallback);
+    return parsed.success && parsed.data.length <= 300 ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function discoverPublicFavicon(input: string, signal: AbortSignal): Promise<string | null> {
+  denyMcpEgress();
+  const bounded = AbortSignal.any([signal, AbortSignal.timeout(faviconLimits.deadlineMs)]);
+  try {
+    let current = publicWebUrlSchema.parse(input);
+    for (let hop = 0; hop < faviconLimits.maxRedirects; hop += 1) {
+      const host = new URL(current).hostname;
+      const addresses = await publicAddresses(current, bounded);
+      const dispatcher = publicNetwork.dispatcher(pinnedLookup(host, addresses));
+      try {
+        const response = await undiciRequest(current, {
+          method: 'GET',
+          dispatcher,
+          signal: bounded,
+          headers: { accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1', 'user-agent': 'TulipFarm/1.0' },
+        });
+        const location = response.headers.location;
+        if (response.statusCode >= 300 && response.statusCode < 400 && location) {
+          await response.body.dump().catch(() => {});
+          const next = Array.isArray(location) ? (location[0] ?? '') : location;
+          current = publicWebUrlSchema.parse(new URL(next, current).href);
+          continue;
+        }
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          await response.body.dump().catch(() => {});
+          return null;
+        }
+        const chunks: Buffer[] = [];
+        let total = 0;
+        let truncated = false;
+        try {
+          for await (const chunk of response.body as AsyncIterable<Buffer>) {
+            const remaining = faviconLimits.headBytes - total;
+            if (remaining <= 0) {
+              truncated = true;
+              break;
+            }
+            chunks.push(chunk.length > remaining ? chunk.subarray(0, remaining) : chunk);
+            total += chunk.length;
+            if (total >= faviconLimits.headBytes) {
+              truncated = true;
+              break;
+            }
+          }
+        } catch {
+          if (!truncated && chunks.length === 0) return null;
+        } finally {
+          if (truncated) response.body.destroy();
+        }
+        const html = Buffer.concat(chunks).toString('utf8');
+        return parseFaviconFromHtml(html, current);
+      } finally {
+        void dispatcher.destroy().catch(() => {});
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

@@ -11,13 +11,17 @@ import {
   type SyntheticEvent,
 } from 'react';
 import { FileAttachment, FileTypeIcon } from '@tulipfarm/sprout/attachment';
+import { EntityAvatar } from '@tulipfarm/sprout/avatar';
 import { Button } from '@tulipfarm/sprout/button';
 import { BrandIcon } from '@tulipfarm/sprout/brand-icon';
 import { ResultCard } from '@tulipfarm/sprout/result-card';
 import { DocumentTextIcon } from '@tulipfarm/icons';
 import { MentionGroup, MentionList, MentionOption, MentionStatus } from '@tulipfarm/sprout/mention-list';
+import { AgentMark } from '@/components/agent-mark';
 import { formatFileSize } from '@/lib/file-viewer';
+import { loadCollaborationDirectory } from '@/lib/governance';
 import { useFeatureRead, useFeatureScope } from '@/lib/query';
+import { agentApi } from '@/features/agents/api';
 import { fileKeys, fileUrl, useFilesApi, type FileSummary } from '@/features/files/api';
 import {
   googleBlock,
@@ -31,6 +35,7 @@ import { chatDocumentReferences, type ChatDocument } from '@tulipfarm/conversati
 import type { RichTextEditorHandle } from '@tulipfarm/sprout/rich-text-editor';
 import { useOptionalCanvas } from './canvas-state';
 import {
+  composerMentionExtension,
   EditorSuggestionPanel,
   fileReferenceExtension,
   suggestionExtension,
@@ -394,6 +399,7 @@ export function useRichFileMentions(
   if (scope.kind !== 'workspace') throw new Error('File references require workspace membership admission.');
   const { workspaceId, membershipId } = scope;
   const api = useFilesApi(workspaceId);
+  const agents = useMemo(() => agentApi(workspaceId), [workspaceId]);
   const [references, setReferences] = useState<FileReference[]>(() =>
     readDraftFiles({ workspaceId, membershipId }, draft),
   );
@@ -415,6 +421,10 @@ export function useRichFileMentions(
   );
   const referencesRef = useRef(references);
   const googleRef = useRef(google);
+  const directoryCacheRef = useRef<{
+    workspaceId: string;
+    promise: ReturnType<typeof loadCollaborationDirectory>;
+  } | null>(null);
   referencesRef.current = references;
   googleRef.current = google;
 
@@ -461,28 +471,61 @@ export function useRichFileMentions(
       }),
     [],
   );
+  const composerMentionNode = useMemo(() => composerMentionExtension(), []);
   const suggestionExtensionValue = useMemo(
     () =>
       suggestionExtension({
         key: 'file',
         char: '@',
-        label: 'Files you can add',
+        label: 'Files, agents, and members',
         allowSpaces: true,
         items: async (query, signal) => {
           const search = query.trim();
           if (search) await searchDelay(signal);
-          const local = await api.suggestions(search, signal);
           const currentGoogle = googleRef.current;
           const currentReferences = referencesRef.current;
-          const driveFiles =
+          const directoryPromise =
+            directoryCacheRef.current?.workspaceId === workspaceId
+              ? directoryCacheRef.current.promise
+              : (directoryCacheRef.current = {
+                  workspaceId,
+                  promise: loadCollaborationDirectory(workspaceId, new AbortController().signal).catch(error => {
+                    if (directoryCacheRef.current?.workspaceId === workspaceId) directoryCacheRef.current = null;
+                    throw error;
+                  }),
+                }).promise;
+          const [localResult, driveResult, agentsResult, directoryResult] = await Promise.allSettled([
+            api.suggestions(search, signal),
             currentGoogle && search
-              ? (await currentGoogle.api.list({ name: search, pageSize: 5 }, signal)).files
-                  .filter(googleReadable)
-                  .slice(0, googleResultLimit)
+              ? currentGoogle.api.list({ name: search, pageSize: 5 }, signal)
+              : Promise.resolve({ files: [] as GoogleFileMetadata[] }),
+            agents.list(signal, undefined, search),
+            directoryPromise,
+          ]);
+          if (signal.aborted) return [];
+          if (localResult.status === 'rejected') throw localResult.reason;
+          const localItems = localResult.value.items;
+          const driveFiles =
+            driveResult.status === 'fulfilled'
+              ? driveResult.value.files.filter(googleReadable).slice(0, googleResultLimit)
+              : [];
+          const agentItems = agentsResult.status === 'fulfilled' ? agentsResult.value.agents.slice(0, 6) : [];
+          const needle = search.toLowerCase();
+          const memberItems =
+            directoryResult.status === 'fulfilled'
+              ? directoryResult.value.members
+                  .filter(
+                    member =>
+                      !needle ||
+                      member.name.toLowerCase().includes(needle) ||
+                      member.email.toLowerCase().includes(needle),
+                  )
+                  .slice(0, 6)
               : [];
           return [
-            ...local.items.map(item => ({
+            ...localItems.map(item => ({
               id: `tulipfarm:${item.id}`,
+              group: 'Files',
               title: item.name,
               ...(item.size === null ? {} : { description: formatFileSize(item.size) }),
               media: <FileTypeIcon name={item.name} mediaType={item.mediaType ?? ''} />,
@@ -518,6 +561,7 @@ export function useRichFileMentions(
             })),
             ...driveFiles.map(item => ({
               id: `google:${item.id}`,
+              group: 'Google Drive',
               title: item.name,
               description: googleType(item).label,
               media: <GoogleMentionIcon file={item} />,
@@ -554,13 +598,53 @@ export function useRichFileMentions(
                   .run();
               },
             })),
+            ...agentItems.map(agent => ({
+              id: `agent:${agent.id}`,
+              group: 'Agents',
+              title: agent.name,
+              description: 'Workspace agent',
+              media: <AgentMark agentId={agent.id} size={24} />,
+              apply: (editor: Editor, range: Range) => {
+                editor
+                  .chain()
+                  .focus()
+                  .insertContentAt(range, [
+                    { type: 'composerMention', attrs: { kind: 'agent', id: agent.id, label: agent.name, image: null } },
+                    { type: 'text', text: ' ' },
+                  ])
+                  .run();
+              },
+            })),
+            ...memberItems.map(member => ({
+              id: `member:${member.id}`,
+              group: 'Members',
+              title: member.name,
+              description: member.email,
+              media: <EntityAvatar seed={member.id} name={member.name} image={member.image} size="sm" />,
+              apply: (editor: Editor, range: Range) => {
+                editor
+                  .chain()
+                  .focus()
+                  .insertContentAt(range, [
+                    {
+                      type: 'composerMention',
+                      attrs: { kind: 'member', id: member.id, label: member.name, image: member.image },
+                    },
+                    { type: 'text', text: ' ' },
+                  ])
+                  .run();
+              },
+            })),
           ];
         },
         onState: setSuggestion,
       }),
-    [api],
+    [api, agents, workspaceId],
   );
-  const extensions = useMemo(() => [fileNode, suggestionExtensionValue], [fileNode, suggestionExtensionValue]);
+  const extensions = useMemo(
+    () => [fileNode, composerMentionNode, suggestionExtensionValue],
+    [fileNode, composerMentionNode, suggestionExtensionValue],
+  );
 
   const deleteReference = (reference: FileReference) =>
     input.current
@@ -585,7 +669,9 @@ export function useRichFileMentions(
     notice,
     extensions,
     suggestion,
-    panel: suggestion ? <EditorSuggestionPanel state={suggestion} empty="No files you can open match." /> : null,
+    panel: suggestion ? (
+      <EditorSuggestionPanel state={suggestion} layout="command" empty="No matching files, agents, or members." />
+    ) : null,
     attach: (added: readonly FileReference[]) => {
       const current = referencesRef.current;
       const fresh = added.filter(file => !current.some(entry => referenceKey(entry) === referenceKey(file)));

@@ -274,7 +274,7 @@ test(
       );
       await page.getByRole('link', { name: 'New skill', exact: true }).click();
       await modelPicker(page, 'Grok 4.3 Fast').waitFor();
-      await page.getByText('Create a reusable skill · Version latest', { exact: true }).waitFor();
+      await page.locator('.composer-chip[data-kind="skill"]', { hasText: '/Create a reusable skill' }).waitFor();
       const message = page.getByRole('textbox', { name: 'Message', exact: true });
       await message.fill('Create a weekly summary with completed work, open questions, and next actions.');
       await message.press('Enter');

@@ -102,11 +102,7 @@ function TaskRead<T>({
           </Button>
         </ReadError>
       )}
-      refreshing={
-        <p role="status" className="sr-only">
-          Refreshing task data…
-        </p>
-      }
+      refreshing="Refreshing task data…"
     >
       {children}
     </ReadFeedback>

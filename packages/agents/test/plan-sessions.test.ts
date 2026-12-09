@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { copilotPlanEndpoint } from '@tulipfarm/config';
+import { inferText } from '../src/inference.ts';
 import { readModelResponse } from '../src/inference-stream.ts';
 import { PlanSessionError, planSessionFetch, planSessionsForTest } from '../src/plan-sessions.ts';
 
@@ -462,5 +464,56 @@ test('a Copilot chat keeps its session as tools load, and opens a new one when t
   assert.deepEqual(
     log.map(entry => Object.keys(entry)[0]),
     ['open', 'send', 'send', 'open', 'send'],
+  );
+});
+
+test('a github-copilot route runs through the Copilot SDK with its server token and maps errors', async t => {
+  const seen = [];
+  const steps = [
+    { kind: 'answer', words: ['Hello ', 'from server Copilot.'] },
+    new PlanSessionError(429, 'plan_usage_limit', 'Limit reached', 30),
+    new PlanSessionError(401, 'plan_reconnect', 'Bad credentials'),
+  ];
+  planSessionsForTest.useVendors(async (provider, token, model) => {
+    seen.push({ provider, token, model });
+    return {
+      send: async (_prompt, onText) => {
+        const step = steps.shift();
+        if (step instanceof Error) throw step;
+        for (const words of step.words ?? []) onText?.(words);
+        return { usage, text: (step.words ?? []).join(''), ...step };
+      },
+      resume: async () => {
+        throw new Error('unexpected resume');
+      },
+      close: () => {},
+    };
+  });
+  t.after(() => {
+    planSessionsForTest.useVendors();
+    for (const pool of planSessionsForTest.sessions.values()) for (const session of pool) session.close();
+    planSessionsForTest.sessions.clear();
+  });
+  const route = {
+    provider: 'github-copilot',
+    endpoint: copilotPlanEndpoint,
+    model: 'claude-sonnet-4.6',
+    apiKey: 'gho-server-token',
+    timeoutMs: 5000,
+  };
+  const reply = await inferText(route, [{ role: 'user', text: 'Hi' }]);
+  assert.equal(reply, 'Hello from server Copilot.');
+  assert.deepEqual(seen[0], {
+    provider: 'copilot',
+    token: 'gho-server-token',
+    model: 'claude-sonnet-4.6',
+  });
+  await assert.rejects(
+    () => inferText(route, [{ role: 'user', text: 'Quota' }]),
+    error => error.reason === 'quota',
+  );
+  await assert.rejects(
+    () => inferText(route, [{ role: 'user', text: 'Auth' }]),
+    error => error.reason === 'authentication',
   );
 });
