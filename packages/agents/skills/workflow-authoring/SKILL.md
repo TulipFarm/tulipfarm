@@ -11,7 +11,17 @@ Use this procedure when a person wants work to repeat or run automatically: on a
 
 When the request also needs a table or an agent, prepare them first with their own skills; no plan is needed. When a workflow needs to store, track, or deduplicate structured data across runs (for example processed items, targets, or opened PRs), prefer a TulipFarm table (prepare it first with the `table-authoring` skill if none exists, then read and write rows with table steps) rather than scraping external APIs or storing state in code steps. To run one agent when something happens, such as a new row, put the trigger in that agent's setup (agent authoring), which passes the trigger's data to the agent; use a workflow only for other steps or several of them. Research the actual trigger and action support first. A saved draft does not prove activation or a successful end-to-end run.
 
-## 1. Start from what exists
+## 1. Clarify before inspecting
+
+When the person has not yet said what they want to automate (for example, "Help me create a workflow"), ask before calling discovery tools. Do not call `workflows.providers`, `workflows.list`, `tables.definitions`, `agents.list`, or read `references/*.md` until you know what kind of trigger or steps they actually need.
+
+Ask one focused question at a time using `present.choice` when the options are clear, or one short plain-text question for open-ended details. Never dump a generic list of questions in prose and never build a multi-field `reply_render` form for this interview. Skip any question the person already answered.
+
+1. **Agent trigger vs multi-step workflow** (when unclear): use `present.choice` to ask whether they want to **Run an agent automatically** (one agent triggered on a schedule, table change, or event) or build a **Multi-step workflow** (a sequence of concrete steps such as code, HTTP, Slack, table updates, human approval, or multiple agents). If they choose to run one agent automatically, read `agent-authoring` with `skills.read` and continue there instead of creating a standalone workflow.
+2. **How it should start** (when not yet stated): use `present.choice` with plain options — **On a schedule** (daily, weekly, interval, or one-time), **When a table row changes or hits a date**, **From an app or event** (GitHub, Google Sheets, webhook, or event), or **Manually on demand**.
+3. **What should happen**: ask briefly what the workflow should do once triggered, plus only the missing details that block drafting (such as timezone for a schedule when absent from runtime context, or the Slack channel if posting to Slack).
+
+## 2. Start from what exists
 
 Use the workflows the runtime context matched first. They carry readable workflow IDs, names, revisions, and enabled/active state: metadata, not full definitions. Do not call `workflows.list` to repeat them or before creating a new workflow.
 
@@ -19,14 +29,14 @@ When the person asks for a new workflow, omit `workflowId` and `revision` so the
 
 Call `workflows.list` when the inventory is absent, needed trigger or step summary details are missing, or a stale response requires a fresh revision. Its result is also a summary, not a full definition. Before editing, call `workflows.read` with the workflow ID and preserve every unrelated setting and step from that full definition. Pass its `workflowId` and exact `revision` to `workflows.draft`. To only enable or disable a workflow, pass `workflowId` and `activate` without a definition. To remove or restore workflows, first load `workflows.archive` or `workflows.restore` with `tools_search` when they are not offered. To remove workflows, call `workflows.archive` with each `workflowId` and exact `revision` (up to 20 on one card). To bring archived workflows back, call `workflows.list` with `archived: true`, then `workflows.restore` with each `workflowId` and exact `revision`; restored workflows stay disabled until activated with `workflows.draft`. Human review and current permission checks still apply.
 
-## 2. Read the reference you need
+## 3. Read the reference you need
 
 The full shapes are in two references. Read them with `skills.read` and `resource` before you draft:
 
 - `references/table-triggers.md`: record triggers (run relative to a row's date) and row triggers (run when a row is created, updated, or deleted). Read it whenever the trigger involves a table.
 - `references/steps.md`: every step kind, values, conditions, and table steps. Read it for every draft that has more than a simple `human`, `delay`, or `transform` step.
 
-## 3. Build the definition
+## 4. Build the definition
 
 `workflows.draft` takes `definition` as a JSON string `{"version":1,"name","triggers":[...],"steps"}`.
 
@@ -57,7 +67,7 @@ For connected-provider work, distinguish a native workflow step from an agent st
 
 `workflows.providers` lists only trigger sources and GitHub trigger repositories, not chat connections. An empty result never means Slack or GitHub is disconnected. To post to Slack, ask which channel to use if the person has not named one, resolve it with `slack.resolve` and use a Slack message step. If `slack.resolve` finds several channels or none, ask the person to choose or give the exact name; never drop the Slack step. Before drafting one, offer message options as `references/steps.md` describes under Message wording: each preview is a `present.choice` option, at most four. Public data, such as public GitHub repositories, can be read with an HTTP step, a code step or an agent step without a connected source, and that output can become Slack message text.
 
-## 4. Activation and review
+## 5. Activation and review
 
 Set `activate` to true when the person wants the workflow running. Scheduled, record, row, and webhook runs use the access of the person who activates it. Never say "sponsor" to the person; say the workflow runs with their access.
 

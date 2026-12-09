@@ -122,9 +122,7 @@ export function recommend(signals: RecommendationSignals) {
       kind: 'onboarding',
       label: 'Create your first Workflow',
       brands: [],
-      action: prompt(
-        'Help me create my first Workflow. Ask which repeated task I want to automate, then propose a Workflow for my review. Do not activate it.',
-      ),
+      action: prompt('Help me create my first workflow'),
       done: signals.workflow,
     },
     {

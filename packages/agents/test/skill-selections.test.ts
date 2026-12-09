@@ -264,6 +264,10 @@ test('workflow guidance reuses inventory instead of requiring a redundant list',
   assert.match(instructions, /workflows the runtime context matched/);
   assert.match(instructions, /metadata, not full definitions/);
   assert.match(instructions, /prefer a TulipFarm table.*table-authoring.*table steps/i);
+  assert.match(instructions, /Clarify before inspecting/);
+  assert.match(instructions, /Do not call `workflows\.providers`.*until you know/i);
+  assert.match(instructions, /Agent trigger vs multi-step workflow/);
+  assert.match(instructions, /present\.choice/);
   assert.match(readSkill('agent-authoring').instructions, /prefer a TulipFarm table/i);
   for (const name of ['workflows.list', 'workflows.draft']) {
     const tool = discoverTools({ kind: 'chat' }).find(tool => tool.name === name);

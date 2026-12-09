@@ -338,7 +338,7 @@ try {
     await page.waitForURL(url => /^\/acme\/?$/.test(url.pathname));
     await page
       .getByRole('textbox', { name: 'Message', exact: true })
-      .getByText(/^Help me create a workflow\./)
+      .getByText(/^Help me create a workflow$/)
       .waitFor();
     await clearEditor(page.getByRole('textbox', { name: 'Message', exact: true }));
     await page.goto(`${origin}/acme/workflows?workflow=${workflows[0].id}`);
