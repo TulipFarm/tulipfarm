@@ -830,7 +830,7 @@ function ConversationDetail({
       selected.id === 'workspace-skill-authoring' ||
       selected.id === 'workflow-authoring'
     ) {
-      skills.stage({
+      const stagedSkill = {
         skillId: selected.id,
         revision: selected.revision,
         name:
@@ -839,12 +839,30 @@ function ConversationDetail({
             : selected.id === 'workflow-authoring'
               ? 'Draft a workflow'
               : 'Create a reusable skill',
-      });
-      setComposerPlaceholder(prefill.placeholder);
+      };
       if (prefill.prompt && !text.trim()) {
-        setContent(textDocument(prefill.prompt));
-        selectPrefill(prefill.prompt, prefill.typed);
-      } else if (!text.trim()) composerInput.current?.focus();
+        setContent({
+          version: 1,
+          doc: {
+            type: 'doc',
+            content: [
+              {
+                type: 'paragraph',
+                content: [
+                  {
+                    type: 'composerMention',
+                    attrs: { kind: 'skill', id: stagedSkill.skillId, label: stagedSkill.name, image: null },
+                  },
+                  { type: 'text', text: ` ${prefill.prompt}` },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      skills.stage(stagedSkill);
+      setComposerPlaceholder(prefill.placeholder);
+      if (!text.trim()) composerInput.current?.focus();
       onPrefillApplied?.();
       return () => controller.abort();
     }
