@@ -16,7 +16,7 @@ import { RichTextEditor, type RichTextEditorHandle } from '@tulipfarm/sprout/ric
 import { ToolActivity } from '@tulipfarm/sprout/tool-activity';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@tulipfarm/sprout/tooltip';
 import { apiOrigin } from '@/lib/auth';
-import { cachedVisitor, guideVisitor } from '@/features/auth/guide-visitor';
+import { cachedVisitor, clearCachedVisitor, guideVisitor } from '@/features/auth/guide-visitor';
 import { AuthVerification } from '@/features/auth/verification';
 import { editorDocument, parseChatDraft, type ChatDraft } from '@/features/chat/editor-document';
 import { emptyChatDocument } from '@/features/chat/editor-extensions';
@@ -135,6 +135,7 @@ export function HelloChat({
   });
   const [draft, setDraft] = useState<ChatDraft>(emptyDraft);
   const [thinking, setThinking] = useState(false);
+  const [visitorReady, setVisitorReady] = useState(() => Boolean(cachedVisitor()));
   const sendingRef = useRef(false);
   const bootSentRef = useRef(false);
   const challengeRef = useRef<string | null>(null);
@@ -198,8 +199,14 @@ export function HelloChat({
       try {
         const token = await waitForChallenge();
         const visitor = await guideVisitor(token);
+        setVisitorReady(true);
         turn = await takeHelloTurn(visitor, request);
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && error.message === 'hello-guide-401') {
+          clearCachedVisitor();
+          challengeRef.current = null;
+          setVisitorReady(false);
+        }
         turn = fallbackHelloTurn({ message, profile: chat.profile });
       } finally {
         sendingRef.current = false;
@@ -245,10 +252,15 @@ export function HelloChat({
 
   const resolveVisitor = useCallback(async () => {
     const existing = cachedVisitor();
-    if (existing) return existing;
+    if (existing) {
+      setVisitorReady(true);
+      return existing;
+    }
     try {
       const token = await waitForChallenge();
-      return await guideVisitor(token);
+      const visitor = await guideVisitor(token);
+      setVisitorReady(true);
+      return visitor;
     } catch {
       return null;
     }
@@ -563,7 +575,7 @@ export function HelloChat({
             ))}
           </div>
           <div className="mt-6 w-full empty:hidden">
-            <AuthVerification action="public_guide" onToken={onToken} />
+            {!visitorReady && <AuthVerification action="public_guide" onToken={onToken} />}
           </div>
         </div>
       </section>
@@ -612,7 +624,7 @@ export function HelloChat({
                   {message.role === 'assistant' && index === lastBusinessPrompt && (
                     <HelloBusinessCard
                       ref={businessCardRef}
-                      getChallengeToken={waitForChallenge}
+                      getVisitor={resolveVisitor}
                       onConfirmBusiness={handleConfirmBusiness}
                       onSkip={handleSkipBusiness}
                       onOpenAccount={handleOpenAccount}
@@ -645,7 +657,7 @@ export function HelloChat({
               TulipFarm can make mistakes. Check important details.
             </p>
             <div className="w-full empty:hidden">
-              <AuthVerification action="public_guide" onToken={onToken} />
+              {!visitorReady && <AuthVerification action="public_guide" onToken={onToken} />}
             </div>
           </div>
         </footer>

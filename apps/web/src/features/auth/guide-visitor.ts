@@ -13,6 +13,12 @@ export function cachedVisitor() {
   return null;
 }
 
+export function clearCachedVisitor() {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {}
+}
+
 export function guideVisitor(challengeToken: string | null) {
   const cached = cachedVisitor();
   if (cached) return Promise.resolve(cached);
