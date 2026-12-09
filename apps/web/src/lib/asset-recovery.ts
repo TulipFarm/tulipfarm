@@ -1,7 +1,15 @@
 const reloadedAtKey = 'tulipfarm:asset-reload-at';
 const reloadWindowMs = 60_000;
+const shellCacheName = 'shell-v1';
 const assetLoadErrors = new WeakSet<object>();
 let leaving = false;
+
+export async function clearShellCache() {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    await window.caches.delete(shellCacheName);
+  } catch {}
+}
 
 export function trackAssetLoadErrors() {
   window.addEventListener('beforeunload', () => {
@@ -29,5 +37,7 @@ export function reloadOnceForAssetError() {
   } catch {
     return;
   }
-  window.location.reload();
+  void clearShellCache().finally(() => {
+    window.location.reload();
+  });
 }
