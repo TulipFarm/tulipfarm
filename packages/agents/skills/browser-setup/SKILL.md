@@ -14,17 +14,17 @@ Use this procedure when a member needs to configure an external service, change 
 - **Keep the member in control of sign-in, consent, and secrets.** Never ask the member to paste a password, 2FA code, API key, or token into plain chat text.
 - **Never expose a generated secret to the model.** Once a page displays a newly created token, API key, or signing secret, do **not** call `browser.act` to snapshot or screenshot that page. Collect the value only through `secrets.request`, and navigate the browser away (for example to `about:blank`) once the member confirms.
 - **Prefer pre-filled URLs.** When a provider supports query parameters to pre-select scopes or names, open that URL directly so the member only has to review and click confirm.
-- **Scope secrets narrowly.** In `secrets.request`, list only the exact destination hosts needed by the integration or workflow, and ask the member to save the secret when a recurring workflow or agent will reuse it.
+- **Scope secrets narrowly.** In `secrets.request`, list only the exact destination hosts needed by the integration or workflow, and always set `placement` based on the provider's authentication scheme (never leave it blank for the member to guess).
 
 ## Step-by-step flow
 
 1. **Check existing secrets first.** Call `secrets.list` (when available) to see whether a suitable secret reference already exists in this chat or run before asking the member to create a new one.
-2. **Open the exact setup page.** Call `browser.act` to open the provider's settings, token, or webhook page.
+2. **Open the exact setup page before requesting the secret.** Always call `browser.act` to open the provider's settings, token, or webhook page in the live browser panel **before** calling `secrets.request`, so the member has the page open right next to the chat.
    - For a GitHub classic personal access token for third-party public repository pull requests, open:
      `https://github.com/settings/tokens/new?scopes=public_repo&description=TulipFarm`
 3. **Hand off for sign-in and confirmation.** If the site asks for sign-in, 2FA, passkey, or sudo confirmation, call `browser.handoff` with `signIn` set to the site's host and tell the member clearly what to do in the browser panel next to the chat (for example: sign in, verify the pre-selected permissions, and click **Generate token**).
 4. **Collect any generated secret safely.** As soon as the member is ready to generate or has generated a secret:
-   - Call `secrets.request` with a clear `purpose`, the right `kind` (`token` or `api-key`), and exact `destinations` (for GitHub coding runs and PRs, include both `{"kind":"host","host":"github.com"}` and `{"kind":"host","host":"api.github.com"}`).
-   - Tell the member to click **Copy** in the browser panel, paste the token into the masked secret card, and choose **Save** if a recurring workflow or scheduled agent will use it.
+   - Call `secrets.request` with a clear `purpose`, the right `kind` (`token` or `api-key`), the right `placement` (for example `{"kind":"bearer"}` for GitHub PATs and OAuth/bearer tokens, `{"kind":"header","name":"..."}` for custom-header API keys, or `{"kind":"browser"}` for website sign-ins), and exact `destinations` (for GitHub coding runs and PRs, include both `{"kind":"host","host":"github.com"}` and `{"kind":"host","host":"api.github.com"}`).
+   - Tell the member to click **Copy** in the browser panel and paste the token into the masked secret card. Secrets are saved to their personal secrets by default.
    - Do **not** snapshot or screenshot the page while the secret is visible.
-5. **Clear the secret page and wire the reference.** After the member submits the secret card, navigate the browser to `about:blank` before doing any further browser steps, and wire the returned secret reference into the workflow step (for example `githubSecret` on a coding step) or tool call.
+5. **Clear the secret page, wire the reference, and offer sharing.** After the member submits the secret card, navigate the browser to `about:blank` before doing any further browser steps, wire the returned secret reference into the workflow step (for example `githubSecret` on a coding step) or tool call, and ask whether they want to share the saved secret with their team or workspace (from Settings → Secrets).

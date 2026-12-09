@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, LockIcon, LockOpenIcon } from '@tulipfarm/icons';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
-import { CheckboxField, Field } from '@tulipfarm/sprout/field';
+import { Field } from '@tulipfarm/sprout/field';
 import { Kbd } from '@tulipfarm/sprout/kbd';
 import { Label } from '@tulipfarm/sprout/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
@@ -191,13 +191,20 @@ type FieldDraft = {
   editingPlacement: boolean;
 };
 
+function defaultPlacementFor(kind: SecretRequestField['kind']): Placement | null {
+  if (kind === 'token' || kind === 'api-key') return { kind: 'bearer' };
+  if (kind === 'password' || kind === 'username-password') return { kind: 'browser' };
+  return null;
+}
+
 function draftFor(field: SecretRequestField): FieldDraft {
+  const placement = field.placement ?? defaultPlacementFor(field.kind);
   return {
     source: 'new',
     secretId: field.options[0]?.secretId ?? '',
     value: emptyValue(field.kind),
-    placement: field.placement,
-    editingPlacement: field.placement === null,
+    placement,
+    editingPlacement: placement === null,
   };
 }
 
@@ -237,8 +244,7 @@ function SecretRequestForm({
   const [drafts, setDrafts] = useState<Record<string, FieldDraft>>(() =>
     Object.fromEntries(view.fields.map(field => [field.id, draftFor(field)])),
   );
-  const [save, setSave] = useState(false);
-  const [expiry, setExpiry] = useState<ExpiryChoice>({ preset: '1d', custom: '' });
+  const [expiry, setExpiry] = useState<ExpiryChoice>({ preset: 'none', custom: '' });
   const [editingExpiry, setEditingExpiry] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [sending, setSending] = useState<'submit' | 'decline' | null>(null);
@@ -296,7 +302,7 @@ function SecretRequestForm({
       return {
         fieldId: field.id,
         value: draft.value,
-        lifetime: save ? 'saved' : 'conversation',
+        lifetime: 'saved',
         expiresAt,
         ...(draft.placement && !samePlacement(draft.placement, field.placement) ? { placement: draft.placement } : {}),
       };
@@ -466,48 +472,25 @@ function SecretRequestForm({
           ))}
           {anyNew && (
             <div className="space-y-2">
-              <CheckboxField
-                label="Save to my secrets"
-                checked={save}
-                disabled={locked}
-                onCheckedChange={checked => {
-                  attempt.current = null;
-                  setError(null);
-                  setSave(checked);
-                  setExpiry(current =>
-                    checked && current.preset === '1d'
-                      ? { ...current, preset: 'none' }
-                      : !checked && current.preset === 'none'
-                        ? { ...current, preset: '1d' }
-                        : current,
-                  );
-                }}
-                helper={
-                  <>
-                    {save
-                      ? `Reuse it in other chats and share it from settings. ${deleted ? `Deleted ${deleted}.` : 'Kept until you delete it.'}`
-                      : context === 'task'
-                        ? `Used only for this task run, deleted when the run ends or ${deleted ?? 'in 1 day'}, whichever is first.`
-                        : `Used only in this chat, deleted ${deleted ?? 'in 1 day'}.`}{' '}
-                    <Button
-                      variant="link"
-                      size="sm"
-                      disabled={locked}
-                      aria-expanded={editingExpiry}
-                      aria-controls={`${id}-expiry`}
-                      onClick={() => setEditingExpiry(!editingExpiry)}
-                    >
-                      {editingExpiry ? 'Done' : 'Change'}
-                    </Button>
-                  </>
-                }
-              />
+              <p className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
+                <span>Saved to your secrets. {deleted ? `Deleted ${deleted}.` : 'Kept until you delete it.'}</span>
+                <Button
+                  variant="link"
+                  size="sm"
+                  disabled={locked}
+                  aria-expanded={editingExpiry}
+                  aria-controls={`${id}-expiry`}
+                  onClick={() => setEditingExpiry(!editingExpiry)}
+                >
+                  {editingExpiry ? 'Done' : 'Change'}
+                </Button>
+              </p>
               {editingExpiry && (
-                <div id={`${id}-expiry`} className="pl-6">
+                <div id={`${id}-expiry`}>
                   <ExpiryPicker
                     label="Delete it"
                     labelVisibility="screen-reader"
-                    allowNone={save}
+                    allowNone
                     value={expiry}
                     error={attempted ? expiryProblem : null}
                     disabled={locked}
@@ -696,9 +679,9 @@ function RequestField({
                   ))}
                 </ul>
               </div>
-              {field.placement !== null && (
+              {(field.placement !== null || draft.placement !== null) && (
                 <div className="flex flex-wrap gap-1">
-                  {!samePlacement(draft.placement, field.placement) && (
+                  {field.placement !== null && !samePlacement(draft.placement, field.placement) && (
                     <Button
                       variant="ghost"
                       size="sm"
