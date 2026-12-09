@@ -16,6 +16,7 @@ const EXPORT_INTERVAL: Duration = Duration::from_secs(60);
 const INITIAL_EXPORT_DELAY: Duration = Duration::from_secs(5);
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HTTP_BUCKETS: usize = 512;
+const MAX_OPERATION_BUCKETS: usize = 128;
 
 pub fn init_telemetry(build_info: &BuildInfo) {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
@@ -39,6 +40,20 @@ struct HttpKey {
     status_code: u16,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct OperationKey {
+    operation: &'static str,
+    outcome: &'static str,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct OperationStats {
+    count: u64,
+    duration_ms_sum: f64,
+    duration_ms_last: f64,
+    duration_ms_max: f64,
+}
+
 #[derive(Debug, Clone)]
 struct OtlpMetricsConfig {
     endpoint: String,
@@ -54,10 +69,44 @@ pub struct TelemetryReporter {
     client: reqwest::Client,
     start_time_unix_nano: u128,
     http_requests: Mutex<HashMap<HttpKey, u64>>,
+    operations: Mutex<HashMap<OperationKey, OperationStats>>,
     shutdown_tx: watch::Sender<bool>,
 }
 
 impl TelemetryReporter {
+    pub fn record_operation_duration(
+        &self,
+        operation: &'static str,
+        outcome: &'static str,
+        duration_ms: f64,
+    ) {
+        let clamped = if duration_ms.is_finite() && duration_ms >= 0.0 {
+            duration_ms
+        } else {
+            0.0
+        };
+        let key = OperationKey { operation, outcome };
+        if let Ok(mut map) = self.operations.lock() {
+            if let Some(stats) = map.get_mut(&key) {
+                stats.count = stats.count.saturating_add(1);
+                stats.duration_ms_sum += clamped;
+                stats.duration_ms_last = clamped;
+                if clamped > stats.duration_ms_max {
+                    stats.duration_ms_max = clamped;
+                }
+            } else if map.len() < MAX_OPERATION_BUCKETS {
+                map.insert(
+                    key,
+                    OperationStats {
+                        count: 1,
+                        duration_ms_sum: clamped,
+                        duration_ms_last: clamped,
+                        duration_ms_max: clamped,
+                    },
+                );
+            }
+        }
+    }
     pub fn record_http_request(&self, method: &str, route: &'static str, status_code: u16) {
         let normalized_method = match method {
             "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" => method,
@@ -178,6 +227,73 @@ impl TelemetryReporter {
                     "aggregationTemporality": 2,
                     "isMonotonic": true,
                 }
+            }));
+        }
+
+        let op_snapshot: Vec<(OperationKey, OperationStats)> = self
+            .operations
+            .lock()
+            .map(|map| map.iter().map(|(k, v)| (k.clone(), *v)).collect())
+            .unwrap_or_default();
+
+        if !op_snapshot.is_empty() {
+            let mut run_points = Vec::with_capacity(op_snapshot.len());
+            let mut sum_points = Vec::with_capacity(op_snapshot.len());
+            let mut last_points = Vec::with_capacity(op_snapshot.len());
+            let mut max_points = Vec::with_capacity(op_snapshot.len());
+            for (key, stats) in op_snapshot {
+                let mut attrs = base_attrs.clone();
+                attrs.push(kv("operation", key.operation));
+                attrs.push(kv("outcome", key.outcome));
+                run_points.push(json!({
+                    "attributes": attrs,
+                    "startTimeUnixNano": start_nanos,
+                    "timeUnixNano": now_nanos,
+                    "asInt": stats.count.to_string(),
+                }));
+                sum_points.push(json!({
+                    "attributes": attrs,
+                    "startTimeUnixNano": start_nanos,
+                    "timeUnixNano": now_nanos,
+                    "asDouble": stats.duration_ms_sum,
+                }));
+                last_points.push(json!({
+                    "attributes": attrs,
+                    "timeUnixNano": now_nanos,
+                    "asDouble": stats.duration_ms_last,
+                }));
+                max_points.push(json!({
+                    "attributes": attrs,
+                    "timeUnixNano": now_nanos,
+                    "asDouble": stats.duration_ms_max,
+                }));
+            }
+            metrics.push(json!({
+                "name": "cloud_operation_runs",
+                "sum": {
+                    "dataPoints": run_points,
+                    "aggregationTemporality": 2,
+                    "isMonotonic": true,
+                }
+            }));
+            metrics.push(json!({
+                "name": "cloud_operation_duration_ms_sum",
+                "unit": "ms",
+                "sum": {
+                    "dataPoints": sum_points,
+                    "aggregationTemporality": 2,
+                    "isMonotonic": true,
+                }
+            }));
+            metrics.push(json!({
+                "name": "cloud_operation_duration_ms_last",
+                "unit": "ms",
+                "gauge": { "dataPoints": last_points }
+            }));
+            metrics.push(json!({
+                "name": "cloud_operation_duration_ms_max",
+                "unit": "ms",
+                "gauge": { "dataPoints": max_points }
             }));
         }
 
@@ -325,6 +441,7 @@ pub fn start_otlp_metrics(
         client,
         start_time_unix_nano,
         http_requests: Mutex::new(HashMap::new()),
+        operations: Mutex::new(HashMap::new()),
         shutdown_tx,
     });
 
@@ -445,6 +562,8 @@ mod tests {
         if let Some(reporter) = reporter {
             reporter.record_http_request("GET", "public-app", 502);
             reporter.record_http_request("GET", "public-app", 502);
+            reporter.record_operation_duration("workspace.storage.initialize", "ok", 1250.5);
+            reporter.record_operation_duration("workspace.storage.initialize", "ok", 2500.0);
             let res = reporter.export_once().await;
             assert!(res.is_ok());
             let _ = reporter.shutdown_tx.send(true);
@@ -471,6 +590,23 @@ mod tests {
         let metrics = &parsed["resourceMetrics"][0]["scopeMetrics"][0]["metrics"];
         assert!(metrics.to_string().contains("cloud_process_heartbeat"));
         assert!(metrics.to_string().contains("cloud_http_requests"));
+        assert!(metrics.to_string().contains("cloud_operation_runs"));
+        assert!(
+            metrics
+                .to_string()
+                .contains("cloud_operation_duration_ms_sum")
+        );
+        assert!(
+            metrics
+                .to_string()
+                .contains("cloud_operation_duration_ms_last")
+        );
+        assert!(
+            metrics
+                .to_string()
+                .contains("cloud_operation_duration_ms_max")
+        );
+        assert!(metrics.to_string().contains("workspace.storage.initialize"));
         assert!(metrics.to_string().contains("5xx"));
         assert!(metrics.to_string().contains("\"asInt\":\"2\""));
     }

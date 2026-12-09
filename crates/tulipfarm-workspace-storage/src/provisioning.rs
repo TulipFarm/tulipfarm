@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use tokio_postgres::Transaction;
@@ -497,6 +497,7 @@ pub async fn provision_workspace(
             "Initial admin user id is required".to_owned(),
         ));
     }
+    let total_start = Instant::now();
     let names = workspace_names(workspace_id)?;
     let mut client = tulipfarm_db::connect_direct(
         connection_string,
@@ -767,8 +768,12 @@ pub async fn provision_workspace(
         ));
     }
 
-    apply_common_migrations(&tx, &names.workspace_id, migrations).await?;
+    let roles_and_schema_ms = total_start.elapsed().as_millis();
+    let migrations_start = Instant::now();
+    let applied_migrations = apply_common_migrations(&tx, &names.workspace_id, migrations).await?;
+    let common_migrations_ms = migrations_start.elapsed().as_millis();
 
+    let app_grants_start = Instant::now();
     let has_workspace_access = tx
         .query_opt(
             "SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'app' AND p.proname = 'workspace_access'",
@@ -797,10 +802,17 @@ pub async fn provision_workspace(
         .await?;
         grant_workspace_settings_authority(&tx, &names.workspace_id).await?;
     }
+    let app_grants_ms = app_grants_start.elapsed().as_millis();
 
+    let hooks_start = Instant::now();
     hooks.on_provision_schema(&tx, &names.schema).await?;
-    verify_workspace_isolation(&tx, &names.workspace_id).await?;
+    let hooks_ms = hooks_start.elapsed().as_millis();
 
+    let isolation_start = Instant::now();
+    verify_workspace_isolation(&tx, &names.workspace_id).await?;
+    let verify_isolation_ms = isolation_start.elapsed().as_millis();
+
+    let seed_start = Instant::now();
     let initialized = tx
         .query_opt(
             &format!(
@@ -831,6 +843,21 @@ pub async fn provision_workspace(
     }
 
     tx.commit().await?;
+    let seed_and_commit_ms = seed_start.elapsed().as_millis();
+    let total_ms = total_start.elapsed().as_millis();
+    tracing::info!(
+        event = "workspace_provision_phases",
+        workspace_id = %names.workspace_id,
+        roles_and_schema_ms,
+        common_migrations_ms,
+        applied_migrations,
+        app_grants_ms,
+        hooks_ms,
+        verify_isolation_ms,
+        seed_and_commit_ms,
+        total_ms,
+        "Provisioned isolated workspace"
+    );
     Ok(names)
 }
 
