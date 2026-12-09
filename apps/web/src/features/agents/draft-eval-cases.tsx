@@ -90,7 +90,7 @@ function AddToEvals({
       size="sm"
       nativeButton={false}
       render={
-        <Link to="/$workspaceSlug/agents/$agentId" params={{ workspaceSlug, agentId }} search={{ tab: 'evals' }} />
+        <Link to="/$workspaceSlug/agents/$agentId/edit" params={{ workspaceSlug, agentId }} search={{ tab: 'evals' }} />
       }
     >
       Open Evals

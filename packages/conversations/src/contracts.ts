@@ -74,11 +74,14 @@ export const inputPartSchema = z.discriminatedUnion('kind', [
   skillPartSchema,
   compactPartSchema,
 ]);
-export const createChatSchema = z.strictObject({
-  commandId: uuidSchema,
-  chatId: uuidSchema,
-  projectId: uuidSchema.optional(),
-});
+export const createChatSchema = z
+  .strictObject({
+    commandId: uuidSchema,
+    chatId: uuidSchema,
+    projectId: uuidSchema.optional(),
+    agentId: uuidSchema.optional(),
+  })
+  .refine(value => !(value.projectId && value.agentId), 'A chat cannot belong to both a project and an agent');
 export const moveChatSchema = z.strictObject({
   commandId: uuidSchema,
   projectId: uuidSchema,
@@ -242,6 +245,7 @@ export const listQuerySchema = z.strictObject({
   query: unicodeText.max(640).default(''),
   cursor: cursorSchema.optional(),
   projectId: uuidSchema.optional(),
+  agentId: uuidSchema.optional(),
 });
 export const chatSchema = z.object({
   id: uuidSchema,
@@ -254,6 +258,7 @@ export const chatSchema = z.object({
   activityAt: z.string(),
   createdAt: z.string(),
   projectId: uuidSchema.nullable().default(null),
+  agentId: uuidSchema.nullable().default(null),
   model: conversationModelSchema.nullable().default(null),
 });
 export const chatDestinationSchema = z.object({
@@ -456,6 +461,7 @@ export class ConversationConflict extends Error {
     | 'request-conflict'
     | 'credits-exhausted'
     | 'project-archived'
+    | 'agent-unavailable'
     | 'move-conflict'
     | 'file-unavailable'
     | 'file-audience'

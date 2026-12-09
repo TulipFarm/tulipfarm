@@ -4,7 +4,7 @@ import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import { useModelCatalog } from '@/features/models/use-model-catalog';
 import type { AgentDetail } from './api';
-import { agentSetup, type AgentTab, type ExecutionCheck, type ModelCheck, type SetupStep } from './setup';
+import { agentSetup, type AgentEditTab, type ExecutionCheck, type ModelCheck, type SetupStep } from './setup';
 
 const statusBadge: Record<SetupStep['status'], { label: string; variant: 'success' | 'warning' | 'secondary' }> = {
   done: { label: 'Done', variant: 'success' },
@@ -19,12 +19,14 @@ export function AgentSetup({
   workspaceId,
   slug,
   open,
+  hideWhenReady = false,
 }: {
   detail: AgentDetail;
   execution: ExecutionCheck;
   workspaceId: string;
   slug: string;
-  open: (tab: AgentTab, target: string) => void;
+  open: (tab: AgentEditTab, target: string) => void;
+  hideWhenReady?: boolean;
 }) {
   const [showComplete, setShowComplete] = useState(false);
   const models = useModelCatalog(workspaceId);
@@ -44,6 +46,7 @@ export function AgentSetup({
             : { kind: 'unavailable' };
   const steps = agentSetup({ detail, execution, model });
   const remaining = steps.filter(step => step.status !== 'done').length;
+  if (hideWhenReady && remaining === 0) return null;
   const expanded = remaining > 0 || showComplete;
   return (
     <section aria-labelledby="agent-setup" className="grid gap-3 rounded-xl border bg-card p-4 sm:p-5">
@@ -100,7 +103,7 @@ function SetupAction({
 }: {
   link: NonNullable<SetupStep['link']>;
   slug: string;
-  open: (tab: AgentTab, target: string) => void;
+  open: (tab: AgentEditTab, target: string) => void;
   retry: () => void;
 }) {
   if (link.kind === 'models')

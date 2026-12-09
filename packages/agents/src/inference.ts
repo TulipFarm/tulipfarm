@@ -1575,6 +1575,7 @@ export type ToolInferenceContext = {
   layoutPreview?: (update: { step: number; json: string }) => void;
   progress?: (update: { step: number; round: number; status: ReplyStatus; tool?: string; toolRounds: number }) => void;
   projectInstructions?: string | undefined;
+  agentDefinition?: { name: string; instructions: string } | undefined;
   outputStyle?: OutputStyle | undefined;
   beforeRound?: (() => Promise<void>) | undefined;
   fallback?: { route: InferenceRoute; label: string } | undefined;
@@ -2236,8 +2237,11 @@ const writeAlone =
   'Not run. Request a tool that changes data alone, in its own response. Read-only tools can run together.';
 const writeHeld =
   'Not run, because a tool that changes data must be requested alone. The read-only calls of this response ran. Request this call again on its own if it is still needed.';
-const chatSystemBlocks = (projectInstructions?: string) =>
-  projectInstructions?.trim() ? [toolSystemPrompt, projectInstructionsPrompt(projectInstructions)] : [toolSystemPrompt];
+const chatSystemBlocks = (projectInstructions?: string, agentDefinition?: { name: string; instructions: string }) => [
+  toolSystemPrompt,
+  ...(agentDefinition ? [agentInstructionsPrompt(agentDefinition)] : []),
+  ...(projectInstructions?.trim() ? [projectInstructionsPrompt(projectInstructions)] : []),
+];
 const completionCheckSchema = z.strictObject({
   decision: z.strictObject({
     status: z.enum(['completed', 'waiting', 'refused', 'blocked', 'continue']),
@@ -5048,7 +5052,7 @@ export async function inferWithTools(
           ...(renderer ? [renderer.tool] : []),
         ];
   const roundBlocks = () => [
-    ...chatSystemBlocks(tools?.projectInstructions),
+    ...chatSystemBlocks(tools?.projectInstructions, tools?.agentDefinition),
     ...(tools?.outputStyle ? [outputStylePrompt(tools.outputStyle)] : []),
     ...(tools?.apps ? [appChatPrompt[tools.apps]] : []),
     ...(catalog?.discovery ? [catalog.discovery] : []),

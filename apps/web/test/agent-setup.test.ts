@@ -107,18 +107,18 @@ test('a manager whose execution settings failed to load is sent to retry them, n
 test('sections appear only to people who can use them', () => {
   assert.deepEqual(
     visibleTabs(['read']).map(tab => tab.label),
-    ['Overview', 'Settings'],
+    [],
   );
   assert.deepEqual(
     visibleTabs(['read', 'edit']).map(tab => tab.label),
-    ['Overview', 'Instructions', 'Lessons', 'Settings'],
+    ['Instructions', 'Evals & lessons', 'Settings'],
   );
   assert.deepEqual(
     visibleTabs(['read', 'invoke']).map(tab => tab.label),
-    ['Overview', 'Slack', 'Evals', 'Settings'],
+    ['Triggers & Slack', 'Evals & lessons', 'Settings'],
   );
   assert.deepEqual(
     visibleTabs([...manager, 'invoke']).map(tab => tab.label),
-    ['Overview', 'Instructions', 'Access', 'Activation', 'Slack', 'Triggers', 'Evals', 'Lessons', 'Settings'],
+    ['Instructions', 'Access & data', 'Activation', 'Triggers & Slack', 'Evals & lessons', 'Settings'],
   );
 });

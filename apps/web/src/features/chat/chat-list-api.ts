@@ -15,6 +15,7 @@ export const chatSchema = z.object({
   activityAt: z.string(),
   createdAt: z.string(),
   projectId: z.uuid().nullable().default(null),
+  agentId: z.uuid().nullable().optional(),
   model: z.string().nullable().optional(),
 });
 export const listSchema = z.object({ chats: z.array(chatSchema), nextCursor: z.string().nullable() });
@@ -67,6 +68,12 @@ function requestError(status: number, code: string, path: string, interaction: b
       status,
       code,
       'This project is archived, so its chats are read-only. Ask a project manager to restore it. Your draft is kept.',
+    );
+  if (code === 'agent-unavailable')
+    return new TableRequestError(
+      status,
+      code,
+      'This agent is no longer available for chat. Check its status or ask an editor to re-enable it. Your draft is kept.',
     );
   if (code === 'file-unavailable')
     return new TableRequestError(
@@ -192,16 +199,23 @@ export function chatListReads(request: ConversationRequest) {
       pages: number,
       projectId: string | null = null,
       reuse: PageReuse<ChatListPage> = createPageReuse(),
+      agentId: string | null = null,
     ) {
       const chats = new Map<string, Chat>();
       let nextCursor: string | null = null;
+      const scoped = !!(projectId || agentId);
       if (pages === 1) {
         const generation = ++reuse.generation;
         reuse.pages = [];
-        const params = new URLSearchParams({ archived: String(archived), query, ...(projectId ? { projectId } : {}) });
+        const params = new URLSearchParams({
+          archived: String(archived),
+          query,
+          ...(projectId ? { projectId } : {}),
+          ...(agentId ? { agentId } : {}),
+        });
         const result = listSchema
           .extend({ digest: digestSchema.optional() })
-          .parse(await request(`?${params}`, 'GET', signal, undefined, !!projectId));
+          .parse(await request(`?${params}`, 'GET', signal, undefined, scoped));
         signal.throwIfAborted();
         if (reuse.generation === generation && result.digest)
           reuse.pages = [{ digest: result.digest, value: listSchema.parse(result) }];
@@ -217,8 +231,16 @@ export function chatListReads(request: ConversationRequest) {
               '/pages',
               'POST',
               signal,
-              { archived, query, ...(projectId ? { projectId } : {}), cursor, count, known },
-              !!projectId,
+              {
+                archived,
+                query,
+                ...(projectId ? { projectId } : {}),
+                ...(agentId ? { agentId } : {}),
+                cursor,
+                count,
+                known,
+              },
+              scoped,
             ),
           ).pages,
         page => page.nextCursor,

@@ -4,14 +4,17 @@ import { test } from 'node:test';
 import { filesSearchSchema, viewerSearchSchema } from '../src/features/files/search.ts';
 import { accountCallbackResultSchema, accountProtocolSchema } from '@tulipfarm/atlassian/callback-contracts';
 import { workflowPageSearch } from '../src/features/workflows/page-search.ts';
-import { agentTabValues } from '../src/features/agents/tab-values.ts';
+import { agentEditTabValues, agentTabValues, normalizeEditTab } from '../src/features/agents/tab-values.ts';
 import { agentTabs } from '../src/features/agents/setup.ts';
 
 test('URL contracts retain shared values, validation, fallbacks and viewer cursor omission', () => {
   assert.deepEqual(
-    agentTabValues,
+    agentEditTabValues,
     agentTabs.map(tab => tab.value),
   );
+  for (const legacy of agentTabValues) {
+    assert.ok(agentEditTabValues.includes(normalizeEditTab(legacy).tab));
+  }
   assert.deepEqual(workflowPageSearch.parse({ view: 'runs', workflow: 'bad', run: 'bad' }), {
     view: 'runs',
     workflow: undefined,

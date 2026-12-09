@@ -19,7 +19,17 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { createPortal, flushSync } from 'react-dom';
 import { newChatSearch, workspaceChatRoute, workspaceRoute } from '@/router';
 import { publicPackageInstallPrompt } from '@/features/packages/public-catalog';
-import { ArrowDownIcon, ChevronDownIcon, FolderIcon } from '@tulipfarm/icons';
+import {
+  AgentIcon,
+  ArrowDownIcon,
+  ChevronDownIcon,
+  FolderIcon,
+  MessageEditIcon,
+  NoteIcon,
+  TasksIcon,
+} from '@tulipfarm/icons';
+import { AgentMark } from '@/components/agent-mark';
+import { SuggestionCard, SuggestionGrid } from '@/components/chat-suggestions';
 import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { ChatCanvasToggle, ChatWithCanvas } from './canvas-items';
@@ -187,6 +197,105 @@ export function PrivateConversations({ workspaceId }: { workspaceId: string }) {
     );
   return (
     <ConversationAccess workspaceId={workspaceId}>{api => <ConversationWorkspace api={api} />}</ConversationAccess>
+  );
+}
+
+export type AgentChatConfig = {
+  id: string;
+  name: string;
+  instructions: string;
+  canChat: boolean;
+  blockedNotice?: ReactNode;
+};
+
+export function AgentConversations({
+  workspaceId,
+  agent,
+  chatId,
+}: {
+  workspaceId: string;
+  agent: AgentChatConfig;
+  chatId?: string | undefined;
+}) {
+  return (
+    <ConversationAccess workspaceId={workspaceId}>
+      {api => <AgentConversationWorkspace api={api} agent={agent} chatId={chatId} />}
+    </ConversationAccess>
+  );
+}
+
+function AgentConversationWorkspace({
+  api,
+  agent,
+  chatId,
+}: {
+  api: ConversationApi;
+  agent: AgentChatConfig;
+  chatId?: string | undefined;
+}) {
+  const { workspace, user } = workspaceRoute.useRouteContext();
+  const { workspaceSlug } = workspaceRoute.useParams();
+  const models = useChatModels(workspace.id, user);
+  const [draftChatId, setDraftChatId] = useState(() => crypto.randomUUID());
+  const [createdDraftId, setCreatedDraftId] = useState<string | null>(null);
+  const previousChatId = useRef(chatId);
+  const changes = useConversationChanges();
+  const draftApi = useMemo(
+    () =>
+      draftConversationApi(
+        api,
+        draftChatId,
+        () => {
+          setCreatedDraftId(draftChatId);
+          void changes.created(draftChatId);
+        },
+        null,
+        agent.id,
+      ),
+    [api, changes, draftChatId, agent.id],
+  );
+  const draft = !chatId;
+  const activeChatId = chatId ?? draftChatId;
+  const activeApi = chatId && chatId !== draftChatId ? api : draftApi;
+  useLayoutEffect(() => {
+    if (!chatId && previousChatId.current === draftChatId) setDraftChatId(crypto.randomUUID());
+    previousChatId.current = chatId;
+  }, [chatId, draftChatId]);
+  const agentScope = () => (
+    <span className="inline-flex min-w-0 items-center gap-1.5 px-1 text-xs font-medium text-muted-foreground">
+      <AgentIcon size="sm" aria-hidden="true" />
+      <span className="truncate">{agent.name}</span>
+    </span>
+  );
+  return (
+    <section aria-label={`Chat with ${agent.name}`} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {chatId && (
+        <PendingGoogleActions
+          key={`google-actions:${chatId}`}
+          workspaceId={workspace.id}
+          slug={workspaceSlug}
+          chatId={chatId}
+        />
+      )}
+      <CanvasProvider key={activeChatId}>
+        <ApprovalDockProvider>
+          <PendingQuestionsProvider>
+            <ChatWithCanvas>
+              <ConversationDetail
+                api={activeApi}
+                chatId={activeChatId}
+                headerElement={null}
+                models={models}
+                draft={draft}
+                unsaved={chatId === draftChatId && createdDraftId !== draftChatId}
+                scope={agentScope}
+                agent={agent}
+              />
+            </ChatWithCanvas>
+          </PendingQuestionsProvider>
+        </ApprovalDockProvider>
+      </CanvasProvider>
+    </section>
   );
 }
 
@@ -469,6 +578,7 @@ function ConversationDetail({
   unsaved = false,
   draftProjectId = null,
   scope,
+  agent,
   prefill = null,
   onPrefillApplied,
   notice = null,
@@ -484,6 +594,7 @@ function ConversationDetail({
   unsaved?: boolean;
   draftProjectId?: string | null;
   scope?: ((disabled: boolean) => ReactNode) | undefined;
+  agent?: AgentChatConfig | undefined;
   prefill?: NewChatPrefill | null;
   onPrefillApplied?: () => void;
   notice?: ReactNode;
@@ -996,11 +1107,19 @@ function ConversationDetail({
     const messageId = crypto.randomUUID();
     if (draft) {
       sendNavigation.current = true;
-      void navigate({
-        to: '/$workspaceSlug/chat/$chatId',
-        params: { workspaceSlug, chatId },
-        replace: prefill?.autoSend === true,
-      }).finally(() => {
+      void (
+        agent
+          ? navigate({
+              to: '/$workspaceSlug/agents/$agentId/chats/$chatId',
+              params: { workspaceSlug, agentId: agent.id, chatId },
+              replace: prefill?.autoSend === true,
+            })
+          : navigate({
+              to: '/$workspaceSlug/chat/$chatId',
+              params: { workspaceSlug, chatId },
+              replace: prefill?.autoSend === true,
+            })
+      ).finally(() => {
         sendNavigation.current = false;
       });
     }
@@ -1254,6 +1373,153 @@ function ConversationDetail({
     );
   const trailingReply = (messages: ConversationMessage[]) =>
     replyAfter === null ? liveReply(messages, messages.length - 1) : null;
+  const agentEmpty = !!agent && empty && !compact;
+  const composerContent = (
+    <div className="mx-auto w-full max-w-3xl space-y-3">
+      <CommandFeedback
+        write={write}
+        refreshed={refreshed && ready}
+        refresh={() => void refresh()}
+        review={() => {
+          if (editing && read.state.kind === 'ready')
+            setEditing({ ...editing, titleRevision: read.state.data.chat.titleRevision });
+        }}
+      />
+      {skillHandoffError && (
+        <Alert variant="destructive">
+          <AlertDescription>{skillHandoffError}</AlertDescription>
+        </Alert>
+      )}
+      {notice}
+      <div data-slot="conversation-input" className={questionPending ? 'space-y-1.5' : 'space-y-3'}>
+        <div className={compact ? 'max-h-64 space-y-2 overflow-y-auto overscroll-contain empty:hidden' : 'space-y-2'}>
+          {!sharedChat && <BudPreferences chatId={chatId} onReturnFocus={() => composerInput.current?.focus()} />}
+          <ApprovalDock />
+          <QuestionDock onReturnFocus={() => composerInput.current?.focus()} />
+        </div>
+        <Composer
+          compact={compact}
+          minRows={1}
+          inputRef={composerInput}
+          fileInputRef={composerFileInput}
+          content={draftSent ? emptyRichDocument() : content}
+          onContentChange={setContent}
+          onSend={send}
+          canSend={!locked && canSend && sendAvailable && (!agent || agent.canChat)}
+          placeholder={
+            compact
+              ? 'Reply…'
+              : empty
+                ? (composerPlaceholder ??
+                  (agent
+                    ? `Ask ${agent.name} anything…`
+                    : 'What would you like to get done? / for commands, @ for files, agents, or people'))
+                : 'Reply — / for commands, @ for files, agents, or people'
+          }
+          mode={!sharedChat && !agent && !compact ? { value: mode, onChange: handleModeChange } : undefined}
+          onOpenCommands={!compact ? skills.toggle : undefined}
+          commandsOpen={!!skills.suggestion}
+          codeHeader={
+            !sharedChat && !agent && !compact && mode === 'code' ? (
+              <CodeSessionBar
+                workspaceId={workspace.id}
+                workspaceSlug={workspaceSlug}
+                availability={codeAvailability}
+                draft={codeDraft}
+                onChange={setCodeDraft}
+                disabled={write.locked || projectArchived}
+              />
+            ) : undefined
+          }
+          sendDisabledReason={
+            !sharedChat && !agent && !compact && mode === 'code'
+              ? !codeStartInput
+                ? 'Select a repository to start a code session'
+                : (codeAvailability?.unavailableReason ?? undefined)
+              : undefined
+          }
+          codeNotice={
+            !sharedChat && !agent && !compact && mode === 'code' ? (
+              <CodeSessionNotice
+                workspaceSlug={workspaceSlug}
+                availability={codeAvailability}
+                loading={codeAvailabilityLoading}
+                codingAgent={codeDraft.codingAgent}
+              />
+            ) : undefined
+          }
+          codeAgentPicker={
+            !sharedChat && !agent && !compact && mode === 'code' ? (
+              <CodeAgentPicker
+                value={codeDraft.codingAgent}
+                availability={codeAvailability}
+                onChange={codingAgent => setCodeDraft(current => ({ ...current, codingAgent }))}
+                disabled={write.locked || projectArchived}
+              />
+            ) : undefined
+          }
+          scope={agent ? scope : draft && empty ? scope : projectSharingScope}
+          onStop={!text && !staged ? stopReply : undefined}
+          disabled={write.locked || projectArchived || (!!agent && !agent.canChat)}
+          sending={write.state.kind === 'sending'}
+          validation={validation}
+          onFiles={uploads.add}
+          attachments={
+            !draftSent &&
+            (uploads.files.length > 0 || mentions.references.length > 0 || uploads.error || mentions.notice) ? (
+              <div className="space-y-2">
+                <StagedAttachments
+                  uploads={uploads}
+                  disabled={write.locked}
+                  reading={{
+                    imageInput: modelFamilies.find(family => family.id === models.model?.id)?.imageInput ?? null,
+                  }}
+                  references={{ items: mentions.references, notice: mentions.notice }}
+                  blocked={
+                    googleBlocked && (
+                      <GooglePrivateOnly
+                        disabled={write.locked}
+                        draft={draft}
+                        remove={() => {
+                          for (const reference of mentions.references)
+                            if (reference.source === 'google') mentions.remove(reference);
+                        }}
+                        usePrivate={() => {
+                          if (draft || mentions.moveGoogleToNewChat())
+                            void navigate({
+                              to: '/$workspaceSlug',
+                              params: { workspaceSlug },
+                              search: {},
+                              ignoreBlocker: true,
+                            });
+                        }}
+                      />
+                    )
+                  }
+                />
+              </div>
+            ) : undefined
+          }
+          extensions={composerExtensions}
+          picker={picker}
+          model={models.model}
+          models={models.choices}
+          onModelChange={models.select}
+          planAccount={planAccount}
+        />
+      </div>
+      <ChatModelStatus
+        catalog={models}
+        slug={workspaceSlug}
+        quiet={commandFailed || (read.state.kind === 'ready' && !!read.state.error)}
+      />
+      {!compact && !agentEmpty && (
+        <p className="-mt-1.5 hidden text-center text-xs text-muted-foreground sm:block">
+          TulipFarm can make mistakes. Check important details.
+        </p>
+      )}
+    </div>
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {!draft && (
@@ -1338,7 +1604,7 @@ function ConversationDetail({
                           {data.chat.pinned ? 'Unpin chat' : 'Pin chat'}
                         </DropdownMenuItem>
                       )}
-                      {!data.chat.projectId && !persistent && (
+                      {!data.chat.projectId && !data.chat.agentId && !persistent && (
                         <DropdownMenuItem disabled={locked} onClick={() => setMoving(true)}>
                           Move to project
                         </DropdownMenuItem>
@@ -1356,657 +1622,601 @@ function ConversationDetail({
           </>,
           headerElement,
         )}
-      <div
-        ref={timeline}
-        role="region"
-        aria-label="Conversation"
-        tabIndex={0}
-        className={
-          compact
-            ? 'conversation-timeline min-h-0 flex-1 overflow-y-auto overscroll-contain px-3'
-            : `conversation-timeline min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 ${empty ? 'overflow-x-clip' : ''} ${visible ? 'chat-timeline-transition' : ''}`
-        }
-        onScroll={event => {
-          const element = event.currentTarget;
-          if (followLatest.current === 'following' && element.scrollTop === pinnedTop.current) pinLatest(element);
-          else if (followLatest.current !== 'inspecting' && !startScreen.current)
-            followLatest.current = nearLatest(element) ? 'following' : 'scrolled';
-          syncLatest(element);
-        }}
-      >
+      {agentEmpty && agent ? (
         <div
-          ref={timelineContent}
-          className={
-            compact
-              ? 'w-full space-y-3 py-3'
-              : empty
-                ? 'mx-auto w-full max-w-3xl space-y-8 pt-8 pb-6 sm:pt-16'
-                : 'mx-auto w-full max-w-3xl space-y-6 py-6 sm:py-8'
-          }
+          ref={timeline}
+          role="region"
+          aria-label="Conversation"
+          tabIndex={0}
+          className="conversation-timeline min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6"
         >
-          {data?.chat.archived && (
-            <p role="status" className="text-sm text-muted-foreground">
-              This chat is archived. Messages stay saved and any active reply finishes.
+          <div
+            ref={timelineContent}
+            className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center gap-6 py-8"
+          >
+            <hgroup className="space-y-2">
+              <h2 className="flex items-center gap-3 text-4xl font-semibold tracking-tight sm:text-5xl">
+                <AgentMark agentId={agent.id} size={40} />
+                <span className="min-w-0 truncate">{agent.name}</span>
+              </h2>
+              <p className="line-clamp-2 text-base leading-relaxed text-muted-foreground sm:text-lg">
+                {agent.instructions || 'How can I help you today?'}
+              </p>
+            </hgroup>
+            {agent.blockedNotice}
+            {agent.canChat && composerContent}
+            {agent.canChat && (
+              <SuggestionGrid>
+                <SuggestionCard
+                  tone="primary"
+                  icon={<MessageEditIcon size="md" />}
+                  kind="Get started"
+                  label="What can you help me with?"
+                  disabled={locked || !models.usable || !!text || staged}
+                  onClick={() => {
+                    if (!locked && models.usable && !text && !staged) {
+                      const prompt =
+                        'What can you help me with, and what data or tools do you have access to right now?';
+                      post(textDocument(prompt), [{ kind: 'text', text: prompt }]);
+                    }
+                  }}
+                />
+                <SuggestionCard
+                  tone="info"
+                  icon={<TasksIcon size="md" />}
+                  kind="Status check"
+                  label="Summarize what needs attention"
+                  disabled={locked || !models.usable || !!text || staged}
+                  onClick={() => {
+                    if (!locked && models.usable && !text && !staged) {
+                      const prompt = 'Summarize what needs attention right now and highlight any next steps.';
+                      post(textDocument(prompt), [{ kind: 'text', text: prompt }]);
+                    }
+                  }}
+                />
+                <SuggestionCard
+                  tone="success"
+                  icon={<NoteIcon size="md" />}
+                  kind="Walkthrough"
+                  label="Run a typical task together"
+                  disabled={locked || !models.usable || !!text || staged}
+                  onClick={() => {
+                    if (!locked && models.usable && !text && !staged) {
+                      const prompt =
+                        'Walk me through a typical task you handle and ask me for the details you need to start.';
+                      post(textDocument(prompt), [{ kind: 'text', text: prompt }]);
+                    }
+                  }}
+                />
+              </SuggestionGrid>
+            )}
+            <p className="hidden text-center text-xs text-muted-foreground sm:block">
+              TulipFarm can make mistakes. Check important details.
             </p>
-          )}
-          {editing && (
-            <form
-              className="space-y-2 rounded-lg border p-4"
-              onSubmit={event => {
-                event.preventDefault();
-                if (!locked && !titleValidation)
-                  submit(
-                    {
-                      kind: 'rename',
-                      chatId,
-                      commandId: crypto.randomUUID(),
-                      title: editing.title.trim(),
-                      expectedRevision: editing.titleRevision,
-                    },
-                    data?.chat,
-                  );
-              }}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div
+            ref={timeline}
+            role="region"
+            aria-label="Conversation"
+            tabIndex={0}
+            className={
+              compact
+                ? 'conversation-timeline min-h-0 flex-1 overflow-y-auto overscroll-contain px-3'
+                : `conversation-timeline min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 ${empty ? 'overflow-x-clip' : ''} ${visible ? 'chat-timeline-transition' : ''}`
+            }
+            onScroll={event => {
+              const element = event.currentTarget;
+              if (followLatest.current === 'following' && element.scrollTop === pinnedTop.current) pinLatest(element);
+              else if (followLatest.current !== 'inspecting' && !startScreen.current)
+                followLatest.current = nearLatest(element) ? 'following' : 'scrolled';
+              syncLatest(element);
+            }}
+          >
+            <div
+              ref={timelineContent}
+              className={
+                compact
+                  ? 'w-full space-y-3 py-3'
+                  : empty
+                    ? 'mx-auto w-full max-w-3xl space-y-8 pt-8 pb-6 sm:pt-16'
+                    : 'mx-auto w-full max-w-3xl space-y-6 py-6 sm:py-8'
+              }
             >
-              <Label htmlFor="chat-title">Chat title</Label>
-              <Input
-                id="chat-title"
-                autoFocus
-                value={editing.title}
-                maxLength={640}
-                disabled={locked}
-                aria-invalid={!!titleValidation}
-                aria-describedby={titleValidation ? 'title-error' : undefined}
-                onChange={event => setEditing({ ...editing, title: event.target.value })}
-              />
-              {titleValidation && (
-                <p id="title-error" role="alert">
-                  {titleValidation}
+              {data?.chat.archived && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  This chat is archived. Messages stay saved and any active reply finishes.
                 </p>
               )}
-              <div className="flex gap-2">
-                <Button type="submit" disabled={locked || !!titleValidation}>
-                  Save title
-                </Button>
-                <Button variant="ghost" disabled={write.locked} onClick={() => setEditing(null)}>
-                  Cancel title edit
-                </Button>
-              </div>
-            </form>
-          )}
-          <ConversationRead
-            state={read.state.kind === 'ready' && data ? { ...read.state, data } : read.state}
-            refresh={read.refresh}
-            quiet={commandFailed}
-          >
-            {history => (
-              <>
-                {history.nextBefore && (
-                  <div className="flex justify-center">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={!ready}
-                      onClick={() => {
-                        olderScrollHeight.current = timeline.current?.scrollHeight ?? null;
-                        setPages(value => value + 1);
-                      }}
-                    >
-                      Load older messages
+              {editing && (
+                <form
+                  className="space-y-2 rounded-lg border p-4"
+                  onSubmit={event => {
+                    event.preventDefault();
+                    if (!locked && !titleValidation)
+                      submit(
+                        {
+                          kind: 'rename',
+                          chatId,
+                          commandId: crypto.randomUUID(),
+                          title: editing.title.trim(),
+                          expectedRevision: editing.titleRevision,
+                        },
+                        data?.chat,
+                      );
+                  }}
+                >
+                  <Label htmlFor="chat-title">Chat title</Label>
+                  <Input
+                    id="chat-title"
+                    autoFocus
+                    value={editing.title}
+                    maxLength={640}
+                    disabled={locked}
+                    aria-invalid={!!titleValidation}
+                    aria-describedby={titleValidation ? 'title-error' : undefined}
+                    onChange={event => setEditing({ ...editing, title: event.target.value })}
+                  />
+                  {titleValidation && (
+                    <p id="title-error" role="alert">
+                      {titleValidation}
+                    </p>
+                  )}
+                  <div className="flex gap-2">
+                    <Button type="submit" disabled={locked || !!titleValidation}>
+                      Save title
+                    </Button>
+                    <Button variant="ghost" disabled={write.locked} onClick={() => setEditing(null)}>
+                      Cancel title edit
                     </Button>
                   </div>
-                )}
-                {empty ? (
-                  compact ? (
-                    <p className="text-sm text-muted-foreground">What can I help you with?</p>
-                  ) : (
-                    <Greeting />
-                  )
-                ) : (
-                  <PackageChatProvider
-                    value={{
-                      packages,
-                      chatId,
-                      disabled: history.chat.isClosed || projectArchived,
-                      foreground: visible && !compact,
-                    }}
-                  >
-                    <ol aria-label="Messages" className={compact ? 'space-y-3' : 'space-y-8'}>
-                      {[
-                        ...history.messages.flatMap((message, index) => {
-                          const live = index === replyAfter ? liveReply(history.messages, index) : null;
-                          const next = history.messages[index + 1];
-                          const answered =
-                            message.author === 'human' &&
-                            !!message.turn &&
-                            (live
-                              ? true
-                              : index === history.messages.length - 1
-                                ? !pending && !incomingTurns.length && !!trailingReply(history.messages)
-                                : next?.author === 'assistant' && !answerOnly(next));
-                          return [
-                            answerOnly(message) ? null : (
-                              <li
-                                key={
-                                  message.id === sentId.current
-                                    ? 'pending'
-                                    : message.turn
-                                      ? `turn:${message.turn.id}`
-                                      : message.id
-                                }
-                                className={answered ? 'mb-3 space-y-3' : 'space-y-3'}
-                              >
-                                <ConversationEntry
-                                  api={api}
-                                  chatId={chatId}
-                                  slug={workspaceSlug}
-                                  message={message}
-                                  latest={index === history.messages.length - 1}
-                                  rowViews={entryDetails(history.messages, modelFamilies).rowViews[index]!}
-                                  stats={entryDetails(history.messages, modelFamilies).stats[index]}
-                                  modelName={entryModelName}
-                                  fallbackTurn={entryDetails(history.messages, modelFamilies).fallbacks.get(message.id)}
-                                  fallbackControls={
-                                    entryDetails(history.messages, modelFamilies).fallbacks.has(message.id)
-                                      ? fallbackControls
-                                      : undefined
-                                  }
-                                  disabled={locked}
-                                  retryHandoff={retryHandoff}
-                                  control={controlEntry}
-                                />
-                                {queuedMessages.includes(message) && message.turn && (
-                                  <div className="flex flex-col items-end gap-2">
-                                    <p role="status" className="text-sm text-muted-foreground">
-                                      {queueLabel}
-                                    </p>
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={locked}
-                                      onClick={() =>
-                                        submit({
-                                          kind: 'cancel',
-                                          chatId,
-                                          commandId: crypto.randomUUID(),
-                                          turnId: message.turn!.id,
-                                          expectedGeneration: message.turn!.generation,
-                                        })
+                </form>
+              )}
+              <ConversationRead
+                state={read.state.kind === 'ready' && data ? { ...read.state, data } : read.state}
+                refresh={read.refresh}
+                quiet={commandFailed}
+              >
+                {history => (
+                  <>
+                    {history.nextBefore && (
+                      <div className="flex justify-center">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={!ready}
+                          onClick={() => {
+                            olderScrollHeight.current = timeline.current?.scrollHeight ?? null;
+                            setPages(value => value + 1);
+                          }}
+                        >
+                          Load older messages
+                        </Button>
+                      </div>
+                    )}
+                    {empty ? (
+                      compact ? (
+                        <p className="text-sm text-muted-foreground">What can I help you with?</p>
+                      ) : (
+                        <Greeting />
+                      )
+                    ) : (
+                      <PackageChatProvider
+                        value={{
+                          packages,
+                          chatId,
+                          disabled: history.chat.isClosed || projectArchived,
+                          foreground: visible && !compact,
+                        }}
+                      >
+                        <ol aria-label="Messages" className={compact ? 'space-y-3' : 'space-y-8'}>
+                          {[
+                            ...history.messages.flatMap((message, index) => {
+                              const live = index === replyAfter ? liveReply(history.messages, index) : null;
+                              const next = history.messages[index + 1];
+                              const answered =
+                                message.author === 'human' &&
+                                !!message.turn &&
+                                (live
+                                  ? true
+                                  : index === history.messages.length - 1
+                                    ? !pending && !incomingTurns.length && !!trailingReply(history.messages)
+                                    : next?.author === 'assistant' && !answerOnly(next));
+                              return [
+                                answerOnly(message) ? null : (
+                                  <li
+                                    key={
+                                      message.id === sentId.current
+                                        ? 'pending'
+                                        : message.turn
+                                          ? `turn:${message.turn.id}`
+                                          : message.id
+                                    }
+                                    className={answered ? 'mb-3 space-y-3' : 'space-y-3'}
+                                  >
+                                    <ConversationEntry
+                                      api={api}
+                                      chatId={chatId}
+                                      slug={workspaceSlug}
+                                      message={message}
+                                      latest={index === history.messages.length - 1}
+                                      rowViews={entryDetails(history.messages, modelFamilies).rowViews[index]!}
+                                      stats={entryDetails(history.messages, modelFamilies).stats[index]}
+                                      modelName={entryModelName}
+                                      fallbackTurn={entryDetails(history.messages, modelFamilies).fallbacks.get(
+                                        message.id,
+                                      )}
+                                      fallbackControls={
+                                        entryDetails(history.messages, modelFamilies).fallbacks.has(message.id)
+                                          ? fallbackControls
+                                          : undefined
                                       }
-                                    >
-                                      Remove queued message
-                                    </Button>
-                                  </div>
+                                      disabled={locked}
+                                      retryHandoff={retryHandoff}
+                                      control={controlEntry}
+                                    />
+                                    {queuedMessages.includes(message) && message.turn && (
+                                      <div className="flex flex-col items-end gap-2">
+                                        <p role="status" className="text-sm text-muted-foreground">
+                                          {queueLabel}
+                                        </p>
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          disabled={locked}
+                                          onClick={() =>
+                                            submit({
+                                              kind: 'cancel',
+                                              chatId,
+                                              commandId: crypto.randomUUID(),
+                                              turnId: message.turn!.id,
+                                              expectedGeneration: message.turn!.generation,
+                                            })
+                                          }
+                                        >
+                                          Remove queued message
+                                        </Button>
+                                      </div>
+                                    )}
+                                    <ToolActivity
+                                      key="activity"
+                                      variant="transcript"
+                                      items={toolActivityItems(message.tools, { admin })}
+                                      active={
+                                        thinking &&
+                                        !read.uncertain &&
+                                        !!turn &&
+                                        message.turn?.id === turn.id &&
+                                        !continuesBelow
+                                      }
+                                      activityLabel={
+                                        message.turn?.id === turn?.id && !continuesBelow ? activityLabel : undefined
+                                      }
+                                      onToggle={() =>
+                                        inspectActivity(thinking && !!turn && message.turn?.id === turn.id)
+                                      }
+                                    />
+                                    <MemoryChanges tools={message.tools} />
+                                    {message.turn?.id === turn?.id && !continuesBelow && (
+                                      <LiveNarration text={narration} saved={savedNarration} />
+                                    )}
+                                    {message.turn?.status === 'waiting' &&
+                                      (() => {
+                                        const note = message.tools.filter(tool => tool.narration).at(-1)?.narration;
+                                        return note ? <StepNarration text={note} /> : null;
+                                      })()}
+                                    {message.parts.map((part, index) =>
+                                      part.kind === 'request' ? (
+                                        <InteractionCard key={index} api={api} chatId={chatId} reference={part} />
+                                      ) : null,
+                                    )}
+                                    {message.tools.map(tool => {
+                                      const replyTurn = message.turn;
+                                      return tool.tool === 'agents.delegate' ? (
+                                        <SubagentFanout
+                                          key={`subagents:${tool.id}`}
+                                          tool={tool}
+                                          live={stream.subagents?.get(tool.id)}
+                                          families={modelFamilies}
+                                          stop={
+                                            replyTurn?.status === 'processing'
+                                              ? key =>
+                                                  api.stopSubagent(
+                                                    chatId,
+                                                    replyTurn.id,
+                                                    tool.id,
+                                                    key,
+                                                    AbortSignal.timeout(15_000),
+                                                  )
+                                              : undefined
+                                          }
+                                        />
+                                      ) : null;
+                                    })}
+                                    <ConversationTools
+                                      api={api}
+                                      chatId={chatId}
+                                      slug={workspaceSlug}
+                                      message={message}
+                                      changed={read.refresh}
+                                      githubLocked={
+                                        locked ||
+                                        history.messages.some(
+                                          item =>
+                                            item.turn &&
+                                            !['completed', 'cancelled', 'blocked'].includes(item.turn.status),
+                                        )
+                                      }
+                                      pickGitHub={pickGitHub}
+                                      correct={() => composerInput.current?.focus()}
+                                    />
+                                    {message.turn?.status === 'cancelled' &&
+                                      !history.messages.some(item => item.stoppedTurnId === message.turn?.id) && (
+                                        <Message align="start">
+                                          <MessageContent>
+                                            <p className="text-xs text-muted-foreground">{turnLabels.cancelled}</p>
+                                          </MessageContent>
+                                        </Message>
+                                      )}
+                                  </li>
+                                ),
+                                live,
+                              ];
+                            }),
+                            pending ? (
+                              <li
+                                key="pending"
+                                className={`space-y-3 ${trailingReply(history.messages) && !incomingTurns.length ? 'mb-3' : ''} ${!compact && visible ? 'chat-sent-transition' : ''}`.trim()}
+                              >
+                                <Message align="end">
+                                  <MessageContent>
+                                    {pending.skill && <SentSkill skill={pending.skill} />}
+                                    <MessageBubble variant="secondary">
+                                      <RichMessage
+                                        content={pending.content}
+                                        file={reference =>
+                                          reference.source === 'tulipfarm' ? (
+                                            <ConversationFileReference
+                                              workspaceId={workspace.id}
+                                              slug={workspaceSlug}
+                                              fileId={reference.id}
+                                            />
+                                          ) : (
+                                            (() => {
+                                              const item = pending.references.find(
+                                                candidate =>
+                                                  candidate.source === 'google' && candidate.id === reference.id,
+                                              );
+                                              return item?.source === 'google' ? (
+                                                <ConversationGoogleFileReference
+                                                  slug={workspaceSlug}
+                                                  fileId={item.id}
+                                                  name={item.name}
+                                                  mimeType={item.mediaType}
+                                                />
+                                              ) : null;
+                                            })()
+                                          )
+                                        }
+                                      />
+                                    </MessageBubble>
+                                    {waiting && (
+                                      <p className="self-end text-xs text-muted-foreground">Sending when ready</p>
+                                    )}
+                                    {pendingQueued && (
+                                      <p role="status" className="self-end text-sm text-muted-foreground">
+                                        {queueLabel}
+                                      </p>
+                                    )}
+                                    {unconfirmed && (
+                                      <p className="self-end text-xs text-muted-foreground">
+                                        {write.state.kind === 'uncertain' && write.state.unsent
+                                          ? 'Not sent'
+                                          : 'Not confirmed sent'}
+                                      </p>
+                                    )}
+                                  </MessageContent>
+                                </Message>
+                                {!waiting && !pendingQueued && !turn && !incomingTurns.length && (
+                                  <ToolActivity
+                                    key="activity"
+                                    variant="transcript"
+                                    items={[]}
+                                    active={thinking && !read.uncertain}
+                                    activityLabel={activityLabel}
+                                  />
                                 )}
+                              </li>
+                            ) : null,
+                            ...incomingTurns.map(incoming => (
+                              <li key={`turn:${incoming.id}`}>
                                 <ToolActivity
                                   key="activity"
                                   variant="transcript"
-                                  items={toolActivityItems(message.tools, { admin })}
-                                  active={
-                                    thinking &&
-                                    !read.uncertain &&
-                                    !!turn &&
-                                    message.turn?.id === turn.id &&
-                                    !continuesBelow
-                                  }
-                                  activityLabel={
-                                    message.turn?.id === turn?.id && !continuesBelow ? activityLabel : undefined
-                                  }
-                                  onToggle={() => inspectActivity(thinking && !!turn && message.turn?.id === turn.id)}
+                                  items={toolActivityItems(incoming.tools, { admin })}
+                                  active={thinking && !read.uncertain}
+                                  activityLabel={activityLabel}
+                                  onToggle={() => inspectActivity(thinking)}
                                 />
-                                <MemoryChanges tools={message.tools} />
-                                {message.turn?.id === turn?.id && !continuesBelow && (
-                                  <LiveNarration text={narration} saved={savedNarration} />
-                                )}
-                                {message.turn?.status === 'waiting' &&
-                                  (() => {
-                                    const note = message.tools.filter(tool => tool.narration).at(-1)?.narration;
-                                    return note ? <StepNarration text={note} /> : null;
-                                  })()}
-                                {message.parts.map((part, index) =>
-                                  part.kind === 'request' ? (
-                                    <InteractionCard key={index} api={api} chatId={chatId} reference={part} />
-                                  ) : null,
-                                )}
-                                {message.tools.map(tool => {
-                                  const replyTurn = message.turn;
-                                  return tool.tool === 'agents.delegate' ? (
+                                {incoming.tools.map(tool =>
+                                  tool.tool === 'agents.delegate' ? (
                                     <SubagentFanout
                                       key={`subagents:${tool.id}`}
                                       tool={tool}
                                       live={stream.subagents?.get(tool.id)}
                                       families={modelFamilies}
-                                      stop={
-                                        replyTurn?.status === 'processing'
-                                          ? key =>
-                                              api.stopSubagent(
-                                                chatId,
-                                                replyTurn.id,
-                                                tool.id,
-                                                key,
-                                                AbortSignal.timeout(15_000),
-                                              )
-                                          : undefined
+                                      stop={key =>
+                                        api.stopSubagent(chatId, incoming.id, tool.id, key, AbortSignal.timeout(15_000))
                                       }
                                     />
-                                  ) : null;
-                                })}
-                                <ConversationTools
-                                  api={api}
-                                  chatId={chatId}
-                                  slug={workspaceSlug}
-                                  message={message}
-                                  changed={read.refresh}
-                                  githubLocked={
-                                    locked ||
-                                    history.messages.some(
-                                      item =>
-                                        item.turn && !['completed', 'cancelled', 'blocked'].includes(item.turn.status),
-                                    )
-                                  }
-                                  pickGitHub={pickGitHub}
-                                  correct={() => composerInput.current?.focus()}
-                                />
-                                {message.turn?.status === 'cancelled' &&
-                                  !history.messages.some(item => item.stoppedTurnId === message.turn?.id) && (
-                                    <Message align="start">
-                                      <MessageContent>
-                                        <p className="text-xs text-muted-foreground">{turnLabels.cancelled}</p>
-                                      </MessageContent>
-                                    </Message>
-                                  )}
+                                  ) : null,
+                                )}
                               </li>
-                            ),
-                            live,
-                          ];
-                        }),
-                        pending ? (
-                          <li
-                            key="pending"
-                            className={`space-y-3 ${trailingReply(history.messages) && !incomingTurns.length ? 'mb-3' : ''} ${!compact && visible ? 'chat-sent-transition' : ''}`.trim()}
-                          >
-                            <Message align="end">
-                              <MessageContent>
-                                {pending.skill && <SentSkill skill={pending.skill} />}
-                                <MessageBubble variant="secondary">
-                                  <RichMessage
-                                    content={pending.content}
-                                    file={reference =>
-                                      reference.source === 'tulipfarm' ? (
-                                        <ConversationFileReference
-                                          workspaceId={workspace.id}
-                                          slug={workspaceSlug}
-                                          fileId={reference.id}
-                                        />
-                                      ) : (
-                                        (() => {
-                                          const item = pending.references.find(
-                                            candidate => candidate.source === 'google' && candidate.id === reference.id,
-                                          );
-                                          return item?.source === 'google' ? (
-                                            <ConversationGoogleFileReference
-                                              slug={workspaceSlug}
-                                              fileId={item.id}
-                                              name={item.name}
-                                              mimeType={item.mediaType}
-                                            />
-                                          ) : null;
-                                        })()
-                                      )
+                            )),
+                          ]}
+                          {trailingReply(history.messages)}
+                          {read.uncertain && (
+                            <li>
+                              <Alert>
+                                <AlertDescription>We couldn't confirm whether this reply finished.</AlertDescription>
+                                <div className="mt-2 flex flex-wrap gap-2">
+                                  <Button
+                                    variant="outline"
+                                    disabled={read.state.kind === 'ready' && read.state.refreshing}
+                                    onClick={() => {
+                                      stream.retry();
+                                      read.retryStatus();
+                                    }}
+                                  >
+                                    Retry
+                                  </Button>
+                                  {stopReply && (text || staged) && (
+                                    <Button variant="outline" disabled={locked} onClick={stopReply}>
+                                      Stop reply
+                                    </Button>
+                                  )}
+                                </div>
+                              </Alert>
+                            </li>
+                          )}
+                          {stalledTurn && (
+                            <li>
+                              <Alert>
+                                <AlertTitle>Reply is taking too long</AlertTitle>
+                                <AlertDescription>
+                                  The reply has not started after 1 minute. Cancel it, then send your message again.
+                                </AlertDescription>
+                                <div className="mt-2 flex flex-wrap gap-2">
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={locked}
+                                    onClick={() =>
+                                      submit({
+                                        kind: 'cancel',
+                                        chatId,
+                                        commandId: crypto.randomUUID(),
+                                        turnId: stalledTurn.id,
+                                        expectedGeneration: stalledTurn.generation,
+                                      })
                                     }
-                                  />
-                                </MessageBubble>
-                                {waiting && (
-                                  <p className="self-end text-xs text-muted-foreground">Sending when ready</p>
-                                )}
-                                {pendingQueued && (
-                                  <p role="status" className="self-end text-sm text-muted-foreground">
-                                    {queueLabel}
-                                  </p>
-                                )}
-                                {unconfirmed && (
-                                  <p className="self-end text-xs text-muted-foreground">
-                                    {write.state.kind === 'uncertain' && write.state.unsent
-                                      ? 'Not sent'
-                                      : 'Not confirmed sent'}
-                                  </p>
-                                )}
-                              </MessageContent>
-                            </Message>
-                            {!waiting && !pendingQueued && !turn && !incomingTurns.length && (
-                              <ToolActivity
-                                key="activity"
-                                variant="transcript"
-                                items={[]}
-                                active={thinking && !read.uncertain}
-                                activityLabel={activityLabel}
-                              />
-                            )}
-                          </li>
-                        ) : null,
-                        ...incomingTurns.map(incoming => (
-                          <li key={`turn:${incoming.id}`}>
-                            <ToolActivity
-                              key="activity"
-                              variant="transcript"
-                              items={toolActivityItems(incoming.tools, { admin })}
-                              active={thinking && !read.uncertain}
-                              activityLabel={activityLabel}
-                              onToggle={() => inspectActivity(thinking)}
-                            />
-                            {incoming.tools.map(tool =>
-                              tool.tool === 'agents.delegate' ? (
-                                <SubagentFanout
-                                  key={`subagents:${tool.id}`}
-                                  tool={tool}
-                                  live={stream.subagents?.get(tool.id)}
-                                  families={modelFamilies}
-                                  stop={key =>
-                                    api.stopSubagent(chatId, incoming.id, tool.id, key, AbortSignal.timeout(15_000))
-                                  }
-                                />
-                              ) : null,
-                            )}
-                          </li>
-                        )),
-                      ]}
-                      {trailingReply(history.messages)}
-                      {read.uncertain && (
-                        <li>
-                          <Alert>
-                            <AlertDescription>We couldn't confirm whether this reply finished.</AlertDescription>
-                            <div className="mt-2 flex flex-wrap gap-2">
-                              <Button
-                                variant="outline"
-                                disabled={read.state.kind === 'ready' && read.state.refreshing}
-                                onClick={() => {
-                                  stream.retry();
-                                  read.retryStatus();
-                                }}
-                              >
-                                Retry
-                              </Button>
-                              {stopReply && (text || staged) && (
-                                <Button variant="outline" disabled={locked} onClick={stopReply}>
-                                  Stop reply
-                                </Button>
-                              )}
-                            </div>
-                          </Alert>
-                        </li>
-                      )}
-                      {stalledTurn && (
-                        <li>
-                          <Alert>
-                            <AlertTitle>Reply is taking too long</AlertTitle>
-                            <AlertDescription>
-                              The reply has not started after 1 minute. Cancel it, then send your message again.
-                            </AlertDescription>
-                            <div className="mt-2 flex flex-wrap gap-2">
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={locked}
-                                onClick={() =>
-                                  submit({
-                                    kind: 'cancel',
-                                    chatId,
-                                    commandId: crypto.randomUUID(),
-                                    turnId: stalledTurn.id,
-                                    expectedGeneration: stalledTurn.generation,
-                                  })
-                                }
-                              >
-                                Cancel reply
-                              </Button>
-                            </div>
-                          </Alert>
-                        </li>
-                      )}
-                    </ol>
-                  </PackageChatProvider>
+                                  >
+                                    Cancel reply
+                                  </Button>
+                                </div>
+                              </Alert>
+                            </li>
+                          )}
+                        </ol>
+                      </PackageChatProvider>
+                    )}
+                    {!draft && !empty && history.chat.isClosed && (
+                      <ChatMaintenance api={api} chatId={chatId} disabled={locked} />
+                    )}
+                    {!draft && (
+                      <ChatPackages
+                        packages={packages}
+                        chatId={chatId}
+                        disabled={history.chat.isClosed || projectArchived}
+                        foreground={visible && !compact}
+                      />
+                    )}
+                    {!empty && (
+                      <IntegrationLinks
+                        workspaceId={workspace.id}
+                        slug={workspaceSlug}
+                        chatId={chatId}
+                        messages={history.messages}
+                      />
+                    )}
+                    {!draft && !empty && (
+                      <ChatPlans
+                        workspaceId={workspace.id}
+                        chatId={chatId}
+                        tools={history.messages.flatMap(message => message.tools)}
+                        foreground={visible && !compact}
+                        revision={(() => {
+                          const last = history.messages.at(-1);
+                          return `${last?.id}:${last?.turn?.status}`;
+                        })()}
+                      />
+                    )}
+                  </>
                 )}
-                {!draft && !empty && history.chat.isClosed && (
-                  <ChatMaintenance api={api} chatId={chatId} disabled={locked} />
-                )}
-                {!draft && (
-                  <ChatPackages
-                    packages={packages}
-                    chatId={chatId}
-                    disabled={history.chat.isClosed || projectArchived}
-                    foreground={visible && !compact}
-                  />
-                )}
-                {!empty && (
-                  <IntegrationLinks
-                    workspaceId={workspace.id}
-                    slug={workspaceSlug}
-                    chatId={chatId}
-                    messages={history.messages}
-                  />
-                )}
-                {!draft && !empty && (
-                  <ChatPlans
-                    workspaceId={workspace.id}
-                    chatId={chatId}
-                    tools={history.messages.flatMap(message => message.tools)}
-                    foreground={visible && !compact}
-                    revision={(() => {
-                      const last = history.messages.at(-1);
-                      return `${last?.id}:${last?.turn?.status}`;
-                    })()}
-                  />
-                )}
-              </>
-            )}
-          </ConversationRead>
-          {!compact && empty && (
-            <StartingTasks
-              disabled={locked || !models.usable || (!!text && !(prefill?.prompt && text === prefill.prompt)) || staged}
-              disabledReason={
-                !models.usable
-                  ? 'No AI model is available to you yet. Ask a workspace admin to turn one on.'
-                  : (!!text && !(prefill?.prompt && text === prefill.prompt)) || staged
-                    ? 'Clear your current draft to use a suggested prompt.'
-                    : null
-              }
-              onChoose={prompt => {
-                const canReplaceDraft = !text || (!!prefill?.prompt && text === prefill.prompt);
-                if (!locked && models.usable && canReplaceDraft && !staged)
-                  post(textDocument(prompt), [{ kind: 'text', text: prompt }]);
-              }}
-            />
-          )}
-          {draft && empty && (
-            <UpcomingMeetings
-              workspaceId={workspace.id}
-              disabled={locked || !models.usable || !!text || staged}
-              onShowAll={() => {
-                if (!locked && models.usable && !text && !staged)
-                  post(textDocument(showAllMeetingsPrompt), [{ kind: 'text', text: showAllMeetingsPrompt }]);
-              }}
-            />
-          )}
-          {!draft && data?.hasGitHubProposals && (
-            <GitHubBatches
-              workspaceId={workspace.id}
-              chatId={chatId}
-              revision={JSON.stringify(data.messages.map(message => [message.id, message.turn?.status, message.tools]))}
-            />
-          )}
-        </div>
-      </div>
-      <footer
-        className={
-          compact
-            ? 'relative shrink-0 px-3 pb-3'
-            : `relative shrink-0 px-3 pt-2 pb-3 sm:px-6 sm:pb-2 ${visible ? 'chat-composer-transition' : ''}`
-        }
-      >
-        {awayFromLatest && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-full flex justify-center pb-2 *:pointer-events-auto">
-            <Button
-              size={unseenUpdates ? 'sm' : 'icon-sm'}
-              variant="outline"
-              aria-label="Jump to latest"
-              title="Jump to latest"
-              onClick={() => {
-                const element = timeline.current;
-                if (element) pinLatest(element);
-                followLatest.current = 'following';
-                setAwayFromLatest(false);
-                setUnseenUpdates(false);
-              }}
-            >
-              <ArrowDownIcon size="sm" aria-hidden="true" />
-              {unseenUpdates && 'New updates'}
-            </Button>
-          </div>
-        )}
-        <div className="mx-auto w-full max-w-3xl space-y-3">
-          <CommandFeedback
-            write={write}
-            refreshed={refreshed && ready}
-            refresh={() => void refresh()}
-            review={() => {
-              if (editing && read.state.kind === 'ready')
-                setEditing({ ...editing, titleRevision: read.state.data.chat.titleRevision });
-            }}
-          />
-          {skillHandoffError && (
-            <Alert variant="destructive">
-              <AlertDescription>{skillHandoffError}</AlertDescription>
-            </Alert>
-          )}
-          {notice}
-          <div data-slot="conversation-input" className={questionPending ? 'space-y-1.5' : 'space-y-3'}>
-            <div
-              className={compact ? 'max-h-64 space-y-2 overflow-y-auto overscroll-contain empty:hidden' : 'space-y-2'}
-            >
-              {!sharedChat && <BudPreferences chatId={chatId} onReturnFocus={() => composerInput.current?.focus()} />}
-              <ApprovalDock />
-              <QuestionDock onReturnFocus={() => composerInput.current?.focus()} />
+              </ConversationRead>
+              {!compact && empty && !agent && (
+                <StartingTasks
+                  disabled={
+                    locked || !models.usable || (!!text && !(prefill?.prompt && text === prefill.prompt)) || staged
+                  }
+                  disabledReason={
+                    !models.usable
+                      ? 'No AI model is available to you yet. Ask a workspace admin to turn one on.'
+                      : (!!text && !(prefill?.prompt && text === prefill.prompt)) || staged
+                        ? 'Clear your current draft to use a suggested prompt.'
+                        : null
+                  }
+                  onChoose={prompt => {
+                    const canReplaceDraft = !text || (!!prefill?.prompt && text === prefill.prompt);
+                    if (!locked && models.usable && canReplaceDraft && !staged)
+                      post(textDocument(prompt), [{ kind: 'text', text: prompt }]);
+                  }}
+                />
+              )}
+              {draft && empty && !agent && (
+                <UpcomingMeetings
+                  workspaceId={workspace.id}
+                  disabled={locked || !models.usable || !!text || staged}
+                  onShowAll={() => {
+                    if (!locked && models.usable && !text && !staged)
+                      post(textDocument(showAllMeetingsPrompt), [{ kind: 'text', text: showAllMeetingsPrompt }]);
+                  }}
+                />
+              )}
+              {!draft && data?.hasGitHubProposals && (
+                <GitHubBatches
+                  workspaceId={workspace.id}
+                  chatId={chatId}
+                  revision={JSON.stringify(
+                    data.messages.map(message => [message.id, message.turn?.status, message.tools]),
+                  )}
+                />
+              )}
             </div>
-            <Composer
-              compact={compact}
-              minRows={1}
-              inputRef={composerInput}
-              fileInputRef={composerFileInput}
-              content={draftSent ? emptyRichDocument() : content}
-              onContentChange={setContent}
-              onSend={send}
-              canSend={!locked && canSend && sendAvailable}
-              placeholder={
-                compact
-                  ? 'Reply…'
-                  : empty
-                    ? (composerPlaceholder ??
-                      'What would you like to get done? / for commands, @ for files, agents, or people')
-                    : 'Reply — / for commands, @ for files, agents, or people'
-              }
-              mode={!sharedChat && !compact ? { value: mode, onChange: handleModeChange } : undefined}
-              onOpenCommands={!compact ? skills.toggle : undefined}
-              commandsOpen={!!skills.suggestion}
-              codeHeader={
-                !sharedChat && !compact && mode === 'code' ? (
-                  <CodeSessionBar
-                    workspaceId={workspace.id}
-                    workspaceSlug={workspaceSlug}
-                    availability={codeAvailability}
-                    draft={codeDraft}
-                    onChange={setCodeDraft}
-                    disabled={write.locked || projectArchived}
-                  />
-                ) : undefined
-              }
-              sendDisabledReason={
-                !sharedChat && !compact && mode === 'code'
-                  ? !codeStartInput
-                    ? 'Select a repository to start a code session'
-                    : (codeAvailability?.unavailableReason ?? undefined)
-                  : undefined
-              }
-              codeNotice={
-                !sharedChat && !compact && mode === 'code' ? (
-                  <CodeSessionNotice
-                    workspaceSlug={workspaceSlug}
-                    availability={codeAvailability}
-                    loading={codeAvailabilityLoading}
-                    codingAgent={codeDraft.codingAgent}
-                  />
-                ) : undefined
-              }
-              codeAgentPicker={
-                !sharedChat && !compact && mode === 'code' ? (
-                  <CodeAgentPicker
-                    value={codeDraft.codingAgent}
-                    availability={codeAvailability}
-                    onChange={codingAgent => setCodeDraft(current => ({ ...current, codingAgent }))}
-                    disabled={write.locked || projectArchived}
-                  />
-                ) : undefined
-              }
-              scope={draft && empty ? scope : projectSharingScope}
-              onStop={!text && !staged ? stopReply : undefined}
-              disabled={write.locked || projectArchived}
-              sending={write.state.kind === 'sending'}
-              validation={validation}
-              onFiles={uploads.add}
-              attachments={
-                !draftSent &&
-                (uploads.files.length > 0 || mentions.references.length > 0 || uploads.error || mentions.notice) ? (
-                  <div className="space-y-2">
-                    <StagedAttachments
-                      uploads={uploads}
-                      disabled={write.locked}
-                      reading={{
-                        imageInput: modelFamilies.find(family => family.id === models.model?.id)?.imageInput ?? null,
-                      }}
-                      references={{ items: mentions.references, notice: mentions.notice }}
-                      blocked={
-                        googleBlocked && (
-                          <GooglePrivateOnly
-                            disabled={write.locked}
-                            draft={draft}
-                            remove={() => {
-                              for (const reference of mentions.references)
-                                if (reference.source === 'google') mentions.remove(reference);
-                            }}
-                            usePrivate={() => {
-                              if (draft || mentions.moveGoogleToNewChat())
-                                void navigate({
-                                  to: '/$workspaceSlug',
-                                  params: { workspaceSlug },
-                                  search: {},
-                                  ignoreBlocker: true,
-                                });
-                            }}
-                          />
-                        )
-                      }
-                    />
-                  </div>
-                ) : undefined
-              }
-              extensions={composerExtensions}
-              picker={picker}
-              model={models.model}
-              models={models.choices}
-              onModelChange={models.select}
-              planAccount={planAccount}
-            />
           </div>
-          <ChatModelStatus
-            catalog={models}
-            slug={workspaceSlug}
-            quiet={commandFailed || (read.state.kind === 'ready' && !!read.state.error)}
-          />
-          {!compact && (
-            <p className="-mt-1.5 hidden text-center text-xs text-muted-foreground sm:block">
-              TulipFarm can make mistakes. Check important details.
-            </p>
-          )}
-        </div>
-      </footer>
+          <footer
+            className={
+              compact
+                ? 'relative shrink-0 px-3 pb-3'
+                : `relative shrink-0 px-3 pt-2 pb-3 sm:px-6 sm:pb-2 ${visible ? 'chat-composer-transition' : ''}`
+            }
+          >
+            {awayFromLatest && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-full flex justify-center pb-2 *:pointer-events-auto">
+                <Button
+                  size={unseenUpdates ? 'sm' : 'icon-sm'}
+                  variant="outline"
+                  aria-label="Jump to latest"
+                  title="Jump to latest"
+                  onClick={() => {
+                    const element = timeline.current;
+                    if (element) pinLatest(element);
+                    followLatest.current = 'following';
+                    setAwayFromLatest(false);
+                    setUnseenUpdates(false);
+                  }}
+                >
+                  <ArrowDownIcon size="sm" aria-hidden="true" />
+                  {unseenUpdates && 'New updates'}
+                </Button>
+              </div>
+            )}
+            {composerContent}
+          </footer>
+        </>
+      )}
     </div>
   );
 }

@@ -282,7 +282,12 @@ try {
   const { context, page, releaseTables } = await open({ width: 1440, height: 1000, theme: 'light' }, true);
   active = page;
 
-  await page.goto(`${origin}/acme/agents/${aid}`);
+  const openTaskStart = async (target, agentId) => {
+    await target.goto(`${origin}/acme/agents/${agentId}/edit?tab=settings`);
+    await target.getByRole('button', { name: 'Run as a one-off task', exact: true }).click();
+  };
+
+  await openTaskStart(page, aid);
   const region = page.getByRole('region', { name: 'Run agent now', exact: true });
   const message = region.getByRole('textbox', { name: 'What should this agent do?', exact: true });
   const start = region.getByRole('button', { name: 'Start task', exact: true });
@@ -380,7 +385,7 @@ try {
   assert.deepEqual(commands[1].body.limits, { toolCalls: 150, activeMilliseconds: 300000, credits: 100 });
   assert.equal(commands[1].body.expectedSequence, 1);
 
-  await page.goto(`${origin}/acme/agents/${idleId}`);
+  await openTaskStart(page, idleId);
   const idleStart = region.getByRole('button', { name: 'Start task', exact: true });
   await idleStart.waitFor();
   assert.equal(await idleStart.getAttribute('aria-disabled'), 'true');
@@ -404,7 +409,7 @@ try {
   await delay(300);
   assert.equal(commands.length, 2, 'a blocked Start task sends nothing');
 
-  await page.goto(`${origin}/acme/agents/${scopedId}`);
+  await openTaskStart(page, scopedId);
   await region.getByText(/^Data this task may use:/).waitFor();
   assert.equal(await region.getByRole('combobox', { name: 'Task data scope', exact: true }).count(), 0);
   await region.getByRole('textbox', { name: 'What should this agent do?', exact: true }).fill('Use the newest data.');
@@ -414,9 +419,8 @@ try {
   assert.equal(commands[2].body.agentId, scopedId);
   assert.deepEqual(commands[2].body.scope, scope);
   assert.equal(Object.hasOwn(commands[2].body, 'activationId'), false);
-  await page.goto(`${origin}/acme/agents/${scopedId}`);
+  await page.goto(`${origin}/acme/agents/${scopedId}/edit?tab=settings`);
 
-  await page.getByRole('tab', { name: 'Settings', exact: true }).click();
   const deletion = page.getByRole('region', { name: 'Delete agent', exact: true });
   const remove = deletion.getByRole('button', { name: 'Delete agent', exact: true });
   await remove.click();
@@ -437,7 +441,7 @@ try {
   assert.equal(deletes, 2);
   await context.close();
   const { context: deniedContext, page: deniedPage } = await open({ width: 1440, height: 1000, theme: 'light' });
-  await deniedPage.goto(`${origin}/acme/agents/${unreachableId}`);
+  await openTaskStart(deniedPage, unreachableId);
   const deniedRegion = deniedPage.getByRole('region', { name: 'Run agent now', exact: true });
   await deniedRegion.getByText('Data this task may use: No table access.', { exact: true }).waitFor();
   await deniedRegion.getByText(/This task cannot use/).waitFor();
@@ -456,7 +460,7 @@ try {
   await deniedRegion.getByRole('button', { name: 'Add table access', exact: true }).click();
   await deniedPage.getByRole('region', { name: 'Team enrollment', exact: true }).waitFor();
   assert.equal(
-    await deniedPage.getByRole('tab', { name: 'Access', exact: true }).getAttribute('aria-selected'),
+    await deniedPage.getByRole('tab', { name: 'Access & data', exact: true }).getAttribute('aria-selected'),
     'true',
   );
   await deniedContext.close();
@@ -468,7 +472,7 @@ try {
       releaseTables,
     } = await open({ width: 1440, height: 1000, theme: 'light' }, true, tableResult);
     active = hiddenPage;
-    await hiddenPage.goto(`${origin}/acme/agents/${unreachableId}`);
+    await openTaskStart(hiddenPage, unreachableId);
     const hiddenRegion = hiddenPage.getByRole('region', { name: 'Run agent now', exact: true });
     await hiddenRegion.waitFor();
     assert.equal(await hiddenRegion.getByText(/^Data this task may use:/).count(), 0);
@@ -497,7 +501,7 @@ try {
         await locator.screenshot({ path: `${shots}/${label}-${name}.png` });
       }
     };
-    await view.goto(`${origin}/acme/agents/${aid}`);
+    await openTaskStart(view, aid);
     const startRegion = view.getByRole('region', { name: 'Run agent now', exact: true });
     await startRegion.getByRole('textbox', { name: 'What should this agent do?', exact: true }).waitFor();
     await shoot(startRegion, 'start');
@@ -506,7 +510,7 @@ try {
     await startRegion.getByRole('button', { name: 'Start task', exact: true }).click();
     await startRegion.getByText('Use 1 to 10,000 credits.', { exact: true }).waitFor();
     await shoot(startRegion, 'start-errors');
-    await view.getByRole('tab', { name: 'Slack', exact: true }).click();
+    await view.getByRole('tab', { name: 'Triggers & Slack', exact: true }).click();
     const slack = view.getByRole('region', { name: 'Slack channel attachment', exact: true });
     await slack.getByRole('button', { name: 'Use a channel ID instead', exact: true }).click();
     await slack.getByRole('button', { name: 'Check channel', exact: true }).click();

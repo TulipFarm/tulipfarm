@@ -96,7 +96,7 @@ test(
             readStatus: 200,
             gate: null,
           };
-          const url = `${origin}/${workspace.slug}/agents/${agentId}#agent-turn=${turnId}`;
+          const url = `${origin}/${workspace.slug}/agents/${agentId}/edit?tab=settings#agent-turn=${turnId}`;
           function answer() {
             const winner = {
               ...attempt,
@@ -182,7 +182,7 @@ test(
           });
           try {
             await page.goto(url);
-            await page.getByRole('button', { name: 'Single-step request', exact: true }).click();
+            await page.getByRole('button', { name: 'Single-step request test', exact: true }).click();
             await page.getByRole('button', { name: 'Retry model step', exact: true }).waitFor();
             await run({ page, state, answer, url });
             assert.deepEqual(errors, []);
@@ -251,7 +251,7 @@ test(
           await page.getByRole('button', { name: 'Repeat same retry' }).waitFor();
           const command = state.writes[0];
           await page.reload();
-          await page.getByRole('button', { name: 'Single-step request', exact: true }).click();
+          await page.getByRole('button', { name: 'Single-step request test', exact: true }).click();
           await page.getByRole('button', { name: 'Repeat same retry' }).waitFor();
           await page.getByRole('button', { name: 'Check request status' }).click();
           await delay(250);
@@ -308,7 +308,7 @@ test(
           assert.equal(await page.getByRole('region', { name: 'Model attribution' }).count(), 0);
           state.readStatus = 404;
           await page.getByRole('button', { name: 'Reload and check access' }).click();
-          await page.getByRole('button', { name: 'Single-step request', exact: true }).click();
+          await page.getByRole('button', { name: 'Single-step request test', exact: true }).click();
           await page.getByText('Agent unavailable', { exact: true }).waitFor();
           assert.equal(state.writes.length, 1);
         },

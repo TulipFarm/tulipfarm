@@ -231,6 +231,7 @@ export function meteredReply(
     previewSources,
     describedHandles = [],
     project,
+    agent,
     compactionPolicy,
   }) => {
     const replacement = conversationFamilyPaused(model)
@@ -711,6 +712,7 @@ export function meteredReply(
               readPersonalMemory: personalMemory ?? readPersonalMemory,
               readWorkspaceInventory: session.readWorkspaceInventory,
               projectInstructions: project?.instructions,
+              agentDefinition: agent,
               outputStyle,
               sources: session.sources,
               checkpoint: session.checkpoint,
@@ -755,6 +757,7 @@ export function meteredReply(
               readPersonalMemory: externalContext ? undefined : (personalMemory ?? readPersonalMemory),
               readWorkspaceInventory: session.readWorkspaceInventory,
               projectInstructions: project?.instructions,
+              agentDefinition: agent,
               outputStyle,
               sources: session.sources,
               checkpoint: session.checkpoint,

@@ -132,8 +132,8 @@ test('personal agent creation and manager sharing retain inputs across failures'
       .waitFor();
     assert.equal(writes.length, 1);
     assert.equal(writes[0].owningTeamId, null);
-    await page.goto(`${origin}/${workspace.slug}/agents/${agentId}`);
-    await page.getByRole('tab', { name: 'Access', exact: true }).click();
+    await page.goto(`${origin}/${workspace.slug}/agents/${agentId}/edit`);
+    await page.getByRole('tab', { name: 'Access & data', exact: true }).click();
     const sharing = page.getByRole('region', { name: 'Definition sharing', exact: true });
     await sharing.getByRole('button', { name: 'Check access again', exact: true }).waitFor();
     failCandidates = false;

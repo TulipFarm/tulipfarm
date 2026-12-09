@@ -22,8 +22,8 @@ import { draftRetryDelay, retryDraftRead, scheduleDraftRead } from './draft-read
 
 export const conversationKeys = {
   lists: () => ['conversations', 'list'] as const,
-  list: (archived: boolean, search: string, pages: number, projectId: string | null) =>
-    ['conversations', 'list', { archived, search, pages, projectId }] as const,
+  list: (archived: boolean, search: string, pages: number, projectId: string | null, agentId: string | null = null) =>
+    ['conversations', 'list', { archived, search, pages, projectId, agentId }] as const,
   pinned: () => ['conversations', 'list', 'pinned'] as const,
   detail: (id: string) => ['conversations', 'detail', id] as const,
   followUp: (chatId: string, id: string) => ['conversations', 'detail', chatId, 'follow-up', id] as const,
@@ -108,21 +108,25 @@ export function useConversationList(
   search: string,
   pages: number,
   projectId: string | null = null,
+  agentId: string | null = null,
 ) {
   const { runtime, scope } = useFeatureContext();
   const identity = JSON.stringify(scopeKey(scope));
-  const reuse = useMemo(() => createPageReuse<ChatListPage>(), [runtime, identity, api, archived, search, projectId]);
+  const reuse = useMemo(
+    () => createPageReuse<ChatListPage>(),
+    [runtime, identity, api, archived, search, projectId, agentId],
+  );
   const read = useFeatureRead({
-    key: conversationKeys.list(archived, search, pages, projectId),
-    load: signal => api.list(signal, archived, search, pages, projectId, reuse),
+    key: conversationKeys.list(archived, search, pages, projectId, agentId),
+    load: signal => api.list(signal, archived, search, pages, projectId, reuse, agentId),
   });
   return {
     ...read,
     state: useLoadedWindow(
       read.state,
-      JSON.stringify([archived, search, projectId]),
+      JSON.stringify([archived, search, projectId, agentId]),
       pages,
-      conversationKeys.list(archived, search, pages, projectId),
+      conversationKeys.list(archived, search, pages, projectId, agentId),
     ),
   };
 }
