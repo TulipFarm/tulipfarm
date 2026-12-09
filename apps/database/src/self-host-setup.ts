@@ -18,6 +18,7 @@ import {
   generateKeys,
   randomHex,
   releaseLoginPasswords,
+  retryCatalogContention,
   serviceEnvironments,
   writeEnvFile,
   type DatabaseEndpoint,
@@ -153,28 +154,32 @@ async function main() {
   };
 
   step('Creating roles and databases');
-  await bootstrap(adminUrl, {
-    owner: state.roles.owner,
-    application: state.roles.application,
-    temporal: state.roles.temporal,
-  });
+  await retryCatalogContention(() =>
+    bootstrap(adminUrl, {
+      owner: state.roles.owner,
+      application: state.roles.application,
+      temporal: state.roles.temporal,
+    }),
+  );
 
   const appAdmin = await connect(withDatabase(adminUrl, 'tulipfarm'));
   try {
     step('Installing extensions');
-    await installExtensions(appAdmin, false);
+    await retryCatalogContention(() => installExtensions(appAdmin, false));
     step('Applying migrations');
     const owner = await connect(databaseUrl({ ...endpoint, host: admin.host }, 'tulipfarm_owner', state.roles.owner));
     try {
       await loadDatabaseExtensions();
-      await migrate(owner, fileURLToPath(new URL('../migrations/', import.meta.url)));
+      await retryCatalogContention(() => migrate(owner, fileURLToPath(new URL('../migrations/', import.meta.url))));
     } finally {
       await owner.end();
     }
     step('Configuring isolated workspace storage logins');
-    await configureReleaseLogins(appAdmin, 'tulipfarm', state.releaseLogins);
+    await retryCatalogContention(() => configureReleaseLogins(appAdmin, 'tulipfarm', state.releaseLogins));
     step('Configuring the email delivery login');
-    if ((await inspectEmailLogin(appAdmin)) === 'absent') await createEmailLogin(appAdmin, state.roles.email);
+    await retryCatalogContention(async () => {
+      if ((await inspectEmailLogin(appAdmin)) === 'absent') await createEmailLogin(appAdmin, state.roles.email);
+    });
   } finally {
     await appAdmin.end();
   }
@@ -190,7 +195,7 @@ async function main() {
   await email.end();
 
   step('Creating the Keep memory database');
-  await ensureKeepDatabase(adminUrl, state.keep.password);
+  await retryCatalogContention(() => ensureKeepDatabase(adminUrl, state.keep.password));
 
   step('Creating the object storage buckets');
   await ensureBuckets(objectStorage);
