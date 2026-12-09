@@ -8,7 +8,9 @@ import { definitionSchema as fullTableDefinitionSchema } from '@tulipfarm/tables
 import { readTableDocument, tableDocument, tableNamesSchema, type TableNames } from '@tulipfarm/tables/names';
 import { git, readSoulObject, seedSchema, soulUuidSchema, verifySoulRepository } from './soul.ts';
 import { agentDefinitionSchema, serializeAgentDocument } from './agent-document.ts';
+import { serializeWorkflowDocument, workflowDefinitionSchema } from './workflow-document.ts';
 export { agentDefinitionSchema } from './agent-document.ts';
+export { workflowDefinitionSchema } from './workflow-document.ts';
 
 const commitSchema = z.string().regex(/^[a-f0-9]{40}$/);
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -29,6 +31,13 @@ export const soulChangeSchema = z.discriminatedUnion('kind', [
     createdAt: z.iso.datetime(),
     definition: agentDefinitionSchema,
   }),
+  z.strictObject({
+    kind: z.literal('workflow'),
+    commandId: soulUuidSchema,
+    expectedParentCommit: commitSchema,
+    createdAt: z.iso.datetime(),
+    definition: workflowDefinitionSchema,
+  }),
 ]);
 export type SoulChange = z.input<typeof soulChangeSchema>;
 export type SoulSeed = z.infer<typeof seedSchema>;
@@ -44,7 +53,7 @@ export type SoulPointer = z.infer<typeof pointerSchema>;
 export const soulProjectionSchema = z.strictObject({
   workspaceId: soulUuidSchema,
   commit: commitSchema,
-  kind: z.enum(['table', 'agent']),
+  kind: z.enum(['table', 'agent', 'workflow']),
   id: soulUuidSchema,
   path: z.string(),
   bucket: z.string().min(1),
@@ -57,10 +66,11 @@ const maxBundleBytes = 32 * 1024 * 1024;
 const maxProjectionBytes = 1024 * 1024;
 const sha256 = (body: Uint8Array) => createHash('sha256').update(body).digest('hex');
 const prefix = (workspaceId: string) => `workspaces/${workspaceId}/soul/`;
-const definitionPath = (kind: 'table' | 'agent', id: string, names?: TableNames) => {
+const definitionPath = (kind: 'table' | 'agent' | 'workflow', id: string, names?: TableNames) => {
   if (names && (kind !== 'table' || !names[fullTableDefinitionSchema.shape.id.parse(id)]))
     throw new Error('Invalid named Soul projection');
-  return `${kind === 'table' ? 'tables' : 'agents'}/${names ? names[fullTableDefinitionSchema.shape.id.parse(id)] : id}.json`;
+  const directory = kind === 'table' ? 'tables' : kind === 'agent' ? 'agents' : 'workflows';
+  return `${directory}/${names ? names[fullTableDefinitionSchema.shape.id.parse(id)] : id}.json`;
 };
 const projectionKey = (workspaceId: string, digest: string) => `${prefix(workspaceId)}projections/${digest}.json`;
 
@@ -137,14 +147,16 @@ export async function restoreRepository(
   return repository;
 }
 
-function parseDefinition(body: Uint8Array, kind: 'table' | 'agent', id: string, names?: TableNames) {
+function parseDefinition(body: Uint8Array, kind: 'table' | 'agent' | 'workflow', id: string, names?: TableNames) {
   const value: unknown = JSON.parse(Buffer.from(body).toString('utf8'));
   const definition =
     kind === 'table'
       ? names
         ? readTableDocument(value, id, names)
         : fullTableDefinitionSchema.parse(value)
-      : agentDefinitionSchema.parse(value);
+      : kind === 'agent'
+        ? agentDefinitionSchema.parse(value)
+        : workflowDefinitionSchema.parse(value);
   if (definition.id !== id) throw new Error('Soul definition identity mismatch');
   return definition;
 }
@@ -237,7 +249,9 @@ export async function prepareSoulRevision(
     const file = Buffer.from(
       change.kind === 'agent'
         ? serializeAgentDocument(change.definition)
-        : `${JSON.stringify(tableNames ? tableDocument(change.definition, tableNames) : change.definition, null, 2)}\n`,
+        : change.kind === 'workflow'
+          ? serializeWorkflowDocument(change.definition)
+          : `${JSON.stringify(tableNames ? tableDocument(change.definition, tableNames) : change.definition, null, 2)}\n`,
     );
     if (file.length > maxProjectionBytes) throw new Error('Invalid Soul definition size');
     const filePath = join(directory, 'definition.json');

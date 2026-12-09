@@ -1452,6 +1452,7 @@ export const backgroundJobs = [
   'object-cleanup',
   'table-search',
   'table-names',
+  'workflow-soul-sync',
   'secrets-expiry',
   'invitation-expiry',
   'table-cleanup',

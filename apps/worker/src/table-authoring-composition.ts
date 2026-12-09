@@ -21,6 +21,7 @@ export function createTableAuthoringComposition() {
     githubSubscriptions,
     readyTaskWorkspaces: tables.readyTaskWorkspaces,
     convertTableName: tables.convertTableName,
+    syncWorkflowSoul: tables.syncWorkflowSoul,
     memberProfiles: tables.memberProfiles,
     flagContext: tables.flagContext,
     activities: {

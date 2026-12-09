@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prepareSoulRevision, readVerifiedProjection, type SoulChange } from './soul-revisions.ts';
 import { definitionSchema } from '@tulipfarm/tables/definition';
 import { createTableNameConversion } from './table-name-conversion.ts';
+import { createWorkflowSoulSync } from './workflow-soul-sync.ts';
 import { soulStorageConfig } from './soul.ts';
 import { workspaceRuntime } from './storage.ts';
 import { memberProfileSource } from './member-profiles.ts';
@@ -69,6 +70,17 @@ export function createWorkspaceTableAuthoring() {
           definition: input.definition,
           tableNames: input.tableNames,
           previousSha256: input.previousSha256,
+        }),
+    }),
+    syncWorkflowSoul: createWorkflowSoulSync({
+      runtime,
+      prepare: input =>
+        prepare(input, {
+          kind: 'workflow',
+          commandId: input.commandId,
+          expectedParentCommit: input.expectedParentCommit,
+          createdAt: input.createdAt,
+          definition: input.definition,
         }),
     }),
     memberProfiles: memberProfileSource(pool),

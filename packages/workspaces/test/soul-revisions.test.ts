@@ -517,3 +517,38 @@ test('corrupt bundles and altered projections fail digest, Git, identity and sel
   await assert.rejects(verifySoulRevision(storage, seed, revision.bundle), /checksum/);
   await assert.rejects(verifySoulRevision(storage, seed, { ...revision.bundle, sha256: bundle.sha256 }), /git/);
 });
+
+test('workflow definitions publish under workflows/<id>.json and survive updates', async t => {
+  const { storage, parent } = await storageFixture(t);
+  const workflowId = randomUUID();
+  const initialDefinition = {
+    formatVersion: 1 as const,
+    id: workflowId,
+    definition: {
+      version: 1 as const,
+      name: 'Daily health check',
+      triggers: [],
+      steps: [{ id: 'done', kind: 'delay' as const, seconds: 60 }],
+    },
+  };
+  const first = await prepareSoulRevision(storage, seed, parent, change(parent, initialDefinition, 'workflow'));
+  assert.equal(first.projection.kind, 'workflow');
+  assert.equal(first.projection.path, `workflows/${workflowId}.json`);
+  assert.deepEqual(await readVerifiedProjection(storage, seed.workspaceId, first.projection), initialDefinition);
+  const updatedDefinition = {
+    ...initialDefinition,
+    definition: { ...initialDefinition.definition, name: 'Hourly health check' },
+  };
+  const second = await prepareSoulRevision(
+    storage,
+    seed,
+    first.bundle,
+    change(first.bundle, updatedDefinition, 'workflow'),
+  );
+  assert.equal(second.projection.path, `workflows/${workflowId}.json`);
+  assert.deepEqual(await readVerifiedProjection(storage, seed.workspaceId, second.projection), updatedDefinition);
+  assert.deepEqual(
+    (await verifySoulRevision(storage, seed, second.bundle, second.projection)).definition,
+    updatedDefinition,
+  );
+});

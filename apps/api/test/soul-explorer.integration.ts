@@ -10,6 +10,8 @@ import { createTableProposals, createTableProposalDecisions } from '@tulipfarm/t
 import { createTablePublication } from '@tulipfarm/tables/execution';
 import { generationProposalData } from '@tulipfarm/tables/store';
 import { prepareSoulRevision } from '@tulipfarm/workspaces/soul-revisions';
+import { createWorkflowSoulSync } from '@tulipfarm/workspaces/workflow-soul-sync';
+import { createWorkflows } from '@tulipfarm/workflows';
 import {
   fixture,
   loadPlatformBaseline,
@@ -248,3 +250,140 @@ test('Soul HTTP reads enforce current admin, file grants and immutable accepted 
     await db.close();
   }
 });
+
+test(
+  'workflow Soul sync publishes workflow definitions and Soul Explorer enforces read grants and archive state',
+  { timeout: 60000 },
+  async () => {
+    const db = await fixture();
+    let runtime, app;
+    try {
+      await loadPlatformBaseline(db.platform);
+      const workspace = await db.create(await workspaceTableMigrations());
+      await markWorkspaceReady(db.platform, workspace.id);
+      const table = name => `"${workspace.names.schema}"."${name}"`;
+      const createdAt = (
+        await db.platform.query('SELECT created_at FROM app.workspaces WHERE id=$1', [workspace.id])
+      ).rows[0].created_at.toISOString();
+      const seed = { workspaceId: workspace.id, createdBy: workspace.userId, createdAt };
+      const f = await explorerStorage(seed);
+      await db.platform.query(
+        'UPDATE app.workspaces SET soul_commit=$2,soul_bucket=$3,soul_key=$4,ready_at=now() WHERE id=$1',
+        [workspace.id, f.initial.commit, f.initial.bucket, f.initial.key],
+      );
+      await db.platform.query(`UPDATE ${table('tf_soul_head')} SET revision=$1`, [f.initial.commit]);
+      runtime = createWorkspaceRuntime({
+        replicaCount: 1,
+        reservedConnections: 2,
+        databaseConnectionBudget: 20,
+        resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(workspace) }),
+      });
+      const workflows = createWorkflows(runtime);
+      const syncWorkflowSoul = createWorkflowSoulSync({
+        runtime,
+        prepare: input =>
+          prepareSoulRevision(
+            f.storage,
+            seed,
+            input.parent
+              ? { ...input.parent, commit: input.expectedParentCommit, bucket: f.storage.bucket }
+              : f.initial,
+            {
+              kind: 'workflow',
+              commandId: input.commandId,
+              expectedParentCommit: input.expectedParentCommit,
+              createdAt: input.createdAt,
+              definition: input.definition,
+            },
+          ),
+      });
+      const workflowId = randomUUID();
+      const firstRevision = randomUUID();
+      const firstDefinition = {
+        version: 1 as const,
+        name: 'Morning digest',
+        triggers: [],
+        steps: [{ id: 'pause', kind: 'delay' as const, seconds: 60 }],
+      };
+      await workflows.save(workspace.id, workspace.userId, workflowId, {
+        revision: firstRevision,
+        expectedRevision: null,
+        definition: firstDefinition,
+      });
+      assert.equal(await syncWorkflowSoul(workspace.id), 'synced');
+      assert.equal(await syncWorkflowSoul(workspace.id), 'ready');
+
+      app = Fastify();
+      registerSoulExplorer(app, {
+        runtime,
+        pool: db.platform,
+        storage: f.storage,
+        auth: { api: { getSession: async () => ({ user: { id: workspace.userId } }) } },
+      });
+      const base = `/workspaces/${workspace.id}/soul`;
+      const get = path => app.inject(`${base}${path}`);
+      const workflowPath = `workflows/${workflowId}.json`;
+      const tree = await get('/tree?directory=workflows');
+      assert.equal(tree.statusCode, 200, tree.body);
+      assert.deepEqual(
+        tree.json().entries.map(entry => entry.path),
+        ['workflows/.gitkeep', workflowPath],
+      );
+      const file = await get(`/file?${new URLSearchParams({ path: workflowPath, revision: tree.json().revision })}`);
+      assert.equal(file.statusCode, 200, file.body);
+      assert.deepEqual(JSON.parse(file.json().content), {
+        formatVersion: 1,
+        id: workflowId,
+        definition: firstDefinition,
+      });
+
+      const secondRevision = randomUUID();
+      const updatedDefinition = { ...firstDefinition, name: 'Evening digest' };
+      await workflows.save(workspace.id, workspace.userId, workflowId, {
+        revision: secondRevision,
+        expectedRevision: firstRevision,
+        definition: updatedDefinition,
+      });
+      assert.equal(await syncWorkflowSoul(workspace.id), 'synced');
+      assert.equal(await syncWorkflowSoul(workspace.id), 'ready');
+      const updatedTree = await get('/tree?directory=workflows');
+      assert.notEqual(updatedTree.json().revision, tree.json().revision);
+      const updatedFile = await get(
+        `/file?${new URLSearchParams({ path: workflowPath, revision: updatedTree.json().revision })}`,
+      );
+      assert.equal(updatedFile.statusCode, 200, updatedFile.body);
+      assert.deepEqual(JSON.parse(updatedFile.json().content), {
+        formatVersion: 1,
+        id: workflowId,
+        definition: updatedDefinition,
+      });
+
+      await db.platform.query(`DELETE FROM ${table('tf_workflow_grants')} WHERE workflow_id=$1`, [workflowId]);
+      assert.deepEqual(
+        (await get('/tree?directory=workflows')).json().entries.map(entry => entry.path),
+        ['workflows/.gitkeep'],
+      );
+      assert.equal(
+        (await get(`/file?${new URLSearchParams({ path: workflowPath, revision: updatedTree.json().revision })}`))
+          .statusCode,
+        404,
+      );
+
+      await db.platform.query(
+        `INSERT INTO ${table('tf_workflow_grants')}(workflow_id,membership_id,permission) VALUES($1,$2,'read')`,
+        [workflowId, workspace.membershipId],
+      );
+      await db.platform.query(`UPDATE ${table('tf_workflows')} SET archived_at=clock_timestamp() WHERE id=$1`, [
+        workflowId,
+      ]);
+      assert.deepEqual(
+        (await get('/tree?directory=workflows')).json().entries.map(entry => entry.path),
+        ['workflows/.gitkeep'],
+      );
+    } finally {
+      await app?.close();
+      await runtime?.close();
+      await db.close();
+    }
+  },
+);
