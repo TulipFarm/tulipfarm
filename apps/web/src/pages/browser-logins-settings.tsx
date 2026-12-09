@@ -23,6 +23,7 @@ import {
 import { Input } from '@tulipfarm/sprout/input';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { RecordList } from '@tulipfarm/sprout/record-list';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { workspaceRoute } from '@/router';
@@ -86,6 +87,9 @@ function Logins({ workspaceId }: { workspaceId: string }) {
   const close = () => setAction(null);
   return (
     <div className="space-y-3 pb-20">
+      {read.state.kind === 'ready' && read.state.refreshing && (
+        <RefreshingIndicator label="Refreshing browser logins…" />
+      )}
       <RecordList
         items={logins.map(login => ({ ...login, title: login.name }))}
         label="Browser logins"

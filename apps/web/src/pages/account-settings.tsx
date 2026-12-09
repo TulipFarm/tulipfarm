@@ -14,6 +14,7 @@ import { Field } from '@tulipfarm/sprout/field';
 import { Input } from '@tulipfarm/sprout/input';
 import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import { AvatarImagePicker } from '@/features/avatar/image-picker';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { UnsavedChanges } from '@/features/tables/feedback';
 import { PersonalMemoryEditor } from '@/features/settings/personal-memory';
 import { OutputStyleSetting } from '@/features/settings/output-style';
@@ -85,9 +86,12 @@ function SignInMethods() {
           </p>
         )}
         {read.state.kind === 'ready' && (
-          <p className="text-sm">
-            {read.state.data.methods.map(method => (method === 'google' ? 'Google' : 'Email link')).join(' · ')}
-          </p>
+          <>
+            {read.state.refreshing && <RefreshingIndicator label="Refreshing sign-in methods…" inline />}
+            <p className="text-sm">
+              {read.state.data.methods.map(method => (method === 'google' ? 'Google' : 'Email link')).join(' · ')}
+            </p>
+          </>
         )}
         {error && (
           <>

@@ -11,6 +11,7 @@ import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Status, type StatusState } from '@tulipfarm/sprout/status';
 import { toast } from '@tulipfarm/sprout/toast';
 import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { tableApi } from '@/features/tables/api';
 import { useTableChanges } from '@/features/tables/changes';
 import type { TableWorkspace } from '@/features/tables/references';
@@ -253,6 +254,11 @@ export function TaskBoard({
           <span className="text-xs text-muted-foreground">
             Showing the newest tasks. Search by key, such as TUL-042, to open an older one.
           </span>
+        )}
+        {((detail.state.kind === 'ready' && detail.state.refreshing) ||
+          rows.state.refreshing ||
+          (keys.state.kind === 'ready' && keys.state.refreshing)) && (
+          <RefreshingIndicator label="Refreshing tasks…" inline />
         )}
       </div>
       {cards.length === 0 ? (

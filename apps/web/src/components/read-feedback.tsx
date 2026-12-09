@@ -1,8 +1,31 @@
 import type { ReactNode } from 'react';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
+import { Spinner } from '@tulipfarm/sprout/spinner';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import type { ReadState } from '@/features/tables/request-state';
+
+export function RefreshingIndicator({
+  label = 'Refreshing…',
+  inline = false,
+}: {
+  label?: ReactNode;
+  inline?: boolean;
+}) {
+  return (
+    <div
+      role="status"
+      className={
+        inline
+          ? 'inline-flex items-center gap-1.5 text-xs text-muted-foreground'
+          : 'pointer-events-none fixed right-4 bottom-4 z-40 inline-flex items-center gap-1.5 rounded-full border bg-background px-3 py-1.5 text-xs text-muted-foreground shadow-sm'
+      }
+    >
+      <Spinner size="sm" aria-hidden="true" />
+      <span>{label}</span>
+    </div>
+  );
+}
 
 export function ReadFeedback<T>({
   state,
@@ -48,7 +71,7 @@ export function ReadFeedback<T>({
       return (
         <>
           {state.error && refreshError(state.error, state.refreshing)}
-          {state.refreshing && <div className="sr-only">{refreshing}</div>}
+          {state.refreshing && refreshing !== null && <RefreshingIndicator label={refreshing ?? 'Refreshing…'} />}
           {children(state.data)}
         </>
       );

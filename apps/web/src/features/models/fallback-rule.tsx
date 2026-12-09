@@ -6,6 +6,7 @@ import type { ModelCatalogFamily } from '@tulipfarm/config/model-catalog';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { UnsavedChanges } from '@/features/tables/feedback';
 import { TableRequestError } from '@/features/tables/request-state';
 import { useModelChanges, useModelReceipt, useModelRule } from './queries';
@@ -320,9 +321,7 @@ export function FallbackRule({
         </span>
       )}
       {read.state.kind === 'ready' && read.state.refreshing && (
-        <span role="status" className="sr-only">
-          Refreshing fallback rule…
-        </span>
+        <RefreshingIndicator label="Refreshing fallback rule…" />
       )}
     </>
   );

@@ -204,6 +204,7 @@ export function SkillImportPanel({
       errorTitle="Could not load the review"
       retry={retry}
       refreshError={message => <ReadError message={message}>{retry}</ReadError>}
+      refreshing={null}
       loading={
         <p role="status" className="sr-only">
           Loading skill review…

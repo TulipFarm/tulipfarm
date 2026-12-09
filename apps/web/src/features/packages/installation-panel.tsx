@@ -668,6 +668,7 @@ export function SystemPackagePage() {
           state={read.state}
           errorTitle="Could not load this installation"
           retry={retry}
+          refreshing={null}
           loading={
             <div role="status" aria-label="Loading installation">
               <Skeleton />

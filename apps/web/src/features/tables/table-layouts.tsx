@@ -8,6 +8,7 @@ import { TimelineChart } from '@tulipfarm/sprout/timeline';
 import { RecordList, type RecordListValue } from '@tulipfarm/sprout/record-list';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import type { TableApi, TableDataRow, TableDefinition } from './api';
 import { TableRead } from './feedback';
 import { RecordMutationFeedback, useRecordMutation } from './record-mutation';
@@ -344,6 +345,10 @@ export function BoardView({
               Retry
             </Button>
           </>
+        )}
+        {((counts.state.kind === 'ready' && counts.state.refreshing) ||
+          Object.values(reads).some(item => item.state.kind === 'ready' && item.state.refreshing)) && (
+          <RefreshingIndicator label="Refreshing board…" inline />
         )}
       </div>
       {move.state.kind !== 'sending' && <RecordMutationFeedback mutation={move} />}

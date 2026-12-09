@@ -79,11 +79,7 @@ function SkillRead<T>({
           </Button>
         </ReadError>
       )}
-      refreshing={
-        <p role="status" className="sr-only">
-          Refreshing skills…
-        </p>
-      }
+      refreshing="Refreshing skills…"
     >
       {children}
     </ReadFeedback>

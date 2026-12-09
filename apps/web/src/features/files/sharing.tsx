@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from '@tulipfarm/sprout/dialog';
 import { Label } from '@tulipfarm/sprout/label';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import {
   Select,
   SelectContent,
@@ -171,6 +172,9 @@ export function SharingDialog({
   else
     body = (
       <>
+        {(sharing.state.refreshing || directory.state.refreshing) && (
+          <RefreshingIndicator label="Refreshing access…" inline />
+        )}
         {invite && (
           <Invitation
             invite={invite}

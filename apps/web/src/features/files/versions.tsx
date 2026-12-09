@@ -13,6 +13,7 @@ import {
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import type { FileVersion } from '@tulipfarm/files/contracts';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { formatFileSize, renderableType } from '@/lib/file-viewer';
 import { useFeatureRead } from '@/lib/query';
 import { errorMessage, fileKeys, useFilesChanges, type FilesApi, type FileSummary } from './api';
@@ -133,71 +134,77 @@ export function VersionsDialog({
     );
   else if (versions.state.data.versions.length === 0)
     body = (
-      <StatePanel
-        kind="empty"
-        heading="h3"
-        title="No versions yet"
-        description="Versions appear here when the file changes."
-      />
+      <div className="space-y-2">
+        {versions.state.refreshing && <RefreshingIndicator label="Refreshing versions…" inline />}
+        <StatePanel
+          kind="empty"
+          heading="h3"
+          title="No versions yet"
+          description="Versions appear here when the file changes."
+        />
+      </div>
     );
   else {
     const manager = versions.state.data.role === 'manager';
     body = (
-      <ul className="divide-y rounded-lg border">
-        {versions.state.data.versions.map(version => {
-          const busy = pending?.version === version.version ? pending.action : null;
-          const creator =
-            version.createdBy.membershipId === membershipId
-              ? `${version.createdBy.name} (you)`
-              : version.createdBy.name;
-          return (
-            <li key={version.version} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-              <div className="min-w-0">
-                <p className="flex items-center gap-2 text-sm font-medium text-foreground">
-                  Version {version.version}
-                  {version.current && <Badge variant="secondary">Current</Badge>}
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  {[formatFileSize(version.size), creator, when.format(new Date(version.createdAt))].join(' · ')}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={pending !== null}
-                  aria-busy={busy === 'open'}
-                  aria-label={`Open version ${version.version}`}
-                  onClick={() => void fetchVersion(version, 'open')}
-                >
-                  {busy === 'open' ? 'Opening…' : 'Open'}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={pending !== null}
-                  aria-busy={busy === 'download'}
-                  aria-label={`Download version ${version.version}`}
-                  onClick={() => void fetchVersion(version, 'download')}
-                >
-                  {busy === 'download' ? 'Downloading…' : 'Download'}
-                </Button>
-                {manager && !version.current && (
+      <div className="space-y-2">
+        {versions.state.refreshing && <RefreshingIndicator label="Refreshing versions…" inline />}
+        <ul className="divide-y rounded-lg border">
+          {versions.state.data.versions.map(version => {
+            const busy = pending?.version === version.version ? pending.action : null;
+            const creator =
+              version.createdBy.membershipId === membershipId
+                ? `${version.createdBy.name} (you)`
+                : version.createdBy.name;
+            return (
+              <li key={version.version} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-2 text-sm font-medium text-foreground">
+                    Version {version.version}
+                    {version.current && <Badge variant="secondary">Current</Badge>}
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    {[formatFileSize(version.size), creator, when.format(new Date(version.createdAt))].join(' · ')}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
                   <Button
                     size="sm"
+                    variant="outline"
                     disabled={pending !== null}
-                    aria-busy={busy === 'restore'}
-                    aria-label={`Restore version ${version.version}`}
-                    onClick={() => void restore(version)}
+                    aria-busy={busy === 'open'}
+                    aria-label={`Open version ${version.version}`}
+                    onClick={() => void fetchVersion(version, 'open')}
                   >
-                    {busy === 'restore' ? 'Restoring…' : 'Restore'}
+                    {busy === 'open' ? 'Opening…' : 'Open'}
                   </Button>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={pending !== null}
+                    aria-busy={busy === 'download'}
+                    aria-label={`Download version ${version.version}`}
+                    onClick={() => void fetchVersion(version, 'download')}
+                  >
+                    {busy === 'download' ? 'Downloading…' : 'Download'}
+                  </Button>
+                  {manager && !version.current && (
+                    <Button
+                      size="sm"
+                      disabled={pending !== null}
+                      aria-busy={busy === 'restore'}
+                      aria-label={`Restore version ${version.version}`}
+                      onClick={() => void restore(version)}
+                    >
+                      {busy === 'restore' ? 'Restoring…' : 'Restore'}
+                    </Button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
     );
   }
   return (

@@ -5,6 +5,7 @@ import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { RecordList } from '@tulipfarm/sprout/record-list';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { RefreshingIndicator } from '@/components/read-feedback';
 import { workspaceRoute } from '@/router';
 import { AppsUnavailable } from './app-page';
 import { useApps } from './queries';
@@ -30,6 +31,7 @@ export function AppsPage() {
         title="Apps"
         description="Tools your workspace builds in chat. Private apps stay inside TulipFarm. Public apps get their own web address."
       />
+      {read.state.kind === 'ready' && read.state.refreshing && <RefreshingIndicator label="Refreshing apps…" />}
       <RecordList
         items={apps}
         label="Apps"
