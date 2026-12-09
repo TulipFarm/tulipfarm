@@ -63,6 +63,9 @@ export function chatSecretTools(secrets: ToolSecrets, requests: SecretRequests) 
           : 'This chat holds no secrets. Call secrets.request once if a call needs one.',
       };
     },
+
+    hasMatchingSaved: (tx: SecretTransaction, membershipId: string, conversationId: string, request: unknown) =>
+      requests.hasMatchingSaved(tx, membershipId, { kind: 'chat', conversationId }, request as SecretRequestInput),
   };
 }
 export type ChatSecretTools = ReturnType<typeof chatSecretTools>;

@@ -108,6 +108,7 @@ import { conversationTitleActivity } from './conversation-title.ts';
 import type { ConversationTitleWork } from '@tulipfarm/conversations/titles';
 import { conversationInventoryReads, type ConversationInventoryReads } from './conversation-inventory.ts';
 import { chatBrowserSecrets, secretsServices } from './secrets-composition.ts';
+import { createSecretBrowserPreflight } from './secret-browser-preflight.ts';
 import { chatBrowserMeter } from './browser-usage.ts';
 import { heldSecrets } from '@tulipfarm/secrets/send';
 import { resumeApiCall, type ApiCallFiles } from '@tulipfarm/api-calls';
@@ -815,7 +816,14 @@ export function createConversationActivities(
   const runtime = withFileSources(withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage)));
   const slack = slackActionsFromEnvironment()?.(runtime);
   const secretServices = secretsServices(storage);
-  const secrets = secretServices.chat;
+  const secrets = {
+    ...secretServices.chat,
+    preflight: createSecretBrowserPreflight({
+      resolveBrowserHost: () => extensionBrowserHost() ?? browserHostConfiguration(),
+      hasMatchingSaved: (tx, membershipId, conversationId, request) =>
+        secretServices.chat.hasMatchingSaved(tx, membershipId, conversationId, request),
+    }),
+  };
   let google: ReturnType<typeof googleOperations> | undefined;
   const googleFiles: GoogleFileReader = {
     fileText: (...args) => (google ??= googleOperations(runtime)).fileText(...args),

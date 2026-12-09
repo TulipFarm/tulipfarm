@@ -188,7 +188,13 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
     if (row.status !== 'waiting') throw new SecretError('conflict');
   }
 
-  async function options(tx: SecretTransaction, actor: HumanActor, row: RequestRow, field: RequestField) {
+  async function matchingOptions(
+    tx: SecretTransaction,
+    membershipId: string,
+    origin: SecretOrigin,
+    destinations: readonly Destination[],
+    field: RequestField,
+  ) {
     const candidates = z.array(z.object({ id: z.uuid() })).parse(
       (
         await tx.client.query(
@@ -198,11 +204,10 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
         )
       ).rows,
     );
-    const origin = secretOriginOf(row.origin);
     const result: SecretOption[] = [];
     for (const { id } of candidates) {
       const secret = await internal.load(tx, id, 'none');
-      if (!(await internal.access(tx, actor.membershipId, secret)).use) continue;
+      if (!(await internal.access(tx, membershipId, secret)).use) continue;
       if (secret.lifetime === 'conversation' && !(secret.origin && sameOrigin(secret.origin, origin))) continue;
       if (field.placement && !samePlacement(field.placement, secret.placement)) continue;
       const own = z
@@ -211,7 +216,7 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
           (await tx.client.query(`SELECT kind, value FROM ${table(tx, 'destinations')} WHERE secret_id = $1`, [id]))
             .rows,
         );
-      if (!row.destinations.every(wanted => own.some(have => sameDestination(have, wanted)))) continue;
+      if (!destinations.every(wanted => own.some(have => sameDestination(have, wanted)))) continue;
       result.push({
         secretId: secret.id,
         name: secret.name,
@@ -221,6 +226,10 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
       });
     }
     return result;
+  }
+
+  async function options(tx: SecretTransaction, actor: HumanActor, row: RequestRow, field: RequestField) {
+    return matchingOptions(tx, actor.membershipId, secretOriginOf(row.origin), row.destinations, field);
   }
 
   async function reference(tx: SecretTransaction, row: RequestRow, fieldId: string, secretId: string) {
@@ -474,6 +483,21 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
       for (const reference of linked)
         references.push(await describe(tx, reference.id, reference.field_id, reference.secret_id));
       return { status: 'provided', references };
+    },
+
+    async hasMatchingSaved(
+      tx: SecretTransaction,
+      membershipId: string,
+      origin: SecretOrigin,
+      raw: SecretRequestInput,
+    ): Promise<boolean> {
+      const input = secretRequestInputSchema.parse(raw);
+      const destinations = normalizeDestinations(input.destinations, secrets.privateHosts);
+      for (const field of input.fields) {
+        const matches = await matchingOptions(tx, membershipId, origin, destinations, field);
+        if (matches.length === 0) return false;
+      }
+      return input.fields.length > 0;
     },
 
     async forTask(workspaceId: string, principal: SecretsPrincipal, taskId: string): Promise<TaskSecretRequest[]> {
