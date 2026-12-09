@@ -35,6 +35,14 @@
       "types": "./dist/agent-document.d.ts",
       "default": "./dist/agent-document.js"
     },
+    "./workflow-document": {
+      "types": "./dist/workflow-document.d.ts",
+      "default": "./dist/workflow-document.js"
+    },
+    "./workflow-soul-sync": {
+      "types": "./dist/workflow-soul-sync.d.ts",
+      "default": "./dist/workflow-soul-sync.js"
+    },
     "./settings": {
       "types": "./dist/settings.d.ts",
       "default": "./dist/settings.js"

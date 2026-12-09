@@ -192,6 +192,7 @@ async function run() {
       const cleanupJob = cleanup ? createBackgroundJob('object-cleanup', 300) : undefined;
       const searchJob = createBackgroundJob('table-search', 300);
       const namesJob = createBackgroundJob('table-names', 300);
+      const workflowSoulJob = createBackgroundJob('workflow-soul-sync', 60);
       const nameResources = coreResources;
       let namesCursor: string | null = null;
       const nameSweep = async () => {
@@ -212,9 +213,43 @@ async function run() {
         if (!workspaces.length) namesCursor = null;
         if (failures.length) throw new AggregateError(failures, 'Table name conversion sweep failed');
       };
+      let workflowSoulCursor: string | null = null;
+      const workflowSoulSweep = async () => {
+        const workspaces = await nameResources.readyTaskWorkspaces(workflowSoulCursor);
+        const failures: unknown[] = [];
+        for (const workspaceId of workspaces) {
+          if (appAbort.signal.aborted) break;
+          workflowSoulCursor = workspaceId;
+          try {
+            let synced = 0;
+            for (let attempt = 0; attempt < 20; attempt++) {
+              if (appAbort.signal.aborted) break;
+              const status = await nameResources.syncWorkflowSoul(workspaceId);
+              if (status === 'synced') synced++;
+              else if (status !== 'retry') break;
+            }
+            if (synced > 0) Runtime.instance().logger.info('Workflow Soul sync', { workspaceId, synced });
+          } catch (error) {
+            if (workspaceSchemaPending(error)) continue;
+            Runtime.instance().logger.error('Workflow Soul sync failed', { workspaceId, ...errorAttributes(error) });
+            failures.push(error);
+          }
+        }
+        if (!workspaces.length) workflowSoulCursor = null;
+        if (failures.length) throw new AggregateError(failures, 'Workflow Soul sync sweep failed');
+      };
       const secretsJob = createBackgroundJob('secrets-expiry', 300);
       const secretsSweep = createSecretsSweep(coreResources.runtime, coreResources.readyTaskWorkspaces);
-      sweepTelemetry.push(searchJob, namesJob, secretsJob, ...(cleanupJob ? [cleanupJob] : []));
+      sweepTelemetry.push(searchJob, namesJob, workflowSoulJob, secretsJob, ...(cleanupJob ? [cleanupJob] : []));
+      appJobs.push(
+        repeatFromStart(
+          () =>
+            workflowSoulJob
+              .run(workflowSoulSweep)
+              .catch(() => Runtime.instance().logger.error('Workflow Soul sync sweep failed')),
+          30_000,
+        ),
+      );
       const sweep = () => {
         importSweep ??= (async () => {
           await cleanupJob

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   AccessDenied,
   currentMember,
+  hasWorkflowGrant,
   lockAndResolveHuman,
   requireTablePermission,
   SourceAuthorizationUnavailable,
@@ -29,6 +30,7 @@ import {
 } from '@tulipfarm/workspaces/soul-explorer-contracts';
 import { soulStorageConfig } from '@tulipfarm/workspaces/soul';
 import type { SoulStorage } from '@tulipfarm/workspaces/soul-revisions';
+import { workflowSoulStorageReady } from '@tulipfarm/workspaces/workflow-soul-sync';
 import { tableNamesSchema } from '@tulipfarm/tables/names';
 import { tableIdSchema } from '@tulipfarm/tables/definition';
 import { tableIdentityStorageReady } from '@tulipfarm/tables/identities';
@@ -46,7 +48,7 @@ const workspaceSchema = z.object({
 });
 const projectionSchema = z.object({
   workspaceId: z.uuid(),
-  kind: z.enum(['table', 'agent']),
+  kind: z.enum(['table', 'agent', 'workflow']),
   id: z.uuid(),
   path: z.string(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -89,11 +91,12 @@ export function createSoulExplorerService(store: Store, storage: () => SoulStora
             ),
         async () => {
           const named = await tableIdentityStorageReady(tx);
+          const workflowSoulReady = await workflowSoulStorageReady(tx);
           return z
             .array(
               z.object({
                 id: z.uuid(),
-                kind: z.enum(['table', 'agent']),
+                kind: z.enum(['table', 'agent', 'workflow']),
                 projection: z.unknown(),
                 table_name: z.string().nullable(),
               }),
@@ -120,6 +123,14 @@ export function createSoulExplorerService(store: Store, storage: () => SoulStora
           WHERE e.projection IS NOT NULL AND (c.target_revision=e.revision OR c.id IS NULL)
           ORDER BY e.table_id,r.accepted_at DESC,r.revision DESC
         ) saved
+        ${
+          workflowSoulReady
+            ? `UNION ALL
+        SELECT w.id,'workflow' AS kind,f.projection,NULL::text AS table_name FROM ${table('tf_workflows')} w
+          JOIN ${table('tf_workflow_soul_files')} f ON f.workflow_id=w.id
+          WHERE w.archived_at IS NULL`
+            : ''
+        }
         LIMIT 10001`)
               ).rows,
             );
@@ -142,7 +153,9 @@ export function createSoulExplorerService(store: Store, storage: () => SoulStora
         candidates.map(candidate => async () => {
           try {
             if (candidate.kind === 'agent') await requireAgentPermission(tx, actor, candidate.id, 'read');
-            else await requireTablePermission(tx, actor, candidate.id, 'table.schema.manage');
+            else if (candidate.kind === 'workflow') {
+              if (!(await hasWorkflowGrant(tx, actor.membershipId, candidate.id, 'read'))) throw new AccessDenied();
+            } else await requireTablePermission(tx, actor, candidate.id, 'table.schema.manage');
           } catch (error) {
             if (error instanceof AccessDenied) return undefined;
             throw error;
@@ -151,7 +164,9 @@ export function createSoulExplorerService(store: Store, storage: () => SoulStora
           const name = projection.tableNames?.[tableIdSchema.parse(candidate.id)];
           if (projection.tableNames && (candidate.kind !== 'table' || !name || name !== candidate.table_name))
             throw new SoulExplorerError('soul-unavailable', 503);
-          const path = `${candidate.kind === 'agent' ? 'agents' : 'tables'}/${name ?? candidate.id}.json`;
+          const directory =
+            candidate.kind === 'agent' ? 'agents' : candidate.kind === 'workflow' ? 'workflows' : 'tables';
+          const path = `${directory}/${name ?? candidate.id}.json`;
           if (
             projection.workspaceId !== workspaceId ||
             projection.id !== candidate.id ||
