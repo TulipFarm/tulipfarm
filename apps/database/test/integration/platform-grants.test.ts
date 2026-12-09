@@ -8,7 +8,12 @@ import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { expireOnboarding, resumeOnboarding, saveOnboarding } from '@tulipfarm/workspaces/onboarding';
+import {
+  expireOnboarding,
+  keepOnboardingProfile,
+  resumeOnboarding,
+  saveOnboarding,
+} from '@tulipfarm/workspaces/onboarding';
 import { bootstrap, connect } from '../../src/postgres.ts';
 import { migrate } from '../../src/migrations.ts';
 
@@ -379,6 +384,29 @@ async function assertOnboardingAccess(owner, api) {
   ]);
   await expireOnboarding(api);
   assert.deepEqual((await owner.query('SELECT id FROM app.onboarding_drafts')).rows, []);
+  const workspaceId = (
+    await api.query(
+      "INSERT INTO app.workspaces (request_id, created_by, name, slug) VALUES ($1, $2, 'Onboarding', $3) RETURNING id",
+      [randomUUID(), userId, `onboarding-${randomBytes(4).toString('hex')}`],
+    )
+  ).rows[0].id;
+  await keepOnboardingProfile(api, workspaceId, userId, {
+    ...onboardingDetails,
+    messages: [{ role: 'user', text: 'Hello' }],
+  });
+  assert.equal(
+    (await api.query('SELECT workspace_id FROM app.onboarding_profiles WHERE workspace_id = $1', [workspaceId]))
+      .rowCount,
+    1,
+  );
+  await api.query('UPDATE app.onboarding_profiles SET continued_at = now() WHERE workspace_id = $1', [workspaceId]);
+  for (const sql of [
+    "UPDATE app.onboarding_profiles SET profile = '{}'::jsonb WHERE workspace_id = $1",
+    "UPDATE app.onboarding_profiles SET messages = '[]'::jsonb WHERE workspace_id = $1",
+    'DELETE FROM app.onboarding_profiles WHERE workspace_id = $1',
+  ]) {
+    await assert.rejects(api.query(sql, [workspaceId]), { code: '42501' });
+  }
 }
 
 test(

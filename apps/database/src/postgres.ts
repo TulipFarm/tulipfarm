@@ -138,6 +138,10 @@ export async function grantApplicationAccess(
     },
     { table: 'onboarding_drafts', privileges: 'SELECT, INSERT, UPDATE (claimed_by), DELETE' },
     {
+      table: 'onboarding_profiles',
+      privileges: 'SELECT, INSERT (workspace_id, user_id, profile, messages), UPDATE (continued_at)',
+    },
+    {
       table: 'slack_workspace_links',
       privileges:
         'SELECT, INSERT, UPDATE (team_id, generation, state, state_hash, session_id, user_id, membership_id, expires_at)',

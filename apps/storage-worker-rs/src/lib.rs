@@ -5,6 +5,7 @@ mod config;
 mod sweeps;
 mod workflows;
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,7 +17,7 @@ use temporalio_sdk::{Runtime, Worker, WorkerOptions};
 use tokio::sync::watch;
 use tulipfarm_config::read_build_info;
 use tulipfarm_db::build_pool_with_timeouts;
-use tulipfarm_telemetry::init_telemetry;
+use tulipfarm_telemetry::{TelemetryReporter, init_telemetry, start_otlp_metrics};
 use tulipfarm_workspace_storage::{ProvisionHooks, WorkspaceMaintenance};
 
 use crate::activities::StorageActivities;
@@ -31,6 +32,8 @@ const DEFAULT_FIXED_SLOTS: usize = 100;
 pub async fn run_with_hooks(hooks: Arc<dyn ProvisionHooks>) -> Result<()> {
     let build_info = read_build_info("storage-maintenance", Some(Path::new("version.json")));
     init_telemetry(&build_info);
+    let env_map: HashMap<String, String> = std::env::vars().collect();
+    let telemetry = start_otlp_metrics(&build_info, &env_map);
 
     let config = StorageWorkerConfig::from_process_env()?;
 
@@ -56,10 +59,19 @@ pub async fn run_with_hooks(hooks: Arc<dyn ProvisionHooks>) -> Result<()> {
     );
     let sweep_handle = tokio::spawn(sweeps.run_loop(shutdown_rx));
 
-    let run_result = run_temporal_worker(&config, maintenance.clone(), registry.clone()).await;
+    let run_result = run_temporal_worker(
+        &config,
+        maintenance.clone(),
+        registry.clone(),
+        telemetry.clone(),
+    )
+    .await;
 
     let _ = shutdown_tx.send(true);
     let _ = sweep_handle.await;
+    if let Some(reporter) = telemetry {
+        reporter.flush().await;
+    }
     registry.close();
     maintenance.close();
 
@@ -70,6 +82,7 @@ async fn run_temporal_worker(
     config: &StorageWorkerConfig,
     maintenance: Arc<WorkspaceMaintenance>,
     registry: deadpool_postgres::Pool,
+    telemetry: Option<Arc<TelemetryReporter>>,
 ) -> Result<()> {
     let runtime = Runtime::from_current_tokio(Default::default())
         .context("failed to initialize Temporal runtime")?;
@@ -97,6 +110,7 @@ async fn run_temporal_worker(
         cleanup_batch_rows: config.table_cleanup_batch_rows,
         execution_batch_rows: config.table_execution_batch_rows,
         execution_cutover_rows: config.table_execution_cutover_rows,
+        telemetry,
     };
 
     let worker_options = WorkerOptions::new(config.temporal_task_queue.clone())

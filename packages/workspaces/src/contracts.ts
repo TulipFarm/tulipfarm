@@ -91,6 +91,7 @@ export const workspaceSetupSchema = z.object({
   id: z.uuid(),
   stage: z.enum(['reserved', 'database', 'ready', 'unavailable']),
   error: z.enum(['setup_failed', 'incompatible_version']).nullable(),
+  slug: z.string().optional(),
 });
 export type Workspace = z.infer<typeof workspaceSchema>;
 export type CreateWorkspace = z.infer<typeof createWorkspaceSchema>;

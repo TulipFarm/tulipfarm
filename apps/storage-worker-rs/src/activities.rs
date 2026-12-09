@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Instant;
 
 use deadpool_postgres::Pool;
 use temporalio_macros::activities;
@@ -8,6 +9,7 @@ use tulipfarm_tables::{
     AdvanceOutcome, CleanupResult, TableExecutionConfig, advance_table_proposal,
     run_table_cleanup_batch,
 };
+use tulipfarm_telemetry::TelemetryReporter;
 use tulipfarm_workspace_storage::{WorkspaceMaintenance, resolve_migration_credential};
 use uuid::Uuid;
 
@@ -18,6 +20,7 @@ pub struct StorageActivities {
     pub cleanup_batch_rows: usize,
     pub execution_batch_rows: usize,
     pub execution_cutover_rows: usize,
+    pub telemetry: Option<Arc<TelemetryReporter>>,
 }
 
 #[activities]
@@ -28,19 +31,47 @@ impl StorageActivities {
         _ctx: ActivityContext,
         workspace_id: String,
     ) -> Result<(), ActivityError> {
-        self.maintenance
+        let started = Instant::now();
+        let result = self
+            .maintenance
             .initialize_workspace_storage(&workspace_id)
-            .await
-            .map_err(|err| {
+            .await;
+        let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
+        match result {
+            Ok(()) => {
+                if let Some(reporter) = &self.telemetry {
+                    reporter.record_operation_duration(
+                        "workspace.storage.initialize",
+                        "ok",
+                        duration_ms,
+                    );
+                }
+                tracing::info!(
+                    operation = "workspace.storage.initialize",
+                    %workspace_id,
+                    duration_ms = started.elapsed().as_millis(),
+                    "call_succeeded"
+                );
+                Ok(())
+            }
+            Err(err) => {
+                if let Some(reporter) = &self.telemetry {
+                    reporter.record_operation_duration(
+                        "workspace.storage.initialize",
+                        "error",
+                        duration_ms,
+                    );
+                }
                 tracing::error!(
                     operation = "workspace.storage.initialize",
                     %workspace_id,
+                    duration_ms = started.elapsed().as_millis(),
                     error = %err,
                     "call_failed"
                 );
-                ActivityError::from(anyhow::Error::new(err))
-            })?;
-        Ok(())
+                Err(ActivityError::from(anyhow::Error::new(err)))
+            }
+        }
     }
 
     #[activity(name = "cleanupTableHistory")]

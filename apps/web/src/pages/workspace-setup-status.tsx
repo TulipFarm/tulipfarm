@@ -92,13 +92,21 @@ export function WorkspaceSetupStatusPage() {
     setOpening('opening');
     restoreFocus.current = true;
     try {
+      if (redirect) {
+        await navigate({ href: redirect, replace: true });
+        return;
+      }
+      const readySlug = read.state.kind === 'ready' ? read.state.data.slug : undefined;
+      if (readySlug) {
+        await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: readySlug }, replace: true });
+        return;
+      }
       const workspace = (await list()).find(item => item.id === setupId);
       if (!workspace) {
         setOpening('unavailable');
         return;
       }
-      if (redirect) await navigate({ href: redirect, replace: true });
-      else await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: workspace.slug }, replace: true });
+      await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: workspace.slug }, replace: true });
     } catch {
       setOpening('error');
     }

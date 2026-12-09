@@ -202,7 +202,7 @@ export async function rememberLastWorkspace(store: WorkspaceStore, userId: strin
 
 export async function getWorkspaceSetup(pool: Pool, userId: string, id: string) {
   const result = await pool.query(
-    `SELECT w.id, s.stage, s.error_code FROM app.workspaces w
+    `SELECT w.id, w.slug, s.stage, s.error_code FROM app.workspaces w
     JOIN app.workspace_storage s ON s.workspace_id = w.id WHERE w.id = $1 AND w.created_by = $2`,
     [id, userId],
   );
@@ -210,11 +210,12 @@ export async function getWorkspaceSetup(pool: Pool, userId: string, id: string) 
   const row = z
     .object({
       id: z.uuid(),
+      slug: z.string(),
       stage: z.enum(['reserved', 'database', 'ready', 'unavailable']),
       error_code: z.string().nullable(),
     })
     .parse(result.rows[0]);
-  return workspaceSetupSchema.parse({ id: row.id, stage: row.stage, error: row.error_code });
+  return workspaceSetupSchema.parse({ id: row.id, stage: row.stage, error: row.error_code, slug: row.slug });
 }
 
 export async function pendingWorkspaceIds(pool: Pool) {
