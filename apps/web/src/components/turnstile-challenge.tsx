@@ -55,7 +55,7 @@ export function TurnstileChallenge({
           size: 'flexible',
           responseField: false,
           retry: 'never',
-          refreshExpired: 'manual',
+          refreshExpired: action === 'public_guide' ? 'auto' : 'manual',
           refreshTimeout: 'manual',
         }}
         onSuccess={token => {

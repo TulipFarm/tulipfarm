@@ -290,6 +290,32 @@ test('signed-in login and registration use home or the requested workspace', asy
   }
 });
 
+test('signed-in hello redirects to the default workspace and preserves an incoming prompt', async () => {
+  const plain = await destination('/hello');
+  assert.equal(plain.pathname, '/acme');
+  assert.equal(plain.search, '');
+
+  workspaces = [acme, other];
+  rememberWorkspace('returning-user', other.id);
+  const prompted = await destination('/hello?prompt=Manage+my+calendar');
+  assert.equal(prompted.pathname, '/other');
+  assert.equal(prompted.searchParams.get('prompt'), 'Manage my calendar');
+
+  workspaces = [];
+  assert.equal((await destination('/hello?prompt=hey')).pathname, '/create-workspace');
+
+  session!.user.name = ' ';
+  const profile = await destination('/hello');
+  assert.equal(profile.pathname, '/complete-profile');
+  assert.equal(profile.searchParams.get('redirect'), '/');
+
+  session = null;
+  const guest = await load('/hello?prompt=hey');
+  assert.notEqual(guest._serverResult?.type, 'redirect');
+  assert.equal(guest.state.matches.at(-1)?.routeId, '/hello');
+  assert.equal(guest.state.matches.at(-1)?.status, 'success');
+});
+
 test('profile completion preserves the requested destination and exits when complete', async () => {
   session!.user.name = ' ';
   const url = await destination('/acme/settings');

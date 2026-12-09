@@ -12,7 +12,6 @@ import { ToolActivity } from '@tulipfarm/sprout/tool-activity';
 import { emptyOnboardingProfile, saveOnboardingDetailsSchema } from '@tulipfarm/workspaces/onboarding-contracts';
 import { z } from 'zod';
 import { apiOrigin } from '@/lib/auth';
-import { cachedVisitor, guideVisitor } from '@/features/auth/guide-visitor';
 import { AuthForm, SignInAvailable } from '@/features/auth/form';
 import { useQuestionDockEntry } from '@/features/chat/pending-question';
 import {
@@ -153,13 +152,13 @@ function sanitizeProfile(profile: HelloChatState['profile']): HelloChatState['pr
 
 export function HelloBusinessCard({
   ref,
-  getChallengeToken,
+  getVisitor,
   onConfirmBusiness,
   onSkip,
   onOpenAccount,
 }: {
   ref?: Ref<HelloBusinessCardHandle>;
-  getChallengeToken: () => Promise<string | null>;
+  getVisitor: () => Promise<string | null>;
   onConfirmBusiness: (business: MatchedBusiness) => void;
   onSkip: () => void;
   onOpenAccount: (workspaceName?: string) => void;
@@ -185,17 +184,6 @@ export function HelloBusinessCard({
   const dock = useQuestionDockEntry(true, { id: 'hello-business', prompt: dockPrompt });
   const visible = Boolean(dock?.active && !dock.collapsed);
 
-  const resolveVisitor = useCallback(async () => {
-    const existing = cachedVisitor();
-    if (existing) return existing;
-    try {
-      const token = await getChallengeToken();
-      return await guideVisitor(token);
-    } catch {
-      return null;
-    }
-  }, [getChallengeToken]);
-
   const runLookup = useCallback(
     async (overrideQuery?: string) => {
       const trimmed = (overrideQuery ?? query).trim();
@@ -210,7 +198,7 @@ export function HelloBusinessCard({
       setStep('lookup');
       setMatched(null);
       try {
-        const found = await lookupBusiness(trimmed, resolveVisitor);
+        const found = await lookupBusiness(trimmed, getVisitor);
         if (found) {
           setMatched(found);
           setStep('confirm');
@@ -221,7 +209,7 @@ export function HelloBusinessCard({
         setStep('not-found');
       }
     },
-    [query, resolveVisitor],
+    [query, getVisitor],
   );
 
   const expandDock = dock?.expand;

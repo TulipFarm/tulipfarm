@@ -468,7 +468,9 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
                             ? { prompt: tableHandoff.prompt }
                             : early
                               ? { prompt: early.text, autoSend: early.send, typed: true }
-                              : null;
+                              : searchIntent.prompt
+                                ? { prompt: searchIntent.prompt, typed: true }
+                                : null;
   const consumePrefill = () => {
     void navigate({
       to: '/$workspaceSlug',
@@ -552,7 +554,7 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
                 draftProjectId={project}
                 scope={draft ? scope : undefined}
                 prefill={draft ? prefill : null}
-                onPrefillApplied={prefill?.typed ? () => setEarly(null) : consumePrefill}
+                onPrefillApplied={early ? () => setEarly(null) : consumePrefill}
                 notice={
                   draft && tableHandoff ? (
                     <TableHandoffNotice handoff={tableHandoff} workspaceSlug={workspaceSlug} />

@@ -538,6 +538,27 @@ const helloRoute = createRoute({
   path: '/hello',
   component: HelloPage,
   validateSearch: helloSearch,
+  beforeLoad: async ({ location, search }) => {
+    preloadRouteCode(location.pathname);
+    const session = await loadSession();
+    if (!session) return;
+    const invitation = pendingInvitationDestination();
+    if (!session.user.name.trim())
+      throw redirect({
+        to: '/complete-profile',
+        search: { redirect: invitation ?? '/' },
+        replace: true,
+      });
+    if (invitation) throw redirect({ href: invitation, replace: true });
+    const destination = await (await loadSessionLayer()).defaultWorkspaceDestination('/', session);
+    if (destination === '/create-workspace') throw redirect({ to: '/create-workspace', replace: true });
+    throw redirect({
+      to: '/$workspaceSlug',
+      params: { workspaceSlug: destination.slice(1) },
+      ...(search.prompt ? { search: { prompt: search.prompt } } : {}),
+      replace: true,
+    });
+  },
 });
 const forgotPasswordRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -674,6 +695,7 @@ export const newChatSearch = chatScopeSearch.extend({
   skillVersion: z.coerce.number().int().positive().optional().catch(undefined),
   packageName: publicPackageName.optional().catch(undefined),
   packageVersion: publicPackageVersion.optional().catch(undefined),
+  prompt: z.string().trim().min(1).max(1000).optional().catch(undefined),
 });
 const chatRedirectRoute = createRoute({
   getParentRoute: () => rootRoute,
