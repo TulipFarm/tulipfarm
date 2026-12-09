@@ -1,5 +1,8 @@
 const shellCache = 'shell-v1';
 const shellUrl = '/';
+const shellUpdatedMessage = 'tulipfarm:shell-updated';
+const refreshShellMessage = 'tulipfarm:refresh-shell';
+const clearShellMessage = 'tulipfarm:clear-shell';
 
 self.addEventListener('install', event => {
   if (event.addRoutes)
@@ -15,6 +18,12 @@ self.addEventListener('activate', event => {
       .then(keys => Promise.all(keys.filter(key => key !== shellCache).map(key => caches.delete(key))))
       .then(() => self.clients.claim()),
   );
+});
+
+self.addEventListener('message', event => {
+  const type = event.data?.type;
+  if (type === refreshShellMessage) event.waitUntil(refreshShell());
+  if (type === clearShellMessage) event.waitUntil(caches.delete(shellCache));
 });
 
 self.addEventListener('fetch', event => {
@@ -39,7 +48,15 @@ async function refreshShell() {
     const response = await fetch(shellUrl, { cache: 'no-cache', credentials: 'same-origin' });
     if (!response.ok || response.redirected || !response.headers.get('content-type')?.includes('text/html'))
       return null;
-    await (await caches.open(shellCache)).put(shellUrl, response.clone());
+    const cache = await caches.open(shellCache);
+    const previous = await cache.match(shellUrl);
+    const nextHtml = previous ? await response.clone().text() : null;
+    const previousHtml = previous ? await previous.text() : null;
+    await cache.put(shellUrl, response.clone());
+    if (previousHtml !== null && nextHtml !== previousHtml) {
+      const clients = await self.clients.matchAll({ type: 'window' });
+      for (const client of clients) client.postMessage({ type: shellUpdatedMessage });
+    }
     return response;
   } catch {
     return null;

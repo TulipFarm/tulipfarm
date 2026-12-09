@@ -27,6 +27,7 @@ import { reportBuild } from './build-info';
 import { trackAssetLoadErrors } from './lib/asset-recovery';
 import { captureError, startAnalytics, trackPage } from './lib/analytics';
 import { AnalyticsConsent } from './components/analytics-consent';
+import { AppUpdateBanner } from './components/app-update-banner';
 
 startAnalytics();
 router.subscribe('onResolved', trackPage);
@@ -58,6 +59,7 @@ if (!rootElement) {
 
 createRoot(rootElement, { onCaughtError: captureError, onUncaughtError: captureError }).render(
   <>
+    <AppUpdateBanner />
     <RouterProvider router={router} />
     <AnalyticsConsent />
   </>,
