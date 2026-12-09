@@ -14,7 +14,13 @@ import {
   type AuthorizationTransaction,
   type HumanActor,
 } from '@tulipfarm/access';
-import { qualified, type createWorkspaceRuntime, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import {
+  afterCommit,
+  qualified,
+  type createWorkspaceRuntime,
+  commonCompatibility,
+} from '@tulipfarm/workspace-storage/runtime';
+import { trackEvent } from '@tulipfarm/observability';
 import type { Telemetry } from '@tulipfarm/memory-core/ports/runtime';
 import { knowledgeTelemetry, systemClock } from '../host-ports.ts';
 import {
@@ -582,6 +588,9 @@ export function createGitHubKnowledge({
             fingerprint,
             initialCursor(),
           ],
+        );
+        afterCommit(tx.client, () =>
+          trackEvent('knowledge_source_added', { userId: human.userId, workspaceId }, { provider: 'github' }),
         );
         await tx.client.query(
           `INSERT INTO ${table(tx, 'github_members')} (source_id,membership_id) SELECT $1,unnest($2::uuid[])`,

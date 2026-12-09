@@ -12,7 +12,8 @@ import {
   type HumanActor,
 } from '@tulipfarm/access';
 import { FileError, requireReadableFile, type createFiles } from '@tulipfarm/files';
-import { qualified, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, qualified, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { trackEvent } from '@tulipfarm/observability';
 import { KnowledgeParseError, transientParseFailure } from '../parser.ts';
 import { parseKnowledgeDocument } from './parse-document.ts';
 import {
@@ -363,6 +364,9 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
         await tx.client.query(
           `INSERT INTO ${table(tx, 'sources')} (id,provider,account_namespace,selection,owner_membership_id) VALUES ($1,$2,$3,'local',$4)`,
           [sourceId, input.input.kind, human.membershipId, human.membershipId],
+        );
+        afterCommit(tx.client, () =>
+          trackEvent('knowledge_source_added', { userId: human.userId, workspaceId }, { provider: input.input.kind }),
         );
       }
       const original =

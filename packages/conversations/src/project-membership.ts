@@ -10,7 +10,8 @@ import {
   lockAndResolveHuman,
   uuidSchema,
 } from '@tulipfarm/access';
-import { qualified, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, qualified, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { trackEvent } from '@tulipfarm/observability';
 import type { ConversationRuntime } from './runtime.ts';
 
 const text = z
@@ -128,6 +129,9 @@ export function createProjectMembership(runtime: ConversationRuntime, compatibil
         sourceId: input.id,
         membershipIds: [actor.membershipId],
       });
+      afterCommit(tx.client, () =>
+        trackEvent('project_created', { userId: actor.userId, workspaceId }, { project_id: input.id }),
+      );
       return requireProjectAccess(tx, actor, input.id);
     });
   }

@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import { trackEvent } from '@tulipfarm/observability';
 import {
   appBuildWorkflowId,
   appNameSchema,
@@ -54,7 +55,12 @@ import {
 } from '@tulipfarm/apps/store';
 import type { AppPublisher } from '@tulipfarm/extensions';
 import { errorAttributes } from '@tulipfarm/observability';
-import { commonCompatibility, qualified, type createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
+import {
+  afterCommit,
+  commonCompatibility,
+  qualified,
+  type createWorkspaceRuntime,
+} from '@tulipfarm/workspace-storage/runtime';
 import { AccessDenied, type HumanActor } from '@tulipfarm/access';
 import {
   approveDataView,
@@ -343,6 +349,10 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
                VALUES ($1, $2, $3, $4, true, $5) ON CONFLICT (id) DO NOTHING`,
               [derivedId('app-chat', id), userId, member.membershipId, result.app.title, id],
             );
+            if (result.created)
+              afterCommit(tx.client, () =>
+                trackEvent('app_created', { userId, workspaceId }, { app_id: id, kind: result.app.kind }),
+              );
             return { app: result.app, chatId: derivedId('app-chat', id) };
           }
           throw failure('name-taken', 'Another app already uses this address');

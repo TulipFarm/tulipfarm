@@ -13,6 +13,8 @@ import {
   uuidSchema,
 } from '@tulipfarm/access';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
+import { trackEvent } from '@tulipfarm/observability';
+import { afterCommit } from '@tulipfarm/workspace-storage/runtime';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { resolveSelectedSkills, skillIdSchema } from './skills.ts';
 import {
@@ -303,6 +305,9 @@ export function createWorkspaceSkills(storage: AgentStorage) {
         await tx.client.query(
           `INSERT INTO ${relation(tx, 'tf_skill_person_grants')} (skill_id,membership_id,permission) SELECT $1,$2,unnest(ARRAY['read','use','manage'])`,
           [id, actor.membershipId],
+        );
+        afterCommit(tx.client, () =>
+          trackEvent('skill_created', { userId: actor.userId, workspaceId }, { skill_id: id }),
         );
       } else {
         await tx.client.query(

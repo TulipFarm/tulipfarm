@@ -11,8 +11,9 @@ import {
   type HumanActor,
   type SourceDependency,
 } from '@tulipfarm/access';
-import { errorAttributes, errorSite, log } from '@tulipfarm/observability';
+import { errorAttributes, errorSite, log, trackEvent } from '@tulipfarm/observability';
 import { withMaintenanceTransaction } from '@tulipfarm/workspace-storage/provisioning';
+import { afterCommit } from '@tulipfarm/workspace-storage/runtime';
 import { canonicalJson } from './canonical.ts';
 import {
   proposalManifestSchema,
@@ -340,6 +341,10 @@ export function createTablePublication(
         job.table_id,
         prepared.commit,
       ]);
+      if (!plan.before)
+        afterCommit(tx.client, () =>
+          trackEvent('table_created', { userId: manifest.requester.userId, workspaceId }, { table_id: job.table_id }),
+        );
       return 'ready' as const;
     });
   };

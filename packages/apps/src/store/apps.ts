@@ -106,7 +106,7 @@ export async function createApp(
     readonly title: string;
     readonly createdBy: MembershipId;
   },
-): Promise<AppResult<{ readonly app: AppRecord }>> {
+): Promise<AppResult<{ readonly app: AppRecord; readonly created: boolean }>> {
   const [inserted] = await rows<AppRow>(
     tx,
     `INSERT INTO ${table(tx, 'tf_apps')} (id, kind, slug, title, created_by, preview_key)
@@ -117,7 +117,7 @@ export async function createApp(
   if (!inserted) {
     const existing = await readApp(tx, input.id);
     if (existing && existing.createdBy === input.createdBy && existing.kind === input.kind)
-      return { ok: true, app: existing };
+      return { ok: true, app: existing, created: false };
     return failed('name-taken', 'Another app already uses this address');
   }
   await tx.client.query(`INSERT INTO ${table(tx, 'tf_app_drafts')} (app_id) VALUES ($1)`, [input.id]);
@@ -126,5 +126,5 @@ export async function createApp(
      VALUES ($1, 'member:' || $2::text, $2::uuid, 'edit', $2::uuid)`,
     [input.id, input.createdBy],
   );
-  return { ok: true, app: appRecord(inserted) };
+  return { ok: true, app: appRecord(inserted), created: true };
 }

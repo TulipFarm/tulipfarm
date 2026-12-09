@@ -13,7 +13,13 @@ import {
   type AuthorizationTransaction,
   type HumanActor,
 } from '@tulipfarm/access';
-import { qualified, type createWorkspaceRuntime, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import {
+  afterCommit,
+  qualified,
+  type createWorkspaceRuntime,
+  commonCompatibility,
+} from '@tulipfarm/workspace-storage/runtime';
+import { trackEvent } from '@tulipfarm/observability';
 import {
   AtlassianCorpusError,
   atlassianCorpusBindingSchema,
@@ -364,6 +370,13 @@ export function createAtlassianKnowledge({
             fingerprint,
             initialCursor(),
           ],
+        );
+        afterCommit(tx.client, () =>
+          trackEvent(
+            'knowledge_source_added',
+            { userId: human.userId, workspaceId },
+            { provider: input.selection.product },
+          ),
         );
         await tx.client.query(
           `INSERT INTO ${table(tx, 'atlassian_members')} (source_id,membership_id) SELECT $1,unnest($2::uuid[])`,

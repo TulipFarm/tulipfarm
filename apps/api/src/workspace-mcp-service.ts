@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import { z } from 'zod';
+import { trackEvent } from '@tulipfarm/observability';
 import { createConversations } from '@tulipfarm/conversations';
 import {
   AccessDenied,
@@ -373,12 +374,19 @@ export function createWorkspaceMcpApi(options: Options) {
       }
       if (auth.kind === 'secrets' || auth.kind === 'hosted') {
         await queue(workspaceId, userId, row.id, mcpDiscoveryRequestId(input.requestId));
+        if (!id)
+          trackEvent(
+            'mcp_connected',
+            { userId, workspaceId },
+            { integration_id: row.id, hosted: auth.kind === 'hosted' },
+          );
         return { kind: 'saved' as const, integration: integration(await service.status(workspaceId, userId, row.id)) };
       }
       await discovery.discover(workspaceId, userId, row.id, {
         requestId: mcpDiscoveryRequestId(input.requestId),
         expectedVersion: row.version,
       });
+      if (!id) trackEvent('mcp_connected', { userId, workspaceId }, { integration_id: row.id, hosted: false });
       return {
         kind: 'saved' as const,
         integration: await readyIntegration(workspaceId, userId, await service.status(workspaceId, userId, row.id)),
