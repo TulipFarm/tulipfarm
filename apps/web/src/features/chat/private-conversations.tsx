@@ -459,8 +459,8 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
                       ? { prompt: createTablePrompt }
                       : intent === 'create-workflow'
                         ? {
-                            prompt:
-                              'Help me create a workflow. Ask what should start it, which steps and agents it needs, and who should act. Use configured connected sources when needed. Prepare a workflow draft for my review, without saving or activating it.',
+                            prompt: 'Help me create a workflow',
+                            skill: { id: 'workflow-authoring', revision: 'latest' },
                           }
                         : workflowHandoff?.kind === 'ready'
                           ? { prompt: workflowHandoff.prompt, workflow: workflowHandoff.reference }
@@ -746,7 +746,7 @@ function ConversationDetail({
   const [skillHandoffError, setSkillHandoffError] = useState('');
   const [composerPlaceholder, setComposerPlaceholder] = useState(prefill?.placeholder);
   useEffect(() => {
-    if (!prefill || prefill.skill || prefill.autoSend) {
+    if (!prefill || (prefill.skill && !sharedChat) || prefill.autoSend) {
       appliedPrefill.current = false;
       return;
     }
@@ -825,12 +825,42 @@ function ConversationDetail({
     if (!prefill?.skill || sharedChat) return;
     const selected = prefill.skill,
       controller = new AbortController();
-    if (selected.id === 'agent-authoring' || selected.id === 'workspace-skill-authoring') {
-      skills.stage({
+    if (
+      selected.id === 'agent-authoring' ||
+      selected.id === 'workspace-skill-authoring' ||
+      selected.id === 'workflow-authoring'
+    ) {
+      const stagedSkill = {
         skillId: selected.id,
         revision: selected.revision,
-        name: selected.id === 'agent-authoring' ? 'Set up an agent for review' : 'Create a reusable skill',
-      });
+        name:
+          selected.id === 'agent-authoring'
+            ? 'Set up an agent for review'
+            : selected.id === 'workflow-authoring'
+              ? 'Draft a workflow'
+              : 'Create a reusable skill',
+      };
+      if (prefill.prompt && !text.trim()) {
+        setContent({
+          version: 1,
+          doc: {
+            type: 'doc',
+            content: [
+              {
+                type: 'paragraph',
+                content: [
+                  {
+                    type: 'composerMention',
+                    attrs: { kind: 'skill', id: stagedSkill.skillId, label: stagedSkill.name, image: null },
+                  },
+                  { type: 'text', text: ` ${prefill.prompt}` },
+                ],
+              },
+            ],
+          },
+        });
+      }
+      skills.stage(stagedSkill);
       setComposerPlaceholder(prefill.placeholder);
       if (!text.trim()) composerInput.current?.focus();
       onPrefillApplied?.();
