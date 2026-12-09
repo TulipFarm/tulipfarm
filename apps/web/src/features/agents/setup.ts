@@ -52,7 +52,7 @@ export const agentEditTabs: readonly {
     value: 'settings',
     label: 'Settings',
     description: 'Limits, technical details, archiving, and deletion.',
-    visible: capabilities => canEditAgent(capabilities),
+    visible: capabilities => canEditAgent(capabilities) || capabilities.includes('invoke'),
   },
 ];
 

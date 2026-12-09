@@ -115,7 +115,7 @@ test('sections appear only to people who can use them', () => {
   );
   assert.deepEqual(
     visibleTabs(['read', 'invoke']).map(tab => tab.label),
-    ['Triggers & Slack', 'Evals & lessons'],
+    ['Triggers & Slack', 'Evals & lessons', 'Settings'],
   );
   assert.deepEqual(
     visibleTabs([...manager, 'invoke']).map(tab => tab.label),
