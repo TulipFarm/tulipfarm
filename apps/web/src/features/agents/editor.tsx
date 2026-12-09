@@ -34,6 +34,7 @@ import { usePeople } from '@/features/models/subscription-sharing';
 import { googleApi, type GoogleAccountSummary } from '@/lib/google-workspace';
 import { apiOrigin } from '@/lib/auth';
 import { AgentBrowserSettingsSection, browserSettings, parseBrowserSites } from './browser-settings';
+import { Disclosure } from '@/components/disclosure';
 
 const responseRules = [
   {
@@ -468,6 +469,12 @@ export function AgentEditor({
       />
     </Field>
   );
+  const hasDefaults =
+    !!draft.defaultContext.trim() ||
+    !!draft.defaultGitHubRepository.trim() ||
+    !!draft.defaultTeamGitHubId.trim() ||
+    !!draft.defaultGoogleIntegrationId.trim();
+  const hasEscalation = !!draft.escalationRules.trim();
   const sections = (
     <>
       <FormSection title="Role" description="Who this agent is and the job it does.">
@@ -514,7 +521,7 @@ export function AgentEditor({
           <Textarea
             value={draft.instructions}
             maxLength={instructionLimit}
-            rows={12}
+            rows={8}
             onChange={event => update({ instructions: event.target.value })}
           />
         </Field>
@@ -552,23 +559,31 @@ export function AgentEditor({
           onChange={update}
         />
       )}
-      <FormSection
-        title="Slack trigger"
-        description="Choose which messages in attached Slack channels start this agent."
-      >
-        <ChoiceGroup
-          id="agent-slack-response"
-          type="radio"
-          layout="columns"
-          required
-          legend="When should Slack start this agent?"
-          options={responseRules}
-          value={draft.responseRule}
-          onValueChange={responseRule => update({ responseRule })}
-        />
-      </FormSection>
-      <AgentDefaultsSection workspaceId={workspaceId} draft={draft} disabled={locked} onChange={update} />
-      <AgentEscalationSection workspaceId={workspaceId} draft={draft} disabled={locked} onChange={update} />
+      <div className="grid gap-3">
+        <Disclosure title="Default context & connections" defaultOpen={hasDefaults}>
+          <AgentDefaultsSection workspaceId={workspaceId} draft={draft} disabled={locked} onChange={update} />
+        </Disclosure>
+        <Disclosure title="Escalation & human check-ins" defaultOpen={hasEscalation}>
+          <AgentEscalationSection workspaceId={workspaceId} draft={draft} disabled={locked} onChange={update} />
+        </Disclosure>
+        <Disclosure title="Slack response rule" defaultOpen={draft.responseRule === 'every-message'}>
+          <FormSection
+            title="Slack trigger"
+            description="Choose which messages in attached Slack channels start this agent."
+          >
+            <ChoiceGroup
+              id="agent-slack-response"
+              type="radio"
+              layout="columns"
+              required
+              legend="When should Slack start this agent?"
+              options={responseRules}
+              value={draft.responseRule}
+              onValueChange={responseRule => update({ responseRule })}
+            />
+          </FormSection>
+        </Disclosure>
+      </div>
     </>
   );
   const footer = (
@@ -815,22 +830,24 @@ export function AgentEditor({
         </section>
       )}
       {detail && (
-        <McpAgentPermissions
-          workspaceId={workspaceId}
-          agentId={id}
-          saveBlockedReason={
-            changedElsewhere
-              ? 'Choose which instruction text to keep first.'
-              : save.kind === 'busy'
-                ? 'Wait for the instruction save to finish.'
-                : dirty
-                  ? 'Save or discard your instruction changes first.'
-                  : save.kind === 'blocked' && !finished
-                    ? 'Check whether the instruction save went through first.'
-                    : undefined
-          }
-          changed={refresh}
-        />
+        <Disclosure title="Custom MCP permissions">
+          <McpAgentPermissions
+            workspaceId={workspaceId}
+            agentId={id}
+            saveBlockedReason={
+              changedElsewhere
+                ? 'Choose which instruction text to keep first.'
+                : save.kind === 'busy'
+                  ? 'Wait for the instruction save to finish.'
+                  : dirty
+                    ? 'Save or discard your instruction changes first.'
+                    : save.kind === 'blocked' && !finished
+                      ? 'Check whether the instruction save went through first.'
+                      : undefined
+            }
+            changed={refresh}
+          />
+        </Disclosure>
       )}
     </section>
   );

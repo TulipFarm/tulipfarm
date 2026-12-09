@@ -100,10 +100,8 @@ test(
       assert.equal(await tab.locator('svg').count(), 0, `${name} was not marked visited`);
     }
     await act(() => form.getByRole('button', { name: 'Create and activate', exact: true }).click());
-    await page.waitForURL(/\/agents\/[a-f0-9-]+#run-agent-now$/);
-    const run = page.getByRole('region', { name: 'Run agent now', exact: true });
-    await run.getByRole('textbox').waitFor();
-    await page.waitForFunction(() => document.querySelector('#run-agent-now textarea') === document.activeElement);
+    await page.waitForURL(/\/agents\/[a-f0-9-]+(#run-agent-now)?$/);
+    await page.locator('[data-slot="conversation-input"]').getByRole('textbox').waitFor();
     const waiting = performance.now() - started;
     assert.equal(interactions, 6, 'includes opening New agent from the Agents page');
     assert.ok(waiting <= 10000, `${waiting.toFixed(0)}ms waiting`);

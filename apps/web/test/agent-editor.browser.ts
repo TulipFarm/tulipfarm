@@ -105,8 +105,8 @@ test('ordinary editor retains optional family through save and uncertain retry',
           headers: { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' },
         });
       });
-      await page.goto(`${origin}/editor-proof/agents/${agentId}`);
-      await page.getByRole('button', { name: 'Single-step request', exact: true }).click();
+      await page.goto(`${origin}/editor-proof/agents/${agentId}/edit?tab=settings`);
+      await page.getByRole('button', { name: 'Single-step request test', exact: true }).click();
       await page
         .getByText('Send one request to an active version; it can use one permitted tool.', { exact: true })
         .waitFor();
@@ -257,7 +257,7 @@ test('a manager limits an agent’s browser to listed sites and preselects login
         headers: { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' },
       });
     });
-    await page.goto(`${origin}/editor-proof/agents/${agentId}`);
+    await page.goto(`${origin}/editor-proof/agents/${agentId}/edit`);
     await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
     const sites = page.getByRole('textbox', { name: /Allowed sites/ });
     assert.equal(await sites.inputValue(), 'orchid.example');

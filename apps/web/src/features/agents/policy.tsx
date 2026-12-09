@@ -26,13 +26,13 @@ import { taskLimitFields } from '../tasks/limits';
 type Api = ReturnType<typeof agentApi>;
 type Operation =
   | { kind: 'policy'; input: Parameters<Api['updatePolicy']>[1] }
-  | { kind: 'execution' | 'enrollment'; input: Parameters<Api['configure']>[1] }
+  | { kind: 'execution' | 'enrollment' | 'slackSender'; input: Parameters<Api['configure']>[1] }
   | { kind: 'data'; input: Parameters<Api['updateDataScope']>[1] };
 type Section = Operation['kind'];
 
 const sharingPermissions: readonly TeamPermission[] = ['read', 'edit', 'delete', 'invoke', 'manage'];
 
-export type PolicyParts = { notice: ReactNode; access: ReactNode; execution: ReactNode };
+export type PolicyParts = { notice: ReactNode; access: ReactNode; execution: ReactNode; slack: ReactNode };
 
 export function AgentPolicy({
   api,
@@ -61,7 +61,7 @@ export function AgentPolicy({
       {() => null}
     </AgentRead>
   );
-  if (!snapshot) return children({ notice: null, access: status, execution: status });
+  if (!snapshot) return children({ notice: null, access: status, execution: status, slack: status });
   return (
     <PolicyForm
       api={api}
@@ -129,7 +129,8 @@ function PolicyForm({
       setSubmitted(operation.kind);
       try {
         if (operation.kind === 'policy') await api.updatePolicy(id, operation.input);
-        if (operation.kind === 'execution' || operation.kind === 'enrollment') await api.configure(id, operation.input);
+        if (operation.kind === 'execution' || operation.kind === 'enrollment' || operation.kind === 'slackSender')
+          await api.configure(id, operation.input);
         if (operation.kind === 'data') await api.updateDataScope(id, operation.input);
       } catch (error) {
         setReview({ policy, reloaded: false });
@@ -144,7 +145,7 @@ function PolicyForm({
         setBase(previous => ({ ...previous, version: operation.input.version + 1, limits: operation.input.scope }));
         setDataScope(operation.input.scope);
       }
-      if (operation.kind === 'execution' || operation.kind === 'enrollment') {
+      if (operation.kind === 'execution' || operation.kind === 'enrollment' || operation.kind === 'slackSender') {
         setBase(previous => ({
           ...previous,
           version: operation.input.version + 1,
@@ -158,6 +159,9 @@ function PolicyForm({
           setTaskLimits(operation.input.taskLimits);
           setEnabled(operation.input.enabled);
         }
+        if (operation.kind === 'slackSender' && operation.input.slackSender) {
+          setSlackSender(operation.input.slackSender);
+        }
       }
       setReview(null);
     },
@@ -169,17 +173,23 @@ function PolicyForm({
       !sameAccess(personGrants, base.personGrants, grant => grant.membershipId),
     enrollment: !sameTeams(enrollment, base.enrollment),
     execution:
-      enabled !== base.enabled ||
-      taskLimitFields.some(field => taskLimits[field.key] !== base.taskLimits[field.key]) ||
-      slackSender !== base.slackSender,
+      enabled !== base.enabled || taskLimitFields.some(field => taskLimits[field.key] !== base.taskLimits[field.key]),
+    slackSender: slackSender !== base.slackSender,
     data: !sameAccess(savedScope, base.limits, limit => limit.assetId),
   };
   const unsaved = (
     <UnsavedChanges
-      dirty={dirty.ownership || dirty.enrollment || dirty.execution || dirty.data || write.state.kind === 'uncertain'}
+      dirty={
+        dirty.ownership ||
+        dirty.enrollment ||
+        dirty.execution ||
+        dirty.slackSender ||
+        dirty.data ||
+        write.state.kind === 'uncertain'
+      }
     />
   );
-  if (concealed) return children({ notice: unsaved, access: status, execution: status });
+  if (concealed) return children({ notice: unsaved, access: status, execution: status, slack: status });
 
   async function reload() {
     await refresh();
@@ -375,6 +385,47 @@ function PolicyForm({
             </div>
           </Form>
         </FormSection>
+        <FormSection
+          id="agent-data-scope"
+          title="What data it can use"
+          description="These limits bound its access. They never grant access that a caller or the agent's teams do not have."
+        >
+          <Form
+            disabled={locked}
+            onSubmit={() => {
+              setDataScope(savedScope);
+              setPendingTable(noPendingTable);
+              submit({ kind: 'data', input: { version: base.version, scope: savedScope } });
+            }}
+          >
+            <div className="grid gap-5">
+              <AgentDataScope
+                workspaceId={workspaceId}
+                teams={teams}
+                id="agent-data-table"
+                value={dataScope}
+                disabled={locked}
+                onAdd={(assetId, permissions) =>
+                  setDataScope(previous => withScopeEntry(previous, assetId, permissions))
+                }
+                onRemove={assetId => setDataScope(previous => previous.filter(item => item.assetId !== assetId))}
+                pending={pendingTable}
+                onPendingChange={setPendingTable}
+              />
+              <FormFooter
+                dirty={dirty.data}
+                note="Saving also updates the active version, so new runs use these tables. Removing a table also stops runs already in progress from using it."
+                cancel={discard(() => {
+                  setDataScope(base.limits);
+                  setPendingTable(noPendingTable);
+                })}
+                submit={save('data', 'Save data access', 'Saving data access…')}
+              >
+                {feedback('data')}
+              </FormFooter>
+            </div>
+          </Form>
+        </FormSection>
       </div>
     ),
     execution: (
@@ -382,8 +433,8 @@ function PolicyForm({
         {status}
         <FormSection
           id="agent-execution"
-          title="Execution"
-          description="Whether this agent can run, and the rows it may use."
+          title="Execution & run limits"
+          description="Control whether this agent can run and set per-run limits."
         >
           <Form
             disabled={locked}
@@ -394,7 +445,7 @@ function PolicyForm({
                   enabled,
                   limits: base.limits,
                   taskLimits,
-                  slackSender,
+                  slackSender: base.slackSender,
                   resource: '',
                   tablePermissions: [],
                 }),
@@ -433,6 +484,46 @@ function PolicyForm({
                   </Field>
                 ))}
               </div>
+              <FormFooter
+                dirty={dirty.execution}
+                cancel={discard(() => {
+                  setEnabled(base.enabled);
+                  setTaskLimits(base.taskLimits);
+                })}
+                submit={save('execution', 'Save execution settings', 'Saving execution settings…')}
+              >
+                {feedback('execution')}
+              </FormFooter>
+            </div>
+          </Form>
+        </FormSection>
+      </div>
+    ),
+    slack: (
+      <div className="grid gap-4">
+        {status}
+        <FormSection
+          id="agent-slack-identity"
+          title="Slack posting identity"
+          description="Choose whether Slack messages appear from the TulipFarm app or your personal account."
+        >
+          <Form
+            disabled={locked}
+            onSubmit={() =>
+              submit({
+                kind: 'slackSender',
+                input: executionInput(base, {
+                  enabled: base.enabled,
+                  limits: base.limits,
+                  taskLimits: base.taskLimits,
+                  slackSender,
+                  resource: '',
+                  tablePermissions: [],
+                }),
+              })
+            }
+          >
+            <div className="grid gap-5">
               <Field
                 id="agent-slack-sender"
                 label="Post Slack messages as"
@@ -455,56 +546,11 @@ function PolicyForm({
                 </Select>
               </Field>
               <FormFooter
-                dirty={dirty.execution}
-                cancel={discard(() => {
-                  setEnabled(base.enabled);
-                  setTaskLimits(base.taskLimits);
-                  setSlackSender(base.slackSender);
-                })}
-                submit={save('execution', 'Save execution settings', 'Saving execution settings…')}
+                dirty={dirty.slackSender}
+                cancel={discard(() => setSlackSender(base.slackSender))}
+                submit={save('slackSender', 'Save Slack identity', 'Saving Slack identity…')}
               >
-                {feedback('execution')}
-              </FormFooter>
-            </div>
-          </Form>
-        </FormSection>
-        <FormSection
-          id="agent-data-scope"
-          title="What data it can use"
-          description="These limits bound its access. They never grant access that a caller or the agent's teams do not have."
-        >
-          <Form
-            disabled={locked}
-            onSubmit={() => {
-              setDataScope(savedScope);
-              setPendingTable(noPendingTable);
-              submit({ kind: 'data', input: { version: base.version, scope: savedScope } });
-            }}
-          >
-            <div className="grid gap-5">
-              <AgentDataScope
-                workspaceId={workspaceId}
-                teams={teams}
-                id="agent-data-table"
-                value={dataScope}
-                disabled={locked}
-                onAdd={(assetId, permissions) =>
-                  setDataScope(previous => withScopeEntry(previous, assetId, permissions))
-                }
-                onRemove={assetId => setDataScope(previous => previous.filter(item => item.assetId !== assetId))}
-                pending={pendingTable}
-                onPendingChange={setPendingTable}
-              />
-              <FormFooter
-                dirty={dirty.data}
-                note="Saving also updates the active version, so new runs use these tables. Removing a table also stops runs already in progress from using it."
-                cancel={discard(() => {
-                  setDataScope(base.limits);
-                  setPendingTable(noPendingTable);
-                })}
-                submit={save('data', 'Save data access', 'Saving data access…')}
-              >
-                {feedback('data')}
+                {feedback('slackSender')}
               </FormFooter>
             </div>
           </Form>

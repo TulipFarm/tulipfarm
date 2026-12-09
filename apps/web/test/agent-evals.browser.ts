@@ -219,8 +219,8 @@ test('agent evals in the real app', { timeout: 240_000 }, async t => {
         }
         await route.fulfill({ status, json });
       });
-      await page.goto(`${origin}/acme/agents/${id}?tab=${tab}`);
-      await page.getByRole('tab', { name: 'Overview', exact: true }).waitFor();
+      await page.goto(`${origin}/acme/agents/${id}/edit?tab=${tab}`);
+      await page.getByRole('tab', { name: 'Instructions', exact: true }).waitFor();
       return { page, errors, state };
     }
 
@@ -248,7 +248,7 @@ test('agent evals in the real app', { timeout: 240_000 }, async t => {
       await results.getByText('0/1 passed', { exact: true }).first().waitFor();
 
       await results.getByRole('button', { name: 'Use this model' }).nth(1).click();
-      await page.waitForURL(/tab=instructions/);
+      await page.waitForURL(/\/edit/);
       await page.getByRole('region', { name: 'Agent editor' }).getByText('Claude Haiku 4.5').first().waitFor();
       assert.deepEqual(errors, []);
     });

@@ -39,6 +39,7 @@ import {
   type HumanActor,
   lockAndResolveHuman,
   prefetchConversationSources,
+  requireAgentGrant,
   SourceAuthorizationUnavailable,
   warmConversationSources,
   uuidSchema,
@@ -144,6 +145,7 @@ function chatModel(latest: string | null) {
 const latestModel = `CASE WHEN t.status = 'completed' AND t.error_code ~ '^${modelFallbackCodePrefix}[a-z][a-z0-9-]*:(${stickyFallbackReasons.join('|')})(:|$)'
   THEN split_part(t.error_code, ':', 2) ELSE t.responder END`;
 const chatColumns = `id, title, title_revision AS "titleRevision", title_manual AS "titleManual", archived_at IS NOT NULL AS archived, COALESCE((to_jsonb(c)->>'is_closed')::boolean,false) AS "isClosed",
+  (to_jsonb(c)->>'agent_id')::uuid AS "agentId",
   to_char(activity_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "activityAt",
   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"`;
 const identitySchema = z.object({ id: uuidSchema });
@@ -432,6 +434,21 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
   async function activeProject(tx: AuthorizationTransaction, actor: HumanActor, projectId: string) {
     if ((await requireProjectAccess(tx, actor, projectId)).archived) throw new ConversationConflict('project-archived');
   }
+  async function activeAgent(
+    tx: AuthorizationTransaction & { commonVersion: number },
+    actor: HumanActor,
+    agentId: string,
+  ) {
+    if (tx.commonVersion < 130) throw new StorageUnavailableError('incompatible_version');
+    await requireAgentGrant(tx, actor, agentId, 'invoke');
+    const found = await tx.client.query(
+      `SELECT 1 FROM ${table(tx, 'tf_agents')} a
+       WHERE a.id = $1 AND a.saved_revision IS NOT NULL AND a.deleted_at IS NULL AND a.archived_at IS NULL AND a.enabled
+         AND EXISTS (SELECT 1 FROM ${table(tx, 'tf_agent_activations')} v WHERE v.agent_id = a.id AND v.revoked_at IS NULL)`,
+      [agentId],
+    );
+    if (!found.rowCount) throw new ConversationConflict('agent-unavailable');
+  }
 
   async function command<T>(
     tx: AuthorizationTransaction,
@@ -497,15 +514,21 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         identitySchema,
         async () => {
           if (input.projectId) await activeProject(tx, actor, input.projectId);
+          if (input.agentId) await activeAgent(tx, actor, input.agentId);
           const inserted = input.projectId
             ? await tx.client.query(
                 `INSERT INTO ${table(tx, 'tf_conversations')} (id, owner_user_id, owner_membership_id, project_id) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING RETURNING id`,
                 [input.chatId, actor.userId, actor.membershipId, input.projectId],
               )
-            : await tx.client.query(
-                `INSERT INTO ${table(tx, 'tf_conversations')} (id, owner_user_id, owner_membership_id) VALUES ($1,$2,$3) ON CONFLICT (id) DO NOTHING RETURNING id`,
-                [input.chatId, actor.userId, actor.membershipId],
-              );
+            : input.agentId
+              ? await tx.client.query(
+                  `INSERT INTO ${table(tx, 'tf_conversations')} (id, owner_user_id, owner_membership_id, agent_id) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING RETURNING id`,
+                  [input.chatId, actor.userId, actor.membershipId, input.agentId],
+                )
+              : await tx.client.query(
+                  `INSERT INTO ${table(tx, 'tf_conversations')} (id, owner_user_id, owner_membership_id) VALUES ($1,$2,$3) ON CONFLICT (id) DO NOTHING RETURNING id`,
+                  [input.chatId, actor.userId, actor.membershipId],
+                );
           if (!inserted.rowCount) {
             await owned(tx, actor, input.chatId);
             throw new ConversationConflict('identity-conflict');
@@ -1309,6 +1332,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     const input = listQuerySchema.parse(value);
     return human(workspaceId, userId, async (tx, actor) => {
       if (input.projectId) await requireProjectAccess(tx, actor, input.projectId);
+      if (input.agentId) await requireAgentGrant(tx, actor, input.agentId, 'invoke');
       const [found] = await pipelinedAll(tx.client, [
         () =>
           tx.client.query(
@@ -1317,6 +1341,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         FROM ${table(tx, 'tf_conversations')} c
         WHERE kind = 'private' AND deleted_at IS NULL AND (archived_at IS NOT NULL) = $3
         AND project_id IS NOT DISTINCT FROM $7::uuid AND ($7::uuid IS NOT NULL OR (owner_user_id = $1 AND owner_membership_id = $2))
+        AND (to_jsonb(c)->>'agent_id')::uuid IS NOT DISTINCT FROM $8::uuid
         AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_slack_default_turns')} s WHERE s.conversation_id = c.id)
         AND position(lower($4) in lower(title)) > 0
         AND ($5::timestamptz IS NULL OR (activity_at, id) < ($5::timestamptz, $6::uuid))
@@ -1329,6 +1354,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
               input.cursor?.activityAt ?? null,
               input.cursor?.id ?? null,
               input.projectId ?? null,
+              input.agentId ?? null,
             ],
           ),
         () => warmConversationSources(tx),
@@ -1602,7 +1628,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     return human(workspaceId, userId, (tx, actor) =>
       command(tx, actor, chatId, input.commandId, 'move', input, movedSchema, async () => {
         const chat = await owned(tx, actor, chatId, true, 'manage');
-        if (!chat.owner || chat.projectId) throw new ConversationConflict('move-conflict');
+        if (!chat.owner || chat.projectId || chat.agentId) throw new ConversationConflict('move-conflict');
         if (
           tx.commonVersion >= budCompatibility.minimum &&
           (await tx.client.query(`SELECT 1 FROM ${table(tx, 'tf_bud_state')} WHERE conversation_id=$1`, [chatId]))

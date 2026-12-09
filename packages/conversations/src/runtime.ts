@@ -16,6 +16,7 @@ import {
   SourceAuthorizationUnavailable,
   currentMember,
   lockAuthorization,
+  requireAgentGrant,
   uuidSchema,
   canAccessTable,
   withRemoteSourceCheckMemo,
@@ -293,6 +294,7 @@ const rootConversationSchema = z
     title_manual: z.boolean(),
     title_revision: z.number().int(),
     project_id: uuidSchema.nullable(),
+    agent_id: uuidSchema.nullable().default(null),
   })
   .optional();
 const turnSchema = z.object({
@@ -365,6 +367,7 @@ export type ConversationReply = (input: {
   previewSources?: () => SourceDependency[];
   describedHandles?: string[];
   project?: ProjectContext;
+  agent?: { id: string; name: string; instructions: string };
   compactionPolicy?: EffectiveCompactionPolicy;
   executeTool: (
     name: string,
@@ -790,7 +793,7 @@ export function createConversationExecutor(
     const chat = rootConversationSchema.parse(
       (
         await tx.client.query(
-          `SELECT owner_user_id, owner_membership_id, next_message_sequence, title_manual, title_revision, project_id AS project_id FROM ${table(tx, 'tf_conversations')} WHERE id = $1 AND kind = 'private' FOR UPDATE`,
+          `SELECT owner_user_id, owner_membership_id, next_message_sequence, title_manual, title_revision, project_id AS project_id, (to_jsonb(c)->>'agent_id')::uuid AS agent_id FROM ${table(tx, 'tf_conversations')} c WHERE id = $1 AND kind = 'private' FOR UPDATE`,
           [conversationId],
         )
       ).rows[0],
@@ -1726,6 +1729,28 @@ export function createConversationExecutor(
               ).rows,
             );
           let project: ProjectContext | undefined;
+          let agent: { id: string; name: string; instructions: string } | undefined;
+          if (chat.agent_id) {
+            await requireAgentGrant(tx, chat.requester, chat.agent_id, 'invoke');
+            const activeAgent = z
+              .object({ name: z.string(), instructions: z.string() })
+              .optional()
+              .parse(
+                (
+                  await tx.client.query(
+                    `SELECT d.definition->>'name' AS name, d.definition->>'instructions' AS instructions
+                     FROM ${table(tx, 'tf_agents')} a
+                     JOIN ${table(tx, 'tf_agent_activations')} v ON v.agent_id = a.id AND v.revoked_at IS NULL
+                     JOIN ${table(tx, 'tf_agent_definitions')} d ON d.agent_id = a.id AND d.revision = v.definition_revision
+                     WHERE a.id = $1 AND a.deleted_at IS NULL AND a.archived_at IS NULL AND a.enabled
+                     ORDER BY v.activated_at DESC NULLS LAST, v.id DESC LIMIT 1`,
+                    [chat.agent_id],
+                  )
+                ).rows[0],
+              );
+            if (!activeAgent) throw new AccessDenied();
+            agent = { id: chat.agent_id, name: activeAgent.name, instructions: activeAgent.instructions };
+          }
           if (chat.project_id) {
             const stored = (
               await tx.client.query(`SELECT project_context FROM ${table(tx, 'tf_conversation_turns')} WHERE id=$1`, [
@@ -2030,6 +2055,7 @@ export function createConversationExecutor(
             generateTitle: turn.accepted_sequence === 1 && needsGeneratedTitle(chat),
             titleRevision: chat.title_revision,
             project,
+            agent,
           };
         }),
       ),
@@ -3119,6 +3145,7 @@ export function createConversationExecutor(
             previewSources: () => mergeSources([...inheritedSources, ...fileSources]),
             describedHandles,
             ...(source.project ? { project: source.project } : {}),
+            ...(source.agent ? { agent: source.agent } : {}),
             ...(source.compactionPolicy ? { compactionPolicy: source.compactionPolicy } : {}),
           }),
         ),
