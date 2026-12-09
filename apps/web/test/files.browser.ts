@@ -353,6 +353,12 @@ test(
       const scroller = page.locator('[data-scroll-restoration-id="files-library"]');
       const offset = await scroller.evaluate(element => element.scrollTop);
       assert.ok(offset > 100, `list scrolled (${offset})`);
+      await page.evaluate(
+        () =>
+          new Promise(resolve => {
+            requestAnimationFrame(() => requestAnimationFrame(resolve));
+          }),
+      );
       await page.getByRole('link', { name: 'Region 29' }).click();
       await text('This folder is empty').waitFor();
       await page.goBack();
