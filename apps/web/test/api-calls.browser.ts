@@ -194,21 +194,23 @@ test(
     const { workspace, session } = createWorkspaceFixture({ slug: 'task-secret-qa', name: 'Task secret QA' });
     const taskId = randomUUID(),
       membershipId = randomUUID();
-    const form = (label, destinations) => ({
+    const form = (label, destinations, placement: { kind: 'bearer' } | null = { kind: 'bearer' }) => ({
       id: randomUUID(),
       status: 'waiting',
       revision: 1,
       expiresAt: '2099-10-11T00:00:00.000Z',
       purpose: `The agent needs the ${label} to read last week’s invoices.`,
       destinations,
-      fields: [{ id: 'token', label, kind: 'token', placement: { kind: 'bearer' }, options: [] }],
+      fields: [{ id: 'token', label, kind: 'token', placement, options: [] }],
       declineReason: null,
     });
     const forms = [
       secretRequestViewSchema.parse(
-        form('Billing service token', [
-          { kind: 'endpoint', value: 'http://billing.internal:8080/api/invoices', plainHttp: true },
-        ]),
+        form(
+          'Billing service token',
+          [{ kind: 'endpoint', value: 'http://billing.internal:8080/api/invoices', plainHttp: true }],
+          null,
+        ),
       ),
       secretRequestViewSchema.parse(
         form('Stripe restricted key', [{ kind: 'host', value: 'api.stripe.com', plainHttp: false }]),
@@ -308,7 +310,8 @@ test(
       await page.getByText('Provide or decline the secret request below.', { exact: true }).waitFor();
       const billing = page.getByRole('region', { name: 'The agent needs your Billing service token' }),
         stripe = page.getByRole('region', { name: 'The agent needs your Stripe restricted key' });
-      await billing.getByText('Used only for this task run, deleted when the run ends', { exact: false }).waitFor();
+      await billing.getByText('Saved to your secrets. Kept until you delete it.', { exact: true }).waitFor();
+      assert.equal(await billing.getByText('How should this be sent?', { exact: true }).count(), 0);
       await billing.getByText('Sent without encryption', { exact: true }).waitFor();
       assert.equal(await stripe.getByText('Sent without encryption', { exact: true }).count(), 0);
 
@@ -346,8 +349,9 @@ test(
         {
           fieldId: 'token',
           value: { value: 'billing-token-0123456789' },
-          lifetime: 'conversation',
-          expiresAt: answers[0].body.fields[0].expiresAt,
+          lifetime: 'saved',
+          expiresAt: null,
+          placement: { kind: 'bearer' },
         },
       ]);
       assert.equal(answers[0].body.expectedRevision, 1);

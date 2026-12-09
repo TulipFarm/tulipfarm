@@ -132,11 +132,11 @@ export function fixWorkflowPrompt(input: {
   ].join(', ');
   const extra = input.message ? ` Reported error detail: ${input.message}` : '';
   if (input.error && githubTokenErrors.has(input.error)) {
-    return `Help me fix ${details}.${extra} Read the workflow definition first. If this coding step needs a GitHub Personal Access Token (for example to fork or open pull requests on a third-party repository), use browser-assisted setup or secrets.request to help me create and save a GitHub token secret, attach it as githubSecret on the coding step, and prepare the workflow update so I can re-enable it.`;
+    return `Help me fix ${details}.${extra} Read the workflow definition first. If this coding step needs a GitHub Personal Access Token (for example to fork or open pull requests on a third-party repository), read skills.read(browser-setup) and open the pre-filled GitHub token page in the live browser panel first before calling secrets.request so I can generate and copy the token alongside the chat. Always set placement to {"kind":"bearer"} on the token field. After I provide the token, attach it as githubSecret on the coding step, prepare the workflow update so I can re-enable it, and ask if I want to share the saved secret with my team or workspace.`;
   }
-  return `Help me diagnose and fix ${details}.${extra} Inspect the workflow and the failed run, explain clearly why it failed, and walk me through the fix (using browser-assisted setup, secrets.request, integration settings, or a workflow draft update as needed) so I can get it running again.`;
+  return `Help me diagnose and fix ${details}.${extra} Inspect the workflow and the failed run, explain clearly why it failed, and walk me through the fix. If creating a token, API key, webhook, or provider setting is needed, read skills.read(browser-setup) and open the setup page in the live browser panel first before calling secrets.request (always setting placement for the provider), then ask after setup if I want to share the saved secret; otherwise use integration settings or a workflow draft update as needed so I can get it running again.`;
 }
 
 export function fixTaskPrompt(taskId: string) {
-  return `Help me diagnose and fix failed agent task ${taskId}. Check why it failed, explain the root cause clearly, and guide me through whatever setup, permission, secret, or browser-assisted step is needed to resolve it.`;
+  return `Help me diagnose and fix failed agent task ${taskId}. Check why it failed, explain the root cause clearly, and guide me through whatever setup, permission, or secret is needed. If creating a token, API key, or provider setting is needed, read skills.read(browser-setup) and start browser-assisted setup in the live browser panel first before calling secrets.request.`;
 }
