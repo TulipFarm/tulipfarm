@@ -1,5 +1,4 @@
-import type { FeatureFlag } from '@tulipfarm/config/feature-flags';
-import { isFeatureEnabled, log } from '@tulipfarm/observability';
+import { log } from '@tulipfarm/observability';
 
 const endpoint = 'https://api.typesafe.ai/v1/systemone';
 const model = 'jev-1.14.0';
@@ -83,8 +82,8 @@ export async function askDecision(
 
 const ask = askDecision;
 
-export async function decisionEnabled(flag: FeatureFlag, workspaceId: string) {
-  return Boolean(process.env.TYPESAFE_API_KEY) && (await isFeatureEnabled(flag, null, { id: workspaceId }));
+export function decisionEnabled() {
+  return Boolean(process.env.TYPESAFE_API_KEY);
 }
 
 const enabled = decisionEnabled;
@@ -351,11 +350,11 @@ export async function acceptedCompletion(evidence: string, signal?: AbortSignal)
 }
 
 export async function creationRequested(
-  workspaceId: string,
+  _workspaceId: string,
   message: string,
   kind: string,
 ): Promise<boolean | undefined> {
-  if (!(await enabled('decisions-creation-review', workspaceId))) return undefined;
+  if (!enabled()) return undefined;
   const answers = await ask(
     'creation-review',
     { latestMessage: message.slice(0, 8000), objectKind: kind },
@@ -392,28 +391,18 @@ export type ChatDecisions = {
 };
 
 export async function chatDecisions(workspaceId: string): Promise<ChatDecisions | undefined> {
-  const [preload, completion, skills, rowAndCalendar, toolGate, security] = await Promise.all([
-    enabled('decisions-tool-preload', workspaceId),
-    enabled('decisions-completion-check', workspaceId),
-    enabled('decisions-skill-preload', workspaceId),
-    enabled('decisions-row-and-calendar', workspaceId),
-    enabled('decisions-tool-gate', workspaceId),
-    enabled('decisions-security-guardrails', workspaceId),
-  ]);
-  if (!preload && !completion && !skills && !rowAndCalendar && !toolGate && !security) return undefined;
+  if (!enabled()) return undefined;
   return {
-    ...(preload ? { preloadTools } : {}),
-    ...(completion ? { acceptedCompletion } : {}),
-    ...(skills ? { preloadSkills } : {}),
-    ...(rowAndCalendar ? { rowReviewIntent, calendarTextFastPath } : {}),
-    ...(toolGate ? { gateToolCall, checkToolOutput: checkToolOutputInjection } : {}),
-    ...(security
-      ? {
-          checkInputSecurity: (text, source, signal) =>
-            checkInputSecurity({ workspaceId, text, source, enabled: true, signal }),
-          checkOutputSecurity: (text, signal) => checkOutputSecurity({ workspaceId, text, enabled: true, signal }),
-        }
-      : {}),
+    preloadTools,
+    acceptedCompletion,
+    preloadSkills,
+    rowReviewIntent,
+    calendarTextFastPath,
+    gateToolCall,
+    checkToolOutput: checkToolOutputInjection,
+    checkInputSecurity: (text, source, signal) =>
+      checkInputSecurity({ workspaceId, text, source, enabled: true, signal }),
+    checkOutputSecurity: (text, signal) => checkOutputSecurity({ workspaceId, text, enabled: true, signal }),
   };
 }
 
@@ -515,12 +504,12 @@ export async function calendarTextFastPath(
 export type TurnComplexity = 'simple' | 'standard' | 'complex';
 
 export async function classifyTurnComplexity(
-  workspaceId: string,
+  _workspaceId: string,
   request: string,
   earlier: readonly { role: string; text: string }[] = [],
   signal?: AbortSignal,
 ): Promise<TurnComplexity | undefined> {
-  if (!request.trim() || !(await enabled('decisions-model-routing', workspaceId))) return undefined;
+  if (!request.trim() || !enabled()) return undefined;
   const started = performance.now();
   const answers = await ask(
     'model-routing',
@@ -565,11 +554,11 @@ export async function classifyTurnComplexity(
 }
 
 export async function taskCompletionStatus(
-  workspaceId: string,
+  _workspaceId: string,
   text: string,
   signal?: AbortSignal,
 ): Promise<'done' | 'continue' | undefined> {
-  if (!text.trim() || !(await enabled('decisions-task-completion', workspaceId))) return undefined;
+  if (!text.trim() || !enabled()) return undefined;
   const started = performance.now();
   const answers = await ask(
     'task-completion',
@@ -626,8 +615,8 @@ const learningGatePrompts: Record<LearningGateKind, { instructions: string; yes:
   },
 };
 
-export async function worthLearning(workspaceId: string, kind: LearningGateKind, content: string): Promise<boolean> {
-  if (!(await enabled('decisions-learning-gate', workspaceId))) return true;
+export async function worthLearning(_workspaceId: string, kind: LearningGateKind, content: string): Promise<boolean> {
+  if (!enabled()) return true;
   const prompt = learningGatePrompts[kind];
   const started = performance.now();
   const answers = await ask(
@@ -664,11 +653,11 @@ export type HeartbeatEmailSummary = {
 };
 
 export async function heartbeatMatches(
-  workspaceId: string,
+  _workspaceId: string,
   instructions: string,
   email: HeartbeatEmailSummary,
 ): Promise<boolean> {
-  if (!(await enabled('decisions-heartbeat-filter', workspaceId))) return true;
+  if (!enabled()) return true;
   const started = performance.now();
   const answers = await ask(
     'heartbeat-filter',
@@ -756,7 +745,7 @@ export function recordHumanOverride(input: { kind: string; confidence?: number }
 }
 
 export function sampleDecisionDrift(
-  workspaceId: string,
+  _workspaceId: string,
   input: {
     kind: string;
     decision: boolean;
@@ -770,7 +759,7 @@ export function sampleDecisionDrift(
   if (rate <= 0 || (input.random ?? Math.random)() >= rate) return;
   void (async () => {
     try {
-      if (!(await enabled('decisions-drift-audit', workspaceId))) return;
+      if (!enabled()) return;
       const reference = await input.reference();
       if (reference === undefined) return;
       recordDecisionDrift({
@@ -955,7 +944,7 @@ export async function checkInputSecurity(input: {
   signal?: AbortSignal | undefined;
 }): Promise<SecurityVerdict> {
   if (!input.text.trim()) return 'pass';
-  if (!input.enabled && !(await enabled('decisions-security-guardrails', input.workspaceId))) return 'pass';
+  if (!input.enabled && !enabled()) return 'pass';
   const started = performance.now();
   const answers = await ask(
     'security-input',
@@ -1008,9 +997,7 @@ export async function checkOutputSecurity(input: {
   signal?: AbortSignal | undefined;
 }): Promise<OutputSecurityVerdict> {
   if (!input.text.trim()) return 'pass';
-  if (!input.enabled) {
-    if (!input.workspaceId || !(await enabled('decisions-security-guardrails', input.workspaceId))) return 'pass';
-  }
+  if (!input.enabled && (!input.workspaceId || !enabled())) return 'pass';
   if (containsSecretPattern(input.text)) {
     log('warn', 'inference', 'call_completed', {
       operation: 'decisions.security-output',
@@ -1077,7 +1064,7 @@ export async function evaluateGoalRubric(input: {
     .filter(Boolean)
     .slice(0, 8);
   if (!criteria.length || !input.output.trim()) return undefined;
-  if (!(await enabled('decisions-goal-loops', input.workspaceId))) return undefined;
+  if (!enabled()) return undefined;
   const threshold = input.threshold ?? 0.7;
   const criteriaState: Record<string, string> = {};
   const questions: Record<string, Question> = {};
@@ -1461,7 +1448,7 @@ export async function shouldGenerateRecommendations(input: {
   signal?: AbortSignal | undefined;
 }): Promise<boolean> {
   if (input.slots <= 0) return false;
-  if (!(await enabled('decisions-worker-gates', input.workspaceId))) return true;
+  if (!enabled()) return true;
   const started = performance.now();
   const serializedContext = (() => {
     try {
@@ -1510,12 +1497,12 @@ export async function shouldGenerateRecommendations(input: {
 export type CompactionMessageLike = { role: string; text: string };
 
 export async function filterCompactionMessages<T extends CompactionMessageLike>(
-  workspaceId: string,
+  _workspaceId: string,
   messages: readonly T[],
   signal?: AbortSignal,
 ): Promise<readonly T[]> {
   if (messages.length < 8) return messages;
-  if (!(await enabled('decisions-compaction-filter', workspaceId))) return messages;
+  if (!enabled()) return messages;
   const tailKeep = 4;
   const middleEnd = messages.length - tailKeep;
   const middle = messages.slice(1, middleEnd);
@@ -1565,7 +1552,7 @@ export async function rerankKnowledgePassages(input: {
   signal?: AbortSignal | undefined;
 }): Promise<Map<string, number> | undefined> {
   if (input.passages.length <= 4) return undefined;
-  if (!(await enabled('decisions-context-rerank', input.workspaceId))) return undefined;
+  if (!enabled()) return undefined;
   const candidates = input.passages.slice(0, 20);
   const started = performance.now();
   const statePassages: Record<string, string> = {};
@@ -1617,7 +1604,7 @@ export async function filterTableQueryFields<T extends TableQueryFieldCandidate>
   signal?: AbortSignal | undefined;
 }): Promise<readonly T[]> {
   if (input.fields.length <= 8) return input.fields;
-  if (!(await enabled('decisions-table-query-filter', input.workspaceId))) return input.fields;
+  if (!enabled()) return input.fields;
   const candidates = input.fields.slice(0, 32);
   const started = performance.now();
   const fieldState: Record<string, { name: string; type: string }> = {};
@@ -1678,7 +1665,7 @@ export async function judgeEvalStatusWithJev(input: {
   signal?: AbortSignal | undefined;
 }): Promise<EvalJudgeStatus | undefined> {
   if (input.payload.length > 8000) return undefined;
-  if (!(await enabled('decisions-eval-judge', input.workspaceId))) return undefined;
+  if (!enabled()) return undefined;
   const started = performance.now();
   const answers = await ask(
     'eval-status',
@@ -1724,7 +1711,7 @@ export async function judgeEvalPassWithJev(input: {
   signal?: AbortSignal | undefined;
 }): Promise<{ pass: boolean; reason: string } | undefined> {
   if (input.payload.length > 8000) return undefined;
-  if (!(await enabled('decisions-eval-judge', input.workspaceId))) return undefined;
+  if (!enabled()) return undefined;
   const started = performance.now();
   const answers = await ask(
     'eval-rubric',
