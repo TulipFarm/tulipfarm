@@ -338,23 +338,29 @@ events, undeclared properties, and values of the wrong type, then calls every
 `analytics` adapter with the user id (or `workspace:<id>` when there is no user)
 and the `workspace` group. Events carry no content, names, or email.
 
-| Event                      | Properties               | Emitted by                                           |
-| -------------------------- | ------------------------ | ---------------------------------------------------- |
-| `user_signed_up`           |                          | api, after better-auth creates the user              |
-| `workspace_created`        |                          | storage worker, when setup marks the workspace ready |
-| `member_invited`           | `resend`                 | api, when an email invitation is issued or resent    |
-| `member_joined`            |                          | api, the first time an invitation is redeemed        |
-| `conversation_started`     | `in_project`             | api, when a conversation commits                     |
-| `message_sent`             |                          | api, when a user message commits                     |
-| `agent_save_requested`     | `agent_id`, `created`    | api, when an agent save command is queued            |
-| `workflow_saved`           | `workflow_id`, `created` | api, when a workflow version commits                 |
-| `integration_connected`    | `provider`               | api, when an integration connection commits          |
-| `integration_disconnected` | `provider`               | api, when an integration is disconnected             |
-| `task_completed`           | `outcome`                | worker, on a task's terminal transition              |
+| Event                      | Properties                 | Emitted by                                           |
+| -------------------------- | -------------------------- | ---------------------------------------------------- |
+| `user_signed_up`           |                            | api, after better-auth creates the user              |
+| `workspace_created`        |                            | storage worker, when setup marks the workspace ready |
+| `member_invited`           | `resend`                   | api, when an email invitation is issued or resent    |
+| `member_joined`            |                            | api, the first time an invitation is redeemed        |
+| `conversation_started`     | `in_project`               | api, when a conversation commits                     |
+| `message_sent`             |                            | api, when a user message commits                     |
+| `agent_save_requested`     | `agent_id`, `created`      | api, when an agent save command is queued            |
+| `workflow_saved`           | `workflow_id`, `created`   | api, when a workflow version commits                 |
+| `integration_connected`    | `provider`                 | api, when an integration connection commits          |
+| `integration_disconnected` | `provider`                 | api, when an integration is disconnected             |
+| `task_completed`           | `outcome`                  | worker, on a task's terminal transition              |
+| `table_created`            | `table_id`                 | worker, when a new table definition is published     |
+| `skill_created`            | `skill_id`                 | api, when a new workspace skill commits              |
+| `app_created`              | `app_id`, `kind`           | api, when a new workspace app commits                |
+| `project_created`          | `project_id`               | api, when a new project commits                      |
+| `system_package_installed` | `installation_id`          | api or worker, when a system package completes       |
+| `mcp_connected`            | `integration_id`, `hosted` | api, when an MCP server connection is created        |
+| `knowledge_source_added`   | `provider`                 | api, when a knowledge source commits                 |
 
 Each fires after its change commits; idempotent replays fire nothing. Workspace
-renames, workflow and agent runs, knowledge sources, and social posts have no
-event yet.
+renames, workflow and agent runs, and social posts have no event yet.
 
 Two calls store profile data through the optional `ProductAnalytics.group` and
 `ProductAnalytics.person` methods. `identifyWorkspace` stores the workspace's

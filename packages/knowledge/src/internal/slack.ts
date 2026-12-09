@@ -13,7 +13,13 @@ import {
   type AuthorizationTransaction,
   type HumanActor,
 } from '@tulipfarm/access';
-import { qualified, type createWorkspaceRuntime, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import {
+  afterCommit,
+  qualified,
+  type createWorkspaceRuntime,
+  commonCompatibility,
+} from '@tulipfarm/workspace-storage/runtime';
+import { trackEvent } from '@tulipfarm/observability';
 import {
   SlackCorpusError,
   slackCorpusBindingSchema,
@@ -347,6 +353,9 @@ export function createSlackKnowledge({
             [input.commandId, c.conversationId, c.kind, c.title.slice(0, 512) || c.conversationId],
           );
         await store.source(tx, human, input.commandId, true);
+        afterCommit(tx.client, () =>
+          trackEvent('knowledge_source_added', { userId: human.userId, workspaceId }, { provider: 'slack' }),
+        );
         return dto(tx, await source(tx, input.commandId));
       },
       true,

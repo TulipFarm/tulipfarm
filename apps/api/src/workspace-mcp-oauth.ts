@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { trackEvent } from '@tulipfarm/observability';
 import { McpError, type WorkspaceMcpService } from '@tulipfarm/workspace-mcp';
 import {
   createOAuthOperations,
@@ -177,6 +178,7 @@ export function createWorkspaceMcpOAuth(
         requestId: attempt.attemptId,
         expectedVersion: integration.version,
       });
+      trackEvent('mcp_connected', { userId, workspaceId }, { integration_id: attempt.integrationId, hosted: false });
       return { workspaceId, integrationId: attempt.integrationId };
     },
   };

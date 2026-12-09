@@ -12,7 +12,8 @@ import {
 } from '@tulipfarm/access';
 import { chatAccess } from '@tulipfarm/conversations/chat-access';
 import { withMaintenanceTransaction } from '@tulipfarm/workspace-storage/provisioning';
-import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { trackEvent } from '@tulipfarm/observability';
 import { createGovernanceService } from '@tulipfarm/workspaces/governance';
 import { createTableProposals, createTableProposalDecisions } from '@tulipfarm/tables/proposals';
 import { proposalStatusSchema } from '@tulipfarm/tables/proposal-contracts';
@@ -197,7 +198,8 @@ export function createSystemPackages(options: Options) {
       updatedAt: row.updated_at.toISOString(),
     });
   }
-  async function persist(tx: Transaction, row: Row) {
+  async function persist(tx: Transaction, workspaceId: string, row: Row) {
+    const previousStatus = row.status;
     const verify = row.nodes.find(node => node.kind === 'verify');
     row.status =
       verify?.state === 'completed' && row.nodes.every(node => node.state === 'completed')
@@ -218,6 +220,10 @@ export function createSystemPackages(options: Options) {
     ).rows[0];
     row.version = z.number().parse(updated?.version);
     row.updated_at = z.date().parse(updated?.updated_at);
+    if (previousStatus !== 'completed' && row.status === 'completed')
+      afterCommit(tx.client, () =>
+        trackEvent('system_package_installed', { userId: row.user_id, workspaceId }, { installation_id: row.id }),
+      );
   }
   async function operation(tx: Transaction, row: Row, key: string, name: string) {
     return operationSchema.optional().parse(
@@ -595,7 +601,7 @@ export function createSystemPackages(options: Options) {
         for (const node of approved.nodes) {
           if (node.state === 'waiting-review') node.state = 'running';
         }
-        await persist(tx, approved);
+        await persist(tx, workspaceId, approved);
         return view(workspaceId, approved);
       },
       'write',
@@ -1455,7 +1461,7 @@ export function createSystemPackages(options: Options) {
             break;
           }
         }
-        await persist(tx, row);
+        await persist(tx, workspaceId, row);
         return view(workspaceId, row);
       },
       'write',
@@ -1519,7 +1525,7 @@ export function createSystemPackages(options: Options) {
         });
         node.state = input.decision === 'reject' ? 'blocked' : 'running';
         node.error = input.decision === 'reject' ? 'review-rejected' : null;
-        await persist(tx, row);
+        await persist(tx, workspaceId, row);
         return view(workspaceId, row);
       },
       'write',

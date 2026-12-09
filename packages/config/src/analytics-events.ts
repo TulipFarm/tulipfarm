@@ -42,6 +42,34 @@ export const analyticsEvents = {
     description: 'A task reached a terminal status. A retried task can complete again.',
     properties: { outcome: { enum: ['completed', 'failed'] } },
   },
+  table_created: {
+    description: 'A new workspace table was created.',
+    properties: { table_id: 'id' },
+  },
+  skill_created: {
+    description: 'A new workspace skill was created.',
+    properties: { skill_id: 'id' },
+  },
+  app_created: {
+    description: 'A new workspace app was created.',
+    properties: { app_id: 'id', kind: identifier },
+  },
+  project_created: {
+    description: 'A new project was created.',
+    properties: { project_id: 'id' },
+  },
+  system_package_installed: {
+    description: 'A system package installation completed.',
+    properties: { installation_id: 'id' },
+  },
+  mcp_connected: {
+    description: 'An MCP server integration was connected.',
+    properties: { integration_id: 'id', hosted: 'boolean' },
+  },
+  knowledge_source_added: {
+    description: 'A knowledge source was added to a workspace.',
+    properties: { provider: identifier },
+  },
 } as const satisfies Record<string, AnalyticsEventDefinition>;
 
 export type AnalyticsEventName = keyof typeof analyticsEvents;

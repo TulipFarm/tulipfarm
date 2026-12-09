@@ -71,3 +71,27 @@ test('profiles store the workspace name, slug and creation time, and only the em
   ]);
   assert.ok(!JSON.stringify(seen).includes('Ada@'), 'the email address is never stored');
 });
+
+test('trackEvent validates properties for creation and connection events', async t => {
+  const seen = await recorder(t);
+  const id = '11111111-1111-4111-8111-111111111111';
+  trackEvent('table_created', { userId: 'u1', workspaceId: 'w1' }, { table_id: id });
+  trackEvent('skill_created', { userId: 'u1', workspaceId: 'w1' }, { skill_id: id });
+  trackEvent('app_created', { userId: 'u1', workspaceId: 'w1' }, { app_id: id, kind: 'internal' });
+  trackEvent('project_created', { userId: 'u1', workspaceId: 'w1' }, { project_id: id });
+  trackEvent('system_package_installed', { userId: 'u1', workspaceId: 'w1' }, { installation_id: id });
+  trackEvent('mcp_connected', { userId: 'u1', workspaceId: 'w1' }, { integration_id: id, hosted: true });
+  trackEvent('knowledge_source_added', { userId: 'u1', workspaceId: 'w1' }, { provider: 'slack' });
+  assert.deepEqual(
+    seen.map(([, event]) => [event.event, event.properties]),
+    [
+      ['table_created', { table_id: id, workspace_id: 'w1' }],
+      ['skill_created', { skill_id: id, workspace_id: 'w1' }],
+      ['app_created', { app_id: id, kind: 'internal', workspace_id: 'w1' }],
+      ['project_created', { project_id: id, workspace_id: 'w1' }],
+      ['system_package_installed', { installation_id: id, workspace_id: 'w1' }],
+      ['mcp_connected', { integration_id: id, hosted: true, workspace_id: 'w1' }],
+      ['knowledge_source_added', { provider: 'slack', workspace_id: 'w1' }],
+    ],
+  );
+});
