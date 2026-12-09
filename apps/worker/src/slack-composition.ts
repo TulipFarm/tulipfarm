@@ -138,12 +138,44 @@ export async function createSlackPromptComposition(
       ? new URL(`/${encodeURIComponent(slug)}/tasks/${encodeURIComponent(key)}`, settings.webOrigin).href
       : undefined;
   };
+  const workflowLink = async (workspaceId: string, workflowId: string, runId?: string) => {
+    const slug = await workspaceSlug(workspaceId);
+    if (!slug) return undefined;
+    const url = new URL(`/${encodeURIComponent(slug)}/workflows/${encodeURIComponent(workflowId)}`, settings.webOrigin);
+    if (runId) url.searchParams.set('run', runId);
+    return url.href;
+  };
+  const fixWorkflowLink = async (
+    workspaceId: string,
+    input: { workflowId: string; runId: string; error?: string | null; stepId?: string | null },
+  ) => {
+    const slug = await workspaceSlug(workspaceId);
+    if (!slug) return undefined;
+    const url = new URL(`/${encodeURIComponent(slug)}/chats/new`, settings.webOrigin);
+    url.searchParams.set('intent', 'fix-workflow');
+    url.searchParams.set('workflowId', input.workflowId);
+    url.searchParams.set('runId', input.runId);
+    if (input.error) url.searchParams.set('error', input.error);
+    if (input.stepId) url.searchParams.set('stepId', input.stepId);
+    return url.href;
+  };
+  const fixTaskLink = async (workspaceId: string, taskId: string) => {
+    const slug = await workspaceSlug(workspaceId);
+    if (!slug) return undefined;
+    const url = new URL(`/${encodeURIComponent(slug)}/chats/new`, settings.webOrigin);
+    url.searchParams.set('intent', 'fix-task');
+    url.searchParams.set('taskId', taskId);
+    return url.href;
+  };
   const inboxSlack = createInboxSlackNotifier({
     runtime,
     appId: settings.config.appId,
     cipher: settings.cipher,
     rowLink,
     taskLink,
+    workflowLink,
+    fixWorkflowLink,
+    fixTaskLink,
   });
   const replies = createConversationExecutor(runtime);
   const installations = createSlackInstallationDiscovery(pool, runtime, settings.config.appId);

@@ -33,6 +33,7 @@ import {
   TaskReminderError,
 } from './task-reminders.ts';
 import { relation, type AgentTransaction } from './store.ts';
+import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import {
   commentAttachmentLimit,
   listRowAttachments,
@@ -155,7 +156,7 @@ export const rowAttachmentsSchema = z.object({ attachments: z.array(rowAttachmen
 
 export const rowInboxItemSchema = z.object({
   id: z.uuid(),
-  kind: z.enum(['assigned', 'waiting', 'finished', 'mention', 'reminder']),
+  kind: z.enum(['assigned', 'waiting', 'finished', 'failed', 'mention', 'reminder']),
   tableId: z.uuid(),
   tableName: z.string(),
   rowId: z.uuid(),
@@ -187,7 +188,7 @@ export const assignmentLimitsSchema = z.object({
     }),
   ),
 });
-const inboxKinds = ['assigned', 'waiting', 'finished', 'mention', 'reminder'] as const;
+const inboxKinds = ['assigned', 'waiting', 'finished', 'failed', 'mention', 'reminder'] as const;
 export const inboxSlackSchema = z.object({
   connected: z.boolean(),
   kinds: z.object(
@@ -199,7 +200,9 @@ export const inboxSlackSchema = z.object({
 });
 export type InboxSlack = z.infer<typeof inboxSlackSchema>;
 export const inboxSlackInputSchema = z.strictObject({
-  kinds: inboxSlackSchema.shape.kinds.extend({ reminder: z.boolean().optional() }).strict(),
+  kinds: inboxSlackSchema.shape.kinds
+    .extend({ reminder: z.boolean().optional(), failed: z.boolean().optional() })
+    .strict(),
 });
 
 export const assignmentLimitsInputSchema = z.strictObject({
@@ -674,7 +677,7 @@ export function createRowWork(
             tableId: row.table_id,
             tableName: row.table_name,
             rowId: row.row_id,
-            ...(row.kind === 'waiting' ? { taskId: row.source_id } : {}),
+            ...(row.kind === 'waiting' || row.kind === 'failed' ? { taskId: row.source_id } : {}),
             ...(row.kind === 'reminder' ? { reminderId: row.source_id } : {}),
             ...(row.table_id === tasksId && keys.has(row.row_id) ? { taskKey: keys.get(row.row_id) } : {}),
             summary: row.summary,
@@ -700,7 +703,15 @@ export function createRowWork(
       as(workspaceId, userId, async (tx, actor) => {
         const { kinds } = inboxSlackInputSchema.parse(value);
         const taskKeys = await taskKeysReady(tx);
-        const known = inboxKinds.filter(kind => kind !== 'reminder' || (kinds.reminder !== undefined && taskKeys));
+        const hasFailureNotifications = await relationInstalled(
+          tx.client,
+          relation(tx, 'tf_workflow_failure_notifications'),
+        );
+        const known = inboxKinds.filter(
+          kind =>
+            (kind !== 'reminder' || (kinds.reminder !== undefined && taskKeys)) &&
+            (kind !== 'failed' || (kinds.failed !== undefined && hasFailureNotifications)),
+        );
         await tx.client.query(
           `DELETE FROM ${relation(tx, 'tf_inbox_slack_muted')} WHERE membership_id=$1 AND kind=ANY($2::text[])`,
           [actor.membershipId, known],

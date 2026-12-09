@@ -295,11 +295,124 @@ const workflowInboxErrorSummaries: Record<string, string> = {
   'agent-task-failed': 'An agent step in this workflow failed and needs attention.',
 };
 
+export const CONSECUTIVE_FAILURE_PAUSE_THRESHOLD = 3;
+
 export function workflowInboxFailureSummary(error: string | null, stepMessage?: string | null): string {
   const detail = stepMessage?.trim();
   if (detail) return Array.from(detail).slice(0, 500).join('');
   if (error && Object.hasOwn(workflowInboxErrorSummaries, error)) return workflowInboxErrorSummaries[error]!;
   return error ? `Workflow run failed (${error}).` : 'Workflow run failed.';
+}
+
+async function failureNotificationsInstalled(tx: WorkflowTransaction) {
+  return Boolean(
+    (
+      await tx.client.query('SELECT to_regclass($1) IS NOT NULL AS ok', [
+        table(tx, 'tf_workflow_failure_notifications'),
+      ])
+    ).rows[0]?.ok,
+  );
+}
+
+async function resolveWorkflowFailureNotification(tx: WorkflowTransaction, workflowId: string) {
+  if (!(await failureNotificationsInstalled(tx))) return;
+  await tx.client.query(
+    `UPDATE ${table(tx, 'tf_workflow_failure_notifications')}
+     SET resolved_at=clock_timestamp(),updated_at=clock_timestamp()
+     WHERE workflow_id=$1 AND resolved_at IS NULL`,
+    [workflowId],
+  );
+}
+
+async function recordWorkflowFailure(
+  tx: WorkflowTransaction,
+  input: {
+    runId: string;
+    workflowId: string;
+    error: string;
+    stepId?: string | null;
+    stepMessage?: string | null;
+    recipientMembershipId: string | null;
+    enabled: boolean;
+  },
+) {
+  await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='failed',error=$2 WHERE id=$1`, [
+    input.runId,
+    input.error,
+  ]);
+  let autoPaused = false;
+  if (input.enabled) {
+    const recent = (
+      await tx.client.query(
+        `SELECT status FROM ${table(tx, 'tf_workflow_runs')}
+         WHERE workflow_id=$1
+           AND status IN ('completed','failed')
+           AND created_at >= COALESCE((
+             SELECT max(created_at) FROM ${table(tx, 'tf_audit_events')}
+             WHERE subject_id=$1 AND operation IN ('workflow.activate','workflow.sponsor','workflow.save')
+           ), '-infinity'::timestamptz)
+         ORDER BY created_at DESC,id DESC
+         LIMIT $2`,
+        [input.workflowId, CONSECUTIVE_FAILURE_PAUSE_THRESHOLD],
+      )
+    ).rows;
+    if (recent.length >= CONSECUTIVE_FAILURE_PAUSE_THRESHOLD && recent.every(row => row.status === 'failed')) {
+      await disableAutomatically(tx, input.workflowId, 'workflow.disable.consecutive-failures');
+      autoPaused = true;
+    }
+  }
+  if (!(await failureNotificationsInstalled(tx))) return;
+  const signature = `${input.stepId ?? ''}:${input.error}`;
+  const summary = workflowInboxFailureSummary(input.error, input.stepMessage);
+  const existing = (
+    await tx.client.query(
+      `SELECT error_signature,resolved_at FROM ${table(tx, 'tf_workflow_failure_notifications')} WHERE workflow_id=$1 FOR UPDATE`,
+      [input.workflowId],
+    )
+  ).rows[0] as { error_signature: string; resolved_at: unknown } | undefined;
+  if (existing && existing.resolved_at === null && existing.error_signature === signature) {
+    await tx.client.query(
+      `UPDATE ${table(tx, 'tf_workflow_failure_notifications')}
+       SET latest_run_id=$2,
+           summary=$3,
+           failure_count=failure_count+1,
+           auto_paused=auto_paused OR $4,
+           recipient_membership_id=COALESCE($5,recipient_membership_id),
+           updated_at=clock_timestamp()
+       WHERE workflow_id=$1`,
+      [input.workflowId, input.runId, summary, autoPaused, input.recipientMembershipId],
+    );
+    return;
+  }
+  await tx.client.query(
+    `INSERT INTO ${table(tx, 'tf_workflow_failure_notifications')}
+      (workflow_id,error_signature,error_code,step_id,summary,latest_run_id,failure_count,auto_paused,recipient_membership_id,notified_at,paused_notified_at,resolved_at,created_at,updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,NULL,NULL,NULL,clock_timestamp(),clock_timestamp())
+     ON CONFLICT (workflow_id) DO UPDATE SET
+      error_signature=EXCLUDED.error_signature,
+      error_code=EXCLUDED.error_code,
+      step_id=EXCLUDED.step_id,
+      summary=EXCLUDED.summary,
+      latest_run_id=EXCLUDED.latest_run_id,
+      failure_count=1,
+      auto_paused=EXCLUDED.auto_paused,
+      recipient_membership_id=EXCLUDED.recipient_membership_id,
+      notified_at=NULL,
+      paused_notified_at=NULL,
+      resolved_at=NULL,
+      created_at=clock_timestamp(),
+      updated_at=clock_timestamp()`,
+    [
+      input.workflowId,
+      signature,
+      input.error,
+      input.stepId ?? null,
+      summary,
+      input.runId,
+      autoPaused,
+      input.recipientMembershipId,
+    ],
+  );
 }
 
 const workflowWaitingOutputSchema = z
@@ -1064,9 +1177,14 @@ export function createWorkflows(
             }
           }
         }
+        const hasFailureNotifications = await failureNotificationsInstalled(tx);
         const failedRuns = (
           await tx.client.query(
-            `SELECT latest.id,latest."workflowId",latest."workflowName",latest.error,latest.at
+            `SELECT latest.id,latest."workflowId",latest."workflowName",latest.error,latest.at${
+              hasFailureNotifications
+                ? ',fn.failure_count AS "failureCount",fn.auto_paused AS "autoPaused",fn.step_id AS "failedStepId",fn.summary AS "notificationSummary"'
+                : ''
+            }
             FROM (
               SELECT DISTINCT ON (w.id)
                 r.id,
@@ -1081,6 +1199,7 @@ export function createWorkflows(
               WHERE ${unarchived(tx, 'w')} AND ${readableWorkflow(tx, 'w', '$1')}
               ORDER BY w.id,r.created_at DESC,r.id DESC
             ) latest
+            ${hasFailureNotifications ? `LEFT JOIN ${table(tx, 'tf_workflow_failure_notifications')} fn ON fn.workflow_id=latest."workflowId" AND fn.resolved_at IS NULL` : ''}
             WHERE latest.status='failed'${hasDismissals ? ` AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_inbox_dismissals')} d WHERE d.membership_id=$1 AND d.run_id=latest.id)` : ''}
             ORDER BY latest.at DESC,latest.id DESC LIMIT 100`,
             [actor.membershipId],
@@ -1100,6 +1219,15 @@ export function createWorkflows(
               [latest.id],
             )
           ).rows[0];
+          const stepId =
+            typeof failedStep?.step_id === 'string'
+              ? failedStep.step_id
+              : typeof latest.failedStepId === 'string'
+                ? latest.failedStepId
+                : undefined;
+          const failureCount =
+            typeof latest.failureCount === 'number' && latest.failureCount > 0 ? latest.failureCount : undefined;
+          const autoPaused = typeof latest.autoPaused === 'boolean' && latest.autoPaused ? true : undefined;
           items.push({
             id: latest.id,
             kind: 'action_required',
@@ -1107,12 +1235,17 @@ export function createWorkflows(
             workflowName:
               typeof latest.workflowName === 'string' && latest.workflowName ? latest.workflowName : 'Workflow',
             runId: latest.id,
-            ...(failedStep?.step_id ? { stepId: failedStep.step_id } : {}),
+            ...(stepId ? { stepId } : {}),
             ...(typeof latest.error === 'string' && latest.error ? { error: latest.error } : {}),
-            summary: workflowInboxFailureSummary(
-              typeof latest.error === 'string' ? latest.error : null,
-              typeof failedStep?.message === 'string' ? failedStep.message : null,
-            ),
+            summary:
+              typeof latest.notificationSummary === 'string' && latest.notificationSummary.trim()
+                ? latest.notificationSummary.trim()
+                : workflowInboxFailureSummary(
+                    typeof latest.error === 'string' ? latest.error : null,
+                    typeof failedStep?.message === 'string' ? failedStep.message : null,
+                  ),
+            ...(failureCount ? { failureCount } : {}),
+            ...(autoPaused ? { autoPaused } : {}),
             createdAt: latest.at,
           });
         }
@@ -1357,6 +1490,7 @@ export function createWorkflows(
             }
           }
         }
+        await resolveWorkflowFailureNotification(tx, id);
         await auditWorkflow(tx, actor.membershipId, 'workflow.save', id);
         afterCommit(tx.client, () =>
           trackEvent('workflow_saved', { userId: user, workspaceId }, { workflow_id: id, created: !previous }),
@@ -1540,6 +1674,7 @@ export function createWorkflows(
               )
             ).rows)
               woken.add(idSchema.parse(row.id));
+          if (enabled) await resolveWorkflowFailureNotification(tx, id);
           await auditWorkflow(
             tx,
             actor.membershipId,
@@ -3496,18 +3631,30 @@ export function createWorkflows(
           await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='completed' WHERE id=$1`, [
             work.runId,
           ]);
+          await resolveWorkflowFailureNotification(tx, idSchema.parse(raw.workflow_id));
           return { kind: 'done' };
         }
         const { step, index: ordinal } = next;
+        const failStep = async (error: string, stepMessage?: string | null): Promise<Progress> => {
+          await recordWorkflowFailure(tx, {
+            runId: work.runId,
+            workflowId: idSchema.parse(raw.workflow_id),
+            error,
+            stepId: step.id,
+            stepMessage: stepMessage ?? null,
+            recipientMembershipId:
+              typeof raw.sponsor_membership_id === 'string'
+                ? raw.sponsor_membership_id
+                : typeof raw.membership_id === 'string'
+                  ? raw.membership_id
+                  : null,
+            enabled: Boolean(raw.enabled),
+          });
+          return { kind: 'done' };
+        };
         const receipt = rows.find(row => row.step_id === step.id);
         if (step.kind === 'slack-message') {
-          const fail = async (error: string): Promise<Progress> => {
-            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='failed',error=$2 WHERE id=$1`, [
-              work.runId,
-              error,
-            ]);
-            return { kind: 'done' };
-          };
+          const fail = (error: string) => failStep(error);
           if (tx.commonVersion < 1 || !options.slackActions) return fail('slack-action-unavailable');
           try {
             z.string()
@@ -3576,11 +3723,7 @@ export function createWorkflows(
             output = runCondition(step, payloadSchema.parse(raw.input), outputs);
           } catch (error) {
             if (!(error instanceof ConditionIncomparable)) throw error;
-            await tx.client.query(
-              `UPDATE ${table(tx, 'tf_workflow_runs')} SET status='failed',error='condition-values-incomparable' WHERE id=$1`,
-              [work.runId],
-            );
-            return { kind: 'done' };
+            return failStep('condition-values-incomparable');
           }
           await tx.client.query(
             `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output) VALUES ($1,$2,$3,'completed',$4)`,
@@ -3592,13 +3735,7 @@ export function createWorkflows(
           return { kind: 'continue' };
         }
         if (step.kind === 'code') {
-          const fail = async (error: string): Promise<Progress> => {
-            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='failed',error=$2 WHERE id=$1`, [
-              work.runId,
-              error,
-            ]);
-            return { kind: 'done' };
-          };
+          const fail = (error: string) => failStep(error);
           if (!options.snippets) return fail('snippet-runner-unavailable');
           let input;
           try {
@@ -3642,13 +3779,7 @@ export function createWorkflows(
           return { kind: 'code', job };
         }
         if (step.kind === 'coding') {
-          const fail = async (error: string): Promise<Progress> => {
-            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='failed',error=$2 WHERE id=$1`, [
-              work.runId,
-              error,
-            ]);
-            return { kind: 'done' };
-          };
+          const fail = (error: string, message?: string | null) => failStep(error, message);
           if (!codingStepsAvailable) return fail('coding-runner-unavailable');
           const jobId = agentRequestId(work.runId, step.id);
           const pending: CodingWork = {
@@ -3711,7 +3842,7 @@ export function createWorkflows(
             ]);
             return { kind: 'continue' };
           }
-          if (result?.kind === 'failed') return fail(`coding-${result.error}`);
+          if (result?.kind === 'failed') return fail(`coding-${result.error}`, result.message ?? null);
           if (z.number().parse(receipt.remaining) <= 0) return fail('coding-deadline');
           if (coding?.work.jobId === jobId && coding.started && stored.data.state === 'starting') {
             await tx.client.query(
@@ -3724,13 +3855,7 @@ export function createWorkflows(
           return { kind: 'wait', seconds: stored.data.state === 'starting' ? 5 : 30 };
         }
         if (step.kind === 'agent') {
-          const fail = async (error: string): Promise<Progress> => {
-            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='failed',error=$2 WHERE id=$1`, [
-              work.runId,
-              error,
-            ]);
-            return { kind: 'done' };
-          };
+          const fail = (error: string) => failStep(error);
           if (!options.agentTasks) return fail('agent-task-runner-unavailable');
           let text: string;
           try {
@@ -3821,13 +3946,7 @@ export function createWorkflows(
           return task;
         }
         if (step.kind === 'decide') {
-          const fail = async (error: string): Promise<Progress> => {
-            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='failed',error=$2 WHERE id=$1`, [
-              work.runId,
-              error,
-            ]);
-            return { kind: 'done' };
-          };
+          const fail = (error: string) => failStep(error);
           let resolvedInput: unknown;
           try {
             resolvedInput = resolveValue(step.input, payloadSchema.parse(raw.input), outputs);
@@ -3869,13 +3988,7 @@ export function createWorkflows(
           return request;
         }
         if (step.kind === 'http') {
-          const fail = async (error: string): Promise<Progress> => {
-            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='failed',error=$2 WHERE id=$1`, [
-              work.runId,
-              error,
-            ]);
-            return { kind: 'done' };
-          };
+          const fail = (error: string) => failStep(error);
           let headers: Record<string, string>, body: string | undefined;
           try {
             headers = Object.fromEntries(
@@ -3939,6 +4052,7 @@ export function createWorkflows(
             outputs,
           );
           if (result.kind !== 'completed') {
+            if (result.kind === 'failed') return failStep(result.error);
             await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status=$2,error=$3 WHERE id=$1`, [
               work.runId,
               result.kind,
@@ -3960,11 +4074,7 @@ export function createWorkflows(
           try {
             output = transform(step, payloadSchema.parse(raw.input), outputs);
           } catch {
-            await tx.client.query(
-              `UPDATE ${table(tx, 'tf_workflow_runs')} SET status='failed',error='transform-input-invalid' WHERE id=$1`,
-              [work.runId],
-            );
-            return { kind: 'done' };
+            return failStep('transform-input-invalid');
           }
           await tx.client.query(
             `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output) VALUES ($1,$2,$3,'completed',$4)`,
@@ -3982,19 +4092,11 @@ export function createWorkflows(
             try {
               due = waitUntilInstant(resolveValue(step.at, payloadSchema.parse(raw.input), outputs));
             } catch {
-              await tx.client.query(
-                `UPDATE ${table(tx, 'tf_workflow_runs')} SET status='failed',error='wait-until-invalid' WHERE id=$1`,
-                [work.runId],
-              );
-              return { kind: 'done' };
+              return failStep('wait-until-invalid');
             }
           }
           if (due && due.getTime() - (await databaseNow(tx)).getTime() > maxWaitSeconds * 1000) {
-            await tx.client.query(
-              `UPDATE ${table(tx, 'tf_workflow_runs')} SET status='failed',error='wait-until-too-far' WHERE id=$1`,
-              [work.runId],
-            );
-            return { kind: 'done' };
+            return failStep('wait-until-too-far');
           }
           const seconds = step.kind === 'delay' ? step.seconds : step.kind === 'human' ? step.timeoutSeconds : null;
           const inserted = (
@@ -4010,11 +4112,7 @@ export function createWorkflows(
         }
         if (remaining > 0) return { kind: 'wait', seconds: Math.max(1, Math.ceil(remaining)) };
         if (step.kind === 'human') {
-          await tx.client.query(
-            `UPDATE ${table(tx, 'tf_workflow_runs')} SET status='failed',error='human-input-expired' WHERE id=$1`,
-            [work.runId],
-          );
-          return { kind: 'done' };
+          return failStep('human-input-expired');
         }
         await tx.client.query(
           `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output='null'::jsonb WHERE run_id=$1 AND step_id=$2`,

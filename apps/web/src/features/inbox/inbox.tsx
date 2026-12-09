@@ -7,7 +7,7 @@ import { TableRequestError } from '@/features/tables/request-state';
 
 const rowInboxItemSchema = z.object({
   id: z.uuid(),
-  kind: z.enum(['assigned', 'waiting', 'finished', 'mention', 'reminder']),
+  kind: z.enum(['assigned', 'waiting', 'finished', 'failed', 'mention', 'reminder']),
   tableId: z.uuid(),
   tableName: z.string(),
   rowId: z.uuid(),
@@ -28,6 +28,8 @@ const workflowInboxItemSchema = z.object({
   taskId: z.uuid().optional(),
   error: z.string().optional(),
   summary: z.string().nullable(),
+  failureCount: z.number().int().positive().optional(),
+  autoPaused: z.boolean().optional(),
   createdAt: z.string(),
 });
 

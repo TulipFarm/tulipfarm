@@ -878,7 +878,12 @@ export const statusSchema = z.enum([
   'failed',
   'skipped',
 ]);
-export const disabledReasonSchema = z.enum(['sponsor-access-lost', 'provider-backlog', 'record-field-unavailable']);
+export const disabledReasonSchema = z.enum([
+  'sponsor-access-lost',
+  'provider-backlog',
+  'record-field-unavailable',
+  'consecutive-failures',
+]);
 export type DisabledReason = z.infer<typeof disabledReasonSchema>;
 export const rowQueueSchema = z.object({
   available: z.boolean(),
@@ -1048,6 +1053,8 @@ export const workflowInboxItemSchema = z.object({
   taskId: idSchema.optional(),
   error: z.string().optional(),
   summary: z.string().nullable(),
+  failureCount: z.number().int().positive().optional(),
+  autoPaused: z.boolean().optional(),
   createdAt: z.string(),
 });
 export type WorkflowInboxItem = z.infer<typeof workflowInboxItemSchema>;

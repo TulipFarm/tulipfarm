@@ -2,6 +2,7 @@ import { DataList, DataListCell, DataListRow, DataListSecondary } from '@/compon
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { workspaceRoute, agentTaskRoute } from '@/router';
+import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
 import { Textarea } from '@tulipfarm/sprout/textarea';
@@ -495,6 +496,7 @@ function useTaskWait(workspaceId: string, task: TaskSummary) {
 }
 
 function TaskHeading({ workspaceId, task, actions }: { workspaceId: string; task: TaskSummary; actions: ReactNode }) {
+  const { workspaceSlug } = workspaceRoute.useParams();
   const identity = useTaskIdentity(workspaceId, task.id, task.agentId, task.agentLifecycle);
   const wait = useTaskWait(workspaceId, task);
   return (
@@ -533,10 +535,43 @@ function TaskHeading({ workspaceId, task, actions }: { workspaceId: string; task
           </Button>
         </div>
       )}
-      <p role="status" className="font-medium">
-        {wait.label}
-      </p>
-      {task.agentLifecycle === 'active' && <p>{wait.next}</p>}
+      {task.status === 'failed' ? (
+        <Alert variant="destructive" role="alert">
+          <AlertTitle>{wait.label}</AlertTitle>
+          <AlertDescription>
+            <div className="space-y-2">
+              <p>
+                {task.failureReason === 'authority-revoked'
+                  ? 'Agent permissions or activation changed before the run could finish.'
+                  : wait.next}
+              </p>
+              <div>
+                <Button
+                  size="sm"
+                  variant="default"
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to="/$workspaceSlug"
+                      params={{ workspaceSlug }}
+                      search={{ intent: 'fix-task', taskId: task.id }}
+                    />
+                  }
+                >
+                  Fix with Bud
+                </Button>
+              </div>
+            </div>
+          </AlertDescription>
+        </Alert>
+      ) : (
+        <>
+          <p role="status" className="font-medium">
+            {wait.label}
+          </p>
+          {task.agentLifecycle === 'active' && <p>{wait.next}</p>}
+        </>
+      )}
     </header>
   );
 }
