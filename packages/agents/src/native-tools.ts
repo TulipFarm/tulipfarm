@@ -96,6 +96,59 @@ function draftArguments(value: unknown, context?: AgentDraftContext) {
   }
   return { ...value, input };
 }
+const browserActTopKeys = new Set(['activity', 'folderId', 'folderName']);
+function cleanBrowserAct(value: Record<string, unknown>) {
+  const next = { ...value };
+  for (const key of ['folderId', 'folderName']) if (next[key] === null) delete next[key];
+  if (object(next.action)) {
+    const inner = { ...next.action };
+    if (inner.submit === null) delete inner.submit;
+    next.action = inner;
+  }
+  return next;
+}
+function browserActArguments(value: unknown) {
+  if (!object(value)) return value;
+  if (object(value.action)) {
+    const inner = { ...value.action };
+    if (typeof inner.action !== 'string') {
+      const kind = typeof inner.type === 'string' ? inner.type : typeof inner.kind === 'string' ? inner.kind : null;
+      if (kind) {
+        delete inner.type;
+        delete inner.kind;
+        inner.action = kind;
+      }
+    }
+    return cleanBrowserAct({ ...value, action: inner });
+  }
+  if (typeof value.action === 'string' || (value.action === undefined && typeof value.url === 'string')) {
+    const top: Record<string, unknown> = {};
+    const inner: Record<string, unknown> = { action: typeof value.action === 'string' ? value.action : 'navigate' };
+    for (const [key, entry] of Object.entries(value)) {
+      if (key === 'action') continue;
+      if (browserActTopKeys.has(key)) top[key] = entry;
+      else inner[key] = entry;
+    }
+    return cleanBrowserAct({ ...top, action: inner });
+  }
+  return cleanBrowserAct(value);
+}
+function browserHandoffArguments(value: unknown) {
+  if (!object(value)) return value;
+  const next = { ...value };
+  if (next.signIn === null) delete next.signIn;
+  if (typeof next.reason === 'string') return next;
+  if (typeof next.message === 'string' && next.message.trim()) {
+    next.reason = next.message;
+    delete next.message;
+  } else if (typeof next.instruction === 'string' && next.instruction.trim()) {
+    next.reason = next.instruction;
+    delete next.instruction;
+  } else if (typeof next.signIn === 'string' && next.signIn.trim()) {
+    next.reason = `Sign in to ${next.signIn.trim()} in the browser panel.`;
+  }
+  return next;
+}
 
 function nativeTools(
   access: Parameters<typeof discoverTools>[0],
@@ -140,6 +193,8 @@ function nativeTools(
     });
     resolvers.set(name, (input, context) => {
       if (tool === 'agents.draft') input = draftArguments(input, context);
+      if (tool === 'browser.act') input = browserActArguments(input);
+      if (tool === 'browser.handoff') input = browserHandoffArguments(input);
       const fields = activityFieldsSchema.safeParse(input);
       if (!fields.success)
         return {
@@ -152,7 +207,10 @@ function nativeTools(
       if (!call.success)
         return {
           ok: false,
-          error: issues(call.error),
+          error:
+            tool === 'browser.act'
+              ? `${issues(call.error)} Use {"activity":"...","action":{"action":"navigate","url":"https://..."}} (or snapshot/click/type/press/select/scroll/back/wait).`
+              : issues(call.error),
           issues: call.error.issues.map(({ path, code }) => ({ path, code })),
         };
       if (call.data.tool === 'agents.draft' && call.data.input.setup) {

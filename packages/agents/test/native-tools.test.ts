@@ -535,3 +535,89 @@ test('invalid github_personal_propose action kind feedback keeps pull review kin
     },
   );
 });
+
+test('browser_act normalizes flat, url-only, and type/kind action shapes and hints on invalid actions', () => {
+  const catalog = nativeChatTools(undefined, false, new Set(), false, false, undefined, true);
+  const url = 'https://github.com/settings/tokens/new?scopes=public_repo&description=TulipFarm';
+  const flatNavigate = catalog.resolve({
+    id: 'c1',
+    name: 'browser_act',
+    input: { activity: 'Opening GitHub token page', action: 'navigate', url },
+    providerId: true,
+  });
+  assert.equal(flatNavigate.ok, true);
+  if (flatNavigate.ok)
+    assert.deepEqual(flatNavigate.call, { tool: 'browser.act', action: { action: 'navigate', url } });
+
+  const urlOnly = catalog.resolve({
+    id: 'c2',
+    name: 'browser_act',
+    input: { activity: 'Opening GitHub token page', url },
+    providerId: true,
+  });
+  assert.equal(urlOnly.ok, true);
+  if (urlOnly.ok) assert.deepEqual(urlOnly.call, { tool: 'browser.act', action: { action: 'navigate', url } });
+
+  const typedAction = catalog.resolve({
+    id: 'c3',
+    name: 'browser_act',
+    input: { activity: 'Opening GitHub token page', action: { type: 'navigate', url } },
+    providerId: true,
+  });
+  assert.equal(typedAction.ok, true);
+  if (typedAction.ok) assert.deepEqual(typedAction.call, { tool: 'browser.act', action: { action: 'navigate', url } });
+
+  const flatClick = catalog.resolve({
+    id: 'c4',
+    name: 'browser_act',
+    input: { activity: 'Clicking button', action: 'click', ref: 'e12', folderName: 'Exports' },
+    providerId: true,
+  });
+  assert.equal(flatClick.ok, true);
+  if (flatClick.ok)
+    assert.deepEqual(flatClick.call, {
+      tool: 'browser.act',
+      action: { action: 'click', ref: 'e12' },
+      folderName: 'Exports',
+    });
+
+  const invalid = catalog.resolve({
+    id: 'c5',
+    name: 'browser_act',
+    input: { activity: 'Opening blank page', action: { action: 'navigate', url: 'about:blank' } },
+    providerId: true,
+  });
+  assert.equal(invalid.ok, false);
+  if (!invalid.ok) assert.match(invalid.error, /"action":\{"action":"navigate","url":"https:\/\/\.\.\."\}/);
+});
+
+test('browser_handoff fills missing reason from signIn or message', () => {
+  const catalog = nativeChatTools(undefined, false, new Set(), false, false, undefined, true);
+  const signInOnly = catalog.resolve({
+    id: 'h1',
+    name: 'browser_handoff',
+    input: { activity: 'Handing off GitHub sign-in', signIn: 'github.com' },
+    providerId: true,
+  });
+  assert.equal(signInOnly.ok, true);
+  if (signInOnly.ok)
+    assert.deepEqual(signInOnly.call, {
+      tool: 'browser.handoff',
+      reason: 'Sign in to github.com in the browser panel.',
+      signIn: 'github.com',
+    });
+
+  const withMessage = catalog.resolve({
+    id: 'h2',
+    name: 'browser_handoff',
+    input: { activity: 'Handing off GitHub sign-in', message: 'Sign in and generate the token', signIn: 'github.com' },
+    providerId: true,
+  });
+  assert.equal(withMessage.ok, true);
+  if (withMessage.ok)
+    assert.deepEqual(withMessage.call, {
+      tool: 'browser.handoff',
+      reason: 'Sign in and generate the token',
+      signIn: 'github.com',
+    });
+});
