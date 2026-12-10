@@ -184,15 +184,17 @@
   .sprout-result-card:not(:has(.sprout-result-card-body, .sprout-result-card-apps))
   .sprout-result-card-action
   .sprout-button::after {
-  content: '›';
+  content: '';
   display: inline-block;
-  margin-inline-start: 2px;
-  color: var(--sprout-muted);
-  font-size: 0.875rem;
-  line-height: 1;
+  width: 5px;
+  height: 5px;
+  margin-inline-start: 4px;
+  border-inline-end: 1.5px solid var(--sprout-muted);
+  border-block-end: 1.5px solid var(--sprout-muted);
+  transform: rotate(-45deg);
   transition:
     transform var(--sprout-motion-fast) var(--sprout-motion-ease),
-    color var(--sprout-motion-fast) var(--sprout-motion-ease);
+    border-color var(--sprout-motion-fast) var(--sprout-motion-ease);
 }
 
 @media (hover: hover) {
@@ -206,8 +208,8 @@
     .sprout-result-card:not(:has(.sprout-result-card-body, .sprout-result-card-apps)):hover
     .sprout-result-card-action
     .sprout-button::after {
-    color: var(--sprout-text);
-    transform: translateX(2px);
+    border-color: var(--sprout-text);
+    transform: translateX(2px) rotate(-45deg);
   }
   .conversation-timeline
     .sprout-result-card:not(:has(.sprout-result-card-body, .sprout-result-card-apps))
@@ -301,7 +303,7 @@
     .sprout-result-card:not(:has(.sprout-result-card-body, .sprout-result-card-apps)):hover
     .sprout-result-card-action
     .sprout-button::after {
-    transform: none;
+    transform: rotate(-45deg);
   }
 }
 
