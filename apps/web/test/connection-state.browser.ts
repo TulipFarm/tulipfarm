@@ -146,6 +146,11 @@ test(
         await visit(id);
         await neutral(id);
         await page.getByRole('button', { name: `Connect ${appNames[id]}`, exact: true }).click();
+        if (id === 'jira' || id === 'confluence') {
+          const dialog = page.getByRole('dialog');
+          await dialog.waitFor();
+          await dialog.getByRole('button', { name: 'Connect Jira & Confluence', exact: true }).click();
+        }
         await page.getByRole('heading', { name: 'Provider sign-in' }).waitFor();
         await visit(id);
         await neutral(id, id === 'github' ? 'Finish connecting' : 'Connect');

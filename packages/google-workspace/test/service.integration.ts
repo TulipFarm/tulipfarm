@@ -368,3 +368,23 @@ test('one app connects alone, later apps add scopes without changing the generat
     await f.close();
   }
 });
+
+test('begin with multiple apps requests the deduplicated union of their scopes and rejects empty apps', async () => {
+  const f = await googleFixture();
+  try {
+    const { url } = await f.begin(undefined, undefined, { apps: ['gmail', 'calendar', 'drive'] });
+    const expected = [
+      ...new Set([
+        ...googleIdentityScopes,
+        ...googleAppScopes.gmail,
+        ...googleAppScopes.calendar,
+        ...googleAppScopes.drive,
+      ]),
+    ];
+    assert.deepEqual(url.searchParams.get('scope').split(' ').sort(), [...expected].sort());
+    assert.equal(url.searchParams.get('include_granted_scopes'), 'true');
+    await assert.rejects(f.begin(undefined, undefined, { apps: [] }));
+  } finally {
+    await f.close();
+  }
+});

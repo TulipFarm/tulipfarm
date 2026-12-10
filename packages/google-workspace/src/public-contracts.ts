@@ -96,6 +96,7 @@ export const googleBeginOptionsSchema = z.strictObject({
   ownership: googleOwnershipSchema.optional(),
   label: googleLabelSchema.optional(),
   newAccount: z.boolean().optional(),
+  apps: z.array(googleAppSchema).min(1).max(6).optional(),
 });
 export type GoogleBeginOptions = z.infer<typeof googleBeginOptionsSchema>;
 export const googleShareSummarySchema = z.strictObject({
