@@ -255,7 +255,7 @@ import {
 } from './browser-tools.ts';
 
 export type KnowledgeToolsFactory = (runtime: AgentStorage) => KnowledgeTools;
-export { readWorkspaceInventory } from './workspace-inventory.ts';
+export { inventoryRequestForTurns, matchedInventorySources, readWorkspaceInventory } from './workspace-inventory.ts';
 export { apiCallSources, publicSourceUrl } from './tool-sources.ts';
 
 const page = { after: z.uuid().optional(), limit: z.number().int().min(1).max(100).default(25) };

@@ -35,3 +35,7 @@ test('non-completed calls do not claim a workflow result', () => {
   assert.deepEqual(workflowResults([{ ...tool('failed'), status: 'failed' }]), []);
   assert.deepEqual(workflowResults([]), []);
 });
+
+test('workflows.list tool calls do not render workflow cards', () => {
+  assert.deepEqual(workflowResults([{ ...tool('list'), tool: 'workflows.list' }]), []);
+});

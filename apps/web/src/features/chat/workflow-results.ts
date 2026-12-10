@@ -1,7 +1,9 @@
 import type { ConversationMessage } from './conversation-api';
 
 export function workflowResults(tools: ConversationMessage['tools']) {
-  const references = tools.flatMap(tool => (tool.status === 'completed' ? (tool.workflows ?? []) : []));
+  const references = tools.flatMap(tool =>
+    tool.status === 'completed' && tool.tool !== 'workflows.list' ? (tool.workflows ?? []) : [],
+  );
   const unique = [
     ...new Map(references.map(reference => [`${reference.workflowId}:${reference.revision}`, reference])).values(),
   ];

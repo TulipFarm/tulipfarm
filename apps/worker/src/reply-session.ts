@@ -1,5 +1,5 @@
 import { AccessDenied, lockAuthorization } from '@tulipfarm/access';
-import { readWorkspaceInventory } from '@tulipfarm/agents/tools';
+import { matchedInventorySources, readWorkspaceInventory } from '@tulipfarm/agents/tools';
 import type { McpExecutionFactory, McpExecutionPort } from '@tulipfarm/agents/mcp-runtime';
 import type { SlackActionsFactory } from '@tulipfarm/agents/slack-actions';
 import { requireDraftSources } from '@tulipfarm/agents/draft-sources';
@@ -158,6 +158,7 @@ export async function beginReplySession(input: {
   requester: boolean;
   inventory: boolean;
   inventoryRead?: Promise<ConversationInventory> | undefined;
+  inventoryRequest?: ((inventory: NonNullable<Inventory>) => string) | string | undefined;
   retainedSources: readonly SourceDependency[];
   describedHandles: () => readonly string[];
   contextBytes: number;
@@ -196,7 +197,9 @@ export async function beginReplySession(input: {
 
   let requester: Requester | null = null;
   let inventory: Inventory | undefined;
+  let inventoryRead: ConversationInventory | undefined;
   let inventorySources: SourceDependency[] = [];
+  const preloadedSkillIds = new Set<string>();
   let catalog: Catalog | undefined;
   let catalogSources: SourceDependency[] = [];
   let authorizedKey: string | undefined;
@@ -224,6 +227,14 @@ export async function beginReplySession(input: {
     [...settledCalls, ...(hold?.calls ?? [])].reduce((total, call) => total + (call.milliseconds ?? 0), 0) -
     flushedMilliseconds;
 
+  const resolveInventorySources = (read: ConversationInventory | undefined): SourceDependency[] => {
+    if (!read?.inventory) return [];
+    if (input.inventoryRequest === undefined) return read.sources;
+    const request =
+      typeof input.inventoryRequest === 'function' ? input.inventoryRequest(read.inventory) : input.inventoryRequest;
+    return matchedInventorySources(read, request, [...preloadedSkillIds]);
+  };
+
   async function readInventory(tx: Tx, slackActor: Requester | null) {
     const row = (
       await tx.client.query(
@@ -232,7 +243,8 @@ export async function beginReplySession(input: {
       )
     ).rows[0];
     if (!row) throw new AccessDenied();
-    if (slackActor || row.external || row.project_id) return { inventory: undefined, sources: [] };
+    if (slackActor || row.external || row.project_id)
+      return { inventory: undefined, sources: [], itemSources: undefined };
     return readWorkspaceInventory(
       local(tx),
       fence.workspaceId,
@@ -451,7 +463,7 @@ export async function beginReplySession(input: {
     const read = readsInventory
       ? await observeChatDetail('inventory', () => readInventory(tx, slackActor))
       : input.inventory
-        ? (preread ?? { inventory: undefined, sources: [] })
+        ? (preread ?? { inventory: undefined, sources: [], itemSources: undefined })
         : undefined;
     const mcp = await observeChatDetail('catalog', () => readCatalog(tx)).catch((error: unknown) => {
       if (!(error instanceof AccessDenied)) throw error;
@@ -462,9 +474,10 @@ export async function beginReplySession(input: {
       });
       return undefined;
     });
-    const sources = mergeSources([...(mcp?.sources ?? []), ...(read?.sources ?? [])]);
+    const matchedSources = resolveInventorySources(read);
+    const sources = mergeSources([...(mcp?.sources ?? []), ...matchedSources]);
     const authorized = await observeChatDetail('authorize', () =>
-      authorize(tx, slackActor, [...input.retainedSources, ...sources], read?.sources ?? []),
+      authorize(tx, slackActor, [...input.retainedSources, ...sources], matchedSources),
     );
     const recorded = await recordModelSources(tx, 0, mergeSources([...input.retainedSources, ...sources]));
     await recoverReplyHolds(tx, fence.conversationId, chatId(0).slice(0, -1));
@@ -473,10 +486,11 @@ export async function beginReplySession(input: {
       input.contextBytes +
       Buffer.byteLength(JSON.stringify([destinations, read?.inventory ?? null, mcp?.model ?? null]));
     const opened = await openHold(tx, 0, chat, minimum, bytes);
-    return { destinations, read, mcp, authorized, recorded, opened };
+    return { destinations, read, matchedSources, mcp, authorized, recorded, opened };
   });
+  inventoryRead = started.read;
   inventory = started.read?.inventory;
-  inventorySources = started.read?.sources ?? [];
+  inventorySources = started.matchedSources;
   catalog = started.mcp?.model;
   catalogSources = started.mcp?.sources ?? [];
   authorizedKey = started.authorized;
@@ -594,6 +608,16 @@ export async function beginReplySession(input: {
       attempt =>
         meterWith(attempt, spent),
     sources: () => inventorySources,
+    addPreloadedSkills(skillIds: readonly string[]) {
+      let added = false;
+      for (const skillId of skillIds) {
+        if (!preloadedSkillIds.has(skillId)) {
+          preloadedSkillIds.add(skillId);
+          added = true;
+        }
+      }
+      if (added) inventorySources = resolveInventorySources(inventoryRead);
+    },
     leaseSignal: lease.signal,
     whileLeased: <T>(reply: Promise<T>) => lease.guard(reply),
     readWorkspaceInventory: input.inventory ? async () => inventory : undefined,
@@ -624,7 +648,7 @@ export async function beginReplySession(input: {
           await renewConversationReplyLease(tx, fence);
           const read = refreshInventory ? await readInventory(tx, slackActor) : undefined;
           const mcp = tools.some(tool => tool.startsWith('mcp.')) ? await readCatalog(tx) : undefined;
-          const nextInventorySources = read ? read.sources : inventorySources;
+          const nextInventorySources = read ? resolveInventorySources(read) : inventorySources;
           const nextCatalogSources = mcp ? mergeSources([...catalogSources, ...mcp.sources]) : catalogSources;
           const context = mergeSources([...nextCatalogSources, ...nextInventorySources]);
           const authorized = await authorize(tx, slackActor, [...sources, ...context], nextInventorySources);
@@ -632,14 +656,15 @@ export async function beginReplySession(input: {
           const flushed = await flushPlanTime(tx);
           await settleHold(tx, hold);
           const opened = await openHold(tx, step, chat, minimum, lastInputBytes);
-          return { read, mcp, nextCatalogSources, authorized, recorded, flushed, opened };
+          return { read, nextInventorySources, mcp, nextCatalogSources, authorized, recorded, flushed, opened };
         }),
       );
       lease.renewed(startedAt);
       ranTools.clear();
       if (result.read) {
+        inventoryRead = result.read;
         inventory = result.read.inventory;
-        inventorySources = result.read.sources;
+        inventorySources = result.nextInventorySources;
       }
       if (result.mcp) catalog = result.mcp.model;
       catalogSources = result.nextCatalogSources;

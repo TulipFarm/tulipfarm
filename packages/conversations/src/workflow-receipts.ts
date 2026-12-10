@@ -8,26 +8,15 @@ export async function workflowReferences(
   actor: HumanActor,
   row: { tool: string; status: string; output?: unknown; sources?: unknown },
 ) {
-  if (row.status !== 'completed' || !['workflows.list', 'workflows.read'].includes(row.tool)) return undefined;
+  if (row.status !== 'completed' || row.tool !== 'workflows.read') return undefined;
   const result = z.object({ result: z.unknown() }).safeParse(row.output);
   if (!result.success) return undefined;
-  const listed =
-    row.tool === 'workflows.list'
-      ? z
-          .object({ workflows: z.array(z.object({ id: z.uuid(), revision: z.uuid(), name: z.string() })) })
-          .safeParse(result.data.result)
-      : null;
-  const read =
-    row.tool === 'workflows.read'
-      ? z
-          .object({ workflowId: z.uuid(), revision: z.uuid(), definition: z.object({ name: z.string() }) })
-          .safeParse(result.data.result)
-      : null;
-  const references = listed?.success
-    ? listed.data.workflows.map(item => ({ workflowId: item.id, revision: item.revision, name: item.name }))
-    : read?.success
-      ? [{ workflowId: read.data.workflowId, revision: read.data.revision, name: read.data.definition.name }]
-      : [];
+  const read = z
+    .object({ workflowId: z.uuid(), revision: z.uuid(), definition: z.object({ name: z.string() }) })
+    .safeParse(result.data.result);
+  const references = read.success
+    ? [{ workflowId: read.data.workflowId, revision: read.data.revision, name: read.data.definition.name }]
+    : [];
   const allowed: z.infer<typeof workflowReferenceSchema>[] = [];
   for (const reference of references) {
     try {
