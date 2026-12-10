@@ -7,7 +7,7 @@ import type { PlanModelChoice, PlanUsage } from './model-catalog.ts';
 type PremiumRequests = NonNullable<PlanUsage['premiumRequests']>;
 
 const quotaTtlMs = 5 * 60_000;
-const quotaWaitMs = 1_500;
+const quotaWaitMs = 300;
 const maxCached = 1_000;
 
 const copilotUser = z
@@ -50,7 +50,36 @@ export function createPlanUsage(options: {
   copilotToken?: ((workspaceId: string, connectionId: string) => Promise<string>) | undefined;
   fetcher?: typeof fetch;
 }) {
-  const cache = new Map<string, { expires: number; value: Promise<PremiumRequests | null> }>();
+  type QuotaEntry = {
+    expires: number;
+    value: Promise<PremiumRequests | null>;
+    settled: boolean;
+    last: PremiumRequests | null;
+  };
+  const cache = new Map<string, QuotaEntry>();
+
+  function startFetch(
+    copilotToken: (workspaceId: string, connectionId: string) => Promise<string>,
+    workspaceId: string,
+    connectionId: string,
+    previous?: QuotaEntry,
+  ): QuotaEntry {
+    const entry: QuotaEntry = {
+      expires: Date.now() + quotaTtlMs,
+      value: Promise.resolve(null),
+      settled: previous?.settled ?? false,
+      last: previous?.last ?? null,
+    };
+    entry.value = copilotToken(workspaceId, connectionId)
+      .then(token => copilotPremiumRequests(token, options.fetcher))
+      .catch(() => null)
+      .then(result => {
+        entry.settled = true;
+        if (result !== null) entry.last = result;
+        return entry.last;
+      });
+    return entry;
+  }
 
   async function premiumRequests(
     workspaceId: string,
@@ -59,16 +88,22 @@ export function createPlanUsage(options: {
     const { copilotToken } = options;
     if (!copilotToken) return null;
     const key = `${workspaceId}:${plan.connectionId}`;
-    let entry = cache.get(key);
-    if (!entry || entry.expires <= Date.now()) {
-      const value = copilotToken(workspaceId, plan.connectionId)
-        .then(token => copilotPremiumRequests(token, options.fetcher))
-        .catch(() => null);
-      entry = { expires: Date.now() + quotaTtlMs, value };
+    const existing = cache.get(key);
+    if (!existing) {
+      const entry = startFetch(copilotToken, workspaceId, plan.connectionId);
       if (cache.size >= maxCached) cache.clear();
       cache.set(key, entry);
+      return Promise.race([entry.value, sleep(quotaWaitMs, null, { ref: false })]);
     }
-    return Promise.race([entry.value, sleep(quotaWaitMs, null, { ref: false })]);
+    if (existing.expires <= Date.now()) {
+      const stale = existing.settled ? existing.last : undefined;
+      const entry = startFetch(copilotToken, workspaceId, plan.connectionId, existing);
+      cache.set(key, entry);
+      if (stale !== undefined) return stale;
+      return Promise.race([entry.value, sleep(quotaWaitMs, null, { ref: false })]);
+    }
+    if (existing.settled) return existing.last;
+    return Promise.race([existing.value, sleep(quotaWaitMs, null, { ref: false })]);
   }
 
   const choices = async (

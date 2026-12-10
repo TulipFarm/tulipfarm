@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { registerExtension, resetExtensions } from '@tulipfarm/extensions';
 import {
   agentModelChoices,
   flaggedOffModels,
@@ -141,8 +142,47 @@ test('a plan model the catalog offers is available, but never to a specialist st
   const listed = 'chatgpt-gpt-6--1-sol';
   assert.equal(await modelFamilyEnabled(tx, 'chatgpt-luna'), true);
   assert.equal(await modelFamilyEnabled(tx, listed), true);
-  assert.ok((await modelAvailability(tx, [listed])).some(row => row.familyId === listed));
+  assert.ok((await modelAvailability(tx, { familyIds: [listed] })).some(row => row.familyId === listed));
   assert.ok(!(await modelAvailability(tx)).some(row => row.familyId === listed));
   assert.equal(await stepFamilyAvailable(tx, 'chatgpt-luna'), false);
   assert.equal(await stepFamilyAvailable(tx, 'claude-sonnet'), true);
+});
+
+test('flaggedOffModels batches via evaluateMany and precomputed flaggedOff skips re-evaluation', async t => {
+  withEnv(t, { MODEL_CATALOG: catalog });
+  t.after(resetExtensions);
+  const batchCalls: string[][] = [];
+  const singleCalls: string[] = [];
+  await registerExtension(
+    {
+      name: 'test-flag-batch',
+      register(slots) {
+        slots.flagProvider({
+          isEnabled: async flag => {
+            singleCalls.push(flag);
+            return true;
+          },
+          evaluateMany: async flags => {
+            batchCalls.push([...flags]);
+            return {
+              'anthropic-models': true,
+              'openai-models': false,
+              'openai-image-models': true,
+            };
+          },
+        });
+      },
+    },
+    { app: 'api', env: {} },
+  );
+  const flaggedOff = await flaggedOffModels('11111111-1111-4111-8111-111111111111');
+  assert.deepEqual([...flaggedOff], ['gpt-sol']);
+  assert.equal(batchCalls.length, 1);
+  assert.equal(singleCalls.length, 0);
+  assert.deepEqual(
+    (await modelAvailability(tx, { flaggedOff })).map(row => row.familyId),
+    ['claude-sonnet', 'claude-opus', 'gpt-image'],
+  );
+  assert.equal(batchCalls.length, 1);
+  assert.equal(singleCalls.length, 0);
 });

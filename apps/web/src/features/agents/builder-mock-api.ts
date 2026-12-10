@@ -216,6 +216,7 @@ if (import.meta.env.DEV && /^\/agent-builder-mock(?:\/|$)/.test(window.location.
       if (path.endsWith('/agents/sharing-candidates'))
         return Response.json({ membershipId: id, people: [], teams: [peopleTeam] });
       if (path.endsWith('/model-catalog')) return Response.json(catalog);
+      if (path.endsWith('/model-policy/rules')) return Response.json({ items: [] });
       if (path.includes('/model-policy/rules/'))
         return Response.json({
           sourceFamilyId: path.split('/').at(-1),

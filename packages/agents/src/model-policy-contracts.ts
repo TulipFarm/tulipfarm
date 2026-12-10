@@ -18,6 +18,7 @@ export const modelPolicyRuleSchema = z.object({
   editorMembershipId: uuidSchema.nullable(),
   updatedAt: z.iso.datetime().nullable(),
 });
+export const modelPolicyRuleListSchema = z.strictObject({ items: z.array(modelPolicyRuleSchema) });
 export const modelPolicyReceiptSchema = modelPolicyRuleSchema.extend({ requestId: uuidSchema });
 
 export const modelAvailabilitySchema = z.strictObject({

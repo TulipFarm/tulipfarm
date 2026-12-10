@@ -12,7 +12,7 @@ import {
   type ModelFamilyEligibility,
 } from './model-policy-contracts.ts';
 import { modelAvailabilityCommandSchema, modelAvailabilityReceiptSchema } from './model-policy-contracts.ts';
-import { modelAvailability, modelFamilyEnabled } from './model-availability.ts';
+import { flaggedOffModels, modelAvailability, modelFamilyEnabled } from './model-availability.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { activeRecommendationMembers, recordRecommendationChange } from '@tulipfarm/workspace-storage/recommendations';
 
@@ -34,20 +34,32 @@ export function createModelPolicyService(runtime: AgentStorage, eligible: ModelF
       return operation(tx, actor);
     });
   }
+  function parseRuleRow(row: unknown) {
+    const parsed = modelPolicyRuleSchema.extend({ updatedAt: z.date() }).parse(row);
+    return { ...parsed, updatedAt: parsed.updatedAt.toISOString() };
+  }
+  const ruleColumns =
+    'source_family_id AS "sourceFamilyId", target_family_id AS "targetFamilyId", revision, editor_membership_id AS "editorMembershipId", updated_at AS "updatedAt"';
   async function rule(tx: AgentTransaction, sourceFamilyId: string) {
     const row = (
       await tx.client.query(
-        `SELECT source_family_id AS "sourceFamilyId", target_family_id AS "targetFamilyId", revision, editor_membership_id AS "editorMembershipId", updated_at AS "updatedAt" FROM ${relation(tx, 'tf_model_fallback_rules')} WHERE source_family_id=$1`,
+        `SELECT ${ruleColumns} FROM ${relation(tx, 'tf_model_fallback_rules')} WHERE source_family_id=$1`,
         [sourceFamilyId],
       )
     ).rows[0];
     if (!row) return { sourceFamilyId, targetFamilyId: null, revision: 0, editorMembershipId: null, updatedAt: null };
-    const parsed = modelPolicyRuleSchema.extend({ updatedAt: z.date() }).parse(row);
-    return { ...parsed, updatedAt: parsed.updatedAt.toISOString() };
+    return parseRuleRow(row);
   }
   async function read(workspaceId: string, user: string, source: string) {
     const sourceFamilyId = modelFamilyIdSchema.parse(source);
     return authorized(workspaceId, user, false, tx => rule(tx, sourceFamilyId));
+  }
+  async function rules(workspaceId: string, user: string) {
+    return authorized(workspaceId, user, false, async tx => {
+      const rows = (await tx.client.query(`SELECT ${ruleColumns} FROM ${relation(tx, 'tf_model_fallback_rules')}`))
+        .rows;
+      return { items: rows.map(parseRuleRow) };
+    });
   }
   async function commandStatus(workspaceId: string, user: string, request: string) {
     const requestId = uuidSchema.parse(request);
@@ -107,9 +119,11 @@ export function createModelPolicyService(runtime: AgentStorage, eligible: ModelF
     });
   }
   async function availability(workspaceId: string, user: string) {
-    return authorized(workspaceId, user, false, async tx => {
+    const parsedWorkspaceId = uuidSchema.parse(workspaceId);
+    const flaggedOff = await flaggedOffModels(parsedWorkspaceId);
+    return authorized(parsedWorkspaceId, user, false, async tx => {
       return {
-        items: (await modelAvailability(tx)).map(({ familyId, enabled, revision }) => ({
+        items: (await modelAvailability(tx, { flaggedOff })).map(({ familyId, enabled, revision }) => ({
           familyId,
           enabled,
           revision,
@@ -175,5 +189,5 @@ export function createModelPolicyService(runtime: AgentStorage, eligible: ModelF
       return receipt;
     });
   }
-  return { read, save, commandStatus, availability, saveAvailability, availabilityCommandStatus };
+  return { read, rules, save, commandStatus, availability, saveAvailability, availabilityCommandStatus };
 }

@@ -311,6 +311,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
           const receipt = current.fallbackReceipts.get(path.split('/').at(-1));
           return receipt ? send(receipt) : send({ error: 'command-not-found' }, 404);
         }
+        if (path === `${base}/model-policy/rules`) return send({ items: [] });
         if (path.startsWith(`${base}/model-policy/rules/`))
           return send({
             sourceFamilyId: path.split('/').at(-1),

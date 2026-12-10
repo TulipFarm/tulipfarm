@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { RefreshingIndicator } from '@/components/read-feedback';
 import { UnsavedChanges } from '@/features/tables/feedback';
 import { TableRequestError } from '@/features/tables/request-state';
-import { useModelChanges, useModelReceipt, useModelRule } from './queries';
+import { useModelChanges, useModelReceipt, useModelRule, type useModelRules } from './queries';
 import { type modelApi, type ModelPolicyCommand, type ModelPolicyReceipt, type ModelPolicyRule } from './api';
 import { ModelRead } from './read';
 import { AccessRow, type AccessRowParts } from './availability';
@@ -36,6 +36,7 @@ export function FallbackRule({
   accessVersion,
   refreshAccess,
   row,
+  rulesRead,
 }: {
   row: AccessRowParts;
   api: ReturnType<typeof modelApi>;
@@ -48,6 +49,7 @@ export function FallbackRule({
   concealed: boolean;
   accessVersion: number;
   refreshAccess: () => Promise<void>;
+  rulesRead?: ReturnType<typeof useModelRules>;
 }) {
   const changes = useModelChanges();
   const recovery = useMemo(
@@ -94,7 +96,22 @@ export function FallbackRule({
     },
     [api, source.id, restored],
   );
-  const read = useModelRule(source.id, load, !concealed);
+  const singleRead = useModelRule(source.id, load, !concealed && !rulesRead);
+  const rulesState = rulesRead?.state;
+  const rulesRefresh = rulesRead?.refresh;
+  const batchedRead = useMemo(() => {
+    if (!rulesState || !rulesRefresh) return null;
+    if (rulesState.kind !== 'ready') return { state: rulesState, refresh: rulesRefresh };
+    const found = rulesState.data.find(item => item.sourceFamilyId === source.id) ?? {
+      sourceFamilyId: source.id,
+      targetFamilyId: null,
+      revision: 0,
+      editorMembershipId: null,
+      updatedAt: null,
+    };
+    return { state: { ...rulesState, data: found }, refresh: rulesRefresh };
+  }, [rulesState, rulesRefresh, source.id]);
+  const read = batchedRead ?? singleRead;
   useEffect(() => {
     if (read.state.kind !== 'ready' || read.state.refreshing || read.state.error) return;
     const rule = read.state.data;
@@ -122,6 +139,7 @@ export function FallbackRule({
   const refreshRule = read.refresh;
   useEffect(() => {
     if (
+      rulesRead ||
       concealed ||
       ruleAccessVersion.current === accessVersion ||
       read.state.kind === 'loading' ||
@@ -129,7 +147,7 @@ export function FallbackRule({
     )
       return;
     void refreshRule();
-  }, [concealed, accessVersion, read.state, refreshRule]);
+  }, [rulesRead, concealed, accessVersion, read.state, refreshRule]);
   const command = save.kind === 'uncertain' ? save.command : null;
   const loadReceipt = useCallback(
     async (signal: AbortSignal): Promise<ReceiptStatus> => {

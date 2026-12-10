@@ -292,9 +292,12 @@ export function registerModelCatalog(app: FastifyInstance, dependencies: ModelCa
       async request => {
         const { workspaceId } = params.parse(request.params);
         const userId = user(request);
-        const offered = dependencies.planModels
-          ? await dependencies.planModels(workspaceId, userId, planProviderNames)
-          : new Map<PlanProvider, readonly PlanModelChoice[]>();
+        const [offered, flaggedOff] = await Promise.all([
+          dependencies.planModels
+            ? dependencies.planModels(workspaceId, userId, planProviderNames)
+            : Promise.resolve(new Map<PlanProvider, readonly PlanModelChoice[]>()),
+          flaggedOffModels(workspaceId),
+        ]);
         const planModels = new Map(
           planProviderNames.flatMap(provider =>
             (offered.get(provider) ?? []).map(
@@ -315,7 +318,7 @@ export function registerModelCatalog(app: FastifyInstance, dependencies: ModelCa
             ? await dependencies.modelCatalogSnapshot(workspaceId)
             : { modelFamilyEligibility: eligible, modelFamilyResolution: resolve };
           const disabled = new Set(
-            (await modelAvailability(transaction)).filter(row => !row.enabled).map(row => row.familyId),
+            (await modelAvailability(transaction, { flaggedOff })).filter(row => !row.enabled).map(row => row.familyId),
           );
           return projectCatalog(
             workspaceId,
@@ -325,7 +328,7 @@ export function registerModelCatalog(app: FastifyInstance, dependencies: ModelCa
             snapshot.modelFamilyResolution,
             snapshot.modelFamilyPaused ?? (() => false),
             disabled,
-            await flaggedOffModels(transaction),
+            flaggedOff,
             offeredPlanModels(planModels),
           );
         });

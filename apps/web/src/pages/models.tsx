@@ -6,7 +6,7 @@ import { CpuIcon } from '@tulipfarm/icons';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { ModelsSample, StatePanel } from '@tulipfarm/sprout/state-panel';
-import { useModelMembership } from '@/features/models/queries';
+import { useModelMembership, useModelRules } from '@/features/models/queries';
 import { useModelCatalog } from '@/features/models/use-model-catalog';
 import type { ReadState } from '@/features/tables/request-state';
 import { modelApi } from '@/features/models/api';
@@ -58,9 +58,6 @@ function WorkspaceModels({ workspaceId, userId }: { workspaceId: string; userId:
     membership.state.kind === 'ready' && membership.state.refreshing,
     membership.state.kind === 'ready' && membership.state.error,
   ]);
-  const refresh = useCallback(async () => {
-    await Promise.all([catalog.refresh(), membership.refresh()]);
-  }, [catalog.refresh, membership.refresh]);
   const state: ReadState<NonNullable<typeof snapshot>> =
     catalog.state.kind !== 'ready'
       ? catalog.state
@@ -74,14 +71,18 @@ function WorkspaceModels({ workspaceId, userId }: { workspaceId: string; userId:
               error: catalog.state.error ?? membership.state.error,
             }
           : { kind: 'loading' };
-  const read = { state, refresh };
-  const concealed = read.state.kind !== 'ready';
-  const writable = read.state.kind === 'ready' && !read.state.refreshing && !read.state.error;
+  const concealed = state.kind !== 'ready';
+  const writable = state.kind === 'ready' && !state.refreshing && !state.error;
   const admin = snapshot?.membership.role === 'admin';
   const navigate = useNavigate({ from: workspaceModelsRoute.fullPath });
   const chatGptOutcome = workspaceModelsRoute.useSearch({ select: search => search.chatgpt });
   const selected: ModelSource = workspaceModelsRoute.useSearch({ select: search => search.tab ?? 'access' });
   const source: ModelSource = chatGptOutcome ? 'chatgpt' : selected;
+  const rulesRead = useModelRules(api.rules, !concealed && source === 'access');
+  const refresh = useCallback(async () => {
+    await Promise.all([catalog.refresh(), membership.refresh(), ...(source === 'access' ? [rulesRead.refresh()] : [])]);
+  }, [catalog.refresh, membership.refresh, rulesRead.refresh, source]);
+  const read = { state, refresh };
   const builtIn = (snapshot?.families ?? []).filter(family => !familyPlan(family));
   const clearChatGptOutcome = useCallback(
     () => void navigate({ search: previous => ({ ...previous, chatgpt: undefined }), replace: true }),
@@ -155,6 +156,7 @@ function WorkspaceModels({ workspaceId, userId }: { workspaceId: string; userId:
                     accessVersion={accessVersion}
                     refreshAccess={read.refresh}
                     row={row}
+                    rulesRead={rulesRead}
                   />
                 )
               }
