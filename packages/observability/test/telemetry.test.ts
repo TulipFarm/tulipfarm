@@ -1212,6 +1212,16 @@ test('error codes accept reviewed values, not arbitrary short strings', () => {
     'skill-revision-required',
     'skill-storage-unavailable',
     'credits-unavailable',
+    'needs-a-person',
+    'browser-unavailable',
+    'invalid-site',
+    'table-not-ready',
+    'table-ambiguous',
+    'folder-ambiguous',
+    'operation-policy-denied',
+    'stale-draft',
+    'draft-busy',
+    'name-taken',
   ])
     assert.equal(telemetryErrorCode(value), value);
   for (const value of ['private-user-text', 'user@example.com', 'a'.repeat(1024), 401, { code: 'access-denied' }])

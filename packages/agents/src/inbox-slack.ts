@@ -273,7 +273,7 @@ export function createInboxSlackNotifier(options: {
             FROM marked m
             JOIN ${relation(tx, 'tf_workflows')} w ON w.id=m.workflow_id
             JOIN ${relation(tx, 'tf_workflow_revisions')} rev ON rev.workflow_id=w.id AND rev.id=w.revision
-            JOIN ${relation(tx, 'tf_memberships')} ms ON ms.id=COALESCE(m.recipient_membership_id,w.sponsor_membership_id,w.membership_id) AND ms.removed_at IS NULL
+            JOIN ${relation(tx, 'tf_memberships')} ms ON ms.id=COALESCE(m.recipient_membership_id,w.sponsor_membership_id,rev.author_membership_id) AND ms.removed_at IS NULL
             JOIN ${relation(tx, 'tf_slack_identities')} s ON s.membership_id=ms.id AND s.installation_id=$1
               AND s.generation=$2 AND s.state<>'revoked'
             WHERE NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_inbox_slack_muted')} x WHERE x.membership_id=ms.id AND x.kind='failed')

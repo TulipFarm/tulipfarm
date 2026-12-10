@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -224,6 +225,11 @@ test('registry logins expose only their capability ciphertext and replay repairs
   const oldId = process.env.WORKSPACE_CONFIRMATION_KEY_ID;
   try {
     await loadPlatformBaseline(setup.platform);
+    for (const migration of ['0011_app_hostnames.sql', '0013_app_server_routes.sql']) {
+      await setup.platform.query(
+        await readFile(new URL(`../../../apps/database/migrations/${migration}`, import.meta.url), 'utf8'),
+      );
+    }
     const workspace = await setup.create();
     const credentials = ['runtime', 'migration', 'confirmation'].map(capability =>
       encryptCredential(
@@ -262,6 +268,23 @@ test('registry logins expose only their capability ciphertext and replay repairs
         await denied(client, 'UPDATE app.workspace_storage SET generation = 2');
         await denied(client, `SELECT * FROM "${workspace.names.schema}".tf_memberships`);
         await denied(client, `SET ROLE "${workspace.names.customOwner}"`);
+        if (capability === 'authoring') {
+          const appId = randomUUID();
+          const hostname = `app-${appId.slice(0, 8)}`;
+          await client.query(
+            `INSERT INTO app.app_hostnames (name, workspace_id, app_id, state) VALUES ($1, $2, $3, 'claiming') ON CONFLICT (name) DO NOTHING`,
+            [hostname, workspace.id, appId],
+          );
+          assert.equal(
+            (await client.query('SELECT state FROM app.app_hostnames WHERE name = $1', [hostname])).rows[0]?.state,
+            'claiming',
+          );
+        } else {
+          await denied(
+            client,
+            `INSERT INTO app.app_hostnames (name, workspace_id, app_id, state) VALUES ('denied-host', '${workspace.id}', '${randomUUID()}', 'claiming')`,
+          );
+        }
         if (capability === 'confirmation') {
           process.env.WORKSPACE_CONFIRMATION_KEY = keys.confirmation.toString('hex');
           process.env.WORKSPACE_CONFIRMATION_KEY_ID = 'test-v1';
