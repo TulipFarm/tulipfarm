@@ -19,6 +19,10 @@ export function useModelMembership(load: ReturnType<typeof modelApi>['membership
   return useFeatureRead({ key: modelKeys.membership(), load });
 }
 
+export function useModelRules(load: (signal: AbortSignal) => Promise<ModelPolicyRule[]>, enabled = true) {
+  return useFeatureRead({ key: modelKeys.rules(), load, enabled });
+}
+
 export function useModelRule(source: string, load: (signal: AbortSignal) => Promise<ModelPolicyRule>, enabled = true) {
   return useFeatureRead({ key: modelKeys.rule(source), load, enabled });
 }
@@ -69,7 +73,12 @@ export function useModelChanges() {
     () => ({
       policy: (source?: string) =>
         change({
-          keys: [modelKeys.catalog(), modelKeys.availability(), source ? modelKeys.rule(source) : modelKeys.rules()],
+          keys: [
+            modelKeys.catalog(),
+            modelKeys.availability(),
+            modelKeys.rules(),
+            ...(source ? [modelKeys.rule(source)] : []),
+          ],
         }),
       rejected: () => change({ keys: [modelKeys.catalog()] }),
     }),

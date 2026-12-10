@@ -13,12 +13,17 @@ import {
   type PlanProvider,
   type ServedModelCatalog,
 } from '@tulipfarm/config';
-import { isFeatureEnabled } from '@tulipfarm/observability';
+import { featureFlagsEnabled } from '@tulipfarm/observability';
 import { workspaceIdFromSchema } from '@tulipfarm/workspace-storage/runtime';
 import { relation, type AgentTransaction } from './store.ts';
 import { modelAvailabilitySchema } from './model-policy-contracts.ts';
 
-export async function modelAvailability(tx: AgentTransaction, familyIds: readonly string[] = []) {
+export async function modelAvailability(
+  tx: AgentTransaction,
+  options?: { familyIds?: readonly string[]; flaggedOff?: ReadonlySet<string> },
+) {
+  const familyIds = options?.familyIds ?? [];
+  const precomputedFlaggedOff = options?.flaggedOff;
   const rows = z
     .array(modelAvailabilitySchema.extend({ lastDisabledRevision: z.number().int().nonnegative() }))
     .parse(
@@ -29,7 +34,7 @@ export async function modelAvailability(tx: AgentTransaction, familyIds: readonl
       ).rows,
     );
   const { catalog } = readModelCatalog();
-  const flaggedOff = await flaggedOffModels(tx);
+  const flaggedOff = precomputedFlaggedOff ?? (await flaggedOffModels(tx));
   const plans = catalogPlans();
   const offered = (provider: string) => !isPlanProvider(provider) || plans.has(provider);
   const named = new Set([...catalog.models, ...catalog.imageModels].map(family => family.id));
@@ -67,18 +72,14 @@ export async function modelAvailability(tx: AgentTransaction, familyIds: readonl
   ];
 }
 
-export async function flaggedOffModels(tx: Pick<AgentTransaction, 'schema'>): Promise<Set<string>> {
+export async function flaggedOffModels(target: string | Pick<AgentTransaction, 'schema'>): Promise<Set<string>> {
+  const workspaceId = typeof target === 'string' ? target : workspaceIdFromSchema(target.schema);
   const { catalog } = readModelCatalog();
   const flagged = [...catalog.models, ...catalog.imageModels].filter(model => model.featureFlag);
   if (!flagged.length) return new Set();
-  const workspace = { id: workspaceIdFromSchema(tx.schema) };
   const flags = [...new Set(flagged.map(model => model.featureFlag!))];
-  const on = new Set(
-    (
-      await Promise.all(flags.map(async flag => ((await isFeatureEnabled(flag, null, workspace)) ? flag : null)))
-    ).filter(Boolean),
-  );
-  return new Set(flagged.filter(model => !on.has(model.featureFlag!)).map(model => model.id));
+  const evaluated = await featureFlagsEnabled(flags, null, { id: workspaceId });
+  return new Set(flagged.filter(model => !evaluated.get(model.featureFlag!)).map(model => model.id));
 }
 
 export function catalogPlans(): Set<PlanProvider> {
@@ -314,7 +315,7 @@ export async function memberModelInventory(tx: AgentTransaction, membershipId: s
 }
 
 export async function modelFamilyEnabled(tx: AgentTransaction, familyId: string) {
-  return (await modelAvailability(tx, [familyId])).some(row => row.familyId === familyId && row.enabled);
+  return (await modelAvailability(tx, { familyIds: [familyId] })).some(row => row.familyId === familyId && row.enabled);
 }
 
 export async function stepFamilyAvailable(

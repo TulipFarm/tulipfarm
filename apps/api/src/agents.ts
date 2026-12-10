@@ -32,6 +32,7 @@ import {
   modelFamilyIdSchema,
   modelPolicyCommandSchema,
   modelPolicyReceiptSchema,
+  modelPolicyRuleListSchema,
   modelPolicyRuleSchema,
 } from '@tulipfarm/agents/model-policy-contracts';
 import {
@@ -202,6 +203,11 @@ export function registerAgents(
     );
     const modelBase = '/workspaces/:workspaceId/model-policy';
     const family = workspace.extend({ sourceFamilyId: modelFamilyIdSchema });
+    routes.get(
+      `${modelBase}/rules`,
+      { schema: schema('listModelFallbackRulesV1', workspace, modelPolicyRuleListSchema) },
+      request => models.rules(workspace.parse(request.params).workspaceId, user(request)),
+    );
     routes.get(
       `${modelBase}/rules/:sourceFamilyId`,
       { schema: schema('getModelFallbackRuleV1', family, modelPolicyRuleSchema) },

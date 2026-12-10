@@ -161,7 +161,7 @@ export async function admitGeneration(
       ? family
       : (config.defaultFamily?.(workspaceId, agentId, revision) ?? family);
   if (!requested) throw new AgentError('legacy-model-binding-required', 503);
-  const availability = await modelAvailability(tx, [requested]);
+  const availability = await modelAvailability(tx, { familyIds: [requested] });
   let primaryAvailability = availability.find(row => row.familyId === requested);
   if (!primaryAvailability?.enabled) throw new AgentError('workspace-disabled', 400);
   const restrictions = await config.restrictions(workspaceId);
@@ -295,7 +295,7 @@ export async function permitted(
   role: Attempt['role'],
 ) {
   parseModelResolution(resolution, await config.trustedBundle(generation.binding.bundleId));
-  const availability = await modelAvailability(tx, [generation.binding.primary.familyId]);
+  const availability = await modelAvailability(tx, { familyIds: [generation.binding.primary.familyId] });
   const primary = availability.find(row => row.familyId === generation.binding.primary.familyId);
   if (!primary?.enabled || primary.lastDisabledRevision !== generation.binding.primaryLastDisabledRevision)
     return false;

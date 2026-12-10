@@ -3,6 +3,7 @@ import { modelCatalogSchema } from '@tulipfarm/config/model-catalog';
 import {
   modelPolicyCommandSchema,
   modelPolicyReceiptSchema,
+  modelPolicyRuleListSchema,
   modelPolicyRuleSchema,
 } from '@tulipfarm/agents/model-policy-contracts';
 import { apiOrigin } from '@/lib/auth';
@@ -73,6 +74,9 @@ export function modelApi(workspaceId: string) {
           throw new TableRequestError(error.status, error.code, 'Could not verify your current workspace role.');
         throw error;
       }
+    },
+    rules: async (signal: AbortSignal) => {
+      return modelPolicyRuleListSchema.parse(await request('/model-policy/rules', signal)).items;
     },
     rule: async (source: string, signal: AbortSignal) => {
       const rule = modelPolicyRuleSchema.parse(

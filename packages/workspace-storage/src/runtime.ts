@@ -250,6 +250,7 @@ export function createWorkspaceRuntime(
   const connectionReserve = Math.min(reserve, config.connectionsPerPool - 1);
   const entries = new Map<string, Entry>();
   const generations = new Map<string, number>();
+  const inFlightMemberChecks = new Map<string, Promise<boolean>>();
   let fenceSeen = false;
   const callerCredentials = new WeakMap<
     CallerScope,
@@ -520,37 +521,46 @@ export function createWorkspaceRuntime(
     entry.idleSince = Date.now();
   }
 
-  async function hasCurrentMember(workspaceIdInput: string, userId: string): Promise<boolean> {
+  function hasCurrentMember(workspaceIdInput: string, userId: string): Promise<boolean> {
     const workspaceId = workspaceIdSchema.parse(workspaceIdInput);
-    const deadline = new TransactionDeadline();
     const background = isBackground();
-    if (closed) throw new StorageUnavailableError('closed');
-    let pooled = false;
-    let entry: Entry | undefined;
-    try {
-      entry = await claim(await credentialFor(workspaceId, deadline), deadline);
-      await acquireConnection(entry, deadline, background);
-      pooled = true;
-      deadline.started();
-      return (
-        (
-          await entry.pool.query(
-            `SELECT 1 FROM ${qualified(workspaceNames(workspaceId).schema, 'tf_memberships')} WHERE user_id = $1 AND removed_at IS NULL LIMIT 1`,
-            [userId],
-          )
-        ).rowCount === 1
-      );
-    } finally {
+    if (closed) return Promise.reject(new StorageUnavailableError('closed'));
+    const key = `${workspaceId}:${userId}:${background ? 'bg' : 'fg'}`;
+    const existing = inFlightMemberChecks.get(key);
+    if (existing) return existing;
+    const check = (async () => {
+      const deadline = new TransactionDeadline();
+      let pooled = false;
+      let entry: Entry | undefined;
       try {
-        if (entry) {
-          if (pooled) releaseConnection(entry, background);
-          releaseClaim(entry);
-          if (!entry.claims && entry.retiring) await remove(entry);
-        }
+        entry = await claim(await credentialFor(workspaceId, deadline), deadline);
+        await acquireConnection(entry, deadline, background);
+        pooled = true;
+        deadline.started();
+        return (
+          (
+            await entry.pool.query(
+              `SELECT 1 FROM ${qualified(workspaceNames(workspaceId).schema, 'tf_memberships')} WHERE user_id = $1 AND removed_at IS NULL LIMIT 1`,
+              [userId],
+            )
+          ).rowCount === 1
+        );
       } finally {
-        deadline.dispose();
+        try {
+          if (entry) {
+            if (pooled) releaseConnection(entry, background);
+            releaseClaim(entry);
+            if (!entry.claims && entry.retiring) await remove(entry);
+          }
+        } finally {
+          deadline.dispose();
+        }
       }
-    }
+    })().finally(() => {
+      if (inFlightMemberChecks.get(key) === check) inFlightMemberChecks.delete(key);
+    });
+    inFlightMemberChecks.set(key, check);
+    return check;
   }
 
   function transaction<T>(

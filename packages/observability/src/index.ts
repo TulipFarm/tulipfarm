@@ -2900,18 +2900,21 @@ export async function featureFlagAnswer(
   return { enabled: configuredFeatureFlag(flag, env), fromProvider: false };
 }
 
-export async function featureFlagSnapshot(
-  user: FlagUserInput,
+export async function featureFlagsEnabled(
+  requested: readonly FeatureFlag[],
+  user: FlagUserInput | null,
   workspace?: FlagWorkspaceInput,
   env: NodeJS.ProcessEnv = process.env,
-): Promise<FeatureFlagSnapshot> {
-  const provider = flagProvider();
+): Promise<Map<FeatureFlag, boolean>> {
+  const valid = [...new Set(requested.filter(isFeatureFlag))];
   const answers = new Map<FeatureFlag, boolean>();
+  if (!valid.length) return answers;
+  const provider = flagProvider();
   if (provider) {
-    const scopes = [...new Set(featureFlagNames.map(flag => featureFlags[flag].scope))];
+    const scopes = [...new Set(valid.map(flag => featureFlags[flag].scope))];
     await Promise.all(
       scopes.map(async scope => {
-        const flags = featureFlagNames.filter(flag => featureFlags[flag].scope === scope);
+        const flags = valid.filter(flag => featureFlags[flag].scope === scope);
         const subject = flagSubject(scope, await contextFor(scope, user, workspace));
         if (!subject) return;
         const evaluate = provider.evaluateMany
@@ -2944,9 +2947,16 @@ export async function featureFlagSnapshot(
       }),
     );
   }
-  return Object.fromEntries(
-    featureFlagNames.map(flag => [flag, answers.get(flag) ?? configuredFeatureFlag(flag, env)]),
-  ) as FeatureFlagSnapshot;
+  return new Map(valid.map(flag => [flag, answers.get(flag) ?? configuredFeatureFlag(flag, env)]));
+}
+
+export async function featureFlagSnapshot(
+  user: FlagUserInput,
+  workspace?: FlagWorkspaceInput,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<FeatureFlagSnapshot> {
+  const answers = await featureFlagsEnabled(featureFlagNames, user, workspace, env);
+  return Object.fromEntries(answers) as FeatureFlagSnapshot;
 }
 
 export function recordModelFallback(

@@ -122,3 +122,73 @@ test('a Copilot count that fails or is slow leaves the learned status without ho
   release();
   assert.deepEqual((await slow('w', 'copilot', model))[0].usage.premiumRequests, { remaining: 7, entitlement: 50 });
 });
+
+test('an expired Copilot count returns the previous value immediately while refreshing in the background', async t => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const plan = { connectionId: 'c1', ownerMembershipId: 'me', own: true, limitedAt: null };
+  const model = [{ slug: 'gpt-6-luna', label: 'GPT-6 Luna', plan }];
+  let calls = 0;
+  let releaseRefresh: (() => void) | undefined;
+  const usage = createPlanUsage({
+    copilotToken: async () => 'token',
+    fetcher: () => {
+      calls++;
+      if (calls === 1)
+        return Promise.resolve(
+          Response.json({ quota_snapshots: { premium_interactions: { entitlement: 300, remaining: 200 } } }),
+        );
+      return new Promise(resolve => {
+        releaseRefresh = () =>
+          resolve(Response.json({ quota_snapshots: { premium_interactions: { entitlement: 300, remaining: 195 } } }));
+      });
+    },
+  });
+  assert.deepEqual((await usage('w', 'copilot', model))[0].usage.premiumRequests, {
+    remaining: 200,
+    entitlement: 300,
+  });
+  t.mock.timers.tick(5 * 60_000 + 1);
+  assert.deepEqual((await usage('w', 'copilot', model))[0].usage.premiumRequests, {
+    remaining: 200,
+    entitlement: 300,
+  });
+  assert.equal(calls, 2);
+  releaseRefresh?.();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual((await usage('w', 'copilot', model))[0].usage.premiumRequests, {
+    remaining: 195,
+    entitlement: 300,
+  });
+});
+
+test('a failed background Copilot refresh preserves the previously cached count', async t => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const plan = { connectionId: 'c1', ownerMembershipId: 'me', own: true, limitedAt: null };
+  const model = [{ slug: 'gpt-6-luna', label: 'GPT-6 Luna', plan }];
+  let calls = 0;
+  const usage = createPlanUsage({
+    copilotToken: async () => 'token',
+    fetcher: () => {
+      calls++;
+      if (calls === 1)
+        return Promise.resolve(
+          Response.json({ quota_snapshots: { premium_interactions: { entitlement: 300, remaining: 200 } } }),
+        );
+      return Promise.resolve(new Response('oops', { status: 503 }));
+    },
+  });
+  assert.deepEqual((await usage('w', 'copilot', model))[0].usage.premiumRequests, {
+    remaining: 200,
+    entitlement: 300,
+  });
+  t.mock.timers.tick(5 * 60_000 + 1);
+  assert.deepEqual((await usage('w', 'copilot', model))[0].usage.premiumRequests, {
+    remaining: 200,
+    entitlement: 300,
+  });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual((await usage('w', 'copilot', model))[0].usage.premiumRequests, {
+    remaining: 200,
+    entitlement: 300,
+  });
+});
