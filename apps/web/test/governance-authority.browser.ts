@@ -74,6 +74,7 @@ test('focus applies same-membership authority changes to loaded administration',
         json = { available: 1000, granted: 1000, used: 0, held: 0, days: [], breakdown: [], series: [] };
       else if (path === `/v1/workspaces/${workspace.id}/model-catalog`) json = { families: [] };
       else if (path === `/v1/workspaces/${workspace.id}/model-policy/availability`) json = { items: [] };
+      else if (path === `/v1/workspaces/${workspace.id}/model-policy/rules`) json = { items: [] };
       else if (path === `/v1/workspaces/${workspace.id}/compaction-policy`)
         json = {
           automatic: true,
