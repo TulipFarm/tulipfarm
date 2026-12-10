@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { CheckCircleIcon, ChevronRightIcon, CloseIcon, MoreIcon, SparklesIcon } from '@tulipfarm/icons';
 import type { CoachAction, CoachCard, CoachChoice, CoachStep } from '@tulipfarm/recommendations/coach-contracts';
@@ -18,6 +18,7 @@ import { PopoverClose } from '@/components/ui/popover-close';
 import { useBud } from '@/features/chat/bud-context';
 import { runCoachAction } from './coach-actions';
 import { useCoach } from './coach-api';
+import { CoachSlackBindPopoverBody } from './coach-slack-popover';
 import { coachBrandNames, CoachStepGlyph, CoachVisualTile } from './coach-visuals';
 
 function ChoiceCardsPopoverBody({
@@ -63,15 +64,19 @@ function ChoiceCardsPopoverBody({
 }
 
 function StarterStepRow({
+  workspaceId,
   step,
   busy,
   onDirectAction,
   onSelectChoice,
+  onRefresh,
 }: {
+  workspaceId: string;
   step: CoachStep;
   busy: boolean;
   onDirectAction: (card: CoachCard, action: CoachAction) => void;
   onSelectChoice: (card: CoachCard, choice: CoachChoice) => void;
+  onRefresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -123,6 +128,40 @@ function StarterStepRow({
   const directAction = step.card.action;
   if (!directAction) return null;
 
+  if (directAction.kind === 'bind-slack') {
+    return (
+      <li>
+        <Popover open={open} onOpenChange={setOpen}>
+          <div className="flex w-full">
+            <PopoverTrigger render={<Button variant="ghost" size="sm" disabled={busy} />}>
+              <span className="flex w-full min-w-0 items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                    <CoachStepGlyph visual={step.card.visual} brands={step.card.brands} />
+                  </span>
+                  <span className="truncate text-left text-xs font-medium">{step.label}</span>
+                </span>
+                <ChevronRightIcon size="xs" aria-hidden="true" />
+              </span>
+            </PopoverTrigger>
+          </div>
+          <PopoverContent size="app-actions" side="right" align="end" sideOffset={12}>
+            <CoachSlackBindPopoverBody
+              workspaceId={workspaceId}
+              agentId={directAction.agentId}
+              agentName={directAction.agentName}
+              onConnected={onRefresh}
+              onOpenSettings={() => {
+                setOpen(false);
+                onDirectAction(step.card, directAction);
+              }}
+            />
+          </PopoverContent>
+        </Popover>
+      </li>
+    );
+  }
+
   return (
     <li>
       <div className="flex w-full">
@@ -143,21 +182,26 @@ function StarterStepRow({
 }
 
 function OngoingCoachCard({
+  workspaceId,
   card,
   busy,
   onDirectAction,
   onSelectChoice,
   onDismiss,
   onSnooze,
+  onRefresh,
 }: {
+  workspaceId: string;
   card: CoachCard;
   busy: boolean;
   onDirectAction: (card: CoachCard, action: CoachAction) => void;
   onSelectChoice: (card: CoachCard, choice: CoachChoice) => void;
   onDismiss: () => void;
   onSnooze: (hours: 4 | 24 | 48) => void;
+  onRefresh: () => void;
 }) {
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const cardRef = useRef<HTMLElement>(null);
   const brandItems = card.brands.map(brand => ({
     brand: brand satisfies Brand,
     name: coachBrandNames(brand),
@@ -166,19 +210,22 @@ function OngoingCoachCard({
 
   return (
     <section
+      ref={cardRef}
       aria-label="Workspace coach"
       className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-3 shadow-xs"
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 items-start gap-2">
           {brandItems.length > 0 ? (
-            <BrandStack brands={brandItems} />
+            <span className="mt-0.5 shrink-0">
+              <BrandStack brands={brandItems} />
+            </span>
           ) : (
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-primary-subtle text-primary-text">
+            <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-primary-subtle text-primary-text">
               <CoachStepGlyph visual={card.visual} />
             </span>
           )}
-          <span className="truncate text-xs font-semibold text-foreground">{card.title}</span>
+          <span className="line-clamp-2 text-xs leading-snug font-semibold text-foreground">{card.title}</span>
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -216,7 +263,7 @@ function OngoingCoachCard({
             <PopoverTrigger render={<Button variant="default" size="sm" disabled={busy} />}>
               {card.ctaLabel ?? 'Choose action'}
             </PopoverTrigger>
-            <PopoverContent size="app-actions" side="right" align="end" sideOffset={12}>
+            <PopoverContent size="app-actions" anchor={cardRef} side="right" align="end" sideOffset={14}>
               <ChoiceCardsPopoverBody
                 card={card}
                 choices={choices}
@@ -224,6 +271,29 @@ function OngoingCoachCard({
                 onSelectChoice={choice => {
                   setPopoverOpen(false);
                   onSelectChoice(card, choice);
+                }}
+              />
+            </PopoverContent>
+          </Popover>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={onDismiss}>
+            Dismiss
+          </Button>
+        </div>
+      ) : card.action?.kind === 'bind-slack' ? (
+        <div className="flex items-center gap-1.5">
+          <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+            <PopoverTrigger render={<Button variant="default" size="sm" disabled={busy} />}>
+              {card.ctaLabel ?? 'Pick channel'}
+            </PopoverTrigger>
+            <PopoverContent size="app-actions" anchor={cardRef} side="right" align="end" sideOffset={14}>
+              <CoachSlackBindPopoverBody
+                workspaceId={workspaceId}
+                agentId={card.action.agentId}
+                agentName={card.action.agentName}
+                onConnected={onRefresh}
+                onOpenSettings={() => {
+                  setPopoverOpen(false);
+                  onDirectAction(card, card.action!);
                 }}
               />
             </PopoverContent>
@@ -336,6 +406,7 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
                   {data.starter.map(step => (
                     <StarterStepRow
                       key={step.id}
+                      workspaceId={workspaceId}
                       step={step}
                       busy={busy}
                       onDirectAction={(card, action) => {
@@ -346,12 +417,14 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
                         setCollapsedOpen(false);
                         handleChoice(card, choice);
                       }}
+                      onRefresh={coach.refresh}
                     />
                   ))}
                 </ul>
               </div>
             ) : data?.card ? (
               <OngoingCoachCard
+                workspaceId={workspaceId}
                 card={data.card}
                 busy={busy}
                 onDirectAction={(card, action) => {
@@ -370,6 +443,7 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
                   setCollapsedOpen(false);
                   void coach.snooze(hours);
                 }}
+                onRefresh={coach.refresh}
               />
             ) : (
               <BudSidebarNudge />
@@ -435,22 +509,26 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
               {data.starter.map(step => (
                 <StarterStepRow
                   key={step.id}
+                  workspaceId={workspaceId}
                   step={step}
                   busy={busy}
                   onDirectAction={execute}
                   onSelectChoice={handleChoice}
+                  onRefresh={coach.refresh}
                 />
               ))}
             </ul>
           </section>
         ) : data?.mode === 'ongoing' && data.card ? (
           <OngoingCoachCard
+            workspaceId={workspaceId}
             card={data.card}
             busy={busy}
             onDirectAction={execute}
             onSelectChoice={handleChoice}
             onDismiss={() => void coach.dismiss(data.card!.fingerprint, data.card!.id)}
             onSnooze={hours => void coach.snooze(hours)}
+            onRefresh={coach.refresh}
           />
         ) : (
           <BudSidebarNudge />

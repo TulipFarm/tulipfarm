@@ -379,15 +379,15 @@ function buildStarterSteps(input: CoachSynthesisInput, direction: CoachDirection
       card: makeCard({
         id: 'starter-agent-slack',
         kind: 'action',
-        title: `Set up Slack alerts for ${unwiredAgent.name}`,
+        title: `Connect ${unwiredAgent.name} to Slack`,
         description: input.hasSlack
-          ? `Route ${unwiredAgent.name} updates to a Slack channel so nothing gets missed.`
-          : `Connect Slack to let ${unwiredAgent.name} post alerts and respond in channels.`,
+          ? `Pick a Slack channel so teammates can @mention ${unwiredAgent.name} directly.`
+          : `Connect Slack to let ${unwiredAgent.name} post updates and respond in channels.`,
         visual: 'channels',
         brands: ['slack'],
-        ctaLabel: input.hasSlack ? 'Configure Slack' : 'Connect Slack',
+        ctaLabel: input.hasSlack ? 'Pick channel' : 'Connect Slack',
         action: input.hasSlack
-          ? { kind: 'open', destination: 'agents', entityId: unwiredAgent.id, tab: 'slack' }
+          ? { kind: 'bind-slack', agentId: unwiredAgent.id, agentName: unwiredAgent.name }
           : { kind: 'connect', provider: 'slack' },
         facts: { agentId: unwiredAgent.id, hasSlack: input.hasSlack, hasSlackBinding: unwiredAgent.hasSlackBinding },
       }),
@@ -519,13 +519,13 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
           ? `Set up Slack alerts for ${priorityUnwiredAgent.name}`
           : `Connect ${priorityUnwiredAgent.name} to Slack`,
         description: input.hasSlack
-          ? `Your ${priorityUnwiredAgent.name} agent isn't wired to Slack yet. Pick a channel for live notifications.`
-          : `You created ${priorityUnwiredAgent.name} — connect Slack so it can send real-time notifications.`,
+          ? `Pick a Slack channel so teammates can @mention ${priorityUnwiredAgent.name} directly.`
+          : `You created ${priorityUnwiredAgent.name} — connect Slack so it can respond and post updates in channels.`,
         visual: 'channels',
         brands: ['slack'],
-        ctaLabel: input.hasSlack ? 'Set up Slack' : 'Connect Slack',
+        ctaLabel: input.hasSlack ? 'Pick channel' : 'Connect Slack',
         action: input.hasSlack
-          ? { kind: 'open', destination: 'agents', entityId: priorityUnwiredAgent.id, tab: 'slack' }
+          ? { kind: 'bind-slack', agentId: priorityUnwiredAgent.id, agentName: priorityUnwiredAgent.name }
           : undefined,
         choices: input.hasSlack
           ? undefined
@@ -592,11 +592,14 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
         id: `agent-trigger-${unscheduledAgent.id}`,
         kind: 'action',
         title: `Run ${unscheduledAgent.name} automatically`,
-        description: `Add a schedule or trigger so ${unscheduledAgent.name} works proactively without manual nudges.`,
+        description: `Set up a schedule or trigger in chat so ${unscheduledAgent.name} runs on its own.`,
         visual: 'workflow',
         brands: [],
-        ctaLabel: 'Add trigger',
-        action: { kind: 'open', destination: 'agents', entityId: unscheduledAgent.id, tab: 'triggers' },
+        ctaLabel: 'Schedule in chat',
+        action: {
+          kind: 'prompt',
+          prompt: `Help me set up an automatic schedule or trigger for my "${unscheduledAgent.name}" agent. Ask me when it should run and what it should send or update.`,
+        },
         facts: { agentId: unscheduledAgent.id, hasSchedule: false, workflows: input.workflows.length },
       }),
     );

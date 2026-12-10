@@ -93,6 +93,15 @@ export async function runCoachAction(input: {
       return;
     }
 
+    case 'bind-slack': {
+      await navigate({
+        to: '/$workspaceSlug/agents/$agentId',
+        params: { workspaceSlug, agentId: action.agentId },
+        search: { tab: 'triggers' },
+      });
+      return;
+    }
+
     case 'prompt': {
       await navigate({
         to: '/$workspaceSlug',
