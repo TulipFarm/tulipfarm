@@ -291,9 +291,10 @@ function WorkflowPage({
         selection.observed(workflow);
         notice = workflow.enabled ? workflowLiveMessage(workflow) : 'Workflow disabled. It will not start new runs.';
       } else if (command.path.endsWith('/cancel')) notice = 'Cancellation requested. Check the run status.';
-      else if (command.path.endsWith('/retry'))
+      else if (command.path.endsWith('/retry')) {
+        openRun(z.object({ runId: z.string() }).parse(result).runId);
         notice = 'Retry queued from the last completed step. Follow its progress below.';
-      else if (command.path.endsWith('/input')) notice = 'Your response was recorded. The run can now resume.';
+      } else if (command.path.endsWith('/input')) notice = 'Your response was recorded. The run can now resume.';
       else if (command.path.endsWith('/runs')) {
         openRun(z.object({ runId: z.string() }).parse(result).runId);
         notice = 'Run requested. Follow its progress below.';
@@ -717,7 +718,7 @@ function WorkflowPage({
                         .reverse()
                         .find(step => extractStepFailureMessage(step.output) !== null);
                       const stepMessage = failedStep ? extractStepFailureMessage(failedStep.output) : null;
-                      const guidance = workflowFailureGuidance(latestFailedRun?.error);
+                      const guidance = workflowFailureGuidance(latestFailedRun?.error, stepMessage);
                       const autoPaused = selected.disabledReason === 'consecutive-failures';
                       return (
                         <Alert variant="destructive" role="alert">

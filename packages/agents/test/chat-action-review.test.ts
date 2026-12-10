@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chatDraftConfirmation, explicitCreation } from '../src/chat-action-review.ts';
+import { chatDraftConfirmation, explicitCreation, explicitUpdate } from '../src/chat-action-review.ts';
 
 test('explicitCreation accepts direct creation requests with normal descriptions and punctuation', () => {
   assert.equal(explicitCreation('Create a table named Orders.', 'table'), true);
@@ -48,6 +48,15 @@ test('explicitCreation keeps non-saving, draft, question, and wrong-kind request
   assert.equal(explicitCreation('Can you create a Leads table?', 'table'), false);
   assert.equal(explicitCreation('Create a Leads table?', 'table'), false);
   assert.equal(explicitCreation('Create a table named Orders.', 'agent'), false);
+});
+
+test('explicitUpdate accepts direct fix and update requests and rejects questions or draft-only requests', () => {
+  assert.equal(explicitUpdate('Help me fix workflow 20220560-1202-4d89-be43-03c71c8d4e9f.', 'workflow'), true);
+  assert.equal(explicitUpdate('Update the workflow to attach the GitHub token and activate it.', 'workflow'), true);
+  assert.equal(explicitUpdate('Re-enable this workflow now.', 'workflow'), true);
+  assert.equal(explicitUpdate('Should I update this workflow?', 'workflow'), false);
+  assert.equal(explicitUpdate('Update this workflow for my review first.', 'workflow'), false);
+  assert.equal(explicitUpdate("Fix the workflow, don't save it yet.", 'workflow'), false);
 });
 
 test('chatDraftConfirmation accepts explicit save and activate replies', () => {

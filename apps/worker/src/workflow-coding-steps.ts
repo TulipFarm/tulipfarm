@@ -50,15 +50,35 @@ async function readGitHubError(response: Response): Promise<GitHubFailure> {
   return { status: response.status, message };
 }
 
-export function formatGitHubForkFailure(repository: string, detail: GitHubFailure): string {
+export function formatGitHubForkFailure(
+  repository: string,
+  detail: GitHubFailure,
+  options: { usingSecret?: boolean } = {},
+): string {
+  if (
+    detail.status === 403 &&
+    (/personal access token/i.test(detail.message) ||
+      (options.usingSecret && /accessible|permission|scope/i.test(detail.message)))
+  )
+    return `Could not fork ${repository} (GitHub 403: ${detail.message}). The configured GitHub Personal Access Token (githubSecret) cannot fork third-party public repositories — GitHub fine-grained tokens cannot fork third-party repos, and classic tokens require the public_repo scope. Generate a classic Personal Access Token (ghp_...) with public_repo scope at https://github.com/settings/tokens/new?scopes=public_repo&description=TulipFarm and attach it to this coding step.`;
   if (detail.status === 403 && /integration|accessible/i.test(detail.message))
-    return `Could not fork ${repository} (GitHub 403: ${detail.message}). GitHub App accounts cannot fork or open pull requests on third-party repositories where the app is not installed; set githubSecret to a saved GitHub token secret with public_repo access (for example via browser-assisted setup).`;
+    return `Could not fork ${repository} (GitHub 403: ${detail.message}). GitHub App accounts cannot fork or open pull requests on third-party repositories where the app is not installed; set githubSecret to a saved GitHub classic Personal Access Token (ghp_...) with public_repo scope (for example via browser-assisted setup).`;
   return `Could not fork ${repository} (GitHub ${detail.status}${detail.message ? `: ${detail.message}` : ''}).`;
 }
 
-export function formatGitHubPullRequestFailure(repository: string, detail: GitHubFailure): string {
+export function formatGitHubPullRequestFailure(
+  repository: string,
+  detail: GitHubFailure,
+  options: { usingSecret?: boolean } = {},
+): string {
+  if (
+    detail.status === 403 &&
+    (/personal access token/i.test(detail.message) ||
+      (options.usingSecret && /accessible|permission|scope/i.test(detail.message)))
+  )
+    return `Could not open a pull request on ${repository} (GitHub 403: ${detail.message}). The configured GitHub Personal Access Token (githubSecret) lacks permission to open pull requests on third-party public repositories — GitHub fine-grained tokens cannot open cross-repo PRs on third-party repos, and classic tokens require the public_repo scope. Generate a classic Personal Access Token (ghp_...) with public_repo scope at https://github.com/settings/tokens/new?scopes=public_repo&description=TulipFarm and attach it to this coding step.`;
   if (detail.status === 403 && /integration|accessible/i.test(detail.message))
-    return `Could not open a pull request on ${repository} (GitHub 403: ${detail.message}). GitHub App accounts cannot open pull requests on third-party repositories where the app is not installed; set githubSecret to a saved GitHub token secret with public_repo access (for example via browser-assisted setup).`;
+    return `Could not open a pull request on ${repository} (GitHub 403: ${detail.message}). GitHub App accounts cannot open pull requests on third-party repositories where the app is not installed; set githubSecret to a saved GitHub classic Personal Access Token (ghp_...) with public_repo scope (for example via browser-assisted setup).`;
   return `Could not open a pull request on ${repository} (GitHub ${detail.status}${detail.message ? `: ${detail.message}` : ''}).`;
 }
 
@@ -348,7 +368,7 @@ export function createWorkflowCodingActivities(
         return {
           kind: 'failed',
           error: 'push-failed',
-          message: formatGitHubForkFailure(job.repository, forkResult),
+          message: formatGitHubForkFailure(job.repository, forkResult, { usingSecret: Boolean(job.githubSecret) }),
         } satisfies CodingStepResult;
       fork = { fullName: forkResult.fullName, owner: forkResult.owner };
     }
@@ -402,7 +422,9 @@ export function createWorkflowCodingActivities(
         return {
           kind: 'failed',
           error: 'pull-request-failed',
-          message: formatGitHubPullRequestFailure(job.repository, pullRequestResult),
+          message: formatGitHubPullRequestFailure(job.repository, pullRequestResult, {
+            usingSecret: Boolean(job.githubSecret),
+          }),
         } satisfies CodingStepResult;
       pullRequest = { number: pullRequestResult.number, url: pullRequestResult.url };
     }

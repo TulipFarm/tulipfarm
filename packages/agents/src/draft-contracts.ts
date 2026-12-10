@@ -252,6 +252,7 @@ export const draftOutcomeSchema = z.discriminatedUnion('kind', [
     enabled: z.boolean(),
     nextRunAt: z.string().nullable(),
     activation: workflowActivationOutcomeSchema,
+    recoveredRunId: z.uuid().nullable().optional(),
   }),
   z.object({
     kind: z.literal('row'),

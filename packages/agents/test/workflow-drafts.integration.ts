@@ -1325,4 +1325,20 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
     activate: true,
   });
   assert.equal(question.status, 'review-required');
+
+  const updateChat = randomUUID();
+  await store.create(w.id, w.userId, { chatId: updateChat, commandId: randomUUID() });
+  const updated = await runTurn(updateChat, `Fix workflow ${direct.workflowId} and activate it.`, {
+    tool: 'workflows.draft',
+    workflowId: direct.workflowId,
+    revision: directWorkflow.revision,
+    definition: JSON.stringify({ ...weekdayReview, name: 'Weekday review (updated)' }),
+    activate: true,
+  });
+  assert.equal(updated.status, 'saved');
+  assert.equal(updated.decision, 'workspace-policy');
+  assert.equal(updated.enabled, true);
+  const [afterUpdate] = (await service.list(w.id, w.userId)).filter(item => item.id === direct.workflowId);
+  assert.equal(afterUpdate.enabled, true);
+  assert.equal(afterUpdate.definition.name, 'Weekday review (updated)');
 });

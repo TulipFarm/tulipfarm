@@ -15,7 +15,7 @@ const guidanceByError: Record<string, WorkflowFailureGuidance> = {
   'coding-push-failed': {
     headline: 'GitHub blocked pushing the branch',
     explanation:
-      'GitHub rejected pushing or forking with the GitHub App token. Forking and opening pull requests on third-party repositories requires a Personal Access Token saved in Secrets and selected on the coding step.',
+      'GitHub rejected pushing or forking. Forking and opening pull requests on third-party public repositories requires a classic GitHub Personal Access Token (ghp_...) with public_repo scope saved in Secrets and selected on the coding step (fine-grained tokens and GitHub App tokens cannot fork third-party repos).',
     directAction: { label: 'Configure GitHub token', target: 'coding-accounts' },
   },
   'coding-pull-request-failed': {
@@ -91,8 +91,23 @@ const guidanceByError: Record<string, WorkflowFailureGuidance> = {
   },
 };
 
-export function workflowFailureGuidance(error: string | null | undefined): WorkflowFailureGuidance | null {
+export function workflowFailureGuidance(
+  error: string | null | undefined,
+  stepMessage?: string | null,
+): WorkflowFailureGuidance | null {
   if (!error) return null;
+  if (
+    (error === 'coding-push-failed' || error === 'coding-pull-request-failed') &&
+    stepMessage &&
+    /personal access token|fine-grained/i.test(stepMessage)
+  ) {
+    return {
+      headline: 'GitHub Personal Access Token lacks fork permission',
+      explanation:
+        'The configured GitHub Personal Access Token cannot fork or open pull requests on third-party public repositories. Use a classic Personal Access Token (ghp_...) with the public_repo scope — fine-grained tokens cannot fork third-party repos.',
+      directAction: { label: 'Configure GitHub token', target: 'coding-accounts' },
+    };
+  }
   return Object.hasOwn(guidanceByError, error) ? guidanceByError[error]! : null;
 }
 
@@ -132,9 +147,9 @@ export function fixWorkflowPrompt(input: {
   ].join(', ');
   const extra = input.message ? ` Reported error detail: ${input.message}` : '';
   if (input.error && githubTokenErrors.has(input.error)) {
-    return `Help me fix ${details}.${extra} Read the workflow definition first. If this coding step needs a GitHub Personal Access Token (for example to fork or open pull requests on a third-party repository), read skills.read(browser-setup) and do NOT send manual instructions — open the pre-filled GitHub token page in the live browser panel first using browser.act, hand off with browser.handoff(signIn: "github.com") if sign-in is needed so my login session is preserved, and then call secrets.request with placement {"kind":"bearer"} so I can generate and copy the token alongside the chat. After I provide the token, attach it as githubSecret on the coding step, prepare the workflow update so I can re-enable it, and ask if I want to share the saved secret with my team or workspace.`;
+    return `Help me fix ${details}.${extra} Read the workflow definition first. If this coding step needs a GitHub Personal Access Token (for example to fork or open pull requests on a third-party repository), read skills.read(browser-setup) and do NOT send manual instructions — open the pre-filled classic token page https://github.com/settings/tokens/new?scopes=public_repo&description=TulipFarm in the live browser panel first using browser.act (it must be a classic ghp_ token with public_repo scope, NOT a fine-grained token), hand off with browser.handoff(signIn: "github.com") if sign-in is needed so my login session is preserved, and then call secrets.request with placement {"kind":"bearer"} so I can generate and copy the token alongside the chat. After I provide the token, attach it as githubSecret on the coding step, update and activate the workflow immediately, confirm that the past failed run is automatically recovering from its last completed step, and ask if I want to share the saved secret with my team or workspace.`;
   }
-  return `Help me diagnose and fix ${details}.${extra} Inspect the workflow and the failed run, explain clearly why it failed, and walk me through the fix. If creating a token, API key, webhook, or provider setting is needed, read skills.read(browser-setup) and do NOT send manual instructions — open the setup page in the live browser panel first using browser.act, hand off with browser.handoff(signIn) so my login session is preserved, and then call secrets.request (always setting placement for the provider), then ask after setup if I want to share the saved secret; otherwise use integration settings or a workflow draft update as needed so I can get it running again.`;
+  return `Help me diagnose and fix ${details}.${extra} Inspect the workflow and the failed run, explain clearly why it failed, and walk me through the fix. If creating a token, API key, webhook, or provider setting is needed, read skills.read(browser-setup) and do NOT send manual instructions — open the setup page in the live browser panel first using browser.act, hand off with browser.handoff(signIn) so my login session is preserved, and then call secrets.request (always setting placement for the provider), then ask after setup if I want to share the saved secret; otherwise update and activate the workflow immediately and confirm that the past failed run is automatically recovering from its last completed step.`;
 }
 
 export function fixTaskPrompt(taskId: string) {
