@@ -36,6 +36,11 @@ export const coachActionSchema = z.discriminatedUnion('kind', [
     tab: z.string().min(1).max(40).optional(),
   }),
   z.strictObject({
+    kind: z.literal('bind-slack'),
+    agentId: z.uuid(),
+    agentName: z.string().trim().min(1).max(120),
+  }),
+  z.strictObject({
     kind: z.literal('prompt'),
     prompt: z.string().trim().min(1).max(2000),
   }),

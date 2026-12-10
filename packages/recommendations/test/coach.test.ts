@@ -90,11 +90,29 @@ test('creating a ticket agent without Slack notifications prioritizes Slack setu
   assert.equal(withSlack.mode, 'ongoing');
   assert.equal(withSlack.card?.id, `agent-slack-${agentId}`);
   assert.deepEqual(withSlack.card?.action, {
-    kind: 'open',
-    destination: 'agents',
-    entityId: agentId,
-    tab: 'slack',
+    kind: 'bind-slack',
+    agentId,
+    agentName: 'Ticket Triage Agent',
   });
+
+  const withoutSchedule = synthesizeCoachState(
+    baseInput({
+      hasSlack: true,
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+      agents: [
+        {
+          id: agentId,
+          name: 'Ticket Triage Agent',
+          instructions: 'Triage incoming support tickets and escalate blockers.',
+          hasSlackBinding: true,
+          hasSchedule: false,
+        },
+      ],
+    }),
+  );
+  assert.equal(withoutSchedule.card?.id, `agent-trigger-${agentId}`);
+  assert.equal(withoutSchedule.card?.action?.kind, 'prompt');
+  assert.equal(withoutSchedule.card?.ctaLabel, 'Schedule in chat');
 
   const withoutSlack = synthesizeCoachState(
     baseInput({

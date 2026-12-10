@@ -205,12 +205,12 @@ test(
           id: 'agent-slack-alert',
           fingerprint: '5'.repeat(64),
           kind: 'action',
-          title: 'Add Slack updates to Ticket Agent',
-          description: 'Route Ticket Agent alerts to Slack.',
+          title: 'Connect Ticket Agent to Slack',
+          description: 'Pick a Slack channel so teammates can @mention Ticket Agent directly.',
           visual: 'channels',
           brands: ['slack'],
-          ctaLabel: 'Set up Slack',
-          action: { kind: 'open', destination: 'agents', entityId: agentId, tab: 'slack' },
+          ctaLabel: 'Pick channel',
+          action: { kind: 'bind-slack', agentId, agentName: 'Ticket Agent' },
         },
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
       };
@@ -224,6 +224,7 @@ test(
       };
 
       let currentCoach: CoachState = starterState;
+      const slackAttachCalls: Array<{ channel: string; body: unknown }> = [];
 
       await page.route('**/v1/**', async route => {
         const request = route.request();
@@ -277,6 +278,39 @@ test(
           googleBegins.push(url.searchParams.get('app') ?? '');
           return route.fulfill({ status: 400, json: { error: 'not-configured' } });
         }
+        if (path.endsWith('/knowledge/slack/discover')) {
+          return route.fulfill({
+            json: {
+              binding: {
+                installationId: '44444444-4444-4444-8444-444444444444',
+                installationGeneration: 1,
+                identityId: '55555555-5555-4555-8555-555555555555',
+                slackUserId: 'U01ADA',
+                teamId: 'T01ACME',
+              },
+              items: [
+                { conversationId: 'C01ENG', kind: 'public', title: 'engineering' },
+                { conversationId: 'C02OPS', kind: 'private', title: 'ops-alerts' },
+              ],
+              nextCursor: null,
+            },
+          });
+        }
+        if (path.includes('/slack/channels/')) {
+          const channel = path.split('/slack/channels/')[1] ?? '';
+          if (request.method() === 'PUT') {
+            slackAttachCalls.push({ channel, body: request.postDataJSON() });
+            return route.fulfill({ json: { version: 2 } });
+          }
+          return route.fulfill({
+            json: {
+              version: 1,
+              agentId: null,
+              occupied: false,
+              channelResponses: true,
+            },
+          });
+        }
         if (path.endsWith('/conversations')) return route.fulfill({ json: { chats: [], nextCursor: null } });
         if (path.endsWith('/agents/' + agentId))
           return route.fulfill({
@@ -319,16 +353,24 @@ test(
       await coachRegion.waitFor();
       await coachRegion.getByText('What are you focused on here?', { exact: true }).waitFor();
       await coachRegion.getByRole('button', { name: 'Engineering', exact: true }).click();
-      await coachRegion.getByText('Add Slack updates to Ticket Agent', { exact: true }).waitFor();
+      await coachRegion.getByText('Connect Ticket Agent to Slack', { exact: true }).waitFor();
       assert.equal(
         coachCalls.some(call => call.path === '/coach/answer'),
         true,
       );
-      await coachRegion.getByRole('button', { name: 'Set up Slack', exact: true }).click();
-      await page.waitForURL(`**/acme/agents/${agentId}?tab=slack`);
+      await coachRegion.getByRole('button', { name: 'Pick channel', exact: true }).click();
+      const slackPopover = page.getByRole('dialog');
+      await slackPopover.waitFor();
+      await slackPopover.getByText('Connect Ticket Agent to Slack', { exact: true }).waitFor();
+      await slackPopover.getByRole('combobox', { name: 'Slack channel' }).click();
+      await page.getByRole('option', { name: /engineering/ }).click();
+      const connectBtn = slackPopover.getByRole('button', { name: 'Connect #engineering', exact: true });
+      await connectBtn.waitFor();
+      await connectBtn.click();
+      await slackPopover.getByText('Connected to #engineering', { exact: true }).waitFor();
+      assert.deepEqual(slackAttachCalls, [{ channel: 'C01ENG', body: { agentId, expectedVersion: 1 } }]);
+      await page.keyboard.press('Escape');
 
-      await page.goto(`${origin}/acme/chat`);
-      await coachRegion.waitFor();
       await coachRegion.getByRole('button', { name: 'Dismiss', exact: true }).click();
       await coachRegion.waitFor({ state: 'hidden' });
       assert.equal(
