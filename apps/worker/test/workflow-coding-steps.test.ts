@@ -227,6 +227,23 @@ test('fork and pull request failure results include GitHub status, message, and 
     formatGitHubForkFailure('upstream/list', { status: 404, message: 'Not Found' }),
     'Could not fork upstream/list (GitHub 404: Not Found).',
   );
+
+  const patFork = formatGitHubForkFailure(
+    'upstream/list',
+    { status: 403, message: 'Resource not accessible by personal access token' },
+    { usingSecret: true },
+  );
+  assert.match(patFork, /fine-grained tokens cannot fork third-party repos/);
+  assert.match(patFork, /classic Personal Access Token \(ghp_\.\.\.\)/);
+  assert.doesNotMatch(patFork, /GitHub App accounts/);
+
+  const patPr = formatGitHubPullRequestFailure(
+    'upstream/list',
+    { status: 403, message: 'Resource not accessible by personal access token' },
+    { usingSecret: true },
+  );
+  assert.match(patPr, /fine-grained tokens cannot open cross-repo PRs/);
+  assert.doesNotMatch(patPr, /GitHub App accounts/);
 });
 
 test('allowsGitHubSecretDestinations requires host-level github.com and api.github.com entries', () => {

@@ -348,6 +348,7 @@ export function createWorkflowDrafts(
       enabled: workflow.enabled,
       nextRunAt: workflow.enabled ? workflow.nextRunAt : null,
       activation,
+      ...(workflow.recoveredRunId ? { recoveredRunId: workflow.recoveredRunId } : {}),
     };
   }
   async function apply(

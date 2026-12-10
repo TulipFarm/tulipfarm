@@ -57,7 +57,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         expectedRevision: null,
         definition: baseDefinition,
       });
-      await activate(service, w.id, w.userId, workflowId, true, 1);
+      await activate(service, w.id, w.userId, workflowId, rev1, true);
 
       const { runId } = await service.start(w.id, w.userId, workflowId, {
         requestId: randomUUID(),
@@ -71,7 +71,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
 
       await service.recordCodingResult(w.id, runId, 'fix', startedJobs[0]!.jobId, {
         kind: 'failed',
-        error: 'coding-push-failed',
+        error: 'push-failed',
         message: 'GitHub App token cannot fork third-party repo.',
       });
       assert.deepEqual(await service.advance({ workspaceId: w.id, runId }), { kind: 'done' });
@@ -91,41 +91,57 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         expectedRevision: rev1,
         definition: { ...baseDefinition, name: 'Multi-step coding workflow (fixed)' },
       });
-      await activate(service, w.id, w.userId, workflowId, true, 3);
+      const activated = await activate(service, w.id, w.userId, workflowId, rev2, true);
+      const recoveredRunId = activated.recoveredRunId;
+      assert.ok(recoveredRunId && recoveredRunId !== runId);
 
       const inboxAfterFix = await service.inboxItems(w.id, w.userId);
       assert.equal(inboxAfterFix.length, 0);
 
-      const retried = await service.retry(w.id, w.userId, workflowId, runId);
-      assert.deepEqual(retried, { runId, saved: true });
-
-      const queuedDetail = await service.runDetail(w.id, w.userId, workflowId, runId);
+      const queuedDetail = await service.runDetail(w.id, w.userId, workflowId, recoveredRunId);
       assert.equal(queuedDetail.run.status, 'queued');
       assert.equal(queuedDetail.run.revision, rev2);
       assert.equal(queuedDetail.run.steps.length, 1);
       assert.equal(queuedDetail.run.steps[0]?.stepId, 'prep');
       assert.equal(queuedDetail.run.steps[0]?.status, 'completed');
 
-      const retryWait = await service.advance({ workspaceId: w.id, runId });
+      const retryWait = await service.advance({ workspaceId: w.id, runId: recoveredRunId });
       assert.equal(retryWait.kind, 'wait');
       assert.equal(startedJobs.length, 2);
 
-      await service.recordCodingResult(w.id, runId, 'fix', startedJobs[1]!.jobId, {
+      await service.recordCodingResult(w.id, recoveredRunId, 'fix', startedJobs[1]!.jobId, {
+        kind: 'failed',
+        error: 'push-failed',
+        message: 'Transient failure before manual retry.',
+      });
+      assert.deepEqual(await service.advance({ workspaceId: w.id, runId: recoveredRunId }), { kind: 'done' });
+
+      const retried = await service.retry(w.id, w.userId, workflowId, recoveredRunId);
+      assert.equal(retried.saved, true);
+      assert.ok(retried.runId && retried.runId !== recoveredRunId);
+
+      const manualRetryWait = await service.advance({ workspaceId: w.id, runId: retried.runId });
+      assert.equal(manualRetryWait.kind, 'wait');
+      assert.equal(startedJobs.length, 3);
+
+      await service.recordCodingResult(w.id, retried.runId, 'fix', startedJobs[2]!.jobId, {
         kind: 'completed',
         output: {
-          status: 'changed',
+          status: 'unchanged',
           agent: 'claude-code',
           repository: 'octo/app',
           base: 'main',
           message: 'Fixed on retry.',
-          files: ['a.txt'],
+          files: [],
           diffTruncated: false,
+          branch: null,
+          pullRequest: null,
         },
       });
-      assert.deepEqual(await service.advance({ workspaceId: w.id, runId }), { kind: 'continue' });
-      assert.deepEqual(await service.advance({ workspaceId: w.id, runId }), { kind: 'done' });
+      assert.deepEqual(await service.advance({ workspaceId: w.id, runId: retried.runId }), { kind: 'continue' });
+      assert.deepEqual(await service.advance({ workspaceId: w.id, runId: retried.runId }), { kind: 'done' });
 
-      const completedDetail = await service.runDetail(w.id, w.userId, workflowId, runId);
+      const completedDetail = await service.runDetail(w.id, w.userId, workflowId, retried.runId);
       assert.equal(completedDetail.run.status, 'completed');
       assert.equal(completedDetail.run.steps.filter(s => s.status === 'completed').length, 2);
     } finally {

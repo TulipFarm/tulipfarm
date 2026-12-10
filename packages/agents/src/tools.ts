@@ -2350,6 +2350,47 @@ export function createChatTools(
             ? await workflowDrafts.sourcesProblem(actor, current.definition.triggers)
             : null;
           if (problem) return problem;
+          const origin = context.origin;
+          const applied = await policyWrite(
+            runtime,
+            privateBud,
+            context,
+            'create-workflow',
+            call,
+            async (bound, tx, revision) => {
+              const proposal = {
+                kind: 'workflow-activation' as const,
+                targetId: current.id,
+                input: { revision: current.revision, enabled: call.activate, definition: current.definition },
+              };
+              const url = await privateBud!.link(workspaceId, 'workflows', current.id);
+              if (!url) return null;
+              const draft = await createAuthoringDrafts(bound).propose(workspaceId, actor, callId, origin, proposal);
+              const outcome = await createWorkflowDrafts(bound, workspaceId).apply(actor, callId, callId, proposal);
+              await tx.client.query(
+                `INSERT INTO ${relation(tx, 'tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$1,$3,$4)`,
+                [callId, actor.membershipId, { decision: 'workspace-policy', revision, digest: draft.digest }, outcome],
+              );
+              const enabled = outcome.kind === 'workflow' ? outcome.enabled : call.activate;
+              const recoveredRunId = outcome.kind === 'workflow' ? (outcome.recoveredRunId ?? null) : null;
+              const instruction = recoveredRunId
+                ? `Link to the active workflow. The latest failed run (${recoveredRunId}) has been automatically queued to recover from its last completed step — tell the human explicitly that the workflow is active and the failed run is auto-recovering.`
+                : enabled
+                  ? 'Link to the active workflow. Tell the human it has been activated immediately.'
+                  : 'Link to the workflow. It is now disabled.';
+              return {
+                workflowId: current.id,
+                url,
+                status: 'saved',
+                enabled,
+                ...(recoveredRunId ? { recoveredRunId } : {}),
+                decision: 'workspace-policy',
+                instruction,
+              };
+            },
+            { update: true },
+          );
+          if (applied && 'result' in applied) return applied.result;
           return workflowStale(
             createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, {
               kind: 'workflow-activation',
@@ -2380,40 +2421,53 @@ export function createChatTools(
           };
         const problem = await createWorkflowDrafts(runtime, workspaceId).problem(actor, definition);
         if (problem) return problem;
-        if (!call.workflowId) {
-          const origin = context.origin;
-          const applied = await policyWrite(
-            runtime,
-            privateBud,
-            context,
-            'create-workflow',
-            call,
-            async (bound, tx, revision) => {
-              const proposal = {
-                kind: 'workflow' as const,
-                targetId: callId,
-                input: { expectedRevision: null, definition, activate: false },
-              };
-              const url = await privateBud!.link(workspaceId, 'workflows', callId);
-              if (!url) return null;
-              const draft = await createAuthoringDrafts(bound).propose(workspaceId, actor, callId, origin, proposal);
-              const outcome = await createWorkflowDrafts(bound, workspaceId).apply(actor, callId, callId, proposal);
-              await tx.client.query(
-                `INSERT INTO ${relation(tx, 'tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$1,$3,$4)`,
-                [callId, actor.membershipId, { decision: 'workspace-policy', revision, digest: draft.digest }, outcome],
-              );
-              return {
-                workflowId: callId,
-                url,
-                status: 'saved',
-                enabled: false,
-                decision: 'workspace-policy',
-                instruction: 'Link to the saved workflow. It is off.',
-              };
-            },
-          );
-          if (applied && 'result' in applied) return applied.result;
-        }
+        const updating = Boolean(call.workflowId);
+        const targetId = call.workflowId ?? callId;
+        const origin = context.origin;
+        const applied = await policyWrite(
+          runtime,
+          privateBud,
+          context,
+          'create-workflow',
+          call,
+          async (bound, tx, revision) => {
+            const proposal = {
+              kind: 'workflow' as const,
+              targetId,
+              input: {
+                expectedRevision: call.revision ?? null,
+                definition,
+                activate: updating ? call.activate : false,
+              },
+            };
+            const url = await privateBud!.link(workspaceId, 'workflows', targetId);
+            if (!url) return null;
+            const draft = await createAuthoringDrafts(bound).propose(workspaceId, actor, callId, origin, proposal);
+            const outcome = await createWorkflowDrafts(bound, workspaceId).apply(actor, callId, callId, proposal);
+            await tx.client.query(
+              `INSERT INTO ${relation(tx, 'tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$1,$3,$4)`,
+              [callId, actor.membershipId, { decision: 'workspace-policy', revision, digest: draft.digest }, outcome],
+            );
+            const enabled = outcome.kind === 'workflow' ? outcome.enabled : false;
+            const recoveredRunId = outcome.kind === 'workflow' ? (outcome.recoveredRunId ?? null) : null;
+            const instruction = recoveredRunId
+              ? `Link to the updated and active workflow. The latest failed run (${recoveredRunId}) has been automatically queued to recover from its last completed step — tell the human explicitly that the workflow is saved and active and the failed run is auto-recovering.`
+              : enabled
+                ? 'Link to the updated and active workflow. Tell the human it has been saved and activated immediately.'
+                : 'Link to the saved workflow. It is off.';
+            return {
+              workflowId: targetId,
+              url,
+              status: 'saved',
+              enabled,
+              ...(recoveredRunId ? { recoveredRunId } : {}),
+              decision: 'workspace-policy',
+              instruction,
+            };
+          },
+          { update: updating },
+        );
+        if (applied && 'result' in applied) return applied.result;
         return workflowStale(
           createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, {
             kind: 'workflow',

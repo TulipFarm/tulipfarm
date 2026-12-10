@@ -1549,6 +1549,7 @@ export function createWorkflows(
       const actor = await workflowMember(tx, user);
       await requireGrant(tx, actor.membershipId, id, 'manage');
       const current = await read(tx, id);
+      let recoveredRunId: string | null = null;
       await administrativeCommand(
         tx,
         {
@@ -1680,7 +1681,27 @@ export function createWorkflows(
               )
             ).rows)
               woken.add(idSchema.parse(row.id));
-          if (enabled) await resolveWorkflowFailureNotification(tx, id);
+          if (enabled) {
+            await resolveWorkflowFailureNotification(tx, id);
+            if (current.activeRevision !== null && (current.activeRevision !== revision || !current.enabled)) {
+              const latestRun = (
+                await tx.client.query(
+                  `SELECT id,status FROM ${table(tx, 'tf_workflow_runs')} WHERE workflow_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE`,
+                  [id],
+                )
+              ).rows[0] as { id: string; status: string } | undefined;
+              if (latestRun?.status === 'failed') {
+                recoveredRunId = await resumeFailedRun(
+                  tx,
+                  id,
+                  idSchema.parse(latestRun.id),
+                  revision,
+                  actor.membershipId,
+                  woken,
+                );
+              }
+            }
+          }
           await auditWorkflow(
             tx,
             actor.membershipId,
@@ -1690,7 +1711,8 @@ export function createWorkflows(
           );
         },
       );
-      return read(tx, id, actor.membershipId);
+      const updated = await read(tx, id, actor.membershipId);
+      return recoveredRunId ? { ...updated, recoveredRunId } : updated;
     });
   }
   async function archive(workspaceId: string, user: string, id: string, value: unknown) {
@@ -2477,6 +2499,78 @@ export function createWorkflows(
       return { saved: true };
     });
   }
+  async function resumeFailedRun(
+    tx: WorkflowTransaction,
+    workflowId: string,
+    sourceRunId: string,
+    targetRevision: string,
+    actorMembershipId: string,
+    woken: Set<string>,
+  ) {
+    const sourceRun = (
+      await tx.client.query(
+        `SELECT membership_id,input,sponsorship_id,scheduled_for,trigger_id,fired_trigger_ids FROM ${table(tx, 'tf_workflow_runs')} WHERE id=$1 AND workflow_id=$2`,
+        [sourceRunId, workflowId],
+      )
+    ).rows[0];
+    if (!sourceRun) throw new AccessDenied();
+    const revRow = (
+      await tx.client.query(
+        `SELECT definition FROM ${table(tx, 'tf_workflow_revisions')} WHERE workflow_id=$1 AND id=$2`,
+        [workflowId, targetRevision],
+      )
+    ).rows[0];
+    if (!revRow) throw new AccessDenied();
+    const targetDefinition = definitionSchema.parse(revRow.definition);
+    const wfRow = (
+      await tx.client.query(`SELECT sponsorship_id FROM ${table(tx, 'tf_workflows')} WHERE id=$1`, [workflowId])
+    ).rows[0];
+    const sponsorshipId = sourceRun.sponsorship_id ? (wfRow?.sponsorship_id ?? sourceRun.sponsorship_id) : null;
+    const newRunId = randomUUID();
+    const requestKey = sponsorshipId ? `retry:${sourceRunId}:${newRunId}` : `manual:retry:${sourceRunId}:${newRunId}`;
+    await tx.client.query(
+      `INSERT INTO ${table(tx, 'tf_workflow_runs')} (id,workflow_id,revision,request_key,membership_id,input,sponsorship_id,scheduled_for,trigger_id,fired_trigger_ids) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [
+        newRunId,
+        workflowId,
+        targetRevision,
+        requestKey,
+        sourceRun.membership_id ?? actorMembershipId,
+        JSON.stringify(sourceRun.input ?? {}),
+        sponsorshipId,
+        sourceRun.scheduled_for ?? null,
+        sourceRun.trigger_id ?? null,
+        sourceRun.fired_trigger_ids ?? [],
+      ],
+    );
+    await tx.client.query(
+      `INSERT INTO ${table(tx, 'tf_workflow_run_audience')} (run_id,membership_id) SELECT $1,membership_id FROM ${table(tx, 'tf_workflow_run_audience')} WHERE run_id=$2 ON CONFLICT DO NOTHING`,
+      [newRunId, sourceRunId],
+    );
+    await tx.client.query(
+      `INSERT INTO ${table(tx, 'tf_workflow_run_audience')} (run_id,membership_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+      [newRunId, actorMembershipId],
+    );
+    const completedSteps = (
+      await tx.client.query(
+        `SELECT step_id,output FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status='completed' ORDER BY ordinal`,
+        [sourceRunId],
+      )
+    ).rows;
+    const targetOrdinal = new Map(targetDefinition.steps.map((step, index) => [step.id, index]));
+    for (const row of completedSteps) {
+      const stepId = z.string().parse(row.step_id);
+      const ordinal = targetOrdinal.get(stepId);
+      if (ordinal === undefined) continue;
+      await tx.client.query(
+        `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output) VALUES ($1,$2,$3,'completed',$4)`,
+        [newRunId, stepId, ordinal, JSON.stringify(row.output)],
+      );
+    }
+    woken.add(newRunId);
+    await auditWorkflow(tx, actorMembershipId, 'workflow.retry', newRunId);
+    return newRunId;
+  }
   async function retry(workspaceId: string, user: string, workflowId: string, runId: string) {
     return memberWakeAfter(workspaceId, user, async (tx, woken) => {
       const actor = await workflowMember(tx, user);
@@ -2502,22 +2596,14 @@ export function createWorkflows(
       if (!workflowRow.enabled) {
         if (!(await hasGrant(tx, actor.membershipId, wfId, 'manage'))) throw new WorkflowConflict('workflow-disabled');
         await tx.client.query(
-          `UPDATE ${table(tx, 'tf_workflows')} SET enabled=true,active_revision=COALESCE(active_revision,revision),updated_at=clock_timestamp() WHERE id=$1`,
+          `UPDATE ${table(tx, 'tf_workflows')} SET enabled=true,active_revision=COALESCE(active_revision,revision) WHERE id=$1`,
           [wfId],
         );
       }
       const targetRevision = idSchema.parse(workflowRow.active_revision ?? workflowRow.revision);
-      await tx.client.query(`DELETE FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status<>'completed'`, [
-        rId,
-      ]);
-      await tx.client.query(
-        `UPDATE ${table(tx, 'tf_workflow_runs')} SET revision=$2,status='queued',error=NULL,finished_at=NULL,dispatched_at=NULL WHERE id=$1`,
-        [rId, targetRevision],
-      );
+      const newRunId = await resumeFailedRun(tx, wfId, rId, targetRevision, actor.membershipId, woken);
       await resolveWorkflowFailureNotification(tx, wfId);
-      woken.add(rId);
-      await auditWorkflow(tx, actor.membershipId, 'workflow.retry', rId);
-      return { runId: rId, saved: true };
+      return { runId: newRunId, saved: true };
     });
   }
   async function webhookKey(

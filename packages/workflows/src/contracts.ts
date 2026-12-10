@@ -946,6 +946,7 @@ export const workflowSchema = z.object({
   archivedAt: z.string().nullable().default(null),
   rowQueue: rowQueueSchema.nullable().default(null),
   agentId: idSchema.nullable().default(null),
+  recoveredRunId: idSchema.nullable().optional(),
 });
 export const webhookKeyIssuedSchema = z.object({ workflow: workflowSchema, key: webhookKeyValueSchema.nullable() });
 export const webhookDeliveryRetention = { count: 50, days: 30 } as const;

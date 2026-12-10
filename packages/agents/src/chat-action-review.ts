@@ -67,6 +67,16 @@ export function explicitCreation(text: string, kind: string) {
   return !modifiers.some(word => previewModifier.test(word));
 }
 
+export function explicitUpdate(text: string, kind: string) {
+  const normalized = text.trim();
+  if (!normalized || normalized.includes('?') || previewOnlyPhrase.test(normalized)) return false;
+  const escapedKind = kind.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(
+    `\\b(?:fix|update|edit|change|modify|attach|wire|configure|enable|re-?enable|activate|save|repair|diagnose\\s+and\\s+fix)\\b[\\s\\S]{0,120}\\b${escapedKind}\\b`,
+    'i',
+  ).test(normalized);
+}
+
 export type ChatDraftDecisionChoice = 'save' | 'activate' | 'dismiss';
 
 const draftDeclinePhrase =
@@ -209,6 +219,7 @@ export async function policyWrite(
   action: ReviewAction,
   input: unknown,
   write?: (bound: AgentStorage, tx: AgentTransaction, revision: number) => Promise<Record<string, unknown> | null>,
+  options?: { update?: boolean },
 ): Promise<{ result: Record<string, unknown> } | { review: true } | { eligible: true } | null> {
   const { actor, origin, workspaceId, callId } = context;
   if (!privateBud || !origin) return null;
@@ -256,7 +267,9 @@ export async function policyWrite(
     if (shouldAsk(policy, action)) return { review: true };
     if (!row) {
       const kind = action.slice(7);
-      let requested = await creationDecision(workspaceId, turn.text, kind);
+      const checkText = (text: string) =>
+        options?.update ? Promise.resolve(explicitUpdate(text, kind)) : creationDecision(workspaceId, text, kind);
+      let requested = await checkText(turn.text);
       if (!requested && !turn.text.includes('?') && !previewOnlyPhrase.test(turn.text)) {
         const priorTurns = (
           await tx.client.query<{ text: string }>(
@@ -272,7 +285,7 @@ export async function policyWrite(
         ).rows;
         for (const prior of priorTurns) {
           if (previewOnlyPhrase.test(prior.text)) break;
-          if (await creationDecision(workspaceId, prior.text, kind)) {
+          if (await checkText(prior.text)) {
             requested = true;
             break;
           }
