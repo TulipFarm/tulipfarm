@@ -305,7 +305,7 @@ test(
 );
 
 test('Inbox items go to Slack once, only for kinds the member keeps on', { timeout: 60000 }, async t => {
-  const { workspace: ws, s, query, tableId, create, runtime } = await harness(t);
+  const { workspace: ws, s, query, transaction, tableId, create, runtime } = await harness(t);
   const installation = randomUUID();
   await query(
     `INSERT INTO ${s}.tf_slack_installations(id,app_id,team_id,bot_user_id,generation,state,scopes,bot_credential,accepts_events_after)
@@ -328,6 +328,28 @@ test('Inbox items go to Slack once, only for kinds the member keeps on', { timeo
   await item('mention');
   await item('finished', '2 hours');
   await query(`INSERT INTO ${s}.tf_inbox_slack_muted(membership_id,kind) VALUES($1,'mention')`, [ws.membershipId]);
+  const workflowId = randomUUID();
+  const revisionId = randomUUID();
+  const runId = randomUUID();
+  await transaction(async tx => {
+    await tx.client.query(`INSERT INTO ${s}.tf_workflows(id,revision,enabled) VALUES($1,$2,true)`, [
+      workflowId,
+      revisionId,
+    ]);
+    await tx.client.query(
+      `INSERT INTO ${s}.tf_workflow_revisions(workflow_id,id,definition,author_membership_id) VALUES($1,$2,$3::jsonb,$4)`,
+      [workflowId, revisionId, JSON.stringify({ name: 'Daily digest' }), ws.membershipId],
+    );
+    await tx.client.query(
+      `INSERT INTO ${s}.tf_workflow_runs(id,workflow_id,revision,request_key,input,status) VALUES($1,$2,$3,'req-1','{}'::jsonb,'failed')`,
+      [runId, workflowId, revisionId],
+    );
+    await tx.client.query(
+      `INSERT INTO ${s}.tf_workflow_failure_notifications(workflow_id,error_signature,error_code,step_id,summary,latest_run_id)
+      VALUES($1,'step:timeout','timeout','notify','Step timed out',$2)`,
+      [workflowId, runId],
+    );
+  });
 
   const posts = [];
   const fetcher = async (url, init) => {
@@ -343,11 +365,14 @@ test('Inbox items go to Slack once, only for kinds the member keeps on', { timeo
     rowLink: async () => 'https://app.example/acme/tables/t?row=r',
     fetcher,
   });
-  assert.equal(await notifier.notify(ws.id), 1);
-  assert.equal(posts.length, 1);
+  assert.equal(await notifier.notify(ws.id), 2);
+  assert.equal(posts.length, 2);
   assert.equal(posts[0].channel, 'D0MEMBER');
   assert.match(posts[0].text, /Waiting for you/);
   assert.match(posts[0].text, /Call the logistics partner/);
+  assert.equal(posts[1].channel, 'D0MEMBER');
+  assert.match(posts[1].text, /Workflow failing.*Daily digest/);
+  assert.match(posts[1].text, /Step timed out/);
   assert.equal(await notifier.notify(ws.id), 0, 'Each item is sent at most once');
   assert.deepEqual(await query(`SELECT count(*)::int AS n FROM ${s}.tf_inbox_items WHERE notified_at IS NULL`), [
     { n: 0 },

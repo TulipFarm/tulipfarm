@@ -50,6 +50,7 @@ const appHostingAccess: readonly {
   {
     table: 'app_hostnames',
     select: ['name', 'workspace_id', 'app_id', 'state', 'kind', 'release_id', 'status', 'edge_version', 'claimed_at'],
+    insert: ['name', 'workspace_id', 'app_id', 'state'],
     update: ['state', 'kind', 'release_id', 'status', 'edge_version', 'retired_at'],
   },
   { table: 'app_preview_hosts', select: ['workspace_id', 'app_id'] },
