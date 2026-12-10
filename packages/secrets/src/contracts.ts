@@ -32,6 +32,7 @@ export {
   fieldIdSchema,
   requestFieldSchema,
   type RequestField,
+  secretFieldRequiresNewValue,
   secretsRequestCallSchema,
   secretsListCallSchema,
 } from './tool-contracts.ts';

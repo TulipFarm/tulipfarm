@@ -86,8 +86,27 @@ export const requestFieldSchema = z.strictObject({
   label: z.string().trim().min(1).max(80),
   kind: secretKindSchema,
   placement: placementSchema.optional(),
+  requireNew: z
+    .boolean()
+    .optional()
+    .describe(
+      'Set to true when the member must generate or paste a brand-new secret (for example replacing a failing, expired, or wrong-type token) instead of reusing an existing saved secret.',
+    ),
 });
 export type RequestField = z.infer<typeof requestFieldSchema>;
+
+const newSecretIntentPattern =
+  /\b(?:new|classic|replace|replacement|rotate|rotated|regenerate|create|generate|fresh)\b/i;
+
+export function secretFieldRequiresNewValue(
+  purpose: string,
+  field: Pick<RequestField, 'label' | 'kind' | 'requireNew'>,
+): boolean {
+  if (field.requireNew === true) return true;
+  if (field.requireNew === false) return false;
+  if (field.kind !== 'token' && field.kind !== 'api-key') return false;
+  return newSecretIntentPattern.test(purpose) || newSecretIntentPattern.test(field.label);
+}
 
 export const secretsRequestCallSchema = z
   .strictObject({

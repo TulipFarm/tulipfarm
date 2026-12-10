@@ -1,12 +1,16 @@
 import type { AuthorizationTransaction } from '@tulipfarm/access';
 import { browserSessionId, createBrowserHostClient, type BrowserHostClient } from '@tulipfarm/browser';
-import { secretRequestInputSchema, type SecretRequestInput } from '@tulipfarm/secrets/contracts';
+import {
+  secretFieldRequiresNewValue,
+  secretRequestInputSchema,
+  type SecretRequestInput,
+} from '@tulipfarm/secrets/contracts';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 
 type BrowserHostTarget = Parameters<typeof createBrowserHostClient>[0];
 
 const browserSetupInstruction =
-  'A live browser panel is available and the member has no matching saved secret yet. Do NOT give manual instructions to open another tab. First call browser.act to open the provider token or API-key creation page in the live browser panel (for GitHub PATs, open https://github.com/settings/tokens/new?scopes=public_repo&description=TulipFarm). If sign-in is required, call browser.handoff with signIn set to the site host so the member logs in once and their login session is preserved automatically. Once the browser is open, call secrets.request to collect the token safely.';
+  'A live browser panel is available and the member needs a new token or API key. Do NOT give manual instructions to open another tab. First call browser.act to open the provider token or API-key creation page in the live browser panel (for GitHub PATs, open https://github.com/settings/tokens/new?scopes=public_repo&description=TulipFarm). If sign-in is required, call browser.handoff with signIn set to the site host so the member logs in once and their login session is preserved automatically. Once the browser is open, call secrets.request (with requireNew: true when replacing an existing failing or wrong-type token) to collect the new token safely.';
 
 export function needsBrowserAssistedSetup(request: SecretRequestInput) {
   return request.fields.some(
@@ -46,7 +50,10 @@ export function createSecretBrowserPreflight(deps: {
       [input.turnId],
     );
     if ((prior.rowCount ?? 0) > 0) return { ok: true };
-    if (await deps.hasMatchingSaved(tx, input.membershipId, input.conversationId, parsed.data)) return { ok: true };
+    const requiresNew = parsed.data.fields.some(field => secretFieldRequiresNewValue(parsed.data.purpose, field));
+    if (!requiresNew && (await deps.hasMatchingSaved(tx, input.membershipId, input.conversationId, parsed.data))) {
+      return { ok: true };
+    }
     try {
       const state = await createClient(browserHost).state(
         browserSessionId(input.workspaceId, { conversationId: input.conversationId }),

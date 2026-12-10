@@ -200,7 +200,7 @@ function defaultPlacementFor(kind: SecretRequestField['kind']): Placement | null
 function draftFor(field: SecretRequestField): FieldDraft {
   const placement = field.placement ?? defaultPlacementFor(field.kind);
   return {
-    source: field.options.length > 0 ? 'saved' : 'new',
+    source: field.options.length > 0 && !field.requireNew ? 'saved' : 'new',
     secretId: field.options[0]?.secretId ?? '',
     value: emptyValue(field.kind),
     placement,

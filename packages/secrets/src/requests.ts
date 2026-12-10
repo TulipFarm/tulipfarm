@@ -16,6 +16,7 @@ import {
 import {
   fieldIdSchema,
   requestFieldSchema,
+  secretFieldRequiresNewValue,
   secretRequestInputSchema,
   type RequestField,
   type SecretRequestInput,
@@ -332,6 +333,7 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
           fields.push({
             ...field,
             placement: field.placement ?? null,
+            requireNew: secretFieldRequiresNewValue(row.purpose, field),
             options: row.status === 'waiting' ? await options(tx, actor, row, field) : [],
           });
         return {
