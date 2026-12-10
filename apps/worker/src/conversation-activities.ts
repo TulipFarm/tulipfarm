@@ -31,6 +31,7 @@ import {
   conversationPlanning,
   createChatTools,
   discoverToolNames,
+  inventoryRequestForTurns,
   isExternalTool,
   privateChatResults,
   publicSourceUrl,
@@ -334,6 +335,7 @@ export function meteredReply(
         requester: !externalContext,
         inventory: !externalContext && !project,
         inventoryRead: inventory?.take(fence),
+        inventoryRequest: loadedInventory => inventoryRequestForTurns(textTurns, loadedInventory),
         retainedSources,
         describedHandles: () => describedHandles,
         contextBytes: Buffer.byteLength(JSON.stringify(messages)),
@@ -502,6 +504,7 @@ export function meteredReply(
                 });
               }
             }
+            if (loaded.length) session.addPreloadedSkills(loaded.map(skill => skill.id));
             return loaded;
           })
       : undefined;

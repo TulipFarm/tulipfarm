@@ -1,4 +1,5 @@
 import { AccessDenied, currentMember, type HumanActor, type SourceDependency } from '@tulipfarm/access';
+import { mergeSources } from '@tulipfarm/conversations/results';
 import { teamLabel } from '@tulipfarm/workspace-storage/team-labels';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { createAgentRecordTools } from './record-tools.ts';
@@ -6,7 +7,9 @@ import { createSavedAgentService } from './saved-service.ts';
 import { createWorkspaceSkills } from './workspace-skills.ts';
 import { createWorkflowDrafts } from './workflow-drafts.ts';
 import { personalDefinitionSources } from './personal-definition-sources.ts';
+import { matchInventory } from './preloader.ts';
 import { requireDraftSources } from './draft-sources.ts';
+import { rowReviewPrefilter, type RowReviewTurn } from './row-review-request.ts';
 import { withHuman } from './saved-policy.ts';
 import type { AgentStorage } from './store.ts';
 import { relation } from './store.ts';
@@ -33,7 +36,7 @@ export async function readWorkspaceInventory(runtime: AgentStorage, workspaceId:
     return await listWorkspaceInventory(runtime, workspaceId, actor);
   } catch (error) {
     if (error instanceof StorageUnavailableError && error.code === 'incompatible_version')
-      return { inventory: undefined, sources: [] };
+      return { inventory: undefined, sources: [], itemSources: undefined };
     throw error;
   }
 }
@@ -127,7 +130,16 @@ async function listWorkspaceInventory(runtime: AgentStorage, workspaceId: string
       teams: teamNames.length <= directoryNameLimit ? teamNames.map(team => teamLabel(team.name)) : [],
     };
     const inherited: SourceDependency[] = [];
-    async function keep<T>(items: readonly T[], sourceOf: (item: T) => SourceDependency) {
+    const itemSources = {
+      tables: new Map<string, SourceDependency[]>(),
+      agents: new Map<string, SourceDependency[]>(),
+      skills: new Map<string, SourceDependency[]>(),
+    };
+    async function keep<T extends { id: string }>(
+      items: readonly T[],
+      sourceOf: (item: T) => SourceDependency,
+      bucket: Map<string, SourceDependency[]>,
+    ) {
       const kept: T[] = [];
       for (const item of items) {
         const source = sourceOf(item);
@@ -135,6 +147,7 @@ async function listWorkspaceInventory(runtime: AgentStorage, workspaceId: string
           const dependencies = await personalDefinitionSources(tx, [source]);
           await requireDraftSources(tx, actor, [source]);
           inherited.push(...dependencies);
+          bucket.set(item.id, [source, ...dependencies]);
           kept.push(item);
         } catch (error) {
           if (!(error instanceof AccessDenied)) throw error;
@@ -144,10 +157,11 @@ async function listWorkspaceInventory(runtime: AgentStorage, workspaceId: string
     }
     const availableModels = await memberModelInventory(tx, actor.membershipId);
     return {
-      tables: await keep(tables, tableSource),
-      agents: await keep(agents, agentSource),
-      skills: await keep(skills, skillSource),
+      tables: await keep(tables, tableSource, itemSources.tables),
+      agents: await keep(agents, agentSource, itemSources.agents),
+      skills: await keep(skills, skillSource, itemSources.skills),
       inherited,
+      itemSources,
       directoryNames,
       availableModels,
     };
@@ -169,7 +183,35 @@ async function listWorkspaceInventory(runtime: AgentStorage, workspaceId: string
       ...readable.skills.map(skillSource),
       ...readable.inherited,
     ],
+    itemSources: readable.itemSources,
   };
 }
 
-export type WorkspaceInventory = NonNullable<Awaited<ReturnType<typeof readWorkspaceInventory>>['inventory']>;
+export type WorkspaceInventoryRead = Awaited<ReturnType<typeof readWorkspaceInventory>>;
+export type WorkspaceInventory = NonNullable<WorkspaceInventoryRead['inventory']>;
+
+export function matchedInventorySources(
+  read: Pick<WorkspaceInventoryRead, 'inventory' | 'itemSources' | 'sources'> | undefined,
+  request: string,
+  extraSkillIds: readonly string[] = [],
+): SourceDependency[] {
+  if (!read?.inventory) return [];
+  if (!read.itemSources) return read.sources;
+  const { matched } = matchInventory(read.inventory, request);
+  const skillIds = new Set([...(matched.skills?.map(skill => skill.id) ?? []), ...extraSkillIds]);
+  return mergeSources([
+    ...(matched.tables ?? []).flatMap(table => read.itemSources?.tables.get(table.id) ?? []),
+    ...(matched.agents ?? []).flatMap(agent => read.itemSources?.agents.get(agent.id) ?? []),
+    ...[...skillIds].flatMap(skillId => read.itemSources?.skills.get(skillId) ?? []),
+  ]);
+}
+
+export function inventoryRequestForTurns(turns: readonly RowReviewTurn[], inventory: WorkspaceInventory): string {
+  const latest = [...turns].reverse().find(turn => turn.role === 'user')?.text ?? '';
+  return (
+    rowReviewPrefilter(
+      turns,
+      inventory.tables.map(table => table.name),
+    ) ?? latest
+  );
+}
