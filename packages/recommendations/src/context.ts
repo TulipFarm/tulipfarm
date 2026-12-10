@@ -382,9 +382,10 @@ export async function collectRecommendationContext(transaction: Transaction, act
         WHERE s.agent_id=a.id
       ) AS has_slack_binding,
       EXISTS(
-        SELECT 1 FROM ${table('tf_agent_schedules')} sc
-        JOIN ${table('tf_agent_activations')} act ON act.id=sc.activation_id
-        WHERE act.agent_id=a.id AND act.revoked_at IS NULL AND sc.revoked_at IS NULL
+        SELECT 1 FROM ${table('tf_workflows')} w
+        JOIN ${table('tf_workflow_revisions')} r ON r.workflow_id=w.id AND r.id=w.active_revision
+        WHERE w.enabled AND w.archived_at IS NULL AND w.next_run_at IS NOT NULL
+          AND r.definition::text LIKE '%' || a.id::text || '%'
       ) AS has_schedule
     FROM ${table('tf_agents')} a JOIN LATERAL (SELECT v.definition_revision FROM ${table('tf_agent_activations')} v
       WHERE v.agent_id=a.id AND v.revoked_at IS NULL ORDER BY v.activated_at DESC NULLS LAST,v.id DESC LIMIT 1) active ON true
