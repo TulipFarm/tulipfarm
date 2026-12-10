@@ -1,15 +1,31 @@
 import { useState } from 'react';
-import { Link, useNavigate } from '@tanstack/react-router';
-import { CheckCircleIcon, ChevronRightIcon, ClockIcon, SparklesIcon } from '@tulipfarm/icons';
-import type { CoachAction, CoachCard, CoachChoice, CoachStep } from '@tulipfarm/recommendations/coach-contracts';
+import { Link, useLocation, useNavigate } from '@tanstack/react-router';
+import {
+  CheckCircleIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  RefreshIcon,
+  SparklesIcon,
+} from '@tulipfarm/icons';
+import type {
+  CoachAction,
+  CoachCard,
+  CoachChoice,
+  CoachContext,
+  CoachDirection,
+  CoachStep,
+} from '@tulipfarm/recommendations/coach-contracts';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { BrandStack, type Brand } from '@tulipfarm/sprout/brand-icon';
 import { Button } from '@tulipfarm/sprout/button';
+import { Card, CardContent, CardHeader } from '@tulipfarm/sprout/card';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { Popover, PopoverContent, PopoverTrigger } from '@tulipfarm/sprout/popover';
 import { Progress } from '@tulipfarm/sprout/progress';
-import { Skeleton } from '@tulipfarm/sprout/skeleton';
+import { Skeleton, SkeletonGroup } from '@tulipfarm/sprout/skeleton';
+import { Spinner } from '@tulipfarm/sprout/spinner';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { runCoachAction } from '@/features/coach/coach-actions';
 import { useCoach } from '@/features/coach/coach-api';
@@ -22,6 +38,174 @@ function formatResumeTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return 'soon';
   return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(date);
+}
+
+function formatRelativeTime(iso: string): string {
+  const timestamp = new Date(iso).getTime();
+  if (Number.isNaN(timestamp)) return 'recently';
+  const diffSeconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000));
+  if (diffSeconds < 60) return 'just now';
+  const diffMinutes = Math.round(diffSeconds / 60);
+  if (diffMinutes < 60) return `${diffMinutes}m ago`;
+  const diffHours = Math.round(diffMinutes / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.round(diffHours / 24);
+  return `${diffDays}d ago`;
+}
+
+const directionLabels: Record<CoachDirection, string> = {
+  engineering: 'Engineering',
+  marketing: 'Marketing',
+  support: 'Support',
+  operations: 'Operations',
+};
+
+function pluralize(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function connectedToolsList(connected: CoachContext['connected']): string[] {
+  const names: string[] = [];
+  if (connected.gmail) names.push('Gmail');
+  if (connected.calendar) names.push('Calendar');
+  if (connected.drive) names.push('Drive');
+  if (connected.slack) names.push('Slack');
+  if (connected.github) names.push('GitHub');
+  return names;
+}
+
+function HelloPageSkeleton() {
+  return (
+    <SkeletonGroup label="Loading suggestions">
+      <div className="flex flex-col gap-6" aria-hidden="true">
+        <Card>
+          <CardContent>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="w-56">
+                <Skeleton />
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-24">
+                  <Skeleton />
+                </div>
+                <div className="w-32">
+                  <Skeleton />
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+        <div className="flex flex-col gap-3">
+          <div className="w-44">
+            <Skeleton />
+          </div>
+          <div className="grid auto-rows-fr gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {Array.from({ length: 6 }, (_, index) => (
+              <Card key={index}>
+                <CardHeader>
+                  <div className="flex items-center gap-3">
+                    <Skeleton shape="checkbox" />
+                    <Skeleton shape="title" />
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex flex-col gap-2">
+                    <Skeleton />
+                    <div className="w-3/4">
+                      <Skeleton />
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </div>
+      </div>
+    </SkeletonGroup>
+  );
+}
+
+function CoachStatusBar({
+  context,
+  cooldownUntil,
+  busy,
+  onResumeSidebar,
+}: {
+  context: CoachContext | undefined;
+  cooldownUntil: string | null;
+  busy: boolean;
+  onResumeSidebar: () => void;
+}) {
+  const status = context?.recommendationsStatus ?? 'ready';
+  const generating = status === 'pending' || status === 'running';
+  const tools = context ? connectedToolsList(context.connected) : [];
+  const countsSummary = context
+    ? [
+        pluralize(context.counts.agents, 'agent', 'agents'),
+        pluralize(context.counts.tables, 'table', 'tables'),
+        pluralize(context.counts.workflows, 'workflow', 'workflows'),
+      ].join(' · ')
+    : null;
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2.5 text-muted-foreground">
+        {generating ? (
+          <>
+            <Spinner size="sm" aria-hidden="true" />
+            <span className="font-medium text-foreground">Generating fresh suggestions…</span>
+          </>
+        ) : cooldownUntil ? (
+          <>
+            <ClockIcon size="sm" aria-hidden="true" />
+            <span>
+              Sidebar paused until{' '}
+              <strong className="font-medium text-foreground">{formatResumeTime(cooldownUntil)}</strong>
+            </span>
+            <Button variant="outline" size="sm" disabled={busy} onClick={onResumeSidebar}>
+              Resume in sidebar
+            </Button>
+          </>
+        ) : status === 'budget-paused' ? (
+          <>
+            <ClockIcon size="sm" aria-hidden="true" />
+            <span className="font-medium text-foreground">Daily AI refresh limit reached</span>
+            <span>Workspace checks stay active</span>
+          </>
+        ) : status === 'failed' ? (
+          <>
+            <span className="size-2 shrink-0 rounded-full bg-warning" aria-hidden="true" />
+            <span className="font-medium text-foreground">Last AI check failed</span>
+            <span>Try checking again</span>
+          </>
+        ) : (
+          <>
+            <span className="size-2 shrink-0 rounded-full bg-success" aria-hidden="true" />
+            <span className="font-medium text-foreground">Coach active</span>
+            {context?.lastUpdatedAt && <span>Updated {formatRelativeTime(context.lastUpdatedAt)}</span>}
+          </>
+        )}
+      </div>
+
+      {context && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {context.direction && (
+            <Badge variant="secondary" size="chip">
+              Focus: {directionLabels[context.direction]}
+            </Badge>
+          )}
+          <Badge variant="secondary" size="chip">
+            {tools.length > 0 ? tools.join(' · ') : 'No tools connected'}
+          </Badge>
+          {countsSummary && (
+            <Badge variant="secondary" size="chip">
+              {countsSummary}
+            </Badge>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function HubStarterRow({
@@ -240,11 +424,17 @@ function HubCoachCard({
 export function WorkspaceHelloPage() {
   const { workspace } = workspaceRoute.useRouteContext();
   const navigate = useNavigate();
+  const search = useLocation({ select: location => location.searchStr });
+  const forcedState = import.meta.env.DEV ? new URLSearchParams(search).get('state') : null;
   const coach = useCoach(workspace.id);
   const [running, setRunning] = useState(false);
+  const [showCompletedSetup, setShowCompletedSetup] = useState(false);
+  const [showDismissed, setShowDismissed] = useState(false);
 
   const busy = coach.busy || running;
-  const data = coach.state;
+  const isLoading = forcedState === 'loading' || coach.loading;
+  const isError = forcedState === 'error' || (!isLoading && (coach.readError || !coach.state));
+  const data = isLoading || isError ? null : coach.state;
 
   const execute = (card: CoachCard, action: CoachAction) => {
     setRunning(true);
@@ -264,174 +454,262 @@ export function WorkspaceHelloPage() {
     execute(card, choice.action);
   };
 
+  const isGenerating =
+    data?.context?.recommendationsStatus === 'pending' || data?.context?.recommendationsStatus === 'running';
   const questions = data ? data.cards.filter(card => card.kind === 'question') : [];
   const actions = data ? data.cards.filter(card => card.kind === 'action') : [];
+  const dismissed = data ? data.dismissed : [];
   const showStarter = data !== null && data.starter.length > 0 && data.progress.completed < data.progress.total;
-  const hasAnyContent = showStarter || questions.length > 0 || actions.length > 0;
+  const hasCompletedStarter =
+    data !== null && data.starter.length > 0 && data.progress.completed >= data.progress.total;
+  const hasAnyActiveContent = showStarter || questions.length > 0 || actions.length > 0;
 
   return (
-    <PageContent>
-      <PageHeader
-        title="For you"
-        description="Questions, setup steps, and recommended actions tailored to your workspace."
-      />
-
-      {coach.loading ? (
-        <div className="grid max-w-4xl gap-4 md:grid-cols-2">
-          <Skeleton shape="panel" />
-          <Skeleton shape="panel" />
-        </div>
-      ) : coach.readError || !data ? (
-        <StatePanel
-          kind="unavailable"
-          title="Could not load suggestions"
-          description="We ran into a problem reading your workspace suggestions. Try again in a moment."
-        >
-          <Button variant="outline" onClick={coach.refresh}>
-            Try again
-          </Button>
-        </StatePanel>
-      ) : (
-        <div className="flex max-w-4xl flex-col gap-6">
-          {coach.error && (
-            <div
-              role="alert"
-              className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm"
-            >
-              <span>{coach.error}</span>
-              <Button size="sm" variant="ghost" onClick={coach.refresh}>
-                Retry
+    <div className="min-h-0 flex-1 overflow-auto">
+      <PageContent>
+        <PageHeader
+          title="For you"
+          description="Questions, setup steps, and recommended actions tailored to your workspace."
+          actions={
+            data ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || isGenerating}
+                onClick={() => void coach.triggerRefresh()}
+              >
+                {busy || isGenerating ? <Spinner aria-hidden="true" /> : <RefreshIcon size="sm" aria-hidden="true" />}
+                {isGenerating ? 'Checking…' : 'Check for suggestions'}
               </Button>
-            </div>
-          )}
+            ) : undefined
+          }
+        />
 
-          {data.cooldownUntil && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm">
-              <div className="flex items-center gap-2 text-muted-foreground">
-                <ClockIcon size="sm" aria-hidden="true" />
-                <span>
-                  Sidebar suggestions are paused until{' '}
-                  <strong className="font-medium text-foreground">{formatResumeTime(data.cooldownUntil)}</strong>. You
-                  can still act on everything here anytime.
-                </span>
+        {isLoading ? (
+          <HelloPageSkeleton />
+        ) : isError || !data ? (
+          <StatePanel
+            kind="unavailable"
+            title="Could not load suggestions"
+            description="We ran into a problem reading your workspace suggestions. Try again in a moment."
+          >
+            <Button variant="outline" onClick={coach.refresh}>
+              Try again
+            </Button>
+          </StatePanel>
+        ) : (
+          <div className="flex flex-col gap-6">
+            {coach.error && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm"
+              >
+                <span>{coach.error}</span>
+                <Button size="sm" variant="ghost" onClick={coach.refresh}>
+                  Retry
+                </Button>
               </div>
-              <Button variant="outline" size="sm" disabled={busy} onClick={() => void coach.snooze(0)}>
-                Resume in sidebar
-              </Button>
-            </div>
-          )}
+            )}
 
-          {showStarter && (
-            <section
-              aria-label="Getting started"
-              className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5 shadow-xs"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="flex size-6 items-center justify-center rounded-md bg-primary-subtle text-primary-text">
-                    <SparklesIcon size="sm" aria-hidden="true" />
-                  </span>
-                  <h2 className="text-base font-semibold text-foreground">Getting started</h2>
+            <CoachStatusBar
+              context={data.context}
+              cooldownUntil={data.cooldownUntil}
+              busy={busy}
+              onResumeSidebar={() => void coach.snooze(0)}
+            />
+
+            {showStarter && (
+              <section
+                aria-label="Getting started"
+                className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5 shadow-xs"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="flex size-6 items-center justify-center rounded-md bg-primary-subtle text-primary-text">
+                      <SparklesIcon size="sm" aria-hidden="true" />
+                    </span>
+                    <h2 className="text-base font-semibold text-foreground">Getting started</h2>
+                  </div>
+                  <Badge variant="secondary" size="chip">
+                    {data.progress.completed}/{data.progress.total}
+                  </Badge>
                 </div>
-                <Badge variant="secondary" size="chip">
-                  {data.progress.completed}/{data.progress.total}
-                </Badge>
-              </div>
-              <Progress
-                value={data.progress.total > 0 ? Math.round((data.progress.completed / data.progress.total) * 100) : 0}
-                aria-label="Setup progress"
-              />
-              <ul className="mt-1 flex flex-col gap-2">
-                {data.starter.map(step => (
-                  <HubStarterRow
-                    key={step.id}
-                    workspaceId={workspace.id}
-                    step={step}
-                    busy={busy}
-                    onDirectAction={execute}
-                    onSelectChoice={handleChoice}
-                    onRefresh={coach.refresh}
-                  />
-                ))}
-              </ul>
-            </section>
-          )}
+                <Progress
+                  value={
+                    data.progress.total > 0 ? Math.round((data.progress.completed / data.progress.total) * 100) : 0
+                  }
+                  aria-label="Setup progress"
+                />
+                <ul className="mt-1 flex flex-col gap-2">
+                  {data.starter.map(step => (
+                    <HubStarterRow
+                      key={step.id}
+                      workspaceId={workspace.id}
+                      step={step}
+                      busy={busy}
+                      onDirectAction={execute}
+                      onSelectChoice={handleChoice}
+                      onRefresh={coach.refresh}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
 
-          {questions.length > 0 && (
-            <section aria-label="Quick questions" className="flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-semibold text-foreground">Quick questions</h2>
-                <Badge variant="secondary" size="chip">
-                  {questions.length}
-                </Badge>
-              </div>
-              <div className="grid gap-4 md:grid-cols-2">
-                {questions.map(card => (
-                  <HubCoachCard
-                    key={card.fingerprint}
-                    workspaceId={workspace.id}
-                    card={card}
-                    busy={busy}
-                    onDirectAction={execute}
-                    onSelectChoice={handleChoice}
-                    onDismiss={() => void coach.dismiss(card.fingerprint, card.id, { pauseSidebar: false })}
-                    onRefresh={coach.refresh}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
+            {questions.length > 0 && (
+              <section aria-label="Quick questions" className="flex flex-col gap-3">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-semibold text-foreground">Quick questions</h2>
+                  <Badge variant="secondary" size="chip">
+                    {questions.length}
+                  </Badge>
+                </div>
+                <div className="grid auto-rows-fr gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {questions.map(card => (
+                    <HubCoachCard
+                      key={card.fingerprint}
+                      workspaceId={workspace.id}
+                      card={card}
+                      busy={busy}
+                      onDirectAction={execute}
+                      onSelectChoice={handleChoice}
+                      onDismiss={() => void coach.dismiss(card.fingerprint, card.id, { pauseSidebar: false })}
+                      onRefresh={coach.refresh}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
 
-          {actions.length > 0 && (
-            <section aria-label="Recommended next steps" className="flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-semibold text-foreground">Recommended next steps</h2>
-                <Badge variant="secondary" size="chip">
-                  {actions.length}
-                </Badge>
-              </div>
-              <div className="grid gap-4 md:grid-cols-2">
-                {actions.map(card => (
-                  <HubCoachCard
-                    key={card.fingerprint}
-                    workspaceId={workspace.id}
-                    card={card}
-                    busy={busy}
-                    onDirectAction={execute}
-                    onSelectChoice={handleChoice}
-                    onDismiss={() => void coach.dismiss(card.fingerprint, card.id, { pauseSidebar: false })}
-                    onRefresh={coach.refresh}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
+            {actions.length > 0 && (
+              <section aria-label="Recommended next steps" className="flex flex-col gap-3">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-semibold text-foreground">Recommended next steps</h2>
+                  <Badge variant="secondary" size="chip">
+                    {actions.length}
+                  </Badge>
+                </div>
+                <div className="grid auto-rows-fr gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {actions.map(card => (
+                    <HubCoachCard
+                      key={card.fingerprint}
+                      workspaceId={workspace.id}
+                      card={card}
+                      busy={busy}
+                      onDirectAction={execute}
+                      onSelectChoice={handleChoice}
+                      onDismiss={() => void coach.dismiss(card.fingerprint, card.id, { pauseSidebar: false })}
+                      onRefresh={coach.refresh}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
 
-          {!hasAnyContent && (
-            <StatePanel
-              kind="empty"
-              title="You’re all caught up"
-              description="No pending questions or recommendations right now. New next steps appear as you add agents, tables, workflows, or integrations."
-            >
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button
-                  nativeButton={false}
-                  render={<Link to="/$workspaceSlug" params={{ workspaceSlug: workspace.slug }} />}
-                >
-                  Open chat
-                </Button>
-                <Button
-                  variant="outline"
-                  nativeButton={false}
-                  render={<Link to="/$workspaceSlug/integrations" params={{ workspaceSlug: workspace.slug }} />}
-                >
-                  Browse integrations
-                </Button>
+            {!hasAnyActiveContent && (
+              <StatePanel
+                kind="empty"
+                title={isGenerating ? 'Checking your workspace…' : 'You’re all caught up'}
+                description={
+                  isGenerating
+                    ? 'Bud is reviewing your connected tools, agents, and tables for fresh recommendations.'
+                    : 'No pending questions or recommendations right now. Check for fresh suggestions or start a chat with Bud.'
+                }
+              >
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button disabled={busy || isGenerating} onClick={() => void coach.triggerRefresh()}>
+                    {busy || isGenerating ? (
+                      <Spinner aria-hidden="true" />
+                    ) : (
+                      <RefreshIcon size="sm" aria-hidden="true" />
+                    )}
+                    {isGenerating ? 'Checking…' : 'Check for new suggestions'}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    nativeButton={false}
+                    render={<Link to="/$workspaceSlug" params={{ workspaceSlug: workspace.slug }} />}
+                  >
+                    Open chat
+                  </Button>
+                </div>
+              </StatePanel>
+            )}
+
+            {(hasCompletedStarter || dismissed.length > 0) && (
+              <div className="flex flex-col gap-3 border-t border-border pt-4">
+                {hasCompletedStarter && (
+                  <section aria-label="Completed setup" className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <Button variant="ghost" size="sm" onClick={() => setShowCompletedSetup(current => !current)}>
+                        {showCompletedSetup ? (
+                          <ChevronDownIcon size="sm" aria-hidden="true" />
+                        ) : (
+                          <ChevronRightIcon size="sm" aria-hidden="true" />
+                        )}
+                        Setup checklist ({data.progress.completed}/{data.progress.total} complete)
+                      </Button>
+                    </div>
+                    {showCompletedSetup && (
+                      <ul className="flex flex-col gap-2">
+                        {data.starter.map(step => (
+                          <HubStarterRow
+                            key={step.id}
+                            workspaceId={workspace.id}
+                            step={step}
+                            busy={busy}
+                            onDirectAction={execute}
+                            onSelectChoice={handleChoice}
+                            onRefresh={coach.refresh}
+                          />
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                )}
+
+                {dismissed.length > 0 && (
+                  <section aria-label="Dismissed suggestions" className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <Button variant="ghost" size="sm" onClick={() => setShowDismissed(current => !current)}>
+                        {showDismissed ? (
+                          <ChevronDownIcon size="sm" aria-hidden="true" />
+                        ) : (
+                          <ChevronRightIcon size="sm" aria-hidden="true" />
+                        )}
+                        Dismissed suggestions ({dismissed.length})
+                      </Button>
+                    </div>
+                    {showDismissed && (
+                      <ul className="flex flex-col gap-2">
+                        {dismissed.map(card => (
+                          <li
+                            key={card.fingerprint}
+                            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-card/60 px-3.5 py-2.5"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm font-medium text-foreground">{card.title}</p>
+                              <p className="truncate text-xs text-muted-foreground">{card.description}</p>
+                            </div>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => void coach.restore(card.fingerprint)}
+                            >
+                              Restore
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                )}
               </div>
-            </StatePanel>
-          )}
-        </div>
-      )}
-    </PageContent>
+            )}
+          </div>
+        )}
+      </PageContent>
+    </div>
   );
 }

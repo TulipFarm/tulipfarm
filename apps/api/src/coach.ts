@@ -7,12 +7,15 @@ import {
   classifyEmailDomain,
   dismissCoachCard,
   readCoachState,
+  refreshCoachRecommendations,
+  restoreCoachCard,
   setCoachStarterCollapsed,
   snoozeCoach,
 } from '@tulipfarm/recommendations/coach';
 import {
   coachAnswerSchema,
   coachDismissSchema,
+  coachRestoreSchema,
   coachSnoozeSchema,
   coachStarterSchema,
   coachStateSchema,
@@ -143,6 +146,56 @@ export function registerCoach(
           const actor = await lockAndResolveHuman(tx, userId);
           const ctx = { ...tx, workspaceId };
           await dismissCoachCard(ctx, actor, body);
+          return readCoachState(ctx, actor, signals);
+        });
+      },
+    );
+
+    routes.post(
+      '/workspaces/:workspaceId/coach/restore',
+      {
+        logLevel: 'silent',
+        schema: {
+          operationId: 'restoreWorkspaceCoachCardV1',
+          tags: ['Bud'],
+          params: validation.json(paramsSchema),
+          body: validation.json(coachRestoreSchema),
+          response: responseSchema,
+        },
+      },
+      async request => {
+        const userId = user(request);
+        const { workspaceId } = paramsSchema.parse(request.params);
+        const body = coachRestoreSchema.parse(request.body);
+        const signals = await readIdentitySignals(dependencies.identity, userId);
+        return dependencies.runtime.transaction(workspaceId, commonCompatibility, async tx => {
+          const actor = await lockAndResolveHuman(tx, userId);
+          const ctx = { ...tx, workspaceId };
+          await restoreCoachCard(ctx, actor, body);
+          return readCoachState(ctx, actor, signals);
+        });
+      },
+    );
+
+    routes.post(
+      '/workspaces/:workspaceId/coach/refresh',
+      {
+        logLevel: 'silent',
+        schema: {
+          operationId: 'refreshWorkspaceCoachRecommendationsV1',
+          tags: ['Bud'],
+          params: validation.json(paramsSchema),
+          response: responseSchema,
+        },
+      },
+      async request => {
+        const userId = user(request);
+        const { workspaceId } = paramsSchema.parse(request.params);
+        const signals = await readIdentitySignals(dependencies.identity, userId);
+        return dependencies.runtime.transaction(workspaceId, commonCompatibility, async tx => {
+          const actor = await lockAndResolveHuman(tx, userId);
+          const ctx = { ...tx, workspaceId };
+          await refreshCoachRecommendations(ctx, actor);
           return readCoachState(ctx, actor, signals);
         });
       },

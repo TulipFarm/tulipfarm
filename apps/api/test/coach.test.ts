@@ -62,6 +62,30 @@ test('coach routes reject unauthenticated requests, bad UUIDs, and cross-origin 
   });
   assert.equal(badBody.statusCode, 400);
 
+  const badRestore = await authed.inject({
+    method: 'POST',
+    url: `/workspaces/${workspaceId}/coach/restore`,
+    headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
+    payload: { fingerprint: 'not-hex' },
+  });
+  assert.equal(badRestore.statusCode, 400);
+
+  const crossOriginRefresh = await authed.inject({
+    method: 'POST',
+    url: `/workspaces/${workspaceId}/coach/refresh`,
+    headers: { origin: 'https://evil.example', 'content-type': 'application/json' },
+    payload: {},
+  });
+  assert.equal(crossOriginRefresh.statusCode, 403);
+
+  const deniedRefresh = await authed.inject({
+    method: 'POST',
+    url: `/workspaces/${workspaceId}/coach/refresh`,
+    headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
+    payload: {},
+  });
+  assert.equal(deniedRefresh.statusCode, 404);
+
   await authed.close();
 });
 

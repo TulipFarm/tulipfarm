@@ -225,14 +225,36 @@ test(
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
       };
 
+      const dismissedCard: NonNullable<CoachState['card']> = {
+        id: 'rec-digest',
+        fingerprint: '6'.repeat(64),
+        kind: 'action',
+        title: 'Summarize weekly PRs',
+        description: 'Tailored from your live workspace context — click to run in chat.',
+        visual: 'code',
+        brands: ['github'],
+        ctaLabel: 'Run with Bud',
+        action: { kind: 'prompt', prompt: 'Summarize weekly PRs.' },
+      };
+
+      const coachContext: NonNullable<CoachState['context']> = {
+        direction: 'engineering',
+        connected: { gmail: true, calendar: false, drive: false, slack: true, github: true },
+        counts: { agents: 1, tables: 2, workflows: 1 },
+        recommendationsStatus: 'ready',
+        lastUpdatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+      };
+
       const pausedHubState: CoachState = {
         mode: 'quiet',
         progress: { completed: 3, total: 3 },
         starter: [],
         card: null,
         cards: [questionCard, slackCard],
+        dismissed: [dismissedCard],
         cooldownUntil: new Date(Date.now() + 3_600_000).toISOString(),
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
+        context: coachContext,
       };
 
       const quietState: CoachState = {
@@ -241,8 +263,10 @@ test(
         starter: [],
         card: null,
         cards: [],
+        dismissed: [dismissedCard],
         cooldownUntil: new Date(Date.now() + 3_600_000).toISOString(),
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
+        context: coachContext,
       };
 
       let currentCoach: CoachState = starterState;
@@ -294,6 +318,19 @@ test(
         if (path.endsWith('/coach/dismiss')) {
           coachCalls.push({ path: '/coach/dismiss', body: request.postDataJSON() });
           currentCoach = quietState;
+          return route.fulfill({ json: currentCoach });
+        }
+        if (path.endsWith('/coach/restore')) {
+          coachCalls.push({ path: '/coach/restore', body: request.postDataJSON() });
+          currentCoach = {
+            ...currentCoach,
+            cards: [...currentCoach.cards, dismissedCard],
+            dismissed: [],
+          };
+          return route.fulfill({ json: currentCoach });
+        }
+        if (path.endsWith('/coach/refresh')) {
+          coachCalls.push({ path: '/coach/refresh', body: request.postDataJSON() });
           return route.fulfill({ json: currentCoach });
         }
         if (path.endsWith('/coach/snooze')) {
@@ -409,7 +446,32 @@ test(
       await page.getByRole('link', { name: 'For you', exact: true }).click();
       await page.waitForURL('**/acme/hello');
       await page.getByRole('heading', { name: 'For you', exact: true }).waitFor();
+      await page.getByText('Focus: Engineering', { exact: true }).waitFor();
       await page.getByRole('button', { name: 'Resume in sidebar', exact: true }).waitFor();
+      await Promise.all([
+        page.waitForResponse(res => res.url().endsWith('/coach/refresh') && res.status() === 200),
+        page.getByRole('button', { name: 'Check for suggestions', exact: true }).click(),
+      ]);
+      assert.equal(
+        coachCalls.some(call => call.path === '/coach/refresh'),
+        true,
+        'clicking Check for suggestions triggers /coach/refresh',
+      );
+      await page.getByRole('button', { name: /Dismissed suggestions/ }).click();
+      await page.getByText('Summarize weekly PRs', { exact: true }).waitFor();
+      await Promise.all([
+        page.waitForResponse(res => res.url().endsWith('/coach/restore') && res.status() === 200),
+        page.getByRole('button', { name: 'Restore', exact: true }).click(),
+      ]);
+      assert.equal(
+        coachCalls.some(
+          call =>
+            call.path === '/coach/restore' &&
+            (call.body as { fingerprint?: string }).fingerprint === dismissedCard.fingerprint,
+        ),
+        true,
+        'clicking Restore calls /coach/restore with the card fingerprint',
+      );
       await page.getByRole('heading', { name: 'Quick questions', exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Recommended next steps', exact: true }).waitFor();
       await Promise.all([

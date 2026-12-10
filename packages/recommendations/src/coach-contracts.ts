@@ -91,6 +91,38 @@ export const coachSignalsSchema = z.strictObject({
 });
 export type CoachSignals = z.infer<typeof coachSignalsSchema>;
 
+export const coachDirectionSchema = z.enum(['engineering', 'marketing', 'support', 'operations']);
+export type CoachDirection = z.infer<typeof coachDirectionSchema>;
+
+export const coachRecommendationStatusSchema = z.enum([
+  'ready',
+  'pending',
+  'running',
+  'failed',
+  'budget-paused',
+  'unavailable',
+]);
+export type CoachRecommendationStatus = z.infer<typeof coachRecommendationStatusSchema>;
+
+export const coachContextSchema = z.strictObject({
+  direction: coachDirectionSchema.nullable(),
+  connected: z.strictObject({
+    gmail: z.boolean(),
+    calendar: z.boolean(),
+    drive: z.boolean(),
+    slack: z.boolean(),
+    github: z.boolean(),
+  }),
+  counts: z.strictObject({
+    agents: z.number().int().nonnegative(),
+    tables: z.number().int().nonnegative(),
+    workflows: z.number().int().nonnegative(),
+  }),
+  recommendationsStatus: coachRecommendationStatusSchema,
+  lastUpdatedAt: z.string().nullable(),
+});
+export type CoachContext = z.infer<typeof coachContextSchema>;
+
 export const coachStateSchema = z.strictObject({
   mode: z.enum(['starter', 'ongoing', 'quiet']),
   progress: z.strictObject({
@@ -100,8 +132,10 @@ export const coachStateSchema = z.strictObject({
   starter: z.array(coachStepSchema).max(4),
   card: coachCardSchema.nullable(),
   cards: z.array(coachCardSchema).default([]),
+  dismissed: z.array(coachCardSchema).default([]),
   cooldownUntil: z.string().nullable().default(null),
   signals: coachSignalsSchema,
+  context: coachContextSchema.optional(),
 });
 export type CoachState = z.infer<typeof coachStateSchema>;
 
@@ -109,6 +143,10 @@ export const coachDismissSchema = z.strictObject({
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   suggestionId: z.string().min(1).max(100),
   pauseSidebar: z.boolean().optional(),
+});
+
+export const coachRestoreSchema = z.strictObject({
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
 
 export const coachSnoozeSchema = z.strictObject({
