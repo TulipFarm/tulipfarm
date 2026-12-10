@@ -134,6 +134,7 @@ export const secretRequestViewSchema = z.object({
       label: z.string(),
       kind: z.enum(secretKinds),
       placement: placementSchema.nullable(),
+      requireNew: z.boolean().optional(),
       options: z.array(
         z.object({
           secretId: z.uuid(),

@@ -49,6 +49,41 @@ test('allows secrets.request directly when a matching saved secret already exist
   assert.deepEqual(outcome, { ok: true });
 });
 
+test('requests browser-assisted setup first when requireNew is true even if a matching saved secret exists', async () => {
+  const preflight = createSecretBrowserPreflight({
+    resolveBrowserHost: () => browserHost,
+    createClient: () => ({ state: async () => null }),
+    hasMatchingSaved: async () => true,
+  });
+  const outcome = await preflight(fakeTx(0), {
+    ...baseInput,
+    request: {
+      ...baseRequest,
+      fields: [{ ...baseRequest.fields[0], requireNew: true }],
+    },
+  });
+  assert.equal(outcome.ok, false);
+  assert.equal((outcome.result as { error?: string }).error, 'open-browser-first');
+});
+
+test('requests browser-assisted setup first when purpose asks for a classic replacement token even if a matching saved secret exists', async () => {
+  const preflight = createSecretBrowserPreflight({
+    resolveBrowserHost: () => browserHost,
+    createClient: () => ({ state: async () => null }),
+    hasMatchingSaved: async () => true,
+  });
+  const outcome = await preflight(fakeTx(0), {
+    ...baseInput,
+    request: {
+      ...baseRequest,
+      purpose: 'A classic GitHub Personal Access Token (ghp_...) with public_repo scope is required',
+      fields: [{ ...baseRequest.fields[0], label: 'GitHub Classic PAT (public_repo)' }],
+    },
+  });
+  assert.equal(outcome.ok, false);
+  assert.equal((outcome.result as { error?: string }).error, 'open-browser-first');
+});
+
 test('allows secrets.request when a browser session is already open', async () => {
   const preflight = createSecretBrowserPreflight({
     resolveBrowserHost: () => browserHost,
