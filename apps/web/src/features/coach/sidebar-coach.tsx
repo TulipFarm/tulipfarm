@@ -1,6 +1,14 @@
 import { useRef, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
-import { CheckCircleIcon, ChevronRightIcon, CloseIcon, MoreIcon, SparklesIcon } from '@tulipfarm/icons';
+import { Link, useNavigate } from '@tanstack/react-router';
+import {
+  CheckCircleIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  CloseIcon,
+  EyeOffIcon,
+  MoreIcon,
+  SparklesIcon,
+} from '@tulipfarm/icons';
 import type { CoachAction, CoachCard, CoachChoice, CoachStep } from '@tulipfarm/recommendations/coach-contracts';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { BrandStack, type Brand } from '@tulipfarm/sprout/brand-icon';
@@ -9,6 +17,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@tulipfarm/sprout/dropdown-menu';
 import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger } from '@tulipfarm/sprout/popover';
@@ -21,7 +30,7 @@ import { useCoach } from './coach-api';
 import { CoachSlackBindPopoverBody } from './coach-slack-popover';
 import { coachBrandNames, CoachStepGlyph, CoachVisualTile } from './coach-visuals';
 
-function ChoiceCardsPopoverBody({
+export function ChoiceCardsPopoverBody({
   card,
   choices,
   busy,
@@ -183,25 +192,37 @@ function StarterStepRow({
 
 function OngoingCoachCard({
   workspaceId,
+  workspaceSlug,
   card,
   busy,
   onDirectAction,
   onSelectChoice,
   onDismiss,
   onSnooze,
-  onRefresh,
+  onConnected,
+  onOpenHub,
 }: {
   workspaceId: string;
+  workspaceSlug: string;
   card: CoachCard;
   busy: boolean;
   onDirectAction: (card: CoachCard, action: CoachAction) => void;
   onSelectChoice: (card: CoachCard, choice: CoachChoice) => void;
   onDismiss: () => void;
   onSnooze: (hours: 4 | 24 | 48) => void;
-  onRefresh: () => void;
+  onConnected: () => void;
+  onOpenHub: () => void;
 }) {
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const connectedRef = useRef(false);
   const cardRef = useRef<HTMLElement>(null);
+  const handlePopoverOpenChange = (open: boolean) => {
+    setPopoverOpen(open);
+    if (!open && connectedRef.current) {
+      connectedRef.current = false;
+      onConnected();
+    }
+  };
   const brandItems = card.brands.map(brand => ({
     brand: brand satisfies Brand,
     name: coachBrandNames(brand),
@@ -233,10 +254,28 @@ function OngoingCoachCard({
           >
             <MoreIcon size="xs" aria-hidden="true" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent side="top" align="end">
-            <DropdownMenuItem onClick={() => onSnooze(4)}>Snooze for 4 hours</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => onSnooze(24)}>Snooze for 24 hours</DropdownMenuItem>
-            <DropdownMenuItem onClick={onDismiss}>Dismiss</DropdownMenuItem>
+          <DropdownMenuContent size="menu" side="top" align="end">
+            <DropdownMenuItem
+              render={<Link to="/$workspaceSlug/hello" params={{ workspaceSlug }} />}
+              onClick={onOpenHub}
+            >
+              <SparklesIcon size="sm" aria-hidden="true" />
+              See all suggestions
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => onSnooze(4)}>
+              <ClockIcon size="sm" aria-hidden="true" />
+              Snooze 4 hours
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => onSnooze(24)}>
+              <ClockIcon size="sm" aria-hidden="true" />
+              Snooze 24 hours
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onDismiss}>
+              <CloseIcon size="sm" aria-hidden="true" />
+              Dismiss
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -281,7 +320,7 @@ function OngoingCoachCard({
         </div>
       ) : card.action?.kind === 'bind-slack' ? (
         <div className="flex items-center gap-1.5">
-          <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+          <Popover open={popoverOpen} onOpenChange={handlePopoverOpenChange}>
             <PopoverTrigger render={<Button variant="default" size="sm" disabled={busy} />}>
               {card.ctaLabel ?? 'Pick channel'}
             </PopoverTrigger>
@@ -290,7 +329,9 @@ function OngoingCoachCard({
                 workspaceId={workspaceId}
                 agentId={card.action.agentId}
                 agentName={card.action.agentName}
-                onConnected={onRefresh}
+                onConnected={() => {
+                  connectedRef.current = true;
+                }}
                 onOpenSettings={() => {
                   setPopoverOpen(false);
                   onDirectAction(card, card.action!);
@@ -364,11 +405,21 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
       navigate,
       onAnswer: coach.answer,
       onCloseMobile: () => setOpenMobile(false),
-    }).finally(() => setRunning(false));
+    })
+      .then(() => {
+        if (action.kind === 'prompt' || action.kind === 'open') {
+          void coach.snooze(1);
+        }
+      })
+      .finally(() => setRunning(false));
   };
 
   const handleChoice = (card: CoachCard, choice: CoachChoice) => {
     execute(card, choice.action);
+  };
+
+  const handleSlackConnected = () => {
+    void coach.snooze(1);
   };
 
   const hasCoachContent =
@@ -425,6 +476,7 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
             ) : data?.card ? (
               <OngoingCoachCard
                 workspaceId={workspaceId}
+                workspaceSlug={workspaceSlug}
                 card={data.card}
                 busy={busy}
                 onDirectAction={(card, action) => {
@@ -443,7 +495,14 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
                   setCollapsedOpen(false);
                   void coach.snooze(hours);
                 }}
-                onRefresh={coach.refresh}
+                onConnected={() => {
+                  setCollapsedOpen(false);
+                  handleSlackConnected();
+                }}
+                onOpenHub={() => {
+                  setCollapsedOpen(false);
+                  setOpenMobile(false);
+                }}
               />
             ) : (
               <BudSidebarNudge />
@@ -492,11 +551,23 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
                   >
                     <MoreIcon size="xs" aria-hidden="true" />
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent side="top" align="end">
+                  <DropdownMenuContent size="menu" side="top" align="end">
+                    <DropdownMenuItem
+                      render={<Link to="/$workspaceSlug/hello" params={{ workspaceSlug }} />}
+                      onClick={() => setOpenMobile(false)}
+                    >
+                      <SparklesIcon size="sm" aria-hidden="true" />
+                      See all suggestions
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
                     <DropdownMenuItem onClick={() => void coach.setStarterCollapsed(true)}>
+                      <EyeOffIcon size="sm" aria-hidden="true" />
                       Hide checklist
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => void coach.snooze(24)}>Snooze for 24 hours</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => void coach.snooze(24)}>
+                      <ClockIcon size="sm" aria-hidden="true" />
+                      Snooze 24 hours
+                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -522,13 +593,15 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
         ) : data?.mode === 'ongoing' && data.card ? (
           <OngoingCoachCard
             workspaceId={workspaceId}
+            workspaceSlug={workspaceSlug}
             card={data.card}
             busy={busy}
             onDirectAction={execute}
             onSelectChoice={handleChoice}
             onDismiss={() => void coach.dismiss(data.card!.fingerprint, data.card!.id)}
             onSnooze={hours => void coach.snooze(hours)}
-            onRefresh={coach.refresh}
+            onConnected={handleSlackConnected}
+            onOpenHub={() => setOpenMobile(false)}
           />
         ) : (
           <BudSidebarNudge />

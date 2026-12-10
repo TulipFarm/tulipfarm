@@ -99,6 +99,8 @@ export const coachStateSchema = z.strictObject({
   }),
   starter: z.array(coachStepSchema).max(4),
   card: coachCardSchema.nullable(),
+  cards: z.array(coachCardSchema).default([]),
+  cooldownUntil: z.string().nullable().default(null),
   signals: coachSignalsSchema,
 });
 export type CoachState = z.infer<typeof coachStateSchema>;
@@ -106,10 +108,11 @@ export type CoachState = z.infer<typeof coachStateSchema>;
 export const coachDismissSchema = z.strictObject({
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   suggestionId: z.string().min(1).max(100),
+  pauseSidebar: z.boolean().optional(),
 });
 
 export const coachSnoozeSchema = z.strictObject({
-  hours: z.union([z.literal(4), z.literal(24), z.literal(48)]),
+  hours: z.union([z.literal(0), z.literal(1), z.literal(4), z.literal(24), z.literal(48)]),
 });
 
 export const coachAnswerSchema = z.strictObject({
@@ -117,6 +120,7 @@ export const coachAnswerSchema = z.strictObject({
   suggestionId: z.string().min(1).max(100),
   topic: coachTopicSchema,
   value: z.string().trim().min(1).max(240),
+  pauseSidebar: z.boolean().optional(),
 });
 
 export const coachStarterSchema = z.strictObject({

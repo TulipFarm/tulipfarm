@@ -75,6 +75,7 @@ export type CoachSynthesisInput = {
   signals: CoachSignals;
   bubblesEnabled: boolean;
   snoozed: boolean;
+  cooldownUntil?: string | null;
   dismissedFingerprints: ReadonlySet<string>;
   answeredFingerprints: ReadonlySet<string>;
   google: { gmail: boolean; calendar: boolean; drive: boolean };
@@ -505,51 +506,48 @@ function buildStarterSteps(input: CoachSynthesisInput, direction: CoachDirection
 function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDirection | null): CoachCard[] {
   const candidates: CoachCard[] = [];
 
-  const priorityUnwiredAgent =
-    input.agents.find(agent => ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding) ??
-    input.agents.find(agent => !agent.hasSlackBinding);
+  const unwiredAgents = [
+    ...input.agents.filter(agent => ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding),
+    ...input.agents.filter(agent => !ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding),
+  ].slice(0, 3);
 
-  if (priorityUnwiredAgent) {
-    const isTicketLike = ticketAgentPattern.test(priorityUnwiredAgent.name);
+  for (const agent of unwiredAgents) {
+    const isTicketLike = ticketAgentPattern.test(agent.name);
     candidates.push(
       makeCard({
-        id: `agent-slack-${priorityUnwiredAgent.id}`,
+        id: `agent-slack-${agent.id}`,
         kind: 'action',
-        title: isTicketLike
-          ? `Set up Slack alerts for ${priorityUnwiredAgent.name}`
-          : `Connect ${priorityUnwiredAgent.name} to Slack`,
+        title: isTicketLike ? `Set up Slack alerts for ${agent.name}` : `Connect ${agent.name} to Slack`,
         description: input.hasSlack
-          ? `Pick a Slack channel so teammates can @mention ${priorityUnwiredAgent.name} directly.`
-          : `You created ${priorityUnwiredAgent.name} — connect Slack so it can respond and post updates in channels.`,
+          ? `Pick a Slack channel so teammates can @mention ${agent.name} directly.`
+          : `You created ${agent.name} — connect Slack so it can respond and post updates in channels.`,
         visual: 'channels',
         brands: ['slack'],
         ctaLabel: input.hasSlack ? 'Pick channel' : 'Connect Slack',
-        action: input.hasSlack
-          ? { kind: 'bind-slack', agentId: priorityUnwiredAgent.id, agentName: priorityUnwiredAgent.name }
-          : undefined,
+        action: input.hasSlack ? { kind: 'bind-slack', agentId: agent.id, agentName: agent.name } : undefined,
         choices: input.hasSlack
           ? undefined
           : [
               {
                 id: 'connect-slack-for-agent',
                 label: 'Connect Slack workspace',
-                description: `Install Slack to route ${priorityUnwiredAgent.name} updates into channels.`,
+                description: `Install Slack to route ${agent.name} updates into channels.`,
                 visual: 'channels',
                 brands: ['slack'],
                 action: { kind: 'connect', provider: 'slack' },
               },
               {
                 id: 'open-agent-slack-tab',
-                label: `Review ${priorityUnwiredAgent.name}`,
+                label: `Review ${agent.name}`,
                 description: 'Inspect instructions, permissions, and triggers.',
                 visual: 'agent',
-                action: { kind: 'open', destination: 'agents', entityId: priorityUnwiredAgent.id, tab: 'slack' },
+                action: { kind: 'open', destination: 'agents', entityId: agent.id, tab: 'slack' },
               },
             ],
         facts: {
-          agentId: priorityUnwiredAgent.id,
+          agentId: agent.id,
           hasSlack: input.hasSlack,
-          hasSlackBinding: priorityUnwiredAgent.hasSlackBinding,
+          hasSlackBinding: agent.hasSlackBinding,
         },
       }),
     );
@@ -753,7 +751,7 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
             : 'agent';
     candidates.push(
       makeCard({
-        id: `rec-${item.id}`,
+        id: `rec-${item.id}`.slice(0, 100),
         kind: 'action',
         title: item.label.slice(0, 120),
         description: 'Tailored from your live workspace context — click to run in chat.',
@@ -766,11 +764,7 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
     );
   }
 
-  if (
-    input.memoryText.trim() &&
-    !/reply style|concise|detailed|bullet/i.test(input.memoryText) &&
-    input.agents.length + input.tables.length + input.workflows.length > 0
-  ) {
+  if (!/reply style|concise|detailed|bullet/i.test(input.memoryText)) {
     candidates.push(
       makeCard({
         id: 'question-reply-style',
@@ -864,16 +858,6 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
 }
 
 export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
-  if (!input.bubblesEnabled || input.snoozed) {
-    return coachStateSchema.parse({
-      mode: 'quiet',
-      progress: { completed: 0, total: 0 },
-      starter: [],
-      card: null,
-      signals: input.signals,
-    });
-  }
-
   const direction = inferCoachDirection({
     memoryText: input.memoryText,
     agents: input.agents,
@@ -886,12 +870,23 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
   const completedCount = starter.filter(step => step.completed).length;
   const starterCollapsed = input.dismissedFingerprints.has(starterCollapsedFingerprint);
   const ongoingCandidates = buildOngoingCandidates(input, direction);
-  const nextCard =
-    ongoingCandidates.find(
-      candidate =>
-        !input.dismissedFingerprints.has(candidate.fingerprint) &&
-        !input.answeredFingerprints.has(candidate.fingerprint),
-    ) ?? null;
+  const activeCards = ongoingCandidates.filter(
+    candidate =>
+      !input.dismissedFingerprints.has(candidate.fingerprint) && !input.answeredFingerprints.has(candidate.fingerprint),
+  );
+  const nextCard = activeCards[0] ?? null;
+
+  if (!input.bubblesEnabled || input.snoozed) {
+    return coachStateSchema.parse({
+      mode: 'quiet',
+      progress: { completed: completedCount, total: starter.length },
+      starter,
+      card: null,
+      cards: activeCards,
+      cooldownUntil: input.snoozed ? (input.cooldownUntil ?? null) : null,
+      signals: input.signals,
+    });
+  }
 
   const starterThreshold = Math.min(3, starter.length);
   const showStarter = starter.length > 0 && completedCount < starterThreshold && !starterCollapsed;
@@ -902,6 +897,8 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
       progress: { completed: completedCount, total: starter.length },
       starter,
       card: nextCard,
+      cards: activeCards,
+      cooldownUntil: null,
       signals: input.signals,
     });
   }
@@ -912,6 +909,8 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
       progress: { completed: completedCount, total: starter.length },
       starter,
       card: nextCard,
+      cards: activeCards,
+      cooldownUntil: null,
       signals: input.signals,
     });
   }
@@ -921,6 +920,8 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
     progress: { completed: completedCount, total: starter.length },
     starter,
     card: null,
+    cards: activeCards,
+    cooldownUntil: null,
     signals: input.signals,
   });
 }
@@ -974,16 +975,7 @@ export async function readCoachState(
 
   const bubblesEnabled = budRow?.bubbles_enabled ?? true;
   const snoozed = budRow?.snoozed_until ? budRow.snoozed_until.getTime() > Date.now() : false;
-
-  if (!bubblesEnabled || snoozed) {
-    return coachStateSchema.parse({
-      mode: 'quiet',
-      progress: { completed: 0, total: 0 },
-      starter: [],
-      card: null,
-      signals,
-    });
-  }
+  const cooldownUntil = snoozed && budRow?.snoozed_until ? budRow.snoozed_until.toISOString() : null;
 
   const nudgeRows = z
     .array(z.object({ fingerprint: z.string(), status: z.string() }))
@@ -1166,6 +1158,7 @@ export async function readCoachState(
     signals,
     bubblesEnabled,
     snoozed,
+    cooldownUntil,
     dismissedFingerprints,
     answeredFingerprints,
     google,
@@ -1188,10 +1181,23 @@ export async function readCoachState(
   });
 }
 
+const sidebarCooldownMs = 3_600_000;
+
+async function applySidebarCooldown(tx: CoachTransaction, membershipId: string) {
+  const pausedUntil = new Date(Date.now() + sidebarCooldownMs).toISOString();
+  await tx.client.query(
+    `INSERT INTO ${qualified(tx.schema, 'tf_bud_state')}(membership_id, onboarding, snoozed_until)
+    VALUES ($1, 'ineligible', $2::timestamptz)
+    ON CONFLICT (membership_id) DO UPDATE
+      SET snoozed_until = GREATEST(COALESCE(${qualified(tx.schema, 'tf_bud_state')}.snoozed_until, EXCLUDED.snoozed_until), EXCLUDED.snoozed_until)`,
+    [membershipId, pausedUntil],
+  );
+}
+
 export async function dismissCoachCard(
   tx: CoachTransaction,
   actor: HumanActor,
-  input: { fingerprint: string; suggestionId: string },
+  input: { fingerprint: string; suggestionId: string; pauseSidebar?: boolean | undefined },
 ) {
   await lockAuthorization(tx);
   await currentMember(tx, actor);
@@ -1201,13 +1207,16 @@ export async function dismissCoachCard(
     ON CONFLICT (membership_id, fingerprint) DO UPDATE SET status='dismissed', suggestion_id=EXCLUDED.suggestion_id`,
     [actor.membershipId, input.fingerprint, input.suggestionId],
   );
+  if (input.pauseSidebar !== false) {
+    await applySidebarCooldown(tx, actor.membershipId);
+  }
   await notifyCoachChange(tx, tx.workspaceId, actor.membershipId);
 }
 
-export async function snoozeCoach(tx: CoachTransaction, actor: HumanActor, hours: 4 | 24 | 48) {
+export async function snoozeCoach(tx: CoachTransaction, actor: HumanActor, hours: 0 | 1 | 4 | 24 | 48) {
   await lockAuthorization(tx);
   await currentMember(tx, actor);
-  const snoozedUntil = new Date(Date.now() + hours * 3_600_000).toISOString();
+  const snoozedUntil = hours === 0 ? null : new Date(Date.now() + hours * 3_600_000).toISOString();
   await tx.client.query(
     `INSERT INTO ${qualified(tx.schema, 'tf_bud_state')}(membership_id, onboarding, snoozed_until)
     VALUES ($1, 'ineligible', $2::timestamptz)
@@ -1226,7 +1235,13 @@ const topicLabels: Record<CoachTopic, string> = {
 export async function answerCoachQuestion(
   tx: CoachTransaction,
   actor: HumanActor,
-  input: { fingerprint: string; suggestionId: string; topic: CoachTopic; value: string },
+  input: {
+    fingerprint: string;
+    suggestionId: string;
+    topic: CoachTopic;
+    value: string;
+    pauseSidebar?: boolean | undefined;
+  },
 ) {
   await lockAuthorization(tx);
   await currentMember(tx, actor);
@@ -1250,6 +1265,9 @@ export async function answerCoachQuestion(
         throw error;
       });
     }
+  }
+  if (input.pauseSidebar !== false) {
+    await applySidebarCooldown(tx, actor.membershipId);
   }
   await recordRecommendationChange(tx, {
     id: randomUUID(),

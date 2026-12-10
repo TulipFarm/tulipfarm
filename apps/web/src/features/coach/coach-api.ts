@@ -121,15 +121,32 @@ export function useCoach(workspaceId: string) {
   );
 
   const dismiss = useCallback(
-    (fingerprint: string, suggestionId: string) => mutate('/dismiss', { fingerprint, suggestionId }),
+    (fingerprint: string, suggestionId: string, options?: { pauseSidebar?: boolean }) =>
+      mutate('/dismiss', {
+        fingerprint,
+        suggestionId,
+        ...(options?.pauseSidebar === undefined ? {} : { pauseSidebar: options.pauseSidebar }),
+      }),
     [mutate],
   );
 
-  const snooze = useCallback((hours: 4 | 24 | 48) => mutate('/snooze', { hours }), [mutate]);
+  const snooze = useCallback((hours: 0 | 1 | 4 | 24 | 48) => mutate('/snooze', { hours }), [mutate]);
 
   const answer = useCallback(
-    (fingerprint: string, suggestionId: string, topic: CoachTopic, value: string) =>
-      mutate('/answer', { fingerprint, suggestionId, topic, value }),
+    (
+      fingerprint: string,
+      suggestionId: string,
+      topic: CoachTopic,
+      value: string,
+      options?: { pauseSidebar?: boolean },
+    ) =>
+      mutate('/answer', {
+        fingerprint,
+        suggestionId,
+        topic,
+        value,
+        ...(options?.pauseSidebar === undefined ? {} : { pauseSidebar: options.pauseSidebar }),
+      }),
     [mutate],
   );
 
@@ -138,6 +155,7 @@ export function useCoach(workspaceId: string) {
   return {
     state: read.state.kind === 'ready' ? read.state.data : null,
     loading: read.state.kind === 'loading',
+    readError: read.state.kind === 'error',
     busy,
     error,
     clearError: () => setError(null),

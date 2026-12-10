@@ -166,34 +166,52 @@ test(
           },
         ],
         card: null,
+        cards: [],
+        cooldownUntil: null,
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
+      };
+
+      const questionCard: NonNullable<CoachState['card']> = {
+        id: 'ask-primary-focus',
+        fingerprint: '4'.repeat(64),
+        kind: 'question',
+        title: 'What are you focused on here?',
+        description: 'Pick one so suggestions match how you work.',
+        visual: 'agent',
+        brands: [],
+        choices: [
+          {
+            id: 'focus-eng',
+            label: 'Engineering',
+            action: { kind: 'answer', topic: 'focus', value: 'Engineering and PR workflows' },
+          },
+          {
+            id: 'focus-ops',
+            label: 'Operations',
+            action: { kind: 'answer', topic: 'focus', value: 'Team operations' },
+          },
+        ],
+      };
+
+      const slackCard: NonNullable<CoachState['card']> = {
+        id: 'agent-slack-alert',
+        fingerprint: '5'.repeat(64),
+        kind: 'action',
+        title: 'Connect Ticket Agent to Slack',
+        description: 'Pick a Slack channel so teammates can @mention Ticket Agent directly.',
+        visual: 'channels',
+        brands: ['slack'],
+        ctaLabel: 'Pick channel',
+        action: { kind: 'bind-slack', agentId, agentName: 'Ticket Agent' },
       };
 
       const questionState: CoachState = {
         mode: 'ongoing',
         progress: { completed: 3, total: 3 },
         starter: [],
-        card: {
-          id: 'ask-primary-focus',
-          fingerprint: '4'.repeat(64),
-          kind: 'question',
-          title: 'What are you focused on here?',
-          description: 'Pick one so suggestions match how you work.',
-          visual: 'agent',
-          brands: [],
-          choices: [
-            {
-              id: 'focus-eng',
-              label: 'Engineering',
-              action: { kind: 'answer', topic: 'focus', value: 'Engineering and PR workflows' },
-            },
-            {
-              id: 'focus-ops',
-              label: 'Operations',
-              action: { kind: 'answer', topic: 'focus', value: 'Team operations' },
-            },
-          ],
-        },
+        card: questionCard,
+        cards: [questionCard, slackCard],
+        cooldownUntil: null,
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
       };
 
@@ -201,17 +219,19 @@ test(
         mode: 'ongoing',
         progress: { completed: 3, total: 3 },
         starter: [],
-        card: {
-          id: 'agent-slack-alert',
-          fingerprint: '5'.repeat(64),
-          kind: 'action',
-          title: 'Connect Ticket Agent to Slack',
-          description: 'Pick a Slack channel so teammates can @mention Ticket Agent directly.',
-          visual: 'channels',
-          brands: ['slack'],
-          ctaLabel: 'Pick channel',
-          action: { kind: 'bind-slack', agentId, agentName: 'Ticket Agent' },
-        },
+        card: slackCard,
+        cards: [slackCard],
+        cooldownUntil: null,
+        signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
+      };
+
+      const pausedHubState: CoachState = {
+        mode: 'quiet',
+        progress: { completed: 3, total: 3 },
+        starter: [],
+        card: null,
+        cards: [questionCard, slackCard],
+        cooldownUntil: new Date(Date.now() + 3_600_000).toISOString(),
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
       };
 
@@ -220,6 +240,8 @@ test(
         progress: { completed: 3, total: 3 },
         starter: [],
         card: null,
+        cards: [],
+        cooldownUntil: new Date(Date.now() + 3_600_000).toISOString(),
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
       };
 
@@ -264,13 +286,20 @@ test(
           return route.fulfill({ json: currentCoach });
         }
         if (path.endsWith('/coach/answer')) {
-          coachCalls.push({ path: '/coach/answer', body: request.postDataJSON() });
-          currentCoach = ongoingActionState;
+          const body = request.postDataJSON() as { pauseSidebar?: boolean };
+          coachCalls.push({ path: '/coach/answer', body });
+          currentCoach = body.pauseSidebar === false ? ongoingActionState : ongoingActionState;
           return route.fulfill({ json: currentCoach });
         }
         if (path.endsWith('/coach/dismiss')) {
           coachCalls.push({ path: '/coach/dismiss', body: request.postDataJSON() });
           currentCoach = quietState;
+          return route.fulfill({ json: currentCoach });
+        }
+        if (path.endsWith('/coach/snooze')) {
+          const body = request.postDataJSON() as { hours: number };
+          coachCalls.push({ path: '/coach/snooze', body });
+          currentCoach = body.hours === 0 ? questionState : pausedHubState;
           return route.fulfill({ json: currentCoach });
         }
         if (path.endsWith('/google-workspace/begin')) {
@@ -289,8 +318,8 @@ test(
                 teamId: 'T01ACME',
               },
               items: [
-                { conversationId: 'C01ENG', kind: 'public', title: 'engineering' },
-                { conversationId: 'C02OPS', kind: 'private', title: 'ops-alerts' },
+                { conversationId: 'C01ENG', kind: 'public', title: '#engineering' },
+                { conversationId: 'C02OPS', kind: 'private', title: '#ops-alerts' },
               ],
               nextCursor: null,
             },
@@ -370,7 +399,41 @@ test(
       await slackPopover.getByText('Connected to #engineering', { exact: true }).waitFor();
       assert.deepEqual(slackAttachCalls, [{ channel: 'C01ENG', body: { agentId, expectedVersion: 1 } }]);
       await page.keyboard.press('Escape');
+      await coachRegion.waitFor({ state: 'hidden' });
+      assert.equal(
+        coachCalls.some(call => call.path === '/coach/snooze' && (call.body as { hours?: number }).hours === 1),
+        true,
+        'completing Slack bind from sidebar triggers 1-hour sidebar pause',
+      );
 
+      await page.getByRole('link', { name: 'For you', exact: true }).click();
+      await page.waitForURL('**/acme/hello');
+      await page.getByRole('heading', { name: 'For you', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Resume in sidebar', exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Quick questions', exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Recommended next steps', exact: true }).waitFor();
+      await Promise.all([
+        page.waitForResponse(res => res.url().endsWith('/coach/answer') && res.status() === 200),
+        page.getByRole('button', { name: 'Operations', exact: true }).click(),
+      ]);
+      assert.equal(
+        coachCalls.some(
+          call => call.path === '/coach/answer' && (call.body as { pauseSidebar?: boolean }).pauseSidebar === false,
+        ),
+        true,
+        'answering a question on /hello passes pauseSidebar: false',
+      );
+
+      currentCoach = questionState;
+      await page.goto(`${origin}/acme/chat`);
+      await coachRegion.waitFor();
+      await coachRegion.getByRole('button', { name: 'Coach options', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'See all suggestions' }).click();
+      await page.waitForURL('**/acme/hello');
+
+      currentCoach = ongoingActionState;
+      await page.goto(`${origin}/acme/chat`);
+      await coachRegion.waitFor();
       await coachRegion.getByRole('button', { name: 'Dismiss', exact: true }).click();
       await coachRegion.waitFor({ state: 'hidden' });
       assert.equal(

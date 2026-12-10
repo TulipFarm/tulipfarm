@@ -23,6 +23,7 @@ export const mcpCallback = () => import('@/pages/mcp-callback');
 export const githubCallback = () => import('@/pages/github-callback');
 export const atlassianCallback = () => import('@/pages/atlassian-callback');
 export const workspaceHome = () => import('@/pages/workspace-home');
+export const workspaceHello = () => import('@/pages/workspace-hello');
 export const workspaceChats = () => import('@/pages/workspace-chats');
 export const files = () => import('@/pages/files');
 export const file = () => import('@/pages/file');
