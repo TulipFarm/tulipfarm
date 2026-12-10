@@ -177,10 +177,10 @@ export function WorkflowCanvasButton({
         status={
           status ??
           (reference.kind === 'definition'
-            ? 'Saved definition · Not a completed run'
+            ? 'Saved workflow'
             : reference.kind === 'draft'
-              ? 'Draft · Not saved yet'
-              : 'Run details available')
+              ? 'Draft · not saved yet'
+              : 'Run details')
         }
         action={{ label: reference.kind === 'run' ? 'View run' : 'View workflow', onClick: () => show(item) }}
       />

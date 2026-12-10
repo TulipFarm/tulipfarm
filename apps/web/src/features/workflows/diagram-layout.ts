@@ -1,5 +1,8 @@
 import type { WorkflowDiagramNode } from '../../components/workflow-diagram.tsx';
 
+export const layoutColumnSpacing = 344;
+export const layoutRowSpacing = 192;
+
 type Lane = { children: Map<string, Lane>; x: number };
 
 export function workflowLayout(nodes: WorkflowDiagramNode[], gates: ReadonlyMap<string, ReadonlySet<string>>) {
@@ -24,7 +27,7 @@ export function workflowLayout(nodes: WorkflowDiagramNode[], gates: ReadonlyMap<
   }
   let nextColumn = 0;
   const place = (lane: Lane): number => {
-    if (!lane.children.size) return (lane.x = nextColumn++ * 344);
+    if (!lane.children.size) return (lane.x = nextColumn++ * layoutColumnSpacing);
     const children = [...lane.children.entries()].sort(([a], [b]) => {
       const [aId, aChoice] = a.split(':'),
         [bId, bChoice] = b.split(':');
@@ -41,7 +44,7 @@ export function workflowLayout(nodes: WorkflowDiagramNode[], gates: ReadonlyMap<
     const earlier = nodes.slice(0, index).filter(previous => compatible(previous.id, node.id));
     const rank = earlier.length ? Math.max(...earlier.map(previous => ranks.get(previous.id)!)) + 1 : 0;
     ranks.set(node.id, rank);
-    node.position = { x: lanes.get(node.id)!.x, y: rank * 192 };
+    node.position = { x: lanes.get(node.id)!.x, y: rank * layoutRowSpacing };
     predecessors.set(
       node.id,
       earlier.filter(

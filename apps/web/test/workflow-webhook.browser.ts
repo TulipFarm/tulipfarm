@@ -489,7 +489,8 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       await article.waitFor();
       assert.equal(await article.isVisible(), true, 'Open test run shows that run in run history');
       const pinned = page.getByRole('region', { name: 'Selected run diagram', exact: true });
-      await pinned.getByText('Definition used by this run', { exact: true }).waitFor();
+      await pinned.getByRole('button', { name: 'Close run diagram', exact: true }).waitFor();
+      await pinned.locator('.workflow-node').first().waitFor();
       assert.equal((await service.runDetail(w.id, w.userId, id, testRun.id)).run.revision, revision);
 
       const sent = randomUUID();
@@ -507,7 +508,8 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       await started.getByRole('button', { name: 'Open run' }).click();
       await page.locator(`#workflow-run-${runId}`).waitFor();
       assert.equal(await page.locator(`#workflow-run-${runId}`).isVisible(), true);
-      await pinned.getByText('Definition used by this run', { exact: true }).waitFor();
+      await pinned.getByRole('button', { name: 'Close run diagram', exact: true }).waitFor();
+      await pinned.locator('.workflow-node').first().waitFor();
 
       await showWorkflowSettings(page);
       await page.getByRole('button', { name: 'Disable workflow' }).click();

@@ -97,7 +97,6 @@
   "test/task-history.browser.ts": 29,
   "test/team-boundaries.browser.ts": 21,
   "test/workflow-archive.browser.ts": 14,
-  "test/workflow-code-steps.browser.ts": 16,
   "test/workflow-condition-step.browser.ts": 10,
   "test/workflow-cron.browser.ts": 21,
   "test/workflow-diagram.browser.ts": 36,
