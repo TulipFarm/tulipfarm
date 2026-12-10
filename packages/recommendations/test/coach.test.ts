@@ -182,13 +182,18 @@ test('transitions from starter to ongoing once 3 milestones complete and respect
   assert.equal(progressed.mode, 'ongoing');
   assert.ok(progressed.progress.completed >= 3);
 
-  const snoozed = synthesizeCoachState(baseInput({ snoozed: true }));
+  const snoozedUntil = '2026-12-10T18:30:00.000Z';
+  const snoozed = synthesizeCoachState(baseInput({ snoozed: true, cooldownUntil: snoozedUntil }));
   assert.equal(snoozed.mode, 'quiet');
   assert.equal(snoozed.card, null);
+  assert.equal(snoozed.cooldownUntil, snoozedUntil);
+  assert.ok(snoozed.cards.length > 0, 'hub cards remain available while sidebar is paused');
+  assert.ok(snoozed.starter.length > 0, 'starter checklist remains available for /hello while sidebar is paused');
 
   const disabled = synthesizeCoachState(baseInput({ bubblesEnabled: false }));
   assert.equal(disabled.mode, 'quiet');
   assert.equal(disabled.card, null);
+  assert.ok(disabled.cards.length > 0);
 });
 
 test('dismissed cards are skipped and LLM-synthesized prompt recommendations surface in ongoing mode', () => {

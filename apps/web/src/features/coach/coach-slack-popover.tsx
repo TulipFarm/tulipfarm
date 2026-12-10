@@ -6,6 +6,7 @@ import { Input } from '@tulipfarm/sprout/input';
 import { PopoverDescription, PopoverTitle } from '@tulipfarm/sprout/popover';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { PopoverClose } from '@/components/ui/popover-close';
+import { slackChannelLabel } from '@/components/slack-channel-name';
 import { SlackChannelPicker } from '@/features/agents/slack-channel-picker';
 import { useAgentSlackApi, useAgentSlackChannel, useAgentSlackChoices } from '@/features/agents/slack-queries';
 
@@ -146,7 +147,7 @@ export function CoachSlackBindPopoverBody({
               disabled={submitting}
               onPick={item => {
                 setChannelId(item.conversationId);
-                setChannelLabel(item.title);
+                setChannelLabel(slackChannelLabel(item.title));
                 setError(null);
               }}
             />

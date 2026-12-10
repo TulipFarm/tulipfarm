@@ -54,20 +54,43 @@ test(
         await dismissCoachCard(ctx, actor, { suggestionId: firstCard.id, fingerprint: firstCard.fingerprint });
         return readCoachState(ctx, actor, signals);
       });
-      assert.notEqual(afterDismiss.card?.fingerprint, firstCard.fingerprint);
+      assert.equal(afterDismiss.mode, 'quiet', 'dismissing from sidebar starts the 1-hour sidebar pause');
+      assert.equal(afterDismiss.card, null);
+      assert.ok(afterDismiss.cooldownUntil, 'cooldownUntil reports when the sidebar resumes');
+      assert.ok(afterDismiss.cards.length > 0, 'remaining cards stay available for /hello during cooldown');
+      assert.equal(
+        afterDismiss.cards.some(card => card.fingerprint === firstCard.fingerprint),
+        false,
+      );
 
-      const questionCard = afterDismiss.card;
-      if (questionCard) {
-        await f.runtime.transaction(w.id, commonCompatibility, async tx => {
-          const actor = await resolveHuman(tx, alice.userId);
-          await answerCoachQuestion({ ...tx, workspaceId: w.id }, actor, {
-            suggestionId: questionCard.id,
-            fingerprint: questionCard.fingerprint,
-            topic: 'focus',
-            value: 'Engineering & product',
-          });
+      const resumed = await f.runtime.transaction(w.id, commonCompatibility, async tx => {
+        const actor = await resolveHuman(tx, alice.userId);
+        const ctx = { ...tx, workspaceId: w.id };
+        await snoozeCoach(ctx, actor, 0);
+        return readCoachState(ctx, actor, signals);
+      });
+      assert.equal(resumed.mode, 'ongoing');
+      assert.equal(resumed.cooldownUntil, null);
+
+      const questionCard = resumed.cards.find(card => card.kind === 'question');
+      assert.ok(questionCard);
+      const afterHubAnswer = await f.runtime.transaction(w.id, commonCompatibility, async tx => {
+        const actor = await resolveHuman(tx, alice.userId);
+        const ctx = { ...tx, workspaceId: w.id };
+        await answerCoachQuestion(ctx, actor, {
+          suggestionId: questionCard.id,
+          fingerprint: questionCard.fingerprint,
+          topic: 'focus',
+          value: 'Engineering & product',
+          pauseSidebar: false,
         });
-      }
+        return readCoachState(ctx, actor, signals);
+      });
+      assert.equal(afterHubAnswer.cooldownUntil, null, 'answering from /hello does not pause the sidebar');
+      assert.equal(
+        afterHubAnswer.cards.some(card => card.fingerprint === questionCard.fingerprint),
+        false,
+      );
 
       const afterSnooze = await f.runtime.transaction(w.id, commonCompatibility, async tx => {
         const actor = await resolveHuman(tx, alice.userId);
@@ -76,6 +99,8 @@ test(
         return readCoachState(ctx, actor, signals);
       });
       assert.equal(afterSnooze.mode, 'quiet');
+      assert.ok(afterSnooze.cooldownUntil);
+      assert.ok(afterSnooze.cards.length > 0);
 
       const agentId = randomUUID();
       const revision = 'a'.repeat(64);

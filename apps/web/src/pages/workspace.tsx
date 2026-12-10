@@ -37,6 +37,7 @@ import {
   SettingsIcon,
   ShieldUserIcon,
   SidebarLeftIcon,
+  SparklesIcon,
   SunIcon,
   TasksIcon,
   TerminalIcon,
@@ -112,6 +113,7 @@ import { InboxCount } from '@/features/inbox/inbox';
 export type WorkspacePath =
   | '/$workspaceSlug/settings/soul'
   | '/$workspaceSlug'
+  | '/$workspaceSlug/hello'
   | '/$workspaceSlug/chat'
   | '/$workspaceSlug/inbox'
   | '/$workspaceSlug/tasks'
@@ -180,6 +182,13 @@ const newChat: Page = {
   icon: ComposeIcon,
   detail: 'Start a fresh conversation in this workspace',
   keywords: ['home', 'ask', 'compose', 'prompt'],
+};
+const forYou: Page = {
+  label: 'For you',
+  to: '/$workspaceSlug/hello',
+  icon: SparklesIcon,
+  detail: 'Questions, setup steps, and personalized recommendations',
+  keywords: ['hello', 'coach', 'recommendations', 'suggestions', 'questions', 'onboarding', 'setup'],
 };
 const chats: Page = {
   label: 'Chats',
@@ -406,6 +415,7 @@ const unlistedPages: Page[] = [
 ];
 const pages = [
   newChat,
+  forYou,
   chats,
   inbox,
   tasks,
@@ -424,6 +434,7 @@ const pages = [
   ...unlistedPages,
 ];
 export const searchPages = [
+  forYou,
   chats,
   inbox,
   tasks,
@@ -901,6 +912,9 @@ function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; bac
   const { workspace, membershipId } = workspaceRoute.useRouteContext();
   const { setOpenMobile } = useSidebar();
   const settingsMode = useSettingsMode();
+  const onHello = useLocation({
+    select: location => location.pathname === `/${workspace.slug}/hello`,
+  });
   usePreloadSidebarCode(workspace.slug);
   return (
     <Sidebar collapsible="icon" label={settingsMode ? 'Settings' : workspace.name}>
@@ -935,6 +949,7 @@ function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; bac
                 <SidebarGroup>
                   <SidebarMenu>
                     <StandardNavItem page={chats} />
+                    {workspace.status === 'ready' && <StandardNavItem page={forYou} />}
                     {workspace.status === 'ready' && <InboxNavItem workspaceId={workspace.id} />}
                     {workspace.status === 'ready' && <StandardNavItem page={tasks} />}
                   </SidebarMenu>
@@ -970,7 +985,7 @@ function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; bac
                 <StandardNavItem page={settings} />
               </>
             )}
-            {!settingsMode && workspace.status === 'ready' && membershipId && (
+            {!settingsMode && !onHello && workspace.status === 'ready' && membershipId && (
               <SidebarCoach key={workspace.id} workspaceId={workspace.id} workspaceSlug={workspace.slug} />
             )}
             {creditsShown && workspace.status === 'ready' && (

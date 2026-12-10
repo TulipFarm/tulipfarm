@@ -748,6 +748,11 @@ export const workspaceChatRoute = createRoute({
   component: WorkspaceHomePage,
 });
 const workspaceInboxRoute = createRoute({ getParentRoute: () => workspaceRoute, path: 'inbox', component: InboxPage });
+const workspaceHelloRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'hello',
+  component: lazyRouteComponent(routePage('workspaceHello'), 'WorkspaceHelloPage'),
+});
 const workspaceHelpRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'help',
@@ -1175,6 +1180,7 @@ export const router = createRouter({
       workspaceChatsRoute,
       workspaceChatRoute,
       workspaceInboxRoute,
+      workspaceHelloRoute,
       workspaceHelpRoute,
       workspaceAgentsRoute,
       agentTasksRoute,
