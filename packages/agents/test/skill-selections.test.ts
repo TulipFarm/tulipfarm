@@ -212,7 +212,7 @@ test('built-in skills load from their directories and old pins resolve to the cu
     ],
   );
   assert.match(readSkill('browser-setup').instructions, /secrets\.request/);
-  assert.match(readSkill('browser-setup').instructions, /about:blank/);
+  assert.match(readSkill('browser-setup').instructions, /non-secret `https:\/\/` page/);
   assert.match(readSkill('browser-setup').instructions, /placement/);
   assert.match(readSkill('browser-setup').instructions, /share/i);
   for (const revision of ['1', '6', 'latest']) {
