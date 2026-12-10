@@ -26,6 +26,8 @@ import {
   type CoachBrand,
   type CoachCard,
   type CoachChoice,
+  type CoachDirection,
+  type CoachRecommendationStatus,
   type CoachSignals,
   type CoachState,
   type CoachStep,
@@ -36,6 +38,8 @@ import type { Recommendation } from './contracts.ts';
 import { readSavedRecommendations } from './index.ts';
 
 type CoachTransaction = AuthorizationTransaction & { workspaceId: string; commonVersion: number };
+
+const budSystemAgentId = '00000000-0000-4000-8000-000000000b0d';
 
 const personalEmailDomains = new Set([
   'gmail.com',
@@ -56,7 +60,7 @@ const personalEmailDomains = new Set([
   'aol.com',
 ]);
 
-export type CoachDirection = 'engineering' | 'marketing' | 'support' | 'operations';
+export type { CoachDirection };
 
 export type CoachAgentSnapshot = {
   id: string;
@@ -89,6 +93,8 @@ export type CoachSynthesisInput = {
   tables: readonly CoachEntitySnapshot[];
   workflows: readonly CoachEntitySnapshot[];
   savedRecommendations: readonly Recommendation[];
+  recommendationsStatus?: CoachRecommendationStatus;
+  lastUpdatedAt?: string | null;
 };
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -505,10 +511,11 @@ function buildStarterSteps(input: CoachSynthesisInput, direction: CoachDirection
 
 function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDirection | null): CoachCard[] {
   const candidates: CoachCard[] = [];
+  const customAgents = input.agents.filter(agent => agent.id !== budSystemAgentId);
 
   const unwiredAgents = [
-    ...input.agents.filter(agent => ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding),
-    ...input.agents.filter(agent => !ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding),
+    ...customAgents.filter(agent => ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding),
+    ...customAgents.filter(agent => !ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding),
   ].slice(0, 3);
 
   for (const agent of unwiredAgents) {
@@ -583,7 +590,7 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
     }
   }
 
-  const unscheduledAgent = input.agents.find(agent => !agent.hasSchedule);
+  const unscheduledAgent = customAgents.find(agent => !agent.hasSchedule);
   if (unscheduledAgent && input.workflows.length === 0) {
     candidates.push(
       makeCard({
@@ -739,29 +746,57 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
   }
 
   for (const item of input.savedRecommendations) {
-    if (item.kind !== 'prompt' || item.action.kind !== 'prompt') continue;
-    const visual: CoachVisual = item.brands.includes('github')
-      ? 'code'
-      : item.brands.includes('slack')
-        ? 'channels'
-        : item.brands.includes('gmail')
-          ? 'inbox'
-          : item.brands.includes('google-calendar')
-            ? 'google'
-            : 'agent';
-    candidates.push(
-      makeCard({
-        id: `rec-${item.id}`.slice(0, 100),
-        kind: 'action',
-        title: item.label.slice(0, 120),
-        description: 'Tailored from your live workspace context — click to run in chat.',
-        visual,
-        brands: item.brands,
-        ctaLabel: 'Run with Bud',
-        action: { kind: 'prompt', prompt: item.action.prompt },
-        facts: { id: item.id, label: item.label, facts: item.facts ?? '' },
-      }),
-    );
+    if (item.action.kind === 'prompt' && item.kind === 'prompt') {
+      const visual: CoachVisual = item.brands.includes('github')
+        ? 'code'
+        : item.brands.includes('slack')
+          ? 'channels'
+          : item.brands.includes('gmail')
+            ? 'inbox'
+            : item.brands.includes('google-calendar')
+              ? 'google'
+              : 'agent';
+      candidates.push(
+        makeCard({
+          id: `rec-${item.id}`.slice(0, 100),
+          kind: 'action',
+          title: item.label.slice(0, 120),
+          description: 'Tailored from your live workspace context — click to run in chat.',
+          visual,
+          brands: item.brands,
+          ctaLabel: 'Run with Bud',
+          action: { kind: 'prompt', prompt: item.action.prompt },
+          facts: { id: item.id, label: item.label, facts: item.facts ?? '' },
+        }),
+      );
+      continue;
+    }
+
+    if (item.action.kind === 'open' && item.action.sourcePicker) {
+      const picker = item.action.sourcePicker;
+      const visual: CoachVisual = picker === 'github' ? 'code' : picker === 'slack' ? 'channels' : 'google';
+      const brands: CoachBrand[] = picker === 'github' ? ['github'] : picker === 'slack' ? ['slack'] : ['google-drive'];
+      const ctaLabel = picker === 'github' ? 'Choose repos' : picker === 'slack' ? 'Choose channels' : 'Choose sources';
+      const description =
+        picker === 'github'
+          ? 'Pick which GitHub repositories TulipFarm indexes into workspace knowledge.'
+          : picker === 'slack'
+            ? 'Pick which Slack channels TulipFarm indexes into workspace knowledge.'
+            : 'Pick which Google Drive files and folders TulipFarm indexes into workspace knowledge.';
+      candidates.push(
+        makeCard({
+          id: `rec-${item.id}`.slice(0, 100),
+          kind: 'action',
+          title: item.label.slice(0, 120),
+          description,
+          visual,
+          brands,
+          ctaLabel,
+          action: { kind: 'open', destination: item.action.destination, sourcePicker: picker },
+          facts: { id: item.id, sourcePicker: picker },
+        }),
+      );
+    }
   }
 
   if (!/reply style|concise|detailed|bullet/i.test(input.memoryText)) {
@@ -858,9 +893,10 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
 }
 
 export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
+  const customAgents = input.agents.filter(agent => agent.id !== budSystemAgentId);
   const direction = inferCoachDirection({
     memoryText: input.memoryText,
-    agents: input.agents,
+    agents: customAgents,
     tables: input.tables,
     workflows: input.workflows,
     hasGitHub: input.hasGitHub,
@@ -874,7 +910,25 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
     candidate =>
       !input.dismissedFingerprints.has(candidate.fingerprint) && !input.answeredFingerprints.has(candidate.fingerprint),
   );
+  const dismissedCards = ongoingCandidates.filter(candidate => input.dismissedFingerprints.has(candidate.fingerprint));
   const nextCard = activeCards[0] ?? null;
+  const context = {
+    direction,
+    connected: {
+      gmail: input.google.gmail,
+      calendar: input.google.calendar,
+      drive: input.google.drive,
+      slack: input.hasSlack,
+      github: input.hasGitHub,
+    },
+    counts: {
+      agents: customAgents.length,
+      tables: input.tables.length,
+      workflows: input.workflows.length,
+    },
+    recommendationsStatus: input.recommendationsStatus ?? 'ready',
+    lastUpdatedAt: input.lastUpdatedAt ?? null,
+  };
 
   if (!input.bubblesEnabled || input.snoozed) {
     return coachStateSchema.parse({
@@ -883,8 +937,10 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
       starter,
       card: null,
       cards: activeCards,
+      dismissed: dismissedCards,
       cooldownUntil: input.snoozed ? (input.cooldownUntil ?? null) : null,
       signals: input.signals,
+      context,
     });
   }
 
@@ -898,8 +954,10 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
       starter,
       card: nextCard,
       cards: activeCards,
+      dismissed: dismissedCards,
       cooldownUntil: null,
       signals: input.signals,
+      context,
     });
   }
 
@@ -910,8 +968,10 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
       starter,
       card: nextCard,
       cards: activeCards,
+      dismissed: dismissedCards,
       cooldownUntil: null,
       signals: input.signals,
+      context,
     });
   }
 
@@ -921,8 +981,10 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
     starter,
     card: null,
     cards: activeCards,
+    dismissed: dismissedCards,
     cooldownUntil: null,
     signals: input.signals,
+    context,
   });
 }
 
@@ -1105,9 +1167,9 @@ export async function readCoachState(
             ORDER BY v.activated_at DESC NULLS LAST, v.id DESC LIMIT 1
           ) active ON true
           LEFT JOIN ${table('tf_agent_definitions')} d ON d.agent_id=a.id AND d.revision=COALESCE(active.definition_revision, a.saved_revision)
-          WHERE a.enabled AND a.deleted_at IS NULL AND ${definitionGrantPredicate(tx, 'agent', 'a.id', '$1', "'read'")}
+          WHERE a.enabled AND a.deleted_at IS NULL AND a.id<>$2 AND ${definitionGrantPredicate(tx, 'agent', 'a.id', '$1', "'read'")}
           ORDER BY a.id DESC LIMIT 12`,
-          [actor.membershipId],
+          [actor.membershipId, budSystemAgentId],
         )
       ).rows,
     );
@@ -1153,6 +1215,20 @@ export async function readCoachState(
 
   const saved = await readSavedRecommendations(tx, actor.membershipId);
   const savedRecommendations = saved.status === 'ready' ? saved.items : [];
+  const refreshRow = z
+    .object({ updated_at: z.date().nullable() })
+    .optional()
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT COALESCE(s.generated_at, r.updated_at) AS updated_at
+          FROM ${table('tf_recommendation_refresh')} r
+          FULL JOIN ${table('tf_recommendation_snapshots')} s USING (membership_id)
+          WHERE COALESCE(r.membership_id, s.membership_id)=$1`,
+          [actor.membershipId],
+        )
+      ).rows[0],
+    );
 
   return synthesizeCoachState({
     signals,
@@ -1178,6 +1254,8 @@ export async function readCoachState(
     tables: tableRows,
     workflows: workflowRows,
     savedRecommendations,
+    recommendationsStatus: saved.status,
+    lastUpdatedAt: refreshRow?.updated_at ? refreshRow.updated_at.toISOString() : null,
   });
 }
 
@@ -1210,6 +1288,34 @@ export async function dismissCoachCard(
   if (input.pauseSidebar !== false) {
     await applySidebarCooldown(tx, actor.membershipId);
   }
+  await notifyCoachChange(tx, tx.workspaceId, actor.membershipId);
+}
+
+export async function restoreCoachCard(tx: CoachTransaction, actor: HumanActor, input: { fingerprint: string }) {
+  await lockAuthorization(tx);
+  await currentMember(tx, actor);
+  await tx.client.query(
+    `DELETE FROM ${qualified(tx.schema, 'tf_bud_nudges')} WHERE membership_id=$1 AND fingerprint=$2 AND status='dismissed'`,
+    [actor.membershipId, input.fingerprint],
+  );
+  await notifyCoachChange(tx, tx.workspaceId, actor.membershipId);
+}
+
+export async function refreshCoachRecommendations(tx: CoachTransaction, actor: HumanActor) {
+  await lockAuthorization(tx);
+  await currentMember(tx, actor);
+  await recordRecommendationChange(tx, {
+    id: randomUUID(),
+    kind: 'repair',
+    sourceId: `coach:refresh:${actor.membershipId}`,
+    membershipIds: [actor.membershipId],
+  });
+  await tx.client.query(
+    `UPDATE ${qualified(tx.schema, 'tf_recommendation_refresh')}
+    SET due_at=LEAST(COALESCE(due_at, clock_timestamp()), clock_timestamp()), updated_at=clock_timestamp()
+    WHERE membership_id=$1 AND status='pending'`,
+    [actor.membershipId],
+  );
   await notifyCoachChange(tx, tx.workspaceId, actor.membershipId);
 }
 

@@ -23,12 +23,13 @@ async function requestCoach(
   workspaceId: string,
   path: string,
   signal: AbortSignal,
-  body?: Record<string, unknown>,
+  options?: { method?: 'GET' | 'POST'; body?: Record<string, unknown> },
 ): Promise<CoachState> {
   const response = await jsonResponse(`${apiOrigin}/v1/workspaces/${workspaceId}/coach${path}`, {
     signal: requestSignal(signal),
     cache: 'no-store',
-    ...(body ? { method: 'POST', body } : {}),
+    ...(options?.method === 'POST' || options?.body ? { method: 'POST' } : {}),
+    ...(options?.body ? { body: options.body } : {}),
   });
   const payload = await readJson(response);
   if (!response.ok) throw new CoachRequestError(response.status, responseError(payload, 'coach-unavailable'));
@@ -97,13 +98,16 @@ export function useCoach(workspaceId: string) {
   );
 
   const mutate = useCallback(
-    async (path: string, body: Record<string, unknown>): Promise<CoachState | null> => {
+    async (path: string, body?: Record<string, unknown>): Promise<CoachState | null> => {
       if (writing.current || !current()) return null;
       writing.current = true;
       setBusy(true);
       setError(null);
       try {
-        const next = await requestCoach(workspaceId, path, new AbortController().signal, body);
+        const next = await requestCoach(workspaceId, path, new AbortController().signal, {
+          method: 'POST',
+          ...(body ? { body } : {}),
+        });
         if (!mounted.current || !current()) return null;
         runtime.client.setQueryData(featureKey(scope, key), next);
         return next;
@@ -129,6 +133,10 @@ export function useCoach(workspaceId: string) {
       }),
     [mutate],
   );
+
+  const restore = useCallback((fingerprint: string) => mutate('/restore', { fingerprint }), [mutate]);
+
+  const triggerRefresh = useCallback(() => mutate('/refresh', {}), [mutate]);
 
   const snooze = useCallback((hours: 0 | 1 | 4 | 24 | 48) => mutate('/snooze', { hours }), [mutate]);
 
@@ -164,6 +172,8 @@ export function useCoach(workspaceId: string) {
       void refresh();
     },
     dismiss,
+    restore,
+    triggerRefresh,
     snooze,
     answer,
     setStarterCollapsed,

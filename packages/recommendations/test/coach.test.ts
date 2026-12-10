@@ -239,4 +239,69 @@ test('dismissed cards are skipped and LLM-synthesized prompt recommendations sur
   );
   assert.equal(afterDismiss.mode, 'quiet');
   assert.equal(afterDismiss.card, null);
+  assert.equal(afterDismiss.dismissed?.length, 1);
+  assert.equal(afterDismiss.dismissed?.[0]?.id, 'rec-gen-brief');
+});
+
+test('surfaces source-picker saved recommendations and live coach context metadata', () => {
+  const updatedAt = '2026-12-10T18:00:00.000Z';
+  const state = synthesizeCoachState(
+    baseInput({
+      memoryText: '- Primary focus: Engineering, GitHub PRs\n- Reply style: Short bullets',
+      google: { gmail: true, calendar: true, drive: true },
+      hasSlack: true,
+      hasGitHub: true,
+      hasKnowledge: true,
+      hasTeammates: true,
+      agents: [
+        {
+          id: '33333333-3333-4333-8333-333333333333',
+          name: 'Release Agent',
+          instructions: 'Track PRs',
+          hasSlackBinding: true,
+          hasSchedule: true,
+        },
+      ],
+      tables: [{ id: '44444444-4444-4444-8444-444444444444', name: 'Bugs' }],
+      workflows: [{ id: '55555555-5555-4555-8555-555555555555', name: 'PR digest' }],
+      recommendationsStatus: 'ready',
+      lastUpdatedAt: updatedAt,
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+      savedRecommendations: [
+        {
+          id: 'index-slack',
+          kind: 'action',
+          label: 'Choose Slack channels for knowledge',
+          brands: ['slack'],
+          action: { kind: 'open', destination: 'integrations', sourcePicker: 'slack' },
+        },
+        {
+          id: 'index-google',
+          kind: 'action',
+          label: 'Choose Google sources for knowledge',
+          brands: ['google-drive'],
+          action: { kind: 'open', destination: 'integrations', sourcePicker: 'google' },
+        },
+      ],
+    }),
+  );
+  assert.equal(state.mode, 'ongoing');
+  assert.deepEqual(
+    state.cards.map(card => card.id),
+    ['rec-index-slack', 'rec-index-google'],
+  );
+  assert.deepEqual(state.cards[0]?.action, {
+    kind: 'open',
+    destination: 'integrations',
+    sourcePicker: 'slack',
+  });
+  assert.equal(state.cards[0]?.ctaLabel, 'Choose channels');
+  assert.equal(state.cards[1]?.ctaLabel, 'Choose sources');
+  assert.deepEqual(state.context, {
+    direction: 'engineering',
+    connected: { gmail: true, calendar: true, drive: true, slack: true, github: true },
+    counts: { agents: 1, tables: 1, workflows: 1 },
+    recommendationsStatus: 'ready',
+    lastUpdatedAt: updatedAt,
+  });
 });
