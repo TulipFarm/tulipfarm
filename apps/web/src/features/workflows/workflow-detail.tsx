@@ -3,6 +3,8 @@ import { useNavigate } from '@tanstack/react-router';
 import { z } from 'zod';
 import { withheldOutputSchema, type RunDetail, type Step } from '@tulipfarm/workflows/contracts';
 import { Button } from '@tulipfarm/sprout/button';
+import { CodeBlock } from '@tulipfarm/sprout/code-block';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@tulipfarm/sprout/collapsible';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Disclosure } from '@/components/disclosure';
@@ -104,11 +106,11 @@ export function WorkflowDefinition({
             revisionLabel:
               detail.revision === detail.savedRevision
                 ? detail.activeRevision === detail.revision
-                  ? 'Saved and active revision'
-                  : 'Saved revision'
+                  ? 'Live version'
+                  : 'Draft changes'
                 : detail.revision === detail.activeRevision
-                  ? 'Active revision'
-                  : 'Earlier saved revision',
+                  ? 'Live version'
+                  : 'Earlier version',
             ...(notice ? { notice } : {}),
           }}
           navigation={navigation}
@@ -129,6 +131,20 @@ export function WorkflowDefinition({
     </WorkflowRead>
   );
 }
+function JsonBlock({ value, filename }: { value: unknown; filename: string }) {
+  return (
+    <div className="min-w-0 max-w-full">
+      <CodeBlock
+        code={JSON.stringify(value, null, 2)}
+        language="json"
+        filename={filename}
+        variant="inline"
+        lineNumbers={false}
+      />
+    </div>
+  );
+}
+
 export function WorkflowRun({
   workspaceId,
   workflowId,
@@ -184,7 +200,7 @@ export function WorkflowRun({
             stepContent={id =>
               id === '$trigger' ? (
                 <Disclosure title="Run input">
-                  <pre className="max-h-64 overflow-auto text-xs">{JSON.stringify(detail.run.input, null, 2)}</pre>
+                  <JsonBlock value={detail.run.input} filename="input.json" />
                 </Disclosure>
               ) : (
                 <RunStepDetail
@@ -305,7 +321,7 @@ function RunStepDetail({
       {agent && task.success && <WorkflowTask workspaceId={workspaceId} taskId={task.data.taskId} />}
       {receipt.output !== null && (
         <Disclosure title="Recorded output">
-          <pre className="max-h-64 overflow-auto text-xs">{JSON.stringify(receipt.output, null, 2)}</pre>
+          <JsonBlock value={receipt.output} filename="output.json" />
         </Disclosure>
       )}
     </div>
@@ -336,19 +352,30 @@ export function WorkflowRunSteps({
       : `${count} workflow ${count === 1 ? 'step' : 'steps'}${failed ? ` · failed at step ${failed.ordinal + 1}` : ''}`;
   return (
     <Disclosure title={title}>
-      <ol className="space-y-3">
+      <ol className="space-y-2">
         {run.steps.map(step => (
-          <li key={step.stepId}>
-            <p>
-              {step.stepId.replaceAll('_', ' ')} / {stepStatusLabel(run.status, step.status)}
-            </p>
-            {stepNote(step.output) && <p>{stepNote(step.output)}</p>}
-            <pre className="max-h-64 overflow-auto text-xs">{JSON.stringify(step.output, null, 2)}</pre>
+          <li key={step.stepId} className="min-w-0 space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-medium text-foreground">{step.stepId.replaceAll('_', ' ')}</p>
+              <span className="text-xs text-muted-foreground">{stepStatusLabel(run.status, step.status)}</span>
+            </div>
+            {stepNote(step.output) && <p className="text-xs text-muted-foreground">{stepNote(step.output)}</p>}
+            {step.output !== null && (
+              <Collapsible>
+                <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>View output</CollapsibleTrigger>
+                <CollapsibleContent>
+                  <div className="pt-2">
+                    <JsonBlock value={step.output} filename={`${step.stepId}.json`} />
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
           </li>
         ))}
         {failed && !run.steps.some(step => step.stepId === failed.id) && (
-          <li>
-            <p>{failed.id.replaceAll('_', ' ')} / Failed</p>
+          <li className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
+            <p className="font-medium text-foreground">{failed.id.replaceAll('_', ' ')}</p>
+            <span className="text-xs text-destructive">Failed</span>
           </li>
         )}
       </ol>

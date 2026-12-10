@@ -361,11 +361,14 @@ function describeStep(step: Step, sources: TableStepSources, workspaceId: string
       return {
         summary: `${name}: run ${codeLanguages[step.language].name} code with ${describeValue(step.input)}`,
         detail: (
-          <CodeBlock
-            code={step.source}
-            language={step.language}
-            filename={`${step.id}.${codeLanguages[step.language].extension}`}
-          />
+          <div className="min-w-0 max-w-full">
+            <CodeBlock
+              code={step.source}
+              language={step.language}
+              filename={`${step.id}.${codeLanguages[step.language].extension}`}
+              variant="inline"
+            />
+          </div>
         ),
       };
     case 'wait-until':

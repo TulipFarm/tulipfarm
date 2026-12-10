@@ -371,7 +371,8 @@ try {
       await page.getByRole('button', { name: 'Run workflow', exact: true }).click();
       await page.getByRole('button', { name: 'View run diagram', exact: true }).click();
       const runViewer = page.getByRole('region', { name: 'Selected run diagram', exact: true });
-      await runViewer.getByText('Definition used by this run', { exact: true }).waitFor();
+      await runViewer.getByRole('button', { name: 'Close run diagram', exact: true }).waitFor();
+      await runViewer.locator('.workflow-node').first().waitFor();
       await assertConfiguration(runViewer, 2, workflows[0].definition.steps[1]);
       assert.equal(await runViewer.getByRole('button', { name: 'Edit in chat', exact: true }).count(), 0);
       await page.getByRole('button', { name: 'Approve request', exact: true }).click();

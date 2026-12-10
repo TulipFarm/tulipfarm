@@ -53,7 +53,6 @@ import { extractStepFailureMessage, workflowFailureGuidance } from '@/features/w
 import { webhookTriggers } from '@/features/workflows/webhook-status';
 import { TriggerList } from '@/features/workflows/trigger-list';
 import { CodingStepAccounts } from '@/features/workflows/coding-step-accounts';
-import { CodeSteps } from '@/features/workflows/code-steps';
 import {
   knownTriggers,
   liveTriggers,
@@ -573,27 +572,35 @@ function WorkflowPage({
             </section>
           )}
           {selected && detail && (
-            <div className="space-y-6">
-              <section aria-label="Workflow summary" className="flex flex-col gap-4 sm:flex-row sm:items-start">
-                <div className="flex min-w-0 flex-1 items-start gap-4">
-                  <TriggerIcon triggers={liveTriggers(selected)} size="lg" />
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <p className="text-xl font-semibold tracking-tight break-words sm:text-2xl">
-                      {selected.definition.name}
+            <div className="space-y-5">
+              <section
+                aria-label="Workflow summary"
+                className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <TriggerIcon triggers={liveTriggers(selected)} size="md" />
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium text-foreground">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Status state={workflowState(selected).mark} size="sm" aria-hidden="true" tooltip={false} />
+                        {workflowState(selected).label}
+                      </span>
+                      <span className="text-muted-foreground">·</span>
+                      <span className="font-normal text-muted-foreground">
+                        {pendingChanges(selected) ? 'Live: ' : ''}
+                        {triggersLine(liveTriggers(selected), tableNames)}
+                      </span>
                     </p>
-                    <p className="flex items-center gap-1.5 text-sm font-medium">
-                      <Status state={workflowState(selected).mark} size="sm" aria-hidden="true" tooltip={false} />
-                      {workflowState(selected).label}
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      {[
-                        `${pendingChanges(selected) ? 'Live: ' : ''}${triggersLine(liveTriggers(selected), tableNames)}`,
-                        workflowState(selected).detail,
-                        pendingSchedule(selected, tableNames) && `Saved: ${pendingSchedule(selected, tableNames)}`,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </p>
+                    {(workflowState(selected).detail || pendingSchedule(selected, tableNames)) && (
+                      <p className="text-xs text-muted-foreground">
+                        {[
+                          workflowState(selected).detail,
+                          pendingSchedule(selected, tableNames) && `Saved: ${pendingSchedule(selected, tableNames)}`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    )}
                   </div>
                 </div>
                 {!selected.archivedAt && (selected.capabilities.manage || selected.capabilities.invoke) && (
@@ -798,98 +805,84 @@ function WorkflowPage({
                   </TabsList>
                 </div>
                 <TabsContent value="definition">
-                  <div className="max-w-3xl pt-6">
-                    <TriggerList
-                      key={`${selected.id}/${selected.revision}`}
-                      workspaceId={workspaceId}
-                      workflow={selected}
-                      blocked={blocked}
-                      onDenied={deny}
-                      onCreateKey={triggerId => {
-                        setView('settings');
-                        setFocusTarget(`webhook-setup-${triggerId}`);
-                      }}
-                      onSaved={(workflow, notice) => {
-                        selection.observed(workflow);
-                        void changes.saved(workflow.id);
-                        setError('');
-                        setMessage(notice);
-                      }}
-                      onSwitched={workflow => {
-                        selection.observed(workflow);
-                        void changes.saved(workflow.id);
-                        setError('');
-                        setMessage('Trigger updated.');
-                      }}
-                    />
+                  <div className="space-y-8 pt-6">
+                    <section aria-label="Workflow definition" className="min-w-0">
+                      <WorkflowDefinition
+                        workspaceId={workspaceId}
+                        workflowId={selected.id}
+                        revision={revision}
+                        header={false}
+                        navigation={
+                          selected.activeRevision && selected.activeRevision !== selected.revision ? (
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs text-muted-foreground">Version</span>
+                              <ToggleGroup
+                                aria-label="Displayed revision"
+                                variant="outline"
+                                size="sm"
+                                spacing={0}
+                                value={[revision]}
+                                onValueChange={value => {
+                                  if (value[0] === 'saved' || value[0] === 'active') setRevision(value[0]);
+                                }}
+                              >
+                                <ToggleGroupItem value="saved" title="Unpublished changes saved in this workflow">
+                                  Draft changes
+                                </ToggleGroupItem>
+                                <ToggleGroupItem value="active" title="Currently running live version">
+                                  Live
+                                </ToggleGroupItem>
+                              </ToggleGroup>
+                            </div>
+                          ) : undefined
+                        }
+                      />
+                    </section>
+                    <div className="space-y-6">
+                      <TriggerList
+                        key={`${selected.id}/${selected.revision}`}
+                        workspaceId={workspaceId}
+                        workflow={selected}
+                        blocked={blocked}
+                        onDenied={deny}
+                        onCreateKey={triggerId => {
+                          setView('settings');
+                          setFocusTarget(`webhook-setup-${triggerId}`);
+                        }}
+                        onSaved={(workflow, notice) => {
+                          selection.observed(workflow);
+                          void changes.saved(workflow.id);
+                          setError('');
+                          setMessage(notice);
+                        }}
+                        onSwitched={workflow => {
+                          selection.observed(workflow);
+                          void changes.saved(workflow.id);
+                          setError('');
+                          setMessage('Trigger updated.');
+                        }}
+                      />
+                      <div className="empty:hidden">
+                        <CodingStepAccounts
+                          key={`${selected.id}/${selected.revision}`}
+                          workspaceId={workspaceId}
+                          workflow={selected}
+                          blocked={blocked}
+                          onDenied={deny}
+                          onSaved={workflow => {
+                            selection.observed(workflow);
+                            void changes.saved(workflow.id);
+                            setError('');
+                            setMessage(
+                              workflow.enabled
+                                ? 'Account choice saved. Activate the saved revision to use it.'
+                                : 'Account choice saved.',
+                            );
+                          }}
+                        />
+                      </div>
+                    </div>
                   </div>
-                  <div className="max-w-3xl pt-6 empty:hidden">
-                    <CodeSteps
-                      key={`${selected.id}/${selected.revision}`}
-                      workspaceId={workspaceId}
-                      workflow={selected}
-                      blocked={blocked}
-                      onDenied={deny}
-                      onSaved={(workflow, action) => {
-                        selection.observed(workflow);
-                        void changes.saved(workflow.id);
-                        setError('');
-                        setMessage(
-                          action === 'removed'
-                            ? workflow.enabled
-                              ? 'Step removed. Activate the saved revision to stop running it.'
-                              : 'Step removed.'
-                            : workflow.enabled
-                              ? 'Step saved. Activate the saved revision to use it.'
-                              : 'Step saved.',
-                        );
-                      }}
-                    />
-                  </div>
-                  <div className="max-w-3xl pt-6 empty:hidden">
-                    <CodingStepAccounts
-                      key={`${selected.id}/${selected.revision}`}
-                      workspaceId={workspaceId}
-                      workflow={selected}
-                      blocked={blocked}
-                      onDenied={deny}
-                      onSaved={workflow => {
-                        selection.observed(workflow);
-                        void changes.saved(workflow.id);
-                        setError('');
-                        setMessage(
-                          workflow.enabled
-                            ? 'Account choice saved. Activate the saved revision to use it.'
-                            : 'Account choice saved.',
-                        );
-                      }}
-                    />
-                  </div>
-                  <section aria-label="Workflow definition" className="min-w-0 pt-6">
-                    <WorkflowDefinition
-                      workspaceId={workspaceId}
-                      workflowId={selected.id}
-                      revision={revision}
-                      header={false}
-                      navigation={
-                        selected.activeRevision && selected.activeRevision !== selected.revision ? (
-                          <ToggleGroup
-                            aria-label="Displayed revision"
-                            variant="outline"
-                            size="sm"
-                            spacing={0}
-                            value={[revision]}
-                            onValueChange={value => {
-                              if (value[0] === 'saved' || value[0] === 'active') setRevision(value[0]);
-                            }}
-                          >
-                            <ToggleGroupItem value="saved">Saved</ToggleGroupItem>
-                            <ToggleGroupItem value="active">Active</ToggleGroupItem>
-                          </ToggleGroup>
-                        ) : undefined
-                      }
-                    />
-                  </section>
                 </TabsContent>
                 <TabsContent value="runs">
                   <div className="space-y-6 pt-6">
@@ -920,17 +913,20 @@ function WorkflowPage({
                         id="workflow-run-diagram"
                         tabIndex={-1}
                         aria-label="Selected run diagram"
-                        className="space-y-3 rounded-xl border border-border bg-card p-4"
+                        className="space-y-3"
                       >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-sm font-medium text-foreground">Run details</p>
+                          <Button variant="outline" size="sm" onClick={() => setRunDiagram(null)}>
+                            Close run diagram
+                          </Button>
+                        </div>
                         <WorkflowRun
                           key={runDiagram}
                           workspaceId={workspaceId}
                           workflowId={selected.id}
                           runId={runDiagram}
                         />
-                        <Button variant="outline" size="sm" onClick={() => setRunDiagram(null)}>
-                          Close run diagram
-                        </Button>
                       </section>
                     )}
                     {(!!selected.activeTriggers?.some(trigger => trigger.kind === 'row') ||
@@ -1060,46 +1056,45 @@ function WorkflowPage({
                             className="space-y-3 rounded-xl border border-border bg-card p-4"
                           >
                             <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-                              <div className="min-w-0 space-y-0.5">
-                                <h3 role="status" className="flex items-center gap-1.5 font-medium">
-                                  <Status state={runMark[run.status]} size="sm" aria-hidden="true" tooltip={false} />
-                                  {runStatusLabel[run.status]}
-                                </h3>
-                                <p className="ps-4.5 text-xs text-muted-foreground">
-                                  {run.triggerId === null
-                                    ? runSourceLabel[run.source]
-                                    : `Trigger: ${runTriggerName(run.triggerId, triggerChoices, tableNames)}`}
-                                  {run.firedTriggerIds.length > 1 &&
-                                    ` (also fired: ${run.firedTriggerIds
-                                      .filter(id => id !== run.triggerId)
-                                      .map(id => runTriggerName(id, triggerChoices, tableNames))
-                                      .join(', ')})`}{' '}
-                                  / <time dateTime={run.createdAt}>Created {formatTime(run.createdAt)}</time>
+                              <div className="min-w-0 space-y-1">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                  <h3 role="status" className="flex items-center gap-1.5 text-sm font-medium">
+                                    <Status state={runMark[run.status]} size="sm" aria-hidden="true" tooltip={false} />
+                                    {runStatusLabel[run.status]}
+                                  </h3>
+                                  <span className="text-xs text-muted-foreground">
+                                    {run.triggerId === null
+                                      ? runSourceLabel[run.source]
+                                      : runTriggerName(run.triggerId, triggerChoices, tableNames)}
+                                    {run.firedTriggerIds.length > 1 && ` (+${run.firedTriggerIds.length - 1} more)`}
+                                  </span>
+                                  {run.startedAt && run.finishedAt && (
+                                    <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">
+                                      {formatDuration(run.startedAt, run.finishedAt)}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                                  <time dateTime={run.createdAt}>Created {formatTime(run.createdAt)}</time>
                                   {run.scheduledFor && (
                                     <>
-                                      {' '}
-                                      /{' '}
-                                      <time dateTime={run.scheduledFor}>
-                                        Scheduled for {formatTime(run.scheduledFor)}
-                                      </time>
+                                      <span aria-hidden="true">·</span>
+                                      <time dateTime={run.scheduledFor}>Scheduled {formatTime(run.scheduledFor)}</time>
                                     </>
                                   )}
                                   {run.startedAt && (
                                     <>
-                                      {' '}
-                                      / <time dateTime={run.startedAt}>Started {formatTime(run.startedAt)}</time>
+                                      <span aria-hidden="true">·</span>
+                                      <time dateTime={run.startedAt}>Started {formatTime(run.startedAt)}</time>
                                     </>
                                   )}
                                   {run.finishedAt && (
                                     <>
-                                      {' '}
-                                      / <time dateTime={run.finishedAt}>Finished {formatTime(run.finishedAt)}</time>
+                                      <span aria-hidden="true">·</span>
+                                      <time dateTime={run.finishedAt}>Finished {formatTime(run.finishedAt)}</time>
                                     </>
                                   )}
-                                  {run.startedAt && run.finishedAt && (
-                                    <> / Duration {formatDuration(run.startedAt, run.finishedAt)}</>
-                                  )}
-                                </p>
+                                </div>
                               </div>
                               <div className="flex flex-wrap gap-2">
                                 {(run.status === 'failed' || run.status === 'blocked') && !selected.archivedAt && (

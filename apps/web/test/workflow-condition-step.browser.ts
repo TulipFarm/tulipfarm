@@ -154,7 +154,9 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         .locator('xpath=following-sibling::dd')
         .textContent();
       assert.match(checks, /total.* is greater than .*100/, checks);
-      await definition.getByText('Yes / No branches', { exact: true }).waitFor();
+      await definition.getByRole('button', { name: 'Diagram', exact: true }).click();
+      await definition.getByText('Yes', { exact: true }).first().waitFor();
+      await definition.getByText('No', { exact: true }).first().waitFor();
 
       const advance = async runId => {
         for (let step = 0; step < 10 && (await service.advance({ workspaceId: w.id, runId })).kind !== 'done'; step++);

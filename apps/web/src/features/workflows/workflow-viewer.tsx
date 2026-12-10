@@ -1,8 +1,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { Definition } from '@tulipfarm/workflows/contracts';
 import { BranchIcon, RefreshIcon } from '@tulipfarm/icons';
-import { ResultCard, type ResultAppAction } from '@tulipfarm/sprout/result-card';
-import { brandNames } from '@tulipfarm/sprout/brand-icon';
+import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { WorkflowDiagram, WorkflowStepList, type WorkflowStepState } from '@/components/workflow-diagram';
@@ -24,18 +23,25 @@ export type WorkflowView = {
     task?: { stepId: string; title: string; status: string };
   };
 };
-const actionStates: Record<WorkflowStepState, ResultAppAction['state']> = {
-  definition: 'pending',
-  pending: 'pending',
-  next: 'pending',
-  active: 'running',
-  waiting: 'pending',
-  completed: 'completed',
-  skipped: 'skipped',
-  failed: 'failed',
-  unknown: 'unknown',
-  withheld: 'unknown',
+
+const runStatusVariants: Record<
+  NonNullable<WorkflowView['run']>['status'],
+  'success' | 'destructive' | 'info' | 'warning' | 'secondary'
+> = {
+  queued: 'info',
+  running: 'info',
+  waiting: 'warning',
+  completed: 'success',
+  cancelled: 'secondary',
+  blocked: 'destructive',
+  failed: 'destructive',
+  skipped: 'secondary',
 };
+
+function statusVariant(view: WorkflowView): 'success' | 'destructive' | 'info' | 'warning' | 'secondary' {
+  if (view.run) return runStatusVariants[view.run.status];
+  return view.source === 'Active' ? 'success' : 'secondary';
+}
 
 export function WorkflowViewer({
   view,
@@ -72,7 +78,7 @@ export function WorkflowViewer({
   const node = graph.nodes.find(item => item.id === selected) ?? graph.nodes[0]!;
   const task = view.run?.task;
   const actions = (
-    <div className="flex shrink-0 items-center gap-1">
+    <div className="flex shrink-0 items-center gap-1.5">
       <Button variant="ghost" size="icon-sm" aria-label="Refresh workflow" title="Refresh workflow" onClick={onRefresh}>
         <RefreshIcon size="md" aria-hidden="true" />
       </Button>
@@ -83,59 +89,36 @@ export function WorkflowViewer({
       )}
     </div>
   );
+  const subtitle =
+    view.run?.note ??
+    (view.source === 'Draft' ? 'Review before saving' : view.source === 'Active' ? 'Active' : 'Saved · turn on to run');
   return (
     <section className="workflow-viewer" data-surface={surface} aria-label={`${view.definition.name} workflow`}>
       {header && (
         <header className="workflow-viewer-header">
-          <div className="min-w-0 flex-1 space-y-2">
-            <ResultCard
-              title={view.definition.name}
-              kind="Workflow"
-              status={view.run?.label ?? view.revisionLabel}
-              state={
-                view.run?.status === 'completed'
-                  ? 'success'
-                  : view.run?.status === 'failed' || view.run?.status === 'blocked'
-                    ? 'error'
-                    : view.run?.status === 'running'
-                      ? 'running'
-                      : 'default'
-              }
-              icon={<BranchIcon size="lg" />}
-              apps={graph.nodes.flatMap(node =>
-                node.identity?.kind === 'app'
-                  ? [
-                      {
-                        brand: node.identity.brand,
-                        name: brandNames[node.identity.brand],
-                        actions: [{ label: node.title, state: actionStates[node.state] }],
-                      },
-                    ]
-                  : [],
-              )}
-            />
-            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              <span>
-                {view.run
-                  ? view.revisionLabel
-                  : `${view.definition.steps.length} ${view.definition.steps.length === 1 ? 'step' : 'steps'}`}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {view.run?.note ??
-                  (view.source === 'Draft'
-                    ? 'Review before saving.'
-                    : view.source === 'Active'
-                      ? 'Active — runs on matching triggers.'
-                      : 'Saved — turn on to run.')}
-              </span>
-            </p>
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <span className="workflow-viewer-mark" aria-hidden="true">
+              <BranchIcon size="md" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="truncate text-sm font-semibold text-foreground">{view.definition.name}</h2>
+                <Badge variant={statusVariant(view)}>{view.run?.label ?? view.revisionLabel}</Badge>
+              </div>
+              <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+                <span>
+                  {view.definition.steps.length} {view.definition.steps.length === 1 ? 'step' : 'steps'}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="min-w-0 wrap-anywhere">{subtitle}</span>
+              </p>
+            </div>
           </div>
           {actions}
         </header>
       )}
       {view.notice && (
-        <div className="px-4 pb-3">
+        <div className="border-b border-border px-4 py-2.5">
           <Alert>
             <AlertDescription>{view.notice}</AlertDescription>
           </Alert>
@@ -161,7 +144,7 @@ export function WorkflowViewer({
           </Button>
         </div>
         {header ? (
-          navigation
+          navigation && <div className="flex flex-wrap items-center gap-2">{navigation}</div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             {navigation}
@@ -183,20 +166,6 @@ export function WorkflowViewer({
           ) : (
             <WorkflowStepList nodes={graph.nodes} selected={node.id} onInspect={inspect} />
           )}
-          <div className="workflow-legend" aria-label="Diagram legend">
-            <span>
-              <i aria-hidden="true" />
-              Step order
-            </span>
-            {graph.nodes.some(node => node.kind === 'condition') && <span>Yes / No branches</span>}
-            {view.run && (
-              <span>
-                <i className="workflow-route-key" aria-hidden="true" />
-                Taken path
-              </span>
-            )}
-            <span className="workflow-legend-hint">Select a step to inspect</span>
-          </div>
         </div>
         <StepDetails
           node={node}

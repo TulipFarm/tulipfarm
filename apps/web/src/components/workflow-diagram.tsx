@@ -32,6 +32,7 @@ import {
 import { Badge } from '@tulipfarm/sprout/badge';
 import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
 import { AgentMark } from '@/components/agent-mark';
+import { layoutColumnSpacing, layoutRowSpacing } from '@/features/workflows/diagram-layout';
 import { LanguageLogo, type LogoLanguage } from './language-logo';
 
 export type WorkflowNodeKind =
@@ -144,9 +145,13 @@ export const workflowKindLabels: Record<WorkflowNodeKind, string> = {
   'update-row': 'Update row',
 };
 
-type StepNode = Node<{ step: WorkflowDiagramNode; inspected: boolean; inspect: (id: string) => void }, 'workflow-step'>;
+type LayoutDirection = 'horizontal' | 'vertical';
+type StepNode = Node<
+  { step: WorkflowDiagramNode; inspected: boolean; inspect: (id: string) => void; direction: LayoutDirection },
+  'workflow-step'
+>;
 type FlowEdge = Edge<{ connection: WorkflowDiagramEdge; motion: boolean }, 'workflow-path'>;
-const maxDiagramHeight = 680;
+const maxDiagramHeight = 480;
 
 export function WorkflowStepIcon({
   kind,
@@ -220,27 +225,47 @@ export function WorkflowStepList({
   );
 }
 
+const maxOutlineNodes = 5;
+
 export function WorkflowStepOutline({ nodes }: { nodes: readonly WorkflowDiagramNode[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const collapsed = !expanded && nodes.length > maxOutlineNodes;
+  const visible = collapsed ? nodes.slice(0, maxOutlineNodes - 1) : nodes;
+  const hiddenCount = nodes.length - visible.length;
   return (
-    <ol className="workflow-step-outline" aria-label="Workflow steps">
-      {nodes.map(step => (
-        <li key={step.id}>
-          <WorkflowStepIcon kind={step.kind} identity={step.identity} />
-          <span className="workflow-step-copy">
-            <span className="workflow-step-row-title">{step.title}</span>
-            <span className="workflow-step-row-summary">{step.summary}</span>
-          </span>
-        </li>
-      ))}
-    </ol>
+    <div className="min-w-0 space-y-2">
+      <ol className="workflow-step-outline" aria-label="Workflow steps">
+        {visible.map(step => (
+          <li key={step.id}>
+            <WorkflowStepIcon kind={step.kind} identity={step.identity} />
+            <span className="workflow-step-copy">
+              <span className="workflow-step-row-title">{step.title}</span>
+              <span className="workflow-step-row-summary">{step.summary}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+      {nodes.length > maxOutlineNodes && (
+        <button type="button" className="workflow-outline-toggle" onClick={() => setExpanded(current => !current)}>
+          {collapsed ? `+ ${hiddenCount} more ${hiddenCount === 1 ? 'step' : 'steps'}` : 'Show fewer steps'}
+        </button>
+      )}
+    </div>
   );
 }
 
-function StepCard({ data: { step, inspected, inspect } }: NodeProps<StepNode>) {
+function StepCard({ data: { step, inspected, inspect, direction } }: NodeProps<StepNode>) {
+  const horizontal = direction === 'horizontal';
   return (
     <section className="workflow-node" data-state={step.state} data-inspected={inspected} data-step-id={step.id}>
-      <Handle type="target" position={Position.Top} isConnectable={false} />
-      <Handle type="target" id="gate-in" position={Position.Right} isConnectable={false} />
+      <Handle type="target" id="top" position={Position.Top} isConnectable={false} />
+      <Handle type="target" id="left" position={Position.Left} isConnectable={false} />
+      <Handle
+        type="target"
+        id="gate-in"
+        position={horizontal ? Position.Bottom : Position.Right}
+        isConnectable={false}
+      />
       <button
         type="button"
         className="nodrag nopan workflow-node-inspect"
@@ -266,8 +291,14 @@ function StepCard({ data: { step, inspected, inspect } }: NodeProps<StepNode>) {
           </span>
         )}
       </button>
-      <Handle type="source" position={Position.Bottom} isConnectable={false} />
-      <Handle type="source" id="gate-out" position={Position.Right} isConnectable={false} />
+      <Handle type="source" id="bottom" position={Position.Bottom} isConnectable={false} />
+      <Handle type="source" id="right" position={Position.Right} isConnectable={false} />
+      <Handle
+        type="source"
+        id="gate-out"
+        position={horizontal ? Position.Bottom : Position.Right}
+        isConnectable={false}
+      />
     </section>
   );
 }
@@ -316,32 +347,32 @@ function FlowPath({
   );
 }
 
-function WorkflowViewport({ adjusted }: { adjusted: RefObject<boolean> }) {
+function WorkflowViewport({ adjusted, layoutKey }: { adjusted: RefObject<boolean>; layoutKey: string }) {
   const width = useViewportStore(state => state.width),
     height = useViewportStore(state => state.height);
   const flow = useReactFlow();
-  const fitted = useRef<{ width: number; height: number } | null>(null);
+  const fitted = useRef<{ width: number; height: number; layoutKey: string } | null>(null);
   useEffect(() => {
     if (!flow.viewportInitialized || !width || !height) return;
     const fit = () => {
-      fitted.current = { width, height };
-      const bounds = flow.getNodesBounds(flow.getNodes());
-      const zoom = Math.max(
-        bounds.height * 0.85 > maxDiagramHeight ? 0.85 : 0.35,
-        Math.min(1, (width - 48) / bounds.width, (height - 64) / bounds.height),
-      );
+      fitted.current = { width, height, layoutKey };
+      const allNodes = flow.getNodes();
+      if (!allNodes.length) return;
+      const bounds = flow.getNodesBounds(allNodes);
+      if (!bounds.width || !bounds.height) return;
+      const zoom = Math.max(0.25, Math.min(1, (width - 64) / bounds.width, (height - 64) / bounds.height));
       void flow.setViewport({
         x: width / 2 - (bounds.x + bounds.width / 2) * zoom,
-        y: Math.max(32, (height - bounds.height * zoom) / 2) - bounds.y * zoom,
+        y: height / 2 - (bounds.y + bounds.height / 2) * zoom,
         zoom,
       });
     };
-    if (fitted.current) {
+    if (fitted.current && fitted.current.layoutKey === layoutKey) {
       const previous = fitted.current;
       if (previous.width === width && previous.height === height) return;
       if (!adjusted.current) return fit();
       const viewport = flow.getViewport();
-      fitted.current = { width, height };
+      fitted.current = { width, height, layoutKey };
       void flow.setViewport({
         ...viewport,
         x: viewport.x + (width - previous.width) / 2,
@@ -349,15 +380,16 @@ function WorkflowViewport({ adjusted }: { adjusted: RefObject<boolean> }) {
       });
       return;
     }
+    adjusted.current = false;
     const frame = window.requestAnimationFrame(fit);
     const timer = window.setTimeout(() => {
       if (!adjusted.current) fit();
-    }, 220);
+    }, 180);
     return () => {
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [width, height, flow, adjusted]);
+  }, [width, height, flow, adjusted, layoutKey]);
   return null;
 }
 
@@ -386,6 +418,46 @@ function useVisibleMotion(ref: RefObject<HTMLDivElement | null>) {
 const nodeTypes = { 'workflow-step': StepCard };
 const edgeTypes = { 'workflow-path': FlowPath };
 
+function useContainerWidth(ref: RefObject<HTMLDivElement | null>, fallback: number) {
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => {
+      const next = Math.round(element.getBoundingClientRect().width);
+      if (next > 0) setWidth(next);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
+}
+
+function arrangeWorkflow(steps: readonly WorkflowDiagramNode[], direction: LayoutDirection) {
+  if (direction === 'vertical') {
+    const positions = new Map(steps.map(step => [step.id, step.position]));
+    const maxY = Math.max(0, ...steps.map(step => step.position.y + 136));
+    return { positions, height: Math.min(maxDiagramHeight, Math.max(360, maxY + 80)) };
+  }
+
+  const positions = new Map<string, { x: number; y: number }>();
+  const laneValues = new Set<number>();
+  for (const step of steps) {
+    const rank = Math.round(step.position.y / layoutRowSpacing);
+    const lane = step.position.x / layoutColumnSpacing;
+    laneValues.add(lane);
+    positions.set(step.id, {
+      x: rank * 324,
+      y: lane * 172,
+    });
+  }
+  const laneCount = Math.max(1, laneValues.size);
+  const height = Math.min(maxDiagramHeight, Math.max(320, laneCount * 172 + 120));
+  return { positions, height };
+}
+
 export function WorkflowDiagram({
   nodes: steps,
   edges: connections,
@@ -402,44 +474,55 @@ export function WorkflowDiagram({
   const element = useRef<HTMLDivElement>(null);
   const motion = useVisibleMotion(element);
   const adjusted = useRef(false);
-  const height = Math.min(maxDiagramHeight, Math.max(420, ...steps.map(step => step.position.y + 136 + 96)));
+  const containerWidth = useContainerWidth(element, surface === 'canvas' ? 480 : 900);
+  const direction: LayoutDirection = containerWidth >= 600 && steps.length >= 2 ? 'horizontal' : 'vertical';
+  const arranged = useMemo(() => arrangeWorkflow(steps, direction), [steps, direction]);
+  const layoutKey = `${direction}:${steps.length}`;
   const nodes = useMemo(
     () =>
       steps.map((step): StepNode => ({
         id: step.id,
         type: 'workflow-step',
-        position: step.position,
+        position: arranged.positions.get(step.id) ?? step.position,
         draggable: false,
         connectable: false,
         selectable: false,
         focusable: false,
         width: 280,
         height: 136,
-        data: { step, inspected: step.id === selected, inspect: onInspect },
+        data: { step, inspected: step.id === selected, inspect: onInspect, direction },
       })),
-    [steps, selected, onInspect],
+    [steps, selected, onInspect, arranged, direction],
   );
   const edges = useMemo(
     () =>
-      connections.map((connection): FlowEdge => ({
-        id: connection.id,
-        source: connection.source,
-        target: connection.target,
-        type: 'workflow-path',
-        ...(connection.kind === 'requirement' ? { sourceHandle: 'gate-out', targetHandle: 'gate-in' } : {}),
-        ariaLabel: `${steps.find(step => step.id === connection.source)?.title} to ${steps.find(step => step.id === connection.target)?.title}${connection.label ? `: ${connection.label}` : ''}`,
-        reconnectable: false,
-        selectable: false,
-        focusable: false,
-        data: { connection, motion },
-      })),
-    [connections, motion, steps],
+      connections.map((connection): FlowEdge => {
+        const handles =
+          connection.kind === 'requirement'
+            ? { sourceHandle: 'gate-out', targetHandle: 'gate-in' }
+            : direction === 'horizontal'
+              ? { sourceHandle: 'right', targetHandle: 'left' }
+              : { sourceHandle: 'bottom', targetHandle: 'top' };
+        return {
+          id: connection.id,
+          source: connection.source,
+          target: connection.target,
+          type: 'workflow-path',
+          ...handles,
+          ariaLabel: `${steps.find(step => step.id === connection.source)?.title} to ${steps.find(step => step.id === connection.target)?.title}${connection.label ? `: ${connection.label}` : ''}`,
+          reconnectable: false,
+          selectable: false,
+          focusable: false,
+          data: { connection, motion },
+        };
+      }),
+    [connections, motion, steps, direction],
   );
   return (
     <div
       ref={element}
       className="workflow-diagram"
-      style={surface === 'canvas' ? undefined : { height }}
+      style={surface === 'canvas' ? undefined : { height: arranged.height }}
       data-surface={surface}
       data-motion={motion}
       role="figure"
@@ -469,7 +552,7 @@ export function WorkflowDiagram({
         }}
       >
         <Background gap={20} size={1} />
-        <WorkflowViewport adjusted={adjusted} />
+        <WorkflowViewport adjusted={adjusted} layoutKey={layoutKey} />
         <Controls
           showInteractive={false}
           position="bottom-right"

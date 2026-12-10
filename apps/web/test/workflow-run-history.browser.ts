@@ -166,11 +166,12 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       await page.locator(`#workflow-run-${runIds[49]}`).waitFor();
       assert.deepEqual(await shown(), runIds.slice(0, 50), 'the first page shows the 50 newest runs');
       const completedArticle = page.locator(`#workflow-run-${runIds[1]}`);
-      const runTimes = await completedArticle.locator('p').first().textContent();
+      const runText = await completedArticle.textContent();
       const dateTimes = await completedArticle.locator('time').evaluateAll(times => times.map(time => time.dateTime));
       assert.ok(dateTimes.includes(completed.startedAt));
       assert.ok(dateTimes.includes(completed.finishedAt));
-      assert.match(runTimes, /Started .* Finished .* Duration \d+ (?:sec|min|hr)/);
+      assert.match(runText, /Started .*Finished/);
+      assert.match(runText, /\d+ (?:sec|min|hr)/);
 
       const readsBeforeLoadMore = runHistoryReads.length;
       await page.getByRole('button', { name: 'Load older runs' }).click();
@@ -224,7 +225,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       await completedArticle.getByRole('button', { name: 'View run diagram', exact: true }).click();
       const diagram = page.getByRole('region', { name: 'Nightly copy workflow', exact: true });
       await diagram.waitFor();
-      await diagram.getByText('Definition used by this run', { exact: true }).waitFor();
+      await diagram.locator('.workflow-node').first().waitFor();
       assert.equal(await diagram.getByRole('textbox').count(), 0);
       assert.equal(
         await page.getByRole('heading', { name: 'Changed saved copy', exact: true }).count(),

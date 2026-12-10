@@ -176,10 +176,9 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       ]);
       assert.deepEqual(savedCronOverInterval.activeTriggers, [{ id: 'interval', kind: 'interval', minutes: 15 }]);
       const revisions = page.getByRole('group', { name: 'Displayed revision', exact: true });
-      await revisions.getByRole('button', { name: 'Active', exact: true }).click();
+      await revisions.getByRole('button', { name: 'Live', exact: true }).click();
       await page.waitForFunction(
-        () =>
-          document.querySelector('[aria-label="Displayed revision"] [aria-pressed="true"]')?.textContent === 'Active',
+        () => document.querySelector('[aria-label="Displayed revision"] [aria-pressed="true"]')?.textContent === 'Live',
       );
       await assertConfiguration(viewer, 0, interval.definition.triggers);
 
@@ -277,7 +276,8 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         .getByRole('button', { name: 'View run diagram', exact: true })
         .click();
       const pinned = page.getByRole('region', { name: 'Selected run diagram', exact: true });
-      await pinned.getByText('Definition used by this run', { exact: true }).waitFor();
+      await pinned.getByRole('button', { name: 'Close run diagram', exact: true }).waitFor();
+      await pinned.locator('.workflow-node').first().waitFor();
       await assertConfiguration(pinned, 0, interval.definition.triggers);
       assert.equal(
         (await service.runDetail(w.id, w.userId, interval.id, scheduled.id)).run.revision,
