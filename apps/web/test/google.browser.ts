@@ -293,8 +293,11 @@ test(
         await button(name).click();
       }
       async function consent(name) {
+        await button(name).click();
+        const dialog = page.getByRole('dialog', { name: /^(Connect|Reconnect) Google apps$/ });
+        await dialog.waitFor();
         const request = page.waitForRequest(request => request.url().startsWith('https://accounts.google.com/'));
-        await button(name).evaluate(element => {
+        await dialog.getByRole('button', { name: /^(Connect|Reconnect) \d+ apps?$/ }).evaluate(element => {
           element.click();
           element.click();
         });
@@ -456,7 +459,11 @@ test(
           await page.reload();
           await button('Connect Gmail').waitFor();
           const consentUrl = await consent('Connect Gmail');
-          assert.equal(mutations.filter(item => item.path.endsWith('/begin?app=gmail')).length, 1);
+          const beginRequests = mutations.filter(item => item.path.endsWith('/google-workspace/begin'));
+          assert.equal(beginRequests.length, 1);
+          assert.deepEqual(beginRequests[0].body, {
+            apps: ['gmail', 'calendar', 'drive', 'sheets', 'docs', 'slides'],
+          });
           f.challenge(consentUrl.searchParams.get('code_challenge'));
           await page.goto(
             `${apiOrigin}/v1/google-workspace/callback?state=${encodeURIComponent(consentUrl.searchParams.get('state'))}&code=synthetic-code`,

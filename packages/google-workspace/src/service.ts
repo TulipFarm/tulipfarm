@@ -412,12 +412,16 @@ export function createGoogleWorkspaceService(options: {
             new Date(now() + 600_000),
           ],
         );
+        const requestedApps = parsedOptions?.apps ?? (app ? [app] : undefined);
+        const requestedScopes = requestedApps
+          ? [...new Set([...googleIdentityScopes, ...requestedApps.flatMap(name => googleAppScopes[name])])]
+          : googleWorkspaceScopes;
         const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
         url.search = new URLSearchParams({
           client_id: config.clientId,
           redirect_uri: config.redirectUri,
           response_type: 'code',
-          scope: (app ? [...googleIdentityScopes, ...googleAppScopes[app]] : googleWorkspaceScopes).join(' '),
+          scope: requestedScopes.join(' '),
           include_granted_scopes: 'true',
           access_type: 'offline',
           prompt: 'consent select_account',

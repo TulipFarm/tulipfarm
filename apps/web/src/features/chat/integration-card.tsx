@@ -9,6 +9,7 @@ import { githubApi, githubError } from '@/lib/github';
 import { atlassianApi, atlassianError } from '@/lib/atlassian';
 import { integrationById, makerOf, providers, type Integration } from '@/features/integrations/catalog';
 import { connector } from '@/features/integrations/connect';
+import { ConnectGroupDialog, isGroupedConnect } from '@/features/integrations/connect-group-dialog';
 import { statusOf, useIntegrationStatus } from '@/features/integrations/status';
 import {
   useAtlassianAccounts,
@@ -51,12 +52,17 @@ function Connect({ workspaceId, app }: { workspaceId: string; app: Connectable }
   const { statuses } = useIntegrationStatus(workspaceId, app.provider);
   const status = statusOf(statuses, app);
   const [state, setState] = useState<'idle' | 'pending' | 'failed'>('idle');
+  const [groupOpen, setGroupOpen] = useState(false);
   const lock = useRef(false);
   const connected = status?.kind === 'connected' || status?.kind === 'installed';
   const reconnect = status?.kind === 'attention';
   const run = connector(app, workspaceId);
   const available = !!run && (status?.kind === 'off' ? status.canConnect : reconnect);
   async function start() {
+    if (isGroupedConnect(app)) {
+      setGroupOpen(true);
+      return;
+    }
     if (lock.current || !run) return;
     lock.current = true;
     setState('pending');
@@ -70,52 +76,63 @@ function Connect({ workspaceId, app }: { workspaceId: string; app: Connectable }
   }
   const verb = reconnect ? 'Reconnect' : 'Connect';
   return (
-    <ReviewCard
-      label={`${verb} ${app.name}`}
-      icon={<BrandIcon brand={app.brand} size="inline" />}
-      title={`${verb} ${app.name}`}
-      badge={
-        connected
-          ? { label: 'Connected', variant: 'info' }
-          : reconnect
-            ? { label: 'Needs attention', variant: 'warning' }
-            : { label: 'Not connected', variant: 'secondary' }
-      }
-      settled={connected}
-      actions={
-        available ? (
-          <Button disabled={state === 'pending'} aria-busy={state === 'pending'} onClick={() => void start()}>
-            {verb} {app.name}
-          </Button>
-        ) : undefined
-      }
-      status={
-        <div className="text-sm">
-          {connected && <p role="status">{app.name} is connected. Ask chat to continue.</p>}
-          {status?.kind === 'unavailable' && <p role="status">{status.detail}.</p>}
-          {status?.kind === 'error' && <p role="status">{status.detail}</p>}
-          {state === 'pending' && <p role="status">Opening {makerOf(app)} sign-in…</p>}
-          {state === 'failed' && <p role="status">Sign-in didn’t start. Try again.</p>}
-        </div>
-      }
-    >
-      <ReviewRows>
-        <ReviewRow label="Who can use it">{providers[app.provider].audience}</ReviewRow>
-        <ReviewRow label="What agents can do">
-          <ul className="space-y-1">
-            {[...providers[app.provider].can, ...(app.can ?? [])].map(permission => (
-              <li key={permission.text}>
-                {permission.text}
-                {permission.asksFirst && <span className="text-muted-foreground"> (asks you first)</span>}
-              </li>
-            ))}
-          </ul>
-        </ReviewRow>
-      </ReviewRows>
-      <p className="text-xs text-muted-foreground">
-        You sign in with {makerOf(app)}. TulipFarm never sees your password.
-      </p>
-    </ReviewCard>
+    <>
+      <ReviewCard
+        label={`${verb} ${app.name}`}
+        icon={<BrandIcon brand={app.brand} size="inline" />}
+        title={`${verb} ${app.name}`}
+        badge={
+          connected
+            ? { label: 'Connected', variant: 'info' }
+            : reconnect
+              ? { label: 'Needs attention', variant: 'warning' }
+              : { label: 'Not connected', variant: 'secondary' }
+        }
+        settled={connected}
+        actions={
+          available ? (
+            <Button disabled={state === 'pending'} aria-busy={state === 'pending'} onClick={() => void start()}>
+              {verb} {app.name}
+            </Button>
+          ) : undefined
+        }
+        status={
+          <div className="text-sm">
+            {connected && <p role="status">{app.name} is connected. Ask chat to continue.</p>}
+            {status?.kind === 'unavailable' && <p role="status">{status.detail}.</p>}
+            {status?.kind === 'error' && <p role="status">{status.detail}</p>}
+            {state === 'pending' && <p role="status">Opening {makerOf(app)} sign-in…</p>}
+            {state === 'failed' && <p role="status">Sign-in didn’t start. Try again.</p>}
+          </div>
+        }
+      >
+        <ReviewRows>
+          <ReviewRow label="Who can use it">{providers[app.provider].audience}</ReviewRow>
+          <ReviewRow label="What agents can do">
+            <ul className="space-y-1">
+              {[...providers[app.provider].can, ...(app.can ?? [])].map(permission => (
+                <li key={permission.text}>
+                  {permission.text}
+                  {permission.asksFirst && <span className="text-muted-foreground"> (asks you first)</span>}
+                </li>
+              ))}
+            </ul>
+          </ReviewRow>
+        </ReviewRows>
+        <p className="text-xs text-muted-foreground">
+          You sign in with {makerOf(app)}. TulipFarm never sees your password.
+        </p>
+      </ReviewCard>
+      {groupOpen && (
+        <ConnectGroupDialog
+          app={app}
+          workspaceId={workspaceId}
+          label={reconnect ? 'Reconnect' : status?.kind === 'off' && status.granted ? 'Grant access' : 'Connect'}
+          status={status}
+          onClose={() => setGroupOpen(false)}
+        />
+      )}
+    </>
   );
 }
 

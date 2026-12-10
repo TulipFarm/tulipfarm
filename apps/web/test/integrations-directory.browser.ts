@@ -256,3 +256,126 @@ test('the integrations directory lists every app with one action per row', { tim
     await server.close();
   }
 });
+
+test(
+  'grouped connect dialog lets you toggle unconnected Google apps and pairs Jira with Confluence',
+  { timeout: 180000 },
+  async () => {
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    const server = await createServer({
+      root,
+      configFile: `${root}/vite.config.ts`,
+      envDir: false,
+      logLevel: 'error',
+      server: { host: '127.0.0.1', port: 0, hmr: false },
+    });
+    await server.listen();
+    const origin = server.resolvedUrls.local[0].replace(/\/$/, '');
+    const browser = await chromium.launch({ headless: true }).catch(async error => {
+      await server.close();
+      throw error;
+    });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
+    const page = await context.newPage();
+    page.setDefaultTimeout(30000);
+    const { workspace, session } = createWorkspaceFixture({ slug: 'grouped-connect', name: 'Grouped' });
+    const base = `/v1/workspaces/${workspace.id}`;
+    const shell = new Map(workspaceShellReads(workspace.id));
+    const errors = [];
+    const googleBegins = [];
+    const atlassianBegins = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const gmailOnlyScopes = [...googleIdentityScopes, ...googleAppScopes.gmail];
+    await context.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin && !url.pathname.startsWith('/v1/')) return route.abort();
+      if (!url.pathname.startsWith('/v1/')) return route.continue();
+      if (await serveWorkspaceShellEvent(route, workspace)) return;
+      const path = url.pathname;
+      if (path === `${base}/google-workspace/begin` && request.method() === 'POST') {
+        googleBegins.push(request.postDataJSON());
+        return route.fulfill({
+          status: 500,
+          json: { error: 'provider-unavailable' },
+        });
+      }
+      if (path === `${base}/atlassian/accounts/begin` && request.method() === 'POST') {
+        atlassianBegins.push(request.postDataJSON());
+        return route.fulfill({
+          status: 500,
+          json: { error: 'provider-unavailable' },
+        });
+      }
+      let json;
+      if (path === '/v1/auth/get-session') json = session;
+      else if (path === '/v1/user/visit') json = { firstSession: false };
+      else if (path === '/v1/workspaces') json = [workspace];
+      else if (path === `/v1/workspaces/${workspace.slug}`) json = workspace;
+      else if (path.endsWith('/governance/me'))
+        json = {
+          membershipId: workspace.id,
+          role: 'admin',
+          teams: [],
+          capabilities: { manageGovernance: true, canLeave: true },
+        };
+      else if (path === '/v1/google-workspace/availability') json = { configured: true };
+      else if (path === `${base}/google-workspace`)
+        json = {
+          status: 'connected',
+          integrationId: randomUUID(),
+          generation: 1,
+          accountId: 'google-ada',
+          email: 'ada@example.test',
+          scopes: gmailOnlyScopes,
+        };
+      else if (path === `${base}/github/accounts`) json = { configured: false, accounts: [] };
+      else if (path === `${base}/slack/status`)
+        json = { state: 'disconnected', teamId: null, canManage: false, linked: false, scopes: [] };
+      else if (path === `${base}/atlassian/accounts`)
+        json = { accounts: [], providers: [{ protocol: 'atlassian-mcp', configured: true }] };
+      else if (path === `${base}/workspace-mcp/capabilities`)
+        json = { enabled: false, canManageShared: false, integrationsEnabled: false, dispatchEnabled: false };
+      else if (path === `${base}/chatgpt/connection`) json = { connections: [] };
+      else if (path === `${base}/claude/connection`) json = { connections: [], deviceSignIn: false };
+      else if (path === `${base}/workspace-mcp/integrations`) json = { integrations: [] };
+      else if (path.endsWith('/integrations')) json = { integrations: [] };
+      else if (shell.has(path)) json = shell.get(path);
+      else return route.fulfill({ status: 404, json: { error: 'not-found' } });
+      return route.fulfill({ json });
+    });
+
+    try {
+      await page.goto(`${origin}/${workspace.slug}/integrations?view=browse`);
+      await page.getByRole('button', { name: 'Connect Google Calendar', exact: true }).click();
+      const googleDialog = page.getByRole('dialog', { name: 'Connect Google apps', exact: true });
+      await googleDialog.waitFor();
+      const gmailCheckbox = googleDialog.getByRole('checkbox', { name: 'Gmail', exact: true });
+      assert.equal(await gmailCheckbox.isChecked(), true);
+      assert.equal(await gmailCheckbox.isDisabled(), true);
+      const slidesCheckbox = googleDialog.getByRole('checkbox', { name: 'Google Slides', exact: true });
+      await slidesCheckbox.click();
+      await googleDialog.getByRole('button', { name: 'Connect 4 apps', exact: true }).click();
+      await googleDialog.getByText('Couldn’t start sign-in. Try again.', { exact: true }).waitFor();
+      assert.deepEqual(googleBegins, [{ apps: ['calendar', 'drive', 'sheets', 'docs'] }]);
+      await googleDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await googleDialog.waitFor({ state: 'detached' });
+
+      await page.getByRole('button', { name: 'Connect Jira', exact: true }).click();
+      const atlassianDialog = page.getByRole('dialog', { name: 'Connect Atlassian apps', exact: true });
+      await atlassianDialog.waitFor();
+      for (const name of ['Jira', 'Confluence']) {
+        const box = atlassianDialog.getByRole('checkbox', { name, exact: true });
+        assert.equal(await box.isChecked(), true);
+        assert.equal(await box.isDisabled(), true);
+      }
+      await atlassianDialog.getByRole('button', { name: 'Connect Jira & Confluence', exact: true }).click();
+      await atlassianDialog.getByText('Couldn’t start sign-in. Try again.', { exact: true }).waitFor();
+      assert.deepEqual(atlassianBegins, [{ protocol: 'atlassian-mcp', ownership: { kind: 'personal' } }]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+      await server.close();
+    }
+  },
+);

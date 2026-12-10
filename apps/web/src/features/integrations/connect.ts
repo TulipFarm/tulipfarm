@@ -1,3 +1,4 @@
+import type { GoogleApp } from '@tulipfarm/google-workspace/public-contracts';
 import { googleApi } from '@/lib/google-workspace';
 import { githubApi, githubConsent } from '@/lib/github';
 import { atlassianApi } from '@/lib/atlassian';
@@ -5,11 +6,19 @@ import { consentUrl } from '@/features/atlassian/accounts';
 import { startSlackInstall } from './slack';
 import type { Integration } from './catalog';
 
-async function startGoogle(workspaceId: string, app: Integration['googleApp']) {
-  const url = new URL((await googleApi.begin(workspaceId, app)).authorizationUrl);
+function googleConsent(authorizationUrl: string) {
+  const url = new URL(authorizationUrl);
   if (url.origin !== 'https://accounts.google.com' || url.pathname !== '/o/oauth2/v2/auth')
     throw new Error('Unexpected consent destination');
   window.location.assign(url.href);
+}
+
+async function startGoogle(workspaceId: string, app: Integration['googleApp']) {
+  googleConsent((await googleApi.begin(workspaceId, app)).authorizationUrl);
+}
+
+export async function startGoogleApps(workspaceId: string, apps: GoogleApp[]) {
+  googleConsent((await googleApi.begin(workspaceId, undefined, { apps })).authorizationUrl);
 }
 
 export async function startGitHub(workspaceId: string) {

@@ -22,6 +22,7 @@ import {
   type IntegrationTab,
 } from '@/features/integrations/catalog';
 import { connector } from '@/features/integrations/connect';
+import { ConnectGroupDialog, isGroupedConnect } from '@/features/integrations/connect-group-dialog';
 import { actionFor, tabsFor } from '@/features/integrations/integration-state';
 import { mcpAppById, mcpAppForEndpoint, mcpApps, type McpApp } from '@/features/integrations/mcp-apps';
 import { mcpPagePrefix } from '@/features/integrations/mcp-page';
@@ -918,8 +919,13 @@ function AppRow({
   const changes = useIntegrationChanges();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
   const lock = useRef(false);
   const start = async () => {
+    if (isGroupedConnect(app)) {
+      setGroupOpen(true);
+      return;
+    }
     const run = connector(app, workspaceId);
     if (!run || lock.current) return;
     lock.current = true;
@@ -927,7 +933,7 @@ function AppRow({
     setFailed(false);
     try {
       await run();
-      if (app.provider === 'google' || app.provider === 'slack') await changes.authority(app.provider);
+      if (app.provider === 'slack') await changes.authority(app.provider);
     } catch {
       setFailed(true);
       setBusy(false);
@@ -985,15 +991,27 @@ function AppRow({
     );
   const account = status?.kind === 'connected' ? status.detail : status?.kind === 'attention' ? status.detail : null;
   const row = (actions: ReactNode, tone: Tone = 'muted') => (
-    <Row
-      connected={isConnected(status)}
-      icon={icon}
-      name={app.name}
-      description={failed ? `Couldn’t connect ${app.name}. Try again.` : (account ?? app.blurb)}
-      tone={failed ? 'error' : tone}
-      link={link}
-      actions={actions}
-    />
+    <>
+      <Row
+        connected={isConnected(status)}
+        icon={icon}
+        name={app.name}
+        description={failed ? `Couldn’t connect ${app.name}. Try again.` : (account ?? app.blurb)}
+        tone={failed ? 'error' : tone}
+        link={link}
+        actions={actions}
+      />
+      {groupOpen && action.kind === 'connect' && (
+        <ConnectGroupDialog
+          app={app}
+          workspaceId={workspaceId}
+          label={action.label}
+          status={status}
+          onClose={() => setGroupOpen(false)}
+          onStarted={() => (app.provider === 'google' ? changes.authority('google') : undefined)}
+        />
+      )}
+    </>
   );
   switch (status?.kind) {
     case 'connected':

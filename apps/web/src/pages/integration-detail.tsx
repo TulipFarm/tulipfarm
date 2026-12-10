@@ -22,6 +22,7 @@ import {
   type IntegrationTab,
 } from '@/features/integrations/catalog';
 import { connector } from '@/features/integrations/connect';
+import { ConnectGroupDialog, isGroupedConnect } from '@/features/integrations/connect-group-dialog';
 import { DefaultKnowledge, useDefaultKnowledge } from '@/features/integrations/default-knowledge';
 import {
   GitHubAccounts,
@@ -134,8 +135,13 @@ function Detail({ app, workspaceId, slug }: { app: Integration; workspaceId: str
   const changes = useIntegrationChanges();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
   const lock = useRef(false);
   const start = async (target: Integration = app) => {
+    if (target.id === app.id && isGroupedConnect(app)) {
+      setGroupOpen(true);
+      return;
+    }
     const run = connector(target, workspaceId);
     if (!run || lock.current) return;
     lock.current = true;
@@ -143,7 +149,7 @@ function Detail({ app, workspaceId, slug }: { app: Integration; workspaceId: str
     setFailure(false);
     try {
       await run();
-      if (app.provider === 'google' || app.provider === 'slack') await changes.authority(app.provider);
+      if (target.provider === 'google' || target.provider === 'slack') await changes.authority(target.provider);
     } catch {
       setFailure(true);
       setBusy(false);
@@ -167,6 +173,16 @@ function Detail({ app, workspaceId, slug }: { app: Integration; workspaceId: str
         {connectLabel}
       </Button>
       {unfinished && <UnfinishedGitHubSignIn workspaceId={workspaceId} accountId={unfinished.id} disabled={busy} />}
+      {groupOpen && (
+        <ConnectGroupDialog
+          app={app}
+          workspaceId={workspaceId}
+          label={action.label}
+          status={status}
+          onClose={() => setGroupOpen(false)}
+          onStarted={() => (app.provider === 'google' ? changes.authority('google') : undefined)}
+        />
+      )}
     </>
   ) : action.kind === 'settings' ? (
     <Button aria-label={`${action.label} ${app.name}`} onClick={() => setTab('settings')}>
