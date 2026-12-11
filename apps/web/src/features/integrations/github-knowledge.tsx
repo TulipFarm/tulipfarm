@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { BrandIcon } from '@tulipfarm/sprout/brand-icon';
 import { Button } from '@tulipfarm/sprout/button';
 import { Card, CardContent } from '@tulipfarm/sprout/card';
-import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { useFeatureChanges, useFeatureRead } from '@/lib/query';
 import { useGitHubAccounts } from './queries';
 import { GitHubSelectionForm } from './github-knowledge-selection';
@@ -17,13 +16,21 @@ import {
   githubKnowledgeApi,
   githubSourceKeys,
   type ManageGitHub,
-  type GitHubDocument,
   type GitHubKind,
   type GitHubKnowledgeApi,
   type GitHubSource,
 } from './github-knowledge-api';
-import { CommandFeedback, ReadResult, useCommand, useExpired } from './slack-knowledge-shared';
-import { KnowledgeSourceFailures } from './knowledge-source-failures';
+import {
+  KnowledgeSourceDelayedBanner,
+  KnowledgeSourceDocuments,
+  KnowledgeSourceListError,
+  KnowledgeSourceRowFooter,
+  knowledgeStateLabel,
+  knowledgeSyncLabels,
+  stripProviderErrorPrefix,
+  useAccessRefresh,
+} from './knowledge-provider-ui';
+import { ReadResult, useCommand } from './slack-knowledge-shared';
 import { PrivateMark } from '@/components/private-mark';
 
 const statusLabels = {
@@ -34,7 +41,6 @@ const statusLabels = {
   'ocr-unavailable': 'Not searchable',
 } as const;
 
-const syncLabels = { queued: 'Queued', syncing: 'Syncing', ready: 'Sync complete', failed: 'Sync failed' };
 const repositoryFailures: Record<string, string> = {
   forbidden:
     'The source owner can no longer read this repository in GitHub. It may have been made private, transferred or deleted, or the TulipFarm GitHub App may not be installed on it. Ask an organization owner to install the App on it. Its content stays hidden until access returns; other repositories keep syncing.',
@@ -44,9 +50,7 @@ const repositoryFailures: Record<string, string> = {
 };
 const missingContent = (kinds: GitHubKind[]) => kinds.map(kind => githubKindLabels[kind].short).join(', ');
 const sourceFailures: Record<string, string> = {
-  ...Object.fromEntries(
-    Object.entries(githubKnowledgeErrorMessages).map(([code, message]) => [code.replace(/^github-/, ''), message]),
-  ),
+  ...stripProviderErrorPrefix(githubKnowledgeErrorMessages, /^github-/),
   'not-linked': 'The source owner must reconnect the same GitHub account, then retry this source.',
   'invalid-cursor': 'GitHub changed the listing. The next sync starts a full reconciliation without deleting anything.',
   transient: 'GitHub was temporarily unavailable for some repositories or items. The next sync retries them.',
@@ -59,166 +63,22 @@ const documentFailures: Record<string, string> = {
   'resource-limited': 'This item exceeds the Knowledge limit.',
   transient: 'GitHub failed to return this item. The next sync retries it.',
 };
-
-function OriginalDownload({ api, document }: { api: GitHubKnowledgeApi; document: GitHubDocument }) {
-  const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle');
-  const controller = useRef<AbortController | null>(null);
-  const noun = document.historical ? 'earlier version' : 'item';
-  useEffect(() => () => controller.current?.abort(), []);
-  async function download() {
-    if (controller.current || Date.parse(document.validUntil) <= Date.now()) return;
-    const current = new AbortController();
-    controller.current = current;
-    setState('loading');
-    try {
-      const result = await api.original(document.documentId, document.revisionId, current.signal);
-      if (current.signal.aborted || Date.parse(document.validUntil) <= Date.now()) return;
-      const url = URL.createObjectURL(result.blob);
-      const link = window.document.createElement('a');
-      link.href = url;
-      link.download = result.filename;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setState('idle');
-    } catch {
-      if (!current.signal.aborted) setState('error');
-    } finally {
-      if (controller.current === current) controller.current = null;
-    }
-  }
-  return (
-    <div className="space-y-2">
-      {state === 'error' && (
-        <Alert variant="destructive">
-          <AlertDescription>Could not download the {noun}. Refresh your GitHub access and try again.</AlertDescription>
-        </Alert>
-      )}
-      <Button
-        variant="outline"
-        disabled={state === 'loading'}
-        aria-busy={state === 'loading'}
-        onClick={() => void download()}
-      >
-        {state === 'loading'
-          ? `Downloading ${noun}…`
-          : state === 'error'
-            ? `Retry ${noun} download`
-            : `Download ${noun}`}
-      </Button>
-    </div>
-  );
-}
-
-function GitHubDocumentRow({
-  api,
-  document,
-  refresh,
-}: {
-  api: GitHubKnowledgeApi;
-  document: GitHubDocument;
-  refresh: () => Promise<void>;
-}) {
-  const expired = useExpired(document.validUntil);
-  if (expired)
-    return (
-      <li className="py-3">
-        <StatePanel
-          kind="unavailable"
-          heading="h3"
-          title="Item access check expired"
-          description="Content is hidden. Refresh your GitHub access, then check items again."
-        >
-          <Button variant="outline" onClick={() => void refresh()}>
-            Check items again
-          </Button>
-        </StatePanel>
-      </li>
-    );
-  return (
-    <li aria-label={document.title} className="space-y-3 py-3">
-      <h6 className="break-words text-sm font-medium">{document.title}</h6>
-      <Badge variant={document.parsing === 'failed' ? 'warning' : 'secondary'}>{statusLabels[document.parsing]}</Badge>
-      {document.failure && (
-        <Alert variant="destructive">
-          <AlertDescription>
-            {documentFailures[document.failure] ?? `Import failed: ${document.failure}. Retry the source.`}
-          </AlertDescription>
-        </Alert>
-      )}
-      {document.historical && (
-        <p className="text-sm text-muted-foreground">
-          This item changed in GitHub. Knowledge has not imported the current version, so this download is the earlier
-          version.
-        </p>
-      )}
-      <OriginalDownload api={api} document={document} />
-    </li>
-  );
-}
-
-function GitHubSourceDocuments({ api, sourceId }: { api: GitHubKnowledgeApi; sourceId: string }) {
-  const [cursors, setCursors] = useState<(string | null)[]>([null]);
-  const cursor = cursors.at(-1) ?? null;
-  const read = useFeatureRead({
-    key: [...githubSourceKeys, 'documents', sourceId, cursor],
-    load: signal => api.documents(sourceId, cursor, signal),
-    staleTime: 0,
-    pollWhile: data => data.items.some(document => document.parsing === 'queued' || document.parsing === 'parsing'),
-    maxChecks: 15,
-  });
-  return (
-    <section aria-label="GitHub import details" className="space-y-3 border-t pt-3">
-      <h5 className="text-sm font-medium">Import details</h5>
-      <ReadResult state={read.state} retry={read.refresh} label="GitHub items">
-        {data => (
-          <>
-            {!data.items.length ? (
-              <StatePanel
-                kind="empty"
-                heading="h3"
-                title="No authorized items on this page"
-                description="Import may still be running. Refresh your GitHub access to check which items you can read."
-              />
-            ) : (
-              <ul className="divide-y">
-                {data.items.map(document => (
-                  <GitHubDocumentRow key={document.documentId} api={api} document={document} refresh={read.refresh} />
-                ))}
-              </ul>
-            )}
-            {(cursors.length > 1 || data.nextCursor) && (
-              <nav aria-label="GitHub item pages" className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  disabled={cursors.length === 1}
-                  onClick={() => setCursors(cursors.slice(0, -1))}
-                >
-                  Previous GitHub items
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={!data.nextCursor}
-                  onClick={() => {
-                    if (data.nextCursor) setCursors([...cursors, data.nextCursor]);
-                  }}
-                >
-                  Next GitHub items
-                </Button>
-              </nav>
-            )}
-          </>
-        )}
-      </ReadResult>
-      <Button
-        variant="outline"
-        disabled={read.state.kind === 'loading' || (read.state.kind === 'ready' && read.state.refreshing)}
-        onClick={() => void read.refresh()}
-      >
-        Check GitHub items again
-      </Button>
-    </section>
-  );
-}
+const githubDocumentLabels = {
+  sectionAriaLabel: 'GitHub import details',
+  readLabel: 'GitHub items',
+  emptyTitle: 'No authorized items on this page',
+  emptyDescription: 'Import may still be running. Refresh your GitHub access to check which items you can read.',
+  pagesAriaLabel: 'GitHub item pages',
+  previousLabel: 'Previous GitHub items',
+  nextLabel: 'Next GitHub items',
+  recheckLabel: 'Check GitHub items again',
+  expiredTitle: 'Item access check expired',
+  expiredDescription: 'Content is hidden. Refresh your GitHub access, then check items again.',
+  expiredAction: 'Check items again',
+  itemNoun: 'item',
+  accessProvider: 'GitHub',
+  historicalProvider: 'GitHub',
+};
 
 function GitHubSourceRow({
   workspaceId,
@@ -243,11 +103,13 @@ function GitHubSourceRow({
   const [showDocuments, setShowDocuments] = useState(false);
   const [editing, setEditing] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const { change } = useFeatureChanges();
-  const [refresh, setRefresh] = useState<
-    { kind: 'idle' | 'loading' } | { kind: 'done'; refreshed: number; unavailable: number } | { kind: 'error' }
-  >({ kind: 'idle' });
-  const controller = useRef<AbortController | null>(null);
+  const refresh = useAccessRefresh({
+    sourceId: source.sourceId,
+    refreshSource: api.refresh,
+    isAuthError: error => error instanceof GitHubKnowledgeError && [401, 403, 404].includes(error.status),
+    concealKeys: githubConcealKeys,
+    changed,
+  });
   const command = useCommand<ManageGitHub, GitHubSource>(
     (input, signal) => api.manage(source.sourceId, input, signal),
     async () => {
@@ -256,9 +118,8 @@ function GitHubSourceRow({
     },
     githubConcealKeys,
   );
-  useEffect(() => () => controller.current?.abort(), []);
   const busy = command.state.kind === 'sending';
-  const locked = disabled || command.locked || refresh.kind === 'loading';
+  const locked = disabled || command.locked || refresh.state.kind === 'loading';
   const blocked =
     source.repositories?.filter(
       repository => repository.status === 'needs-permission' || repository.status === 'access-lost',
@@ -267,27 +128,6 @@ function GitHubSourceRow({
   const repositoryCounts = source.repositoryCounts;
   const excludedCount = source.repositories?.filter(repository => repository.excluded && !repository.fork).length ?? 0;
   const listed = showAll ? source.repositories : source.repositories?.slice(0, 20);
-  async function refreshAccess() {
-    if (controller.current || locked) return;
-    const current = new AbortController();
-    controller.current = current;
-    setRefresh({ kind: 'loading' });
-    try {
-      const result = await api.refresh(source.sourceId, current.signal);
-      if (current.signal.aborted) return;
-      setRefresh({ kind: 'done', refreshed: result.refreshed, unavailable: result.unavailable });
-      await changed();
-    } catch (error) {
-      if (!current.signal.aborted) {
-        setRefresh({ kind: 'error' });
-        if (error instanceof GitHubKnowledgeError && [401, 403, 404].includes(error.status))
-          await change({ kind: 'conceal', keys: githubConcealKeys });
-        else await changed();
-      }
-    } finally {
-      if (controller.current === current) controller.current = null;
-    }
-  }
   const manage = (action: ManageGitHub['action']) => {
     if (!locked) void command.send({ commandId: crypto.randomUUID(), action });
   };
@@ -319,13 +159,9 @@ function GitHubSourceRow({
               : 'secondary'
           }
         >
-          {syncLabels[source.syncState]}
+          {knowledgeSyncLabels[source.syncState]}
         </Badge>
-        {source.state !== 'active' && (
-          <Badge variant="outline">
-            {source.state === 'paused' ? 'Paused' : source.state === 'disconnected' ? 'Disconnected' : 'Removed'}
-          </Badge>
-        )}
+        {source.state !== 'active' && <Badge variant="outline">{knowledgeStateLabel(source.state)}</Badge>}
       </div>
       {reconnect && (
         <Alert variant="destructive">
@@ -429,12 +265,12 @@ function GitHubSourceRow({
         <Button
           variant="outline"
           disabled={locked || source.state !== 'active'}
-          aria-busy={refresh.kind === 'loading'}
-          onClick={() => void refreshAccess()}
+          aria-busy={refresh.state.kind === 'loading'}
+          onClick={() => void refresh.run(locked)}
         >
-          {refresh.kind === 'loading'
+          {refresh.state.kind === 'loading'
             ? 'Refreshing my access…'
-            : refresh.kind === 'error'
+            : refresh.state.kind === 'error'
               ? 'Retry access refresh'
               : 'Refresh my access'}
         </Button>
@@ -482,47 +318,37 @@ function GitHubSourceRow({
           }}
         />
       )}
-      {showDocuments && source.state === 'active' && <GitHubSourceDocuments api={api} sourceId={source.sourceId} />}
-      {showDocuments && source.state === 'active' && source.canManage && (
-        <KnowledgeSourceFailures workspaceId={workspaceId} sourceId={source.sourceId} />
-      )}
-      {busy && <p role="status">Updating source…</p>}
-      {refresh.kind === 'done' && (
-        <p role="status" className="text-sm">
-          Checked {refresh.refreshed + refresh.unavailable} repositories: {refresh.refreshed} confirmed,{' '}
-          {refresh.unavailable} unavailable to you. Access stays valid for at most five minutes.
-        </p>
-      )}
-      {refresh.kind === 'error' && (
-        <Alert variant="destructive">
-          <AlertDescription>
-            Could not refresh your access. No current authorization is confirmed. Check your GitHub account and
-            repository access, then retry.
-          </AlertDescription>
-        </Alert>
-      )}
-      <CommandFeedback state={command.state} retry={command.retry} />
-      {(command.state.kind === 'uncertain' || command.state.kind === 'rejected') && (
-        <Button variant="outline" disabled={disabled} onClick={() => void checkStatus()}>
-          Check source status
-        </Button>
-      )}
-      {confirmRemove && (
-        <div className="space-y-2">
-          <p>
-            Remove this selection from Knowledge? Selected readers will lose access to its Knowledge content. The
-            content stays in GitHub.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="destructive" disabled={locked} onClick={() => manage('remove')}>
-              Confirm remove source
-            </Button>
-            <Button variant="ghost" disabled={locked} onClick={() => setConfirmRemove(false)}>
-              Keep source
-            </Button>
-          </div>
-        </div>
-      )}
+      <KnowledgeSourceRowFooter
+        workspaceId={workspaceId}
+        sourceId={source.sourceId}
+        active={source.state === 'active'}
+        canManage={source.canManage}
+        showDocuments={showDocuments}
+        documents={
+          <KnowledgeSourceDocuments
+            sourceKeys={githubSourceKeys}
+            sourceId={source.sourceId}
+            load={api.documents}
+            downloadOriginal={api.original}
+            statusLabels={statusLabels}
+            documentFailures={documentFailures}
+            labels={githubDocumentLabels}
+          />
+        }
+        busy={busy}
+        disabled={disabled}
+        locked={locked}
+        refresh={refresh.state}
+        refreshUnit="repositories"
+        refreshErrorMessage="Could not refresh your access. No current authorization is confirmed. Check your GitHub account and repository access, then retry."
+        commandState={command.state}
+        commandRetry={command.retry}
+        checkStatus={checkStatus}
+        confirmRemove={confirmRemove}
+        setConfirmRemove={setConfirmRemove}
+        removeMessage="Remove this selection from Knowledge? Selected readers will lose access to its Knowledge content. The content stays in GitHub."
+        onConfirmRemove={() => manage('remove')}
+      />
     </li>
   );
 }
@@ -624,21 +450,11 @@ export function GitHubKnowledgeSources({
             {sources.state.kind === 'ready' ? (
               <>
                 {sources.state.error && (
-                  <div className="space-y-2">
-                    <Alert variant="destructive">
-                      <AlertDescription>
-                        Could not update source status. The last confirmed list is shown; management is paused until
-                        status is checked.
-                      </AlertDescription>
-                    </Alert>
-                    <Button
-                      variant="outline"
-                      disabled={sources.state.refreshing}
-                      onClick={() => void sources.refresh()}
-                    >
-                      Retry loading GitHub sources
-                    </Button>
-                  </div>
+                  <KnowledgeSourceListError
+                    refreshing={sources.state.refreshing}
+                    refresh={sources.refresh}
+                    retryLabel="Retry loading GitHub sources"
+                  />
                 )}
                 {!visibleSources.length ? (
                   !selecting &&
@@ -688,18 +504,11 @@ export function GitHubKnowledgeSources({
               </ReadResult>
             )}
             {sources.delayed && (
-              <div className="space-y-2">
-                <p role="status" className="text-sm text-muted-foreground">
-                  GitHub import is taking longer. Automatic checks have paused; processing continues in the background.
-                </p>
-                <Button
-                  variant="outline"
-                  disabled={sources.state.kind === 'ready' && sources.state.refreshing}
-                  onClick={() => void sources.refresh()}
-                >
-                  Check GitHub imports again
-                </Button>
-              </div>
+              <KnowledgeSourceDelayedBanner
+                refreshing={sources.state.kind === 'ready' && sources.state.refreshing}
+                refresh={sources.refresh}
+                provider="GitHub"
+              />
             )}
           </div>
         </CardContent>

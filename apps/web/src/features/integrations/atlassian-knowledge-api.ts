@@ -6,9 +6,14 @@ import {
   atlassianTargetKey,
   atlassianTargetKindSchema,
 } from '@tulipfarm/knowledge/atlassian-contracts';
-import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, requestSignal, responseError } from '@/lib/http';
 import { KnowledgeRequestError } from './knowledge-request-error';
+import {
+  createKnowledgeProviderClient,
+  knowledgeErrorMessage,
+  knowledgeHistoricalDocumentSchema,
+  knowledgeSourceBaseFields,
+  type ManageKnowledgeSource,
+} from './knowledge-provider-api';
 
 const targetSchema = z.object({
   kind: atlassianTargetKindSchema,
@@ -17,15 +22,9 @@ const targetSchema = z.object({
   title: z.string(),
 });
 const sourceSchema = z.object({
-  sourceId: z.uuid(),
+  ...knowledgeSourceBaseFields,
   product: atlassianProductSchema,
   selection: atlassianCorpusSelectionSchema.nullable(),
-  memberIds: z.array(z.uuid()),
-  title: z.string(),
-  state: z.enum(['active', 'paused', 'disconnected', 'removed']),
-  syncState: z.enum(['queued', 'syncing', 'ready', 'failed']),
-  failure: z.string().nullable(),
-  nextAttemptAt: z.iso.datetime(),
   targets: z
     .array(
       targetSchema.extend({
@@ -35,37 +34,13 @@ const sourceSchema = z.object({
       }),
     )
     .nullable(),
-  counts: z
-    .object({
-      total: z.number().int().nonnegative(),
-      ready: z.number().int().nonnegative(),
-      failed: z.number().int().nonnegative(),
-    })
-    .nullable(),
-  canManage: z.boolean(),
 });
 const discoverySchema = z.object({
   binding: atlassianCorpusBindingSchema,
   items: z.array(targetSchema),
   nextCursor: z.string().nullable(),
 });
-const refreshSchema = z.object({
-  refreshed: z.number().int().min(0).max(100),
-  unavailable: z.number().int().min(0).max(100),
-  bounded: z.literal(true),
-});
-const documentSchema = z.object({
-  documentId: z.uuid(),
-  revisionId: z.uuid(),
-  title: z.string(),
-  publicationId: z.uuid().nullable(),
-  parsing: z.enum(['queued', 'parsing', 'ready', 'failed', 'ocr-unavailable']),
-  failure: z.string().nullable(),
-  historical: z.boolean().default(false),
-  validUntil: z.iso.datetime(),
-  canRetry: z.boolean(),
-});
-export type AtlassianDocument = z.infer<typeof documentSchema>;
+export type AtlassianDocument = z.infer<typeof knowledgeHistoricalDocumentSchema>;
 export type AtlassianSource = z.infer<typeof sourceSchema>;
 export type AtlassianProduct = z.infer<typeof atlassianProductSchema>;
 export type AtlassianTargetChoice = z.infer<typeof targetSchema>;
@@ -76,7 +51,7 @@ export type ConfigureAtlassian = {
   memberIds: string[];
   accountId?: string;
 };
-export type ManageAtlassian = { commandId: string; action: 'pause' | 'resume' | 'retry' | 'remove' };
+export type ManageAtlassian = ManageKnowledgeSource;
 export type DiscoverKind = 'spaces' | 'pages' | 'projects';
 export { atlassianCorpusSelectionSchema, atlassianTargetKey };
 
@@ -101,54 +76,43 @@ export class AtlassianKnowledgeError extends KnowledgeRequestError {
     super(
       status,
       code,
-      atlassianErrorMessages[code] ??
-        (status === 409
-          ? 'This source changed. Check source status before trying again.'
-          : status === 400
-            ? 'The source selection was rejected. Check the selection and members.'
-            : status === 413
-              ? 'This selection exceeds the Knowledge limit. Choose fewer items.'
-              : [401, 403, 404].includes(status)
-                ? 'This source or Atlassian account is unavailable to you. Check your Atlassian account and source access.'
-                : 'Could not confirm the Atlassian request. Check your connection and try again.'),
+      knowledgeErrorMessage(status, code, atlassianErrorMessages, {
+        badRequest: 'The source selection was rejected. Check the selection and members.',
+        tooLarge: 'This selection exceeds the Knowledge limit. Choose fewer items.',
+        unavailable:
+          'This source or Atlassian account is unavailable to you. Check your Atlassian account and source access.',
+        default: 'Could not confirm the Atlassian request. Check your connection and try again.',
+      }),
     );
   }
 }
 
 export function atlassianKnowledgeApi(workspaceId: string, accountId?: string) {
-  const base = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/knowledge/atlassian`;
-  async function request(path: string, method: string, signal: AbortSignal, body?: unknown) {
-    const response = await jsonResponse(`${base}${path}`, {
-      method,
-      body,
-      signal: requestSignal(signal),
-      cache: 'no-store',
-    });
-    const value = await readJson(response, !response.ok);
-    if (!response.ok) throw new AtlassianKnowledgeError(response.status, responseError(value, 'unavailable'));
-    return value;
-  }
+  const client = createKnowledgeProviderClient<
+    typeof sourceSchema,
+    typeof knowledgeHistoricalDocumentSchema,
+    ConfigureAtlassian
+  >({
+    workspaceId,
+    provider: 'atlassian',
+    sourceSchema,
+    documentSchema: knowledgeHistoricalDocumentSchema,
+    refreshMax: 100,
+    makeError: (status, code) => new AtlassianKnowledgeError(status, code),
+  });
   return {
-    members: async (signal: AbortSignal) =>
-      z
-        .object({ members: z.array(z.object({ id: z.uuid(), name: z.string(), email: z.email() })) })
-        .parse(await request('/members', 'GET', signal)),
+    members: client.members,
     sites: async (signal: AbortSignal) =>
       z
         .object({ items: z.array(z.object({ cloudId: z.uuid(), name: z.string(), url: z.url() })) })
         .parse(
-          await request(`/sites${accountId ? `?${new URLSearchParams({ account: accountId })}` : ''}`, 'GET', signal),
-        ),
-    documents: async (sourceId: string, cursor: string | null, signal: AbortSignal) =>
-      z
-        .object({ items: z.array(documentSchema), nextCursor: z.string().nullable() })
-        .parse(
-          await request(
-            `/sources/${encodeURIComponent(sourceId)}/documents${cursor ? `?${new URLSearchParams({ cursor })}` : ''}`,
+          await client.request(
+            `/sites${accountId ? `?${new URLSearchParams({ account: accountId })}` : ''}`,
             'GET',
             signal,
           ),
         ),
+    documents: client.documents,
     discover: async (
       cloudId: string,
       kind: DiscoverKind,
@@ -157,34 +121,18 @@ export function atlassianKnowledgeApi(workspaceId: string, accountId?: string) {
       signal: AbortSignal,
     ) =>
       discoverySchema.parse(
-        await request(
+        await client.request(
           `/discover?${new URLSearchParams({ cloudId, kind, ...(accountId ? { account: accountId } : {}), ...(within ? { within } : {}), ...(cursor ? { cursor } : {}) })}`,
           'GET',
           signal,
         ),
       ),
-    list: async (signal: AbortSignal) =>
-      z.object({ items: z.array(sourceSchema) }).parse(await request('/sources', 'GET', signal)),
-    configure: async (input: ConfigureAtlassian, signal: AbortSignal) =>
-      sourceSchema.parse(await request('/sources', 'POST', signal, input)),
-    manage: async (sourceId: string, input: ManageAtlassian, signal: AbortSignal) =>
-      sourceSchema.parse(await request(`/sources/${encodeURIComponent(sourceId)}/manage`, 'POST', signal, input)),
-    refresh: async (sourceId: string, signal: AbortSignal) =>
-      refreshSchema.parse(await request(`/sources/${encodeURIComponent(sourceId)}/refresh`, 'POST', signal)),
-    async original(documentId: string, revisionId: string, signal: AbortSignal) {
-      const response = await fetch(
-        `${base}/documents/${encodeURIComponent(documentId)}/original?${new URLSearchParams({ revisionId })}`,
-        { credentials: 'include', signal: requestSignal(signal), cache: 'no-store' },
-      );
-      if (!response.ok) throw new AtlassianKnowledgeError(response.status, 'unavailable');
-      const blob = await response.blob();
-      const encoded = response.headers.get('Content-Disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-      let filename = 'atlassian-item.md';
-      try {
-        if (encoded) filename = decodeURIComponent(encoded);
-      } catch {}
-      return { blob, filename };
-    },
+    list: client.list,
+    configure: client.configure,
+    manage: client.manage,
+    refresh: client.refresh,
+    original: (documentId: string, revisionId: string, signal: AbortSignal) =>
+      client.downloadOriginal(documentId, revisionId, signal, 'atlassian-item.md'),
   };
 }
 export type AtlassianKnowledgeApi = ReturnType<typeof atlassianKnowledgeApi>;
