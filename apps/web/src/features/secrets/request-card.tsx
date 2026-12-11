@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@tulipfarm/sprout/tooltip';
+import { ReviewStatusLine } from '@/components/review-status-line';
 import { UnsavedChanges } from '@/features/tables/feedback';
 import { TableRequestError } from '@/features/tables/request-state';
 import { useFeatureScope } from '@/lib/query';
@@ -144,22 +145,12 @@ export function SecretRequestCard({
 
 function StatusLine({ id, title, children }: { id: string; title: string; children?: ReactNode }) {
   return (
-    <section
-      aria-labelledby={`${id}-title`}
-      className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl border border-border bg-card px-3 py-2 text-sm text-card-foreground"
-    >
-      <span className="text-muted-foreground">
-        <LockIcon size="sm" aria-hidden="true" />
-      </span>
-      <h4 id={`${id}-title`} className="font-medium">
-        {title}
-      </h4>
-      {children && (
-        <p role="status" className="min-w-0 text-muted-foreground">
-          {children}
-        </p>
-      )}
-    </section>
+    <ReviewStatusLine
+      titleId={`${id}-title`}
+      icon={<LockIcon size="sm" aria-hidden="true" />}
+      title={title}
+      status={children}
+    />
   );
 }
 

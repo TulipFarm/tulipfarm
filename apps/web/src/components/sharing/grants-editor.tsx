@@ -57,8 +57,8 @@ export function GrantsEditor({
   people: People;
   disabled: boolean;
   onChange: (value: SecretGrant[]) => void;
-  description?: string;
-  roles?: RoleOptions;
+  description?: string | undefined;
+  roles?: RoleOptions | undefined;
   everyone?: boolean;
   showOwner?: boolean;
   addLabel?: string;

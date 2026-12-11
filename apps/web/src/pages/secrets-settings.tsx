@@ -1,22 +1,11 @@
-import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { AddIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, KeyIcon, MoreIcon } from '@tulipfarm/icons';
 import { workspaceRoute } from '@/router';
 import { RefreshingIndicator } from '@/components/read-feedback';
 import { editListed, useFeatureScope, useOptimisticUpdate } from '@/lib/query';
-import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogTitle,
-} from '@tulipfarm/sprout/alert-dialog';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@tulipfarm/sprout/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -32,17 +21,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
-import { UnsavedChanges } from '@/features/tables/feedback';
 import { TableRequestError } from '@/features/tables/request-state';
 import { useOwnMembership } from '@/features/governance/queries';
-import {
-  AudiencePicker,
-  GrantsEditor,
-  canManage,
-  roleOptions,
-  type AudienceOption,
-  type People,
-} from '@/components/sharing';
+import { AudiencePicker, canManage, roleOptions, type AudienceOption, type People } from '@/components/sharing';
+import { ConfirmDeleteDialog, DialogForm, FormDialog, GrantsSharingDialog } from '@/features/secrets/resource-dialogs';
 import { secretErrorMessage } from '@/features/secrets/api';
 import {
   MAX_DESTINATIONS,
@@ -325,86 +307,6 @@ function useChange(close: () => void) {
       }
     },
   };
-}
-
-function FormDialog({
-  title,
-  description,
-  close,
-  dirty,
-  initialFocus,
-  children,
-}: {
-  title: string;
-  description?: string;
-  close: () => void;
-  dirty?: boolean;
-  initialFocus?: RefObject<HTMLInputElement | null>;
-  children: ReactNode;
-}) {
-  return (
-    <Dialog
-      open
-      onOpenChange={open => {
-        if (!open) close();
-      }}
-    >
-      <DialogContent size="form" initialFocus={initialFocus}>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          {description && <DialogDescription>{description}</DialogDescription>}
-        </DialogHeader>
-        <UnsavedChanges dirty={!!dirty} />
-        <div className="min-h-0 overflow-y-auto">{children}</div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function DialogForm({
-  submitLabel,
-  sendingLabel,
-  sending,
-  error,
-  close,
-  onSubmit,
-  destructive,
-  children,
-}: {
-  submitLabel: string;
-  sendingLabel: string;
-  sending: boolean;
-  error: string | null;
-  close: () => void;
-  onSubmit: () => void;
-  destructive?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <form
-      className="space-y-4"
-      noValidate
-      onSubmit={event => {
-        event.preventDefault();
-        onSubmit();
-      }}
-    >
-      {children}
-      {error && (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="ghost" disabled={sending} onClick={close}>
-          Cancel
-        </Button>
-        <Button type="submit" variant={destructive ? 'destructive' : 'default'} disabled={sending} aria-busy={sending}>
-          {sending ? sendingLabel : submitLabel}
-        </Button>
-      </div>
-    </form>
-  );
 }
 
 function destinationsError(list: string[]) {
@@ -986,30 +888,19 @@ function SharingDialog({
 }) {
   const api = useSecretsApi(workspaceId);
   const change = useChange(close);
-  const [grants, setGrants] = useState(secret.grants);
   return (
-    <FormDialog title={`Who can use ${secret.name}`} close={close}>
-      <DialogForm
-        submitLabel="Save"
-        sendingLabel="Saving…"
-        sending={change.sending}
-        error={change.error}
-        close={close}
-        onSubmit={() => void change.run(() => api.grants(secret.id, secret.policyVersion, grants))}
-      >
-        <GrantsEditor
-          workspaceId={workspaceId}
-          value={grants}
-          owner={secret.ownerMembershipId}
-          people={people}
-          disabled={change.sending}
-          onChange={next => {
-            change.clear();
-            setGrants(next);
-          }}
-        />
-      </DialogForm>
-    </FormDialog>
+    <GrantsSharingDialog
+      workspaceId={workspaceId}
+      name={secret.name}
+      initialGrants={secret.grants}
+      owner={secret.ownerMembershipId}
+      people={people}
+      sending={change.sending}
+      error={change.error}
+      onClearError={change.clear}
+      onSave={grants => void change.run(() => api.grants(secret.id, secret.policyVersion, grants))}
+      close={close}
+    />
   );
 }
 
@@ -1106,40 +997,21 @@ function DeleteDialog({
   const api = useSecretsApi(workspaceId);
   const change = useChange(close);
   return (
-    <AlertDialog
-      open
-      onOpenChange={open => {
-        if (!open && !change.sending) close();
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogTitle>Delete {secret.name}?</AlertDialogTitle>
-        <AlertDialogDescription>
-          Agents stop using it at once, and anything that relies on it will fail. This cannot be undone.
-        </AlertDialogDescription>
-        {change.error && (
-          <Alert variant="destructive">
-            <AlertDescription>{change.error}</AlertDescription>
-          </Alert>
-        )}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={change.sending}>Keep secret</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            disabled={change.sending}
-            aria-busy={change.sending}
-            onClick={() =>
-              void change.run(() => api.remove(secret.id, secret.version), undefined, undefined, {
-                id: secret.id,
-                edit: () => null,
-              })
-            }
-          >
-            {change.sending ? 'Deleting…' : 'Delete secret'}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <ConfirmDeleteDialog
+      title={`Delete ${secret.name}?`}
+      description="Agents stop using it at once, and anything that relies on it will fail. This cannot be undone."
+      cancelLabel="Keep secret"
+      confirmLabel="Delete secret"
+      sending={change.sending}
+      error={change.error}
+      onConfirm={() =>
+        void change.run(() => api.remove(secret.id, secret.version), undefined, undefined, {
+          id: secret.id,
+          edit: () => null,
+        })
+      }
+      close={close}
+    />
   );
 }
 

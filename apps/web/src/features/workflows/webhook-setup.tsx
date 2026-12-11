@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { formatWorkflowTime as formatTime } from './format-time';
 import type { z } from 'zod';
 import type { workflowSchema } from '@tulipfarm/workflows/contracts';
 import {
@@ -232,8 +233,4 @@ export function WebhookSetup({
       {children}
     </section>
   );
-}
-
-function formatTime(value: string) {
-  return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }

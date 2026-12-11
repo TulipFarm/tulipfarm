@@ -7,6 +7,7 @@ import { DataList, DataListCell, DataListRow, DataListSecondary } from '@/compon
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { useWebhookDeliveries } from './queries';
+import { formatWorkflowTime } from './format-time';
 import { byteSize, deliveryOutcome, deliveryRun } from './webhook-status';
 
 type Workflow = z.infer<typeof workflowSchema>;
@@ -166,6 +167,4 @@ export function WebhookDeliveries({
   );
 }
 
-function formatTime(value: string) {
-  return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
-}
+const formatTime = (value: string) => formatWorkflowTime(value, 'medium');

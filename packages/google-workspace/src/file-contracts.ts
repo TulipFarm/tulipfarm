@@ -107,6 +107,15 @@ export type GoogleFileText = {
   representation: 'export' | 'download';
 };
 export const googleFileByteLimit = 10 * 1024 * 1024;
+export function sheetColumn(index: number): string {
+  let name = '';
+  while (index > 0) {
+    index--;
+    name = String.fromCharCode(65 + (index % 26)) + name;
+    index = Math.floor(index / 26);
+  }
+  return name;
+}
 export class GoogleFileError extends Error {
   readonly code:
     | 'source-not-found'
