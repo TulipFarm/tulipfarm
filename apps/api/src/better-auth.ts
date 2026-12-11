@@ -21,6 +21,24 @@ export type AuthMethod = (typeof authMethods)[number];
 
 const loopbackHosts = ['127.0.0.1', 'localhost', '::1'];
 
+function isLoopbackUrl(value: string | undefined) {
+  if (!value?.trim()) return true;
+  if (!URL.canParse(value)) return false;
+  const host = new URL(value).hostname.replace(/^\[(.*)\]$/, '$1').toLowerCase();
+  return loopbackHosts.includes(host);
+}
+
+export function localModeAllowed(env: NodeJS.ProcessEnv = process.env) {
+  return (
+    env.TULIPFARM_LOCAL_MODE?.trim().toLowerCase() === 'true' &&
+    !env.EMAIL_PROVIDER &&
+    !env.ACS_CONNECTION_STRING &&
+    !env.SMTP_HOST &&
+    isLoopbackUrl(env.BETTER_AUTH_URL) &&
+    isLoopbackUrl(env.WEB_ORIGIN)
+  );
+}
+
 export function devSessionsAllowed(env: NodeJS.ProcessEnv = process.env) {
   return (
     env.NODE_ENV !== 'production' &&

@@ -13,12 +13,12 @@ RUN pnpm install --offline --frozen-lockfile --filter @tulipfarm/gateway... \
     && pnpm --filter @tulipfarm/gateway... build \
     && pnpm --filter @tulipfarm/gateway deploy --legacy --prod --config.block-exotic-subdeps=false /out
 FROM build AS local-identity
-RUN node packages/build-info/generate.mjs gateway /out/version.json --local
+RUN node packages/build-info/generate.ts gateway /out/version.json --local
 
 FROM build AS release-identity
 ARG RELEASE_VERSION
 ARG RELEASE_COMMIT
-RUN RELEASE_VERSION=$RELEASE_VERSION RELEASE_COMMIT=$RELEASE_COMMIT node packages/build-info/generate.mjs gateway /out/version.json
+RUN RELEASE_VERSION=$RELEASE_VERSION RELEASE_COMMIT=$RELEASE_COMMIT node packages/build-info/generate.ts gateway /out/version.json
 
 FROM node:26-slim AS runtime
 ENV HOST=0.0.0.0 PORT=3002

@@ -13,12 +13,12 @@ RUN pnpm install --offline --frozen-lockfile --filter @tulipfarm/worker... \
     && pnpm --filter @tulipfarm/worker... build \
     && pnpm --filter @tulipfarm/worker deploy --legacy --prod --config.block-exotic-subdeps=false /out
 FROM build AS local-identity
-RUN node packages/build-info/generate.mjs worker /out/worker-version.json --local
+RUN node packages/build-info/generate.ts worker /out/worker-version.json --local
 
 FROM build AS release-identity
 ARG RELEASE_VERSION
 ARG RELEASE_COMMIT
-RUN RELEASE_VERSION=$RELEASE_VERSION RELEASE_COMMIT=$RELEASE_COMMIT node packages/build-info/generate.mjs worker /out/worker-version.json
+RUN RELEASE_VERSION=$RELEASE_VERSION RELEASE_COMMIT=$RELEASE_COMMIT node packages/build-info/generate.ts worker /out/worker-version.json
 
 FROM node:26-slim AS runtime
 RUN apt-get update && apt-get install --no-install-recommends -y git ca-certificates && rm -rf /var/lib/apt/lists/*

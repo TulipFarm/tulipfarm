@@ -1,0 +1,26 @@
+{
+  "name": "@tulipfarm/cli",
+  "version": "0.1.0",
+  "description": "One-command local and self-hosted launcher for TulipFarm.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "bin": {
+    "tulipfarm": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "templates"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/sync-templates.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@tulipfarm/typescript-config": "workspace:*",
+    "@types/node": "26.6.3"
+  }
+}

@@ -209,6 +209,15 @@ importers:
         specifier: 26.6.3
         version: 26.6.3
 
+  apps/cli:
+    devDependencies:
+      '@tulipfarm/typescript-config':
+        specifier: workspace:*
+        version: link:../../packages/typescript-config
+      '@types/node':
+        specifier: 26.6.3
+        version: 26.6.3
+
   apps/database:
     dependencies:
       '@aws-sdk/client-s3':

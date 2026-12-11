@@ -240,8 +240,9 @@ services:
 
   api:
     <<: *runtime
-    build: { context: .., dockerfile: apps/api-rs/Dockerfile, target: production, args: *release }
-    command: ['/app/tulipfarm-api', '--env-file=/run/tulipfarm/api.env']
+    build: { context: .., dockerfile: apps/api/Dockerfile, target: production, args: *release }
+    command: [node, --env-file=/run/tulipfarm/api.env, dist/server.js]
+    extra_hosts: ['host.docker.internal:host-gateway']
     volumes: [generated:/run/tulipfarm:ro]
     environment:
       <<: [*temporal-client, *models, *flags, *telemetry, *public-web]
@@ -251,6 +252,14 @@ services:
       WEBSITE_ORIGIN: ${TULIPFARM_PUBLIC_URL}
       API_PROXY_MODE: reverse-proxy
       API_CALL_PRIVATE_HOSTS: ${API_CALL_PRIVATE_HOSTS:-}
+      TULIPFARM_LOCAL_MODE: ${TULIPFARM_LOCAL_MODE:-}
+      TULIPFARM_LOCAL_OWNER_EMAIL: ${TULIPFARM_LOCAL_OWNER_EMAIL:-}
+      TULIPFARM_LOCAL_OWNER_NAME: ${TULIPFARM_LOCAL_OWNER_NAME:-}
+      TULIPFARM_LOCAL_COPILOT_TOKEN: ${TULIPFARM_LOCAL_COPILOT_TOKEN:-}
+      TULIPFARM_LOCAL_CLAUDE_TOKEN: ${TULIPFARM_LOCAL_CLAUDE_TOKEN:-}
+      TULIPFARM_ALLOW_PLAN_ONLY_MODELS: ${TULIPFARM_ALLOW_PLAN_ONLY_MODELS:-}
+      CHATGPT_OAUTH_CALLBACK_HOST: ${CHATGPT_OAUTH_CALLBACK_HOST:-}
+      COPILOT_GITHUB_CLIENT_ID: ${COPILOT_GITHUB_CLIENT_ID:-}
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
@@ -262,13 +271,15 @@ services:
 
   worker:
     <<: *runtime
-    build: { context: .., dockerfile: apps/worker-rs/Dockerfile, target: worker, args: *release }
-    command: ['/app/tulipfarm-worker', '--env-file=/run/tulipfarm/worker.env']
+    build: { context: .., dockerfile: apps/worker/Dockerfile, target: worker, args: *release }
+    command: [node, --env-file=/run/tulipfarm/worker.env, dist/worker.js]
+    extra_hosts: ['host.docker.internal:host-gateway']
     volumes: [generated:/run/tulipfarm:ro]
     environment:
       <<: [*temporal-client, *models, *flags, *telemetry, *public-web]
       BETTER_AUTH_URL: ${TULIPFARM_PUBLIC_URL:?Set TULIPFARM_PUBLIC_URL}
       API_CALL_PRIVATE_HOSTS: ${API_CALL_PRIVATE_HOSTS:-}
+      TULIPFARM_ALLOW_PLAN_ONLY_MODELS: ${TULIPFARM_ALLOW_PLAN_ONLY_MODELS:-}
       ACS_CONNECTION_STRING: ${ACS_CONNECTION_STRING:-}
       ACS_SENDER_ADDRESS: ${ACS_SENDER_ADDRESS:-}
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-}
@@ -284,7 +295,7 @@ services:
 
   storage-worker:
     <<: *runtime
-    build: { context: .., dockerfile: apps/storage-worker/Dockerfile.rust, args: *release }
+    build: { context: .., dockerfile: apps/storage-worker-rs/Dockerfile, target: storage-maintenance, args: *release }
     command: ['/usr/local/bin/tulipfarm-storage-worker', '--env-file=/run/tulipfarm/storage-worker.env']
     volumes: [generated:/run/tulipfarm:ro]
     environment:
@@ -293,6 +304,7 @@ services:
   # Draws plan documents with Chromium. It has no database access, only Temporal and the files bucket.
   render-worker:
     <<: *runtime
+    profiles: [render]
     build: { context: .., dockerfile: apps/render-worker/Dockerfile, target: render-worker, args: *release }
     command: [node, --env-file=/run/tulipfarm/render-worker.env, dist/worker.js]
     volumes: [generated:/run/tulipfarm:ro]
@@ -306,7 +318,6 @@ services:
       dockerfile: apps/web/Dockerfile
       args:
         <<: *release
-        VITE_API_URL: ${TULIPFARM_PUBLIC_URL}
         VITE_SUPPORT_EMAIL: ${TULIPFARM_SUPPORT_EMAIL:-}
     restart: unless-stopped
     environment:

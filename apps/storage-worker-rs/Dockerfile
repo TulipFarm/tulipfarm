@@ -15,7 +15,7 @@ ARG RELEASE_VERSION
 ARG RELEASE_COMMIT
 WORKDIR /repo
 COPY packages/build-info/ packages/build-info/
-RUN RELEASE_VERSION=$RELEASE_VERSION RELEASE_COMMIT=$RELEASE_COMMIT node packages/build-info/generate.mjs storage-maintenance /tmp/version.json
+RUN RELEASE_VERSION=$RELEASE_VERSION RELEASE_COMMIT=$RELEASE_COMMIT node packages/build-info/generate.ts storage-maintenance /tmp/version.json
 
 FROM debian:trixie-slim AS storage-maintenance
 RUN apt-get update \
