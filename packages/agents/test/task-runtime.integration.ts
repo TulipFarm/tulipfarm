@@ -7,7 +7,7 @@ import { Worker, NativeConnection } from '@temporalio/worker';
 import { Client, Connection } from '@temporalio/client';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { initialBundleModels, initialModelMapping, modelBundleSchema } from '@tulipfarm/config';
+import { syntheticOpusBundle } from './continuity-fixture.ts';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { createTableWithRows, tableDefinition, textField, text, textValues } from '../../tables/test/fixture.ts';
@@ -45,17 +45,7 @@ const route = {
   maxOutputTokens: 4096,
   boundedDecision: true,
 };
-const bundle = modelBundleSchema.parse({
-  format: 1,
-  id: 'task-test',
-  mapping: {
-    ...initialModelMapping,
-    revision: 'task-test',
-    families: initialModelMapping.families.filter(family => family.id === 'claude-opus'),
-  },
-  models: initialBundleModels,
-  routes: [route],
-});
+const bundle = syntheticOpusBundle('task-test', route);
 test('adaptive task uses persisted reads, owner clarification, exact approval and retained cost', async t => {
   const db = await fixture();
   let runtime;

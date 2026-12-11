@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import legacy from './legacy-models-2026-10-19.json' with { type: 'json' };
 import { modelFamilyIdSchema, modelIdentifierSchema as identifier } from './model-identifier.ts';
 import { modelProviderSchema } from './model-capabilities.ts';
 
@@ -42,22 +41,6 @@ export const modelMappingSchema = z
   .readonly();
 
 const tokenLimit = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
-const legacyModelSchema = z
-  .strictObject({
-    id: identifier,
-    familyId: modelFamilyIdSchema,
-    vendor: identifier,
-    provider: modelProviderSchema,
-    providerModelId: z.string().min(1).max(200),
-    maxInputTokens: tokenLimit,
-    maxOutputTokens: tokenLimit,
-    rates: z.array(modelPriceSchema).min(1).readonly(),
-  })
-  .readonly();
-
-export const legacyModels = Object.freeze(z.array(legacyModelSchema).parse(legacy.models));
-
-export const initialModelMapping = modelMappingSchema.parse(legacy.mapping);
 
 export const qualifiedModelRouteSchema = z
   .strictObject({
@@ -84,26 +67,7 @@ export const resolvedModelShapeSchema = z
     rates: z.array(modelPriceSchema).min(1).readonly(),
   })
   .readonly();
-export const resolvedModelSchema = resolvedModelShapeSchema
-  .superRefine((value, ctx) => {
-    const model = legacyModels.find(candidate => candidate.id === value.modelId);
-    if (model?.familyId !== value.familyId)
-      ctx.addIssue({ code: 'custom', message: 'Resolved family identity mismatch' });
-    if (
-      value.mappingRevision === initialModelMapping.revision &&
-      initialModelMapping.families.find(family => family.id === value.familyId)?.modelId !== value.modelId
-    )
-      ctx.addIssue({ code: 'custom', message: 'Resolved mapping identity mismatch' });
-    if (
-      value.pricingRevision !== initialModelMapping.pricingRevision ||
-      JSON.stringify(value.rates) !== JSON.stringify(model?.rates) ||
-      value.route.modelId !== value.modelId ||
-      value.route.provider !== model?.provider
-    )
-      ctx.addIssue({ code: 'custom', message: 'Resolved price identity mismatch' });
-  })
-  .readonly();
-export type ResolvedModel = z.infer<typeof resolvedModelSchema>;
+export type ResolvedModel = z.infer<typeof resolvedModelShapeSchema>;
 
 export class ModelResolutionError extends Error {
   readonly code: 'unknown-family' | 'unknown-model' | 'unsupported-pricing' | 'route-unavailable' | 'ambiguous-route';
@@ -111,50 +75,4 @@ export class ModelResolutionError extends Error {
     super(code);
     this.code = code;
   }
-}
-
-export function resolveModelFamily(input: {
-  familyId: string;
-  mapping: unknown;
-  routes: unknown;
-  allowedProviders: readonly string[];
-  allowedLocations: readonly string[];
-}): ResolvedModel {
-  const mapping = modelMappingSchema.parse(input.mapping);
-  if (mapping.pricingRevision !== initialModelMapping.pricingRevision)
-    throw new ModelResolutionError('unsupported-pricing');
-  if (
-    mapping.revision === initialModelMapping.revision &&
-    JSON.stringify(mapping) !== JSON.stringify(initialModelMapping)
-  )
-    throw new ModelResolutionError('unknown-model');
-  const family = mapping.families.find(candidate => candidate.id === input.familyId);
-  if (!family || !legacyModels.some(candidate => candidate.familyId === family.id))
-    throw new ModelResolutionError('unknown-family');
-  const model = legacyModels.find(candidate => candidate.id === family.modelId);
-  if (!model || model.familyId !== family.id) throw new ModelResolutionError('unknown-model');
-  const routes = z
-    .array(qualifiedModelRouteSchema)
-    .parse(input.routes)
-    .filter(
-      route =>
-        route.modelId === model.id &&
-        route.provider === model.provider &&
-        route.lifecycle === 'current' &&
-        input.allowedProviders.includes(route.provider) &&
-        input.allowedLocations.includes(route.location),
-    );
-  if (routes.length > 1) throw new ModelResolutionError('ambiguous-route');
-  const route = routes[0];
-  if (!route) throw new ModelResolutionError('route-unavailable');
-  if (route.maxInputTokens > model.maxInputTokens || route.maxOutputTokens > model.maxOutputTokens)
-    throw new ModelResolutionError('route-unavailable');
-  return resolvedModelSchema.parse({
-    familyId: family.id,
-    modelId: model.id,
-    mappingRevision: mapping.revision,
-    pricingRevision: mapping.pricingRevision,
-    route,
-    rates: model.rates,
-  });
 }

@@ -12,6 +12,7 @@ import {
 import { Label } from '@tulipfarm/sprout/label';
 import { RadioGroup, RadioGroupItem } from '@tulipfarm/sprout/radio-group';
 import { Switch } from '@tulipfarm/sprout/switch';
+import { planModelFamilyId, planVendors } from '@tulipfarm/config/plan-models';
 import { z } from 'zod';
 import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson, responseError } from '@/lib/http';
@@ -21,10 +22,10 @@ import type { SecretGrant } from '@/features/secrets/contracts';
 import { GrantsEditor, granteeKey, type People, type RoleOptions } from '@/features/secrets/grants-editor';
 import { useMemberDirectory } from '@/features/secrets/queries';
 import { TableRequestError } from '@/features/tables/request-state';
-import { planModelVendor } from './model-brand';
 import { ModelLogo } from './model-logo';
 import { modelKeys } from './queries';
 import { subscriptionSchema, type Subscription } from './subscriptions';
+import { useModelCatalog } from './use-model-catalog';
 
 export type { Subscription };
 
@@ -321,6 +322,8 @@ export function PlanModels({
   people: People;
 }) {
   const { api } = useSubscriptions(workspaceId);
+  const catalogState = useModelCatalog(workspaceId).state;
+  const families = catalogState.kind === 'ready' ? catalogState.data.families : undefined;
   const { change } = useFeatureChanges();
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -360,9 +363,13 @@ export function PlanModels({
         <ul className="divide-y rounded-md border px-3">
           {subscription.models.map(model => {
             const on = !subscription.disabledModels.includes(model.slug);
+            const familyId = planModelFamilyId(subscription.provider, model.slug, subscription.connectionId);
+            const vendor =
+              (familyId ? families?.find(family => family.id === familyId)?.vendor : undefined) ??
+              planVendors[subscription.provider];
             return (
               <li key={model.slug} className="flex items-center gap-3 py-2.5 text-sm">
-                <ModelLogo vendor={planModelVendor(model.slug)} />
+                <ModelLogo vendor={vendor} />
                 <span className="flex-1">{model.label}</span>
                 <Switch
                   aria-label={model.label}

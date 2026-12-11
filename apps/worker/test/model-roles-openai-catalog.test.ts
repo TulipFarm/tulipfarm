@@ -112,5 +112,5 @@ test('the Gmail heartbeat answers with the heartbeat role and meters its tokens'
   });
   assert.equal(result, 'Nothing needs your attention.');
   assert.equal(requests[0].body.model, 'gpt-6-luna');
-  assert.equal(usage.get('gmail:item:1').model_id, 'gpt-6-luna-azure');
+  assert.equal(usage.get('gmail:item:1').model_id, 'gpt-6-luna');
 });

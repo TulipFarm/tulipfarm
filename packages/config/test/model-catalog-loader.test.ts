@@ -9,7 +9,6 @@ import {
   shippedModelCatalogPath,
 } from '../src/model-catalog-loader.ts';
 import { servedModelBundle, verifyServerModelBundle } from '../src/model-bundle.ts';
-import { initialBundleModels } from '../src/model-bundle.ts';
 
 const fixture = name => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
 const scratch = fileURLToPath(new URL('../.test-model-catalogs/', import.meta.url));
@@ -95,31 +94,25 @@ test('the first route with its key serves a model', () => {
   );
 });
 
-test('shipped bundles keep the ids and contents the previous configuration produced', () => {
-  const ids = {
-    'server-df252f852c308e4b4cbf30d9bfcd9493d6ba5d96aea8b3ab0fe8dbdf7ceff75c': anthropic,
-    'server-32997cfa52952018391f4bbce8fd0aad1cb3e6dcdcd4d5b285abbad585fe8773': azure,
-    'server-213b84957e410b090951a6a1cd90e3c74c835b327acf7b7c4a1c428fb6c32ab5': {
-      OPENAI_API_KEY: 'test-key',
-      XAI_API_KEY: 'test-key',
-    },
-    'server-925e080139216a2494f888c320debd4d52ed4564087b78210ae038b7be9292a6': {
+test('shipped bundles derive deterministic server ids and preserve catalog prices', () => {
+  const envs = [
+    anthropic,
+    azure,
+    { OPENAI_API_KEY: 'test-key', XAI_API_KEY: 'test-key' },
+    {
       ...anthropic,
       ...azure,
       OPENAI_API_KEY: 'test-key',
       XAI_API_KEY: 'test-key',
       GEMINI_API_KEY: 'test-key',
     },
-  };
-  for (const [id, env] of Object.entries(ids)) {
-    const { bundle } = servedModelBundle(loadModelCatalog({ ...env, ...plansOff }));
-    assert.equal(bundle.id, id);
-    for (const item of bundle.models)
-      assert.deepEqual(
-        item.rates,
-        initialBundleModels.find(original => original.id === item.id).rates,
-        `${item.id} keeps its recorded price`,
-      );
+  ];
+  for (const env of envs) {
+    const first = servedModelBundle(loadModelCatalog({ ...env, ...plansOff })).bundle;
+    const second = servedModelBundle(loadModelCatalog({ ...env, ...plansOff })).bundle;
+    assert.match(first.id, /^server-[0-9a-f]{64}$/);
+    assert.equal(first.id, second.id);
+    assert.deepEqual(verifyServerModelBundle(first.id, JSON.parse(JSON.stringify(first))), first);
   }
   const stored = JSON.parse(readFileSync(fixture('legacy-server-bundles.json'), 'utf8'));
   assert.equal(stored.length, 3);

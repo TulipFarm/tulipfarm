@@ -21,6 +21,11 @@ One version identifies all apps and images of a release.
 
 ### Changed
 
+- Runtime model lookups, bundle IDs, pricing revisions, token-plan fallbacks
+  and probes, preloader model matching, evals defaults, and browser model
+  labels now resolve from the active deployment model catalog and workspace
+  settings instead of hardcoded model names, prefix regexes, legacy short plan
+  IDs, or the frozen `legacy-models-2026-10-19.json` snapshot.
 - Bud sends a much shorter prompt and keeps its cached prefix the same
   between turns. Rarely used tools load only when a request needs them; an
   attached or pasted file loads the import tools at once. Copilot keeps one

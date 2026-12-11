@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { initialModelMapping, legacyModels, shippedModelCatalogPath } from '@tulipfarm/config';
+import { loadModelCatalog, servedModelBundle, shippedModelCatalogPath } from '@tulipfarm/config';
 import { test } from 'node:test';
 import { normalizeQueryRequest, queryCapabilities, TableQueryError } from '@tulipfarm/tables/query';
 import {
@@ -169,7 +169,13 @@ test('model input carries only schema metadata and escapes untrusted labels', as
     });
   };
   try {
-    const flash = legacyModels.find(model => model.id === 'deepseek-v4-flash');
+    const { bundle } = servedModelBundle(
+      loadModelCatalog({
+        AZURE_FOUNDRY_API_KEY: 'synthetic',
+        AZURE_FOUNDRY_ENDPOINT: 'https://synthetic.openai.azure.com/',
+      }),
+    );
+    const flash = bundle.models.find(model => model.familyId === 'deepseek-flash');
     const provider = modelTranslationProvider(
       {
         provider: 'azure',
@@ -180,7 +186,7 @@ test('model input carries only schema metadata and escapes untrusted labels', as
       },
       {
         modelId: flash.id,
-        pricingRevision: initialModelMapping.pricingRevision,
+        pricingRevision: bundle.mapping.pricingRevision,
         rates: flash.rates,
         route: { maxOutputTokens: flash.maxOutputTokens },
       },

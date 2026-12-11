@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { AccessDenied, type HumanActor, lockAndResolveHuman, requireTablePermission } from '@tulipfarm/access';
 import {
   calculateUsageCost,
-  initialModelMapping,
   loadModelCatalog,
   reserveModelCost,
   usageTokenCounts,
@@ -579,7 +578,7 @@ export type TranslationProvider = {
 export function fakeTranslationProvider(): TranslationProvider {
   return {
     modelId: 'fake-table-search',
-    pricingRevision: initialModelMapping.pricingRevision,
+    pricingRevision: 'fake-table-search',
     reserve: () => '0',
     cost: () => '0',
     async infer(system, messages, context, meter) {
