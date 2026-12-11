@@ -237,6 +237,18 @@ test(
         action: { kind: 'prompt', prompt: 'Summarize weekly PRs.' },
       };
 
+      const googleKnowledgeCard: NonNullable<CoachState['card']> = {
+        id: 'rec-knowledge-google',
+        fingerprint: '7'.repeat(64),
+        kind: 'action',
+        title: 'Choose Google sources for knowledge',
+        description: 'Pick which Google Drive files and folders TulipFarm indexes into workspace knowledge.',
+        visual: 'knowledge',
+        brands: ['google-drive'],
+        ctaLabel: 'Choose sources',
+        action: { kind: 'open', destination: 'integrations', sourcePicker: 'google' },
+      };
+
       const coachContext: NonNullable<CoachState['context']> = {
         direction: 'engineering',
         connected: { gmail: true, calendar: false, drive: false, slack: true, github: true },
@@ -250,7 +262,7 @@ test(
         progress: { completed: 3, total: 3 },
         starter: [],
         card: null,
-        cards: [questionCard, slackCard],
+        cards: [questionCard, slackCard, googleKnowledgeCard],
         dismissed: [dismissedCard],
         cooldownUntil: new Date(Date.now() + 3_600_000).toISOString(),
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
@@ -474,6 +486,10 @@ test(
       );
       await page.getByRole('heading', { name: 'Quick questions', exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Recommended next steps', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Choose sources', exact: true }).click();
+      await page.waitForURL('**/acme/integrations/google-drive?tab=knowledge');
+      await page.goto(`${origin}/acme/hello`);
+      await page.getByRole('heading', { name: 'Quick questions', exact: true }).waitFor();
       await Promise.all([
         page.waitForResponse(res => res.url().endsWith('/coach/answer') && res.status() === 200),
         page.getByRole('button', { name: 'Operations', exact: true }).click(),

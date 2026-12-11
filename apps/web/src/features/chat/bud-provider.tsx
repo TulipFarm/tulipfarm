@@ -32,7 +32,7 @@ import { Bud } from './bud';
 import { BudContext, type BudCommand } from './bud-context';
 import { BudRequestError, request } from './bud-api';
 import { ChatHeaderContext } from './header-context';
-import { sourcePickerHash } from './recommendation-keys';
+import { sourcePickerIntegration } from './recommendation-keys';
 import { budCornerClasses, nearestBudCorner, useBudPosition } from './bud-position';
 import { useConversationChanges } from './queries';
 
@@ -307,11 +307,17 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
     const next = await command({ kind: 'open-nudge', fingerprint: nudge.fingerprint });
     if (!next) return;
     if (nudge.action.kind === 'open')
-      void navigate({
-        to: `/$workspaceSlug/${nudge.action.destination}`,
-        params: { workspaceSlug: workspace.slug },
-        hash: nudge.action.sourcePicker ? sourcePickerHash[nudge.action.sourcePicker] : '',
-      });
+      if (nudge.action.sourcePicker)
+        void navigate({
+          to: '/$workspaceSlug/integrations/$integrationId',
+          params: { workspaceSlug: workspace.slug, integrationId: sourcePickerIntegration[nudge.action.sourcePicker] },
+          search: { tab: 'knowledge' },
+        });
+      else
+        void navigate({
+          to: `/$workspaceSlug/${nudge.action.destination}`,
+          params: { workspaceSlug: workspace.slug },
+        });
     else {
       setOpen(true);
       if (next.conversationId) void changes.created(next.conversationId);
