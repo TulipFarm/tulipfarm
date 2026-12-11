@@ -6,7 +6,7 @@ import { NativeConnection } from '@temporalio/worker';
 import { Client, Connection } from '@temporalio/client';
 import { createAtlassianKnowledgeParts } from '../dist/knowledge-atlassian-composition.js';
 import { createKnowledgeWorker } from '../dist/knowledge-worker.js';
-import { startAtlassianKnowledgeWorkflow } from '../../api/dist/knowledge-atlassian-dispatch.js';
+import { startAtlassianKnowledgeWorkflow } from '../../api/dist/knowledge-provider-dispatch.js';
 import { knowledgeFixture } from '../../api/test/knowledge-fixture.ts';
 import { atlassianProviderFixture } from '../../api/test/knowledge-atlassian-provider-fixture.ts';
 

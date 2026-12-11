@@ -33,8 +33,9 @@ import { createEmailDeliveryComposition, emailDeliveryEnabled } from './email-de
 import { createConversationActivities } from './conversation-activities.ts';
 import { createConversationMaintenanceActivities } from './conversation-maintenance-activities.ts';
 import { createGoogleHeartbeatActivities } from './google-heartbeat-activities.ts';
+import { createGoogleWorkspaceService } from '@tulipfarm/google-workspace';
 import { createWorkflows } from '@tulipfarm/workflows';
-import { createWorkflowGmailAccess } from './workflow-gmail-access.ts';
+import { createWorkflowGmailAccess } from '@tulipfarm/workflows/gmail-trigger-access';
 import type { SnippetClient } from '@tulipfarm/workflow-snippets/protocol';
 import type { SkillClient } from '@tulipfarm/workflow-snippets/skill-protocol';
 import { createExecutionSnippetClient } from './workflow-code-steps.ts';
@@ -517,7 +518,13 @@ async function run() {
     const workflowService = coreResources
       ? createWorkflows(coreResources.runtime, {
           decide: evaluateWorkflowDecision,
-          gmailAccess: createWorkflowGmailAccess(coreResources.runtime),
+          gmailAccess: createWorkflowGmailAccess(
+            coreResources.runtime,
+            createGoogleWorkspaceService({
+              runtime: coreResources.runtime,
+              keyring: integrationCredentialKeyring(),
+            }),
+          ),
           ...(workflowSlack ? { slackActions: workflowSlack } : {}),
           ...(snippets ? { snippets } : {}),
           ...(workflowCoding ? { codingRuns: workflowCoding.runner } : {}),
