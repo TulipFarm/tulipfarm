@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { apiCallViewSchema, type ApiCallDecision } from '@tulipfarm/api-calls/contracts';
 import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
+import { createTableRequester } from '@/features/tables/table-request';
 
 export type { ApiCallView } from '@tulipfarm/api-calls/contracts';
 
@@ -20,19 +20,7 @@ export function apiCallErrorMessage(error: unknown) {
 
 export function apiCallsApi(workspaceId: string) {
   const workspace = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}`;
-  async function request(url: string, signal: AbortSignal, method = 'GET', body?: unknown) {
-    const response = await jsonResponse(url, { method, cache: 'no-store', signal, body });
-    const value = await readJson(response, true);
-    if (!response.ok) {
-      const code = responseError(value, 'api-call-unavailable');
-      throw new TableRequestError(
-        response.status,
-        code,
-        messages[code] ?? 'Could not complete the request. Check your connection and try again.',
-      );
-    }
-    return value;
-  }
+  const request = createTableRequester({ fallbackCode: 'api-call-unavailable', messages });
   const call = (id: string) => `${workspace}/api-calls/${encodeURIComponent(id)}`;
   return {
     get: async (id: string, signal: AbortSignal) => apiCallViewSchema.parse(await request(call(id), signal)),

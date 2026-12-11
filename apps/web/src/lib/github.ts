@@ -8,7 +8,7 @@ import {
 } from '@tulipfarm/github/contracts';
 import { apiOrigin } from './auth';
 import { rememberGitHubReturn } from './github-return';
-import { jsonResponse, readJson, requestSignal, responseError } from './http';
+import { requestJson, requestSignal, responseError } from './http';
 import { selectionSchema } from '@tulipfarm/github/read-contracts';
 import { batchDisplaySchema, botGrantListSchema } from '@tulipfarm/github/batch-contracts';
 import { investigationChoicesSchema, type selectInvestigationSchema } from '@tulipfarm/github/investigation-contracts';
@@ -40,15 +40,16 @@ export function githubError(error: unknown) {
   return 'The result could not be confirmed. Check account status before making another change.';
 }
 async function request<T>(path: string, schema: z.ZodType<T>, method = 'GET', body?: unknown, signal?: AbortSignal) {
-  const response = await jsonResponse(`${apiOrigin}/v1${path}`, {
-    method,
-    body,
-    cache: 'no-store',
-    signal: requestSignal(signal),
-  });
-  const value = await readJson(response, !response.ok);
-  if (!response.ok) throw new GitHubRequestError(response.status, responseError(value, 'account-unavailable'));
-  return schema.parse(value);
+  return schema.parse(
+    await requestJson(`${apiOrigin}/v1${path}`, {
+      method,
+      body,
+      cache: 'no-store',
+      signal: requestSignal(signal),
+      onError: (response, value) =>
+        new GitHubRequestError(response.status, responseError(value, 'account-unavailable')),
+    }),
+  );
 }
 const base = (id: string) => `/workspaces/${encodeURIComponent(id)}/github/accounts`;
 export const githubApi = {

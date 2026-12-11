@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
+import { createTableRequester } from '@/features/tables/table-request';
 
 export const accessTokenScopes = [
   { id: 'tables:read', label: 'Read tables' },
@@ -45,19 +45,7 @@ const messages: Record<string, string> = {
 
 export function externalAccessApi(workspaceId: string) {
   const base = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}`;
-  async function request(url: string, signal: AbortSignal, method = 'GET', body?: unknown) {
-    const response = await jsonResponse(url, { method, cache: 'no-store', signal, body });
-    const value = await readJson(response, true);
-    if (!response.ok) {
-      const code = responseError(value, 'external-access-unavailable');
-      throw new TableRequestError(
-        response.status,
-        code,
-        messages[code] ?? 'Could not complete the request. Check your connection and try again.',
-      );
-    }
-    return value;
-  }
+  const request = createTableRequester({ fallbackCode: 'external-access-unavailable', messages });
   return {
     settings: async (signal: AbortSignal) =>
       externalAccessSchema.parse(await request(`${base}/external-access`, signal)),

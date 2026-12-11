@@ -6,8 +6,8 @@ import {
   type BrowserSessionState,
 } from '@tulipfarm/browser/contracts';
 import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
+import { createTableRequester } from '@/features/tables/table-request';
 
 export type { BrowserSessionState };
 export { browserFrameSchema, browserSessionStateSchema };
@@ -33,15 +33,11 @@ export function browserApi(workspaceId: string, target: BrowserTarget) {
       ? `conversations/${encodeURIComponent(target.chatId)}`
       : `agent-tasks/${encodeURIComponent(target.taskId)}`;
   const base = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/${owner}/browser`;
-  async function request(url: string, signal: AbortSignal, method = 'GET', body?: unknown) {
-    const response = await jsonResponse(url, { method, cache: 'no-store', signal, body });
-    const value = await readJson(response, true);
-    if (!response.ok) {
-      const code = responseError(value, 'browser-unavailable');
-      throw new TableRequestError(response.status, code, messages[code] ?? messages['browser-unavailable']!);
-    }
-    return value;
-  }
+  const request = createTableRequester({
+    fallbackCode: 'browser-unavailable',
+    messages,
+    fallbackMessage: messages['browser-unavailable']!,
+  });
   return {
     liveUrl: `${base}/live`,
     state: async (signal: AbortSignal) => stateResponse.parse(await request(base, signal)).browser,
