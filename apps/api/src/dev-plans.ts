@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseEnv, promisify } from 'node:util';
 import type { TokenPlan, TokenPlanProvider } from '@tulipfarm/integrations/token-plans';
+import { localModeAllowed } from './better-auth.ts';
 import { devSessionsAllowed } from './dev-session.ts';
 
 const run = promisify(execFile);
@@ -36,13 +37,25 @@ export function devPlanSources(env: NodeJS.ProcessEnv = process.env, file = devP
   return sources;
 }
 
+export function localPlanSources(env: NodeJS.ProcessEnv = process.env) {
+  const sources = new Map<TokenPlanProvider, Source>();
+  const claude = env.TULIPFARM_LOCAL_CLAUDE_TOKEN?.trim();
+  if (claude) sources.set('claude', { token: claude });
+  const copilot = env.TULIPFARM_LOCAL_COPILOT_TOKEN?.trim();
+  if (copilot) sources.set('copilot', { token: copilot });
+  return sources;
+}
+
 export function createDevPlans(
   plans: Partial<Record<TokenPlanProvider, TokenPlan | null>>,
   log: Logger,
   env: NodeJS.ProcessEnv = process.env,
 ) {
-  if (!devSessionsAllowed(env)) return undefined;
-  const sources = [...devPlanSources(env)].filter(([provider]) => plans[provider]);
+  const isDev = devSessionsAllowed(env);
+  const isLocal = localModeAllowed(env);
+  if (!isDev && !isLocal) return undefined;
+  const rawSources = isDev ? devPlanSources(env) : localPlanSources(env);
+  const sources = [...rawSources].filter(([provider]) => plans[provider]);
   if (!sources.length) return undefined;
   const tokens = new Map<TokenPlanProvider, Promise<string>>();
   const tokenFor = (provider: TokenPlanProvider, source: Source) => {

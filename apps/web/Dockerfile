@@ -19,7 +19,7 @@ ARG VITE_TULIPFARM_WEB_EXTENSIONS=
 ARG RELEASE_VERSION=
 ARG RELEASE_COMMIT=
 RUN if [ -n "$RELEASE_VERSION" ]; then \
-      RELEASE_VERSION=$RELEASE_VERSION RELEASE_COMMIT=$RELEASE_COMMIT node packages/build-info/generate.mjs web apps/web/version.json; \
+      RELEASE_VERSION=$RELEASE_VERSION RELEASE_COMMIT=$RELEASE_COMMIT node packages/build-info/generate.ts web apps/web/version.json; \
     fi \
  && if [ -n "$RELEASE_VERSION" ]; then export TULIPFARM_RELEASE_BUILD=1; fi \
  && pnpm --filter '@tulipfarm/web...' build

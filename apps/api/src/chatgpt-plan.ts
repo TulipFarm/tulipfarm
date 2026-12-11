@@ -108,9 +108,10 @@ function loopbackListener(plan: ChatGptPlan, pool: Pool, log: FastifyBaseLogger)
         });
       });
       try {
+        const bindHost = process.env.CHATGPT_OAUTH_CALLBACK_HOST?.trim() === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1';
         await new Promise<void>((resolve, reject) => {
           next.once('error', reject);
-          next.listen(candidate, '127.0.0.1', () => resolve());
+          next.listen(candidate, bindHost, () => resolve());
         });
         next.unref();
         server = next;
