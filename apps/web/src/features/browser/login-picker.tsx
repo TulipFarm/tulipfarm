@@ -93,7 +93,7 @@ export function SignInPicker({
             {reason}{' '}
             {usable.length > 0
               ? 'Use a saved login, or sign in yourself in the browser below, then tell the agent.'
-              : 'Sign in yourself in the browser below, then tell the agent. You can save the login for next time.'}
+              : 'Sign in yourself in the browser below, then tell the agent.'}
           </p>
           {read.state.kind === 'loading' && <Skeleton />}
           {usable.length > 0 && (
@@ -195,8 +195,8 @@ export function SaveLoginDialog({
         <DialogHeader>
           <DialogTitle>Save login</DialogTitle>
           <DialogDescription>
-            Next time an agent asks you to sign in to this site, pick this login instead. Only you can use it until you
-            share it.
+            Your own chats already stay signed in automatically. Save this site as a login to share it with teammates or
+            preselect it for agent runs.
           </DialogDescription>
         </DialogHeader>
         <form

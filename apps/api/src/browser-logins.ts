@@ -11,10 +11,12 @@ import {
 import {
   BrowserLoginError,
   browserLoginSummarySchema,
+  memberBrowserProfileSummarySchema,
   saveBrowserLoginSchema,
   shareBrowserLoginSchema,
   type BrowserLogins,
 } from '@tulipfarm/browser/logins';
+import type { MemberBrowserProfileStore } from '@tulipfarm/browser/profile';
 import { errorAttributes } from '@tulipfarm/observability';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import type { registerAuth } from './auth.ts';
@@ -24,12 +26,14 @@ import { routeValidation } from './route-validation.ts';
 import { requestBoundaryError } from './security.ts';
 
 const workspaceParams = z.strictObject({ workspaceId: z.uuid() });
+const profileSiteParams = z.strictObject({ workspaceId: z.uuid(), site: z.string().min(1).max(253) });
 const loginParams = z.strictObject({ workspaceId: z.uuid(), loginId: z.uuid() });
 const chatParams = z.strictObject({ workspaceId: z.uuid(), chatId: z.uuid() });
 const chatLoginParams = z.strictObject({ workspaceId: z.uuid(), chatId: z.uuid(), loginId: z.uuid() });
 const listQuery = z.strictObject({ site: z.string().max(253).optional() });
 const renameBody = z.strictObject({ name: z.string() });
 const listResponse = z.strictObject({ enabled: z.boolean(), logins: z.array(browserLoginSummarySchema) });
+const profileResponse = memberBrowserProfileSummarySchema.extend({ enabled: z.boolean() }).strict();
 const stateResponse = z.strictObject({ browser: browserSessionStateSchema });
 const okResponse = z.strictObject({ ok: z.literal(true) });
 const errorSchema = {
@@ -72,9 +76,10 @@ export function registerBrowserLogins(
     chats: { read(workspaceId: string, userId: string, chatId: string): Promise<{ projectId: string | null }> };
     client: BrowserHostClient | undefined;
     logins: BrowserLogins;
+    profiles?: MemberBrowserProfileStore | undefined;
   },
 ) {
-  const { chats, client, logins } = dependencies;
+  const { chats, client, logins, profiles } = dependencies;
   app.register(async routes => {
     validation.install(routes, true);
     const user = authenticateRoutes(routes, dependencies.auth, { origin: () => authConfig().webOrigin });
@@ -245,6 +250,87 @@ export function registerBrowserLogins(
         if (!(await client.state(sessionId))) throw new BrowserHostError('session-not-found', 'The browser has closed');
         const login = await logins.use(workspaceId, user(request), loginId);
         return { browser: await client.loadLogin(sessionId, { id: login.id, site: login.site, state: login.state }) };
+      },
+    );
+
+    const profileBase = '/workspaces/:workspaceId/browser-profile';
+    routes.get(
+      profileBase,
+      {
+        logLevel: 'silent',
+        schema: schema(
+          'getBrowserProfileV1',
+          "Read the sites saved in the member's personal browser profile",
+          'Browser logins',
+          workspaceParams,
+          profileResponse,
+        ),
+      },
+      async request => {
+        const { workspaceId } = workspaceParams.parse(request.params);
+        if (!profiles?.enabled()) return { enabled: false, sites: [], savedAt: null };
+        const summary = await profiles.summary(workspaceId, user(request));
+        return { enabled: true, ...summary };
+      },
+    );
+
+    routes.delete(
+      profileBase,
+      {
+        schema: schema(
+          'clearBrowserProfileV1',
+          "Clear the member's personal browser profile",
+          'Browser logins',
+          workspaceParams,
+          okResponse,
+        ),
+      },
+      async request => {
+        const { workspaceId } = workspaceParams.parse(request.params);
+        if (profiles?.enabled()) await profiles.clear(workspaceId, user(request));
+        return { ok: true as const };
+      },
+    );
+
+    routes.delete(
+      `${profileBase}/sites/:site`,
+      {
+        schema: schema(
+          'removeBrowserProfileSiteV1',
+          "Remove one site from the member's personal browser profile",
+          'Browser logins',
+          profileSiteParams,
+          memberBrowserProfileSummarySchema,
+        ),
+      },
+      async request => {
+        const { workspaceId, site } = profileSiteParams.parse(request.params);
+        if (!profiles?.enabled()) return { sites: [], savedAt: null };
+        return profiles.removeSite(workspaceId, user(request), site);
+      },
+    );
+
+    routes.post(
+      `${profileBase}/share`,
+      {
+        logLevel: 'silent',
+        schema: schema(
+          'shareBrowserProfileSiteV1',
+          "Save one site from the member's personal browser profile as a shareable browser login",
+          'Browser logins',
+          workspaceParams,
+          browserLoginSummarySchema,
+          { body: saveBrowserLoginSchema },
+        ),
+      },
+      async request => {
+        const { workspaceId } = workspaceParams.parse(request.params);
+        const input = saveBrowserLoginSchema.parse(request.body);
+        if (!profiles?.enabled()) throw new BrowserLoginError('disabled');
+        const userId = user(request);
+        const state = await profiles.extractSite(workspaceId, userId, input.site);
+        if (!state) throw new BrowserLoginError('invalid-input');
+        return logins.save(workspaceId, userId, input, state);
       },
     );
   });

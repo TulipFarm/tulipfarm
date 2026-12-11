@@ -41,11 +41,18 @@ export function browserLoginErrorMessage(error: unknown) {
 }
 
 const listSchema = z.object({ enabled: z.boolean(), logins: z.array(browserLoginSummarySchema) });
+const profileSummarySchema = z.object({
+  sites: z.array(z.string()),
+  savedAt: z.string().nullable(),
+});
+const profileSchema = profileSummarySchema.extend({ enabled: z.boolean() });
+export type BrowserProfileState = z.infer<typeof profileSchema>;
 const stateSchema = z.object({ browser: browserSessionStateSchema });
 
 export function browserLoginsApi(workspaceId: string) {
   const workspace = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}`;
   const base = `${workspace}/browser-logins`;
+  const profileBase = `${workspace}/browser-profile`;
   const chat = (chatId: string) => `${workspace}/conversations/${encodeURIComponent(chatId)}/browser/logins`;
   const request = createTableRequester({
     fallbackCode: 'browser-logins-unavailable',
@@ -70,12 +77,23 @@ export function browserLoginsApi(workspaceId: string) {
       stateSchema.parse(
         await request(`${chat(chatId)}/${encodeURIComponent(id)}/load`, AbortSignal.timeout(30_000), 'POST'),
       ).browser,
+    profile: async (signal: AbortSignal) => profileSchema.parse(await request(profileBase, signal)),
+    clearProfile: async () => {
+      await request(profileBase, timeout(), 'DELETE');
+    },
+    removeProfileSite: async (site: string) =>
+      profileSummarySchema.parse(
+        await request(`${profileBase}/sites/${encodeURIComponent(site)}`, timeout(), 'DELETE'),
+      ),
+    shareProfileSite: async (input: { name: string; site: string }) =>
+      browserLoginSummarySchema.parse(await request(`${profileBase}/share`, timeout(), 'POST', input)),
   };
 }
 
 export const browserLoginKeys = {
   all: ['browser-logins'] as const,
   list: (site?: string) => ['browser-logins', 'list', site ?? ''] as const,
+  profile: ['browser-logins', 'profile'] as const,
 };
 
 export function useBrowserLoginsApi(workspaceId: string) {
@@ -85,6 +103,11 @@ export function useBrowserLoginsApi(workspaceId: string) {
 export function useBrowserLogins(workspaceId: string, site?: string, enabled = true) {
   const api = useBrowserLoginsApi(workspaceId);
   return useFeatureRead({ key: browserLoginKeys.list(site), load: signal => api.list(signal, site), enabled });
+}
+
+export function useBrowserProfile(workspaceId: string, enabled = true) {
+  const api = useBrowserLoginsApi(workspaceId);
+  return useFeatureRead({ key: browserLoginKeys.profile, load: signal => api.profile(signal), enabled });
 }
 
 export function useBrowserLoginChanges() {

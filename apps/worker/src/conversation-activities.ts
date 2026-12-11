@@ -41,6 +41,8 @@ import { createSubagentPool, resultCapBytes } from '@tulipfarm/agents/subagents'
 import { createSubagentDelegation } from './subagent-composition.ts';
 import { createSubagentStops, type SubagentStops } from './subagent-stops.ts';
 import {
+  errorAttributes,
+  log,
   observeChatStage,
   observeTool,
   observeChatDetail,
@@ -91,9 +93,10 @@ import { chatSkills } from '@tulipfarm/agents/chat-skills';
 import { createReplyTextPublisher } from '@tulipfarm/conversations/event-publisher';
 import { browserSessionId, createBrowserHostClient } from '@tulipfarm/browser';
 import { createBrowserLogins } from '@tulipfarm/browser/logins';
+import { createMemberBrowserProfile } from '@tulipfarm/browser/profile';
 import { browserHostConfiguration } from '@tulipfarm/config/browser-host';
 import { browserHost as extensionBrowserHost } from '@tulipfarm/extensions';
-import { saveBackBrowserLogins } from './browser-logins.ts';
+import { saveBackBrowserLogins, savePersonalBrowserProfile } from './browser-logins.ts';
 import { beginReplySession } from './reply-session.ts';
 import { heartbeating } from './app-activities.ts';
 import {
@@ -200,6 +203,7 @@ export function meteredReply(
 ): ConversationReply {
   const secretServices = secretsServices(runtime);
   const browserLogins = createBrowserLogins({ runtime, keyring: () => integrationCredentialKeyring() });
+  const browserProfiles = createMemberBrowserProfile({ runtime, keyring: () => integrationCredentialKeyring() });
   const credentials: Partial<Record<PlanProvider, PlanCredentials | null>> = { ...planCredentials };
   const credentialsFor = (provider: PlanProvider) =>
     provider in credentials
@@ -390,13 +394,30 @@ export function meteredReply(
     let delegations = 0;
     const codingRunTools = requester && !externalContext && !project ? codingRuns : undefined;
     const browserHost = extensionBrowserHost() ?? browserHostConfiguration();
+    const browserClient = browserHost ? createBrowserHostClient(browserHost) : undefined;
+    let profileLoadFailed = false;
+    let loadedProfileVersion: number | undefined;
     const browser =
-      requester && !externalContext && !project && browserHost
+      requester && !externalContext && !project && browserClient
         ? {
-            client: createBrowserHostClient(browserHost),
+            client: browserClient,
             imageInput: routeCapabilities(validatedRoute).imageInput,
             secrets: chatBrowserSecrets(secretServices),
             meter: chatBrowserMeter(runtime),
+            opened: async (target: { workspaceId: string; actor: typeof requester; sessionId: string }) => {
+              if (!browserProfiles.enabled()) return;
+              try {
+                const loaded = await browserProfiles.load(target.workspaceId, target.actor);
+                if (loaded) await browserClient.loadStorageState(target.sessionId, loaded.state);
+                loadedProfileVersion = loaded?.version ?? 0;
+              } catch (error) {
+                profileLoadFailed = true;
+                log('warn', 'activity', 'call_failed', {
+                  operation: 'browser.profile-load',
+                  ...errorAttributes(error),
+                });
+              }
+            },
           }
         : undefined;
     const appChat =
@@ -788,14 +809,26 @@ export function meteredReply(
     } finally {
       session.close();
       await observeChatDetail('publisher-close', () => publisher.close());
-      if (browser && requester)
+      if (browser && requester) {
+        const sessionId = browserSessionId(fence.workspaceId, { conversationId: fence.conversationId });
         await saveBackBrowserLogins({
           client: browser.client,
           logins: browserLogins,
           workspaceId: fence.workspaceId,
-          sessionId: browserSessionId(fence.workspaceId, { conversationId: fence.conversationId }),
+          sessionId,
           actor: requester,
         });
+        await savePersonalBrowserProfile({
+          client: browser.client,
+          logins: browserLogins,
+          profiles: browserProfiles,
+          workspaceId: fence.workspaceId,
+          sessionId,
+          actor: requester,
+          expectedVersion: loadedProfileVersion,
+          skip: profileLoadFailed,
+        });
+      }
     }
   };
 }

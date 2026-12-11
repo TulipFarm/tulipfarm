@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { browserSessionId } from '@tulipfarm/browser';
-import { endRunBrowser, saveBackBrowserLogins } from '../dist/browser-logins.js';
+import { endRunBrowser, saveBackBrowserLogins, savePersonalBrowserProfile } from '../dist/browser-logins.js';
 
 const workspaceId = '6f1e2d3c-4b5a-4968-8776-655443322110';
 const conversationId = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
@@ -107,4 +107,68 @@ test('a finished run’s browser closes only after the host confirms; an unreach
   assert.deepEqual(closed, []);
   await end(host(async () => ({ logins: [] })));
   assert.deepEqual(closed, [sessionId]);
+});
+
+test('savePersonalBrowserProfile saves snapshot and excludes unmanageable shared logins', async () => {
+  const sessionId = browserSessionId(workspaceId, { conversationId });
+  const saved = [];
+  const snapshot = { cookies: [{ name: 'sid', domain: 'github.com' }], origins: [] };
+  const client = {
+    state: async () => ({
+      logins: [
+        { id: fresh, site: 'own.example', signedOut: false },
+        { id: signedOut, site: 'shared.example', signedOut: false },
+      ],
+    }),
+    storageState: async () => snapshot,
+  };
+  const logins = {
+    capabilities: () => ({ enabled: true }),
+    list: async () => [
+      { id: fresh, canManage: true },
+      { id: signedOut, canManage: false },
+    ],
+  };
+  const profiles = {
+    enabled: () => true,
+    save: async (ws, who, state, opts) => {
+      saved.push({ ws, who, state, opts });
+      return 'saved';
+    },
+  };
+  await savePersonalBrowserProfile({ client, logins, profiles, workspaceId, sessionId, actor, expectedVersion: 2 });
+  assert.deepEqual(saved, [
+    { ws: workspaceId, who: actor, state: snapshot, opts: { excludeSites: ['shared.example'], expectedVersion: 2 } },
+  ]);
+});
+
+test('savePersonalBrowserProfile skips when disabled, skipped after load failure, or session closed', async () => {
+  const sessionId = browserSessionId(workspaceId, { conversationId });
+  let called = 0;
+  await savePersonalBrowserProfile({
+    client: { state: async () => ({ logins: [] }), storageState: async () => ({ cookies: [], origins: [] }) },
+    logins: { capabilities: () => ({ enabled: false }), list: async () => [] },
+    profiles: { enabled: () => false, save: async () => (called++, 'saved') },
+    workspaceId,
+    sessionId,
+    actor,
+  });
+  await savePersonalBrowserProfile({
+    client: { state: async () => ({ logins: [] }), storageState: async () => ({ cookies: [], origins: [] }) },
+    logins: { capabilities: () => ({ enabled: false }), list: async () => [] },
+    profiles: { enabled: () => true, save: async () => (called++, 'saved') },
+    workspaceId,
+    sessionId,
+    actor,
+    skip: true,
+  });
+  await savePersonalBrowserProfile({
+    client: { state: async () => null, storageState: async () => ({ cookies: [], origins: [] }) },
+    logins: { capabilities: () => ({ enabled: false }), list: async () => [] },
+    profiles: { enabled: () => true, save: async () => (called++, 'saved') },
+    workspaceId,
+    sessionId,
+    actor,
+  });
+  assert.equal(called, 0);
 });

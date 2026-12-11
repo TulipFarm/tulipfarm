@@ -506,11 +506,7 @@ test(
         },
       },
       async ({ page, live }) => {
-        await page
-          .getByText(
-            'Sign in yourself in the browser below, then tell the agent. You can save the login for next time.',
-          )
-          .waitFor();
+        await page.getByText('Sign in yourself in the browser below, then tell the agent.').waitFor();
         assert.equal(await page.getByRole('button', { name: 'Sign in yourself' }).count(), 0);
         const screen = page.getByRole('application', { name: 'Browser screen. Click and type to use the page.' });
         const box = await screen.boundingBox();

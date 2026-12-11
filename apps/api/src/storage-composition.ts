@@ -32,6 +32,7 @@ import { registerConversations } from './conversations.ts';
 import { browserDiscard, browserUsage, registerBrowserLive } from './browser-live.ts';
 import { registerBrowserLogins } from './browser-logins.ts';
 import { createBrowserLogins } from '@tulipfarm/browser/logins';
+import { createMemberBrowserProfile } from '@tulipfarm/browser/profile';
 import { createBrowserHostClient } from '@tulipfarm/browser';
 import { browserHostConfiguration } from '@tulipfarm/config/browser-host';
 import { browserHost as extensionBrowserHost } from '@tulipfarm/extensions';
@@ -346,6 +347,7 @@ export function registerStorageComposition(
     chats: conversations,
     client: browserClient,
     logins: createBrowserLogins({ runtime, keyring: () => integrationCredentialKeyring() }),
+    profiles: createMemberBrowserProfile({ runtime, keyring: () => integrationCredentialKeyring() }),
   });
   registerLayoutInteractions(app, {
     auth: dependencies.auth,

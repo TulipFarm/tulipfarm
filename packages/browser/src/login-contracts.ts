@@ -27,6 +27,12 @@ export const browserLoginSummarySchema = z.strictObject({
 });
 export type BrowserLoginSummary = z.infer<typeof browserLoginSummarySchema>;
 
+export const memberBrowserProfileSummarySchema = z.strictObject({
+  sites: z.array(z.string()),
+  savedAt: z.string().nullable(),
+});
+export type MemberBrowserProfileSummary = z.infer<typeof memberBrowserProfileSummarySchema>;
+
 export const browserLoginErrorCodeSchema = z.enum([
   'disabled',
   'invalid-input',
