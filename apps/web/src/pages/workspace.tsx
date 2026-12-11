@@ -37,6 +37,7 @@ import {
   SettingsIcon,
   ShieldUserIcon,
   SidebarLeftIcon,
+  SlidersIcon,
   SparklesIcon,
   SunIcon,
   TasksIcon,
@@ -129,6 +130,7 @@ export type WorkspacePath =
   | '/$workspaceSlug/apps'
   | '/$workspaceSlug/settings'
   | '/$workspaceSlug/settings/account'
+  | '/$workspaceSlug/settings/appearance'
   | '/$workspaceSlug/settings/secrets'
   | '/$workspaceSlug/settings/browser-logins'
   | '/$workspaceSlug/settings/code'
@@ -235,7 +237,14 @@ const account: Page = {
   to: '/$workspaceSlug/settings/account',
   icon: UserCircleIcon,
   detail: 'Personal profile, memory, and assistant preferences',
-  keywords: ['profile', 'me', 'memory', 'bud', 'theme'],
+  keywords: ['profile', 'me', 'memory', 'bud'],
+};
+const appearance: Page = {
+  label: 'Appearance',
+  to: '/$workspaceSlug/settings/appearance',
+  icon: SlidersIcon,
+  detail: 'Color mode, accent, interface/chat fonts, and code themes',
+  keywords: ['theme', 'dark', 'light', 'accent', 'font', 'code', 'typography'],
 };
 const secrets: Page = {
   label: 'Secrets',
@@ -423,6 +432,7 @@ const pages = [
   inbox,
   tasks,
   account,
+  appearance,
   secrets,
   browserLogins,
   codeSettingsPage,
@@ -450,6 +460,7 @@ export const searchPages = [
   usage,
   externalAccess,
   account,
+  appearance,
   secrets,
   browserLogins,
   help,
@@ -728,6 +739,7 @@ function WorkspaceHeader() {
 const themeOptions: { value: Theme; label: string; icon: typeof AddIcon }[] = [
   { value: 'system', label: 'System', icon: MonitorIcon },
   { value: 'light', label: 'Light', icon: SunIcon },
+  { value: 'dim', label: 'Dim', icon: MoonIcon },
   { value: 'dark', label: 'Dark', icon: MoonIcon },
 ];
 
@@ -817,6 +829,7 @@ function useSettingsMode() {
   const current = useCurrentPage();
   return (
     current === account ||
+    current === appearance ||
     current === secrets ||
     current === browserLogins ||
     current === teams ||
@@ -866,6 +879,7 @@ function SettingsNavigation({ backHref }: { backHref: string }) {
             <SidebarGroupLabel>Personal</SidebarGroupLabel>
             <SidebarMenu>
               <NavItem page={account} />
+              <NavItem page={appearance} />
               {secretsVisible && <NavItem page={secrets} />}
               <NavItem page={browserLogins} />
             </SidebarMenu>

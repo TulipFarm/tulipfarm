@@ -2,8 +2,16 @@
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @import '@fontsource-variable/inter';
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/plus-jakarta-sans';
 @import '@fontsource-variable/source-serif-4/standard.css';
 @import '@fontsource-variable/source-serif-4/standard-italic.css';
+@import '@fontsource-variable/newsreader';
+@import '@fontsource-variable/jetbrains-mono';
+@import '@fontsource-variable/fira-code';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
 @import '@tulipfarm/sprout/styles.css';
 @import '@tulipfarm/sprout/themes/tulipfarm.css';
 @import './app.css';
+@import './appearance.css';

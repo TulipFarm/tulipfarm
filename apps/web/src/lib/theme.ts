@@ -1,4 +1,4 @@
-export const themes = ['system', 'light', 'dark'] as const;
+export const themes = ['system', 'light', 'dim', 'dark'] as const;
 export type Theme = (typeof themes)[number];
 
 const storageKey = 'tulipfarm.theme';
@@ -19,7 +19,14 @@ export function readTheme(): Theme {
 export function applyTheme(theme: Theme): void {
   const root = document.documentElement;
   root.classList.toggle('light', theme === 'light');
-  root.classList.toggle('dark', theme === 'dark');
+  root.classList.toggle('dark', theme === 'dim' || theme === 'dark');
+  if (theme === 'dim') {
+    root.dataset.darkTone = 'dim';
+  } else if (theme === 'dark') {
+    root.dataset.darkTone = 'black';
+  } else {
+    delete root.dataset.darkTone;
+  }
 }
 
 export function saveTheme(theme: Theme): void {

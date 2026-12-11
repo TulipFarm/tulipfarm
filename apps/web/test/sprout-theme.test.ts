@@ -34,6 +34,22 @@ test('no stylesheet overrides a token Sprout’s tulipfarm theme sets', () => {
   const sheets = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.css'));
   for (const file of sheets) {
     const css = readFileSync(new URL(file, dir), 'utf8');
+    if (file === 'appearance.css') {
+      for (const match of css.matchAll(/([^{}]+)\{([^{}]+)\}/g)) {
+        const selector = match[1]!.trim();
+        const body = match[2]!;
+        for (const [, name] of body.matchAll(/(--sprout-[\w-]+)\s*:/g)) {
+          if (!themed.has(name!)) continue;
+          const scoped = selector
+            .split(',')
+            .every(part =>
+              /\[data-(accent|dark-tone|interface-font|interface-scale|code-theme|preview-code-theme)/.test(part),
+            );
+          assert.ok(scoped, `${file} sets ${name} outside a user-preference selector: ${selector}`);
+        }
+      }
+      continue;
+    }
     for (const [, name] of css.matchAll(/(--sprout-[\w-]+)\s*:/g))
       assert.ok(!themed.has(name!), `${file} sets ${name}; change it in Sprout’s tulipfarm theme instead`);
   }
