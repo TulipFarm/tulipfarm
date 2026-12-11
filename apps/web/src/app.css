@@ -214,10 +214,17 @@
   padding-inline-end: 10px;
 }
 
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-item .sprout-sidebar-label {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+
 [data-sidebar-redesign='true'] .sidebar-redesign-chat-item:hover .sprout-sidebar-menu-button,
 [data-sidebar-redesign='true'] .sidebar-redesign-chat-item:focus-within .sprout-sidebar-menu-button,
 [data-sidebar-redesign='true'] .sidebar-redesign-chat-item[data-menu-open='true'] .sprout-sidebar-menu-button {
-  padding-inline-end: 96px;
+  padding-inline-end: 64px;
 }
 
 [data-sidebar-redesign='true'] .sidebar-redesign-chat-item[data-active='true'] .sprout-sidebar-menu-button {

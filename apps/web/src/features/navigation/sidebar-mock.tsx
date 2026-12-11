@@ -267,9 +267,13 @@ function ChatRow({
                   Copy chat ID
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onClick={() => {
-                    toast.add({ title: `Opened "${chat.title}" in a new tab`, type: 'info' });
-                  }}
+                  render={
+                    <a
+                      href={`/sidebar-mock?chat=${encodeURIComponent(chat.id)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    />
+                  }
                 >
                   <ExternalLinkIcon size="sm" aria-hidden="true" />
                   Open in new tab
@@ -296,22 +300,6 @@ function ChatRow({
           </DropdownMenu>
         </span>
         <span className="sidebar-redesign-chat-quick">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={chat.archived ? `Unarchive ${chat.title}` : `Archive ${chat.title}`}
-            title={chat.archived ? 'Unarchive chat' : 'Archive chat'}
-            onClick={() => {
-              sidebarMockActions.toggleArchive(chat.id);
-              toast.add({ title: chat.archived ? 'Restored chat' : 'Archived chat', type: 'success' });
-            }}
-          >
-            {chat.archived ? (
-              <ArchiveUpIcon size="md" aria-hidden="true" />
-            ) : (
-              <ArchiveIcon size="md" aria-hidden="true" />
-            )}
-          </Button>
           <Button
             variant="ghost"
             size="icon-sm"
@@ -565,8 +553,9 @@ export function SidebarMockContent() {
     toast.add({ title: `Created project "${created}"`, type: 'success' });
   };
 
-  const agentChats = filteredChats.filter(chat => chat.agentId !== null);
-  const activeAgentId = mock.chats.find(chat => chat.id === mock.activeChatId)?.agentId ?? null;
+  const agentChats = filteredChats.filter(chat => chat.agentId !== null && chat.projectId === null);
+  const activeChatObj = mock.chats.find(chat => chat.id === mock.activeChatId);
+  const activeAgentId = activeChatObj && activeChatObj.projectId === null ? activeChatObj.agentId : null;
 
   return (
     <nav aria-label="Workspace navigation" data-sidebar-redesign="true">
@@ -733,7 +722,7 @@ export function SidebarMockContent() {
                     chats={projectChats}
                     agentsById={agentsById}
                     activeChatId={mock.activeChatId}
-                    showAgentAvatar={false}
+                    showAgentAvatar
                     scenario={mock.scenario}
                     onNewChat={() => sidebarMockActions.createChatInProject(project.id)}
                   />
@@ -760,7 +749,7 @@ export function SidebarMockContent() {
                 <div className="sidebar-redesign-agent-divider">
                   <div className="sidebar-redesign-sub-header">Agent chats</div>
                   {mock.agents.map(agent => {
-                    const directChats = filteredChats.filter(chat => chat.agentId === agent.id);
+                    const directChats = agentChats.filter(chat => chat.agentId === agent.id);
                     if (directChats.length === 0) return null;
                     const isActiveAgent = activeAgentId === agent.id;
                     return (
@@ -889,12 +878,12 @@ export function SidebarMockPage() {
                 , and <em>In one list</em>, change sort order, or toggle archived chats.
               </li>
               <li>
-                Hover any chat row to reveal <strong>More (…)</strong>, <strong>Archive</strong>, and{' '}
-                <strong>Pin</strong> — no Fork action, full Pin &amp; Rename support.
+                Hover any chat row to reveal <strong>More (…)</strong> and <strong>Pin</strong> — with Rename, Open in
+                new tab, and Archive inside the More menu.
               </li>
               <li>
-                Check <strong>Agent chats</strong> for direct 1-on-1 conversations with Research assistant, PR reviewer,
-                and Customer success.
+                Agent chats can live inside projects (with their agent avatar) or under <strong>Agent chats</strong> for
+                direct 1-on-1 conversations.
               </li>
             </ul>
           </div>

@@ -236,11 +236,7 @@ function RealChatRow({
                   <CopyIcon size="sm" aria-hidden="true" />
                   Copy chat ID
                 </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    window.open(href, '_blank', 'noopener,noreferrer');
-                  }}
-                >
+                <DropdownMenuItem render={<a href={href} target="_blank" rel="noopener noreferrer" />}>
                   <ExternalLinkIcon size="sm" aria-hidden="true" />
                   Open in new tab
                 </DropdownMenuItem>
@@ -261,19 +257,6 @@ function RealChatRow({
           </DropdownMenu>
         </span>
         <span className="sidebar-redesign-chat-quick">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={chat.archived ? `Unarchive ${chat.title}` : `Archive ${chat.title}`}
-            title={chat.archived ? 'Unarchive chat' : 'Archive chat'}
-            onClick={() => onArchive(chat)}
-          >
-            {chat.archived ? (
-              <ArchiveUpIcon size="md" aria-hidden="true" />
-            ) : (
-              <ArchiveIcon size="md" aria-hidden="true" />
-            )}
-          </Button>
           <Button
             variant="ghost"
             size="icon-sm"
@@ -511,9 +494,9 @@ export function WorkspaceSidebarContent({
 
   const loading = activeChatsRead.state.kind === 'loading' || projectsRead.state.kind === 'loading';
   const defaultChats = filteredChats.filter(chat => !chat.projectId && !chat.agentId);
-  const agentChats = filteredChats.filter(chat => Boolean(chat.agentId));
+  const agentChats = filteredChats.filter(chat => Boolean(chat.agentId) && !chat.projectId);
   const activeChat = allChats.find(chat => pathname === chatHref(workspaceSlug, chat));
-  const activeAgentId = activeChat?.agentId ?? null;
+  const activeAgentId = activeChat && !activeChat.projectId ? (activeChat.agentId ?? null) : null;
 
   return (
     <nav aria-label="Workspace navigation" data-record-links data-sidebar-redesign="true">
@@ -727,7 +710,7 @@ export function WorkspaceSidebarContent({
                     workspaceSlug={workspaceSlug}
                     agentNames={agentNames}
                     pathname={pathname}
-                    showAgentAvatar={false}
+                    showAgentAvatar
                     onNewChat={() => {
                       setOpenMobile(false);
                       void navigate({

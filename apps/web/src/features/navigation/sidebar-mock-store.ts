@@ -27,13 +27,21 @@ export interface SidebarMockState {
   scenario: MockScenario;
 }
 
+function initialChatFromUrl() {
+  if (typeof window === 'undefined') return null;
+  const chatId = new URLSearchParams(window.location.search).get('chat');
+  if (!chatId) return null;
+  return initialChats.find(chat => chat.id === chatId) ?? null;
+}
+
 function createInitialState(): SidebarMockState {
+  const fromUrl = initialChatFromUrl();
   return {
     projects: initialProjects.map(project => ({ ...project })),
     agents: initialAgents.map(agent => ({ ...agent })),
     chats: initialChats.map(chat => ({ ...chat })),
-    activeChatId: 'chat-new-q4',
-    activeProjectId: 'proj-q4',
+    activeChatId: fromUrl?.id ?? 'chat-new-q4',
+    activeProjectId: fromUrl ? fromUrl.projectId : 'proj-q4',
     groupBy: 'project',
     orderBy: 'updated',
     archiveFilter: 'hide-archived',
