@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   classifyEmailDomain,
+  detectRecurringChatPatterns,
   extractRememberedPreferences,
   inferCoachDirection,
   starterCollapsedFingerprint,
@@ -604,4 +605,80 @@ test('living workspace ops signals prioritize failing workflows, stalled knowled
   );
   assert.ok(!alreadyBridged.cards.some(card => card.id === 'ops-bridge-github-slack'));
   assert.ok(alreadyBridged.cards.some(card => card.id === 'ops-bridge-gmail-slack'));
+});
+
+test('chat-to-automation graduation clusters recurring private prompts across chats and suppresses covered patterns', () => {
+  const prompts = [
+    {
+      conversationId: 'c1',
+      text: 'Can you summarize overdue customer invoices and flag late accounts?',
+      createdAt: '2026-12-01T09:00:00.000Z',
+    },
+    {
+      conversationId: 'c2',
+      text: 'Please summarize overdue customer invoices and highlight late accounts',
+      createdAt: '2026-12-04T09:00:00.000Z',
+    },
+    {
+      conversationId: 'c3',
+      text: 'Hey Bud, summarize overdue customer invoices for late accounts',
+      createdAt: '2026-12-09T09:00:00.000Z',
+    },
+    {
+      conversationId: 'single-chat',
+      text: 'Compare enterprise pricing tiers across our competitors',
+      createdAt: '2026-12-10T10:00:00.000Z',
+    },
+    {
+      conversationId: 'single-chat',
+      text: 'Compare enterprise pricing tiers across our competitors again',
+      createdAt: '2026-12-10T10:05:00.000Z',
+    },
+    {
+      conversationId: 'single-chat',
+      text: 'Compare enterprise pricing tiers across our competitors in detail',
+      createdAt: '2026-12-10T10:10:00.000Z',
+    },
+  ];
+
+  const patterns = detectRecurringChatPatterns(prompts);
+  assert.equal(patterns.length, 1);
+  assert.equal(patterns[0]?.promptCount, 3);
+  assert.equal(patterns[0]?.conversationCount, 3);
+  assert.equal(patterns[0]?.suggestedKind, 'workflow');
+
+  const state = synthesizeCoachState(
+    baseInput({
+      hasSlack: true,
+      hasKnowledge: true,
+      hasTeammates: true,
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+      recentChatPrompts: prompts,
+    }),
+  );
+  const graduationCard = state.cards.find(card => card.category === 'graduation');
+  assert.ok(graduationCard);
+  assert.equal(graduationCard.evidence, 'Asked 3× across 3 chats');
+  assert.equal(graduationCard.visual, 'workflow');
+  assert.equal(graduationCard.ctaLabel, 'Turn into workflow');
+  assert.equal(graduationCard.choices?.[0]?.id, 'graduate-workflow');
+
+  const alreadyAutomated = synthesizeCoachState(
+    baseInput({
+      hasSlack: true,
+      hasKnowledge: true,
+      hasTeammates: true,
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+      recentChatPrompts: prompts,
+      workflows: [
+        {
+          id: '99999999-9999-4999-8999-999999999999',
+          name: 'Overdue Customer Invoices Digest',
+          latestRunStatus: 'completed',
+          failedRuns7d: 0,
+        },
+      ],
+    }),
+  );
+  assert.ok(!alreadyAutomated.cards.some(card => card.category === 'graduation'));
 });

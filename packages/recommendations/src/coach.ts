@@ -98,6 +98,23 @@ export type CoachStalledKnowledgeSnapshot = {
   count: number;
 };
 
+export type CoachChatPromptSnapshot = {
+  conversationId: string;
+  text: string;
+  createdAt: string;
+};
+
+export type CoachRecurringChatPattern = {
+  key: string;
+  topicLabel: string;
+  samplePrompt: string;
+  sharedTokens: string[];
+  promptCount: number;
+  conversationCount: number;
+  dayCount: number;
+  suggestedKind: 'workflow' | 'table' | 'agent';
+};
+
 export type CoachSynthesisInput = {
   signals: CoachSignals;
   bubblesEnabled: boolean;
@@ -118,6 +135,7 @@ export type CoachSynthesisInput = {
   tables: readonly CoachTableSnapshot[];
   workflows: readonly CoachWorkflowSnapshot[];
   stalledKnowledgeSources?: readonly CoachStalledKnowledgeSnapshot[];
+  recentChatPrompts?: readonly CoachChatPromptSnapshot[];
   savedRecommendations: readonly Recommendation[];
   recommendationsStatus?: CoachRecommendationStatus;
   lastUpdatedAt?: string | null;
@@ -1228,6 +1246,386 @@ function buildLivingOpsCards(
   return { attention, bridges: bridges.slice(0, 2) };
 }
 
+const chatStopWords = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'that',
+  'this',
+  'what',
+  'when',
+  'where',
+  'which',
+  'have',
+  'has',
+  'had',
+  'are',
+  'was',
+  'were',
+  'been',
+  'will',
+  'would',
+  'could',
+  'should',
+  'can',
+  'please',
+  'help',
+  'bud',
+  'hey',
+  'give',
+  'show',
+  'tell',
+  'make',
+  'get',
+  'put',
+  'let',
+  'you',
+  'your',
+  'our',
+  'their',
+  'all',
+  'any',
+  'some',
+  'into',
+  'about',
+  'over',
+  'after',
+  'before',
+  'today',
+  'yesterday',
+  'tomorrow',
+  'morning',
+  'afternoon',
+  'evening',
+  'last',
+  'next',
+  'past',
+  'recent',
+  'new',
+  'current',
+  'latest',
+  'now',
+  'just',
+  'also',
+  'need',
+  'want',
+  'like',
+  'anything',
+  'something',
+  'everything',
+  'there',
+  'here',
+  'them',
+  'they',
+  'than',
+  'then',
+  'into',
+  'onto',
+  'each',
+  'more',
+  'most',
+  'only',
+  'still',
+]);
+
+const chatIgnorePattern =
+  /^(hi|hello|hey|thanks|thank you|ok|okay|yes|no|sure|looks good|approve|proceed|done)[!.?\s]*$/i;
+const chatFillerPrefixPattern =
+  /^(?:(?:hey|hi)\s+bud[,:\s]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:help\s+me\s+)?(?:give\s+me\s+|show\s+me\s+|tell\s+me\s+|check\s+if\s+)?/i;
+
+function stemChatToken(token: string): string {
+  if (token.length > 4 && token.endsWith('ies')) return `${token.slice(0, -3)}y`;
+  if (
+    token.length > 4 &&
+    token.endsWith('s') &&
+    !token.endsWith('ss') &&
+    !token.endsWith('us') &&
+    !token.endsWith('is')
+  ) {
+    return token.slice(0, -1);
+  }
+  return token;
+}
+
+function extractChatTokens(text: string): string[] {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[^a-z0-9\s-]/g, ' ');
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of cleaned.split(/\s+/)) {
+    const normalized = raw.replace(/^-+|-+$/g, '');
+    if (normalized.length < 3 || /^\d+$/.test(normalized)) continue;
+    const stemmed = stemChatToken(normalized);
+    if (stemmed.length < 3 || chatStopWords.has(stemmed) || chatStopWords.has(normalized)) continue;
+    if (!seen.has(stemmed)) {
+      seen.add(stemmed);
+      tokens.push(stemmed);
+    }
+  }
+  return tokens;
+}
+
+function deriveChatTopicLabel(samplePrompt: string): string {
+  const singleLine = samplePrompt.replace(/\s+/g, ' ').trim();
+  const stripped = singleLine
+    .replace(chatFillerPrefixPattern, '')
+    .replace(/[?!.\s]+$/, '')
+    .trim();
+  const candidate = stripped.length >= 8 ? stripped : singleLine.replace(/[?!.\s]+$/, '').trim();
+  const capped = truncateInline(candidate, 52);
+  return capped ? capped.charAt(0).toUpperCase() + capped.slice(1) : 'Recurring task';
+}
+
+function inferGraduationKind(corpus: string): 'workflow' | 'table' | 'agent' {
+  if (/\b(track|tracker|table|log|spreadsheet|crm|pipeline|inventory|list of|rows?|columns?)\b/i.test(corpus)) {
+    return 'table';
+  }
+  if (/\b(draft|reply|respond|triage|review|write|research|monitor|answer)\b/i.test(corpus)) {
+    return 'agent';
+  }
+  return 'workflow';
+}
+
+export function detectRecurringChatPatterns(prompts: readonly CoachChatPromptSnapshot[]): CoachRecurringChatPattern[] {
+  type ParsedPrompt = {
+    conversationId: string;
+    text: string;
+    dayKey: string;
+    timestamp: number;
+    tokens: string[];
+    tokenSet: Set<string>;
+  };
+
+  const parsed: ParsedPrompt[] = [];
+  for (const item of prompts) {
+    const text = item.text.replace(/\s+/g, ' ').trim();
+    if (text.length < 18 || chatIgnorePattern.test(text)) continue;
+    const tokens = extractChatTokens(text);
+    if (tokens.length < 3) continue;
+    const timestamp = Date.parse(item.createdAt);
+    const dayKey = Number.isNaN(timestamp)
+      ? item.createdAt.slice(0, 10)
+      : new Date(timestamp).toISOString().slice(0, 10);
+    parsed.push({
+      conversationId: item.conversationId,
+      text,
+      dayKey,
+      timestamp: Number.isNaN(timestamp) ? 0 : timestamp,
+      tokens,
+      tokenSet: new Set(tokens),
+    });
+  }
+
+  parsed.sort((a, b) => b.timestamp - a.timestamp);
+
+  type Cluster = {
+    items: ParsedPrompt[];
+    tokenCounts: Map<string, number>;
+    conversations: Set<string>;
+    days: Set<string>;
+  };
+
+  const clusters: Cluster[] = [];
+
+  for (const item of parsed) {
+    let bestCluster: Cluster | null = null;
+    let bestScore = 0;
+
+    for (const cluster of clusters) {
+      const anchor = cluster.items[0]!;
+      let shared = 0;
+      for (const token of item.tokenSet) {
+        if (
+          anchor.tokenSet.has(token) ||
+          (cluster.tokenCounts.get(token) ?? 0) >= Math.ceil(cluster.items.length / 2)
+        ) {
+          shared += 1;
+        }
+      }
+      const union = new Set([...anchor.tokens, ...item.tokens]).size;
+      const jaccard = union > 0 ? shared / union : 0;
+      if ((jaccard >= 0.4 || shared >= 3) && jaccard > bestScore) {
+        bestScore = jaccard;
+        bestCluster = cluster;
+      }
+    }
+
+    if (bestCluster) {
+      bestCluster.items.push(item);
+      bestCluster.conversations.add(item.conversationId);
+      bestCluster.days.add(item.dayKey);
+      for (const token of item.tokens) {
+        bestCluster.tokenCounts.set(token, (bestCluster.tokenCounts.get(token) ?? 0) + 1);
+      }
+    } else {
+      const tokenCounts = new Map<string, number>();
+      for (const token of item.tokens) tokenCounts.set(token, 1);
+      clusters.push({
+        items: [item],
+        tokenCounts,
+        conversations: new Set([item.conversationId]),
+        days: new Set([item.dayKey]),
+      });
+    }
+  }
+
+  const patterns: (CoachRecurringChatPattern & { latestTimestamp: number })[] = [];
+
+  for (const cluster of clusters) {
+    const promptCount = cluster.items.length;
+    const conversationCount = cluster.conversations.size;
+    const dayCount = cluster.days.size;
+    if (conversationCount < 2 || promptCount < 2) continue;
+    if (promptCount < 3 && dayCount < 2) continue;
+
+    const sharedTokens = [...cluster.tokenCounts.entries()]
+      .filter(([, count]) => count >= 2)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 6)
+      .map(([token]) => token);
+    if (sharedTokens.length < 2) continue;
+
+    const latest = cluster.items[0]!;
+    const corpus = cluster.items.map(entry => entry.text).join('\n');
+    const suggestedKind = inferGraduationKind(corpus);
+    const key = hash(sharedTokens.slice(0, 4).sort()).slice(0, 16);
+
+    patterns.push({
+      key,
+      topicLabel: deriveChatTopicLabel(latest.text),
+      samplePrompt: truncateInline(latest.text, 160),
+      sharedTokens,
+      promptCount,
+      conversationCount,
+      dayCount,
+      suggestedKind,
+      latestTimestamp: latest.timestamp,
+    });
+  }
+
+  return patterns
+    .sort(
+      (a, b) =>
+        b.promptCount - a.promptCount ||
+        b.conversationCount - a.conversationCount ||
+        b.latestTimestamp - a.latestTimestamp,
+    )
+    .slice(0, 2)
+    .map(({ latestTimestamp: _latest, ...pattern }) => pattern);
+}
+
+function buildGraduationCards(input: CoachSynthesisInput, customAgents: readonly CoachAgentSnapshot[]): CoachCard[] {
+  const patterns = detectRecurringChatPatterns(input.recentChatPrompts ?? []);
+  if (patterns.length === 0) return [];
+
+  const existingTokens = [
+    ...input.workflows.map(workflow => new Set(extractChatTokens(`${workflow.name} ${workflow.definitionText ?? ''}`))),
+    ...input.tables.map(tbl => new Set(extractChatTokens(tbl.name))),
+    ...customAgents.map(agent => new Set(extractChatTokens(`${agent.name} ${agent.instructions}`))),
+  ];
+
+  const cards: CoachCard[] = [];
+  for (const pattern of patterns) {
+    const alreadyCovered = existingTokens.some(tokenSet => {
+      let overlap = 0;
+      for (const token of pattern.sharedTokens) {
+        if (tokenSet.has(token)) overlap += 1;
+      }
+      return overlap >= 2;
+    });
+    if (alreadyCovered) continue;
+
+    const brands: CoachBrand[] = [];
+    const corpus = `${pattern.samplePrompt} ${pattern.sharedTokens.join(' ')}`;
+    if (input.hasGitHub && /\b(github|prs?|pull request|repo|issue|commit)\b/i.test(corpus)) brands.push('github');
+    if (input.hasSlack && /\b(slack|channel|digest|standup)\b/i.test(corpus)) brands.push('slack');
+    if (input.google.gmail && /\b(gmail|email|inbox|thread|reply)\b/i.test(corpus)) brands.push('gmail');
+    if (input.google.calendar && /\b(calendar|meeting|schedule|agenda)\b/i.test(corpus)) brands.push('google-calendar');
+
+    const workflowChoice: CoachChoice = {
+      id: 'graduate-workflow',
+      label: 'Turn into a recurring workflow',
+      description: 'Run automatically on a schedule and deliver updates for your review.',
+      visual: 'workflow',
+      brands: brands.slice(0, 3),
+      action: {
+        kind: 'prompt',
+        prompt: `I've asked you about "${pattern.samplePrompt}" ${pattern.promptCount} times recently. Turn this into a recurring workflow with a clear trigger, steps, and output, and let me review the setup before activating it.`,
+      },
+    };
+    const tableChoice: CoachChoice = {
+      id: 'graduate-table',
+      label: 'Turn into a structured table',
+      description: 'Track items, owners, and status cleanly across sessions.',
+      visual: 'table',
+      action: {
+        kind: 'prompt',
+        prompt: `I've repeatedly asked about "${pattern.samplePrompt}" (${pattern.promptCount} times). Design a structured TulipFarm table with the right columns and views to track this ongoing work, and let me review the schema first.`,
+      },
+    };
+    const agentChoice: CoachChoice = {
+      id: 'graduate-agent',
+      label: 'Turn into a dedicated agent',
+      description: 'Give a specialist assistant clear instructions and bounded access.',
+      visual: 'agent',
+      brands: brands.slice(0, 3),
+      action: {
+        kind: 'prompt',
+        prompt: `I've asked about "${pattern.samplePrompt}" ${pattern.promptCount} times across recent chats. Create a focused agent with clear instructions for this recurring job and ask for my approval before saving.`,
+      },
+    };
+
+    const choices =
+      pattern.suggestedKind === 'table'
+        ? [tableChoice, workflowChoice, agentChoice]
+        : pattern.suggestedKind === 'agent'
+          ? [agentChoice, workflowChoice, tableChoice]
+          : [workflowChoice, tableChoice, agentChoice];
+
+    const titlePrefix =
+      pattern.suggestedKind === 'table'
+        ? 'Track in a table: '
+        : pattern.suggestedKind === 'agent'
+          ? 'Create an agent for: '
+          : 'Automate: ';
+    const ctaLabel =
+      pattern.suggestedKind === 'table'
+        ? 'Turn into table'
+        : pattern.suggestedKind === 'agent'
+          ? 'Turn into agent'
+          : 'Turn into workflow';
+
+    cards.push(
+      makeCard({
+        id: `graduate-${pattern.key}`.slice(0, 100),
+        kind: 'action',
+        category: 'graduation',
+        evidence: `Asked ${pattern.promptCount}× across ${pattern.conversationCount} chats`,
+        title: `${titlePrefix}${truncateInline(pattern.topicLabel, 120 - titlePrefix.length)}`,
+        description: truncateInline(
+          `You asked Bud about this ${pattern.promptCount} times across ${pattern.conversationCount} chats. Turn it into a reusable ${pattern.suggestedKind} so it runs for you.`,
+          220,
+        ),
+        visual: pattern.suggestedKind,
+        brands: brands.slice(0, 3),
+        ctaLabel,
+        choices,
+        facts: {
+          patternKey: pattern.key,
+          suggestedKind: pattern.suggestedKind,
+          countBucket: pattern.promptCount >= 5 ? '5+' : String(pattern.promptCount),
+        },
+      }),
+    );
+  }
+
+  return cards;
+}
+
 function buildOngoingCandidates(
   input: CoachSynthesisInput,
   direction: CoachDirection | null,
@@ -1238,8 +1636,10 @@ function buildOngoingCandidates(
   const rememberedTopics = new Set(remembered.map(item => item.topic));
   const anyGoogle = input.google.gmail || input.google.calendar || input.google.drive;
   const livingOps = buildLivingOpsCards(input, customAgents);
+  const graduationCards = buildGraduationCards(input, customAgents);
 
   candidates.push(...livingOps.attention);
+  candidates.push(...graduationCards);
 
   const unwiredAgents = [
     ...customAgents.filter(agent => ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding),
@@ -2207,6 +2607,45 @@ export async function readCoachState(
       ).rows,
     );
 
+  const recentChatPromptRows = z
+    .array(
+      z.object({
+        conversation_id: z.uuid(),
+        text: z.string(),
+        created_at: z.date(),
+      }),
+    )
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT c.id AS conversation_id,
+            left(p.text, 400) AS text,
+            m.created_at
+          FROM ${table('tf_conversations')} c
+          JOIN ${table('tf_conversation_messages')} m ON m.conversation_id=c.id
+          JOIN LATERAL (
+            SELECT string_agg(part.text, ' ' ORDER BY part.ordinal) AS text
+            FROM ${table('tf_conversation_parts')} part
+            WHERE part.conversation_id=m.conversation_id
+              AND part.message_id=m.id
+              AND part.kind='text'
+              AND part.text IS NOT NULL
+          ) p ON true
+          WHERE c.owner_membership_id=$1
+            AND m.membership_id=$1
+            AND m.author_kind='human'
+            AND c.deleted_at IS NULL
+            AND c.archived_at IS NULL
+            AND m.created_at >= now() - interval '30 days'
+            AND p.text IS NOT NULL
+            AND length(trim(p.text)) >= 18
+          ORDER BY m.created_at DESC
+          LIMIT 80`,
+          [actor.membershipId],
+        )
+      ).rows,
+    );
+
   const memory = await readPersonalMemory(tx, actor).catch((error: unknown) => {
     if (error instanceof PersonalMemoryUnavailable) return undefined;
     throw error;
@@ -2272,6 +2711,11 @@ export async function readCoachState(
       provider: row.provider,
       state: row.state,
       count: row.source_count,
+    })),
+    recentChatPrompts: recentChatPromptRows.map(row => ({
+      conversationId: row.conversation_id,
+      text: row.text,
+      createdAt: row.created_at.toISOString(),
     })),
     savedRecommendations,
     recommendationsStatus: saved.status,

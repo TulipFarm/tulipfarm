@@ -344,6 +344,13 @@ function HubCoachCard({
             </span>
           )}
           <div className="min-w-0 flex-1">
+            {card.evidence && (
+              <div className="mb-1.5">
+                <Badge variant={card.category === 'graduation' ? 'info' : 'secondary'} size="chip">
+                  {card.evidence}
+                </Badge>
+              </div>
+            )}
             <h3 className="text-sm leading-snug font-semibold text-foreground">{card.title}</h3>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{card.description}</p>
           </div>
@@ -593,7 +600,8 @@ export function WorkspaceHelloPage() {
   const questions = data ? data.cards.filter(card => card.kind === 'question') : [];
   const actions = data ? data.cards.filter(card => card.kind === 'action') : [];
   const attentionCards = actions.filter(card => card.category === 'attention');
-  const recommendedCards = actions.filter(card => card.category !== 'attention');
+  const graduationCards = actions.filter(card => card.category === 'graduation');
+  const recommendedCards = actions.filter(card => card.category !== 'attention' && card.category !== 'graduation');
   const dismissed = data ? data.dismissed : [];
   const remembered = data ? data.remembered : [];
   const briefing = data ? data.briefing : null;
@@ -782,6 +790,34 @@ export function WorkspaceHelloPage() {
                 </div>
                 <div className="grid auto-rows-fr gap-4 md:grid-cols-2 xl:grid-cols-3">
                   {attentionCards.map(card => (
+                    <HubCoachCard
+                      key={card.fingerprint}
+                      workspaceId={workspace.id}
+                      card={card}
+                      busy={busy}
+                      onDirectAction={execute}
+                      onSelectChoice={handleChoice}
+                      onDismiss={() => void coach.dismiss(card.fingerprint, card.id, { pauseSidebar: false })}
+                      onRefresh={coach.refresh}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {graduationCards.length > 0 && (
+              <section aria-label="Ready to automate" className="flex flex-col gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="flex size-5 items-center justify-center text-primary-text">
+                    <SparklesIcon size="sm" aria-hidden="true" />
+                  </span>
+                  <h2 className="text-base font-semibold text-foreground">Ready to automate</h2>
+                  <Badge variant="info" size="chip">
+                    {graduationCards.length}
+                  </Badge>
+                </div>
+                <div className="grid auto-rows-fr gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {graduationCards.map(card => (
                     <HubCoachCard
                       key={card.fingerprint}
                       workspaceId={workspace.id}

@@ -254,6 +254,13 @@ function OngoingCoachCard({
                 </Badge>
               </div>
             )}
+            {card.category === 'graduation' && (
+              <div>
+                <Badge variant="info" size="chip">
+                  {card.evidence ?? 'Ready to automate'}
+                </Badge>
+              </div>
+            )}
             <span className="line-clamp-2 text-xs leading-snug font-semibold text-foreground">{card.title}</span>
           </div>
         </div>
