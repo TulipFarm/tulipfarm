@@ -229,9 +229,10 @@ test(
       assert.ok(Math.abs(press.x - 640) <= 2 && Math.abs(press.y - 400) <= 2, JSON.stringify(press));
 
       await page.keyboard.type('orchids are lovely', { delay: 5 });
-      await expectInputs(live.inputs, 2 + 2 * 'orchids are lovely'.length);
-      const typed = live.inputs.filter(input => input.type === 'key' && input.event === 'keyDown');
+      await expectTypedText(live.inputs, 'orchids are lovely');
+      const typed = live.inputs.filter(input => input.type === 'text');
       assert.equal(typed.map(input => input.text).join(''), 'orchids are lovely');
+      assert.ok(typed.length < 'orchids are lovely'.length, `expected coalesced text inputs, got ${typed.length}`);
       assert.ok(live.inputRequests < 12, `typing took ${live.inputRequests} requests`);
       assert.equal(await page.getByText('Couldn’t reach the browser. Check your connection.').count(), 0);
       assert.equal(await page.getByRole('dialog').count(), 0, 'no save prompt without a sign-in');
@@ -588,4 +589,15 @@ async function expectInputs(inputs, count) {
   const deadline = Date.now() + 5000;
   while (inputs.length < count && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(inputs.length, count, JSON.stringify(inputs));
+}
+
+async function expectTypedText(inputs, expected) {
+  const deadline = Date.now() + 5000;
+  const joined = () =>
+    inputs
+      .filter(input => input.type === 'text')
+      .map(input => input.text)
+      .join('');
+  while (joined() !== expected && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(joined(), expected, JSON.stringify(inputs));
 }
