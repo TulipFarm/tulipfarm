@@ -1,18 +1,7 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState } from 'react';
 import { GlobeIcon, MoreIcon } from '@tulipfarm/icons';
-import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogTitle,
-} from '@tulipfarm/sprout/alert-dialog';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@tulipfarm/sprout/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,9 +19,9 @@ import { workspaceRoute } from '@/router';
 import { useFeatureScope } from '@/lib/query';
 import { useOwnMembership } from '@/features/governance/queries';
 import { describedBy, Labelled } from '@/features/secrets/fields';
-import { GrantsEditor, type People } from '@/features/secrets/grants-editor';
+import { type People } from '@/features/secrets/grants-editor';
 import { useMemberDirectory } from '@/features/secrets/queries';
-import type { SecretGrant } from '@/features/secrets/contracts';
+import { ConfirmDeleteDialog, DialogForm, FormDialog, GrantsSharingDialog } from '@/features/secrets/resource-dialogs';
 import {
   browserLoginErrorMessage,
   useBrowserLoginChanges,
@@ -185,65 +174,6 @@ function useChange(close: () => void) {
   };
 }
 
-function FormDialog({
-  title,
-  description,
-  close,
-  submitLabel,
-  sending,
-  error,
-  onSubmit,
-  children,
-}: {
-  title: string;
-  description?: string;
-  close: () => void;
-  submitLabel: string;
-  sending: boolean;
-  error: string | null;
-  onSubmit: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <Dialog
-      open
-      onOpenChange={open => {
-        if (!open && !sending) close();
-      }}
-    >
-      <DialogContent size="form">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          {description && <DialogDescription>{description}</DialogDescription>}
-        </DialogHeader>
-        <form
-          className="min-h-0 space-y-4 overflow-y-auto"
-          noValidate
-          onSubmit={event => {
-            event.preventDefault();
-            onSubmit();
-          }}
-        >
-          {children}
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="ghost" disabled={sending} onClick={close}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={sending} aria-busy={sending}>
-              {sending ? 'Saving…' : submitLabel}
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function RenameDialog({
   workspaceId,
   login,
@@ -260,32 +190,33 @@ function RenameDialog({
   const [checked, setChecked] = useState(false);
   const nameError = checked && !name.trim() ? 'Enter a name.' : null;
   return (
-    <FormDialog
-      title={`Rename ${login.name}`}
-      close={close}
-      submitLabel="Save"
-      sending={change.sending}
-      error={change.error}
-      onSubmit={() => {
-        setChecked(true);
-        if (name.trim()) void change.run(() => api.rename(login.id, name.trim()));
-      }}
-    >
-      <Labelled id={`${id}-name`} label="Name" error={nameError}>
-        <Input
-          id={`${id}-name`}
-          value={name}
-          maxLength={80}
-          autoComplete="off"
-          aria-invalid={!!nameError}
-          aria-describedby={describedBy(`${id}-name`, null, nameError)}
-          disabled={change.sending}
-          onChange={event => {
-            change.clear();
-            setName(event.target.value);
-          }}
-        />
-      </Labelled>
+    <FormDialog title={`Rename ${login.name}`} close={close} locked={change.sending}>
+      <DialogForm
+        submitLabel="Save"
+        sending={change.sending}
+        error={change.error}
+        close={close}
+        onSubmit={() => {
+          setChecked(true);
+          if (name.trim()) void change.run(() => api.rename(login.id, name.trim()));
+        }}
+      >
+        <Labelled id={`${id}-name`} label="Name" error={nameError}>
+          <Input
+            id={`${id}-name`}
+            value={name}
+            maxLength={80}
+            autoComplete="off"
+            aria-invalid={!!nameError}
+            aria-describedby={describedBy(`${id}-name`, null, nameError)}
+            disabled={change.sending}
+            onChange={event => {
+              change.clear();
+              setName(event.target.value);
+            }}
+          />
+        </Labelled>
+      </DialogForm>
     </FormDialog>
   );
 }
@@ -303,33 +234,25 @@ function SharingDialog({
 }) {
   const api = useBrowserLoginsApi(workspaceId);
   const change = useChange(close);
-  const [grants, setGrants] = useState<SecretGrant[]>(login.grants);
   return (
-    <FormDialog
-      title={`Who can use ${login.name}`}
-      close={close}
-      submitLabel="Save"
+    <GrantsSharingDialog
+      workspaceId={workspaceId}
+      name={login.name}
+      initialGrants={login.grants}
+      owner={login.ownerMembershipId}
+      people={people}
+      description={`Their agents act on ${login.site} with this account.`}
+      roles={{
+        use: { label: 'Can use', hint: 'In their chats' },
+        manage: { label: 'Can manage', hint: 'Also rename, share or delete it' },
+      }}
       sending={change.sending}
       error={change.error}
-      onSubmit={() => void change.run(() => api.share(login.id, grants))}
-    >
-      <GrantsEditor
-        workspaceId={workspaceId}
-        value={grants}
-        owner={login.ownerMembershipId}
-        people={people}
-        disabled={change.sending}
-        description={`Their agents act on ${login.site} with this account.`}
-        roles={{
-          use: { label: 'Can use', hint: 'In their chats' },
-          manage: { label: 'Can manage', hint: 'Also rename, share or delete it' },
-        }}
-        onChange={next => {
-          change.clear();
-          setGrants(next);
-        }}
-      />
-    </FormDialog>
+      locked={change.sending}
+      onClearError={change.clear}
+      onSave={grants => void change.run(() => api.share(login.id, grants))}
+      close={close}
+    />
   );
 }
 
@@ -345,35 +268,15 @@ function DeleteDialog({
   const api = useBrowserLoginsApi(workspaceId);
   const change = useChange(close);
   return (
-    <AlertDialog
-      open
-      onOpenChange={open => {
-        if (!open && !change.sending) close();
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogTitle>Delete {login.name}?</AlertDialogTitle>
-        <AlertDialogDescription>
-          It’s removed for everyone it’s shared with. Browsers already signed in with it stay signed in until they
-          close.
-        </AlertDialogDescription>
-        {change.error && (
-          <Alert variant="destructive">
-            <AlertDescription>{change.error}</AlertDescription>
-          </Alert>
-        )}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={change.sending}>Keep login</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            disabled={change.sending}
-            aria-busy={change.sending}
-            onClick={() => void change.run(() => api.remove(login.id))}
-          >
-            {change.sending ? 'Deleting…' : 'Delete login'}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <ConfirmDeleteDialog
+      title={`Delete ${login.name}?`}
+      description="It’s removed for everyone it’s shared with. Browsers already signed in with it stay signed in until they close."
+      cancelLabel="Keep login"
+      confirmLabel="Delete login"
+      sending={change.sending}
+      error={change.error}
+      onConfirm={() => void change.run(() => api.remove(login.id))}
+      close={close}
+    />
   );
 }

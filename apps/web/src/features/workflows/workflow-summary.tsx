@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { formatWorkflowTime } from './format-time';
 import {
   CalendarClockIcon,
   ChevronRightIcon,
@@ -117,9 +118,8 @@ export function StatusLine({ state }: { state: WorkflowState }) {
   );
 }
 
-const formatTime = (value: string) =>
-  new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const nextRun = (workflow: Workflow) => (workflow.nextRunAt ? `Next run ${formatTime(workflow.nextRunAt)}` : undefined);
+const nextRun = (workflow: Workflow) =>
+  workflow.nextRunAt ? `Next run ${formatWorkflowTime(workflow.nextRunAt)}` : undefined;
 const sponsorSource: Partial<Record<TriggerKind, string>> = {
   record: 'to read the table a record trigger watches',
   row: 'to read the table a row trigger watches',
@@ -155,7 +155,8 @@ export const disabledReasons: Record<
   },
 };
 export function workflowState(workflow: Workflow): WorkflowState {
-  if (workflow.archivedAt) return { mark: 'stopped', label: 'Archived', detail: formatTime(workflow.archivedAt) };
+  if (workflow.archivedAt)
+    return { mark: 'stopped', label: 'Archived', detail: formatWorkflowTime(workflow.archivedAt) };
   if (workflow.enabled && workflow.activeRevision !== workflow.revision)
     return { mark: 'warning', label: 'Saved changes not active', detail: nextRun(workflow) };
   if (workflow.enabled) return { mark: 'success', label: 'Active', detail: nextRun(workflow) };

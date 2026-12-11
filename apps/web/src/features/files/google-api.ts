@@ -296,15 +296,7 @@ export function googleOwner(file: GoogleFileMetadata) {
   return owner.me ? 'You' : owner.displayName || owner.emailAddress || 'Another owner';
 }
 
-export function sheetColumn(index: number): string {
-  let name = '';
-  while (index > 0) {
-    index--;
-    name = String.fromCharCode(65 + (index % 26)) + name;
-    index = Math.floor(index / 26);
-  }
-  return name;
-}
+export { sheetColumn } from '@tulipfarm/google-workspace/public-contracts';
 
 export const readTime = (at: number) =>
   new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(at);

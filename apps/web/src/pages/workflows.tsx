@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { formatWorkflowTime } from '@/features/workflows/format-time';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { AddIcon, BranchIcon, RefreshIcon } from '@tulipfarm/icons';
 import { z } from 'zod';
@@ -1440,9 +1441,7 @@ const runSourceLabel = {
   record: 'Started by record date',
   row: 'Started by row change',
 } as const;
-function formatTime(value: string) {
-  return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-}
+const formatTime = (value: string) => formatWorkflowTime(value);
 function formatDuration(startedAt: string, finishedAt: string) {
   const seconds = Math.max(0, Math.round((Date.parse(finishedAt) - Date.parse(startedAt)) / 1000));
   if (seconds < 60) return `${seconds} sec`;
