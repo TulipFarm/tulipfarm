@@ -79,6 +79,25 @@ export type CoachEntitySnapshot = {
   name: string;
 };
 
+export type CoachTableSnapshot = CoachEntitySnapshot & {
+  createdAt?: string | null;
+  liveRows?: number;
+  lastUpdatedAt?: string | null;
+};
+
+export type CoachWorkflowSnapshot = CoachEntitySnapshot & {
+  latestRunStatus?: string | null;
+  latestRunError?: string | null;
+  failedRuns7d?: number;
+  definitionText?: string;
+};
+
+export type CoachStalledKnowledgeSnapshot = {
+  provider: 'note' | 'file' | 'google' | 'slack' | 'github' | 'confluence' | 'jira';
+  state: 'paused' | 'disconnected';
+  count: number;
+};
+
 export type CoachSynthesisInput = {
   signals: CoachSignals;
   bubblesEnabled: boolean;
@@ -96,11 +115,13 @@ export type CoachSynthesisInput = {
   activeMemberCount?: number;
   memoryText: string;
   agents: readonly CoachAgentSnapshot[];
-  tables: readonly CoachEntitySnapshot[];
-  workflows: readonly CoachEntitySnapshot[];
+  tables: readonly CoachTableSnapshot[];
+  workflows: readonly CoachWorkflowSnapshot[];
+  stalledKnowledgeSources?: readonly CoachStalledKnowledgeSnapshot[];
   savedRecommendations: readonly Recommendation[];
   recommendationsStatus?: CoachRecommendationStatus;
   lastUpdatedAt?: string | null;
+  now?: Date;
 };
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -910,6 +931,303 @@ function buildStarterSteps(
   return steps.slice(0, 4);
 }
 
+const knowledgeProviderLabels: Record<CoachStalledKnowledgeSnapshot['provider'], string> = {
+  google: 'Google Drive',
+  slack: 'Slack',
+  github: 'GitHub',
+  confluence: 'Confluence',
+  jira: 'Jira',
+  file: 'File',
+  note: 'Note',
+};
+
+const emptyTableMinAgeMs = 24 * 3_600_000;
+const staleTableMinAgeMs = 14 * 24 * 3_600_000;
+
+function truncateInline(value: string, maxLength: number): string {
+  const clean = value.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLength) return clean;
+  return `${clean.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
+}
+
+function buildLivingOpsCards(
+  input: CoachSynthesisInput,
+  customAgents: readonly CoachAgentSnapshot[],
+): { attention: CoachCard[]; bridges: CoachCard[] } {
+  const attention: CoachCard[] = [];
+  const bridges: CoachCard[] = [];
+  const nowMs = (input.now ?? new Date()).getTime();
+
+  const failingWorkflows = input.workflows
+    .filter(
+      workflow =>
+        workflow.latestRunStatus === 'failed' ||
+        workflow.latestRunStatus === 'blocked' ||
+        (workflow.failedRuns7d ?? 0) >= 2,
+    )
+    .slice(0, 2);
+
+  for (const workflow of failingWorkflows) {
+    const failedCount = Math.max(workflow.failedRuns7d ?? 0, 1);
+    const blocked = workflow.latestRunStatus === 'blocked';
+    const errorSnippet = workflow.latestRunError ? truncateInline(workflow.latestRunError, 72) : '';
+    const detail = blocked
+      ? 'Latest run is blocked waiting on access or review.'
+      : failedCount > 1
+        ? `${failedCount} failed runs in the last 7 days${errorSnippet ? ` (${errorSnippet})` : ''}.`
+        : `Latest run failed${errorSnippet ? `: ${errorSnippet}` : ''}.`;
+    const titlePrefix = blocked ? 'Unblock workflow: ' : 'Fix failing workflow: ';
+    attention.push(
+      makeCard({
+        id: `ops-workflow-failed-${workflow.id}`.slice(0, 100),
+        kind: 'action',
+        category: 'attention',
+        title: `${titlePrefix}${truncateInline(workflow.name, 120 - titlePrefix.length)}`,
+        description: truncateInline(`${detail} Inspect the run or ask Bud to diagnose it.`, 220),
+        visual: 'workflow',
+        brands: [],
+        ctaLabel: 'Review workflow',
+        choices: [
+          {
+            id: 'open-failing-workflow',
+            label: `Open ${truncateInline(workflow.name, 65)}`,
+            description: 'Inspect recent runs, trigger setup, and error details.',
+            visual: 'workflow',
+            action: { kind: 'open', destination: 'workflows', entityId: workflow.id },
+          },
+          {
+            id: 'diagnose-failing-workflow',
+            label: 'Diagnose with Bud',
+            description: 'Walk through the failure and propose a concrete fix.',
+            visual: 'agent',
+            action: {
+              kind: 'prompt',
+              prompt: `Help me diagnose why my "${workflow.name}" workflow is ${blocked ? 'blocked' : 'failing'}${errorSnippet ? ` (latest error: "${errorSnippet}")` : ''} and propose a fix I can review.`,
+            },
+          },
+        ],
+        facts: {
+          workflowId: workflow.id,
+          status: workflow.latestRunStatus ?? null,
+          failedRuns7d: failedCount,
+        },
+      }),
+    );
+  }
+
+  for (const source of (input.stalledKnowledgeSources ?? []).slice(0, 2)) {
+    const label = knowledgeProviderLabels[source.provider];
+    const isDisconnected = source.state === 'disconnected';
+    const brands: CoachBrand[] =
+      source.provider === 'google'
+        ? ['google-drive']
+        : source.provider === 'slack'
+          ? ['slack']
+          : source.provider === 'github'
+            ? ['github']
+            : source.provider === 'jira'
+              ? ['jira']
+              : [];
+    const sourcePicker =
+      source.provider === 'google' || source.provider === 'slack' || source.provider === 'github'
+        ? source.provider
+        : undefined;
+    const countText =
+      source.count > 1 ? `${source.count} ${label} knowledge sources are` : `Your ${label} knowledge source is`;
+    attention.push(
+      makeCard({
+        id: `ops-knowledge-${source.provider}-${source.state}`.slice(0, 100),
+        kind: 'action',
+        category: 'attention',
+        title: `${isDisconnected ? 'Reconnect' : 'Resume'} ${label} knowledge`,
+        description: truncateInline(
+          `${countText} ${source.state}, so Bud and agents cannot search recent updates until it is active again.`,
+          220,
+        ),
+        visual: 'knowledge',
+        brands,
+        ctaLabel: isDisconnected ? 'Reconnect source' : 'Review source',
+        action: sourcePicker
+          ? { kind: 'open', destination: 'integrations', sourcePicker }
+          : { kind: 'open', destination: 'knowledge' },
+        facts: { provider: source.provider, state: source.state, count: source.count },
+      }),
+    );
+  }
+
+  let tableAttentionCount = 0;
+  for (const tbl of input.tables) {
+    if (tableAttentionCount >= 2) break;
+    const liveRows = tbl.liveRows;
+    if (liveRows === undefined) continue;
+
+    if (liveRows === 0 && tbl.createdAt) {
+      const createdMs = Date.parse(tbl.createdAt);
+      if (!Number.isNaN(createdMs) && nowMs - createdMs >= emptyTableMinAgeMs) {
+        const prefix = 'Populate empty table: ';
+        attention.push(
+          makeCard({
+            id: `ops-table-empty-${tbl.id}`.slice(0, 100),
+            kind: 'action',
+            category: 'attention',
+            title: `${prefix}${truncateInline(tbl.name, 120 - prefix.length)}`,
+            description: 'This table has no rows yet. Import records from your files or connected tools with Bud.',
+            visual: 'table',
+            brands: [],
+            ctaLabel: 'Add rows',
+            choices: [
+              {
+                id: 'populate-empty-table-bud',
+                label: 'Populate with Bud',
+                description: 'Draft initial rows from your workspace files or tools.',
+                visual: 'agent',
+                action: {
+                  kind: 'prompt',
+                  prompt: `Help me populate my empty "${tbl.name}" table with real records from my workspace context or connected tools, and let me review every row first.`,
+                },
+              },
+              {
+                id: 'open-empty-table',
+                label: `Open ${truncateInline(tbl.name, 65)}`,
+                description: 'Review columns and add rows directly.',
+                visual: 'table',
+                action: { kind: 'open', destination: 'tables', entityId: tbl.id },
+              },
+            ],
+            facts: { tableId: tbl.id, liveRows: 0 },
+          }),
+        );
+        tableAttentionCount += 1;
+      }
+      continue;
+    }
+
+    if (liveRows > 0 && tbl.lastUpdatedAt) {
+      const updatedMs = Date.parse(tbl.lastUpdatedAt);
+      if (!Number.isNaN(updatedMs) && nowMs - updatedMs >= staleTableMinAgeMs) {
+        const daysStale = Math.floor((nowMs - updatedMs) / (24 * 3_600_000));
+        const prefix = 'Refresh stale table: ';
+        attention.push(
+          makeCard({
+            id: `ops-table-stale-${tbl.id}`.slice(0, 100),
+            kind: 'action',
+            category: 'attention',
+            title: `${prefix}${truncateInline(tbl.name, 120 - prefix.length)}`,
+            description: `No rows have been updated in ${daysStale} days. Review the data or schedule a workflow to keep it current.`,
+            visual: 'table',
+            brands: [],
+            ctaLabel: 'Review table',
+            choices: [
+              {
+                id: 'automate-stale-table',
+                label: 'Automate updates',
+                description: 'Set up a recurring workflow to refresh or flag stale rows.',
+                visual: 'workflow',
+                action: {
+                  kind: 'prompt',
+                  prompt: `My "${tbl.name}" table has not been updated in ${daysStale} days. Propose a recurring workflow or check to keep it fresh and surface overdue rows.`,
+                },
+              },
+              {
+                id: 'open-stale-table',
+                label: `Open ${truncateInline(tbl.name, 65)}`,
+                description: 'Inspect current rows and views directly.',
+                visual: 'table',
+                action: { kind: 'open', destination: 'tables', entityId: tbl.id },
+              },
+            ],
+            facts: { tableId: tbl.id, staleBucket: Math.floor(daysStale / 7) },
+          }),
+        );
+        tableAttentionCount += 1;
+      }
+    }
+  }
+
+  const automationCorpus = [
+    ...input.workflows.map(workflow => `${workflow.name} ${workflow.definitionText ?? ''}`),
+    ...customAgents.map(agent => `${agent.name} ${agent.instructions} ${agent.hasSlackBinding ? 'slack' : ''}`),
+  ];
+  const hasBridge = (patternA: RegExp, patternB: RegExp) =>
+    automationCorpus.some(entry => patternA.test(entry) && patternB.test(entry));
+
+  if (
+    input.hasGitHub &&
+    input.hasSlack &&
+    !hasBridge(/\b(github|prs?|pull requests?|repos?|issues?)\b/i, /\bslack\b/i)
+  ) {
+    bridges.push(
+      makeCard({
+        id: 'ops-bridge-github-slack',
+        kind: 'action',
+        category: 'suggestion',
+        title: 'Bridge GitHub updates into Slack',
+        description:
+          'Both GitHub and Slack are connected, but no workflow routes PR reviews or open issues into Slack yet.',
+        visual: 'workflow',
+        brands: ['github', 'slack'],
+        ctaLabel: 'Build bridge',
+        action: {
+          kind: 'prompt',
+          prompt:
+            'Build a recurring GitHub-to-Slack workflow that summarizes open pull requests waiting on review and urgent issues, then posts a concise digest to Slack for my approval.',
+        },
+        facts: { hasGitHub: true, hasSlack: true, workflows: input.workflows.length },
+      }),
+    );
+  }
+
+  if (input.google.gmail && input.hasSlack && !hasBridge(/\b(gmail|emails?|inbox|threads?)\b/i, /\bslack\b/i)) {
+    bridges.push(
+      makeCard({
+        id: 'ops-bridge-gmail-slack',
+        kind: 'action',
+        category: 'suggestion',
+        title: 'Route priority Gmail alerts to Slack',
+        description:
+          'Both Gmail and Slack are connected, but nothing surfaces urgent customer or partner threads in Slack yet.',
+        visual: 'workflow',
+        brands: ['gmail', 'slack'],
+        ctaLabel: 'Build bridge',
+        action: {
+          kind: 'prompt',
+          prompt:
+            'Create a Gmail-to-Slack triage workflow that checks for urgent unanswered emails and drafts a daily summary for Slack, letting me review the setup first.',
+        },
+        facts: { hasGmail: true, hasSlack: true, workflows: input.workflows.length },
+      }),
+    );
+  }
+
+  if (
+    bridges.length < 2 &&
+    input.google.calendar &&
+    input.hasSlack &&
+    !hasBridge(/\b(calendar|meetings?|standups?|schedules?)\b/i, /\bslack\b/i)
+  ) {
+    bridges.push(
+      makeCard({
+        id: 'ops-bridge-calendar-slack',
+        kind: 'action',
+        category: 'suggestion',
+        title: 'Send daily Calendar prep to Slack',
+        description: 'Both Google Calendar and Slack are connected — turn upcoming meetings into a morning prep brief.',
+        visual: 'workflow',
+        brands: ['google-calendar', 'slack'],
+        ctaLabel: 'Build bridge',
+        action: {
+          kind: 'prompt',
+          prompt:
+            'Set up a weekday morning workflow that reads my Google Calendar meetings and posts a concise prep brief to Slack, starting with a draft for my review.',
+        },
+        facts: { hasCalendar: true, hasSlack: true, workflows: input.workflows.length },
+      }),
+    );
+  }
+
+  return { attention, bridges: bridges.slice(0, 2) };
+}
+
 function buildOngoingCandidates(
   input: CoachSynthesisInput,
   direction: CoachDirection | null,
@@ -919,6 +1237,9 @@ function buildOngoingCandidates(
   const customAgents = input.agents.filter(agent => agent.id !== budSystemAgentId);
   const rememberedTopics = new Set(remembered.map(item => item.topic));
   const anyGoogle = input.google.gmail || input.google.calendar || input.google.drive;
+  const livingOps = buildLivingOpsCards(input, customAgents);
+
+  candidates.push(...livingOps.attention);
 
   const unwiredAgents = [
     ...customAgents.filter(agent => ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding),
@@ -1207,6 +1528,8 @@ function buildOngoingCandidates(
   candidates.push(
     ...buildWorkspaceGapCards(input, direction, customAgents.length, coveredBuildCategories, hasWorkflowCard),
   );
+
+  candidates.push(...livingOps.bridges);
 
   if (!rememberedTopics.has('reply-style') && !/reply style|concise|detailed|bullet/i.test(input.memoryText)) {
     candidates.push(
@@ -1786,31 +2109,103 @@ export async function readCoachState(
           assetId: 'generation.table_id',
           permissions: "ARRAY['table.row.read']::text[]",
         });
-  const tableRows = z.array(z.object({ id: z.uuid(), name: z.string() })).parse(
-    (
-      await tx.client.query(
-        `SELECT generation.table_id AS id, left(COALESCE(generation.definition->>'label', 'Table'), 120) AS name
+  const tableRows = z
+    .array(
+      z.object({
+        id: z.uuid(),
+        name: z.string(),
+        created_at: z.date(),
+        live_rows: z.number().int().nonnegative(),
+        last_updated_at: z.date().nullable(),
+      }),
+    )
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT generation.table_id AS id,
+            left(COALESCE(generation.definition->>'label', 'Table'), 120) AS name,
+            c.created_at,
+            COALESCE(stats.live_rows, 0)::int AS live_rows,
+            stats.last_updated_at
           FROM ${table('tf_table_generations')} generation
           JOIN ${table('tf_table_catalog')} c ON c.id=generation.table_id
+          LEFT JOIN LATERAL (
+            SELECT count(*) FILTER (WHERE live) AS live_rows,
+              max(updated_at) FILTER (WHERE live) AS last_updated_at
+            FROM ${table('tf_table_identities')} i
+            WHERE i.table_id=generation.table_id
+          ) stats ON true
           WHERE generation.state='active' AND c.archived_at IS NULL AND ${tableGrant}
           ORDER BY generation.table_id DESC LIMIT 12`,
-        member.role === 'admin' ? [] : [actor.membershipId],
-      )
-    ).rows,
-  );
+          member.role === 'admin' ? [] : [actor.membershipId],
+        )
+      ).rows,
+    );
 
-  const workflowRows = z.array(z.object({ id: z.uuid(), name: z.string() })).parse(
-    (
-      await tx.client.query(
-        `SELECT w.id, left(COALESCE(r.definition->>'name', 'Workflow'), 120) AS name
+  const workflowRows = z
+    .array(
+      z.object({
+        id: z.uuid(),
+        name: z.string(),
+        definition_text: z.string(),
+        latest_run_status: z.string().nullable(),
+        latest_run_error: z.string().nullable(),
+        failed_runs_7d: z.number().int().nonnegative(),
+      }),
+    )
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT w.id,
+            left(COALESCE(r.definition->>'name', 'Workflow'), 120) AS name,
+            left(COALESCE(r.definition::text, ''), 1200) AS definition_text,
+            latest_run.status AS latest_run_status,
+            left(COALESCE(latest_run.error, ''), 160) AS latest_run_error,
+            COALESCE(failed_runs.failed_count, 0)::int AS failed_runs_7d
           FROM ${table('tf_workflows')} w
           JOIN ${table('tf_workflow_revisions')} r ON r.workflow_id=w.id AND r.id=w.active_revision
+          LEFT JOIN LATERAL (
+            SELECT wr.status, wr.error
+            FROM ${table('tf_workflow_runs')} wr
+            WHERE wr.workflow_id=w.id
+            ORDER BY wr.created_at DESC
+            LIMIT 1
+          ) latest_run ON true
+          LEFT JOIN LATERAL (
+            SELECT count(*)::int AS failed_count
+            FROM ${table('tf_workflow_runs')} wr
+            WHERE wr.workflow_id=w.id
+              AND wr.status IN ('failed','blocked')
+              AND wr.created_at >= now() - interval '7 days'
+          ) failed_runs ON true
           WHERE w.enabled AND w.archived_at IS NULL AND ${readableWorkflow(tx, 'w', '$1')}
           ORDER BY w.id DESC LIMIT 12`,
-        [actor.membershipId],
-      )
-    ).rows,
-  );
+          [actor.membershipId],
+        )
+      ).rows,
+    );
+
+  const stalledKnowledgeRows = z
+    .array(
+      z.object({
+        provider: z.enum(['note', 'file', 'google', 'slack', 'github', 'confluence', 'jira']),
+        state: z.enum(['paused', 'disconnected']),
+        source_count: z.number().int().positive(),
+      }),
+    )
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT provider, state, count(*)::int AS source_count
+          FROM ${table('tf_knowledge_sources')}
+          WHERE owner_membership_id=$1 AND state IN ('paused','disconnected')
+          GROUP BY provider, state
+          ORDER BY provider, state
+          LIMIT 6`,
+          [actor.membershipId],
+        )
+      ).rows,
+    );
 
   const memory = await readPersonalMemory(tx, actor).catch((error: unknown) => {
     if (error instanceof PersonalMemoryUnavailable) return undefined;
@@ -1858,8 +2253,26 @@ export async function readCoachState(
       hasSlackBinding: row.has_slack_binding,
       hasSchedule: row.has_schedule,
     })),
-    tables: tableRows,
-    workflows: workflowRows,
+    tables: tableRows.map(row => ({
+      id: row.id,
+      name: row.name,
+      createdAt: row.created_at.toISOString(),
+      liveRows: row.live_rows,
+      lastUpdatedAt: row.last_updated_at ? row.last_updated_at.toISOString() : null,
+    })),
+    workflows: workflowRows.map(row => ({
+      id: row.id,
+      name: row.name,
+      definitionText: row.definition_text,
+      latestRunStatus: row.latest_run_status,
+      latestRunError: row.latest_run_error || null,
+      failedRuns7d: row.failed_runs_7d,
+    })),
+    stalledKnowledgeSources: stalledKnowledgeRows.map(row => ({
+      provider: row.provider,
+      state: row.state,
+      count: row.source_count,
+    })),
     savedRecommendations,
     recommendationsStatus: saved.status,
     lastUpdatedAt: refreshRow?.updated_at ? refreshRow.updated_at.toISOString() : null,

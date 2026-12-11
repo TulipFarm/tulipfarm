@@ -246,7 +246,16 @@ function OngoingCoachCard({
               <CoachStepGlyph visual={card.visual} />
             </span>
           )}
-          <span className="line-clamp-2 text-xs leading-snug font-semibold text-foreground">{card.title}</span>
+          <div className="flex min-w-0 flex-col gap-1">
+            {card.category === 'attention' && (
+              <div>
+                <Badge variant="warning" size="chip">
+                  Needs attention
+                </Badge>
+              </div>
+            )}
+            <span className="line-clamp-2 text-xs leading-snug font-semibold text-foreground">{card.title}</span>
+          </div>
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger

@@ -274,7 +274,7 @@ test('ongoing coach proposes new tables, agents, and workflows and classifies AI
     }),
   );
   assert.deepEqual(
-    missingBlocks.cards.map(card => ({ id: card.id, visual: card.visual, ctaLabel: card.ctaLabel })),
+    missingBlocks.cards.slice(0, 3).map(card => ({ id: card.id, visual: card.visual, ctaLabel: card.ctaLabel })),
     [
       { id: 'build-gap-table', visual: 'table', ctaLabel: 'Create table' },
       { id: 'build-gap-agent', visual: 'agent', ctaLabel: 'Create agent' },
@@ -316,7 +316,7 @@ test('ongoing coach proposes new tables, agents, and workflows and classifies AI
     }),
   );
   assert.deepEqual(
-    aiClassified.cards.map(card => ({ id: card.id, visual: card.visual, ctaLabel: card.ctaLabel })),
+    aiClassified.cards.slice(0, 3).map(card => ({ id: card.id, visual: card.visual, ctaLabel: card.ctaLabel })),
     [
       { id: 'rec-ai-table', visual: 'table', ctaLabel: 'Create table' },
       { id: 'rec-ai-workflow', visual: 'workflow', ctaLabel: 'Build workflow' },
@@ -375,9 +375,11 @@ test('surfaces source-picker saved recommendations and live coach context metada
   );
   assert.equal(state.mode, 'ongoing');
   assert.deepEqual(
-    state.cards.map(card => card.id),
+    state.cards.slice(0, 2).map(card => card.id),
     ['rec-index-slack', 'rec-index-google'],
   );
+  assert.ok(!state.cards.some(card => card.id === 'ops-bridge-github-slack'));
+  assert.ok(state.cards.some(card => card.id === 'ops-bridge-gmail-slack'));
   assert.deepEqual(state.cards[0]?.action, {
     kind: 'open',
     destination: 'integrations',
@@ -500,4 +502,106 @@ test('invited teammates joining an active workspace get a team briefing and tail
     }),
   );
   assert.equal(dismissed.briefing, null);
+});
+
+test('living workspace ops signals prioritize failing workflows, stalled knowledge, empty/stale tables, and unbridged pairs', () => {
+  const now = new Date('2026-12-11T12:00:00.000Z');
+  const workflowId = '44444444-4444-4444-8444-444444444444';
+  const emptyOldTableId = '55555555-5555-4555-8555-555555555555';
+  const emptyFreshTableId = '66666666-6666-4666-8666-666666666666';
+  const staleTableId = '77777777-7777-4777-8777-777777777777';
+  const freshTableId = '88888888-8888-4888-8888-888888888888';
+
+  const state = synthesizeCoachState(
+    baseInput({
+      now,
+      hasGitHub: true,
+      hasSlack: true,
+      google: { gmail: true, calendar: false, drive: false },
+      hasKnowledge: true,
+      hasTeammates: true,
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+      memoryText:
+        '- Primary focus: Engineering\n- Reply style: Short bullets\n- Slack focus: Alerts\n- Daily brief time: 9:00 AM\n- Bud autonomy: Draft first',
+      workflows: [
+        {
+          id: workflowId,
+          name: 'Nightly Sync',
+          latestRunStatus: 'failed',
+          latestRunError: 'Provider token expired',
+          failedRuns7d: 3,
+          definitionText: '{"trigger":"cron"}',
+        },
+      ],
+      stalledKnowledgeSources: [{ provider: 'google', state: 'disconnected', count: 1 }],
+      tables: [
+        {
+          id: emptyOldTableId,
+          name: 'Vendor Contracts',
+          createdAt: '2026-12-08T12:00:00.000Z',
+          liveRows: 0,
+          lastUpdatedAt: null,
+        },
+        {
+          id: emptyFreshTableId,
+          name: 'Brand New Table',
+          createdAt: '2026-12-11T10:00:00.000Z',
+          liveRows: 0,
+          lastUpdatedAt: null,
+        },
+        {
+          id: staleTableId,
+          name: 'Q3 Leads',
+          createdAt: '2026-10-01T12:00:00.000Z',
+          liveRows: 12,
+          lastUpdatedAt: '2026-11-20T12:00:00.000Z',
+        },
+        {
+          id: freshTableId,
+          name: 'Active Deals',
+          createdAt: '2026-11-01T12:00:00.000Z',
+          liveRows: 8,
+          lastUpdatedAt: '2026-12-10T12:00:00.000Z',
+        },
+      ],
+    }),
+  );
+
+  const attentionIds = state.cards.filter(card => card.category === 'attention').map(card => card.id);
+  assert.deepEqual(attentionIds, [
+    `ops-workflow-failed-${workflowId}`,
+    'ops-knowledge-google-disconnected',
+    `ops-table-empty-${emptyOldTableId}`,
+    `ops-table-stale-${staleTableId}`,
+  ]);
+  assert.equal(state.card?.id, `ops-workflow-failed-${workflowId}`);
+  assert.equal(state.card?.category, 'attention');
+  assert.ok(!state.cards.some(card => card.id.includes(emptyFreshTableId)));
+  assert.ok(!state.cards.some(card => card.id.includes(freshTableId)));
+
+  assert.ok(state.cards.some(card => card.id === 'ops-bridge-github-slack'));
+  assert.ok(state.cards.some(card => card.id === 'ops-bridge-gmail-slack'));
+
+  const alreadyBridged = synthesizeCoachState(
+    baseInput({
+      now,
+      hasGitHub: true,
+      hasSlack: true,
+      google: { gmail: true, calendar: false, drive: false },
+      hasKnowledge: true,
+      hasTeammates: true,
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+      workflows: [
+        {
+          id: workflowId,
+          name: 'GitHub PR to Slack Digest',
+          latestRunStatus: 'completed',
+          failedRuns7d: 0,
+          definitionText: '{"source":"github","target":"slack"}',
+        },
+      ],
+    }),
+  );
+  assert.ok(!alreadyBridged.cards.some(card => card.id === 'ops-bridge-github-slack'));
+  assert.ok(alreadyBridged.cards.some(card => card.id === 'ops-bridge-gmail-slack'));
 });

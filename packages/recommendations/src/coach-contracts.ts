@@ -93,10 +93,14 @@ export const coachChoiceSchema = z.strictObject({
 });
 export type CoachChoice = z.infer<typeof coachChoiceSchema>;
 
+export const coachCardCategorySchema = z.enum(['attention', 'suggestion', 'graduation', 'system']);
+export type CoachCardCategory = z.infer<typeof coachCardCategorySchema>;
+
 export const coachCardSchema = z.strictObject({
   id: z.string().min(1).max(100),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   kind: z.enum(['action', 'question']),
+  category: coachCardCategorySchema.optional(),
   title: z.string().trim().min(1).max(120),
   description: z.string().trim().min(1).max(220),
   visual: coachVisualSchema,
