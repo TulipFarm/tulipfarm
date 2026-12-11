@@ -48,6 +48,7 @@ export function readLauncherConfig(tulipfarmHome: string): LauncherConfig | null
 }
 
 export function buildComposeOverrideYaml(config: LauncherConfig): string {
+  const fromSource = Boolean(config.buildFromSource && config.repoRoot);
   const lines: string[] = ['services:'];
   lines.push('  web:');
   if (config.mode === 'local') {
@@ -59,39 +60,46 @@ export function buildComposeOverrideYaml(config: LauncherConfig): string {
     lines.push("      - '443:443'");
     lines.push("      - '443:443/udp'");
   }
-  if (config.buildFromSource && config.repoRoot) {
+  if (fromSource && config.repoRoot) {
     lines.push('    build:');
     lines.push(`      context: ${JSON.stringify(config.repoRoot)}`);
     lines.push('      dockerfile: apps/web/Dockerfile');
+  } else {
+    lines.push('    build: !reset null');
   }
 
-  const needsApiSection = config.mode === 'local' || (config.buildFromSource && config.repoRoot);
-  if (needsApiSection) {
-    lines.push('  api:');
-    if (config.mode === 'local') {
-      lines.push('    ports:');
-      lines.push("      - '127.0.0.1:1455:1455'");
-    }
-    if (config.buildFromSource && config.repoRoot) {
+  lines.push('  api:');
+  if (config.mode === 'local') {
+    lines.push('    ports:');
+    lines.push("      - '127.0.0.1:1455:1455'");
+  }
+  if (fromSource && config.repoRoot) {
+    lines.push('    build:');
+    lines.push(`      context: ${JSON.stringify(config.repoRoot)}`);
+    lines.push('      dockerfile: apps/api/Dockerfile');
+  } else {
+    lines.push('    build: !reset null');
+  }
+
+  const extraServices: readonly (readonly [string, string, string])[] = [
+    ['setup', '.', 'apps/database/Dockerfile'],
+    ['worker', '.', 'apps/worker/Dockerfile'],
+    ['storage-worker', '.', 'apps/storage-worker-rs/Dockerfile'],
+    ['render-worker', '.', 'apps/render-worker/Dockerfile'],
+    ['temporal-schema', 'infra/temporal/admin', 'Dockerfile'],
+    ['temporal-namespace', 'infra/temporal/admin', 'Dockerfile'],
+  ];
+
+  for (const [service, relContext, dockerfile] of extraServices) {
+    lines.push(`  ${service}:`);
+    if (fromSource && config.repoRoot) {
+      const ctx = relContext === '.' ? config.repoRoot : join(config.repoRoot, relContext);
       lines.push('    build:');
-      lines.push(`      context: ${JSON.stringify(config.repoRoot)}`);
-      lines.push('      dockerfile: apps/api/Dockerfile');
+      lines.push(`      context: ${JSON.stringify(ctx)}`);
+      lines.push(`      dockerfile: ${dockerfile}`);
+    } else {
+      lines.push('    build: !reset null');
     }
-  }
-
-  if (config.buildFromSource && config.repoRoot) {
-    lines.push('  worker:');
-    lines.push('    build:');
-    lines.push(`      context: ${JSON.stringify(config.repoRoot)}`);
-    lines.push('      dockerfile: apps/worker/Dockerfile');
-    lines.push('  storage-worker:');
-    lines.push('    build:');
-    lines.push(`      context: ${JSON.stringify(config.repoRoot)}`);
-    lines.push('      dockerfile: apps/storage-worker-rs/Dockerfile');
-    lines.push('  temporal-admin:');
-    lines.push('    build:');
-    lines.push(`      context: ${JSON.stringify(config.repoRoot)}`);
-    lines.push('      dockerfile: infra/temporal/admin/Dockerfile');
   }
 
   return `${lines.join('\n')}\n`;
