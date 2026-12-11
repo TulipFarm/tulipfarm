@@ -34,12 +34,13 @@ async function runCredentialWizard(
       envPatch[key.envVar] = key.value;
       providers.push(key.provider);
     }
-    if (report.localServers.length > 0) {
-      const built = buildLocalModelCatalog(report.localServers);
+    const readyLocalServers = report.localServers.filter(server => server.models.length > 0);
+    if (readyLocalServers.length > 0) {
+      const built = buildLocalModelCatalog(readyLocalServers);
       envPatch.MODEL_CATALOG = built.modelCatalogJson;
       envPatch.MODEL_ENDPOINT_HOSTS = built.modelEndpointHosts;
       Object.assign(envPatch, built.dummyKeyEnv);
-      for (const server of report.localServers) providers.push(server.kind);
+      for (const server of readyLocalServers) providers.push(server.kind);
     }
     if (providers.length === 0) {
       envPatch.TULIPFARM_ALLOW_PLAN_ONLY_MODELS = 'true';
@@ -162,7 +163,11 @@ export async function runUpCommand(runtime: CliRuntime, flags: CommandFlags): Pr
   const firstRun = !existingConfig;
 
   const port = flags.port ?? existingConfig?.port ?? DEFAULT_LOCAL_PORT;
-  const profiles = flags.profiles.length > 0 ? flags.profiles : (existingConfig?.profiles ?? []);
+  const requestedProfiles = flags.profiles.length > 0 ? flags.profiles : (existingConfig?.profiles ?? ['temporal']);
+  const profiles =
+    existingEnv.TEMPORAL_ADDRESS || requestedProfiles.includes('temporal')
+      ? requestedProfiles
+      : ['temporal', ...requestedProfiles];
   const buildFromSource = flags.buildFromSource || (existingConfig?.buildFromSource ?? false);
   const repoRoot = buildFromSource
     ? (existingConfig?.repoRoot ?? locateSourceRepoRoot(runtime.cwd) ?? undefined)

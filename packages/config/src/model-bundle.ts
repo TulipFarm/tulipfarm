@@ -39,8 +39,8 @@ export const modelBundleSchema = z
     format: z.literal(1),
     id: identifier,
     mapping: modelMappingSchema,
-    models: z.array(bundleModelSchema).min(1).readonly(),
-    routes: z.array(qualifiedModelRouteSchema).min(1).readonly(),
+    models: z.array(bundleModelSchema).readonly(),
+    routes: z.array(qualifiedModelRouteSchema).readonly(),
   })
   .superRefine((bundle, ctx) => {
     const fail = (message: string) => ctx.addIssue({ code: 'custom', message });

@@ -29,10 +29,7 @@ export const modelMappingSchema = z
     format: z.literal(1),
     revision: identifier,
     pricingRevision: identifier,
-    families: z
-      .array(z.strictObject({ id: modelFamilyIdSchema, modelId: identifier }).readonly())
-      .min(1)
-      .readonly(),
+    families: z.array(z.strictObject({ id: modelFamilyIdSchema, modelId: identifier }).readonly()).readonly(),
   })
   .superRefine((value, ctx) => {
     if (new Set(value.families.map(family => family.id)).size !== value.families.length)

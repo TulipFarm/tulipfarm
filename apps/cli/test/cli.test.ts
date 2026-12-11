@@ -147,6 +147,12 @@ test('web, promote, and reset manage ~/.tulipfarm with 0600 secrets and preserve
     assert.equal(promotedEnv.TULIPFARM_SITE_ADDRESS, 'app.acme.com');
     assert.equal(promotedEnv.TULIPFARM_PUBLIC_URL, 'https://app.acme.com');
     assert.equal(promotedEnv.POSTGRES_PASSWORD, initialEnv.POSTGRES_PASSWORD);
+    const composeSource = readFileSync(join(tfHome, 'compose.yaml'), 'utf8');
+    for (const match of composeSource.matchAll(/\$\{([A-Z0-9_]+):\?/g)) {
+      const requiredKey = match[1];
+      assert.ok(requiredKey && initialEnv[requiredKey], `Missing required compose env var: ${requiredKey}`);
+    }
+
     assert.equal(promotedEnv.BETTER_AUTH_SECRET, initialEnv.BETTER_AUTH_SECRET);
 
     const teamOverride = readFileSync(join(tfHome, 'compose.override.yaml'), 'utf8');
