@@ -8,6 +8,7 @@ import {
   CloseIcon,
   RefreshIcon,
   SparklesIcon,
+  WarningIcon,
 } from '@tulipfarm/icons';
 import type {
   CoachAction,
@@ -591,6 +592,8 @@ export function WorkspaceHelloPage() {
     data?.context?.recommendationsStatus === 'pending' || data?.context?.recommendationsStatus === 'running';
   const questions = data ? data.cards.filter(card => card.kind === 'question') : [];
   const actions = data ? data.cards.filter(card => card.kind === 'action') : [];
+  const attentionCards = actions.filter(card => card.category === 'attention');
+  const recommendedCards = actions.filter(card => card.category !== 'attention');
   const dismissed = data ? data.dismissed : [];
   const remembered = data ? data.remembered : [];
   const briefing = data ? data.briefing : null;
@@ -766,6 +769,34 @@ export function WorkspaceHelloPage() {
               </section>
             )}
 
+            {attentionCards.length > 0 && (
+              <section aria-label="Needs attention" className="flex flex-col gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="flex size-5 items-center justify-center text-warning">
+                    <WarningIcon size="sm" aria-hidden="true" />
+                  </span>
+                  <h2 className="text-base font-semibold text-foreground">Needs attention</h2>
+                  <Badge variant="warning" size="chip">
+                    {attentionCards.length}
+                  </Badge>
+                </div>
+                <div className="grid auto-rows-fr gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {attentionCards.map(card => (
+                    <HubCoachCard
+                      key={card.fingerprint}
+                      workspaceId={workspace.id}
+                      card={card}
+                      busy={busy}
+                      onDirectAction={execute}
+                      onSelectChoice={handleChoice}
+                      onDismiss={() => void coach.dismiss(card.fingerprint, card.id, { pauseSidebar: false })}
+                      onRefresh={coach.refresh}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
             {questions.length > 0 && (
               <section aria-label="Quick questions" className="flex flex-col gap-3">
                 <div className="flex items-center gap-2">
@@ -791,16 +822,16 @@ export function WorkspaceHelloPage() {
               </section>
             )}
 
-            {actions.length > 0 && (
+            {recommendedCards.length > 0 && (
               <section aria-label="Recommended next steps" className="flex flex-col gap-3">
                 <div className="flex items-center gap-2">
                   <h2 className="text-base font-semibold text-foreground">Recommended next steps</h2>
                   <Badge variant="secondary" size="chip">
-                    {actions.length}
+                    {recommendedCards.length}
                   </Badge>
                 </div>
                 <div className="grid auto-rows-fr gap-4 md:grid-cols-2 xl:grid-cols-3">
-                  {actions.map(card => (
+                  {recommendedCards.map(card => (
                     <HubCoachCard
                       key={card.fingerprint}
                       workspaceId={workspace.id}

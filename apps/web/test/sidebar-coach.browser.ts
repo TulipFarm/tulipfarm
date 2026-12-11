@@ -257,12 +257,25 @@ test(
         lastUpdatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
       };
 
+      const attentionCard: NonNullable<CoachState['card']> = {
+        id: 'ops-workflow-failed-1',
+        fingerprint: '9'.repeat(64),
+        kind: 'action',
+        category: 'attention',
+        title: 'Fix failing workflow: Nightly Sync',
+        description: 'Latest run failed: Provider token expired. Inspect the run or ask Bud to diagnose it.',
+        visual: 'workflow',
+        brands: [],
+        ctaLabel: 'Review workflow',
+        action: { kind: 'open', destination: 'workflows' },
+      };
+
       const pausedHubState: CoachState = {
         mode: 'quiet',
         progress: { completed: 3, total: 3 },
         starter: [],
         card: null,
-        cards: [questionCard, slackCard, googleKnowledgeCard],
+        cards: [attentionCard, questionCard, slackCard, googleKnowledgeCard],
         dismissed: [dismissedCard],
         cooldownUntil: new Date(Date.now() + 3_600_000).toISOString(),
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
@@ -496,6 +509,8 @@ test(
         true,
         'clicking Restore calls /coach/restore with the card fingerprint',
       );
+      await page.getByRole('heading', { name: 'Needs attention', exact: true }).waitFor();
+      await page.getByText('Fix failing workflow: Nightly Sync', { exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Quick questions', exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Recommended next steps', exact: true }).waitFor();
       await page.getByRole('button', { name: 'Choose sources', exact: true }).click();
