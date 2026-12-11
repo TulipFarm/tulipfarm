@@ -1,5 +1,5 @@
 import { GlobeIcon, LockIcon } from '@tulipfarm/icons';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
+import { GeneralAccess as SproutGeneralAccess } from '@tulipfarm/sprout/share';
 
 export type GeneralAccessMode = 'restricted' | 'workspace';
 
@@ -28,6 +28,26 @@ export function GeneralAccess({
   const label = isWorkspace ? workspaceLabel : restrictedLabel;
   const description = isWorkspace ? workspaceDescription : restrictedDescription;
 
+  if (onChange) {
+    return (
+      <div className="flex items-end justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <SproutGeneralAccess
+            title={heading}
+            mode={isWorkspace ? 'everyone' : 'restricted'}
+            onModeChange={next => onChange(next === 'everyone' ? 'workspace' : 'restricted')}
+            restrictedLabel={restrictedLabel}
+            everyoneLabel={workspaceLabel}
+            restrictedDescription={restrictedDescription}
+            everyoneDescription={workspaceDescription}
+            disabled={disabled}
+          />
+        </div>
+        {isWorkspace && roleLabel && <span className="shrink-0 pb-1 text-sm text-muted-foreground">{roleLabel}</span>}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-2">
       <h4 className="text-sm font-medium">{heading}</h4>
@@ -37,27 +57,7 @@ export function GeneralAccess({
             {isWorkspace ? <GlobeIcon size="md" aria-hidden="true" /> : <LockIcon size="md" aria-hidden="true" />}
           </div>
           <div className="min-w-0 space-y-0.5">
-            {onChange ? (
-              <div className="w-fit">
-                <Select
-                  value={value}
-                  disabled={disabled}
-                  onValueChange={next => {
-                    if (next === 'restricted' || next === 'workspace') onChange(next);
-                  }}
-                >
-                  <SelectTrigger size="sm" aria-label={heading}>
-                    <SelectValue>{label}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="restricted">{restrictedLabel}</SelectItem>
-                    <SelectItem value="workspace">{workspaceLabel}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            ) : (
-              <p className="text-sm font-medium">{label}</p>
-            )}
+            <p className="text-sm font-medium">{label}</p>
             <p className="text-xs text-muted-foreground">{description}</p>
           </div>
         </div>

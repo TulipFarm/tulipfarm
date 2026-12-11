@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react';
 import { CloseIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
-import { SearchField } from '@tulipfarm/sprout/search-field';
-import { AudienceAvatar } from '@/components/sharing/audience-avatar';
+import { AccessList, AccessListRow } from '@tulipfarm/sprout/share';
 import { AudiencePicker, type AudienceOption } from '@/components/sharing/audience-picker';
 
 export type ReaderCandidate = {
@@ -90,40 +89,30 @@ export function ReadersPicker({
         />
       )}
 
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <h4 className="text-sm font-medium">People with access</h4>
-          {selectedRows.length > filterThreshold && (
-            <div className="w-48">
-              <SearchField
-                label="Filter people with access"
-                placeholder="Filter"
-                value={filterQuery}
-                onChange={setFilterQuery}
-              />
-            </div>
-          )}
-        </div>
-
-        <ul className="space-y-1" aria-label="People with access">
-          <li className="flex items-center justify-between gap-3 py-1.5">
-            <div className="flex min-w-0 items-center gap-3">
-              <AudienceAvatar kind="person" id="owner" name="You" />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium">You</p>
-              </div>
-            </div>
-            <span className="shrink-0 text-sm text-muted-foreground">Owner</span>
-          </li>
-          {visibleRows.map(row => (
-            <li key={row.id} className="flex items-center justify-between gap-3 py-1.5">
-              <div className="flex min-w-0 items-center gap-3">
-                <AudienceAvatar kind="person" id={row.id} name={row.name} image={row.image} />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{row.name}</p>
-                  {row.email && <p className="truncate text-xs text-muted-foreground">{row.email}</p>}
-                </div>
-              </div>
+      <AccessList
+        title="People with access"
+        count={selectedRows.length + 1}
+        filterQuery={filterQuery}
+        onFilterQueryChange={setFilterQuery}
+        filterThreshold={filterThreshold + 1}
+        filterLabel="Filter people with access"
+        filterPlaceholder="Filter"
+      >
+        <AccessListRow
+          kind="person"
+          entityId="owner"
+          name="You"
+          action={<span className="text-sm text-muted-foreground">Owner</span>}
+        />
+        {visibleRows.map(row => (
+          <AccessListRow
+            key={row.id}
+            kind="person"
+            entityId={row.id}
+            name={row.name}
+            subtitle={row.email}
+            image={row.image}
+            action={
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -133,14 +122,14 @@ export function ReadersPicker({
               >
                 <CloseIcon size="md" aria-hidden="true" />
               </Button>
-            </li>
-          ))}
-        </ul>
+            }
+          />
+        ))}
+      </AccessList>
 
-        {selectedRows.length > 0 && visibleRows.length === 0 && (
-          <p className="text-sm text-muted-foreground">No people match your filter.</p>
-        )}
-      </div>
+      {selectedRows.length > 0 && visibleRows.length === 0 && (
+        <p className="text-sm text-muted-foreground">No people match your filter.</p>
+      )}
 
       <p className="text-xs text-muted-foreground">
         {selectedIds.length} {selectedIds.length === 1 ? 'reader' : 'readers'} selected, plus you.
