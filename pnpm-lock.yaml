@@ -521,6 +521,9 @@ importers:
       '@tulipfarm/recommendations':
         specifier: workspace:*
         version: link:../../packages/recommendations
+      '@tulipfarm/secrets':
+        specifier: workspace:*
+        version: link:../../packages/secrets
       '@tulipfarm/slack':
         specifier: workspace:*
         version: link:../../packages/slack
@@ -533,6 +536,9 @@ importers:
       '@tulipfarm/workflows':
         specifier: workspace:*
         version: link:../../packages/workflows
+      '@tulipfarm/workspace-mcp':
+        specifier: workspace:*
+        version: link:../../packages/workspace-mcp
       '@tulipfarm/workspace-storage':
         specifier: workspace:*
         version: link:../../packages/workspace-storage
@@ -588,9 +594,6 @@ importers:
       '@tulipfarm/api-calls':
         specifier: workspace:*
         version: link:../../packages/api-calls
-      '@tulipfarm/secrets':
-        specifier: workspace:*
-        version: link:../../packages/secrets
       '@tulipfarm/typescript-config':
         specifier: workspace:*
         version: link:../../packages/typescript-config
