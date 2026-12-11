@@ -22,8 +22,14 @@ import { draftRetryDelay, retryDraftRead, scheduleDraftRead } from './draft-read
 
 export const conversationKeys = {
   lists: () => ['conversations', 'list'] as const,
-  list: (archived: boolean, search: string, pages: number, projectId: string | null, agentId: string | null = null) =>
-    ['conversations', 'list', { archived, search, pages, projectId, agentId }] as const,
+  list: (
+    archived: boolean,
+    search: string,
+    pages: number,
+    projectId: string | null,
+    agentId: string | null = null,
+    scope: 'scoped' | 'all' = 'scoped',
+  ) => ['conversations', 'list', { archived, search, pages, projectId, agentId, scope }] as const,
   pinned: () => ['conversations', 'list', 'pinned'] as const,
   detail: (id: string) => ['conversations', 'detail', id] as const,
   followUp: (chatId: string, id: string) => ['conversations', 'detail', chatId, 'follow-up', id] as const,
@@ -109,24 +115,25 @@ export function useConversationList(
   pages: number,
   projectId: string | null = null,
   agentId: string | null = null,
+  scope: 'scoped' | 'all' = 'scoped',
 ) {
-  const { runtime, scope } = useFeatureContext();
-  const identity = JSON.stringify(scopeKey(scope));
+  const { runtime, scope: queryScope } = useFeatureContext();
+  const identity = JSON.stringify(scopeKey(queryScope));
   const reuse = useMemo(
     () => createPageReuse<ChatListPage>(),
-    [runtime, identity, api, archived, search, projectId, agentId],
+    [runtime, identity, api, archived, search, projectId, agentId, scope],
   );
   const read = useFeatureRead({
-    key: conversationKeys.list(archived, search, pages, projectId, agentId),
-    load: signal => api.list(signal, archived, search, pages, projectId, reuse, agentId),
+    key: conversationKeys.list(archived, search, pages, projectId, agentId, scope),
+    load: signal => api.list(signal, archived, search, pages, projectId, reuse, agentId, scope),
   });
   return {
     ...read,
     state: useLoadedWindow(
       read.state,
-      JSON.stringify([archived, search, projectId, agentId]),
+      JSON.stringify([archived, search, projectId, agentId, scope]),
       pages,
-      conversationKeys.list(archived, search, pages, projectId, agentId),
+      conversationKeys.list(archived, search, pages, projectId, agentId, scope),
     ),
   };
 }

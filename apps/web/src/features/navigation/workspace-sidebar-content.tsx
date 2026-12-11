@@ -1,12 +1,9 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from '@tanstack/react-router';
 import {
-  AppsIcon,
   ArchiveIcon,
   ArchiveUpIcon,
   ChatIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   ClockIcon,
   ComposeIcon,
   CopyIcon,
@@ -40,9 +37,7 @@ import {
 import {
   SidebarGroup,
   SidebarInput,
-  SidebarMenu,
   SidebarMenuButton,
-  SidebarMenuItem,
   SidebarMenuSkeleton,
   useSidebar,
 } from '@tulipfarm/sprout/sidebar';
@@ -361,33 +356,41 @@ export function WorkspaceSidebarContent({
   workspaceId,
   workspaceSlug,
   workspaceReady,
-  moreContent,
 }: {
   workspaceId: string;
   workspaceSlug: string;
   workspaceReady: boolean;
-  moreContent: ReactNode;
 }) {
   const { isMobile, state: sidebarState, setOpenMobile } = useSidebar();
   const navigate = useNavigate();
   const pathname = useLocation({ select: location => location.pathname });
   const expandedSidebar = isMobile || sidebarState === 'expanded';
 
-  const [moreOpen, setMoreOpen] = useState(false);
   const [groupBy, setGroupBy] = useState<GroupBy>('project');
   const [orderBy, setOrderBy] = useState<OrderBy>('updated');
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>('hide-archived');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [serverSearch, setServerSearch] = useState('');
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [flatExpanded, setFlatExpanded] = useState(false);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setServerSearch('');
+      return;
+    }
+    const timer = window.setTimeout(() => setServerSearch(trimmed), 200);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   const projectsApi = useProjectApi(workspaceId);
   const projectsRead = useProjects(projectsApi);
   const conversations = useMemo(() => conversationApi(workspaceId, () => {}), [workspaceId]);
   const conversationChanges = useConversationChanges();
-  const activeChatsRead = useConversationList(conversations, false, '', 2);
-  const archivedChatsRead = useConversationList(conversations, true, '', 1);
+  const activeChatsRead = useConversationList(conversations, false, serverSearch, 3, null, null, 'all');
+  const archivedChatsRead = useConversationList(conversations, true, serverSearch, 2, null, null, 'all');
   const agents = useMemo(() => agentApi(workspaceId), [workspaceId]);
   const agentsRead = useFeatureRead({
     ...agentReads.list(agents),
@@ -494,30 +497,7 @@ export function WorkspaceSidebarContent({
   const personalChats = filteredChats.filter(chat => !chat.projectId);
 
   return (
-    <nav aria-label="Workspace navigation" data-record-links data-sidebar-redesign="true">
-      <SidebarGroup>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              icon={<AppsIcon size="lg" aria-hidden="true" />}
-              badge={
-                moreOpen ? (
-                  <ChevronDownIcon size="xs" aria-hidden="true" />
-                ) : (
-                  <ChevronRightIcon size="xs" aria-hidden="true" />
-                )
-              }
-              tooltip="More"
-              aria-expanded={moreOpen}
-              onClick={() => setMoreOpen(current => !current)}
-            >
-              More
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-          {moreOpen && expandedSidebar && moreContent}
-        </SidebarMenu>
-      </SidebarGroup>
-
+    <div data-sidebar-redesign="true">
       {workspaceReady && expandedSidebar && (
         <SidebarGroup>
           <div className="sidebar-redesign-section-header">
@@ -740,6 +720,6 @@ export function WorkspaceSidebarContent({
           )}
         </SidebarGroup>
       )}
-    </nav>
+    </div>
   );
 }

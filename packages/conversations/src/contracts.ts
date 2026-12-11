@@ -246,6 +246,7 @@ export const listQuerySchema = z.strictObject({
   cursor: cursorSchema.optional(),
   projectId: uuidSchema.optional(),
   agentId: uuidSchema.optional(),
+  scope: z.enum(['scoped', 'all']).default('scoped'),
 });
 export const chatSchema = z.object({
   id: uuidSchema,

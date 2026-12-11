@@ -5,8 +5,6 @@ import {
   ArchiveIcon,
   ArchiveUpIcon,
   ChatIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   ClockIcon,
   ComposeIcon,
   CopyIcon,
@@ -55,6 +53,7 @@ import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import {
   SidebarGroup,
+  SidebarGroupLabel,
   SidebarInput,
   SidebarMenu,
   SidebarMenuButton,
@@ -81,16 +80,30 @@ import { sidebarMockActions, useSidebarMockState } from './sidebar-mock-store';
 
 const defaultVisiblePerGroup = 5;
 
-const moreNavItems = [
+const primaryNavItems = [
+  { id: 'chats', label: 'Chats', icon: ChatIcon, active: true },
   { id: 'for-you', label: 'For you', icon: SparklesIcon },
-  { id: 'inbox', label: 'Inbox', icon: InboxIcon },
+  { id: 'inbox', label: 'Inbox', icon: InboxIcon, badge: '5' },
   { id: 'tasks', label: 'Tasks', icon: TasksIcon },
-  { id: 'agents', label: 'Agents', icon: AgentIcon },
-  { id: 'workflows', label: 'Workflows', icon: WorkflowIcon },
-  { id: 'apps', label: 'Apps', icon: AppsIcon },
-  { id: 'tables', label: 'Tables', icon: DatabaseIcon },
-  { id: 'files', label: 'Files', icon: FolderIcon },
-  { id: 'integrations', label: 'Integrations', icon: PlugIcon },
+] as const;
+
+const secondaryNavGroups = [
+  {
+    label: 'Automate',
+    items: [
+      { id: 'agents', label: 'Agents', icon: AgentIcon },
+      { id: 'workflows', label: 'Workflows', icon: WorkflowIcon },
+      { id: 'apps', label: 'Apps', icon: AppsIcon },
+    ],
+  },
+  {
+    label: 'Data',
+    items: [
+      { id: 'tables', label: 'Tables', icon: DatabaseIcon },
+      { id: 'files', label: 'Files', icon: FolderIcon },
+      { id: 'integrations', label: 'Integrations', icon: PlugIcon },
+    ],
+  },
 ] as const;
 
 const scenarioLabels: Record<MockScenario, string> = {
@@ -510,7 +523,6 @@ function SectionHeaderToolbar({
 export function SidebarMockContent() {
   const mock = useSidebarMockState();
   const { isMobile, state: sidebarState } = useSidebar();
-  const [moreOpen, setMoreOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectInstructions, setNewProjectInstructions] = useState('');
   const [flatExpanded, setFlatExpanded] = useState(false);
@@ -551,31 +563,36 @@ export function SidebarMockContent() {
     <nav aria-label="Workspace navigation" data-sidebar-redesign="true">
       <SidebarGroup>
         <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              icon={<AppsIcon size="md" aria-hidden="true" />}
-              badge={
-                moreOpen ? (
-                  <ChevronDownIcon size="xs" aria-hidden="true" />
-                ) : (
-                  <ChevronRightIcon size="xs" aria-hidden="true" />
-                )
-              }
-              tooltip="More"
-              aria-expanded={moreOpen}
-              onClick={() => setMoreOpen(current => !current)}
-            >
-              More
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-          {moreOpen &&
-            expandedSidebar &&
-            moreNavItems.map(item => {
+          {primaryNavItems.map(item => {
+            const Icon = item.icon;
+            return (
+              <SidebarMenuItem key={item.id}>
+                <SidebarMenuButton
+                  icon={<Icon size="lg" aria-hidden="true" />}
+                  isActive={'active' in item ? item.active : false}
+                  badge={'badge' in item ? item.badge : undefined}
+                  tooltip={item.label}
+                  onClick={() => toast.add({ title: `Opened ${item.label}`, type: 'info' })}
+                >
+                  {item.label}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            );
+          })}
+        </SidebarMenu>
+      </SidebarGroup>
+
+      {secondaryNavGroups.map(group => (
+        <SidebarGroup key={group.label}>
+          <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+          <SidebarMenu>
+            {group.items.map(item => {
               const Icon = item.icon;
               return (
                 <SidebarMenuItem key={item.id}>
                   <SidebarMenuButton
-                    icon={<Icon size="md" aria-hidden="true" />}
+                    icon={<Icon size="lg" aria-hidden="true" />}
+                    tooltip={item.label}
                     onClick={() => toast.add({ title: `Opened ${item.label}`, type: 'info' })}
                   >
                     {item.label}
@@ -583,8 +600,9 @@ export function SidebarMockContent() {
                 </SidebarMenuItem>
               );
             })}
-        </SidebarMenu>
-      </SidebarGroup>
+          </SidebarMenu>
+        </SidebarGroup>
+      ))}
 
       {expandedSidebar && (
         <SidebarGroup>

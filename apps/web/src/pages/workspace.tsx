@@ -953,20 +953,31 @@ function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; bac
                   <SidebarMockContent />
                 </Suspense>
               ) : (
-                <WorkspaceSidebarContent
-                  workspaceId={workspace.id}
-                  workspaceSlug={workspace.slug}
-                  workspaceReady={workspace.status === 'ready'}
-                  moreContent={
-                    <>
+                <nav aria-label="Workspace navigation" data-record-links>
+                  <SidebarGroup>
+                    <SidebarMenu>
                       <StandardNavItem page={chats} />
                       {workspace.status === 'ready' && <StandardNavItem page={forYou} />}
                       {workspace.status === 'ready' && <InboxNavItem workspaceId={workspace.id} />}
                       {workspace.status === 'ready' && <StandardNavItem page={tasks} />}
-                      {workspaceGroups.flatMap(group => group.pages.map(page => <NavItem key={page.to} page={page} />))}
-                    </>
-                  }
-                />
+                    </SidebarMenu>
+                  </SidebarGroup>
+                  {workspaceGroups.map(group => (
+                    <SidebarGroup key={group.label}>
+                      <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+                      <SidebarMenu>
+                        {group.pages.map(page => (
+                          <NavItem key={page.to} page={page} />
+                        ))}
+                      </SidebarMenu>
+                    </SidebarGroup>
+                  ))}
+                  <WorkspaceSidebarContent
+                    workspaceId={workspace.id}
+                    workspaceSlug={workspace.slug}
+                    workspaceReady={workspace.status === 'ready'}
+                  />
+                </nav>
               )}
             </SidebarContent>
           </>

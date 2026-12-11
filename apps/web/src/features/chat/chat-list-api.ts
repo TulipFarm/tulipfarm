@@ -200,10 +200,11 @@ export function chatListReads(request: ConversationRequest) {
       projectId: string | null = null,
       reuse: PageReuse<ChatListPage> = createPageReuse(),
       agentId: string | null = null,
+      scope: 'scoped' | 'all' = 'scoped',
     ) {
       const chats = new Map<string, Chat>();
       let nextCursor: string | null = null;
-      const scoped = !!(projectId || agentId);
+      const scoped = !!(projectId || agentId || scope === 'all');
       if (pages === 1) {
         const generation = ++reuse.generation;
         reuse.pages = [];
@@ -212,6 +213,7 @@ export function chatListReads(request: ConversationRequest) {
           query,
           ...(projectId ? { projectId } : {}),
           ...(agentId ? { agentId } : {}),
+          ...(scope === 'all' ? { scope } : {}),
         });
         const result = listSchema
           .extend({ digest: digestSchema.optional() })
@@ -236,6 +238,7 @@ export function chatListReads(request: ConversationRequest) {
                 query,
                 ...(projectId ? { projectId } : {}),
                 ...(agentId ? { agentId } : {}),
+                ...(scope === 'all' ? { scope } : {}),
                 cursor,
                 count,
                 known,

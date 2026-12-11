@@ -76,6 +76,7 @@ const patchBody = z.union([renameChatSchema, archiveChatSchema, pinChatSchema]);
 const listQuery = z.strictObject({
   projectId: z.uuid().optional(),
   agentId: z.uuid().optional(),
+  scope: z.enum(['scoped', 'all']).optional(),
   archived: z.enum(['true', 'false']).optional(),
   query: z.string().max(640).optional(),
   cursor: z
@@ -101,6 +102,7 @@ const listPagesBody = pageRead.extend({
   query: z.string().max(640),
   projectId: z.uuid().optional(),
   agentId: z.uuid().optional(),
+  scope: z.enum(['scoped', 'all']).optional(),
   cursor: z
     .string()
     .max(512)
@@ -553,6 +555,7 @@ export function registerConversations(
           cursor: decodeCursor(query.cursor),
           ...(query.projectId ? { projectId: query.projectId } : {}),
           ...(query.agentId ? { agentId: query.agentId } : {}),
+          ...(query.scope ? { scope: query.scope } : {}),
         });
         const value = {
           chats: result.chats,
@@ -588,6 +591,7 @@ export function registerConversations(
               cursor: decodeCursor(cursor ?? undefined),
               ...(input.projectId ? { projectId: input.projectId } : {}),
               ...(input.agentId ? { agentId: input.agentId } : {}),
+              ...(input.scope ? { scope: input.scope } : {}),
             });
             return {
               chats: result.chats,

@@ -1331,6 +1331,39 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
   async function list(workspaceId: string, userId: string, value: unknown = {}) {
     const input = listQuerySchema.parse(value);
     return human(workspaceId, userId, async (tx, actor) => {
+      if (input.scope === 'all') {
+        const [found] = await pipelinedAll(tx.client, [
+          () =>
+            tx.client.query(
+              `SELECT ${chatColumns}, c.project_id AS "projectId",
+            ${pinnedColumn(tx, '$2')}
+          FROM ${table(tx, 'tf_conversations')} c
+          LEFT JOIN ${table(tx, 'tf_projects')} p ON p.id = c.project_id
+          WHERE c.kind = 'private' AND c.deleted_at IS NULL AND (c.archived_at IS NOT NULL) = $3
+          AND ((c.project_id IS NULL AND c.owner_user_id = $1 AND c.owner_membership_id = $2)
+            OR (c.project_id IS NOT NULL AND p.archived_at IS NULL AND EXISTS (SELECT 1 FROM ${table(tx, 'tf_project_members')} pm WHERE pm.project_id = p.id AND pm.membership_id = $2 AND pm.removed_at IS NULL)))
+          AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_slack_default_turns')} s WHERE s.conversation_id = c.id)
+          AND ($4 = '' OR position(lower($4) in lower(c.title)) > 0
+            OR (p.name IS NOT NULL AND position(lower($4) in lower(p.name)) > 0)
+            OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_agent_definitions')} ad WHERE ad.agent_id = (to_jsonb(c)->>'agent_id')::uuid AND position(lower($4) in lower(COALESCE(ad.definition->>'name', ''))) > 0))
+          AND ($5::timestamptz IS NULL OR (c.activity_at, c.id) < ($5::timestamptz, $6::uuid))
+          ORDER BY c.activity_at DESC, c.id DESC LIMIT 51`,
+              [
+                actor.userId,
+                actor.membershipId,
+                input.archived,
+                input.query,
+                input.cursor?.activityAt ?? null,
+                input.cursor?.id ?? null,
+              ],
+            ),
+          () => warmConversationSources(tx),
+        ]);
+        const rows = z.array(chatSchema).parse(found.rows);
+        const chats = await listable(tx, actor, rows.slice(0, 50));
+        const last = rows.slice(0, 50).at(-1);
+        return { chats, nextCursor: rows.length > 50 && last ? { activityAt: last.activityAt, id: last.id } : null };
+      }
       if (input.projectId) await requireProjectAccess(tx, actor, input.projectId);
       if (input.agentId) await requireAgentGrant(tx, actor, input.agentId, 'invoke');
       const [found] = await pipelinedAll(tx.client, [
