@@ -4,9 +4,8 @@ import { Button } from '@tulipfarm/sprout/button';
 import { Checkbox } from '@tulipfarm/sprout/checkbox';
 import { Label } from '@tulipfarm/sprout/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@tulipfarm/sprout/popover';
-import { SearchField } from '@tulipfarm/sprout/search-field';
 import { Separator } from '@tulipfarm/sprout/separator';
-import { AudienceAvatar } from '@/components/sharing/audience-avatar';
+import { AccessList, AccessListRow } from '@tulipfarm/sprout/share';
 import { AudiencePicker, type AudienceOption } from '@/components/sharing/audience-picker';
 import { GeneralAccess } from '@/components/sharing/general-access';
 
@@ -188,40 +187,30 @@ export function DefinitionSharingEditor<P extends string>({
         <AudiencePicker workspaceId={workspaceId} options={pickerOptions} onSelect={addRecipient} disabled={disabled} />
       )}
 
-      <div className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h4 className="text-sm font-medium">People with access</h4>
-          {rows.length > filterThreshold && (
-            <div className="w-56">
-              <SearchField
-                label="Filter people with access"
-                placeholder="Filter"
-                value={filterQuery}
-                onChange={setFilterQuery}
-              />
-            </div>
-          )}
-        </div>
-
-        <ul aria-label="People with access" className="space-y-1">
-          <li className="flex items-center justify-between gap-3 py-1.5">
-            <div className="flex min-w-0 items-center gap-3">
-              <AudienceAvatar kind="person" id="owner" name="You" />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium">You</p>
-              </div>
-            </div>
-            <span className="shrink-0 text-sm text-muted-foreground">Owner</span>
-          </li>
-          {visibleRows.map(row => (
-            <li key={row.key} className="flex items-center justify-between gap-3 py-1.5">
-              <div className="flex min-w-0 items-center gap-3">
-                <AudienceAvatar kind={row.kind} id={row.id} name={row.name} image={row.image} />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{row.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">{row.subtitle}</p>
-                </div>
-              </div>
+      <AccessList
+        title="People with access"
+        count={rows.length + 1}
+        filterQuery={filterQuery}
+        onFilterQueryChange={setFilterQuery}
+        filterThreshold={filterThreshold + 1}
+        filterLabel="Filter people with access"
+        filterPlaceholder="Filter"
+      >
+        <AccessListRow
+          kind="person"
+          entityId="owner"
+          name="You"
+          action={<span className="text-sm text-muted-foreground">Owner</span>}
+        />
+        {visibleRows.map(row => (
+          <AccessListRow
+            key={row.key}
+            kind={row.kind}
+            entityId={row.id}
+            name={row.name}
+            subtitle={row.subtitle}
+            image={row.image}
+            action={
               <Popover>
                 <PopoverTrigger
                   render={
@@ -262,14 +251,14 @@ export function DefinitionSharingEditor<P extends string>({
                   </div>
                 </PopoverContent>
               </Popover>
-            </li>
-          ))}
-        </ul>
+            }
+          />
+        ))}
+      </AccessList>
 
-        {rows.length > 0 && visibleRows.length === 0 && (
-          <p className="text-sm text-muted-foreground">No people or teams match your filter.</p>
-        )}
-      </div>
+      {rows.length > 0 && visibleRows.length === 0 && (
+        <p className="text-sm text-muted-foreground">No people or teams match your filter.</p>
+      )}
 
       <GeneralAccess />
     </fieldset>

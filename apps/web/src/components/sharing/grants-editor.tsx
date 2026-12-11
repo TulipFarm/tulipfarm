@@ -1,5 +1,4 @@
 import { useId, useMemo, useState } from 'react';
-import { SearchField } from '@tulipfarm/sprout/search-field';
 import {
   Select,
   SelectContent,
@@ -8,8 +7,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@tulipfarm/sprout/select';
+import { AccessList, AccessListRow } from '@tulipfarm/sprout/share';
 import type { SecretGrant } from '@/features/secrets/contracts';
-import { AudienceAvatar } from '@/components/sharing/audience-avatar';
 import { AudiencePicker, type AudienceOption } from '@/components/sharing/audience-picker';
 import { GeneralAccess } from '@/components/sharing/general-access';
 
@@ -171,81 +170,65 @@ export function GrantsEditor({
         />
       )}
 
-      <div className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h4 className="text-sm font-medium">People with access</h4>
-          {rows.length > filterThreshold && (
-            <div className="w-48">
-              <SearchField
-                label="Filter people with access"
-                placeholder="Filter"
-                value={filterQuery}
-                onChange={setFilterQuery}
-              />
-            </div>
-          )}
-        </div>
-
-        <ul className="space-y-1" aria-label="People with access">
-          {showOwner && (
-            <li className="flex items-center justify-between gap-3 py-1.5">
-              <div className="flex min-w-0 items-center gap-3">
-                <AudienceAvatar
-                  kind="person"
-                  id={owner}
-                  name={ownerMember?.name ?? ownerName}
-                  image={ownerMember?.image}
-                />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{ownerName}</p>
-                  {ownerMember?.email && <p className="truncate text-xs text-muted-foreground">{ownerMember.email}</p>}
-                </div>
-              </div>
-              <span className="shrink-0 text-sm text-muted-foreground">Owner</span>
-            </li>
-          )}
-          {visibleRows.map((row, index) => (
-            <li key={row.key} className="flex items-center justify-between gap-3 py-1.5">
-              <div className="flex min-w-0 items-center gap-3">
-                <AudienceAvatar kind={row.kind} id={row.id} name={row.name} image={row.image} />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{row.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">{row.subtitle}</p>
-                </div>
-              </div>
-              <div className="shrink-0">
-                <Select
-                  value={row.grant.role}
-                  disabled={disabled}
-                  onValueChange={next => {
-                    if (next) updateGrantRole(row.key, next);
-                  }}
-                >
-                  <SelectTrigger id={`${id}-${index}`} size="sm" aria-label={`Access for ${row.name}`}>
-                    <SelectValue>{roles[row.grant.role].label}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(canManage(row.grant) ? (['use', 'manage'] as const) : (['use'] as const)).map(option => (
-                      <SelectItem key={option} value={option}>
-                        <span className="flex flex-col">
-                          <span>{roles[option].label}</span>
-                          <span className="text-xs text-muted-foreground">{roles[option].hint}</span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                    <SelectSeparator />
-                    <SelectItem value={removeValue}>Remove access</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </li>
-          ))}
-        </ul>
-
-        {rows.length > 0 && visibleRows.length === 0 && (
-          <p className="text-sm text-muted-foreground">No people or teams match your filter.</p>
+      <AccessList
+        title="People with access"
+        count={rows.length + (showOwner ? 1 : 0)}
+        filterQuery={filterQuery}
+        onFilterQueryChange={setFilterQuery}
+        filterThreshold={filterThreshold}
+        filterLabel="Filter people with access"
+        filterPlaceholder="Filter"
+      >
+        {showOwner && (
+          <AccessListRow
+            kind="person"
+            entityId={owner}
+            name={ownerName}
+            subtitle={ownerMember?.email}
+            image={ownerMember?.image}
+            action={<span className="text-sm text-muted-foreground">Owner</span>}
+          />
         )}
-      </div>
+        {visibleRows.map((row, index) => (
+          <AccessListRow
+            key={row.key}
+            kind={row.kind}
+            entityId={row.id}
+            name={row.name}
+            subtitle={row.subtitle}
+            image={row.image}
+            action={
+              <Select
+                value={row.grant.role}
+                disabled={disabled}
+                onValueChange={next => {
+                  if (next) updateGrantRole(row.key, next);
+                }}
+              >
+                <SelectTrigger id={`${id}-${index}`} size="sm" aria-label={`Access for ${row.name}`}>
+                  <SelectValue>{roles[row.grant.role].label}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {(canManage(row.grant) ? (['use', 'manage'] as const) : (['use'] as const)).map(option => (
+                    <SelectItem key={option} value={option}>
+                      <span className="flex flex-col">
+                        <span>{roles[option].label}</span>
+                        <span className="text-xs text-muted-foreground">{roles[option].hint}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                  <SelectSeparator />
+                  <SelectItem value={removeValue}>Remove access</SelectItem>
+                </SelectContent>
+              </Select>
+            }
+          />
+        ))}
+      </AccessList>
+
+      {rows.length > 0 && visibleRows.length === 0 && (
+        <p className="text-sm text-muted-foreground">No people or teams match your filter.</p>
+      )}
 
       {everyone && (
         <GeneralAccess

@@ -3,8 +3,8 @@ import { Link } from '@tanstack/react-router';
 import { workspaceMemberFields, workspaceMemberLabel } from '@tulipfarm/tables/workspace-members';
 import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
-import { SearchField } from '@tulipfarm/sprout/search-field';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
+import { AudiencePicker, type AudienceOption } from '@tulipfarm/sprout/share';
+import { recentTargetsStorageKey } from '@/components/sharing/recent-targets';
 import { useCursorPages } from '@/lib/use-cursor-pages';
 import { tableApi, type TableDefinition } from './api';
 import { TableRead } from './feedback';
@@ -71,47 +71,71 @@ function MemberChoices({
   });
   const selected = useTableRowsById(api, table, value ? [value] : []);
   const current = selected.state.kind === 'ready' ? selected.state.data[0] : undefined;
-  const label = current
-    ? workspaceMemberLabel(current.values)
-    : value
-      ? selected.state.kind === 'loading'
-        ? 'Loading member…'
-        : 'Selected member unavailable'
-      : 'Choose a workspace member';
+  const currentEmail = current?.values[workspaceMemberFields.contactEmail];
+  const selectedOption = useMemo<AudienceOption | null>(() => {
+    if (!value) return null;
+    if (current) {
+      return {
+        key: `person:${current.id}`,
+        kind: 'person',
+        id: current.id,
+        label: workspaceMemberLabel(current.values),
+        subtitle: currentEmail?.kind === 'text' ? currentEmail.value : undefined,
+      };
+    }
+    return {
+      key: `person:${value}`,
+      kind: 'person',
+      id: value,
+      label: selected.state.kind === 'loading' ? 'Loading member…' : 'Selected member unavailable',
+    };
+  }, [current, currentEmail, selected.state.kind, value]);
+
   const data = read.state.kind === 'ready' && read.state.data.mode === 'rows' ? read.state.data : null;
-  const locked = disabled || !data || read.state.kind !== 'ready' || !!read.state.error || read.state.refreshing;
+  const options = useMemo<AudienceOption[]>(() => {
+    const records = data?.records ?? [];
+    const mapped: AudienceOption[] = records.map(record => {
+      const email = record.values[workspaceMemberFields.contactEmail];
+      return {
+        key: `person:${record.id}`,
+        kind: 'person',
+        id: record.id,
+        label: workspaceMemberLabel(record.values),
+        subtitle: email?.kind === 'text' ? email.value : undefined,
+      };
+    });
+    if (selectedOption && !mapped.some(item => item.id === selectedOption.id)) {
+      return [selectedOption, ...mapped];
+    }
+    return mapped;
+  }, [data?.records, selectedOption]);
+
+  const loading = read.state.kind === 'loading' || (read.state.kind === 'ready' && read.state.refreshing);
+  const locked = disabled || read.state.kind === 'error';
+  const emptyText = search
+    ? 'No members match this search. Clear it or try another name.'
+    : 'No member rows are ready on this page.';
+
   return (
     <div className="space-y-2">
       <Field id={id} label="Workspace member" required disabled={disabled} error={error} helper={helper}>
-        <Select value={value} disabled={locked} onValueChange={next => onChange(next ?? '')}>
-          <SelectTrigger width="full">
-            <SelectValue>{label}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="">Choose a member</SelectItem>
-            {value && !data?.records.some(record => record.id === value) && (
-              <SelectItem value={value}>{label}</SelectItem>
-            )}
-            {data?.records.map(record => {
-              const email = record.values[workspaceMemberFields.contactEmail];
-              return (
-                <SelectItem key={record.id} value={record.id}>
-                  {workspaceMemberLabel(record.values)}
-                  {email?.kind === 'text' ? ` · ${email.value}` : ''}
-                </SelectItem>
-              );
-            })}
-          </SelectContent>
-        </Select>
+        <AudiencePicker
+          id={id}
+          label="Workspace member"
+          placeholder="Search workspace members…"
+          emptyText={emptyText}
+          loadingText="Searching members…"
+          options={options}
+          value={selectedOption}
+          storageKey={recentTargetsStorageKey(workspaceId)}
+          maxRecommended={3}
+          maxVisible={50}
+          loading={loading}
+          disabled={locked}
+          onQueryChange={setTerm}
+          onChange={option => onChange(option?.id ?? '')}
+        />
       </Field>
-      <SearchField
-        id={`${id}-search`}
-        label="Find a workspace member"
-        placeholder="Search member names or contact details"
-        value={term}
-        maxLength={255}
-        onChange={setTerm}
-      />
       <TableRead state={read.state} refresh={read.refresh}>
         {result =>
           result.mode !== 'rows' ? (
@@ -120,12 +144,6 @@ function MemberChoices({
               <Button variant="link" size="sm" onClick={pages.first}>
                 Load first page
               </Button>
-            </p>
-          ) : !result.records.length ? (
-            <p className="text-sm text-muted-foreground">
-              {search
-                ? 'No members match this search. Clear it or try another name.'
-                : 'No member rows are ready on this page.'}
             </p>
           ) : null
         }
