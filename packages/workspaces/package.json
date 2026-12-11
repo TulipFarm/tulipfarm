@@ -67,6 +67,10 @@
       "types": "./dist/canonical-email.d.ts",
       "default": "./dist/canonical-email.js"
     },
+    "./disposable-email": {
+      "types": "./dist/disposable-email.d.ts",
+      "default": "./dist/disposable-email.js"
+    },
     "./email-delivery": {
       "types": "./dist/email-delivery.d.ts",
       "default": "./dist/email-delivery.js"
@@ -174,6 +178,7 @@
     "@tulipfarm/workflows": "workspace:*",
     "@tulipfarm/workspace-mcp": "workspace:*",
     "@tulipfarm/workspace-storage": "workspace:*",
+    "mailchecker": "6.0.21",
     "pg": "8.23.0",
     "zod": "4.6.6"
   },

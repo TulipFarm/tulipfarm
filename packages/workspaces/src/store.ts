@@ -28,6 +28,7 @@ function workspace(value: unknown) {
 }
 
 export class WorkspaceConflict extends Error {}
+export class WorkspaceLimitReached extends Error {}
 export class WorkspaceNotFound extends Error {}
 export class WorkspaceDiscoveryUnavailable extends Error {}
 
@@ -43,12 +44,21 @@ async function isMember(store: WorkspaceStore, workspaceId: string, userId: stri
   });
 }
 
+export type CreateWorkspaceOptions = {
+  maxWorkspacesPerUser?: number;
+};
+
 export async function reserveWorkspace(
   client: SqlClient,
   userId: string,
   input: CreateWorkspace,
   beforeCreate: () => Promise<void>,
+  options: CreateWorkspaceOptions = {},
 ) {
+  const limit = options.maxWorkspacesPerUser;
+  if (limit && limit > 0) {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`workspace-create-user:${userId}`]);
+  }
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
     `workspace-create:${userId}:${input.requestId}`,
   ]);
@@ -56,7 +66,19 @@ export async function reserveWorkspace(
     userId,
     input.requestId,
   ]);
-  if (!existing.rows[0]) await beforeCreate();
+  if (!existing.rows[0]) {
+    if (limit && limit > 0) {
+      const countRow = z
+        .object({ count: z.number().int().nonnegative() })
+        .parse(
+          (await client.query('SELECT count(*)::int AS count FROM app.workspaces WHERE created_by = $1', [userId]))
+            .rows[0],
+        );
+      if (countRow.count >= limit)
+        throw new WorkspaceLimitReached('You have reached the maximum number of workspaces for your account.');
+    }
+    await beforeCreate();
+  }
   const result = await client.query(
     `INSERT INTO app.workspaces (request_id, created_by, name, slug, icon)
     VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING *`,
@@ -90,13 +112,14 @@ export async function createWorkspace(
   userId: string,
   input: CreateWorkspace,
   beforeCreate: () => Promise<void>,
+  options: CreateWorkspaceOptions = {},
 ) {
   const client = await store.pool.connect();
   let result: Workspace;
   let inserted = false;
   try {
     await client.query('BEGIN');
-    const reservation = await reserveWorkspace(client, userId, input, beforeCreate);
+    const reservation = await reserveWorkspace(client, userId, input, beforeCreate, options);
     result = reservation.workspace;
     inserted = reservation.inserted;
     await client.query('COMMIT');

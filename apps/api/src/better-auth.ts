@@ -1,4 +1,9 @@
 import { canonicalEmail } from '@tulipfarm/workspaces/canonical-email';
+import {
+  disposableEmailBlockingEnabled,
+  disposableEmailDomains,
+  isDisposableEmail,
+} from '@tulipfarm/workspaces/disposable-email';
 import { avatarImageSchema } from '@tulipfarm/workspaces/contracts';
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
@@ -89,6 +94,12 @@ export function authConfig() {
 const accountExists = () =>
   new APIError('CONFLICT', { code: 'ACCOUNT_EXISTS', message: 'An account already exists for this address.' });
 
+const disposableEmailNotAllowed = () =>
+  new APIError('BAD_REQUEST', {
+    code: 'DISPOSABLE_EMAIL_NOT_ALLOWED',
+    message: 'Temporary or disposable email addresses are not allowed. Use a permanent email address.',
+  });
+
 export function emailTransportConfigured(env: NodeJS.ProcessEnv = process.env) {
   return Boolean(env.EMAIL_PROVIDER || env.ACS_CONNECTION_STRING || env.SMTP_HOST);
 }
@@ -121,6 +132,13 @@ export function createAuth(
     );
     return result.rows.length > 0 && !result.rows.some(row => row.exact);
   }
+  async function rejectDisposableEmail(email: string) {
+    if (!disposableEmailBlockingEnabled()) return;
+    if (!isDisposableEmail(email, disposableEmailDomains())) return;
+    const address = email.trim().toLowerCase();
+    const existing = await pool.query('SELECT 1 FROM users WHERE lower(email) = $1 LIMIT 1', [address]);
+    if (existing.rowCount === 0) throw disposableEmailNotAllowed();
+  }
   return betterAuth({
     appName: 'TulipFarm',
     baseURL: config.baseURL,
@@ -152,13 +170,17 @@ export function createAuth(
         await verifyChallenge(ctx.headers?.get('x-captcha-response') ?? null, ctx.headers?.get('origin') ?? undefined);
         const email: unknown = ctx.body?.email;
         if (ctx.path === '/sign-in/email' || ctx.path === '/request-password-reset') return;
-        if (typeof email === 'string' && (await aliasOfAnotherUser(email))) throw accountExists();
+        if (typeof email === 'string') {
+          await rejectDisposableEmail(email);
+          if (await aliasOfAnotherUser(email)) throw accountExists();
+        }
       }),
     },
     databaseHooks: {
       user: {
         create: {
           before: async user => {
+            await rejectDisposableEmail(user.email);
             if (await aliasOfAnotherUser(user.email)) throw accountExists();
             return { data: { ...user, name: user.name.trim(), canonicalEmail: canonicalEmail(user.email) } };
           },
