@@ -155,6 +155,7 @@
   "scripts": {
     "qualify:soul-read": "node src/soul-read-qualification.ts",
     "qualify:soul-read:production": "node src/soul-read-production-qualification.ts",
+    "update:disposable-emails": "node scripts/update-disposable-email-domains.ts",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.ts"
@@ -178,7 +179,6 @@
     "@tulipfarm/workflows": "workspace:*",
     "@tulipfarm/workspace-mcp": "workspace:*",
     "@tulipfarm/workspace-storage": "workspace:*",
-    "mailchecker": "6.0.21",
     "pg": "8.23.0",
     "zod": "4.6.6"
   },

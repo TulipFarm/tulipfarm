@@ -8,6 +8,7 @@
     "packages/config/schemas/model-catalog.v1.json",
     "packages/tables/schemas/table.v1.json",
     "packages/tables/schemas/soul-table.v1.json",
-    "packages/mcp-catalog/schemas/app.v1.json"
+    "packages/mcp-catalog/schemas/app.v1.json",
+    "packages/workspaces/data/disposable-email-domains.json"
   ]
 }

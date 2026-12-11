@@ -1,6 +1,16 @@
-import mailchecker from 'mailchecker';
+import { readFileSync } from 'node:fs';
 
-const builtInDomains = mailchecker.blacklist();
+interface DisposableEmailDomainFile {
+  domains: string[];
+}
+
+function loadBuiltInDomains(): ReadonlySet<string> {
+  const raw = readFileSync(new URL('../data/disposable-email-domains.json', import.meta.url), 'utf8');
+  const parsed = JSON.parse(raw) as DisposableEmailDomainFile;
+  return new Set(parsed.domains);
+}
+
+const builtInDomains = loadBuiltInDomains();
 
 export function disposableEmailBlockingEnabled(env: NodeJS.ProcessEnv = process.env) {
   return env.BLOCK_DISPOSABLE_EMAILS?.trim().toLowerCase() !== 'false';
