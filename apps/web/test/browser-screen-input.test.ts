@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { inputBatch, inputModifiers, typedText, viewportPoint } from '../src/features/browser/screen-input.ts';
+import type { BrowserInput } from '@tulipfarm/browser/contracts';
+import {
+  enqueueInput,
+  inputBatch,
+  inputModifiers,
+  isPlainPrintableKey,
+  shortcutModifiers,
+  typedText,
+  viewportPoint,
+} from '../src/features/browser/screen-input.ts';
 
 test('a click on the scaled screen lands on the same spot in the browser', () => {
   const rect = { left: 100, top: 50, width: 640, height: 400 };
@@ -27,4 +36,25 @@ test('waiting inputs go together in order, within the host’s request size', ()
   assert.equal(inputBatch([key]), 1);
   assert.equal(inputBatch(Array(80).fill(key)), 50);
   assert.equal(inputBatch(Array(20).fill(paste)), 8);
+});
+
+test('consecutive text inputs coalesce up to 2000 chars and Mac editing shortcuts map to Ctrl', () => {
+  const queue: BrowserInput[] = [];
+  enqueueInput(queue, { type: 'text', text: 'd' });
+  enqueueInput(queue, { type: 'text', text: 'h' });
+  enqueueInput(queue, { type: 'text', text: 'r' });
+  enqueueInput(queue, { type: 'copy' });
+  enqueueInput(queue, { type: 'text', text: 'u' });
+  assert.deepEqual(queue, [{ type: 'text', text: 'dhr' }, { type: 'copy' }, { type: 'text', text: 'u' }]);
+
+  const capped: BrowserInput[] = [];
+  enqueueInput(capped, { type: 'text', text: 'a'.repeat(1999) });
+  enqueueInput(capped, { type: 'text', text: 'bc' });
+  assert.equal(capped.length, 2);
+
+  assert.equal(isPlainPrintableKey({ key: 'a', altKey: false, ctrlKey: false, metaKey: false }), true);
+  assert.equal(isPlainPrintableKey({ key: 'a', altKey: false, ctrlKey: false, metaKey: true }), false);
+  assert.equal(isPlainPrintableKey({ key: 'Enter', altKey: false, ctrlKey: false, metaKey: false }), false);
+  assert.equal(shortcutModifiers({ key: 'a', altKey: false, ctrlKey: false, metaKey: true, shiftKey: false }), 2);
+  assert.equal(shortcutModifiers({ key: 'z', altKey: false, ctrlKey: false, metaKey: true, shiftKey: true }), 10);
 });

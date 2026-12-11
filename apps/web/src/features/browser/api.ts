@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  browserClipboardSchema,
   browserFrameSchema,
   browserSessionStateSchema,
   type BrowserInput,
@@ -10,7 +11,7 @@ import { TableRequestError } from '@/features/tables/request-state';
 import { createTableRequester } from '@/features/tables/table-request';
 
 export type { BrowserSessionState };
-export { browserFrameSchema, browserSessionStateSchema };
+export { browserClipboardSchema, browserFrameSchema, browserSessionStateSchema };
 
 const messages: Record<string, string> = {
   'browser-not-found': 'This browser has closed. Ask the agent to open it again.',

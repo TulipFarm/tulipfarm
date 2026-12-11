@@ -77,7 +77,10 @@ type Waiter = {
   fail(error: Error): void;
 };
 
-export type SessionEvent = { type: 'frame'; frame: BrowserFrame } | { type: 'state'; state: BrowserSessionState };
+export type SessionEvent =
+  | { type: 'frame'; frame: BrowserFrame }
+  | { type: 'state'; state: BrowserSessionState }
+  | { type: 'clipboard'; text: string };
 type Listener = (event: SessionEvent) => void;
 
 function yamlEscape(text: string): string {
@@ -581,6 +584,7 @@ export async function createBrowserHost(options: HostOptions) {
         ...(limit ? { proxy: { server: limit.server, bypass: '<-loopback>' } } : {}),
         viewport: browserViewport,
         acceptDownloads: true,
+        permissions: ['clipboard-read', 'clipboard-write'],
         serviceWorkers: 'block',
         locale: 'en-US',
         timezoneId: 'UTC',
@@ -591,6 +595,46 @@ export async function createBrowserHost(options: HostOptions) {
       });
     if (limit) context.on('close', () => void limit.close());
     let session: Session | undefined;
+    await context.exposeBinding('__tfClipboardWrite', (_source, value: unknown) => {
+      if (typeof value !== 'string' || !value.length) return;
+      session?.emit({ type: 'clipboard', text: value.slice(0, 65_536) });
+    });
+    await context.addInitScript(() => {
+      type PageGlobals = {
+        __tfClipboardWrite?: (text: string) => void;
+        navigator?: { clipboard?: { writeText?: (text: string) => Promise<void> } };
+        document?: {
+          addEventListener?: (
+            type: string,
+            listener: (event: { clipboardData?: { getData?: (type: string) => string } }) => void,
+          ) => void;
+        };
+        getSelection?: () => { toString(): string } | null;
+      };
+      const host = globalThis as unknown as PageGlobals;
+      const send = (value: unknown) => {
+        if (typeof value !== 'string' || !value.length) return;
+        if (typeof host.__tfClipboardWrite === 'function') host.__tfClipboardWrite(value.slice(0, 65_536));
+      };
+      try {
+        const clipboard = host.navigator?.clipboard;
+        if (clipboard && typeof clipboard.writeText === 'function') {
+          const original = clipboard.writeText.bind(clipboard);
+          Object.defineProperty(clipboard, 'writeText', {
+            configurable: true,
+            value: (text: string) => {
+              send(text);
+              return original(text);
+            },
+          });
+        }
+      } catch {}
+      host.document?.addEventListener?.('copy', event => {
+        const fromData = event.clipboardData?.getData?.('text/plain');
+        const text = fromData || host.getSelection?.()?.toString() || '';
+        send(text);
+      });
+    });
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.protocol === 'data:' || url.protocol === 'blob:' || url.protocol === 'about:') return route.continue();
@@ -1361,6 +1405,39 @@ export async function createBrowserHost(options: HostOptions) {
       case 'text':
         await cdp.send('Input.insertText', { text: event.text });
         break;
+      case 'copy': {
+        await cdp.send('Input.dispatchKeyEvent', {
+          type: 'rawKeyDown',
+          key: 'c',
+          code: 'KeyC',
+          modifiers: 2,
+          windowsVirtualKeyCode: 67,
+        });
+        await cdp.send('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          key: 'c',
+          code: 'KeyC',
+          modifiers: 2,
+          windowsVirtualKeyCode: 67,
+        });
+        const text = await session.page
+          .evaluate(async () => {
+            const host = globalThis as unknown as {
+              getSelection?: () => { toString(): string } | null;
+              navigator?: { clipboard?: { readText?: () => Promise<string> } };
+            };
+            const selected = host.getSelection?.()?.toString();
+            if (selected) return selected;
+            try {
+              return (await host.navigator?.clipboard?.readText?.()) ?? '';
+            } catch {
+              return '';
+            }
+          })
+          .catch(() => '');
+        if (text) session.emit({ type: 'clipboard', text: text.slice(0, 65_536) });
+        break;
+      }
     }
   }
 
