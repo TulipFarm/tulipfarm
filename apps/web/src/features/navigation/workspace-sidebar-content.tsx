@@ -623,6 +623,7 @@ export function WorkspaceSidebarContent({
   };
 
   const loading = activeChatsRead.state.kind === 'loading' || projectsRead.state.kind === 'loading';
+  const loadError = activeChatsRead.state.kind === 'error';
   const personalChats = filteredChats.filter(chat => !chat.projectId);
 
   return (
@@ -690,7 +691,7 @@ export function WorkspaceSidebarContent({
                     >
                       <DropdownMenuRadioItem value="manual">
                         <SortIcon size="sm" aria-hidden="true" />
-                        Manual
+                        Name
                       </DropdownMenuRadioItem>
                       <DropdownMenuRadioItem value="updated">
                         <ClockIcon size="sm" aria-hidden="true" />
@@ -800,6 +801,13 @@ export function WorkspaceSidebarContent({
               <SidebarMenuSkeleton />
               <SidebarMenuSkeleton />
               <SidebarMenuSkeleton />
+            </div>
+          ) : loadError ? (
+            <div className="sidebar-redesign-empty" role="alert">
+              <p>Could not load chats.</p>
+              <Button variant="ghost" size="sm" onClick={() => activeChatsRead.refresh()}>
+                Retry
+              </Button>
             </div>
           ) : filteredChats.length === 0 && projects.length === 0 ? (
             <div className="sidebar-redesign-empty">

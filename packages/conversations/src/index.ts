@@ -1360,8 +1360,28 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
           () => warmConversationSources(tx),
         ]);
         const rows = z.array(chatSchema).parse(found.rows);
-        const chats = await listable(tx, actor, rows.slice(0, 50));
-        const last = rows.slice(0, 50).at(-1);
+        const page = rows.slice(0, 50);
+        const agentAccess = new Map<string, boolean>();
+        const authorized: z.infer<typeof chatSchema>[] = [];
+        for (const chat of page) {
+          if (chat.agentId) {
+            let allowed = agentAccess.get(chat.agentId);
+            if (allowed === undefined) {
+              try {
+                await requireAgentGrant(tx, actor, chat.agentId, 'invoke');
+                allowed = true;
+              } catch (error) {
+                if (!(error instanceof AccessDenied)) throw error;
+                allowed = false;
+              }
+              agentAccess.set(chat.agentId, allowed);
+            }
+            if (!allowed) continue;
+          }
+          authorized.push(chat);
+        }
+        const chats = await listable(tx, actor, authorized);
+        const last = page.at(-1);
         return { chats, nextCursor: rows.length > 50 && last ? { activityAt: last.activityAt, id: last.id } : null };
       }
       if (input.projectId) await requireProjectAccess(tx, actor, input.projectId);

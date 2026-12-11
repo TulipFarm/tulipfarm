@@ -240,13 +240,15 @@ export const pinChatSchema = z.strictObject({ commandId: uuidSchema, pinned: z.b
 export const deleteChatSchema = z.strictObject({ commandId: uuidSchema });
 export const historyQuerySchema = z.strictObject({ before: z.number().int().positive().max(2147483647).optional() });
 export const cursorSchema = z.strictObject({ activityAt: z.iso.datetime({ precision: 6 }), id: uuidSchema });
+export const conversationListScopeSchema = z.enum(['scoped', 'all']);
+export type ConversationListScope = z.infer<typeof conversationListScopeSchema>;
 export const listQuerySchema = z.strictObject({
   archived: z.boolean().default(false),
   query: unicodeText.max(640).default(''),
   cursor: cursorSchema.optional(),
   projectId: uuidSchema.optional(),
   agentId: uuidSchema.optional(),
-  scope: z.enum(['scoped', 'all']).default('scoped'),
+  scope: conversationListScopeSchema.default('scoped'),
 });
 export const chatSchema = z.object({
   id: uuidSchema,
