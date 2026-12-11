@@ -115,3 +115,25 @@ export function responseError(value: unknown, fallback: string) {
     ? value.error
     : fallback;
 }
+
+export async function requestJson(
+  url: string,
+  options: {
+    method?: string | undefined;
+    body?: unknown;
+    signal?: AbortSignal | undefined;
+    cache?: RequestCache | undefined;
+    tolerateInvalid?: boolean | undefined;
+    onError: (response: Response, value: unknown) => Error;
+  },
+): Promise<unknown> {
+  const response = await jsonResponse(url, {
+    ...(options.method === undefined ? {} : { method: options.method }),
+    ...(options.body === undefined ? {} : { body: options.body }),
+    ...(options.cache === undefined ? {} : { cache: options.cache }),
+    signal: options.signal ?? requestSignal(),
+  });
+  const value = await readJson(response, options.tolerateInvalid ?? !response.ok);
+  if (!response.ok) throw options.onError(response, value);
+  return value;
+}

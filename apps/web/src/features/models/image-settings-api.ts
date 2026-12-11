@@ -5,8 +5,7 @@ import {
   imageSettingsSchema,
 } from '@tulipfarm/agents/image-settings-contracts';
 import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, responseError } from '@/lib/http';
-import { TableRequestError } from '@/features/tables/request-state';
+import { createTableRequester } from '@/features/tables/table-request';
 
 export type ImageSettings = z.infer<typeof imageSettingsSchema>;
 export type ImageSettingsCommand = z.infer<typeof imageSettingsCommandSchema>;
@@ -25,22 +24,16 @@ const messages: Record<string, string> = {
 
 export function imageSettingsApi(workspaceId: string) {
   const url = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/model-policy/images`;
-  async function request(signal: AbortSignal, input?: ImageSettingsCommand) {
-    const response = await jsonResponse(url, { method: input ? 'PUT' : 'GET', cache: 'no-store', signal, body: input });
-    const value = await readJson(response, true);
-    if (!response.ok) {
-      const code = responseError(value, 'image-settings-failed');
-      throw new TableRequestError(
-        response.status,
-        code,
-        messages[code] ??
-          (response.status === 503
-            ? 'Image settings are unavailable right now. Retry in a moment.'
-            : 'Image settings could not be saved. Your choices are retained.'),
-      );
-    }
-    return value;
-  }
+  const send = createTableRequester({
+    fallbackCode: 'image-settings-failed',
+    messages,
+    fallbackMessage: status =>
+      status === 503
+        ? 'Image settings are unavailable right now. Retry in a moment.'
+        : 'Image settings could not be saved. Your choices are retained.',
+  });
+  const request = (signal: AbortSignal, input?: ImageSettingsCommand) =>
+    send(url, signal, input ? 'PUT' : 'GET', input);
   return {
     read: async (signal: AbortSignal) => imageSettingsSchema.parse(await request(signal)),
     save: async (input: ImageSettingsCommand, signal: AbortSignal) => {

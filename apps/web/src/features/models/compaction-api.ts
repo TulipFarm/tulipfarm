@@ -5,8 +5,7 @@ import {
   compactionPolicySchema,
 } from '@tulipfarm/agents/compaction-policy-contracts';
 import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, responseError } from '@/lib/http';
-import { TableRequestError } from '@/features/tables/request-state';
+import { createTableRequester } from '@/features/tables/table-request';
 
 export type CompactionPolicy = z.infer<typeof compactionPolicySchema>;
 export type CompactionPolicyCommand = z.infer<typeof compactionPolicyCommandSchema>;
@@ -25,22 +24,16 @@ const messages: Record<string, string> = {
 
 export function compactionApi(workspaceId: string) {
   const url = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/compaction-policy`;
-  async function request(signal: AbortSignal, input?: CompactionPolicyCommand) {
-    const response = await jsonResponse(url, { method: input ? 'PUT' : 'GET', cache: 'no-store', signal, body: input });
-    const value = await readJson(response, true);
-    if (!response.ok) {
-      const code = responseError(value, 'compaction-policy-failed');
-      throw new TableRequestError(
-        response.status,
-        code,
-        messages[code] ??
-          (response.status === 503
-            ? 'Compaction settings are unavailable right now. Retry in a moment.'
-            : 'Compaction settings could not be saved. Your choices are retained.'),
-      );
-    }
-    return value;
-  }
+  const send = createTableRequester({
+    fallbackCode: 'compaction-policy-failed',
+    messages,
+    fallbackMessage: status =>
+      status === 503
+        ? 'Compaction settings are unavailable right now. Retry in a moment.'
+        : 'Compaction settings could not be saved. Your choices are retained.',
+  });
+  const request = (signal: AbortSignal, input?: CompactionPolicyCommand) =>
+    send(url, signal, input ? 'PUT' : 'GET', input);
   return {
     read: async (signal: AbortSignal) => compactionPolicySchema.parse(await request(signal)),
     save: async (input: CompactionPolicyCommand, signal: AbortSignal) => {

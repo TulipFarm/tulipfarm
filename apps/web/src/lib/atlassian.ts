@@ -18,7 +18,7 @@ import {
   untrustedResultSchema,
 } from '@tulipfarm/atlassian/operation-contracts';
 import { apiOrigin } from './auth';
-import { jsonResponse, readJson, requestSignal, responseError } from './http';
+import { requestJson, requestSignal, responseError } from './http';
 
 export type Account = z.infer<typeof accountMetadataSchema>;
 export type AccountList = z.infer<typeof accountListSchema>;
@@ -79,13 +79,15 @@ async function request<T>(
   body?: unknown,
   signal?: AbortSignal,
 ) {
-  const response = await jsonResponse(
-    `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/atlassian${path}`,
-    { method, body, cache: 'no-store', signal: requestSignal(signal) },
+  return schema.parse(
+    await requestJson(`${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/atlassian${path}`, {
+      method,
+      body,
+      cache: 'no-store',
+      signal: requestSignal(signal),
+      onError: (response, value) => new AtlassianRequestError(response.status, responseError(value, 'unavailable')),
+    }),
   );
-  const value = await readJson(response, !response.ok);
-  if (!response.ok) throw new AtlassianRequestError(response.status, responseError(value, 'unavailable'));
-  return schema.parse(value);
 }
 export const atlassianApi = {
   accounts: (workspaceId: string, signal?: AbortSignal) =>

@@ -5,26 +5,24 @@ import {
 } from '@tulipfarm/workspaces/onboarding-contracts';
 import { workspaceSchema } from '@tulipfarm/workspaces/contracts';
 import { apiOrigin } from './auth';
-import { jsonResponse, readJson, responseError } from './http';
+import { requestJson, responseError } from './http';
 import { WorkspaceRequestError } from './workspaces';
 
 export function newOnboardingToken() {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function request(path: string, body: unknown) {
-  const response = await jsonResponse(`${apiOrigin}/v1/onboarding/${path}`, {
+function request(path: string, body: unknown) {
+  return requestJson(`${apiOrigin}/v1/onboarding/${path}`, {
     method: 'POST',
     body,
-    signal: AbortSignal.timeout(15_000),
+    tolerateInvalid: false,
+    onError: (response, data) =>
+      new WorkspaceRequestError(
+        response.status,
+        responseError(data, 'Could not save your onboarding details. Please try again.'),
+      ),
   });
-  const data = await readJson(response);
-  if (!response.ok)
-    throw new WorkspaceRequestError(
-      response.status,
-      responseError(data, 'Could not save your onboarding details. Please try again.'),
-    );
-  return data;
 }
 export async function saveOnboarding(token: string, details: SaveOnboardingDetails) {
   return onboardingDraftSchema.parse(await request('drafts', { token, details }));

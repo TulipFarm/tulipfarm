@@ -5,7 +5,7 @@ import {
   type CreateWorkspace,
 } from '@tulipfarm/workspaces/contracts';
 import { apiOrigin } from './auth';
-import { jsonResponse, readJson, responseError } from './http';
+import { jsonResponse, readJson, requestJson, responseError } from './http';
 
 export class WorkspaceRequestError extends Error {
   constructor(
@@ -19,17 +19,18 @@ export class WorkspaceRequestError extends Error {
 
 type CreationRequest = CreateWorkspace & { challengeToken?: string };
 
-async function request(path: string, input?: CreationRequest, signal?: AbortSignal) {
-  const response = await jsonResponse(`${apiOrigin}/v1${path}`, {
-    signal: signal ?? AbortSignal.timeout(15_000),
+function request(path: string, input?: CreationRequest, signal?: AbortSignal) {
+  return requestJson(`${apiOrigin}/v1${path}`, {
+    signal,
+    tolerateInvalid: false,
     ...(input ? { method: 'POST', body: input } : {}),
+    onError: (response, body) =>
+      new WorkspaceRequestError(
+        response.status,
+        responseError(body, 'Could not contact workspace storage. Please try again.'),
+        response.headers.get('Retry-After') ?? undefined,
+      ),
   });
-  const body = await readJson(response);
-  if (!response.ok) {
-    const message = responseError(body, 'Could not contact workspace storage. Please try again.');
-    throw new WorkspaceRequestError(response.status, message, response.headers.get('Retry-After') ?? undefined);
-  }
-  return body;
 }
 
 export async function createWorkspace(input: CreationRequest) {

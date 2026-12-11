@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
+import { createTableRequester } from '@/features/tables/table-request';
 import {
   capabilitiesSchema,
   secretHistorySchema,
@@ -39,19 +39,7 @@ export function secretErrorMessage(error: unknown) {
 export function secretsApi(workspaceId: string) {
   const workspace = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}`;
   const base = `${workspace}/secrets`;
-  async function request(url: string, signal: AbortSignal, method = 'GET', body?: unknown) {
-    const response = await jsonResponse(url, { method, cache: 'no-store', signal, body });
-    const value = await readJson(response, true);
-    if (!response.ok) {
-      const code = responseError(value, 'secrets-unavailable');
-      throw new TableRequestError(
-        response.status,
-        code,
-        messages[code] ?? 'Could not complete the request. Check your connection and try again.',
-      );
-    }
-    return value;
-  }
+  const request = createTableRequester({ fallbackCode: 'secrets-unavailable', messages });
   const write = (url: string, method: string, body: Record<string, unknown>) =>
     request(url, AbortSignal.timeout(15_000), method, { requestId: crypto.randomUUID(), ...body });
   const secret = (id: string) => `${base}/${encodeURIComponent(id)}`;

@@ -10,9 +10,8 @@ import {
   type RunRequest,
 } from '@tulipfarm/evals/contracts';
 import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { useFeatureRead } from '@/lib/query';
-import { TableRequestError } from '@/features/tables/request-state';
+import { createTableRequester } from '@/features/tables/table-request';
 
 export type EvalSet = z.infer<typeof workspaceEvalSetSchema>;
 export type EvalCaseView = z.infer<typeof workspaceEvalCaseSchema>;
@@ -34,27 +33,17 @@ const messages: Partial<Record<string, string>> = {
 
 export function evalsApi(workspaceId: string, agentId: string) {
   const base = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/evals`;
-  async function request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) {
-    const response = await jsonResponse(`${base}${path}`, {
-      method,
-      cache: 'no-store',
-      signal: signal ?? AbortSignal.timeout(15000),
-      body,
-    });
-    const value = await readJson(response);
-    if (!response.ok) {
-      const code = responseError(value, 'agent-operation-failed');
-      throw new TableRequestError(
-        response.status,
-        code,
-        messages[code] ??
-          (response.status === 404
-            ? 'This agent is missing or you no longer have access.'
-            : 'Evals could not be updated. Your input is retained. Try again.'),
-      );
-    }
-    return value;
-  }
+  const send = createTableRequester({
+    fallbackCode: 'agent-operation-failed',
+    messages,
+    tolerateInvalid: false,
+    fallbackMessage: status =>
+      status === 404
+        ? 'This agent is missing or you no longer have access.'
+        : 'Evals could not be updated. Your input is retained. Try again.',
+  });
+  const request = (path: string, method = 'GET', body?: unknown, signal?: AbortSignal) =>
+    send(`${base}${path}`, signal, method, body);
   return {
     read: async (signal: AbortSignal) => workspaceEvalSetSchema.parse(await request('', 'GET', undefined, signal)),
     createCase: async (input: EvalCaseInput) => workspaceEvalCaseSchema.parse(await request('/cases', 'POST', input)),

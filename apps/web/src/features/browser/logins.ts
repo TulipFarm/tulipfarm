@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { browserSessionStateSchema, browserSiteOf } from '@tulipfarm/browser/contracts';
 import { grantSchema, type SecretGrant } from '@/features/secrets/contracts';
 import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { useFeatureChanges, useFeatureRead } from '@/lib/query';
 import { TableRequestError } from '@/features/tables/request-state';
+import { createTableRequester } from '@/features/tables/table-request';
 
 const browserLoginSummarySchema = z.object({
   id: z.uuid(),
@@ -47,15 +47,11 @@ export function browserLoginsApi(workspaceId: string) {
   const workspace = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}`;
   const base = `${workspace}/browser-logins`;
   const chat = (chatId: string) => `${workspace}/conversations/${encodeURIComponent(chatId)}/browser/logins`;
-  async function request(url: string, signal: AbortSignal, method = 'GET', body?: unknown) {
-    const response = await jsonResponse(url, { method, cache: 'no-store', signal, body });
-    const value = await readJson(response, true);
-    if (!response.ok) {
-      const code = responseError(value, 'browser-logins-unavailable');
-      throw new TableRequestError(response.status, code, messages[code] ?? messages['browser-logins-unavailable']!);
-    }
-    return value;
-  }
+  const request = createTableRequester({
+    fallbackCode: 'browser-logins-unavailable',
+    messages,
+    fallbackMessage: messages['browser-logins-unavailable']!,
+  });
   const login = (id: string) => `${base}/${encodeURIComponent(id)}`;
   const timeout = () => AbortSignal.timeout(15_000);
   return {
