@@ -93,6 +93,7 @@ import {
   useProjects,
   useProjectSource,
 } from '@/features/projects/queries';
+import { CreateProjectDialog } from '@/features/projects/create-project-dialog';
 import {
   addedMessage,
   confirmUploads,
@@ -358,89 +359,6 @@ function ProjectSection({ title, projects, empty }: { title: string; projects: P
         <p className="text-sm text-muted-foreground">{empty}</p>
       )}
     </section>
-  );
-}
-
-function CreateProjectDialog({
-  api,
-  open,
-  onOpenChange,
-}: {
-  api: ProjectApi;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const { workspaceSlug } = workspaceRoute.useParams();
-  const navigate = useNavigate();
-  const changed = useProjectChanges();
-  const [name, setName] = useState('');
-  const [id, setId] = useState(() => crypto.randomUUID());
-  const write = useTableWrite(
-    async (input: { id: string; name: string }) => {
-      const project = await api.create(input.id, input.name);
-      void changed(project.id);
-      return project;
-    },
-    project => {
-      setName('');
-      setId(crypto.randomUUID());
-      void navigate({ to: '/$workspaceSlug/projects/$projectId', params: { workspaceSlug, projectId: project.id } });
-    },
-  );
-  const busy = write.state.kind === 'sending';
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={next => {
-        if (!busy) {
-          onOpenChange(next);
-          write.reset();
-        }
-      }}
-    >
-      <DialogContent size="form">
-        <DialogHeader>
-          <DialogTitle>New project</DialogTitle>
-          <DialogDescription>
-            You become its manager. You can add members, files, and instructions next.
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="space-y-4"
-          onSubmit={event => {
-            event.preventDefault();
-            if (!busy && name.trim()) void write.submit({ id, name: name.trim() });
-          }}
-        >
-          <div className="space-y-2">
-            <Label htmlFor="project-name">Project name</Label>
-            <Input
-              id="project-name"
-              autoFocus
-              value={name}
-              maxLength={160}
-              required
-              disabled={busy}
-              placeholder="For example, Spring launch"
-              onChange={event => setName(event.target.value)}
-            />
-          </div>
-          <WriteFeedback
-            state={write.state}
-            checkStatus={() => void changed()}
-            retry={input => void write.submit(input)}
-          />
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || !name.trim()} aria-busy={busy}>
-              Create project
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }
 

@@ -89,7 +89,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from '@tulipfarm/sprout/sidebar';
-import { SidebarRecents } from '@/features/navigation/sidebar-recents';
+import { WorkspaceSidebarContent } from '@/features/navigation/workspace-sidebar-content';
 import { TooltipProvider } from '@tulipfarm/sprout/tooltip';
 import { authClient } from '@/lib/auth';
 import { useSearchShortcut } from '@/features/search/search-shortcut';
@@ -171,6 +171,9 @@ const SidebarNavItem = lazy(() =>
 );
 const SidebarMockNavItem = import.meta.env.DEV
   ? lazy(() => import('@/features/navigation/sidebar-mock').then(module => ({ default: module.SidebarMockNavItem })))
+  : null;
+const SidebarMockContent = import.meta.env.DEV
+  ? lazy(() => import('@/features/navigation/sidebar-mock').then(module => ({ default: module.SidebarMockContent })))
   : null;
 const SidebarMockPage = import.meta.env.DEV
   ? lazy(() => import('@/features/navigation/sidebar-mock').then(module => ({ default: module.SidebarMockPage })))
@@ -945,34 +948,26 @@ function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; bac
               </SidebarMenu>
             </SidebarHeader>
             <SidebarContent>
-              <nav aria-label="Workspace navigation" data-record-links>
-                <SidebarGroup>
-                  <SidebarMenu>
-                    <StandardNavItem page={chats} />
-                    {workspace.status === 'ready' && <StandardNavItem page={forYou} />}
-                    {workspace.status === 'ready' && <InboxNavItem workspaceId={workspace.id} />}
-                    {workspace.status === 'ready' && <StandardNavItem page={tasks} />}
-                  </SidebarMenu>
-                </SidebarGroup>
-                {workspaceGroups.map(group => (
-                  <SidebarGroup key={group.label}>
-                    <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
-                    <SidebarMenu>
-                      {group.pages.map(page => (
-                        <NavItem key={page.to} page={page} />
-                      ))}
-                    </SidebarMenu>
-                  </SidebarGroup>
-                ))}
-                {workspace.status === 'ready' && (
-                  <SidebarRecents
-                    label="Recent chats"
-                    section="chat"
-                    workspaceId={workspace.id}
-                    slug={workspace.slug}
-                  />
-                )}
-              </nav>
+              {SidebarMockContent && workspace.slug === 'sidebar-mock' ? (
+                <Suspense fallback={null}>
+                  <SidebarMockContent />
+                </Suspense>
+              ) : (
+                <WorkspaceSidebarContent
+                  workspaceId={workspace.id}
+                  workspaceSlug={workspace.slug}
+                  workspaceReady={workspace.status === 'ready'}
+                  moreContent={
+                    <>
+                      <StandardNavItem page={chats} />
+                      {workspace.status === 'ready' && <StandardNavItem page={forYou} />}
+                      {workspace.status === 'ready' && <InboxNavItem workspaceId={workspace.id} />}
+                      {workspace.status === 'ready' && <StandardNavItem page={tasks} />}
+                      {workspaceGroups.flatMap(group => group.pages.map(page => <NavItem key={page.to} page={page} />))}
+                    </>
+                  }
+                />
+              )}
             </SidebarContent>
           </>
         )}

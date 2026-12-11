@@ -105,6 +105,306 @@
   margin-bottom: 6px;
 }
 
+[data-sidebar-redesign='true'] .sidebar-redesign-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px 6px 10px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-section-title {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--sidebar-muted-foreground);
+  letter-spacing: 0.01em;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--sidebar-muted-foreground);
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-inline-box {
+  padding: 2px 6px 8px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-skeletons {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 6px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-empty {
+  padding: 12px 10px;
+  font-size: var(--text-xs);
+  color: var(--sidebar-muted-foreground);
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-folder-block {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-folder-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-folder-main {
+  min-width: 0;
+  flex: 1;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-folder-row[data-active-folder='true'] .sprout-sidebar-menu-icon,
+[data-sidebar-redesign='true'] .sidebar-redesign-folder-row[data-active-folder='true'] .sprout-sidebar-menu-button svg {
+  color: var(--info);
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-folder-action {
+  position: absolute;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms var(--ease-out);
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-folder-row:hover .sidebar-redesign-folder-action,
+[data-sidebar-redesign='true'] .sidebar-redesign-folder-row:focus-within .sidebar-redesign-folder-action {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-lg);
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-main {
+  min-width: 0;
+  flex: 1;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-item .sprout-sidebar-menu-button {
+  min-height: 32px;
+  padding-inline-start: 10px;
+  padding-inline-end: 10px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-item:hover .sprout-sidebar-menu-button,
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-item:focus-within .sprout-sidebar-menu-button,
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-item[data-menu-open='true'] .sprout-sidebar-menu-button {
+  padding-inline-end: 96px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-item[data-active='true'] .sprout-sidebar-menu-button {
+  border-radius: var(--radius-lg);
+  background: var(--accent);
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-inner {
+  display: flex;
+  min-width: 0;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-lead {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-lead .sprout-agent-avatar,
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-lead > span:not(.sidebar-redesign-status-dot) {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  border-radius: 9999px;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-lead img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 9999px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-folder-main .sprout-sidebar-menu-icon {
+  overflow: visible;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-folder-main .sprout-sidebar-menu-icon > span {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--warning);
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-meta {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 4px;
+  color: var(--sidebar-muted-foreground);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-pin-indicator {
+  display: inline-flex;
+  opacity: 0.75;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-status-label {
+  color: var(--sidebar-muted-foreground);
+  font-size: var(--text-xs);
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-time-label {
+  color: var(--sidebar-muted-foreground);
+  opacity: 0.72;
+  font-size: var(--text-xs);
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-actions {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  opacity: 0;
+  pointer-events: none;
+  color: var(--sidebar-muted-foreground);
+  transition: opacity 100ms var(--ease-out);
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-item:hover .sidebar-redesign-chat-meta,
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-item:focus-within .sidebar-redesign-chat-meta,
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-item[data-menu-open='true'] .sidebar-redesign-chat-meta {
+  display: none;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-item:hover .sidebar-redesign-chat-actions,
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-item:focus-within .sidebar-redesign-chat-actions,
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-item[data-menu-open='true'] .sidebar-redesign-chat-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  [data-sidebar-redesign='true'] .sidebar-redesign-chat-item .sprout-sidebar-menu-button {
+    padding-inline-end: 36px;
+  }
+
+  [data-sidebar-redesign='true'] .sidebar-redesign-chat-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  [data-sidebar-redesign='true'] .sidebar-redesign-chat-quick {
+    display: none;
+  }
+
+  [data-sidebar-redesign='true'] .sidebar-redesign-folder-action {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-rename-row {
+  padding: 2px 6px 2px 28px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-rename-row[data-indented='false'] {
+  padding-left: 8px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-more-row {
+  padding: 2px 6px 2px 30px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-more-row[data-flat='true'] {
+  padding-left: 4px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-more-row button {
+  color: var(--sidebar-muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-agent-divider {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-sub-header {
+  padding: 0 10px 2px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--sidebar-muted-foreground);
+}
+
 .menu-avatar .sprout-entity-avatar-fallback::after {
   content: var(--menu-avatar-initial);
   visibility: visible;

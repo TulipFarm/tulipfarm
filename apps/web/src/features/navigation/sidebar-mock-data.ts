@@ -1,0 +1,279 @@
+export type SidebarGroupBy = 'project' | 'project-and-agent' | 'flat';
+export type SidebarOrderBy = 'manual' | 'updated';
+export type SidebarArchiveFilter = 'hide-archived' | 'all' | 'archived-only';
+export type MockScenario = 'ready' | 'loading' | 'empty' | 'long';
+
+export interface MockProject {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+}
+
+export interface MockAgent {
+  id: string;
+  name: string;
+  role: string;
+}
+
+export interface MockChat {
+  id: string;
+  title: string;
+  projectId: string | null;
+  agentId: string | null;
+  updatedLabel: string;
+  updatedMinutesAgo: number;
+  manualOrder: number;
+  status?: 'answer';
+  pinned: boolean;
+  archived: boolean;
+  isNewDraft?: boolean;
+}
+
+export const initialProjects: MockProject[] = [
+  { id: 'proj-q4', name: 'Q4 launch' },
+  { id: 'proj-default', name: 'Default workspace', isDefault: true },
+  { id: 'proj-onboarding', name: 'Customer onboarding' },
+];
+
+export const initialAgents: MockAgent[] = [
+  { id: 'agent-research', name: 'Research assistant', role: 'Market & competitor analysis' },
+  { id: 'agent-reviewer', name: 'PR reviewer', role: 'Code review & security checks' },
+  { id: 'agent-support', name: 'Customer success', role: 'Account health & escalations' },
+];
+
+export const initialChats: MockChat[] = [
+  {
+    id: 'chat-new-q4',
+    title: 'New chat',
+    projectId: 'proj-q4',
+    agentId: null,
+    updatedLabel: 'now',
+    updatedMinutesAgo: 0,
+    manualOrder: 0,
+    pinned: false,
+    archived: false,
+    isNewDraft: true,
+  },
+  {
+    id: 'chat-q4-1',
+    title: 'Launch checklist & press kit review',
+    projectId: 'proj-q4',
+    agentId: null,
+    updatedLabel: '2h',
+    updatedMinutesAgo: 120,
+    manualOrder: 1,
+    pinned: true,
+    archived: false,
+  },
+  {
+    id: 'chat-q4-2',
+    title: 'Pricing page copy variations',
+    projectId: 'proj-q4',
+    agentId: null,
+    updatedLabel: '1d',
+    updatedMinutesAgo: 1440,
+    manualOrder: 2,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-def-1',
+    title: 'Create automation task',
+    projectId: 'proj-default',
+    agentId: null,
+    updatedLabel: '15m',
+    updatedMinutesAgo: 15,
+    manualOrder: 3,
+    status: 'answer',
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-def-2',
+    title: "Store team members' food preferences",
+    projectId: 'proj-default',
+    agentId: null,
+    updatedLabel: '3d',
+    updatedMinutesAgo: 4320,
+    manualOrder: 4,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-def-3',
+    title: 'Customize sidebar layout',
+    projectId: 'proj-default',
+    agentId: null,
+    updatedLabel: '11d',
+    updatedMinutesAgo: 15840,
+    manualOrder: 5,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-def-4',
+    title: 'Pomodoro Timer Plugin Creation',
+    projectId: 'proj-default',
+    agentId: null,
+    updatedLabel: '11d',
+    updatedMinutesAgo: 15900,
+    manualOrder: 6,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-def-5',
+    title: 'Pomodoro timer implementation plan',
+    projectId: 'proj-default',
+    agentId: null,
+    updatedLabel: '11d',
+    updatedMinutesAgo: 15960,
+    manualOrder: 7,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-def-6',
+    title: 'Weekly team digest workflow',
+    projectId: 'proj-default',
+    agentId: null,
+    updatedLabel: '12d',
+    updatedMinutesAgo: 17280,
+    manualOrder: 8,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-def-7',
+    title: 'Invoice follow-up templates',
+    projectId: 'proj-default',
+    agentId: null,
+    updatedLabel: '14d',
+    updatedMinutesAgo: 20160,
+    manualOrder: 9,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-def-8',
+    title: 'Q3 customer feedback synthesis',
+    projectId: 'proj-default',
+    agentId: null,
+    updatedLabel: '18d',
+    updatedMinutesAgo: 25920,
+    manualOrder: 10,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-def-9',
+    title: 'Old sprint retrospective notes',
+    projectId: 'proj-default',
+    agentId: null,
+    updatedLabel: '24d',
+    updatedMinutesAgo: 34560,
+    manualOrder: 11,
+    pinned: false,
+    archived: true,
+  },
+  {
+    id: 'chat-onb-1',
+    title: 'Welcome email sequence for new teams',
+    projectId: 'proj-onboarding',
+    agentId: null,
+    updatedLabel: '4d',
+    updatedMinutesAgo: 5760,
+    manualOrder: 12,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-onb-2',
+    title: 'First-week activation checklist',
+    projectId: 'proj-onboarding',
+    agentId: null,
+    updatedLabel: '6d',
+    updatedMinutesAgo: 8640,
+    manualOrder: 13,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-agent-1',
+    title: 'Compare competitor onboarding flows',
+    projectId: null,
+    agentId: 'agent-research',
+    updatedLabel: '40m',
+    updatedMinutesAgo: 40,
+    manualOrder: 14,
+    status: 'answer',
+    pinned: true,
+    archived: false,
+  },
+  {
+    id: 'chat-agent-2',
+    title: 'Summarize enterprise AI adoption benchmarks',
+    projectId: null,
+    agentId: 'agent-research',
+    updatedLabel: '2d',
+    updatedMinutesAgo: 2880,
+    manualOrder: 15,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-agent-3',
+    title: 'Review newly opened GitHub PRs',
+    projectId: null,
+    agentId: 'agent-reviewer',
+    updatedLabel: '5h',
+    updatedMinutesAgo: 300,
+    manualOrder: 16,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-agent-4',
+    title: 'Audit auth middleware error handling',
+    projectId: null,
+    agentId: 'agent-reviewer',
+    updatedLabel: '5d',
+    updatedMinutesAgo: 7200,
+    manualOrder: 17,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-agent-5',
+    title: 'Draft renewal check-in for Acme Corp',
+    projectId: null,
+    agentId: 'agent-support',
+    updatedLabel: '1d',
+    updatedMinutesAgo: 1500,
+    manualOrder: 18,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-agent-6',
+    title: 'Triage priority billing tickets',
+    projectId: null,
+    agentId: 'agent-support',
+    updatedLabel: '9d',
+    updatedMinutesAgo: 12960,
+    manualOrder: 19,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'chat-agent-7',
+    title: 'Archived onboarding escalation',
+    projectId: null,
+    agentId: 'agent-support',
+    updatedLabel: '21d',
+    updatedMinutesAgo: 30240,
+    manualOrder: 20,
+    pinned: false,
+    archived: true,
+  },
+];
