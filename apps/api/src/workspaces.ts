@@ -16,6 +16,7 @@ import {
   pendingWorkspaceIds,
   rememberLastWorkspace,
   WorkspaceConflict,
+  WorkspaceLimitReached,
   WorkspaceNotFound,
   WorkspaceDiscoveryUnavailable,
 } from '@tulipfarm/workspaces/store';
@@ -37,6 +38,23 @@ function failure(error: unknown) {
     failure: detail(error),
     cause: error instanceof Error && error.cause !== undefined ? detail(error.cause) : undefined,
   };
+}
+
+const defaultMaxWorkspacesPerUser = 3;
+
+function maxWorkspacesForUser(email: string | undefined, env: NodeJS.ProcessEnv = process.env) {
+  const allowlist = env.UNLIMITED_WORKSPACE_EMAILS;
+  if (email && allowlist?.trim()) {
+    const normalized = email.trim().toLowerCase();
+    for (const entry of allowlist.split(',')) {
+      if (entry.trim().toLowerCase() === normalized) return 0;
+    }
+  }
+  const raw = env.MAX_WORKSPACES_PER_USER?.trim();
+  if (!raw) return defaultMaxWorkspacesPerUser;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0) return defaultMaxWorkspacesPerUser;
+  return parsed;
 }
 
 export function registerWorkspaces(
@@ -137,8 +155,12 @@ export function registerWorkspaces(
           return reply.code(400).send({ error: 'Enter a workspace name and a valid, unreserved URL' });
         try {
           if (!store) return reply.code(503).send({ error: 'Workspace storage is unavailable' });
-          const workspace = await createWorkspace(store, session.user.id, parsed.data, () =>
-            verifyChallenge(parsed.data.challengeToken ?? null),
+          const workspace = await createWorkspace(
+            store,
+            session.user.id,
+            parsed.data,
+            () => verifyChallenge(parsed.data.challengeToken ?? null),
+            { maxWorkspacesPerUser: maxWorkspacesForUser(session.user.email) },
           );
           if (workspace.status === 'provisioning') {
             try {
@@ -151,6 +173,7 @@ export function registerWorkspaces(
         } catch (error) {
           if (error instanceof APIError)
             return reply.code(error.statusCode === 503 ? 503 : 403).send({ error: error.message });
+          if (error instanceof WorkspaceLimitReached) return reply.code(403).send({ error: error.message });
           if (error instanceof WorkspaceNotFound) return reply.code(404).send({ error: error.message });
           if (error instanceof WorkspaceConflict) return reply.code(409).send({ error: error.message });
           throw error;

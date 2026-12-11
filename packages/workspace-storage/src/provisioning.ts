@@ -212,7 +212,12 @@ export async function provisionWorkspace(options: {
           );
           await grantWorkspaceSettingsAuthority(transaction, names.workspaceId);
         }
-        await creditGate().provision?.({ client: transaction, schema: names.schema });
+        await creditGate().provision?.({
+          client: transaction,
+          schema: names.schema,
+          workspaceId: names.workspaceId,
+          userId: initialAdmin.userId,
+        });
         await verifyWorkspaceIsolation(transaction, names.workspaceId);
         const initialized = await transaction.query(
           `INSERT INTO ${qualified(names.schema, commonTables.provisioning)} (id, workspace_id) VALUES (1, $1) ON CONFLICT (id) DO NOTHING RETURNING id`,

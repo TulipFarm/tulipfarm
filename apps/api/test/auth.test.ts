@@ -423,3 +423,69 @@ test('the per-recipient auth email limit is shared by Gmail aliases', async t =>
     await app.close();
   }
 });
+
+test('disposable email domains are rejected on new sign-ups while existing users and Outlook aliases are handled', async t => {
+  const env = { ...process.env };
+  Object.assign(process.env, { TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret' });
+  t.after(() => {
+    process.env = env;
+  });
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ success: true, hostname: 'localhost', action: 'sign_in' }),
+  );
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL ?? 'postgresql://tulipfarm:local-tulipfarm@127.0.0.1:5432/tulipfarm',
+    options: '-c search_path=app',
+  });
+  const sent = [];
+  const auth = createAuth(pool, async message => {
+    sent.push(message);
+  });
+  const origin = 'http://localhost:5173';
+  const local = `disp${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+  const disposable = `${local}@mailinator.com`;
+  const existingDisposable = `${local}old@mailinator.com`;
+  const outlook = `${local}@outlook.com`;
+  const signIn = email =>
+    auth.handler(
+      new Request('http://localhost:3001/v1/auth/sign-in/magic-link', {
+        method: 'POST',
+        headers: { origin, 'x-captcha-response': 'fixture-token', 'content-type': 'application/json' },
+        body: JSON.stringify({ email, name: 'Disposable test', callbackURL: origin }),
+      }),
+    );
+  try {
+    const blocked = await signIn(disposable);
+    assert.equal(blocked.status, 400);
+    assert.equal((await blocked.json()).code, 'DISPOSABLE_EMAIL_NOT_ALLOWED');
+    assert.equal(sent.length, 0);
+
+    const context = await auth.$context;
+    await assert.rejects(
+      context.internalAdapter.createUser({
+        email: disposable,
+        name: 'Disposable user',
+        emailVerified: true,
+      }),
+      error => error.body?.code === 'DISPOSABLE_EMAIL_NOT_ALLOWED',
+    );
+
+    await pool.query('INSERT INTO users (name, email, email_verified) VALUES ($1, $2, true)', [
+      'Existing User',
+      existingDisposable,
+    ]);
+    const allowedExisting = await signIn(existingDisposable);
+    assert.equal(allowedExisting.status, 200);
+    assert.equal(sent.length, 1);
+
+    assert.equal((await signIn(outlook)).status, 200);
+    assert.equal((await auth.handler(new Request(sent.at(-1).url))).status, 302);
+    const outlookAlias = await signIn(`${local}+promo@outlook.com`);
+    assert.equal(outlookAlias.status, 409);
+    assert.equal((await outlookAlias.json()).code, 'ACCOUNT_EXISTS');
+  } finally {
+    await pool.query("DELETE FROM verifications WHERE value::jsonb->>'email' LIKE $1", [`%${local}%`]);
+    await pool.query('DELETE FROM users WHERE email LIKE $1', [`%${local}%`]);
+    await pool.end();
+  }
+});

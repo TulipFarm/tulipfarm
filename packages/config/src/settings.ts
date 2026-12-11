@@ -1417,6 +1417,41 @@ export const settings: readonly Setting[] = [
         'Sign-in methods to allow. Unset: email links with email, Google with its keys. Password: see README.md#sign-in-methods.',
     },
   },
+  {
+    name: 'BLOCK_DISPOSABLE_EMAILS',
+    group: 'Sign-in',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    default: 'true',
+    description: 'Reject new sign-ups from known disposable email domains. Set to `false` or `0` to disable.',
+  },
+  {
+    name: 'DISPOSABLE_EMAIL_DOMAINS',
+    group: 'Sign-in',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    description:
+      'Comma-separated additional disposable email domains to block on new sign-ups alongside the bundled blocklist.',
+  },
+  {
+    name: 'MAX_WORKSPACES_PER_USER',
+    group: 'Sign-in',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    default: '3',
+    description: 'Maximum number of workspaces a user can create. Set to `0` for unlimited.',
+  },
+  {
+    name: 'UNLIMITED_WORKSPACE_EMAILS',
+    group: 'Sign-in',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    description: 'Comma-separated email addresses exempt from `MAX_WORKSPACES_PER_USER`.',
+  },
 
   {
     name: 'ACS_CONNECTION_STRING',

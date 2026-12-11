@@ -11,6 +11,8 @@ export type ExtensionContext = {
 export type CreditTransaction = {
   readonly client: { query(text: string, values?: unknown[]): Promise<{ rows: unknown[]; rowCount: number | null }> };
   readonly schema: string;
+  readonly workspaceId?: string;
+  readonly userId?: string;
 };
 
 export type CreditActivity =
