@@ -1,3 +1,5 @@
+import { installMockFetch, mockEmptyWorkspaceShell } from '@/lib/dev-mock-api';
+
 if (import.meta.env.DEV && /^\/memory-mock(?:\/|$)/.test(window.location.pathname)) {
   const id = '61616161-6161-4161-8161-616161616161';
   const workspace = {
@@ -80,12 +82,7 @@ if (import.meta.env.DEV && /^\/memory-mock(?:\/|$)/.test(window.location.pathnam
   let readFailures = 0;
   const listed = () => files.map(({ content: _content, ...entry }) => entry);
   const withContent = () => files.map(entry => ({ ...entry }));
-  const original = window.fetch.bind(window);
-  window.fetch = async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
-    if (!url.pathname.startsWith('/v1/')) return original(input, init);
-    const path = url.pathname,
-      method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+  installMockFetch(async ({ url, path, method, init }) => {
     if (/\/personal-memory\/(?:files(?:\/read)?|instruct)$/.test(path)) {
       if (scenario === 'denied') return Response.json({ error: 'personal-memory-not-found' }, { status: 404 });
       if (scenario === 'keep-unavailable')
@@ -223,24 +220,13 @@ if (import.meta.env.DEV && /^\/memory-mock(?:\/|$)/.test(window.location.pathnam
         teams: [],
         capabilities: { manageGovernance: false, canLeave: true },
       });
-    if (path.endsWith('/bud'))
-      return Response.json({
-        conversationId: null,
-        onboarding: 'skipped',
-        bubblesEnabled: false,
-        outputStyle: 'plain',
-        outputStyleCustom: null,
-        snoozedUntil: null,
-        nudge: null,
-        preferences: [],
-      });
-    if (path.endsWith('/recommendations/events')) return new Response(null, { status: 204 });
     if (path.endsWith('/slack/status'))
       return Response.json({ state: 'disconnected', teamId: null, canManage: false, linked: false, scopes: [] });
     if (path.endsWith('/github/accounts')) return Response.json({ configured: false, installUrl: null, accounts: [] });
     if (path.endsWith('/atlassian/accounts')) return Response.json({ accounts: [], providers: [] });
-    if (path.endsWith('/workspace-mcp/capabilities')) return Response.json({ enabled: false });
     if (path.endsWith('/recent')) return Response.json([]);
+    const shell = mockEmptyWorkspaceShell(path);
+    if (shell) return shell;
     return Response.json({ error: 'not-in-memory-demo' }, { status: 404 });
-  };
+  });
 }
