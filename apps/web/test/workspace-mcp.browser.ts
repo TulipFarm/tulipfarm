@@ -618,10 +618,13 @@ try {
   await page.getByRole('button', { name: `Turn ${integration.name} off`, exact: true }).waitFor();
   assert.equal(details.get(integration.id).integration.status, 'ready');
   await go(`/integrations/mcp-${shared.id}?tab=access`);
-  const people = page.getByRole('region', { name: 'People and teams' });
-  await people.getByRole('checkbox', { name: 'Ada', exact: true }).check();
-  await people.getByRole('checkbox', { name: 'Operations · team', exact: true }).check();
-  await people.getByRole('listitem').filter({ hasText: 'Ada' }).getByRole('checkbox', { name: 'Can manage' }).check();
+  const grantPicker = page.getByRole('combobox', { name: 'Add people and teams', exact: true });
+  await grantPicker.click();
+  await page.getByRole('option', { name: /Ada/ }).click();
+  await grantPicker.click();
+  await page.getByRole('option', { name: /Operations/ }).click();
+  await page.getByRole('combobox', { name: 'Access for Ada', exact: true }).click();
+  await page.getByRole('option', { name: 'Can manage', exact: true }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).and(page.locator(':disabled')).waitFor();
   assert.equal(details.get(shared.id).grants.length, 2);

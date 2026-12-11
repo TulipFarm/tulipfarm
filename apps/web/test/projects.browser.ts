@@ -548,18 +548,21 @@ test('project member selectors show labels and submit selected roles', { timeout
   await context.route('**/v1/**', api.handle);
   try {
     const { page, errors } = await open(context, settingsPath);
-    const person = page.getByRole('combobox', { name: 'Person', exact: true });
+    const person = page.getByRole('combobox', { name: 'Add people', exact: true });
     await person.click();
-    await page.getByRole('option', { name: 'Grace (grace@example.test)', exact: true }).click();
-    assert.equal((await person.innerText()).trim(), 'Grace (grace@example.test)');
-
-    const addRole = page.getByRole('combobox', { name: 'Role', exact: true });
-    await addRole.click();
-    await page.getByRole('option', { name: 'Manager', exact: true }).last().click();
-    assert.equal((await addRole.innerText()).trim(), 'Manager');
-    await page.getByRole('button', { name: 'Add member', exact: true }).click();
-    await page.getByRole('combobox', { name: 'Role for Grace', exact: true }).waitFor();
+    await page.getByRole('option', { name: /Grace/ }).click();
+    const graceRole = page.getByRole('combobox', { name: 'Role for Grace', exact: true });
+    await graceRole.waitFor();
     assert.deepEqual(api.state.memberWrites[0], {
+      membershipId: '55555555-5555-4555-8555-555555555555',
+      role: 'member',
+      removed: false,
+    });
+
+    await graceRole.click();
+    await page.getByRole('option', { name: 'Manager', exact: true }).click();
+    await page.getByText('Grace is now a manager.', { exact: true }).waitFor();
+    assert.deepEqual(api.state.memberWrites[1], {
       membershipId: '55555555-5555-4555-8555-555555555555',
       role: 'manager',
       removed: false,
@@ -569,7 +572,7 @@ test('project member selectors show labels and submit selected roles', { timeout
     await adaRole.click();
     await page.getByRole('option', { name: 'Member', exact: true }).click();
     await page.getByText('Ada is now a member.', { exact: true }).waitFor();
-    assert.deepEqual(api.state.memberWrites[1], {
+    assert.deepEqual(api.state.memberWrites[2], {
       membershipId: membership.membershipId,
       role: 'member',
       removed: false,
@@ -1240,7 +1243,8 @@ test('removing a member names the lost access and offers a real undo', { timeout
   await context.route('**/v1/**', api.handle);
   try {
     const { page, errors } = await open(context, settingsPath);
-    await page.getByRole('button', { name: 'Remove Grace', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Role for Grace', exact: true }).click();
+    await page.getByRole('option', { name: 'Remove access', exact: true }).click();
     await evidence(page, 'a11-remove-member-undo', async () => {
       await page
         .getByText("Grace removed. They can no longer open this project's chats, files, or instructions.", {

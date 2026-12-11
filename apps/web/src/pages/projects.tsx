@@ -1749,7 +1749,7 @@ function ProjectMembers({
                               membershipId: member.membershipId,
                               role: member.role,
                               removed: true,
-                              label: `${member.name} removed.`,
+                              label: `${member.name} removed. They can no longer open this project's chats, files, or instructions.`,
                               self,
                               name: member.name,
                             });

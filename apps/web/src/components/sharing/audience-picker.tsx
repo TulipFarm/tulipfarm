@@ -57,6 +57,7 @@ export function AudiencePicker({
 }) {
   const id = useId();
   const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
   const [recentKeys, setRecentKeys] = useState<string[]>(() => readRecentTargets(workspaceId));
 
   const { groups, totalMatches, shownCount } = useMemo(() => {
@@ -107,8 +108,13 @@ export function AudiencePicker({
       <Combobox<AudienceOption>
         items={groups}
         value={null}
+        open={open}
+        onOpenChange={setOpen}
         inputValue={query}
-        onInputValueChange={value => setQuery(value)}
+        onInputValueChange={(value, details) => {
+          if (details.reason === 'item-press') return;
+          setQuery(value);
+        }}
         filter={null}
         autoHighlight
         disabled={disabled}
@@ -117,6 +123,7 @@ export function AudiencePicker({
           if (!option) return;
           setRecentKeys(recordRecentTarget(workspaceId, option.key));
           setQuery('');
+          setOpen(false);
           onSelect(option);
         }}
       >
@@ -126,6 +133,9 @@ export function AudiencePicker({
           placeholder={placeholder}
           disabled={disabled}
           showClear={query.length > 0}
+          onClick={() => {
+            if (!disabled) setOpen(true);
+          }}
         />
         <ComboboxContent>
           <ComboboxEmpty>{emptyText}</ComboboxEmpty>

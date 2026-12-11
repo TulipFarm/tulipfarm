@@ -29,7 +29,7 @@ function defaultPermissions<P extends string>(permissions: readonly P[]): P[] {
   const use = permissions.find(item => item === 'invoke' || item === 'use');
   if (use) next.add(use);
   if (next.size === 0 && permissions[0]) next.add(permissions[0]);
-  return [...next];
+  return [...next].sort();
 }
 
 function summarizePermissions<P extends string>(granted: readonly P[]): string {
