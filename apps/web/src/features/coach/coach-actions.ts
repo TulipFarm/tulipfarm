@@ -1,7 +1,7 @@
 import type { UseNavigateResult } from '@tanstack/react-router';
 import type { CoachAction, CoachCard, CoachTopic } from '@tulipfarm/recommendations/coach-contracts';
 import { agentTabValues, type AgentTab } from '@/features/agents/tab-values';
-import { sourcePickerHash } from '@/features/chat/recommendation-keys';
+import { sourcePickerIntegration } from '@/features/chat/recommendation-keys';
 import { startGitHub } from '@/features/integrations/connect';
 import { startSlackInstall } from '@/features/integrations/slack';
 import { googleApi } from '@/lib/google-workspace';
@@ -76,6 +76,14 @@ export async function runCoachAction(input: {
         });
         return;
       }
+      if (action.sourcePicker) {
+        await navigate({
+          to: '/$workspaceSlug/integrations/$integrationId',
+          params: { workspaceSlug, integrationId: sourcePickerIntegration[action.sourcePicker] },
+          search: { tab: 'knowledge' },
+        });
+        return;
+      }
       const routeMap = {
         integrations: '/$workspaceSlug/integrations',
         files: '/$workspaceSlug/files',
@@ -88,7 +96,6 @@ export async function runCoachAction(input: {
       await navigate({
         to: routeMap[action.destination],
         params: { workspaceSlug },
-        hash: action.sourcePicker ? sourcePickerHash[action.sourcePicker] : '',
       });
       return;
     }

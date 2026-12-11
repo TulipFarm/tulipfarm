@@ -29,7 +29,7 @@ export type Recommendation = z.infer<typeof recommendationSchema>;
 export type Recommendations = z.infer<typeof recommendationsSchema> &
   Partial<Pick<z.infer<typeof recommendationListSchema>, 'status' | 'version'>>;
 
-export { recommendationKeys, sourcePickerHash } from './recommendation-keys';
+export { recommendationKeys, sourcePickerIntegration } from './recommendation-keys';
 
 class RecommendationRequestError extends Error {
   constructor(readonly status: number) {

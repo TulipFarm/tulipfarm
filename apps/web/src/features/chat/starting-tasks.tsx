@@ -18,7 +18,12 @@ import { BrandStack, type Brand } from '@tulipfarm/sprout/brand-icon';
 import { SuggestionCard, SuggestionGrid, type SuggestionTone } from '@/components/chat-suggestions';
 import { workspaceRoute } from '@/router';
 import { fillTasks, prioritizeTasks } from './starting-task-priority';
-import { fallbackRecommendations, useRecommendations, sourcePickerHash, type Recommendation } from './recommendations';
+import {
+  fallbackRecommendations,
+  useRecommendations,
+  sourcePickerIntegration,
+  type Recommendation,
+} from './recommendations';
 
 const icons: Record<string, ReactNode> = {
   'personalize-bud': <MessageEditIcon size="md" />,
@@ -79,11 +84,16 @@ export function StartingTasks({
   const choose = (id: string) => {
     const action = [...tasks, ...setup].find(item => item.id === id)?.action;
     if (action?.kind === 'prompt') onChoose(action.prompt);
+    else if (action?.sourcePicker)
+      void navigate({
+        to: '/$workspaceSlug/integrations/$integrationId',
+        params: { workspaceSlug, integrationId: sourcePickerIntegration[action.sourcePicker] },
+        search: { tab: 'knowledge' },
+      });
     else if (action)
       void navigate({
         to: destinations[action.destination],
         params: { workspaceSlug },
-        hash: action.sourcePicker ? sourcePickerHash[action.sourcePicker] : '',
       });
   };
   const rows = (recommendations: Recommendation[]) =>
