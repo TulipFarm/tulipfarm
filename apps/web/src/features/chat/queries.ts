@@ -116,6 +116,7 @@ export function useConversationList(
   projectId: string | null = null,
   agentId: string | null = null,
   scope: 'scoped' | 'all' = 'scoped',
+  enabled = true,
 ) {
   const { runtime, scope: queryScope } = useFeatureContext();
   const identity = JSON.stringify(scopeKey(queryScope));
@@ -126,6 +127,7 @@ export function useConversationList(
   const read = useFeatureRead({
     key: conversationKeys.list(archived, search, pages, projectId, agentId, scope),
     load: signal => api.list(signal, archived, search, pages, projectId, reuse, agentId, scope),
+    enabled,
   });
   return {
     ...read,

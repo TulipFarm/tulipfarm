@@ -11,6 +11,7 @@ export function shellRead(method, path, workspace) {
   if (/^\/v1\/workspaces\/[^/]+\/assignment-limits$/.test(path))
     return { json: { workspace: 10, timeZone: 'UTC', dailyCredits: null, agents: [] } };
   if (path.endsWith('/conversations/pinned')) return { json: { chats: [] } };
+  if (/^\/v1\/workspaces\/[^/]+\/projects$/.test(path)) return { json: [] };
   if (/\/(agents|tasks|workflows)\/recent$/.test(path)) return { json: [] };
   if (path === '/v1/google-workspace/availability') return { json: { configured: false } };
   if (path.endsWith('/google-workspace')) return { json: { status: 'disconnected' } };

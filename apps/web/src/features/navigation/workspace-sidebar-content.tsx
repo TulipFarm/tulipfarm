@@ -488,24 +488,39 @@ export function WorkspaceSidebarContent({
   }, [searchQuery]);
 
   const projectsApi = useProjectApi(workspaceId);
-  const projectsRead = useProjects(projectsApi);
+  const sidebarActive = workspaceReady && expandedSidebar;
+  const projectsRead = useProjects(projectsApi, sidebarActive);
   const conversations = useMemo(() => conversationApi(workspaceId, () => {}), [workspaceId]);
   const conversationChanges = useConversationChanges();
-  const activeChatsRead = useConversationList(conversations, false, serverSearch, 3, null, null, 'all');
-  const archivedChatsRead = useConversationList(conversations, true, serverSearch, 2, null, null, 'all');
+  const activeChatsRead = useConversationList(conversations, false, serverSearch, 1, null, null, 'all', sidebarActive);
+  const archivedChatsRead = useConversationList(
+    conversations,
+    true,
+    serverSearch,
+    1,
+    null,
+    null,
+    'all',
+    sidebarActive && archiveFilter !== 'hide-archived',
+  );
+  const hasAgentChats = useMemo(() => {
+    const active = activeChatsRead.state.kind === 'ready' ? activeChatsRead.state.data.chats : [];
+    const archived = archivedChatsRead.state.kind === 'ready' ? archivedChatsRead.state.data.chats : [];
+    return active.some(chat => Boolean(chat.agentId)) || archived.some(chat => Boolean(chat.agentId));
+  }, [activeChatsRead.state, archivedChatsRead.state]);
   const agents = useMemo(() => agentApi(workspaceId), [workspaceId]);
   const agentsRead = useFeatureRead({
     ...agentReads.list(agents),
-    enabled: workspaceReady && expandedSidebar,
+    enabled: sidebarActive && (itemFilters.agentRuns || hasAgentChats),
   });
   const tasks = useMemo(() => taskApi(workspaceId), [workspaceId]);
   const agentRunsRead = useFeatureRead({
     ...taskReads.list(tasks, undefined, serverSearch),
-    enabled: workspaceReady && expandedSidebar && itemFilters.agentRuns,
+    enabled: sidebarActive && itemFilters.agentRuns,
   });
   const workflowsRead = useFeatureRead({
     ...workflowQueries.list(workspaceId),
-    enabled: workspaceReady && expandedSidebar && itemFilters.workflowRuns,
+    enabled: sidebarActive && itemFilters.workflowRuns,
   });
 
   const projects = useMemo(
@@ -636,9 +651,9 @@ export function WorkspaceSidebarContent({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Search chats and projects"
+                aria-label="Filter chats and projects"
                 aria-pressed={searchOpen}
-                title="Search chats"
+                title="Filter chats and projects"
                 onClick={() => {
                   setSearchOpen(current => {
                     if (current) setSearchQuery('');
@@ -796,7 +811,7 @@ export function WorkspaceSidebarContent({
           <CreateProjectDialog api={projectsApi} open={createProjectOpen} onOpenChange={setCreateProjectOpen} />
 
           {loading ? (
-            <div className="sidebar-redesign-skeletons" role="status" aria-label="Loading chats">
+            <div className="sidebar-redesign-skeletons" role="status" aria-label="Loading sidebar">
               <SidebarMenuSkeleton />
               <SidebarMenuSkeleton />
               <SidebarMenuSkeleton />

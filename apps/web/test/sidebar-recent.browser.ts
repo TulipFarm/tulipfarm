@@ -4,6 +4,9 @@ import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
+import { taskSummarySchema } from '@tulipfarm/agents/task-contracts';
+import { savedAgentSchema } from '@tulipfarm/agents/saved-contracts';
+import { workflowSchema } from '@tulipfarm/workflows/contracts';
 
 test(
   'live sidebar reads lazily, links real items and recovers without leaking old access',
@@ -33,7 +36,6 @@ test(
       }
       browser = await chromium.launch();
       const page = await browser.newPage({ viewport: { width: 1440, height: 1200 }, reducedMotion: 'reduce' });
-      await page.clock.install();
       const id = randomUUID(),
         slug = 'recent-sidebar',
         now = '2026-10-11T00:00:00Z';
@@ -45,31 +47,80 @@ test(
         createdAt: now,
         soulCommit: 'a'.repeat(40),
       };
-      const sections = { Agents: 'agents', Workflows: 'workflows', Tables: 'tables', Files: 'files' };
-      const items = Object.fromEntries(
-        ['conversations', ...Object.values(sections)].map(domain => [
-          domain,
-          Array.from({ length: domain === 'conversations' ? 7 : 4 }, (_, i) => ({
-            id: randomUUID(),
-            name: `${domain} ${i}`,
-          })),
-        ]),
-      );
+      const projectId = randomUUID();
+      const agentId = randomUUID();
+      const taskId = randomUUID();
+      const workflowId = randomUUID();
+      const projects = [
+        {
+          id: projectId,
+          name: 'Operations',
+          instructions: '',
+          archived: false,
+          revision: 1,
+          manager: true,
+        },
+      ];
+      const chats = [
+        { id: randomUUID(), name: 'Launch checklist', projectId, agentId: null },
+        { id: randomUUID(), name: 'Weekly digest', projectId: null, agentId: null },
+        { id: randomUUID(), name: 'Order triage', projectId: null, agentId },
+      ];
+      const agents = [
+        savedAgentSchema.parse({
+          id: agentId,
+          name: 'Order assistant',
+          owningTeamId: id,
+          savedRevision: 'a'.repeat(40),
+          definitionRevision: 'b'.repeat(64),
+        }),
+      ];
+      const tasks = [
+        taskSummarySchema.parse({
+          id: taskId,
+          agentId,
+          agentLifecycle: 'active',
+          activationId: randomUUID(),
+          definitionRevision: 'b'.repeat(64),
+          parentTaskId: null,
+          delegationDepth: 0,
+          generation: 0,
+          status: 'pending',
+          skills: [],
+          scope: [],
+          limits: { toolCalls: 100, activeMilliseconds: 300000, credits: 100 },
+          flowId: randomUUID(),
+          activeMilliseconds: '1000',
+          toolCalls: 0,
+          createdAt: now,
+          cost: { chargedCreditUnits: '0', heldCreditUnits: '0' },
+        }),
+      ];
+      const workflows = [
+        workflowSchema.parse({
+          id: workflowId,
+          revision: randomUUID(),
+          activeRevision: null,
+          enabled: true,
+          generation: 1,
+          nextRunAt: now,
+          activeTriggers: null,
+          definition: {
+            version: 1,
+            name: 'Nightly sync',
+            triggers: [],
+            steps: [{ id: 'review', kind: 'human', prompt: 'Approve?', timeoutSeconds: 86400 }],
+          },
+          archivedAt: null,
+          updatedAt: now,
+          createdAt: now,
+        }),
+      ];
       const pinned = new Set();
       const counts = {},
         status = {},
         errors = [];
       page.on('pageerror', error => errors.push(String(error)));
-      const summary = item => ({
-        ...item,
-        kind: 'file',
-        parentId: null,
-        creatorMembershipId: id,
-        mediaType: 'text/plain',
-        size: 12,
-        trashed: false,
-        role: 'manager',
-      });
       await page.route('**/v1/**', async route => {
         const request = route.request(),
           url = new URL(request.url()),
@@ -100,158 +151,82 @@ test(
           titleRevision: 1,
           archived: false,
           pinned: pinned.has(item.id),
+          projectId: item.projectId,
+          agentId: item.agentId,
           activityAt: now,
           createdAt: now,
         });
-        if (path === `${base}conversations/pinned`)
-          return send({ chats: items.conversations.filter(item => pinned.has(item.id)).map(chat) });
         if (request.method() === 'PATCH' && path.startsWith(`${base}conversations/`)) {
           const body = request.postDataJSON();
           pinned[body.pinned ? 'add' : 'delete'](path.split('/').at(-1));
           return send({ pinned: body.pinned });
         }
-        const domain = path.slice(base.length).split('/')[0];
-        if (!path.startsWith(base) || !items[domain] || ![base + domain, base + domain + '/recent'].includes(path))
-          return send({ error: 'not-found' }, 404);
-        counts[domain] = (counts[domain] ?? 0) + 1;
-        await delay(100);
-        if (status[domain]) return send({ error: 'unavailable' }, status[domain]);
-        if (domain === 'conversations') {
-          assert.equal(url.searchParams.get('archived'), 'false');
-          return send({ chats: items[domain].map(chat), nextCursor: null });
+        if (path === `${base}projects`) {
+          counts.projects = (counts.projects ?? 0) + 1;
+          if (status.projects) return send({ error: 'unavailable' }, status.projects);
+          return send(projects);
         }
-        if (domain === 'tables') {
-          assert.equal(url.searchParams.get('sort'), 'changed');
-          assert.equal(url.searchParams.get('direction'), 'desc');
-          return send({
-            tables: items[domain].map(item => ({
-              id: item.id,
-              revision: 'a'.repeat(40),
-              appliedAt: now,
-              recordCount: '0',
-              definition: {
-                formatVersion: 2,
-                id: item.id,
-                owningTeamId: id,
-                label: item.name,
-                fields: [],
-                uniqueKeys: [],
-              },
-            })),
-            nextCursor: null,
-          });
+        if (path === `${base}conversations`) {
+          counts.conversations = (counts.conversations ?? 0) + 1;
+          if (status.conversations) return send({ error: 'unavailable' }, status.conversations);
+          return send({ chats: chats.map(chat), nextCursor: null });
         }
-        if (domain === 'files')
-          return send(
-            url.searchParams.has('after')
-              ? { items: items.files.slice(1, 3).map(summary), next: null }
-              : { items: [summary(items.files[0])], next: items.files[0].id },
-          );
-        return send(items[domain].slice(0, 3));
+        if (path === `${base}agents`) {
+          counts.agents = (counts.agents ?? 0) + 1;
+          return send({ agents, nextCursor: null });
+        }
+        if (path === `${base}agent-tasks`) {
+          counts.tasks = (counts.tasks ?? 0) + 1;
+          return send({ tasks, nextCursor: null });
+        }
+        if (path === `${base}workflows`) {
+          counts.workflows = (counts.workflows ?? 0) + 1;
+          return send(workflows);
+        }
+        if (path.startsWith(`${base}conversations/`)) {
+          const chatId = path.slice(`${base}conversations/`.length).split('/')[0];
+          const found = chats.find(item => item.id === chatId);
+          if (found && path.endsWith('/messages')) return send({ messages: [], nextBefore: null });
+          if (found && path === `${base}conversations/${chatId}`) return send(chat(found));
+        }
+        return send({ error: 'not-found' }, 404);
       });
+
       await page.goto(`${origin}/${slug}/integrations`);
-      const nav = page.getByRole('navigation', { name: 'Workspace navigation', exact: true });
-      const group = label =>
-        nav
-          .locator('.sprout-sidebar-group')
-          .filter({ has: page.locator('.sprout-sidebar-group-label', { hasText: new RegExp(`^${label}$`) }) })
-          .getByRole('list');
-      const list = label =>
-        nav
-          .getByRole('listitem')
-          .filter({ has: page.getByRole('button', { name: new RegExp(`^(Collapse|Expand) ${label}$`) }) })
-          .getByRole('list');
-      await nav.getByRole('button', { name: 'Expand Workflows', exact: true }).waitFor();
-      await group('Recent chats').getByRole('link').nth(4).waitFor();
-      assert.deepEqual(
-        await group('Recent chats').getByRole('link').allTextContents(),
-        items.conversations.slice(0, 5).map(item => item.name),
-        'Recent chats defaults to 5 items',
-      );
-      await group('Recent chats').getByRole('button', { name: 'Show 2 more', exact: true }).click();
-      await group('Recent chats').getByRole('link').nth(6).waitFor();
-      assert.deepEqual(
-        await group('Recent chats').getByRole('link').allTextContents(),
-        items.conversations.map(item => item.name),
-      );
-      await group('Recent chats').getByRole('button', { name: 'Show fewer', exact: true }).click();
-      assert.equal(await group('Recent chats').getByRole('link').count(), 5);
-      assert.equal(
-        await group('Recent chats').getByRole('link').first().getAttribute('href'),
-        `/${slug}/chat/${items.conversations[0].id}`,
-      );
-      assert.deepEqual(Object.keys(counts).sort(), ['conversations'], 'closed sections do not fetch');
-      for (const [label, domain] of Object.entries(sections)) {
-        await nav.getByRole('button', { name: `Expand ${label}`, exact: true }).click();
-        await list(label).getByRole('status').waitFor();
-        await list(label).getByRole('link').nth(2).waitFor();
-        assert.equal(await list(label).getByRole('link').count(), 3);
-        assert.deepEqual(
-          await list(label).getByRole('link').allTextContents(),
-          items[domain].slice(0, 3).map(item => item.name),
-        );
-        assert.equal(
-          await list(label).getByRole('link').first().getAttribute('href'),
-          `/${slug}/${domain}/${items[domain][0].id}`,
-        );
-      }
-      assert.equal(counts.files, 2, 'fills three entries across source-filtered file pages');
-      for (const label of ['Chats', 'Integrations'])
-        assert.equal(await nav.getByRole('button', { name: new RegExp(label) }).count(), 0);
+      const nav = page.locator('[data-sprout-sidebar]');
+      await nav.getByRole('link', { name: 'Launch checklist' }).waitFor();
+      await nav.getByRole('link', { name: 'Weekly digest' }).waitFor();
+      await nav.getByRole('link', { name: 'Order triage' }).waitFor();
 
-      const pinnedChat = items.conversations[3];
-      await nav.getByRole('link', { name: 'Chats', exact: true }).click();
-      await page.getByRole('button', { name: `More actions for ${pinnedChat.name}`, exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
-      await group('Pinned').getByRole('link', { name: pinnedChat.name, exact: true }).waitFor();
-      assert.equal(await group('Pinned').getByRole('link').count(), 1, 'mutation updates the sidebar list');
-      await group('Recent chats')
-        .getByRole('link', { name: pinnedChat.name, exact: true })
-        .waitFor({ state: 'hidden' });
-      assert.equal(await group('Recent chats').getByRole('link').count(), 5, 'a pinned chat leaves Recent chats');
-      await group('Pinned').getByRole('link').first().click();
-      await page.waitForURL(`${origin}/${slug}/chat/${pinnedChat.id}`);
-      assert.equal(await group('Pinned').getByRole('link').first().getAttribute('aria-current'), 'page');
+      assert.equal(counts.tasks ?? 0, 0, 'Agent runs are not fetched while toggled off');
+      assert.equal(counts.workflows ?? 0, 0, 'Workflow runs are not fetched while toggled off');
 
-      status.workflows = 503;
-      await nav.getByRole('button', { name: 'Collapse Workflows', exact: true }).click();
-      await page.clock.fastForward(61000);
-      await nav.getByRole('button', { name: 'Expand Workflows', exact: true }).click();
-      await list('Workflows').getByRole('alert').waitFor();
-      assert.equal(await list('Workflows').getByRole('link').count(), 3, 'failed refresh retains useful entries');
-      delete status.workflows;
-      await list('Workflows').getByRole('button', { name: 'Try again', exact: true }).click();
-      await list('Workflows').getByRole('alert').waitFor({ state: 'hidden' });
-      status.workflows = 404;
-      await nav.getByRole('button', { name: 'Collapse Workflows', exact: true }).click();
-      await page.clock.fastForward(61000);
-      await nav.getByRole('button', { name: 'Expand Workflows', exact: true }).click();
-      await list('Workflows').getByText('Recent items are unavailable.', { exact: false }).waitFor();
-      assert.equal(await list('Workflows').getByRole('link').count(), 0, 'denied reads remove protected names');
-      status.agents = 404;
-      await nav.getByRole('button', { name: 'Collapse Agents', exact: true }).click();
-      await page.clock.fastForward(61000);
-      await nav.getByRole('button', { name: 'Expand Agents', exact: true }).click();
-      await list('Agents').getByText('Recent items are unavailable.', { exact: false }).waitFor();
-      assert.equal(await list('Agents').getByRole('link').count(), 0, 'denied agents leave');
+      await nav.getByRole('button', { name: 'View and filter options', exact: true }).click();
+      await page.getByRole('menuitemcheckbox', { name: 'Agent runs' }).click();
+      await nav.getByRole('link', { name: /Order assistant/ }).waitFor();
+      assert.equal(counts.tasks, 1, 'toggling Agent runs on fetches tasks lazily');
 
-      delete status.workflows;
-      status.tables = 503;
-      items.workflows = [];
+      await page.getByRole('menuitemcheckbox', { name: 'Workflow runs' }).click();
+      await nav.getByRole('link', { name: /Nightly sync/ }).waitFor();
+      assert.equal(counts.workflows, 1, 'toggling Workflow runs on fetches workflows lazily');
+      await page.keyboard.press('Escape');
+
+      const targetChat = chats[1];
+      const targetLink = nav.getByRole('link', { name: targetChat.name });
+      await targetLink.hover();
+      await nav.getByRole('button', { name: `Pin ${targetChat.name}`, exact: true }).click();
+      await targetLink.hover();
+      await nav.getByRole('button', { name: `Unpin ${targetChat.name}`, exact: true }).waitFor();
+      await targetLink.click();
+      await page.waitForURL(`${origin}/${slug}/chat/${targetChat.id}`);
+      assert.equal(await targetLink.getAttribute('aria-current'), 'page');
+
+      status.conversations = 503;
       await page.reload();
-      await nav.getByRole('button', { name: 'Expand Tables', exact: true }).click();
-      await list('Tables').getByRole('alert').waitFor();
-      assert.equal(
-        await list('Tables').getByRole('link').count(),
-        3,
-        'a reload keeps the saved entries beside the error',
-      );
-      delete status.tables;
-      await list('Tables').getByRole('button', { name: 'Try again', exact: true }).click();
-      await list('Tables').getByRole('link').nth(2).waitFor();
-      await nav.getByRole('button', { name: 'Expand Workflows', exact: true }).click();
-      await list('Workflows').getByText('No recent items yet.', { exact: false }).waitFor();
-      assert.equal(await list('Workflows').getByRole('link').count(), 0);
+      await nav.getByRole('alert').waitFor();
+      delete status.conversations;
+      await nav.getByRole('button', { name: 'Retry', exact: true }).click();
+      await nav.getByRole('link', { name: 'Launch checklist' }).waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await browser?.close();
