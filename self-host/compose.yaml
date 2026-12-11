@@ -12,8 +12,8 @@
 name: tulipfarm-self-host
 
 x-release: &release
-  RELEASE_VERSION: ${TULIPFARM_RELEASE_VERSION:?Set TULIPFARM_RELEASE_VERSION, for example 2026.1.1.1}
-  RELEASE_COMMIT: ${TULIPFARM_RELEASE_COMMIT:?Set TULIPFARM_RELEASE_COMMIT to the 40-character source commit}
+  RELEASE_VERSION: ${TULIPFARM_RELEASE_VERSION:-}
+  RELEASE_COMMIT: ${TULIPFARM_RELEASE_COMMIT:-}
 
 x-temporal-client: &temporal-client
   TEMPORAL_ADDRESS: ${TEMPORAL_ADDRESS:-temporal:7233}
@@ -123,6 +123,7 @@ services:
   # Creates roles, databases, extensions, migrations, scoped logins, and the bucket,
   # then writes the generated volume. Safe to rerun; every start applies new migrations.
   setup:
+    image: ghcr.io/tulipfarm/tulipfarm/database:${TULIPFARM_IMAGE_TAG:-latest}
     build: { context: .., dockerfile: apps/database/Dockerfile }
     depends_on:
       postgres: { condition: service_healthy }
@@ -137,6 +138,7 @@ services:
 
   temporal-schema:
     profiles: [temporal]
+    image: ghcr.io/tulipfarm/tulipfarm/temporal-admin:${TULIPFARM_IMAGE_TAG:-latest}
     build:
       context: ../infra/temporal/admin
       args: { ADMIN_TOOLS_TAG: 1.29.1-tctl-1.18.4-cli-1.5.0 }
@@ -161,6 +163,7 @@ services:
 
   temporal-namespace:
     profiles: [temporal]
+    image: ghcr.io/tulipfarm/tulipfarm/temporal-admin:${TULIPFARM_IMAGE_TAG:-latest}
     build:
       context: ../infra/temporal/admin
       args: { ADMIN_TOOLS_TAG: 1.29.1-tctl-1.18.4-cli-1.5.0 }
@@ -240,6 +243,7 @@ services:
 
   api:
     <<: *runtime
+    image: ghcr.io/tulipfarm/tulipfarm/api:${TULIPFARM_IMAGE_TAG:-latest}
     build: { context: .., dockerfile: apps/api/Dockerfile, target: production, args: *release }
     command: [node, --env-file=/run/tulipfarm/api.env, dist/server.js]
     extra_hosts: ['host.docker.internal:host-gateway']
@@ -271,6 +275,7 @@ services:
 
   worker:
     <<: *runtime
+    image: ghcr.io/tulipfarm/tulipfarm/worker:${TULIPFARM_IMAGE_TAG:-latest}
     build: { context: .., dockerfile: apps/worker/Dockerfile, target: worker, args: *release }
     command: [node, --env-file=/run/tulipfarm/worker.env, dist/worker.js]
     extra_hosts: ['host.docker.internal:host-gateway']
@@ -295,6 +300,7 @@ services:
 
   storage-worker:
     <<: *runtime
+    image: ghcr.io/tulipfarm/tulipfarm/storage-maintenance:${TULIPFARM_IMAGE_TAG:-latest}
     build: { context: .., dockerfile: apps/storage-worker-rs/Dockerfile, target: storage-maintenance, args: *release }
     command: ['/usr/local/bin/tulipfarm-storage-worker', '--env-file=/run/tulipfarm/storage-worker.env']
     volumes: [generated:/run/tulipfarm:ro]
@@ -305,6 +311,7 @@ services:
   render-worker:
     <<: *runtime
     profiles: [render]
+    image: ghcr.io/tulipfarm/tulipfarm/render-worker:${TULIPFARM_IMAGE_TAG:-latest}
     build: { context: .., dockerfile: apps/render-worker/Dockerfile, target: render-worker, args: *release }
     command: [node, --env-file=/run/tulipfarm/render-worker.env, dist/worker.js]
     volumes: [generated:/run/tulipfarm:ro]
@@ -313,6 +320,7 @@ services:
       RENDER_WORKER_CONCURRENCY: ${RENDER_WORKER_CONCURRENCY:-2}
 
   web:
+    image: ghcr.io/tulipfarm/tulipfarm/web:${TULIPFARM_IMAGE_TAG:-latest}
     build:
       context: ..
       dockerfile: apps/web/Dockerfile
