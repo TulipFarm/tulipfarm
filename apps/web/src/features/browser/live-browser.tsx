@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BrowserInput } from '@tulipfarm/browser/contracts';
 import { browserViewport } from '@tulipfarm/browser/contracts';
-import { inputBatch, inputModifiers, typedText, viewportPoint } from './screen-input';
+import {
+  enqueueInput,
+  inputBatch,
+  inputModifiers,
+  isPlainPrintableKey,
+  shortcutModifiers,
+  viewportPoint,
+} from './screen-input';
 import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { CanvasSection } from '@tulipfarm/sprout/canvas';
@@ -9,6 +16,7 @@ import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import {
   browserApi,
+  browserClipboardSchema,
   browserErrorMessage,
   browserFrameSchema,
   browserSessionStateSchema,
@@ -20,6 +28,10 @@ import { siteOfPage } from './logins';
 
 const startingMs = 60_000;
 const maxRefusals = 5;
+const textCoalesceMs = 35;
+const copiedNoticeMs = 4_000;
+
+type ClipboardNotice = { kind: 'copied' } | { kind: 'pending'; text: string };
 
 type Live =
   | { kind: 'connecting' }
@@ -49,10 +61,17 @@ export function LiveBrowserCanvas({
   const [live, setLive] = useState<Live>({ kind: 'connecting' });
   const [frame, setFrame] = useState<{ data: string; width: number; height: number } | null>(null);
   const [error, setError] = useState('');
+  const [clipboard, setClipboard] = useState<ClipboardNotice | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState<string | null>(null);
   const signingIn = useRef<string | null>(null);
   const opening = useRef({ since: 0, seen: false, refused: 0 });
+
+  useEffect(() => {
+    if (clipboard?.kind !== 'copied') return;
+    const timer = setTimeout(() => setClipboard(null), copiedNoticeMs);
+    return () => clearTimeout(timer);
+  }, [clipboard]);
 
   useEffect(() => {
     opening.current = { since: Date.now(), seen: false, refused: 0 };
@@ -73,6 +92,19 @@ export function LiveBrowserCanvas({
     source.addEventListener('frame', event => {
       const parsed = browserFrameSchema.safeParse(JSON.parse((event as MessageEvent<string>).data));
       if (parsed.success) setFrame(parsed.data);
+    });
+    source.addEventListener('clipboard', event => {
+      const parsed = browserClipboardSchema.safeParse(JSON.parse((event as MessageEvent<string>).data));
+      if (!parsed.success) return;
+      const text = parsed.data.text;
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(text).then(
+          () => setClipboard({ kind: 'copied' }),
+          () => setClipboard({ kind: 'pending', text }),
+        );
+      } else {
+        setClipboard({ kind: 'pending', text });
+      }
     });
     source.addEventListener('error', () => {
       api.state(controller.signal).then(
@@ -114,34 +146,60 @@ export function LiveBrowserCanvas({
     if (site && !state?.logins.some(login => login.site === site)) setSaving(site);
   }, [signIn, chatId, state?.logins]);
 
-  const pending = useRef<{ api: typeof api; inputs: BrowserInput[]; sending: boolean }>({
+  const pending = useRef<{
+    api: typeof api;
+    inputs: BrowserInput[];
+    sending: boolean;
+    timer: ReturnType<typeof setTimeout> | undefined;
+  }>({
     api,
     inputs: [],
     sending: false,
+    timer: undefined,
   });
+  useEffect(
+    () => () => {
+      clearTimeout(pending.current.timer);
+      pending.current.timer = undefined;
+    },
+    [],
+  );
+  const drain = useCallback((current: typeof pending.current) => {
+    clearTimeout(current.timer);
+    current.timer = undefined;
+    if (current.sending || !current.inputs.length) return;
+    current.sending = true;
+    void (async () => {
+      while (current.inputs.length) {
+        const batch = current.inputs.splice(0, inputBatch(current.inputs));
+        try {
+          await current.api.input(batch);
+          setError('');
+        } catch (failure) {
+          setError(browserErrorMessage(failure));
+        }
+      }
+      current.sending = false;
+    })();
+  }, []);
   const send = useCallback(
     (input: BrowserInput) => {
       if (signIn) signingIn.current = signIn;
       const queue = pending.current;
-      if (queue.api !== api) pending.current = { api, inputs: [], sending: false };
-      pending.current.inputs.push(input);
-      if (pending.current.sending) return;
+      if (queue.api !== api) {
+        clearTimeout(queue.timer);
+        pending.current = { api, inputs: [], sending: false, timer: undefined };
+      }
       const current = pending.current;
-      current.sending = true;
-      void (async () => {
-        while (current.inputs.length) {
-          const batch = current.inputs.splice(0, inputBatch(current.inputs));
-          try {
-            await current.api.input(batch);
-            setError('');
-          } catch (failure) {
-            setError(browserErrorMessage(failure));
-          }
-        }
-        current.sending = false;
-      })();
+      enqueueInput(current.inputs, input);
+      if (current.sending) return;
+      if (input.type === 'text') {
+        if (!current.timer) current.timer = setTimeout(() => drain(current), textCoalesceMs);
+        return;
+      }
+      drain(current);
     },
-    [api, signIn],
+    [api, drain, signIn],
   );
 
   const screen = useRef<HTMLDivElement>(null);
@@ -185,16 +243,24 @@ export function LiveBrowserCanvas({
   };
   const key = (event: React.KeyboardEvent<HTMLDivElement>, type: 'keyDown' | 'keyUp') => {
     if (event.key.length > 64) return;
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v') return;
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'v') return;
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'c') {
+      event.preventDefault();
+      if (type === 'keyDown') send({ type: 'copy' });
+      return;
+    }
+    if (isPlainPrintableKey(event)) {
+      event.preventDefault();
+      if (type === 'keyDown') send({ type: 'text', text: event.key });
+      return;
+    }
     event.preventDefault();
-    const text = typedText(event);
     send({
       type: 'key',
       event: type,
       key: event.key,
       code: event.code.slice(0, 64),
-      ...(type === 'keyDown' && text ? { text } : {}),
-      modifiers: inputModifiers(event),
+      modifiers: shortcutModifiers(event),
     });
   };
 
@@ -276,6 +342,29 @@ export function LiveBrowserCanvas({
                 : 'Do it in the browser below, then reply to the run.'}
             </AlertDescription>
           </Alert>
+        )}
+        {clipboard?.kind === 'copied' && (
+          <p role="status" className="text-xs text-muted-foreground">
+            Copied from browser to your clipboard.
+          </p>
+        )}
+        {clipboard?.kind === 'pending' && (
+          <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted px-3 py-2 text-xs text-foreground">
+            <span>Copied inside the browser. Click to copy it to your clipboard.</span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const text = clipboard.text;
+                void navigator.clipboard?.writeText(text).then(
+                  () => setClipboard({ kind: 'copied' }),
+                  () => setError('Couldn’t write to your clipboard. Check browser clipboard permissions.'),
+                );
+              }}
+            >
+              Copy to clipboard
+            </Button>
+          </div>
         )}
         {error && (
           <p role="alert" className="text-xs text-destructive">
