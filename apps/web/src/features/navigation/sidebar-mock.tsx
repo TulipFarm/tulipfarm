@@ -150,10 +150,7 @@ function AgentAvatarHoverCard({ agent }: { agent: MockAgent }) {
           <div className="sidebar-redesign-agent-card-header">
             <AgentAvatar agentId={agent.id} name={agent.name} size="md" />
             <div className="sidebar-redesign-agent-card-identity">
-              <div className="sidebar-redesign-agent-card-name-row">
-                <span className="sidebar-redesign-agent-card-name">{agent.name}</span>
-                <Badge variant="secondary">Agent</Badge>
-              </div>
+              <span className="sidebar-redesign-agent-card-name">{agent.name}</span>
               <span className="sidebar-redesign-agent-card-role">{agent.role}</span>
             </div>
           </div>

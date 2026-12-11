@@ -287,13 +287,6 @@
   flex: 1;
 }
 
-.sidebar-redesign-agent-card-name-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
 .sidebar-redesign-agent-card-name {
   font-size: 13.5px;
   font-weight: 600;

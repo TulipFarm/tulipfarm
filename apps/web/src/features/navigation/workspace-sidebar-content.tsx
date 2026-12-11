@@ -21,7 +21,6 @@ import {
   SortIcon,
 } from '@tulipfarm/icons';
 import { AgentAvatar } from '@tulipfarm/sprout/agent-avatar';
-import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import {
   DropdownMenu,
@@ -133,10 +132,7 @@ function RealAgentAvatarHoverCard({
           <div className="sidebar-redesign-agent-card-header">
             <AgentAvatar agentId={agentId} name={displayName} size="md" />
             <div className="sidebar-redesign-agent-card-identity">
-              <div className="sidebar-redesign-agent-card-name-row">
-                <span className="sidebar-redesign-agent-card-name">{displayName}</span>
-                <Badge variant="secondary">Agent</Badge>
-              </div>
+              <span className="sidebar-redesign-agent-card-name">{displayName}</span>
               {toolCount > 0 && (
                 <span className="sidebar-redesign-agent-card-role">
                   {toolCount} {toolCount === 1 ? 'tool' : 'tools'} enabled
