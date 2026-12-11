@@ -94,7 +94,6 @@
         "apps/web/src/features/integrations/editor.tsx",
         "apps/web/src/features/integrations/github-knowledge-selection.tsx",
         "apps/web/src/features/integrations/google-knowledge-selection.tsx",
-        "apps/web/src/features/integrations/setup.tsx",
         "apps/web/src/features/integrations/slack-knowledge-selection.tsx",
         "apps/web/src/features/files/filters.tsx",
         "apps/web/src/features/files/google-copy.tsx",
