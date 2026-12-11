@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   classifyEmailDomain,
+  extractRememberedPreferences,
   inferCoachDirection,
   starterCollapsedFingerprint,
   synthesizeCoachState,
+  teammateBriefingFingerprint,
+  upsertMemoryPreferenceLine,
   type CoachSynthesisInput,
 } from '../src/coach.ts';
 
@@ -198,7 +201,13 @@ test('transitions from starter to ongoing once 3 milestones complete and respect
 
 test('dismissed cards are skipped and LLM-synthesized prompt recommendations surface in ongoing mode', () => {
   const populated = {
-    memoryText: '- Primary focus: Founder & leadership briefings\n- Reply style: Short bullets',
+    memoryText: [
+      '- Primary focus: Founder & leadership briefings',
+      '- Reply style: Short bullets',
+      '- Daily brief time: 9:00 AM weekdays',
+      '- Slack focus: Alerts & blockers',
+      '- Bud autonomy: Draft & ask first',
+    ].join('\n'),
     hasSlack: true,
     hasKnowledge: true,
     hasTeammates: true,
@@ -247,9 +256,16 @@ test('dismissed cards are skipped and LLM-synthesized prompt recommendations sur
 });
 
 test('ongoing coach proposes new tables, agents, and workflows and classifies AI build suggestions', () => {
+  const answeredMemory = [
+    '- Primary focus: Engineering, GitHub PRs',
+    '- Reply style: Short bullets',
+    '- Daily brief time: 8:00 AM weekdays',
+    '- Slack focus: Shipping & PRs',
+    '- Bud autonomy: Draft & ask first',
+  ].join('\n');
   const missingBlocks = synthesizeCoachState(
     baseInput({
-      memoryText: '- Primary focus: Engineering, GitHub PRs\n- Reply style: Short bullets',
+      memoryText: answeredMemory,
       hasGitHub: true,
       hasSlack: true,
       hasKnowledge: true,
@@ -268,7 +284,7 @@ test('ongoing coach proposes new tables, agents, and workflows and classifies AI
 
   const aiClassified = synthesizeCoachState(
     baseInput({
-      memoryText: '- Primary focus: Engineering, GitHub PRs\n- Reply style: Short bullets',
+      memoryText: answeredMemory,
       hasGitHub: true,
       hasSlack: true,
       hasKnowledge: true,
@@ -313,7 +329,13 @@ test('surfaces source-picker saved recommendations and live coach context metada
   const updatedAt = '2026-12-10T18:00:00.000Z';
   const state = synthesizeCoachState(
     baseInput({
-      memoryText: '- Primary focus: Engineering, GitHub PRs\n- Reply style: Short bullets',
+      memoryText: [
+        '- Primary focus: Engineering, GitHub PRs',
+        '- Reply style: Short bullets',
+        '- Daily brief time: 9:00 AM weekdays',
+        '- Slack focus: Shipping & PRs',
+        '- Bud autonomy: Draft & ask first',
+      ].join('\n'),
       google: { gmail: true, calendar: true, drive: true },
       hasSlack: true,
       hasGitHub: true,
@@ -370,4 +392,112 @@ test('surfaces source-picker saved recommendations and live coach context metada
     recommendationsStatus: 'ready',
     lastUpdatedAt: updatedAt,
   });
+});
+
+test('extracts remembered Keep preferences, updates topics in-place, and unlocks progressive micro-questions one at a time', () => {
+  const initialMemory = 'Timezone: IST\n- Primary focus: Engineering, GitHub PRs\n- Reply style: Short bullets';
+  const updated = upsertMemoryPreferenceLine(initialMemory, 'reply-style', 'Action-first drafts');
+  assert.equal(updated, 'Timezone: IST\n- Primary focus: Engineering, GitHub PRs\n- Reply style: Action-first drafts');
+  const appended = upsertMemoryPreferenceLine(updated, 'briefing-time', '9:00 AM weekdays');
+  assert.deepEqual(extractRememberedPreferences(appended), [
+    { topic: 'focus', label: 'Primary focus', value: 'Engineering, GitHub PRs' },
+    { topic: 'reply-style', label: 'Reply style', value: 'Action-first drafts' },
+    { topic: 'briefing-time', label: 'Daily brief time', value: '9:00 AM weekdays' },
+  ]);
+
+  const step1 = synthesizeCoachState(
+    baseInput({
+      memoryText: '- Primary focus: Engineering, GitHub PRs\n- Reply style: Short bullets',
+      hasSlack: true,
+      hasKnowledge: true,
+      hasTeammates: true,
+      agents: [
+        {
+          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          name: 'Release Agent',
+          instructions: 'Track PRs',
+          hasSlackBinding: true,
+          hasSchedule: true,
+        },
+      ],
+      tables: [{ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: 'Releases' }],
+      workflows: [{ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', name: 'Weekly Digest' }],
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+    }),
+  );
+  assert.deepEqual(
+    step1.cards.filter(card => card.kind === 'question').map(card => card.id),
+    ['question-signal-channels'],
+  );
+  assert.equal(step1.remembered.length, 2);
+
+  const step2 = synthesizeCoachState(
+    baseInput({
+      memoryText:
+        '- Primary focus: Engineering, GitHub PRs\n- Reply style: Short bullets\n- Slack focus: Alerts & blockers',
+      hasSlack: true,
+      hasKnowledge: true,
+      hasTeammates: true,
+      agents: [
+        {
+          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          name: 'Release Agent',
+          instructions: 'Track PRs',
+          hasSlackBinding: true,
+          hasSchedule: true,
+        },
+      ],
+      tables: [{ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: 'Releases' }],
+      workflows: [{ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', name: 'Weekly Digest' }],
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+    }),
+  );
+  assert.deepEqual(
+    step2.cards.filter(card => card.kind === 'question').map(card => card.id),
+    ['question-briefing-time'],
+  );
+});
+
+test('invited teammates joining an active workspace get a team briefing and tailored starter steps', () => {
+  const agentId = '11111111-1111-4111-8111-111111111111';
+  const tableId = '22222222-2222-4222-8222-222222222222';
+  const workflowId = '33333333-3333-4333-8333-333333333333';
+  const state = synthesizeCoachState(
+    baseInput({
+      joinedExistingWorkspace: true,
+      activeMemberCount: 5,
+      hasTeammates: true,
+      agents: [
+        {
+          id: agentId,
+          name: 'Support Triage',
+          instructions: 'Handle incoming customer tickets',
+          hasSlackBinding: true,
+          hasSchedule: true,
+        },
+      ],
+      tables: [{ id: tableId, name: 'Customer Issues' }],
+      workflows: [{ id: workflowId, name: 'Daily SLA Digest' }],
+    }),
+  );
+  assert.ok(state.briefing);
+  assert.equal(state.briefing.activeMemberCount, 5);
+  assert.deepEqual(
+    state.briefing.highlights.map(item => `${item.kind}:${item.name}`),
+    ['agent:Support Triage', 'table:Customer Issues', 'workflow:Daily SLA Digest'],
+  );
+  assert.ok(state.starter.some(step => step.id === 'starter-team-briefing'));
+  assert.ok(state.starter.some(step => step.id === 'starter-personalize'));
+  assert.ok(!state.starter.some(step => step.id === 'starter-team'));
+
+  const dismissed = synthesizeCoachState(
+    baseInput({
+      joinedExistingWorkspace: true,
+      activeMemberCount: 5,
+      hasTeammates: true,
+      dismissedFingerprints: new Set([teammateBriefingFingerprint]),
+      tables: [{ id: tableId, name: 'Customer Issues' }],
+    }),
+  );
+  assert.equal(dismissed.briefing, null);
 });

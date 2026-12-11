@@ -1,20 +1,24 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from '@tanstack/react-router';
 import {
   CheckCircleIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ClockIcon,
+  CloseIcon,
   RefreshIcon,
   SparklesIcon,
 } from '@tulipfarm/icons';
 import type {
   CoachAction,
+  CoachBriefingAsset,
   CoachCard,
   CoachChoice,
   CoachContext,
   CoachDirection,
+  CoachLearnedPreference,
   CoachStep,
+  CoachTeammateBriefing,
 } from '@tulipfarm/recommendations/coach-contracts';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { BrandStack, type Brand } from '@tulipfarm/sprout/brand-icon';
@@ -421,6 +425,119 @@ function HubCoachCard({
   );
 }
 
+function RememberedMemoryStrip({
+  workspaceSlug,
+  remembered,
+}: {
+  workspaceSlug: string;
+  remembered: readonly CoachLearnedPreference[];
+}) {
+  if (remembered.length === 0) return null;
+  return (
+    <section
+      aria-label="What Bud remembers"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-xs"
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <span className="flex items-center gap-1.5 font-medium text-foreground">
+          <span className="text-success">
+            <CheckCircleIcon size="sm" aria-hidden="true" />
+          </span>
+          Remembered in Keep
+        </span>
+        {remembered.map(item => (
+          <Badge key={item.topic} variant="secondary" size="chip">
+            {item.label}: {item.value.length > 48 ? `${item.value.slice(0, 47)}…` : item.value}
+          </Badge>
+        ))}
+      </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        nativeButton={false}
+        render={<Link to="/$workspaceSlug/settings/account" params={{ workspaceSlug }} />}
+      >
+        Edit memory
+      </Button>
+    </section>
+  );
+}
+
+function briefingAssetAction(asset: CoachBriefingAsset): CoachAction {
+  return {
+    kind: 'open',
+    destination: asset.kind === 'agent' ? 'agents' : asset.kind === 'table' ? 'tables' : 'workflows',
+    entityId: asset.id,
+  };
+}
+
+function TeammateBriefingCard({
+  workspaceName,
+  briefing,
+  busy,
+  onRunPrompt,
+  onOpenAsset,
+  onDismiss,
+}: {
+  workspaceName: string;
+  briefing: CoachTeammateBriefing;
+  busy: boolean;
+  onRunPrompt: (prompt: string) => void;
+  onOpenAsset: (asset: CoachBriefingAsset) => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <section
+      aria-label="Team workspace briefing"
+      className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5 shadow-xs"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-primary-subtle text-primary-text">
+            <CoachStepGlyph visual="team" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold text-foreground">Welcome to {workspaceName}</h2>
+              <Badge variant="secondary" size="chip">
+                {pluralize(briefing.activeMemberCount, 'teammate', 'teammates')}
+              </Badge>
+            </div>
+            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{briefing.summary}</p>
+          </div>
+        </div>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={onDismiss}>
+          Dismiss
+        </Button>
+      </div>
+
+      {briefing.highlights.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {briefing.highlights.map(asset => (
+            <Button
+              key={`${asset.kind}:${asset.id}`}
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => onOpenAsset(asset)}
+            >
+              <CoachStepGlyph visual={asset.kind} />
+              {asset.name}
+            </Button>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="default" size="sm" disabled={busy} onClick={() => onRunPrompt(briefing.topPrompt)}>
+          <SparklesIcon size="sm" aria-hidden="true" />
+          Get 60-second briefing
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 export function WorkspaceHelloPage() {
   const { workspace } = workspaceRoute.useRouteContext();
   const navigate = useNavigate();
@@ -430,13 +547,20 @@ export function WorkspaceHelloPage() {
   const [running, setRunning] = useState(false);
   const [showCompletedSetup, setShowCompletedSetup] = useState(false);
   const [showDismissed, setShowDismissed] = useState(false);
+  const [rememberedNotice, setRememberedNotice] = useState<{ label: string; value: string } | null>(null);
+
+  useEffect(() => {
+    if (!rememberedNotice) return;
+    const timer = window.setTimeout(() => setRememberedNotice(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [rememberedNotice]);
 
   const busy = coach.busy || running;
   const isLoading = forcedState === 'loading' || coach.loading;
   const isError = forcedState === 'error' || (!isLoading && (coach.readError || !coach.state));
   const data = isLoading || isError ? null : coach.state;
 
-  const execute = (card: CoachCard, action: CoachAction) => {
+  const execute = (card: CoachCard, action: CoachAction, choiceLabel?: string) => {
     setRunning(true);
     void runCoachAction({
       workspaceId: workspace.id,
@@ -444,14 +568,23 @@ export function WorkspaceHelloPage() {
       card,
       action,
       navigate,
-      onAnswer: (fingerprint, suggestionId, topic, value) =>
-        coach.answer(fingerprint, suggestionId, topic, value, { pauseSidebar: false }),
+      onAnswer: async (fingerprint, suggestionId, topic, value) => {
+        const next = await coach.answer(fingerprint, suggestionId, topic, value, { pauseSidebar: false });
+        if (next) {
+          const saved = next.remembered.find(item => item.topic === topic);
+          setRememberedNotice({
+            label: saved?.label ?? card.title,
+            value: choiceLabel ?? saved?.value ?? value,
+          });
+        }
+        return next;
+      },
       onCloseMobile: () => {},
     }).finally(() => setRunning(false));
   };
 
   const handleChoice = (card: CoachCard, choice: CoachChoice) => {
-    execute(card, choice.action);
+    execute(card, choice.action, choice.label);
   };
 
   const isGenerating =
@@ -459,10 +592,12 @@ export function WorkspaceHelloPage() {
   const questions = data ? data.cards.filter(card => card.kind === 'question') : [];
   const actions = data ? data.cards.filter(card => card.kind === 'action') : [];
   const dismissed = data ? data.dismissed : [];
+  const remembered = data ? data.remembered : [];
+  const briefing = data ? data.briefing : null;
   const showStarter = data !== null && data.starter.length > 0 && data.progress.completed < data.progress.total;
   const hasCompletedStarter =
     data !== null && data.starter.length > 0 && data.progress.completed >= data.progress.total;
-  const hasAnyActiveContent = showStarter || questions.length > 0 || actions.length > 0;
+  const hasAnyActiveContent = briefing !== null || showStarter || questions.length > 0 || actions.length > 0;
 
   return (
     <div className="min-h-0 flex-1 overflow-auto">
@@ -517,6 +652,81 @@ export function WorkspaceHelloPage() {
               busy={busy}
               onResumeSidebar={() => void coach.snooze(0)}
             />
+
+            {rememberedNotice && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="shrink-0 text-success">
+                    <CheckCircleIcon size="md" aria-hidden="true" />
+                  </span>
+                  <span className="font-medium text-foreground">Remembered in Keep</span>
+                  <span className="truncate text-muted-foreground">
+                    {rememberedNotice.label}: {rememberedNotice.value}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    nativeButton={false}
+                    render={<Link to="/$workspaceSlug/settings/account" params={{ workspaceSlug: workspace.slug }} />}
+                  >
+                    Edit memory
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Dismiss memory notice"
+                    onClick={() => setRememberedNotice(null)}
+                  >
+                    <CloseIcon size="xs" aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <RememberedMemoryStrip workspaceSlug={workspace.slug} remembered={remembered} />
+
+            {briefing && (
+              <TeammateBriefingCard
+                workspaceName={workspace.name}
+                briefing={briefing}
+                busy={busy}
+                onRunPrompt={prompt => {
+                  void navigate({
+                    to: '/$workspaceSlug',
+                    params: { workspaceSlug: workspace.slug },
+                    search: { prompt },
+                  });
+                }}
+                onOpenAsset={asset => {
+                  const action = briefingAssetAction(asset);
+                  void runCoachAction({
+                    workspaceId: workspace.id,
+                    workspaceSlug: workspace.slug,
+                    card: {
+                      id: `briefing-${asset.id}`,
+                      fingerprint: briefing.fingerprint,
+                      kind: 'action',
+                      title: asset.name,
+                      description: briefing.summary,
+                      visual: asset.kind,
+                      brands: [],
+                      action,
+                    },
+                    action,
+                    navigate,
+                    onAnswer: (fingerprint, suggestionId, topic, value) =>
+                      coach.answer(fingerprint, suggestionId, topic, value, { pauseSidebar: false }),
+                    onCloseMobile: () => {},
+                  });
+                }}
+                onDismiss={() => void coach.dismiss(briefing.fingerprint, 'teammate-briefing', { pauseSidebar: false })}
+              />
+            )}
 
             {showStarter && (
               <section

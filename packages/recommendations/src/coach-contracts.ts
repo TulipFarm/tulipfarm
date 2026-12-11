@@ -16,8 +16,38 @@ export const coachVisualSchema = z.enum([
 ]);
 export type CoachVisual = z.infer<typeof coachVisualSchema>;
 
-export const coachTopicSchema = z.enum(['focus', 'reply-style', 'workflow-goal']);
+export const coachTopicSchema = z.enum([
+  'focus',
+  'reply-style',
+  'workflow-goal',
+  'briefing-time',
+  'signal-channels',
+  'autonomy',
+]);
 export type CoachTopic = z.infer<typeof coachTopicSchema>;
+
+export const coachLearnedPreferenceSchema = z.strictObject({
+  topic: coachTopicSchema,
+  label: z.string().trim().min(1).max(60),
+  value: z.string().trim().min(1).max(240),
+});
+export type CoachLearnedPreference = z.infer<typeof coachLearnedPreferenceSchema>;
+
+export const coachBriefingAssetSchema = z.strictObject({
+  id: z.uuid(),
+  name: z.string().trim().min(1).max(120),
+  kind: z.enum(['agent', 'table', 'workflow']),
+});
+export type CoachBriefingAsset = z.infer<typeof coachBriefingAssetSchema>;
+
+export const coachTeammateBriefingSchema = z.strictObject({
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  activeMemberCount: z.number().int().positive(),
+  summary: z.string().trim().min(1).max(240),
+  highlights: z.array(coachBriefingAssetSchema).max(6),
+  topPrompt: z.string().trim().min(1).max(2000),
+});
+export type CoachTeammateBriefing = z.infer<typeof coachTeammateBriefingSchema>;
 
 export const coachGoogleAppSchema = z.enum(['gmail', 'calendar', 'drive']);
 export type CoachGoogleApp = z.infer<typeof coachGoogleAppSchema>;
@@ -30,7 +60,7 @@ export const coachActionSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('open'),
-    destination: z.enum(['integrations', 'files', 'knowledge', 'members', 'agents', 'workflows', 'tables']),
+    destination: z.enum(['integrations', 'files', 'knowledge', 'members', 'agents', 'workflows', 'tables', 'account']),
     sourcePicker: z.enum(['github', 'slack', 'google']).optional(),
     entityId: z.uuid().optional(),
     tab: z.string().min(1).max(40).optional(),
@@ -136,6 +166,8 @@ export const coachStateSchema = z.strictObject({
   cooldownUntil: z.string().nullable().default(null),
   signals: coachSignalsSchema,
   context: coachContextSchema.optional(),
+  remembered: z.array(coachLearnedPreferenceSchema).default([]),
+  briefing: coachTeammateBriefingSchema.nullable().default(null),
 });
 export type CoachState = z.infer<typeof coachStateSchema>;
 
