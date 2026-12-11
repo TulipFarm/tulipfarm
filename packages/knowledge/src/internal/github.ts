@@ -1,25 +1,12 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { assertDefaultSourceEnabled } from './default-source-policy.ts';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { EngineClock } from './rolling.ts';
 import { z } from 'zod';
 import { createGitHubCorpusAdapter } from '../corpus-adapters.ts';
-import {
-  AccessDenied,
-  currentMember,
-  denyMcpEgress,
-  lockAuthorization,
-  uuidSchema,
-  type AuthorizationTransaction,
-  type HumanActor,
-} from '@tulipfarm/access';
-import {
-  afterCommit,
-  qualified,
-  type createWorkspaceRuntime,
-  commonCompatibility,
-} from '@tulipfarm/workspace-storage/runtime';
+import { AccessDenied, currentMember, denyMcpEgress, uuidSchema, type HumanActor } from '@tulipfarm/access';
+import { afterCommit, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { trackEvent } from '@tulipfarm/observability';
 import type { Telemetry } from '@tulipfarm/memory-core/ports/runtime';
 import { knowledgeTelemetry, systemClock } from '../host-ports.ts';
@@ -50,20 +37,20 @@ import {
 } from '../github-contracts.ts';
 import { KnowledgeParseError, KnowledgeParserBusy } from '../parser.ts';
 import { parseKnowledgeDocument } from './parse-document.ts';
-import { citationSchema, KnowledgeError, knowledgeLimits, lexicalInput, revisionInput } from './contracts.ts';
+import { KnowledgeError, knowledgeLimits, lexicalInput, revisionInput } from './contracts.ts';
 import { tracksKnowledgeUsage } from '../storage-ports.ts';
 import { importStatus } from './import-status.ts';
 import { publicationSeed, recordParse } from './media.ts';
-import { createKnowledgeStore, type KnowledgeOptions, type ExternalSource } from './store.ts';
+import {
+  createProviderKnowledgeCore,
+  deterministicUuid as identity,
+  knowledgeTable as table,
+  readMarkdownOriginal,
+  sha256Digest as digest,
+  type KnowledgeRuntime as Runtime,
+  type KnowledgeTx as Tx,
+} from './provider-common.ts';
 
-type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
-type Tx = Parameters<ReturnType<typeof createKnowledgeStore>['bind']>[0];
-const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, `tf_knowledge_${name}`);
-const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
-const identity = (value: string) => {
-  const h = digest(value);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
-};
 const markSchema = z.strictObject({
   head: z
     .string()
@@ -273,31 +260,13 @@ export function createGitHubKnowledge({
       }
     }
   }
-  async function requireExternalSource(tx: AuthorizationTransaction, actor: HumanActor, source: ExternalSource) {
-    if (source.provider !== 'github') throw new AccessDenied();
-    if (
-      !(
-        await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'github_readers')} WHERE source_id=$1 AND membership_id=$2 AND user_id=$3`,
-          [source.id, actor.membershipId, actor.userId],
-        )
-      ).rowCount
-    )
-      throw new AccessDenied();
-  }
-  async function requireExternalProof(tx: AuthorizationTransaction, actor: HumanActor, documentId: string) {
-    if (
-      !(
-        await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'github_eligible')} WHERE document_id=$1 AND membership_id=$2 AND user_id=$3`,
-          [documentId, actor.membershipId, actor.userId],
-        )
-      ).rowCount
-    )
-      throw new KnowledgeError('permission-expired');
-  }
-  const authority = { requireExternalSource, requireExternalProof } satisfies Partial<KnowledgeOptions>;
-  const store = createKnowledgeStore({ runtime, ...authority });
+  const core = createProviderKnowledgeCore({
+    runtime,
+    tablePrefix: 'github',
+    matchProvider: value => value === 'github',
+    sourceSchema,
+  });
+  const { authority, store, memberTransaction, memberRead, source, manager, listSources, createReadMethods } = core;
   const storesPath = (tx: Tx) => ((tx as { commonVersion?: number }).commonVersion ?? 0) >= 5;
   const documentsFull = async (tx: Tx) =>
     z
@@ -324,39 +293,8 @@ export function createGitHubKnowledge({
   const storesCommits = (tx: Tx) => ((tx as { commonVersion?: number }).commonVersion ?? 0) >= 7;
   const storesOwner = (tx: Tx) => ((tx as { commonVersion?: number }).commonVersion ?? 0) >= 48;
   const storesForks = (tx: Tx) => ((tx as { commonVersion?: number }).commonVersion ?? 0) >= 126;
-  async function transaction<T>(workspaceId: string, operation: (tx: Tx) => Promise<T>, mode: 'read' | 'write') {
-    return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async raw => {
-      const tx = store.bind(raw);
-      await lockAuthorization(tx, mode);
-      return operation(tx);
-    });
-  }
-  async function memberTransaction<T>(
-    workspaceId: string,
-    userId: string,
-    operation: (tx: Tx, actor: HumanActor) => Promise<T>,
-    write: boolean,
-  ) {
-    return store.transaction(workspaceId, userId, write, async (tx, actor) => {
-      return operation(tx, actor);
-    });
-  }
-  function memberRead<T>(workspaceId: string, userId: string, operation: (tx: Tx, actor: HumanActor) => Promise<T>) {
-    return memberTransaction(workspaceId, userId, operation, false);
-  }
-  async function source(tx: Tx, sourceId: string) {
-    const row = sourceSchema
-      .optional()
-      .parse(
-        (
-          await tx.client.query(
-            `SELECT g.*,s.owner_membership_id,s.state,s.access_epoch,m.user_id AS owner_user_id FROM ${table(tx, 'github_sources')} g JOIN ${table(tx, 'sources')} s ON s.id=g.source_id JOIN ${qualified(tx.schema, 'tf_memberships')} m ON m.id=s.owner_membership_id WHERE g.source_id=$1`,
-            [sourceId],
-          )
-        ).rows[0],
-      );
-    if (!row) throw new AccessDenied();
-    return row;
+  function transaction<T>(workspaceId: string, operation: (tx: Tx) => Promise<T>, mode: 'read' | 'write') {
+    return core.transaction(workspaceId, mode, operation);
   }
   async function repositories(tx: Tx, sourceId: string) {
     return z
@@ -369,12 +307,6 @@ export function createGitHubKnowledge({
           )
         ).rows,
       );
-  }
-  async function manager(tx: Tx, actor: HumanActor, sourceId: string) {
-    const value = await source(tx, sourceId);
-    if (value.owner_membership_id !== actor.membershipId || value.owner_user_id !== actor.userId)
-      throw new AccessDenied();
-    return value;
   }
   async function ownerAccount(tx: Tx, s: Pick<Source, 'owner_membership_id' | 'binding'>) {
     return z
@@ -621,27 +553,8 @@ export function createGitHubKnowledge({
       true,
     );
   }
-  async function list(workspaceId: string, userId: string) {
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const rows = z
-        .array(z.object({ id: uuidSchema }))
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT s.id FROM ${table(tx, 'sources')} s JOIN ${table(tx, 'github_sources')} g ON g.source_id=s.id WHERE s.owner_membership_id=$1 OR (s.state<>'removed' AND EXISTS (SELECT 1 FROM ${table(tx, 'github_members')} m WHERE m.source_id=s.id AND m.membership_id=$1)) ORDER BY s.id LIMIT 100`,
-              [actor.membershipId],
-            )
-          ).rows,
-        );
-      return {
-        items: await Promise.all(
-          rows.map(async r => {
-            const s = await source(tx, r.id);
-            return dto(tx, s, s.owner_membership_id === actor.membershipId && s.owner_user_id === actor.userId);
-          }),
-        ),
-      };
-    });
+  function list(workspaceId: string, userId: string) {
+    return listSources(workspaceId, userId, dto);
   }
   async function invalidate(tx: Tx, sourceId: string, repositoryId: string | null, membershipId?: string) {
     await tx.client.query(
@@ -2340,127 +2253,13 @@ export function createGitHubKnowledge({
       authorized.delete(token);
     }
   }
-  async function evidence(workspaceId: string, userId: string, value: unknown) {
-    const citation = citationSchema.parse(value);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const { revision } = await store.eligible(tx, actor, citation);
-      const row = z
-        .object({ passage: z.string(), heading: z.string(), expires_at: z.date() })
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT k.passage,k.heading,e.expires_at FROM ${table(tx, 'chunks')} k JOIN ${table(tx, 'github_eligible')} e ON e.document_id=$1 AND e.membership_id=$2 WHERE k.publication_id=$3 AND k.ordinal=$4`,
-              [citation.documentId, actor.membershipId, citation.publicationId, citation.ordinal],
-            )
-          ).rows[0],
-        );
-      await requireExternalProof(tx, actor, citation.documentId);
-      return {
-        title: revision.title,
-        text: row.passage,
-        heading: row.heading,
-        citation,
-        original: { kind: 'github' as const },
-        validUntil: row.expires_at.toISOString(),
-      };
-    });
-  }
-  async function original(workspaceId: string, userId: string, documentId: string, revisionId: string) {
-    documentId = uuidSchema.parse(documentId);
-    revisionId = uuidSchema.parse(revisionId);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const doc = await store.document(tx, documentId);
-      await store.source(tx, actor, doc.source_id);
-      await requireExternalProof(tx, actor, doc.id);
-      if (doc.observed_revision_id !== revisionId) throw new KnowledgeError('superseded');
-      const revision = store.revisionRow.parse(
-        (await tx.client.query(`SELECT * FROM ${table(tx, 'revisions')} WHERE id=$1`, [revisionId])).rows[0],
-      );
-      await store.dependencies(tx, actor, revision);
-      const row = z
-        .object({ markdown: z.string() })
-        .parse(
-          (
-            await tx.client.query(`SELECT markdown FROM ${table(tx, 'github_originals')} WHERE revision_id=$1`, [
-              revisionId,
-            ])
-          ).rows[0],
-        );
-      const bytes = Buffer.from(row.markdown);
-      if (bytes.byteLength !== revision.original.bytes || digest(bytes) !== revision.original.sha256)
-        throw new KnowledgeError('integrity');
-      await requireExternalProof(tx, actor, doc.id);
-      return { bytes, filename: 'github-document.md', mediaType: 'text/markdown' };
-    });
-  }
-  async function status(workspaceId: string, userId: string, documentId: string) {
-    documentId = uuidSchema.parse(documentId);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const doc = await store.document(tx, documentId);
-      await store.source(tx, actor, doc.source_id);
-      await requireExternalProof(tx, actor, doc.id);
-      const revision = store.revisionRow.parse(
-        (await tx.client.query(`SELECT * FROM ${table(tx, 'revisions')} WHERE id=$1`, [doc.observed_revision_id]))
-          .rows[0],
-      );
-      await store.dependencies(tx, actor, revision);
-      const work = await importStatus(tx, 'github_items', doc, revision.id);
-      await requireExternalProof(tx, actor, doc.id);
-      return githubKnowledgeStatusSchema.parse({
-        documentId,
-        revisionId: revision.id,
-        title: revision.title,
-        publicationId: doc.lexical_publication_id,
-        ...work,
-      });
-    });
-  }
-  async function listDocuments(workspaceId: string, userId: string, sourceId: string, cursor?: string) {
-    sourceId = uuidSchema.parse(sourceId);
-    const after = cursor === undefined ? null : uuidSchema.parse(cursor);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const s = await source(tx, sourceId);
-      await store.source(tx, actor, sourceId);
-      const rows = z.array(z.object({ id: uuidSchema })).parse(
-        (
-          await tx.client.query(
-            `SELECT d.id FROM ${table(tx, 'documents')} d
-        JOIN ${table(tx, 'github_eligible')} e ON e.document_id=d.id AND e.membership_id=$2 AND e.user_id=$3
-        WHERE d.source_id=$1 AND ($4::uuid IS NULL OR d.id>$4) ORDER BY d.id LIMIT 21`,
-            [sourceId, actor.membershipId, actor.userId, after],
-          )
-        ).rows,
-      );
-      const items = [];
-      for (const row of rows.slice(0, 20)) {
-        const doc = await store.document(tx, row.id);
-        const revision = store.revisionRow.parse(
-          (await tx.client.query(`SELECT * FROM ${table(tx, 'revisions')} WHERE id=$1`, [doc.observed_revision_id]))
-            .rows[0],
-        );
-        await store.dependencies(tx, actor, revision);
-        const work = await importStatus(tx, 'github_items', doc, revision.id);
-        const canRetry =
-          s.owner_membership_id === actor.membershipId &&
-          s.state === 'active' &&
-          work.parsing === 'failed' &&
-          work.failure === 'provider';
-        items.push({
-          documentId: doc.id,
-          revisionId: revision.id,
-          title: revision.title,
-          publicationId: doc.lexical_publication_id,
-          ...work,
-          canRetry,
-        });
-      }
-      for (const item of items) await requireExternalProof(tx, actor, item.documentId);
-      return githubKnowledgeDocumentsSchema.parse({
-        items,
-        nextCursor: rows.length > 20 ? items.at(-1)?.documentId : null,
-      });
-    });
-  }
+  const { evidence, original, status, listDocuments } = createReadMethods({
+    originalKind: () => 'github' as const,
+    readOriginal: (tx, revisionId) => readMarkdownOriginal(tx, 'github_originals', revisionId, 'github-document.md'),
+    readStatus: (tx, doc, revisionId) => importStatus(tx, 'github_items', doc, revisionId),
+    statusSchema: githubKnowledgeStatusSchema,
+    documentsSchema: githubKnowledgeDocumentsSchema,
+  });
   return {
     discover,
     configure,
