@@ -34,8 +34,9 @@ import {
   type CoachTopic,
   type CoachVisual,
 } from './coach-contracts.ts';
-import type { Recommendation } from './contracts.ts';
+import { recommendationPolicy, type Recommendation } from './contracts.ts';
 import { readSavedRecommendations } from './index.ts';
+import { coachRefreshSourcePrefix } from './work.ts';
 
 type CoachTransaction = AuthorizationTransaction & { workspaceId: string; commonVersion: number };
 
@@ -1214,21 +1215,22 @@ export async function readCoachState(
   });
 
   const saved = await readSavedRecommendations(tx, actor.membershipId);
-  const savedRecommendations = saved.status === 'ready' ? saved.items : [];
   const refreshRow = z
-    .object({ updated_at: z.date().nullable() })
+    .object({ updated_at: z.date().nullable(), has_snapshot: z.boolean() })
     .optional()
     .parse(
       (
         await tx.client.query(
-          `SELECT COALESCE(s.generated_at, r.updated_at) AS updated_at
+          `SELECT COALESCE(s.generated_at, r.updated_at) AS updated_at,
+            (s.membership_id IS NOT NULL AND s.policy=$2) AS has_snapshot
           FROM ${table('tf_recommendation_refresh')} r
           FULL JOIN ${table('tf_recommendation_snapshots')} s USING (membership_id)
           WHERE COALESCE(r.membership_id, s.membership_id)=$1`,
-          [actor.membershipId],
+          [actor.membershipId, recommendationPolicy],
         )
       ).rows[0],
     );
+  const savedRecommendations = saved.status === 'ready' || refreshRow?.has_snapshot ? saved.items : [];
 
   return synthesizeCoachState({
     signals,
@@ -1307,7 +1309,7 @@ export async function refreshCoachRecommendations(tx: CoachTransaction, actor: H
   await recordRecommendationChange(tx, {
     id: randomUUID(),
     kind: 'repair',
-    sourceId: `coach:refresh:${actor.membershipId}`,
+    sourceId: `${coachRefreshSourcePrefix}${actor.membershipId}`,
     membershipIds: [actor.membershipId],
   });
   await tx.client.query(

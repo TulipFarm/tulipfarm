@@ -73,6 +73,7 @@ export function registerCoach(
     runtime: WorkspaceRuntime;
     auth: Pick<ReturnType<typeof registerAuth>['auth'], 'api'>;
     identity?: Pick<Pool, 'query'>;
+    dispatch?: (workspaceId: string, membershipId: string) => Promise<void>;
   },
 ) {
   const responseSchema = {
@@ -192,12 +193,22 @@ export function registerCoach(
         const userId = user(request);
         const { workspaceId } = paramsSchema.parse(request.params);
         const signals = await readIdentitySignals(dependencies.identity, userId);
-        return dependencies.runtime.transaction(workspaceId, commonCompatibility, async tx => {
-          const actor = await lockAndResolveHuman(tx, userId);
-          const ctx = { ...tx, workspaceId };
-          await refreshCoachRecommendations(ctx, actor);
-          return readCoachState(ctx, actor, signals);
-        });
+        const { membershipId, state } = await dependencies.runtime.transaction(
+          workspaceId,
+          commonCompatibility,
+          async tx => {
+            const actor = await lockAndResolveHuman(tx, userId);
+            const ctx = { ...tx, workspaceId };
+            await refreshCoachRecommendations(ctx, actor);
+            return { membershipId: actor.membershipId, state: await readCoachState(ctx, actor, signals) };
+          },
+        );
+        if (dependencies.dispatch) {
+          await dependencies.dispatch(workspaceId, membershipId).catch(() => {
+            request.log.warn({ workspaceId, membershipId }, 'Immediate coach recommendation dispatch will retry');
+          });
+        }
+        return state;
       },
     );
 

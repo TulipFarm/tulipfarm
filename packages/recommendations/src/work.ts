@@ -20,6 +20,9 @@ import {
 const version = z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const claimSchema = z.object({ membershipId: z.uuid(), generation: version, attemptId: z.uuid() });
 export type RecommendationClaim = z.infer<typeof claimSchema>;
+export const coachRefreshSourcePrefix = 'coach:refresh:';
+export const coachScheduledRefreshSourcePrefix = 'coach:scheduled:';
+export const recommendationScheduledRefreshIntervalMs = 3_600_000;
 type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
 type Failure = 'failed' | 'budget-paused' | 'unavailable';
 const table = (tx: RecommendationTransaction, name: string) => qualified(tx.schema, name);
@@ -227,10 +230,12 @@ export function createRecommendationWork(runtime: Runtime) {
         if (row.current) {
           await tx.client.query(
             `INSERT INTO ${table(tx, 'tf_recommendation_snapshots')}
-            (membership_id,fingerprint,items,onboarding,generation,policy,sources)
-            VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(membership_id) DO UPDATE SET
+            (membership_id,fingerprint,items,onboarding,generation,policy,sources,generated_at,refresh_after)
+            VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp(),clock_timestamp() + interval '1 hour')
+            ON CONFLICT(membership_id) DO UPDATE SET
             fingerprint=EXCLUDED.fingerprint,items=EXCLUDED.items,onboarding=EXCLUDED.onboarding,
-            generation=EXCLUDED.generation,policy=EXCLUDED.policy,sources=EXCLUDED.sources,generated_at=clock_timestamp()`,
+            generation=EXCLUDED.generation,policy=EXCLUDED.policy,sources=EXCLUDED.sources,
+            generated_at=clock_timestamp(),refresh_after=clock_timestamp() + interval '1 hour'`,
             [
               claim.membershipId,
               fingerprint,
@@ -281,6 +286,58 @@ export function createRecommendationWork(runtime: Runtime) {
           [claim.membershipId, claim.attemptId],
         );
         if (result.rowCount) await retainPublishedSources(tx, claim.membershipId);
+      });
+    },
+
+    enqueueScheduledRefreshes(
+      workspaceId: string,
+      options?: { intervalMs?: number; activeUserIds?: readonly string[] },
+    ) {
+      const intervalMs = z
+        .number()
+        .int()
+        .positive()
+        .parse(options?.intervalMs ?? recommendationScheduledRefreshIntervalMs);
+      const activeUserIds = options?.activeUserIds
+        ? [...new Set(options.activeUserIds.filter(userId => userId.length > 0))]
+        : null;
+      if (activeUserIds && activeUserIds.length === 0) return Promise.resolve(0);
+      return transaction(workspaceId, async tx => {
+        const rows = z.array(z.object({ membership_id: z.uuid() })).parse(
+          (
+            await tx.client.query(
+              `SELECT r.membership_id
+              FROM ${table(tx, 'tf_recommendation_refresh')} r
+              JOIN ${table(tx, 'tf_memberships')} m ON m.id=r.membership_id
+              JOIN ${table(tx, 'tf_recommendation_snapshots')} s ON s.membership_id=r.membership_id
+              WHERE m.removed_at IS NULL
+                AND r.status='ready'
+                AND r.claimed_at IS NULL
+                AND r.due_at IS NULL
+                AND s.generated_at <= clock_timestamp() - ($1::bigint * interval '1 millisecond')
+                AND ($2::text[] IS NULL OR m.user_id = ANY($2::text[]))
+              ORDER BY s.generated_at, r.membership_id
+              LIMIT 100
+              FOR UPDATE OF r SKIP LOCKED`,
+              [intervalMs, activeUserIds],
+            )
+          ).rows,
+        );
+        for (const row of rows) {
+          await recordRecommendationChange(tx, {
+            id: randomUUID(),
+            kind: 'repair',
+            sourceId: `${coachScheduledRefreshSourcePrefix}${row.membership_id}`,
+            membershipIds: [row.membership_id],
+          });
+          await tx.client.query(
+            `UPDATE ${table(tx, 'tf_recommendation_refresh')}
+            SET due_at=LEAST(COALESCE(due_at, clock_timestamp()), clock_timestamp()), updated_at=clock_timestamp()
+            WHERE membership_id=$1 AND status='pending'`,
+            [row.membership_id],
+          );
+        }
+        return rows.length;
       });
     },
 
