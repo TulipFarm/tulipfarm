@@ -19,11 +19,13 @@ import {
   SearchIcon,
   SlidersIcon,
   SortIcon,
+  WorkflowIcon,
 } from '@tulipfarm/icons';
 import { AgentAvatar } from '@tulipfarm/sprout/agent-avatar';
 import { Button } from '@tulipfarm/sprout/button';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -42,6 +44,7 @@ import {
   SidebarMenuSkeleton,
   useSidebar,
 } from '@tulipfarm/sprout/sidebar';
+import { Spinner } from '@tulipfarm/sprout/spinner';
 import { toast } from '@tulipfarm/sprout/toast';
 import { agentApi } from '@/features/agents/api';
 import { agentReads } from '@/features/agents/queries';
@@ -49,11 +52,20 @@ import { conversationApi, type Chat } from '@/features/chat/conversation-api';
 import { useConversationChanges, useConversationList } from '@/features/chat/queries';
 import { CreateProjectDialog } from '@/features/projects/create-project-dialog';
 import { useProjectApi, useProjects } from '@/features/projects/queries';
+import { taskApi, taskStatusLabel } from '@/features/tasks/api';
+import { taskReads } from '@/features/tasks/queries';
+import { workflowQueries } from '@/features/workflows/queries';
 import { useFeatureRead } from '@/lib/query';
 
 type GroupBy = 'project' | 'flat';
 type OrderBy = 'manual' | 'updated';
 type ArchiveFilter = 'hide-archived' | 'all' | 'archived-only';
+interface ItemFilters {
+  chats: boolean;
+  agentChats: boolean;
+  agentRuns: boolean;
+  workflowRuns: boolean;
+}
 
 const defaultVisiblePerGroup = 5;
 
@@ -439,6 +451,12 @@ export function WorkspaceSidebarContent({
   const [groupBy, setGroupBy] = useState<GroupBy>('project');
   const [orderBy, setOrderBy] = useState<OrderBy>('updated');
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>('hide-archived');
+  const [itemFilters, setItemFilters] = useState<ItemFilters>({
+    chats: true,
+    agentChats: true,
+    agentRuns: false,
+    workflowRuns: false,
+  });
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [serverSearch, setServerSearch] = useState('');
@@ -465,6 +483,15 @@ export function WorkspaceSidebarContent({
   const agentsRead = useFeatureRead({
     ...agentReads.list(agents),
     enabled: workspaceReady && expandedSidebar,
+  });
+  const tasks = useMemo(() => taskApi(workspaceId), [workspaceId]);
+  const agentRunsRead = useFeatureRead({
+    ...taskReads.list(tasks, undefined, serverSearch),
+    enabled: workspaceReady && expandedSidebar && itemFilters.agentRuns,
+  });
+  const workflowsRead = useFeatureRead({
+    ...workflowQueries.list(workspaceId),
+    enabled: workspaceReady && expandedSidebar && itemFilters.workflowRuns,
   });
 
   const projects = useMemo(
@@ -494,8 +521,9 @@ export function WorkspaceSidebarContent({
 
   const query = searchQuery.trim().toLowerCase();
   const filteredChats = useMemo(() => {
+    const visibleByType = allChats.filter(chat => (chat.agentId ? itemFilters.agentChats : itemFilters.chats));
     const matches = query
-      ? allChats.filter(chat => {
+      ? visibleByType.filter(chat => {
           const agentName = chat.agentId ? agentNames.get(chat.agentId) : undefined;
           const project = chat.projectId ? projects.find(item => item.id === chat.projectId) : undefined;
           return (
@@ -504,9 +532,26 @@ export function WorkspaceSidebarContent({
             (project?.name.toLowerCase().includes(query) ?? false)
           );
         })
-      : allChats;
+      : visibleByType;
     return sortChats(matches, orderBy);
-  }, [allChats, agentNames, projects, query, orderBy]);
+  }, [allChats, agentNames, itemFilters.agentChats, itemFilters.chats, projects, query, orderBy]);
+
+  const visibleAgentRuns = useMemo(() => {
+    if (!itemFilters.agentRuns || agentRunsRead.state.kind !== 'ready') return [];
+    const items = agentRunsRead.state.data.tasks;
+    if (!query) return items;
+    return items.filter(task => {
+      const name = agentNames.get(task.agentId) ?? '';
+      return name.toLowerCase().includes(query) || taskStatusLabel(task).toLowerCase().includes(query);
+    });
+  }, [agentNames, agentRunsRead.state, itemFilters.agentRuns, query]);
+
+  const visibleWorkflowRuns = useMemo(() => {
+    if (!itemFilters.workflowRuns || workflowsRead.state.kind !== 'ready') return [];
+    const items = workflowsRead.state.data.filter(workflow => workflow.archivedAt === null);
+    if (!query) return items;
+    return items.filter(workflow => workflow.definition.name.toLowerCase().includes(query));
+  }, [itemFilters.workflowRuns, query, workflowsRead.state]);
 
   const handlePin = (chat: Chat) => {
     const command = {
@@ -638,6 +683,40 @@ export function WorkspaceSidebarContent({
                         Last updated
                       </DropdownMenuRadioItem>
                     </DropdownMenuRadioGroup>
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>Show</DropdownMenuLabel>
+                    <DropdownMenuCheckboxItem
+                      checked={itemFilters.chats}
+                      onCheckedChange={checked => setItemFilters(current => ({ ...current, chats: Boolean(checked) }))}
+                    >
+                      Chats
+                    </DropdownMenuCheckboxItem>
+                    <DropdownMenuCheckboxItem
+                      checked={itemFilters.agentChats}
+                      onCheckedChange={checked =>
+                        setItemFilters(current => ({ ...current, agentChats: Boolean(checked) }))
+                      }
+                    >
+                      Agent chats
+                    </DropdownMenuCheckboxItem>
+                    <DropdownMenuCheckboxItem
+                      checked={itemFilters.agentRuns}
+                      onCheckedChange={checked =>
+                        setItemFilters(current => ({ ...current, agentRuns: Boolean(checked) }))
+                      }
+                    >
+                      Agent runs
+                    </DropdownMenuCheckboxItem>
+                    <DropdownMenuCheckboxItem
+                      checked={itemFilters.workflowRuns}
+                      onCheckedChange={checked =>
+                        setItemFilters(current => ({ ...current, workflowRuns: Boolean(checked) }))
+                      }
+                    >
+                      Workflow runs
+                    </DropdownMenuCheckboxItem>
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
                   <DropdownMenuGroup>
@@ -788,6 +867,117 @@ export function WorkspaceSidebarContent({
                   onArchive={handleArchive}
                   onRename={handleRename}
                 />
+              )}
+
+              {itemFilters.agentRuns && visibleAgentRuns.length > 0 && (
+                <div className="sidebar-redesign-folder-block" data-group-id="agent-runs">
+                  <div className="sidebar-redesign-section-header">
+                    <span className="sidebar-redesign-section-title">Agent runs</span>
+                  </div>
+                  <ul className="sidebar-redesign-chat-list">
+                    {visibleAgentRuns.slice(0, 10).map(task => {
+                      const agentName = agentNames.get(task.agentId) ?? 'Agent';
+                      const running = task.status === 'pending';
+                      const active = pathname === `/${workspaceSlug}/agent-tasks/${task.id}`;
+                      return (
+                        <li
+                          key={task.id}
+                          className="sidebar-redesign-chat-item"
+                          data-active={active ? 'true' : 'false'}
+                          data-indented="false"
+                        >
+                          <div className="sidebar-redesign-chat-main">
+                            <SidebarMenuButton
+                              nativeButton={false}
+                              render={
+                                <Link
+                                  to="/$workspaceSlug/agent-tasks/$taskId"
+                                  params={{ workspaceSlug, taskId: task.id }}
+                                />
+                              }
+                              isActive={active}
+                              onClick={() => setOpenMobile(false)}
+                            >
+                              <span className="sidebar-redesign-chat-inner">
+                                <span className="sidebar-redesign-chat-lead" data-running={running ? 'true' : 'false'}>
+                                  <RealAgentAvatarHoverCard
+                                    agentId={task.agentId}
+                                    agentName={agentName}
+                                    agents={agents}
+                                  />
+                                </span>
+                                <span className="sidebar-redesign-chat-title">
+                                  {agentName} · {taskStatusLabel(task)}
+                                </span>
+                                <span className="sidebar-redesign-chat-meta" aria-hidden="true">
+                                  {running ? (
+                                    <span className="sidebar-redesign-running-label">
+                                      <Spinner size="sm" aria-hidden="true" />
+                                      <span>Running</span>
+                                    </span>
+                                  ) : (
+                                    <span className="sidebar-redesign-time-label">
+                                      {formatRelativeAge(task.createdAt)}
+                                    </span>
+                                  )}
+                                </span>
+                              </span>
+                            </SidebarMenuButton>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
+              {itemFilters.workflowRuns && visibleWorkflowRuns.length > 0 && (
+                <div className="sidebar-redesign-folder-block" data-group-id="workflow-runs">
+                  <div className="sidebar-redesign-section-header">
+                    <span className="sidebar-redesign-section-title">Workflow runs</span>
+                  </div>
+                  <ul className="sidebar-redesign-chat-list">
+                    {visibleWorkflowRuns.slice(0, 10).map(workflow => {
+                      const active = pathname.startsWith(`/${workspaceSlug}/workflows/${workflow.id}`);
+                      return (
+                        <li
+                          key={workflow.id}
+                          className="sidebar-redesign-chat-item"
+                          data-active={active ? 'true' : 'false'}
+                          data-indented="false"
+                        >
+                          <div className="sidebar-redesign-chat-main">
+                            <SidebarMenuButton
+                              nativeButton={false}
+                              render={
+                                <Link
+                                  to="/$workspaceSlug/workflows/$workflowId"
+                                  params={{ workspaceSlug, workflowId: workflow.id }}
+                                />
+                              }
+                              isActive={active}
+                              onClick={() => setOpenMobile(false)}
+                            >
+                              <span className="sidebar-redesign-chat-inner">
+                                <span className="sidebar-redesign-chat-lead" aria-hidden="true">
+                                  <WorkflowIcon size="md" aria-hidden="true" />
+                                </span>
+                                <span className="sidebar-redesign-chat-title">{workflow.definition.name}</span>
+                                {workflow.nextRunAt && (
+                                  <span className="sidebar-redesign-chat-meta" aria-hidden="true">
+                                    <span className="sidebar-redesign-time-label">
+                                      {formatRelativeAge(workflow.nextRunAt)}
+                                    </span>
+                                  </span>
+                                )}
+                              </span>
+                            </SidebarMenuButton>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
               )}
             </div>
           )}

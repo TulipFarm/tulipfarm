@@ -9,6 +9,7 @@ import {
   type MockScenario,
   type SidebarArchiveFilter,
   type SidebarGroupBy,
+  type SidebarItemFilters,
   type SidebarOrderBy,
 } from './sidebar-mock-data';
 
@@ -21,6 +22,7 @@ export interface SidebarMockState {
   groupBy: SidebarGroupBy;
   orderBy: SidebarOrderBy;
   archiveFilter: SidebarArchiveFilter;
+  itemFilters: SidebarItemFilters;
   searchQuery: string;
   searchOpen: boolean;
   creatingProject: boolean;
@@ -45,6 +47,12 @@ function createInitialState(): SidebarMockState {
     groupBy: 'project',
     orderBy: 'updated',
     archiveFilter: 'hide-archived',
+    itemFilters: {
+      chats: true,
+      agentChats: true,
+      agentRuns: false,
+      workflowRuns: false,
+    },
     searchQuery: '',
     searchOpen: false,
     creatingProject: false,
@@ -185,6 +193,12 @@ export const sidebarMockActions = {
   },
   setArchiveFilter(archiveFilter: SidebarArchiveFilter) {
     update(current => ({ ...current, archiveFilter }));
+  },
+  setItemFilter(key: keyof SidebarItemFilters, value: boolean) {
+    update(current => ({
+      ...current,
+      itemFilters: { ...current.itemFilters, [key]: value },
+    }));
   },
   setSearchOpen(searchOpen: boolean) {
     update(current => ({ ...current, searchOpen, searchQuery: searchOpen ? current.searchQuery : '' }));

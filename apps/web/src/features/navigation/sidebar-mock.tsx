@@ -36,6 +36,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@tulipfarm/sprout/dialog';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -75,6 +76,8 @@ import {
   type MockScenario,
   type SidebarArchiveFilter,
   type SidebarGroupBy,
+  type SidebarItemFilters,
+  type SidebarItemKind,
   type SidebarOrderBy,
 } from './sidebar-mock-data';
 import { sidebarMockActions, useSidebarMockState } from './sidebar-mock-store';
@@ -113,6 +116,19 @@ const scenarioLabels: Record<MockScenario, string> = {
   empty: 'Empty',
   long: 'Long titles',
 };
+
+function chatKind(chat: MockChat): SidebarItemKind {
+  if (chat.kind) return chat.kind;
+  return chat.agentId ? 'agent-chat' : 'chat';
+}
+
+function matchesItemFilters(chat: MockChat, filters: SidebarItemFilters) {
+  const kind = chatKind(chat);
+  if (kind === 'chat') return filters.chats;
+  if (kind === 'agent-chat') return filters.agentChats;
+  if (kind === 'agent-run') return filters.agentRuns;
+  return filters.workflowRuns;
+}
 
 function matchesArchiveFilter(chat: MockChat, filter: SidebarArchiveFilter) {
   if (filter === 'hide-archived') return !chat.archived;
@@ -238,6 +254,8 @@ function ChatRow({
             >
               {showAgentAvatar && agent ? (
                 <AgentAvatarHoverCard agent={agent} />
+              ) : chatKind(chat) === 'workflow-run' ? (
+                <WorkflowIcon size="md" aria-hidden="true" />
               ) : isRunning ? (
                 <span className="sidebar-redesign-running-spinner">
                   <Spinner size="sm" aria-hidden="true" />
@@ -256,7 +274,9 @@ function ChatRow({
                 )}
                 {isRunning ? (
                   <span className="sidebar-redesign-running-label">
-                    {showAgentAvatar && agent && <Spinner size="sm" aria-hidden="true" />}
+                    {(showAgentAvatar && agent) || chatKind(chat) === 'workflow-run' ? (
+                      <Spinner size="sm" aria-hidden="true" />
+                    ) : null}
                     <span>Running</span>
                   </span>
                 ) : chat.status === 'answer' ? (
@@ -444,11 +464,13 @@ function SectionHeaderToolbar({
   groupBy,
   orderBy,
   archiveFilter,
+  itemFilters,
   searchOpen,
 }: {
   groupBy: SidebarGroupBy;
   orderBy: SidebarOrderBy;
   archiveFilter: SidebarArchiveFilter;
+  itemFilters: SidebarItemFilters;
   searchOpen: boolean;
 }) {
   const title = groupBy === 'flat' ? 'Chats' : 'Projects';
@@ -514,6 +536,34 @@ function SectionHeaderToolbar({
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
+              <DropdownMenuLabel>Show</DropdownMenuLabel>
+              <DropdownMenuCheckboxItem
+                checked={itemFilters.chats}
+                onCheckedChange={checked => sidebarMockActions.setItemFilter('chats', Boolean(checked))}
+              >
+                Chats
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem
+                checked={itemFilters.agentChats}
+                onCheckedChange={checked => sidebarMockActions.setItemFilter('agentChats', Boolean(checked))}
+              >
+                Agent chats
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem
+                checked={itemFilters.agentRuns}
+                onCheckedChange={checked => sidebarMockActions.setItemFilter('agentRuns', Boolean(checked))}
+              >
+                Agent runs
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem
+                checked={itemFilters.workflowRuns}
+                onCheckedChange={checked => sidebarMockActions.setItemFilter('workflowRuns', Boolean(checked))}
+              >
+                Workflow runs
+              </DropdownMenuCheckboxItem>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
               <DropdownMenuLabel>Filter chats</DropdownMenuLabel>
               <DropdownMenuRadioGroup
                 value={archiveFilter}
@@ -565,6 +615,7 @@ export function SidebarMockContent() {
 
   const filteredChats = sortChats(
     mock.chats.filter(chat => {
+      if (!matchesItemFilters(chat, mock.itemFilters)) return false;
       if (!matchesArchiveFilter(chat, mock.archiveFilter)) return false;
       if (!query) return true;
       const agent = chat.agentId ? agentsById.get(chat.agentId) : undefined;
@@ -642,6 +693,7 @@ export function SidebarMockContent() {
             groupBy={mock.groupBy}
             orderBy={mock.orderBy}
             archiveFilter={mock.archiveFilter}
+            itemFilters={mock.itemFilters}
             searchOpen={mock.searchOpen}
           />
 

@@ -1,7 +1,15 @@
 export type SidebarGroupBy = 'project' | 'flat';
 export type SidebarOrderBy = 'manual' | 'updated';
 export type SidebarArchiveFilter = 'hide-archived' | 'all' | 'archived-only';
+export type SidebarItemKind = 'chat' | 'agent-chat' | 'agent-run' | 'workflow-run';
 export type MockScenario = 'ready' | 'loading' | 'empty' | 'long';
+
+export interface SidebarItemFilters {
+  chats: boolean;
+  agentChats: boolean;
+  agentRuns: boolean;
+  workflowRuns: boolean;
+}
 
 export interface MockProject {
   id: string;
@@ -19,6 +27,7 @@ export interface MockAgent {
 export interface MockChat {
   id: string;
   title: string;
+  kind?: SidebarItemKind;
   projectId: string | null;
   agentId: string | null;
   updatedLabel: string;
@@ -295,5 +304,55 @@ export const initialChats: MockChat[] = [
     manualOrder: 20,
     pinned: false,
     archived: true,
+  },
+  {
+    id: 'run-agent-1',
+    title: 'Nightly competitor pricing scan',
+    kind: 'agent-run',
+    projectId: 'proj-q4',
+    agentId: 'agent-research',
+    updatedLabel: '18m',
+    updatedMinutesAgo: 18,
+    manualOrder: 21,
+    status: 'running',
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'run-agent-2',
+    title: 'PR #942 security audit run',
+    kind: 'agent-run',
+    projectId: 'proj-default',
+    agentId: 'agent-reviewer',
+    updatedLabel: '3h',
+    updatedMinutesAgo: 180,
+    manualOrder: 22,
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'run-workflow-1',
+    title: 'Weekly launch metrics digest',
+    kind: 'workflow-run',
+    projectId: 'proj-q4',
+    agentId: null,
+    updatedLabel: '12m',
+    updatedMinutesAgo: 12,
+    manualOrder: 23,
+    status: 'running',
+    pinned: false,
+    archived: false,
+  },
+  {
+    id: 'run-workflow-2',
+    title: 'Sync new signups to onboarding table',
+    kind: 'workflow-run',
+    projectId: 'proj-onboarding',
+    agentId: null,
+    updatedLabel: '4h',
+    updatedMinutesAgo: 240,
+    manualOrder: 24,
+    pinned: false,
+    archived: false,
   },
 ];
