@@ -2,18 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { BookOpenIcon, BranchIcon, CheckCircleIcon, UsersIcon } from '@tulipfarm/icons';
 import { BrandStack, type Brand } from '@tulipfarm/sprout/brand-icon';
-import { ReviewCard, ReviewRow, ReviewRows } from '@tulipfarm/sprout/review-card';
+import { ReviewRow, ReviewRows } from '@tulipfarm/sprout/review-card';
 import { Button } from '@tulipfarm/sprout/button';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
-import { UnsavedChanges } from '@/features/tables/feedback';
 import type {
   AgentDefinitionField,
   AuthoringProposal,
   DraftOutcome,
   WorkflowProposal,
 } from '@tulipfarm/agents/draft-contracts';
-import { RowDraftCard, TechnicalDetail } from './row-draft-card';
+import {
+  DraftCardShell,
+  DraftTechnicalDetails,
+  draftStatusBadges,
+  TechnicalDetail,
+  type DraftCardSharedProps,
+} from './draft-card-shell';
+import { RowDraftCard } from './row-draft-card';
 import { LifecycleDraftCard } from './lifecycle-draft-card';
 import { ProjectDraftCard } from './project-draft-card';
 import { FileDraftCard } from './file-draft-card';
@@ -34,7 +40,6 @@ import { DraftSkill } from '@/features/agents/setup-review';
 import { useConversationCommand } from './conversation-state';
 import { useAuthoringDraft, draftPending as pending } from './queries';
 import { Badge } from '@tulipfarm/sprout/badge';
-import { Disclosure } from '@/components/disclosure';
 import { workspaceRoute } from '@/router';
 import { useFeatureRead } from '@/lib/query';
 import { agentApi } from '@/features/agents/api';
@@ -191,111 +196,25 @@ export function AuthoringDraftCard({
       Check draft status
     </Button>
   );
-  if (proposal.kind === 'row')
-    return (
-      <RowDraftCard
-        id={id}
-        draft={draft}
-        proposal={proposal}
-        locked={locked}
-        sending={write.state.kind === 'sending'}
-        dirty={write.state.kind === 'sending' || write.state.kind === 'uncertain'}
-        decide={decide}
-        result={result}
-        feedback={feedback}
-        checkStatus={checkStatus}
-      />
-    );
-  if (proposal.kind === 'files')
-    return (
-      <FileDraftCard
-        id={id}
-        draft={draft}
-        proposal={proposal}
-        locked={locked}
-        sending={write.state.kind === 'sending'}
-        dirty={write.state.kind === 'sending' || write.state.kind === 'uncertain'}
-        decide={decide}
-        result={result}
-        feedback={feedback}
-        checkStatus={checkStatus}
-      />
-    );
-  if (proposal.kind === 'file-share')
-    return (
-      <FileShareDraftCard
-        id={id}
-        draft={draft}
-        proposal={proposal}
-        locked={locked}
-        sending={write.state.kind === 'sending'}
-        dirty={write.state.kind === 'sending' || write.state.kind === 'uncertain'}
-        decide={decide}
-        result={result}
-        feedback={feedback}
-        checkStatus={checkStatus}
-      />
-    );
+  const shared: DraftCardSharedProps = {
+    id,
+    draft,
+    locked,
+    sending: write.state.kind === 'sending',
+    dirty: write.state.kind === 'sending' || write.state.kind === 'uncertain',
+    decide,
+    result,
+    feedback,
+    checkStatus,
+  };
+  if (proposal.kind === 'row') return <RowDraftCard shared={shared} proposal={proposal} />;
+  if (proposal.kind === 'files') return <FileDraftCard shared={shared} proposal={proposal} />;
+  if (proposal.kind === 'file-share') return <FileShareDraftCard shared={shared} proposal={proposal} />;
   if (proposal.kind === 'knowledge-receipt') return <KnowledgeReceiptCard draft={draft} />;
-  if (proposal.kind === 'knowledge')
-    return (
-      <KnowledgeDraftCard
-        id={id}
-        draft={draft}
-        proposal={proposal}
-        locked={locked}
-        sending={write.state.kind === 'sending'}
-        dirty={write.state.kind === 'sending' || write.state.kind === 'uncertain'}
-        decide={decide}
-        result={result}
-        feedback={feedback}
-        checkStatus={checkStatus}
-      />
-    );
-  if (proposal.kind === 'task-comment')
-    return (
-      <TaskCommentDraftCard
-        draft={draft}
-        proposal={proposal}
-        locked={locked}
-        sending={write.state.kind === 'sending'}
-        dirty={write.state.kind === 'sending' || write.state.kind === 'uncertain'}
-        decide={decide}
-        result={result}
-        feedback={feedback}
-        checkStatus={checkStatus}
-      />
-    );
-  if (proposal.kind === 'memory')
-    return (
-      <MemoryDraftCard
-        id={id}
-        draft={draft}
-        proposal={proposal}
-        locked={locked}
-        sending={write.state.kind === 'sending'}
-        dirty={write.state.kind === 'sending' || write.state.kind === 'uncertain'}
-        decide={decide}
-        result={result}
-        feedback={feedback}
-        checkStatus={checkStatus}
-      />
-    );
-  if (proposal.kind === 'project')
-    return (
-      <ProjectDraftCard
-        id={id}
-        draft={draft}
-        proposal={proposal}
-        locked={locked}
-        sending={write.state.kind === 'sending'}
-        dirty={write.state.kind === 'sending' || write.state.kind === 'uncertain'}
-        decide={decide}
-        result={result}
-        feedback={feedback}
-        checkStatus={checkStatus}
-      />
-    );
+  if (proposal.kind === 'knowledge') return <KnowledgeDraftCard shared={shared} proposal={proposal} />;
+  if (proposal.kind === 'task-comment') return <TaskCommentDraftCard shared={shared} proposal={proposal} />;
+  if (proposal.kind === 'memory') return <MemoryDraftCard shared={shared} proposal={proposal} />;
+  if (proposal.kind === 'project') return <ProjectDraftCard shared={shared} proposal={proposal} />;
   if (
     proposal.kind === 'workflow-archive' ||
     proposal.kind === 'workflow-restore' ||
@@ -304,33 +223,15 @@ export function AuthoringDraftCard({
     proposal.kind === 'skill-archive' ||
     proposal.kind === 'skill-restore'
   )
-    return (
-      <LifecycleDraftCard
-        id={id}
-        draft={draft}
-        proposal={proposal}
-        locked={locked}
-        sending={write.state.kind === 'sending'}
-        dirty={write.state.kind === 'sending' || write.state.kind === 'uncertain'}
-        decide={decide}
-        result={result}
-        feedback={feedback}
-        checkStatus={checkStatus}
-      />
-    );
+    return <LifecycleDraftCard shared={shared} proposal={proposal} />;
   if (proposal.kind === 'agent' && proposal.input.setup)
     return (
       <AgentSetupDraftCard
         key={draft.digest}
-        draft={draft}
+        shared={shared}
         proposal={proposal}
         chatId={chatId}
-        locked={locked}
-        dirty={write.state.kind === 'sending' || write.state.kind === 'uncertain'}
         decide={decide}
-        result={result}
-        feedback={feedback}
-        checkStatus={checkStatus}
         refresh={read.refresh}
       />
     );
@@ -347,7 +248,8 @@ export function AuthoringDraftCard({
       draft.outcome?.kind === 'workflow' &&
       draft.outcome.activation === 'activated');
   return (
-    <ReviewCard
+    <DraftCardShell
+      shared={shared}
       label={`Review ${noun} draft`}
       icon={
         workflow ? (
@@ -360,7 +262,7 @@ export function AuthoringDraftCard({
       }
       title={definition.name}
       badge={activeWorkflow ? { label: 'Active', variant: 'success' } : badges[draft.status]}
-      settled={draft.status === 'saved' || draft.status === 'dismissed' || draft.status === 'failed'}
+      showCheckStatus={!workflow || draft.status === 'pending' || draft.status === 'preparing'}
       actions={
         draft.status === 'pending' ? (
           <>
@@ -393,82 +295,74 @@ export function AuthoringDraftCard({
           </>
         ) : undefined
       }
-      status={
+      statusBody={
         <>
-          <UnsavedChanges dirty={write.state.kind === 'sending' || write.state.kind === 'uncertain'} />
-          <div ref={result} tabIndex={-1} className="text-sm">
-            {draft.status === 'stale' && (
-              <div className="space-y-2">
-                <p role="status">
-                  The target or workspace definition changed. Ask chat for a fresh draft and review it again.
-                </p>
-                {!draft.outcome && (
-                  <Button variant="ghost" disabled={locked} onClick={() => decide('dismiss')}>
-                    Dismiss draft
-                  </Button>
-                )}
-              </div>
-            )}
-            {draft.status === 'failed' && (
-              <p role="status">The definition could not be saved. Ask chat for a fresh draft.</p>
-            )}
-            {draft.status === 'preparing' && (
+          {draft.status === 'stale' && (
+            <div className="space-y-2">
               <p role="status">
-                Your review is recorded. The definition is being saved. You can leave this chat and return later.
+                The target or workspace definition changed. Ask chat for a fresh draft and review it again.
               </p>
-            )}
-            {draft.status === 'saved' && workflow && draft.outcome?.kind === 'workflow' && (
-              <div role="status" className="flex items-start gap-2">
-                {activeWorkflow && (
-                  <span aria-hidden="true" className="mt-0.5 shrink-0 text-success">
-                    <CheckCircleIcon size="lg" />
-                  </span>
-                )}
-                <p>
-                  {activeWorkflow
-                    ? activeLine(
-                        activatedNextRun !== undefined
-                          ? activatedNextRun
-                          : draft.outcome.activation === 'activated'
-                            ? draft.outcome.nextRunAt
-                            : null,
-                        workflow,
-                      )
-                    : workflowResult(draft.outcome)}
-                </p>
-              </div>
-            )}
-            {draft.status === 'saved' && !workflow && (
-              <p role="status">
-                {proposal.kind === 'agent'
-                  ? updating
-                    ? 'Agent saved. These changes stay inactive until an agent manager activates this revision.'
-                    : 'Agent saved. It stays off until an agent manager activates this revision.'
-                  : 'Skill saved. Agents use it only after a skill manager reviews this revision.'}
+              {!draft.outcome && (
+                <Button variant="ghost" disabled={locked} onClick={() => decide('dismiss')}>
+                  Dismiss draft
+                </Button>
+              )}
+            </div>
+          )}
+          {draft.status === 'failed' && (
+            <p role="status">The definition could not be saved. Ask chat for a fresh draft.</p>
+          )}
+          {draft.status === 'preparing' && (
+            <p role="status">
+              Your review is recorded. The definition is being saved. You can leave this chat and return later.
+            </p>
+          )}
+          {draft.status === 'saved' && workflow && draft.outcome?.kind === 'workflow' && (
+            <div role="status" className="flex items-start gap-2">
+              {activeWorkflow && (
+                <span aria-hidden="true" className="mt-0.5 shrink-0 text-success">
+                  <CheckCircleIcon size="lg" />
+                </span>
+              )}
+              <p>
+                {activeWorkflow
+                  ? activeLine(
+                      activatedNextRun !== undefined
+                        ? activatedNextRun
+                        : draft.outcome.activation === 'activated'
+                          ? draft.outcome.nextRunAt
+                          : null,
+                      workflow,
+                    )
+                  : workflowResult(draft.outcome)}
               </p>
-            )}
-            {draft.status === 'pending' && workflow && draft.workflowNextRunAt && (
-              <p className="text-muted-foreground">
-                {workflowSaveLabel(workflow) === 'Save and activate' ? 'First run' : 'Once active, it first runs'}{' '}
-                {formatRun(draft.workflowNextRunAt, workflow.input.definition.triggers)}.
-              </p>
-            )}
-            {draft.status === 'dismissed' && (
-              <p role="status">
-                {workflow
-                  ? 'Draft dismissed. Nothing was saved or activated.'
-                  : 'Draft dismissed. No definition was saved.'}
-              </p>
-            )}
-            {draft.status === 'saved' && draft.outcome?.kind === 'workflow' && (
-              <WorkflowSavedActions
-                outcome={draft.outcome}
-                activateOnSave={activateOnSave}
-                onActive={onWorkflowActive}
-              />
-            )}
-          </div>
-          {feedback}
+            </div>
+          )}
+          {draft.status === 'saved' && !workflow && (
+            <p role="status">
+              {proposal.kind === 'agent'
+                ? updating
+                  ? 'Agent saved. These changes stay inactive until an agent manager activates this revision.'
+                  : 'Agent saved. It stays off until an agent manager activates this revision.'
+                : 'Skill saved. Agents use it only after a skill manager reviews this revision.'}
+            </p>
+          )}
+          {draft.status === 'pending' && workflow && draft.workflowNextRunAt && (
+            <p className="text-muted-foreground">
+              {workflowSaveLabel(workflow) === 'Save and activate' ? 'First run' : 'Once active, it first runs'}{' '}
+              {formatRun(draft.workflowNextRunAt, workflow.input.definition.triggers)}.
+            </p>
+          )}
+          {draft.status === 'dismissed' && (
+            <p role="status">
+              {workflow
+                ? 'Draft dismissed. Nothing was saved or activated.'
+                : 'Draft dismissed. No definition was saved.'}
+            </p>
+          )}
+          {draft.status === 'saved' && draft.outcome?.kind === 'workflow' && (
+            <WorkflowSavedActions outcome={draft.outcome} activateOnSave={activateOnSave} onActive={onWorkflowActive} />
+          )}
         </>
       }
     >
@@ -581,37 +475,28 @@ export function AuthoringDraftCard({
         </p>
       )}
       {(!workflow || draft.status === 'pending') && (
-        <Disclosure title="Technical details">
-          <dl aria-label="Technical details" className="grid gap-2 text-xs text-muted-foreground">
-            {draft.agentChange?.kind === 'update' && (
-              <TechnicalDetail term="Agent ID">{draft.agentChange.agentId}</TechnicalDetail>
-            )}
-            {proposal.kind === 'agent' && (
-              <>
-                <TechnicalDetail term="Team ID">
-                  {proposal.input.owningTeamId ?? 'None (personal agent)'}
-                </TechnicalDetail>
-                {proposal.input.definition.modelFamilyId && (
-                  <TechnicalDetail term="Model family ID">{proposal.input.definition.modelFamilyId}</TechnicalDetail>
-                )}
-                <TechnicalDetail term="Tool IDs">
-                  {proposal.input.definition.tools.join(', ') || 'None'}
-                </TechnicalDetail>
-                <TechnicalDetail term="Skill revisions">
-                  {proposal.input.definition.skills
-                    ?.map(skill => `${skill.id} · Revision ${skill.revision}`)
-                    .join(', ') || 'None'}
-                </TechnicalDetail>
-              </>
-            )}
-            {workflow && <TechnicalDetail term="Workflow ID">{workflow.targetId}</TechnicalDetail>}
-            <TechnicalDetail term="Draft ID">{id}</TechnicalDetail>
-            <TechnicalDetail term="SHA-256">{draft.digest}</TechnicalDetail>
-          </dl>
-        </Disclosure>
+        <DraftTechnicalDetails id={id} digest={draft.digest}>
+          {draft.agentChange?.kind === 'update' && (
+            <TechnicalDetail term="Agent ID">{draft.agentChange.agentId}</TechnicalDetail>
+          )}
+          {proposal.kind === 'agent' && (
+            <>
+              <TechnicalDetail term="Team ID">{proposal.input.owningTeamId ?? 'None (personal agent)'}</TechnicalDetail>
+              {proposal.input.definition.modelFamilyId && (
+                <TechnicalDetail term="Model family ID">{proposal.input.definition.modelFamilyId}</TechnicalDetail>
+              )}
+              <TechnicalDetail term="Tool IDs">{proposal.input.definition.tools.join(', ') || 'None'}</TechnicalDetail>
+              <TechnicalDetail term="Skill revisions">
+                {proposal.input.definition.skills
+                  ?.map(skill => `${skill.id} · Revision ${skill.revision}`)
+                  .join(', ') || 'None'}
+              </TechnicalDetail>
+            </>
+          )}
+          {workflow && <TechnicalDetail term="Workflow ID">{workflow.targetId}</TechnicalDetail>}
+        </DraftTechnicalDetails>
       )}
-      {(!workflow || draft.status === 'pending' || draft.status === 'preparing') && checkStatus}
-    </ReviewCard>
+    </DraftCardShell>
   );
 }
 
@@ -738,15 +623,11 @@ const agentFieldLabels: Record<AgentDefinitionField, string> = {
   escalationPolicy: 'Escalation policy',
 };
 
-const badges = {
+const badges = draftStatusBadges({
+  doing: 'Saving',
+  done: 'saved',
   pending: { label: 'Draft', variant: 'secondary' },
-  preparing: { label: 'Saving', variant: 'secondary' },
-  saved: { label: 'Saved', variant: 'info' },
-  dismissed: { label: 'Dismissed', variant: 'secondary' },
-  stale: { label: 'Out of date', variant: 'warning' },
-  failed: { label: 'Not saved', variant: 'destructive' },
-  continued: { label: 'Continued in builder', variant: 'secondary' },
-} as const;
+});
 
 const toolBrandNames: [string, Brand, string][] = [
   ['google.', 'google', 'Google Workspace'],

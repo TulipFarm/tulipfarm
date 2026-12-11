@@ -1,6 +1,6 @@
-import { useMemo, useState, type ReactNode, type RefObject } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import type { AuthoringProposal, DraftView } from '@tulipfarm/agents/draft-contracts';
+import type { AuthoringProposal } from '@tulipfarm/agents/draft-contracts';
 import { unattendedTrigger, type PublishAgentSetup } from '@tulipfarm/agents/setup-contracts';
 import { MoreIcon, UsersIcon } from '@tulipfarm/icons';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
@@ -12,39 +12,29 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@tulipfarm/sprout/dropdown-menu';
-import { ReviewCard } from '@tulipfarm/sprout/review-card';
-import { UnsavedChanges } from '@/features/tables/feedback';
 import { agentApi } from '@/features/agents/api';
 import { setupErrorText, setupRetryable } from '@/features/agents/setup-errors';
 import { AgentSetupReview } from '@/features/agents/setup-review';
 import { DraftEvalCases } from '@/features/agents/draft-eval-cases';
 import { workspaceRoute } from '@/router';
 import type { ConversationCommand } from './conversation-api';
+import { DraftCardShell, type DraftCardShellContext } from './draft-card-shell';
 
 type Decision = Extract<ConversationCommand, { kind: 'draft-decision' }>;
 export function AgentSetupDraftCard({
-  draft,
+  shared,
   proposal,
   chatId,
-  locked,
-  dirty,
   decide,
-  result,
-  feedback,
-  checkStatus,
   refresh,
 }: {
-  draft: DraftView;
+  shared: DraftCardShellContext;
   proposal: Extract<AuthoringProposal, { kind: 'agent' }>;
   chatId: string;
-  locked: boolean;
-  dirty: boolean;
   decide: (decision: Decision['decision'], consent?: Decision['consent']) => void;
-  result: RefObject<HTMLDivElement | null>;
-  feedback: ReactNode;
-  checkStatus: ReactNode;
   refresh: () => Promise<unknown>;
 }) {
+  const { draft, locked, dirty } = shared;
   const { workspace } = workspaceRoute.useRouteContext();
   const agents = useMemo(() => agentApi(workspace.id), [workspace.id]);
   const [consent, setConsent] = useState<PublishAgentSetup['consent']>({ replaceChannels: [] });
@@ -107,7 +97,8 @@ export function AgentSetupDraftCard({
                 variant: 'secondary' as const,
               };
   return (
-    <ReviewCard
+    <DraftCardShell
+      shared={shared}
       label="Review agent draft"
       icon={<UsersIcon size="md" />}
       title={setup.definition.name}
@@ -128,49 +119,50 @@ export function AgentSetupDraftCard({
           </>
         ) : undefined
       }
-      status={
+      statusBody={
         <>
-          <UnsavedChanges dirty={dirty} />
-          <div ref={result} tabIndex={-1} className="text-sm">
-            {draft.status === 'preparing' && (
-              <p role="status">Your review is recorded. Setup is being saved. You can return to this chat later.</p>
-            )}
-            {receipt?.status === 'active' && (
-              <p role="status">Agent active. Its reviewed access and triggers are now in place.</p>
-            )}
-            {receipt?.status === 'active' && receipt.workflowId && (
-              <Button
-                variant="link"
-                size="sm"
-                nativeButton={false}
-                render={
-                  <Link
-                    to="/$workspaceSlug/workflows/$workflowId"
-                    params={{ workspaceSlug: workspace.slug, workflowId: receipt.workflowId }}
-                  />
-                }
-              >
-                Open this agent&apos;s workflow
-              </Button>
-            )}
-            {receipt?.status === 'saved' && (
-              <p role="status">Draft saved. No new triggers were started. Any earlier active revision is unchanged.</p>
-            )}
-            {receipt?.status === 'blocked' && (
-              <p role="status">
-                {updating
-                  ? 'Changes saved, but not active yet. Any earlier active revision is unchanged.'
-                  : 'Agent saved, but not active yet. No new triggers or Slack channels were started.'}
-              </p>
-            )}
-            {draft.status === 'stale' && (
-              <p role="status">This proposal is out of date. Ask chat for a fresh draft before approving changes.</p>
-            )}
-            {draft.status === 'failed' && receipt?.status !== 'blocked' && receipt?.status !== 'conflict' && (
-              <p role="status">Setup did not finish. The agent was not saved and nothing was activated.</p>
-            )}
-            {draft.status === 'dismissed' && <p role="status">Draft dismissed. Nothing was saved or activated.</p>}
-          </div>
+          {draft.status === 'preparing' && (
+            <p role="status">Your review is recorded. Setup is being saved. You can return to this chat later.</p>
+          )}
+          {receipt?.status === 'active' && (
+            <p role="status">Agent active. Its reviewed access and triggers are now in place.</p>
+          )}
+          {receipt?.status === 'active' && receipt.workflowId && (
+            <Button
+              variant="link"
+              size="sm"
+              nativeButton={false}
+              render={
+                <Link
+                  to="/$workspaceSlug/workflows/$workflowId"
+                  params={{ workspaceSlug: workspace.slug, workflowId: receipt.workflowId }}
+                />
+              }
+            >
+              Open this agent&apos;s workflow
+            </Button>
+          )}
+          {receipt?.status === 'saved' && (
+            <p role="status">Draft saved. No new triggers were started. Any earlier active revision is unchanged.</p>
+          )}
+          {receipt?.status === 'blocked' && (
+            <p role="status">
+              {updating
+                ? 'Changes saved, but not active yet. Any earlier active revision is unchanged.'
+                : 'Agent saved, but not active yet. No new triggers or Slack channels were started.'}
+            </p>
+          )}
+          {draft.status === 'stale' && (
+            <p role="status">This proposal is out of date. Ask chat for a fresh draft before approving changes.</p>
+          )}
+          {draft.status === 'failed' && receipt?.status !== 'blocked' && receipt?.status !== 'conflict' && (
+            <p role="status">Setup did not finish. The agent was not saved and nothing was activated.</p>
+          )}
+          {draft.status === 'dismissed' && <p role="status">Draft dismissed. Nothing was saved or activated.</p>}
+        </>
+      }
+      statusFooter={
+        <>
           {stopped && receipt.error && (
             <Alert variant="destructive">
               <AlertDescription>{setupErrorText(receipt.error)}</AlertDescription>
@@ -210,7 +202,6 @@ export function AgentSetupDraftCard({
               )}
             </div>
           )}
-          {feedback}
         </>
       }
     >
@@ -309,7 +300,6 @@ export function AgentSetupDraftCard({
       <p className="text-xs text-muted-foreground">
         Only this review action can save or activate the setup. Chat text is not approval.
       </p>
-      {checkStatus}
-    </ReviewCard>
+    </DraftCardShell>
   );
 }
