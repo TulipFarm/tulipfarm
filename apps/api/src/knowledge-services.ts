@@ -30,10 +30,12 @@ import type { createTemporalClient } from './temporal.ts';
 import { githubKnowledgeEventsFromEnvironment } from './knowledge-github-events.ts';
 import { registerKnowledgeKeepDispatch } from './knowledge-keep-dispatch.ts';
 import { registerKnowledgeRetentionDispatch } from './knowledge-retention-dispatch.ts';
-import { registerGoogleKnowledgeDispatch } from './knowledge-google-dispatch.ts';
-import { registerSlackKnowledgeDispatch } from './knowledge-slack-dispatch.ts';
+import {
+  registerAtlassianKnowledgeDispatch,
+  registerGoogleKnowledgeDispatch,
+  registerSlackKnowledgeDispatch,
+} from './knowledge-provider-dispatch.ts';
 import { registerGitHubKnowledgeDispatch } from './knowledge-github-dispatch.ts';
-import { registerAtlassianKnowledgeDispatch } from './knowledge-atlassian-dispatch.ts';
 import { registerDefaultKnowledgeDispatch, type defaultKnowledgeStarter } from './knowledge-defaults-dispatch.ts';
 
 export type KnowledgeServiceDependencies = {

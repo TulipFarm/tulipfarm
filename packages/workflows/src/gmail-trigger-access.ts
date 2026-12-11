@@ -1,12 +1,26 @@
 import { z } from 'zod';
-import type { createGoogleWorkspaceService } from '@tulipfarm/google-workspace';
 import { AccessDenied, type AuthorizationTransaction } from '@tulipfarm/access';
-import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
-import type { GmailTriggerAccess, GmailTriggerActor } from '@tulipfarm/workflows';
-import { gmailReadScopes } from '@tulipfarm/workflows/gmail-trigger';
+import { commonCompatibility, type createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
+import type { GmailTriggerAccess, GmailTriggerActor } from './service.ts';
+import { gmailReadScopes } from './gmail-trigger.ts';
 
-type Runtime = Parameters<typeof createGoogleWorkspaceService>[0]['runtime'];
-type GoogleService = ReturnType<typeof createGoogleWorkspaceService>;
+type WorkspaceRuntime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
+
+type GmailReadCredentialRequest = {
+  workspaceId: string;
+  actor: { kind: 'human'; membershipId: string; userId: string };
+  integrationId: string;
+  accountId: string;
+  generation: number;
+  requiredScopes: string[];
+};
+
+export type GmailReadCredentialProvider = {
+  withReadCredential: <T>(
+    request: GmailReadCredentialRequest,
+    operation: (credential: { accessToken: string; signal: AbortSignal }) => Promise<T>,
+  ) => Promise<T>;
+};
 
 const integrationRowSchema = z.object({
   id: z.uuid(),
@@ -73,7 +87,10 @@ async function resolveAuthorizedIntegration(
   };
 }
 
-export function createWorkflowGmailAccess(runtime: Runtime, google: GoogleService): GmailTriggerAccess {
+export function createWorkflowGmailAccess(
+  runtime: WorkspaceRuntime,
+  google: GmailReadCredentialProvider,
+): GmailTriggerAccess {
   return {
     async verifyAccess(tx, actor, integrationId) {
       const resolved = await resolveAuthorizedIntegration(tx, actor, integrationId);

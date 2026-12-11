@@ -1,6 +1,4 @@
 import type { FastifyInstance } from 'fastify';
-import type { Pool } from 'pg';
-import { WorkflowExecutionAlreadyStartedError } from '@temporalio/client';
 import type { GitHubKnowledge } from '@tulipfarm/knowledge';
 import { mergeGitHubKnowledgeChanges, type GitHubKnowledgeEvents } from '@tulipfarm/github/knowledge-events';
 import {
@@ -11,34 +9,27 @@ import {
 import { workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 import { createKnowledgeSyncMetrics, recordDispatchSkip } from '@tulipfarm/observability';
 import { backgroundSweep, readyWorkspaces, sweepIntervals } from './background-sweep.ts';
+import { startKnowledgeSyncWorkflow, type KnowledgeDispatchDependencies } from './knowledge-provider-dispatch.ts';
 import type { createTemporalClient } from './temporal.ts';
 
-export async function startGitHubKnowledgeWorkflow(
+export function startGitHubKnowledgeWorkflow(
   temporal: ReturnType<typeof createTemporalClient>,
   value: GitHubKnowledgeWork,
 ) {
-  const work = githubKnowledgeWorkSchema.parse(value);
-  try {
-    await temporal.connection.withDeadline(Date.now() + 10000, () =>
-      temporal.client.workflow.start('githubKnowledgeSync', {
-        workflowId: `knowledge-github-${work.workspaceId}-${work.sourceId}-${work.generation}`,
-        taskQueue: `${process.env.TEMPORAL_TASK_QUEUE ?? 'tulipfarm'}-knowledge`,
-        args: [work],
-        workflowIdConflictPolicy: 'USE_EXISTING',
-        workflowIdReusePolicy: 'ALLOW_DUPLICATE',
-      }),
-    );
-  } catch (error) {
-    if (!(error instanceof WorkflowExecutionAlreadyStartedError)) throw error;
-  }
+  return startKnowledgeSyncWorkflow(
+    temporal,
+    githubKnowledgeWorkSchema,
+    {
+      workflowType: 'githubKnowledgeSync',
+      workflowId: work => `knowledge-github-${work.workspaceId}-${work.sourceId}-${work.generation}`,
+    },
+    value,
+  );
 }
 
 export function registerGitHubKnowledgeDispatch(
   app: FastifyInstance,
-  dependencies: {
-    pool: Pick<Pool, 'query'>;
-    service: Pick<GitHubKnowledge, 'due' | 'health'>;
-    temporal: ReturnType<typeof createTemporalClient>;
+  dependencies: KnowledgeDispatchDependencies<Pick<GitHubKnowledge, 'due' | 'health'>> & {
     events?: Pick<GitHubKnowledgeEvents, 'pending' | 'settle'> | null;
   },
 ) {

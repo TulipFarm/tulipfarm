@@ -32,7 +32,7 @@ import type { defaultKnowledgeStarter } from './knowledge-defaults-dispatch.ts';
 import { registerKnowledgeDispatch } from './knowledge-dispatch.ts';
 import { registerRecommendationDispatch } from './recommendation-dispatch.ts';
 import { registerWorkflowDispatch, workflowWake } from './workflow-dispatch.ts';
-import { createWorkflowGmailAccess } from './workflow-gmail-access.ts';
+import { createWorkflowGmailAccess } from '@tulipfarm/workflows/gmail-trigger-access';
 import { registerSkillImportDispatch } from './skill-import-dispatch.ts';
 import { createAgentEvals, registerAgentEvalDispatch } from './agent-evals.ts';
 import { registerSystemPackageSweep } from './system-package-sweep.ts';
