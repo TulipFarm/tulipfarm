@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { initialBundleModels, initialModelMapping, modelBundleSchema } from '@tulipfarm/config';
+import { syntheticOpusBundle } from './continuity-fixture.ts';
 import { commonCompatibility, createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { fixture, loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
@@ -67,17 +67,7 @@ test('pause reasons survive runtime, storage and task reads and clear on recover
     maxOutputTokens: 4096,
     boundedDecision: true,
   };
-  const bundle = modelBundleSchema.parse({
-    format: 1,
-    id: 'pause-test',
-    mapping: {
-      ...initialModelMapping,
-      revision: 'pause-test',
-      families: initialModelMapping.families.filter(family => family.id === 'claude-opus'),
-    },
-    models: initialBundleModels,
-    routes: [route],
-  });
+  const bundle = syntheticOpusBundle('pause-test', route);
   const success = decision => ({
     kind: 'success',
     decision,

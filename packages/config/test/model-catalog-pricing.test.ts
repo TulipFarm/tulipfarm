@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadModelCatalog, shippedModelCatalogPath } from '../src/model-catalog-loader.ts';
 import { resolveModelBundle, servedModelBundle, verifyServerModelBundle } from '../src/model-bundle.ts';
-import { initialModelMapping } from '../src/model-continuity.ts';
 import { calculateModelCost, calculateUsageCost, reserveModelCost } from '../src/model-cost.ts';
 
 const fixture = name => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
@@ -67,11 +66,10 @@ test('the shipped catalog keeps its prices, revisions and costs', () => {
   const output = meter({ ANTHROPIC_API_KEY: 'test-key' }, 'claude-haiku');
   assert.equal(output.cost, '6022500000');
   assert.equal(output.usage, output.cost);
-  assert.equal(output.pricingRevision, initialModelMapping.pricingRevision);
-  assert.equal(output.pricingRevision, 'prices-2026-10-19.1');
+  assert.match(output.pricingRevision, /^prices-[0-9a-f]{32}$/);
   const withPlans = meter({ ANTHROPIC_API_KEY: 'test-key' }, 'claude-haiku', usage, true);
   assert.equal(withPlans.cost, output.cost);
-  assert.equal(withPlans.pricingRevision, initialModelMapping.pricingRevision);
+  assert.equal(withPlans.pricingRevision, output.pricingRevision);
 });
 
 test('an operator catalog with its own prices changes metered cost and the pricing revision', () => {

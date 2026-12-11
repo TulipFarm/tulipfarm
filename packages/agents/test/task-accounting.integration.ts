@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { initialBundleModels, initialModelMapping, modelBundleSchema } from '@tulipfarm/config';
+import { syntheticOpusBundle } from './continuity-fixture.ts';
 import { AccessDenied } from '@tulipfarm/access';
 import { createWorkspaceRuntime, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
@@ -104,17 +104,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     maxOutputTokens: 4096,
     boundedDecision: true,
   };
-  const bundle = modelBundleSchema.parse({
-    format: 1,
-    id: 'accounting-test',
-    mapping: {
-      ...initialModelMapping,
-      revision: 'accounting-test',
-      families: initialModelMapping.families.filter(f => f.id === 'claude-opus'),
-    },
-    models: initialBundleModels,
-    routes: [route],
-  });
+  const bundle = syntheticOpusBundle('accounting-test', route);
   const success = decision => ({
     kind: 'success',
     decision,

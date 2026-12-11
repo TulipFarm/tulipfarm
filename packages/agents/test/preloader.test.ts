@@ -38,6 +38,18 @@ test('each kind keeps at most eight best matches', () => {
 test('available models appear only when the request is about agents or models', () => {
   assert.equal('availableModels' in matchInventory(inventory, 'show leads'), false);
   assert.deepEqual(matchInventory(inventory, 'create an agent').availableModels, inventory.availableModels);
+  const catalogInventory = {
+    ...inventory,
+    availableModels: {
+      defaultModelId: 'acme-chat',
+      models: [{ id: 'acme-chat', name: 'Acme Chat', vendor: 'acme', provider: 'azure', available: true }],
+    },
+  };
+  assert.deepEqual(
+    matchInventory(catalogInventory, 'switch this to Acme Chat').availableModels,
+    catalogInventory.availableModels,
+  );
+  assert.equal('availableModels' in matchInventory(catalogInventory, 'show leads'), false);
 });
 
 test('matchedInventorySources excludes unmatched agents, tables, and skills and keeps matched and preloaded sources', () => {

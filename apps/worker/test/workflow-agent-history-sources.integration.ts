@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { initialBundleModels, initialModelMapping, modelBundleSchema } from '@tulipfarm/config';
+import { syntheticOpusBundle } from '../../../packages/agents/test/continuity-fixture.ts';
 import { createWorkflows } from '@tulipfarm/workflows';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
@@ -28,17 +28,7 @@ const route = {
   maxOutputTokens: 4096,
   boundedDecision: true,
 };
-const bundle = modelBundleSchema.parse({
-  format: 1,
-  id: 'workflow-agent-history-test',
-  mapping: {
-    ...initialModelMapping,
-    revision: 'workflow-agent-history-test',
-    families: initialModelMapping.families.filter(family => family.id === 'claude-opus'),
-  },
-  models: initialBundleModels,
-  routes: [route],
-});
+const bundle = syntheticOpusBundle('workflow-agent-history-test', route);
 
 test(
   'sponsored workflow history withholds an agent result from audience members who cannot read its table sources',

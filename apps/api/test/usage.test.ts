@@ -12,9 +12,8 @@ test('one model groups under one id however it was paid and whichever route serv
     { AZURE_FOUNDRY_API_KEY: 'synthetic', AZURE_FOUNDRY_ENDPOINT: 'https://synthetic.services.ai.azure.com/' },
   ]) {
     const canonical = canonicalModels(env);
-    for (const id of ['gpt-6-sol', 'gpt-6-sol-openai', 'gpt-6-sol-azure', 'chatgpt-gpt-6-sol'])
-      assert.equal(canonical(id), canonical('gpt-sol'), id);
-    assert.equal(canonical('claude-plan-sonnet'), canonical('claude-sonnet'));
+    for (const id of ['gpt-6-sol', 'chatgpt-gpt-6-sol']) assert.equal(canonical(id), canonical('gpt-sol'), id);
+    assert.equal(canonical('claude-plan-claude-sonnet-5'), canonical('claude-sonnet'));
     assert.equal(canonical('copilot-claude-haiku-4--5'), canonical('claude-haiku'));
     assert.notEqual(canonical('claude-haiku'), canonical('claude-sonnet'));
     assert.equal(canonical('a-model-no-catalog-knows'), 'a-model-no-catalog-knows');

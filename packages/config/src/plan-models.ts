@@ -19,20 +19,6 @@ const familyPrefixes: Readonly<Record<PlanProvider, string>> = Object.freeze({
   'byok-openai-compatible': 'byok-compat-',
 });
 
-const legacyPlanFamilies: Readonly<Record<string, { readonly provider: PlanProvider; readonly model: string }>> =
-  Object.freeze({
-    'chatgpt-sol': { provider: 'chatgpt', model: 'gpt-6.1-sol' },
-    'chatgpt-astra': { provider: 'chatgpt', model: 'gpt-6-astra' },
-    'chatgpt-luna': { provider: 'chatgpt', model: 'gpt-6-luna' },
-    'claude-plan-sonnet': { provider: 'claude', model: 'claude-sonnet-5' },
-    'claude-plan-opus': { provider: 'claude', model: 'claude-opus-5-5' },
-    'claude-plan-haiku': { provider: 'claude', model: 'claude-haiku-4-5' },
-    'copilot-claude-sonnet': { provider: 'copilot', model: 'claude-sonnet-5.5' },
-    'copilot-claude-opus': { provider: 'copilot', model: 'claude-opus-5.5' },
-    'copilot-gpt-sol': { provider: 'copilot', model: 'gpt-6.1-sol' },
-    'copilot-gpt-luna': { provider: 'copilot', model: 'gpt-6-luna' },
-  });
-
 export const planModelDefaultLimits: Readonly<
   Record<PlanProvider, { readonly maxInputTokens: number; readonly maxOutputTokens: number }>
 > = Object.freeze({
@@ -91,8 +77,6 @@ export function planModelFamilyId(provider: PlanProvider, model: string, connect
 export function planModelOfFamily(
   familyId: string,
 ): { provider: PlanProvider; model: string; connectionPrefix?: string } | null {
-  const legacy = legacyPlanFamilies[familyId];
-  if (legacy) return { provider: legacy.provider, model: legacy.model };
   for (const provider of planProviderNames) {
     const prefix = familyPrefixes[provider];
     if (!familyId.startsWith(prefix)) continue;
@@ -114,21 +98,7 @@ export function planModelOfFamily(
 }
 
 export function equivalentPlanFamilyIds(familyId: string): readonly string[] {
-  const ids = new Set<string>([familyId]);
-  const legacy = legacyPlanFamilies[familyId];
-  if (legacy) {
-    const derived = planModelFamilyId(legacy.provider, legacy.model);
-    if (derived) ids.add(derived);
-  }
-  const parsed = planModelOfFamily(familyId);
-  if (parsed && !parsed.connectionPrefix) {
-    for (const [legacyId, entry] of Object.entries(legacyPlanFamilies)) {
-      if (entry.provider === parsed.provider && entry.model === parsed.model) {
-        ids.add(legacyId);
-      }
-    }
-  }
-  return [...ids];
+  return [familyId];
 }
 
 export const comparableProviderModel = (model: string) =>
@@ -169,13 +139,7 @@ export function planModelName(model: string, label?: string | null): string {
 
 const sameModel = (a: string, b: string) => a.replaceAll('.', '-') === b.replaceAll('.', '-');
 
-const vendorPatterns: readonly [RegExp, string][] = [
-  [/^claude/, 'anthropic'],
-  [/^(gpt|o\d|codex|chatgpt)/, 'openai'],
-  [/^gemini/, 'google'],
-  [/^grok/, 'xai'],
-];
-const planVendors: Readonly<Record<PlanProvider, string>> = Object.freeze({
+export const planVendors: Readonly<Record<PlanProvider, string>> = Object.freeze({
   chatgpt: 'openai',
   claude: 'anthropic',
   copilot: 'github',
@@ -237,14 +201,10 @@ export function planCatalogModel(
       : byok
         ? (known?.limits.maxOutputTokens ?? defaults.maxOutputTokens)
         : Math.min(known?.limits.maxOutputTokens ?? Infinity, defaults.maxOutputTokens);
-  const slugForVendor = model.includes('/') ? model.split('/').pop()! : model;
   return {
     id,
     name,
-    vendor:
-      known?.vendor ??
-      vendorPatterns.find(([pattern]) => pattern.test(slugForVendor.toLowerCase()))?.[1] ??
-      planVendors[provider],
+    vendor: known?.vendor ?? planVendors[provider],
     routes: [{ provider, model }],
     default: false,
     paused: false,

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  initialBundleModels,
   modelBundleSchema,
   resolveModelBundle,
   parseModelResolution,
@@ -11,10 +10,13 @@ import {
 import { calculateModelCost } from '../src/model-cost.ts';
 
 function fixtureBundle(id = 'successor') {
-  const old = initialBundleModels.find(model => model.familyId === 'claude-opus');
   const model = {
-    ...old,
     id: `opus-${id}`,
+    familyId: 'claude-opus',
+    vendor: 'anthropic',
+    provider: 'anthropic' as const,
+    maxInputTokens: 1000000,
+    maxOutputTokens: 128000,
     rates: [
       {
         validFrom: null,
@@ -77,7 +79,6 @@ test('trusted bundle admits a reviewed successor and authenticates historical pr
     calculateModelCost({ resolution, trustedBundle, usage, date: '2026-09-28' }).providerPicoUsd,
     '7000000000000',
   );
-  assert.throws(() => calculateModelCost({ resolution, usage, date: '2026-09-28' }));
   assert.throws(() =>
     parseModelResolution(
       {
@@ -104,7 +105,7 @@ test('trusted bundle admits a reviewed successor and authenticates historical pr
   });
 });
 
-test('bundle rejects unsupported formats, adapters, frozen identity redefinitions, and forged initial prices', () => {
+test('bundle rejects unsupported formats, adapters, duplicate identities, and unqualified routes', () => {
   for (const mutate of [
     b => {
       b.format = 2;
@@ -114,15 +115,6 @@ test('bundle rejects unsupported formats, adapters, frozen identity redefinition
     },
     b => {
       b.models[0].familyId = 'gpt-astra';
-    },
-    b => {
-      b.models[0].id = 'gpt-6-astra';
-    },
-    b => {
-      b.mapping.pricingRevision = 'prices-2026-10-19.1';
-    },
-    b => {
-      b.mapping.revision = 'families-2026-10-19.1';
     },
     b => {
       b.routes[0].lifecycle = 'candidate';

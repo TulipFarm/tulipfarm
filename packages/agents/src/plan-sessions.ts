@@ -892,7 +892,7 @@ const missing = (id: string): Result => ({ id, output: notRun, error: true });
 
 const claudeToolPrefix = 'mcp__tulipfarm__';
 
-export async function checkClaudePlan(token: string, model = 'claude-haiku-4-5'): Promise<void> {
+export async function checkClaudePlan(token: string, model: string): Promise<void> {
   const vendor = await claudeVendor(token, model, 'Answer with the single word OK.', []);
   try {
     await vendor.send('OK?');

@@ -104,7 +104,7 @@ test(
       const turn = await f.store.send(w.id, w.userId, chatId, {
         commandId: randomUUID(),
         messageId: randomUUID(),
-        model: 'claude-plan-sonnet',
+        model: 'claude-plan-claude-sonnet-5',
         parts: [{ kind: 'text', text: 'Which tables do I have?' }],
       });
       const outcome = await createConversationActivities(f.runtime).processConversationReply({
@@ -227,7 +227,7 @@ test(
       const turn = await f.store.send(w.id, w.userId, chatId, {
         commandId: randomUUID(),
         messageId: randomUUID(),
-        model: 'claude-plan-sonnet',
+        model: 'claude-plan-claude-sonnet-5',
         planConnectionId: workId,
         parts: [{ kind: 'text', text: 'Hello?' }],
       });

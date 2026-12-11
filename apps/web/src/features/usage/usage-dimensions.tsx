@@ -5,7 +5,7 @@ import type { UsageDimension, UsageReport } from '@tulipfarm/workspace-storage/m
 import { AgentMark } from '@/components/agent-mark';
 import { EntityAvatar } from '@tulipfarm/sprout/avatar';
 import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
-import { modelBrand, planModelVendor } from '@/features/models/model-brand';
+import { modelBrand } from '@/features/models/model-brand';
 import { planLabels } from '@/features/chat/reply-failure-copy';
 import { dateOf } from './usage-model.ts';
 
@@ -130,7 +130,7 @@ export function usageDimensions(report: UsageReport, members: ReadonlyMap<string
   };
   const modelIcon = (id: string) => {
     const label = report.labels.models[id];
-    const brand = modelBrand(label?.vendor ?? planModelVendor(id.split('/').at(-1) ?? id));
+    const brand = modelBrand(label?.vendor ?? undefined);
     return brand ? <BrandIcon brand={brand} size="inline" /> : glyph(CpuIcon);
   };
   const dimensions: Record<UsageDimension, DimensionInfo> = {

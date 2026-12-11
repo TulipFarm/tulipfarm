@@ -279,10 +279,10 @@ test('Coding runs get their own 30-minute limit while chat runs get 5 minutes', 
 test('Plan model family ids unwrap to provider CLI model ids for coding agents', async () => {
   assert.equal(resolveCodingModel('copilot', 'copilot-gemini-4-neon'), 'gemini-4-neon');
   assert.equal(resolveCodingModel('copilot', 'copilot-claude-sonnet-4--6'), 'claude-sonnet-4.6');
-  assert.equal(resolveCodingModel('claude-code', 'claude-plan-sonnet'), 'claude-sonnet-5');
-  assert.equal(resolveCodingModel('codex', 'chatgpt-sol'), 'gpt-6.1-sol');
+  assert.equal(resolveCodingModel('claude-code', 'claude-plan-claude-sonnet-5'), 'claude-sonnet-5');
+  assert.equal(resolveCodingModel('codex', 'chatgpt-gpt-6--1-sol'), 'gpt-6.1-sol');
   assert.equal(resolveCodingModel('copilot', 'gemini-4-neon'), 'gemini-4-neon');
-  assert.equal(resolveCodingModel('copilot', 'claude-plan-sonnet'), 'claude-plan-sonnet');
+  assert.equal(resolveCodingModel('copilot', 'claude-plan-claude-sonnet-5'), 'claude-plan-claude-sonnet-5');
   assert.equal(resolveCodingModel('copilot', undefined), '');
 
   const { backend, calls } = fakeBackend({ stdout: summary({}) });

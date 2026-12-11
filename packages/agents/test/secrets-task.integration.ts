@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { AccessDenied } from '@tulipfarm/access';
-import { initialBundleModels, initialModelMapping, modelBundleSchema } from '@tulipfarm/config';
+import { syntheticOpusBundle } from './continuity-fixture.ts';
 import { createSecretRequests, createSecrets, taskSecretTools } from '@tulipfarm/secrets';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
@@ -28,17 +28,7 @@ const route = {
   maxOutputTokens: 4096,
   boundedDecision: true,
 };
-const bundle = modelBundleSchema.parse({
-  format: 1,
-  id: 'secret-task',
-  mapping: {
-    ...initialModelMapping,
-    revision: 'secret-task',
-    families: initialModelMapping.families.filter(f => f.id === 'claude-opus'),
-  },
-  models: initialBundleModels,
-  routes: [route],
-});
+const bundle = syntheticOpusBundle('secret-task', route);
 const ask = {
   tool: 'secrets.request',
   purpose: 'Read the billing service invoices.',

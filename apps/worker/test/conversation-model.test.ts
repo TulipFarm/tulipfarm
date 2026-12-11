@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { initialModelMapping, isPlanProvider, legacyModels, shippedModelCatalogPath } from '@tulipfarm/config';
+import { isPlanProvider, loadModelCatalog, servedModelBundle, shippedModelCatalogPath } from '@tulipfarm/config';
 import { modelEnvironment } from '@tulipfarm/agents/model-environment';
 import {
   chatFallbackModel,
@@ -28,7 +28,7 @@ const keys = {
 };
 const shipped = { ...planOff, ANTHROPIC_API_KEY: 'synthetic-key' };
 const catalogModels = JSON.parse(readFileSync(shippedModelCatalogPath, 'utf8')).models;
-const legacyModel = id => legacyModels.find(model => model.id === id);
+const servedBundle = servedModelBundle(loadModelCatalog(keys)).bundle;
 const claudeCatalog = roles =>
   JSON.stringify({
     version: 1,
@@ -45,11 +45,13 @@ function environment(t, values) {
   });
 }
 
-function previousModel(family) {
-  const model = legacyModel(initialModelMapping.families.find(item => item.id === family).modelId);
+function previousModel(family, env = keys) {
+  const bundle = env === keys ? servedBundle : servedModelBundle(loadModelCatalog(env)).bundle;
+  const model = bundle.models.find(item => item.familyId === family);
+  const bundleRoute = bundle.routes.find(item => item.modelId === model.id);
   const common = {
     endpoint: model.provider === 'anthropic' ? 'https://api.anthropic.com/' : keys.AZURE_FOUNDRY_ENDPOINT,
-    model: model.providerModelId,
+    model: bundleRoute.deployment,
   };
   const route =
     model.provider === 'anthropic'
@@ -62,7 +64,7 @@ function previousModel(family) {
     price: {
       familyId: family,
       modelId: model.id,
-      pricingRevision: initialModelMapping.pricingRevision,
+      pricingRevision: bundle.mapping.pricingRevision,
       rates: model.rates,
       maxInputTokens: model.maxInputTokens,
       maxOutputTokens,
@@ -85,7 +87,7 @@ test('a family the catalog does not serve has no model, and chat replies move to
   assert.equal(conversationModel('gpt-sol', shipped), null, 'skipped without an Azure or OpenAI key');
   assert.equal(conversationModel('unknown-family', shipped), null);
   for (const family of ['gpt-sol', 'unknown-family'])
-    assert.deepEqual(chatReplyModel(family, shipped), previousModel('claude-sonnet'), family);
+    assert.deepEqual(chatReplyModel(family, shipped), previousModel('claude-sonnet', shipped), family);
   assert.deepEqual(chatReplyModel('claude-opus', shipped).price.familyId, 'claude-opus');
 });
 
@@ -155,8 +157,8 @@ test('a family runs on the catalog-preferred provider when both of its providers
   for (const family of ['gpt-luna', 'gpt-sol', 'gpt-astra', 'grok', 'grok-fast'])
     assert.equal(conversationModel(family, env).route.provider, 'azure', family);
   const direct = { ...providerKeys.openai, ...providerKeys.xai };
-  assert.equal(conversationModel('gpt-luna', direct).price.modelId, 'gpt-6-luna-openai');
-  assert.equal(conversationModel('grok', direct).price.modelId, 'grok-4-6-xai');
+  assert.equal(conversationModel('gpt-luna', direct).price.modelId, 'gpt-6-luna');
+  assert.equal(conversationModel('grok', direct).price.modelId, 'grok-4.6');
   assert.equal(conversationModel('grok', direct).route.provider, 'xai');
 });
 

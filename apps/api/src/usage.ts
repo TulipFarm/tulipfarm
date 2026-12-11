@@ -11,7 +11,6 @@ import {
 import {
   comparableProviderModel,
   isPlanProvider,
-  legacyModels,
   loadModelCatalog,
   planModelName,
   planModelNameFromId,
@@ -80,7 +79,6 @@ export function canonicalModels(env: NodeJS.ProcessEnv = process.env) {
         if (!isPlanProvider(route.provider) && !byProviderModel.has(key)) byProviderModel.set(key, model.id);
       }
   const routed = new Map<string, string>();
-  for (const legacy of legacyModels) routed.set(legacy.id, legacy.familyId);
   for (const { model, bundleModel } of servedModelBundle(served).entries) routed.set(bundleModel.id, model.id);
   const providers = new Set<string>(models.flatMap(model => model.routes.map(route => route.provider)));
   const metered = (providerModel: string) => byProviderModel.get(comparableProviderModel(providerModel));
