@@ -1,4 +1,4 @@
-import { applyTheme, readTheme, saveTheme, type Theme } from './theme';
+import { applyTheme, readTheme, saveTheme, type Theme } from './theme.ts';
 
 export type ColorMode = Theme;
 
