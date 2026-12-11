@@ -118,6 +118,12 @@ const disposableEmailNotAllowed = () =>
     message: 'Temporary or disposable email addresses are not allowed. Use a permanent email address.',
   });
 
+const accountBlocked = () =>
+  new APIError('FORBIDDEN', {
+    code: 'ACCOUNT_BLOCKED',
+    message: 'This account has been suspended.',
+  });
+
 export function emailTransportConfigured(env: NodeJS.ProcessEnv = process.env) {
   return Boolean(env.EMAIL_PROVIDER || env.ACS_CONNECTION_STRING || env.SMTP_HOST);
 }
@@ -157,6 +163,28 @@ export function createAuth(
     const existing = await pool.query('SELECT 1 FROM users WHERE lower(email) = $1 LIMIT 1', [address]);
     if (existing.rowCount === 0) throw disposableEmailNotAllowed();
   }
+  async function isEmailBlocked(email: string) {
+    const address = email.trim().toLowerCase();
+    try {
+      const result = await pool.query(
+        'SELECT 1 FROM users WHERE blocked_at IS NOT NULL AND (lower(email) = $1 OR canonical_email = $2) LIMIT 1',
+        [address, canonicalEmail(address)],
+      );
+      return (result.rowCount ?? 0) > 0;
+    } catch (error) {
+      if ((error as { code?: string }).code === '42703') return false;
+      throw error;
+    }
+  }
+  async function isUserBlocked(userId: string) {
+    try {
+      const result = await pool.query('SELECT 1 FROM users WHERE id = $1 AND blocked_at IS NOT NULL LIMIT 1', [userId]);
+      return (result.rowCount ?? 0) > 0;
+    } catch (error) {
+      if ((error as { code?: string }).code === '42703') return false;
+      throw error;
+    }
+  }
   return betterAuth({
     appName: 'TulipFarm',
     baseURL: config.baseURL,
@@ -187,6 +215,7 @@ export function createAuth(
         if (ctx.path === '/request-password-reset' && !ctx.request) return;
         await verifyChallenge(ctx.headers?.get('x-captcha-response') ?? null, ctx.headers?.get('origin') ?? undefined);
         const email: unknown = ctx.body?.email;
+        if (typeof email === 'string' && (await isEmailBlocked(email))) throw accountBlocked();
         if (ctx.path === '/sign-in/email' || ctx.path === '/request-password-reset') return;
         if (typeof email === 'string') {
           await rejectDisposableEmail(email);
@@ -195,9 +224,17 @@ export function createAuth(
       }),
     },
     databaseHooks: {
+      session: {
+        create: {
+          before: async session => {
+            if (await isUserBlocked(session.userId)) throw accountBlocked();
+          },
+        },
+      },
       user: {
         create: {
           before: async user => {
+            if (await isEmailBlocked(user.email)) throw accountBlocked();
             await rejectDisposableEmail(user.email);
             if (await aliasOfAnotherUser(user.email)) throw accountExists();
             return { data: { ...user, name: user.name.trim(), canonicalEmail: canonicalEmail(user.email) } };
