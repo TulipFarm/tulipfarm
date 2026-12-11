@@ -474,6 +474,16 @@ pickers, lists, and sharing UIs for that scale by default:
   rest of the directory — based on last used / recently shared with, the
   viewer's own teams, or relevant workspace context — clearly separated from
   general search results.
+- **Google Docs sharing model:** By default, assets share the same three-level
+  mental model (with explicit exceptions when an asset cannot be shared
+  workspace-wide):
+  1. **Only me** (restricted to the owner until shared).
+  2. **Certain people and teams** with per-recipient access control, added via
+     the searchable picker on top and managed in a **People and teams with
+     access** list.
+  3. **Everyone in the workspace** with an access-level control, surfaced in a
+     **General access** section at the bottom (like Google Docs' Restricted vs.
+     Everyone toggle).
 
 ### Business record tables
 
