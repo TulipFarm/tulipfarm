@@ -197,22 +197,37 @@ test('transitions from starter to ongoing once 3 milestones complete and respect
 });
 
 test('dismissed cards are skipped and LLM-synthesized prompt recommendations surface in ongoing mode', () => {
+  const populated = {
+    memoryText: '- Primary focus: Founder & leadership briefings\n- Reply style: Short bullets',
+    hasSlack: true,
+    hasKnowledge: true,
+    hasTeammates: true,
+    agents: [
+      {
+        id: '66666666-6666-4666-8666-666666666666',
+        name: 'Ops Agent',
+        instructions: 'Track ops',
+        hasSlackBinding: true,
+        hasSchedule: true,
+      },
+    ],
+    tables: [{ id: '77777777-7777-4777-8777-777777777777', name: 'Operations' }],
+    workflows: [{ id: '88888888-8888-4888-8888-888888888888', name: 'Morning brief' }],
+    savedRecommendations: [
+      {
+        id: 'gen-brief',
+        kind: 'prompt' as const,
+        label: 'Draft Monday leadership brief from Slack',
+        brands: ['slack' as const],
+        action: { kind: 'prompt' as const, prompt: 'Summarize key Slack threads into a Monday leadership brief.' },
+      },
+    ],
+  };
+
   const initial = synthesizeCoachState(
     baseInput({
-      memoryText: '- Primary focus: Founder & leadership briefings\n- Reply style: Short bullets',
-      hasSlack: true,
-      hasKnowledge: true,
-      hasTeammates: true,
+      ...populated,
       dismissedFingerprints: new Set([starterCollapsedFingerprint]),
-      savedRecommendations: [
-        {
-          id: 'gen-brief',
-          kind: 'prompt',
-          label: 'Draft Monday leadership brief from Slack',
-          brands: ['slack'],
-          action: { kind: 'prompt', prompt: 'Summarize key Slack threads into a Monday leadership brief.' },
-        },
-      ],
     }),
   );
   assert.equal(initial.mode, 'ongoing');
@@ -221,26 +236,77 @@ test('dismissed cards are skipped and LLM-synthesized prompt recommendations sur
 
   const afterDismiss = synthesizeCoachState(
     baseInput({
-      memoryText: '- Primary focus: Founder & leadership briefings\n- Reply style: Short bullets',
-      hasSlack: true,
-      hasKnowledge: true,
-      hasTeammates: true,
+      ...populated,
       dismissedFingerprints: new Set([starterCollapsedFingerprint, initial.card!.fingerprint]),
-      savedRecommendations: [
-        {
-          id: 'gen-brief',
-          kind: 'prompt',
-          label: 'Draft Monday leadership brief from Slack',
-          brands: ['slack'],
-          action: { kind: 'prompt', prompt: 'Summarize key Slack threads into a Monday leadership brief.' },
-        },
-      ],
     }),
   );
   assert.equal(afterDismiss.mode, 'quiet');
   assert.equal(afterDismiss.card, null);
   assert.equal(afterDismiss.dismissed?.length, 1);
   assert.equal(afterDismiss.dismissed?.[0]?.id, 'rec-gen-brief');
+});
+
+test('ongoing coach proposes new tables, agents, and workflows and classifies AI build suggestions', () => {
+  const missingBlocks = synthesizeCoachState(
+    baseInput({
+      memoryText: '- Primary focus: Engineering, GitHub PRs\n- Reply style: Short bullets',
+      hasGitHub: true,
+      hasSlack: true,
+      hasKnowledge: true,
+      hasTeammates: true,
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+    }),
+  );
+  assert.deepEqual(
+    missingBlocks.cards.map(card => ({ id: card.id, visual: card.visual, ctaLabel: card.ctaLabel })),
+    [
+      { id: 'build-gap-table', visual: 'table', ctaLabel: 'Create table' },
+      { id: 'build-gap-agent', visual: 'agent', ctaLabel: 'Create agent' },
+      { id: 'build-gap-workflow', visual: 'workflow', ctaLabel: 'Build workflow' },
+    ],
+  );
+
+  const aiClassified = synthesizeCoachState(
+    baseInput({
+      memoryText: '- Primary focus: Engineering, GitHub PRs\n- Reply style: Short bullets',
+      hasGitHub: true,
+      hasSlack: true,
+      hasKnowledge: true,
+      hasTeammates: true,
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+      savedRecommendations: [
+        {
+          id: 'ai-table',
+          kind: 'prompt',
+          label: 'Create a Customer Escalations table',
+          brands: [],
+          action: { kind: 'prompt', prompt: 'Create a Customer Escalations table with priority, owner, and status.' },
+        },
+        {
+          id: 'ai-workflow',
+          kind: 'prompt',
+          label: 'Build a Friday PR release digest workflow',
+          brands: ['github'],
+          action: { kind: 'prompt', prompt: 'Build a weekly Friday workflow summarizing merged GitHub PRs.' },
+        },
+        {
+          id: 'ai-agent',
+          kind: 'prompt',
+          label: 'Create a Release Notes agent',
+          brands: ['github'],
+          action: { kind: 'prompt', prompt: 'Set up an agent that drafts release notes from merged PRs for review.' },
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    aiClassified.cards.map(card => ({ id: card.id, visual: card.visual, ctaLabel: card.ctaLabel })),
+    [
+      { id: 'rec-ai-table', visual: 'table', ctaLabel: 'Create table' },
+      { id: 'rec-ai-workflow', visual: 'workflow', ctaLabel: 'Build workflow' },
+      { id: 'rec-ai-agent', visual: 'agent', ctaLabel: 'Create agent' },
+    ],
+  );
 });
 
 test('surfaces source-picker saved recommendations and live coach context metadata', () => {

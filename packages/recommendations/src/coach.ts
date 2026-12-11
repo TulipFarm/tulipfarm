@@ -156,6 +156,203 @@ export function inferCoachDirection(input: {
   return best;
 }
 
+const buildVerbPattern = /\b(create|build|set up|make|add|start|design|launch|draft|spin up|automate|schedule)\b/i;
+const tableIntentPattern = /\b(table|tracker|crm|spreadsheet|log|database|register)\b/i;
+const workflowIntentPattern = /\b(workflow|automation|digest|briefing|schedule|recurring|alert|cron)\b/i;
+const agentIntentPattern = /\b(agent|assistant|triage bot|bot)\b/i;
+
+type BuildCategory = 'table' | 'workflow' | 'agent';
+
+function classifyPromptRecommendation(item: Recommendation): {
+  category: BuildCategory | null;
+  visual: CoachVisual;
+  ctaLabel: string;
+  description: string;
+} {
+  const promptText = item.action.kind === 'prompt' ? item.action.prompt : '';
+  const text = `${item.label}\n${promptText}`;
+  if (buildVerbPattern.test(text)) {
+    if (tableIntentPattern.test(text)) {
+      return {
+        category: 'table',
+        visual: 'table',
+        ctaLabel: 'Create table',
+        description: 'Create a structured table with Bud — review the columns before saving.',
+      };
+    }
+    if (workflowIntentPattern.test(text)) {
+      return {
+        category: 'workflow',
+        visual: 'workflow',
+        ctaLabel: 'Build workflow',
+        description: 'Design a recurring workflow with Bud — review before enabling.',
+      };
+    }
+    if (agentIntentPattern.test(text)) {
+      return {
+        category: 'agent',
+        visual: 'agent',
+        ctaLabel: 'Create agent',
+        description: 'Draft a focused agent with Bud — review instructions before saving.',
+      };
+    }
+  }
+  const visual: CoachVisual = item.brands.includes('github')
+    ? 'code'
+    : item.brands.includes('slack')
+      ? 'channels'
+      : item.brands.includes('gmail')
+        ? 'inbox'
+        : item.brands.includes('google-calendar')
+          ? 'google'
+          : 'agent';
+  return {
+    category: null,
+    visual,
+    ctaLabel: 'Run with Bud',
+    description: 'Tailored from your live workspace context — click to run in chat.',
+  };
+}
+
+function buildWorkspaceGapCards(
+  input: CoachSynthesisInput,
+  direction: CoachDirection | null,
+  customAgentsCount: number,
+  coveredCategories: ReadonlySet<BuildCategory>,
+  hasWorkflowCard: boolean,
+): CoachCard[] {
+  const anyGoogle = input.google.gmail || input.google.calendar || input.google.drive;
+  const hasContextSignal =
+    customAgentsCount > 0 ||
+    input.tables.length > 0 ||
+    input.workflows.length > 0 ||
+    input.hasSlack ||
+    input.hasGitHub ||
+    anyGoogle ||
+    Boolean(input.memoryText.trim());
+  if (!hasContextSignal) return [];
+
+  const cards: CoachCard[] = [];
+  if (input.tables.length === 0 && !coveredCategories.has('table')) {
+    const spec =
+      direction === 'engineering'
+        ? {
+            title: 'Create a Release & Incident Tracker table',
+            description: 'Track releases, owners, target dates, and open blockers in a live workspace table.',
+            prompt:
+              'Create a structured Release & Incident Tracker table with columns for release, owner, target date, status, and blockers for my review.',
+          }
+        : direction === 'marketing'
+          ? {
+              title: 'Create a Campaign & Launch Tracker table',
+              description: 'Organize launches, channels, owners, and key milestones in a structured table.',
+              prompt:
+                'Create a Campaign & Launch Tracker table with columns for campaign, channel, launch date, owner, status, and goal for my review.',
+            }
+          : {
+              title: 'Create a Live Operations Tracker table',
+              description: 'Track customer requests, priorities, status, and owners in a shared workspace table.',
+              prompt:
+                'Create a structured Live Operations Tracker table with columns for item, customer or team, priority, status, owner, and next step for my review.',
+            };
+    cards.push(
+      makeCard({
+        id: 'build-gap-table',
+        kind: 'action',
+        title: spec.title,
+        description: spec.description,
+        visual: 'table',
+        brands: [],
+        ctaLabel: 'Create table',
+        action: { kind: 'prompt', prompt: spec.prompt },
+        facts: { tables: 0, direction },
+      }),
+    );
+  }
+
+  if (customAgentsCount === 0 && !coveredCategories.has('agent')) {
+    const spec =
+      direction === 'engineering'
+        ? {
+            title: 'Create a Bug & PR Triage agent',
+            description: 'Classify incoming issues, flag release blockers, and draft concise summaries.',
+            brands: (input.hasGitHub ? ['github'] : []) as CoachBrand[],
+            prompt:
+              'Help me create a Bug & PR Triage agent that categorizes open issues and summarizes blockers, and propose the setup for my review.',
+          }
+        : direction === 'marketing'
+          ? {
+              title: 'Create a Content & Research agent',
+              description: 'Draft launch copy, summarize positioning, and keep campaign notes consistent.',
+              brands: [] as CoachBrand[],
+              prompt:
+                'Help me create a Content & Research agent grounded in our workspace docs and brand tone, and propose the setup for my review.',
+            }
+          : {
+              title: 'Create a Support & Ops Triage agent',
+              description: 'Categorize incoming requests, highlight urgent items, and prepare next steps.',
+              brands: (input.hasSlack ? ['slack'] : []) as CoachBrand[],
+              prompt:
+                'Help me create a Support & Ops Triage agent that categorizes incoming requests and flags urgent escalations, and propose the setup for my review.',
+            };
+    cards.push(
+      makeCard({
+        id: 'build-gap-agent',
+        kind: 'action',
+        title: spec.title,
+        description: spec.description,
+        visual: 'agent',
+        brands: spec.brands,
+        ctaLabel: 'Create agent',
+        action: { kind: 'prompt', prompt: spec.prompt },
+        facts: { agents: 0, direction, hasGitHub: input.hasGitHub, hasSlack: input.hasSlack },
+      }),
+    );
+  }
+
+  if (input.workflows.length === 0 && !hasWorkflowCard && !coveredCategories.has('workflow')) {
+    const spec =
+      direction === 'engineering'
+        ? {
+            title: 'Build a daily engineering standup workflow',
+            description: 'Automate a weekday morning digest of active work, open PRs, and blockers.',
+            brands: (input.hasGitHub ? ['github'] : []) as CoachBrand[],
+            prompt:
+              'Design a recurring weekday engineering standup summary workflow pulling active priorities and blockers for my review before enabling.',
+          }
+        : direction === 'marketing'
+          ? {
+              title: 'Build a weekly marketing digest workflow',
+              description: 'Automatically summarize active campaigns, launches, and next-week priorities.',
+              brands: [] as CoachBrand[],
+              prompt:
+                'Build a weekly marketing briefing workflow that summarizes active campaigns and upcoming launches for my review before enabling.',
+            }
+          : {
+              title: 'Build a morning action briefing workflow',
+              description: 'Start each workday with a recurring summary of priorities and pending follow-ups.',
+              brands: (input.hasSlack ? ['slack'] : []) as CoachBrand[],
+              prompt:
+                'Create a recurring weekday morning briefing workflow that pulls together my top priorities and pending items for my review before enabling.',
+            };
+    cards.push(
+      makeCard({
+        id: 'build-gap-workflow',
+        kind: 'action',
+        title: spec.title,
+        description: spec.description,
+        visual: 'workflow',
+        brands: spec.brands,
+        ctaLabel: 'Build workflow',
+        action: { kind: 'prompt', prompt: spec.prompt },
+        facts: { workflows: 0, direction, hasGitHub: input.hasGitHub, hasSlack: input.hasSlack },
+      }),
+    );
+  }
+
+  return cards;
+}
+
 function makeCard(data: Omit<CoachCard, 'fingerprint'> & { facts: unknown }): CoachCard {
   const { facts, ...rest } = data;
   return coachCardSchema.parse({
@@ -746,26 +943,24 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
     );
   }
 
+  const coveredBuildCategories = new Set<BuildCategory>();
+  const hasWorkflowCard = Boolean(
+    (unscheduledAgent && input.workflows.length === 0) || (firstTable && input.workflows.length === 0),
+  );
+
   for (const item of input.savedRecommendations) {
     if (item.action.kind === 'prompt' && item.kind === 'prompt') {
-      const visual: CoachVisual = item.brands.includes('github')
-        ? 'code'
-        : item.brands.includes('slack')
-          ? 'channels'
-          : item.brands.includes('gmail')
-            ? 'inbox'
-            : item.brands.includes('google-calendar')
-              ? 'google'
-              : 'agent';
+      const presentation = classifyPromptRecommendation(item);
+      if (presentation.category) coveredBuildCategories.add(presentation.category);
       candidates.push(
         makeCard({
           id: `rec-${item.id}`.slice(0, 100),
           kind: 'action',
           title: item.label.slice(0, 120),
-          description: 'Tailored from your live workspace context — click to run in chat.',
-          visual,
+          description: presentation.description,
+          visual: presentation.visual,
           brands: item.brands,
-          ctaLabel: 'Run with Bud',
+          ctaLabel: presentation.ctaLabel,
           action: { kind: 'prompt', prompt: item.action.prompt },
           facts: { id: item.id, label: item.label, facts: item.facts ?? '' },
         }),
@@ -799,6 +994,10 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
       );
     }
   }
+
+  candidates.push(
+    ...buildWorkspaceGapCards(input, direction, customAgents.length, coveredBuildCategories, hasWorkflowCard),
+  );
 
   if (!/reply style|concise|detailed|bullet/i.test(input.memoryText)) {
     candidates.push(
