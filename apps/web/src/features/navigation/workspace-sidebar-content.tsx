@@ -74,17 +74,22 @@ const defaultVisiblePerGroup = 5;
 function formatRelativeAge(iso: string): string {
   const timestamp = Date.parse(iso);
   if (!Number.isFinite(timestamp)) return '';
-  const diffSeconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
-  if (diffSeconds < 60) return 'now';
-  const diffMinutes = Math.floor(diffSeconds / 60);
-  if (diffMinutes < 60) return `${diffMinutes}m`;
-  const diffHours = Math.floor(diffMinutes / 60);
-  if (diffHours < 24) return `${diffHours}h`;
-  const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 30) return `${diffDays}d`;
-  const diffMonths = Math.floor(diffDays / 30);
-  if (diffMonths < 12) return `${diffMonths}mo`;
-  return `${Math.floor(diffDays / 365)}y`;
+  const deltaSeconds = Math.floor((Date.now() - timestamp) / 1000);
+  const future = deltaSeconds < 0;
+  const absSeconds = Math.abs(deltaSeconds);
+  if (absSeconds < 60) return 'now';
+  const absMinutes = Math.floor(absSeconds / 60);
+  const label =
+    absMinutes < 60
+      ? `${absMinutes}m`
+      : absMinutes < 60 * 24
+        ? `${Math.floor(absMinutes / 60)}h`
+        : absMinutes < 60 * 24 * 30
+          ? `${Math.floor(absMinutes / (60 * 24))}d`
+          : absMinutes < 60 * 24 * 365
+            ? `${Math.floor(absMinutes / (60 * 24 * 30))}mo`
+            : `${Math.floor(absMinutes / (60 * 24 * 365))}y`;
+  return future ? `in ${label}` : label;
 }
 
 function sortChats(chats: Chat[], orderBy: OrderBy): Chat[] {
