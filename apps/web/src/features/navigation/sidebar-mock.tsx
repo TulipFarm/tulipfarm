@@ -17,7 +17,6 @@ import {
   FolderAddIcon,
   FolderIcon,
   InboxIcon,
-  LayersIcon,
   ListIcon,
   MoonIcon,
   MoreIcon,
@@ -436,17 +435,12 @@ function SectionHeaderToolbar({
               <DropdownMenuRadioGroup
                 value={groupBy}
                 onValueChange={value => {
-                  if (value === 'project' || value === 'project-and-agent' || value === 'flat')
-                    sidebarMockActions.setGroupBy(value);
+                  if (value === 'project' || value === 'flat') sidebarMockActions.setGroupBy(value);
                 }}
               >
                 <DropdownMenuRadioItem value="project">
                   <FolderIcon size="sm" aria-hidden="true" />
-                  Project
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="project-and-agent">
-                  <LayersIcon size="sm" aria-hidden="true" />
-                  Project &amp; Agent
+                  By project
                 </DropdownMenuRadioItem>
                 <DropdownMenuRadioItem value="flat">
                   <ListIcon size="sm" aria-hidden="true" />
@@ -552,10 +546,6 @@ export function SidebarMockContent() {
     setNewProjectInstructions('');
     toast.add({ title: `Created project "${created}"`, type: 'success' });
   };
-
-  const agentChats = filteredChats.filter(chat => chat.agentId !== null && chat.projectId === null);
-  const activeChatObj = mock.chats.find(chat => chat.id === mock.activeChatId);
-  const activeAgentId = activeChatObj && activeChatObj.projectId === null ? activeChatObj.agentId : null;
 
   return (
     <nav aria-label="Workspace navigation" data-sidebar-redesign="true">
@@ -708,7 +698,11 @@ export function SidebarMockContent() {
           ) : (
             <div className="sidebar-redesign-groups">
               {mock.projects.map((project: MockProject) => {
-                const projectChats = filteredChats.filter(chat => chat.projectId === project.id);
+                const projectChats = filteredChats.filter(chat =>
+                  project.isDefault
+                    ? chat.projectId === project.id || chat.projectId === null
+                    : chat.projectId === project.id,
+                );
                 if (query && projectChats.length === 0 && !project.name.toLowerCase().includes(query)) return null;
                 const isActiveFolder =
                   mock.activeProjectId === project.id || projectChats.some(chat => chat.id === mock.activeChatId);
@@ -728,48 +722,6 @@ export function SidebarMockContent() {
                   />
                 );
               })}
-
-              {mock.groupBy === 'project' && agentChats.length > 0 && (
-                <div className="sidebar-redesign-agent-divider">
-                  <CollapsibleChatGroup
-                    id="agent-chats"
-                    label="Agent chats"
-                    icon={<AgentIcon size="lg" aria-hidden="true" />}
-                    activeFolder={activeAgentId !== null}
-                    chats={agentChats}
-                    agentsById={agentsById}
-                    activeChatId={mock.activeChatId}
-                    showAgentAvatar
-                    scenario={mock.scenario}
-                  />
-                </div>
-              )}
-
-              {mock.groupBy === 'project-and-agent' && (
-                <div className="sidebar-redesign-agent-divider">
-                  <div className="sidebar-redesign-sub-header">Agent chats</div>
-                  {mock.agents.map(agent => {
-                    const directChats = agentChats.filter(chat => chat.agentId === agent.id);
-                    if (directChats.length === 0) return null;
-                    const isActiveAgent = activeAgentId === agent.id;
-                    return (
-                      <CollapsibleChatGroup
-                        key={agent.id}
-                        id={agent.id}
-                        label={agent.name}
-                        icon={<AgentAvatar agentId={agent.id} name={agent.name} size="sm" />}
-                        activeFolder={isActiveAgent}
-                        chats={directChats}
-                        agentsById={agentsById}
-                        activeChatId={mock.activeChatId}
-                        showAgentAvatar={false}
-                        scenario={mock.scenario}
-                        onNewChat={() => sidebarMockActions.createAgentChat(agent.id)}
-                      />
-                    );
-                  })}
-                </div>
-              )}
             </div>
           )}
         </SidebarGroup>
@@ -874,16 +826,16 @@ export function SidebarMockPage() {
                 modal.
               </li>
               <li>
-                Click the <strong>Sliders</strong> icon to switch between <em>Project</em>, <em>Project &amp; Agent</em>
-                , and <em>In one list</em>, change sort order, or toggle archived chats.
+                Click the <strong>Sliders</strong> icon to switch between <em>By project</em> and <em>In one list</em>,
+                change sort order, or toggle archived chats.
               </li>
               <li>
                 Hover any chat row to reveal <strong>More (…)</strong> and <strong>Pin</strong> — with Rename, Open in
                 new tab, and Archive inside the More menu.
               </li>
               <li>
-                Agent chats can live inside projects (with their agent avatar) or under <strong>Agent chats</strong> for
-                direct 1-on-1 conversations.
+                Agent chats live alongside the project they ran in (or under <strong>Personal</strong> when unassigned),
+                marked with their agent avatar.
               </li>
             </ul>
           </div>

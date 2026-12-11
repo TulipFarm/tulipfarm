@@ -1,4 +1,4 @@
-export type SidebarGroupBy = 'project' | 'project-and-agent' | 'flat';
+export type SidebarGroupBy = 'project' | 'flat';
 export type SidebarOrderBy = 'manual' | 'updated';
 export type SidebarArchiveFilter = 'hide-archived' | 'all' | 'archived-only';
 export type MockScenario = 'ready' | 'loading' | 'empty' | 'long';
@@ -31,7 +31,7 @@ export interface MockChat {
 
 export const initialProjects: MockProject[] = [
   { id: 'proj-q4', name: 'Q4 launch' },
-  { id: 'proj-default', name: 'Default workspace', isDefault: true },
+  { id: 'proj-default', name: 'Personal', isDefault: true },
   { id: 'proj-onboarding', name: 'Customer onboarding' },
 ];
 
@@ -202,7 +202,7 @@ export const initialChats: MockChat[] = [
   {
     id: 'chat-agent-1',
     title: 'Compare competitor onboarding flows',
-    projectId: null,
+    projectId: 'proj-default',
     agentId: 'agent-research',
     updatedLabel: '40m',
     updatedMinutesAgo: 40,
@@ -214,7 +214,7 @@ export const initialChats: MockChat[] = [
   {
     id: 'chat-agent-2',
     title: 'Summarize enterprise AI adoption benchmarks',
-    projectId: null,
+    projectId: 'proj-default',
     agentId: 'agent-research',
     updatedLabel: '2d',
     updatedMinutesAgo: 2880,
@@ -225,7 +225,7 @@ export const initialChats: MockChat[] = [
   {
     id: 'chat-agent-3',
     title: 'Review newly opened GitHub PRs',
-    projectId: null,
+    projectId: 'proj-default',
     agentId: 'agent-reviewer',
     updatedLabel: 'now',
     updatedMinutesAgo: 2,
@@ -237,7 +237,7 @@ export const initialChats: MockChat[] = [
   {
     id: 'chat-agent-4',
     title: 'Audit auth middleware error handling',
-    projectId: null,
+    projectId: 'proj-q4',
     agentId: 'agent-reviewer',
     updatedLabel: '5d',
     updatedMinutesAgo: 7200,
@@ -248,7 +248,7 @@ export const initialChats: MockChat[] = [
   {
     id: 'chat-agent-5',
     title: 'Draft renewal check-in for Acme Corp',
-    projectId: null,
+    projectId: 'proj-onboarding',
     agentId: 'agent-support',
     updatedLabel: '1d',
     updatedMinutesAgo: 1500,
@@ -259,7 +259,7 @@ export const initialChats: MockChat[] = [
   {
     id: 'chat-agent-6',
     title: 'Triage priority billing tickets',
-    projectId: null,
+    projectId: 'proj-default',
     agentId: 'agent-support',
     updatedLabel: '9d',
     updatedMinutesAgo: 12960,

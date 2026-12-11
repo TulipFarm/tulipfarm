@@ -1,7 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from '@tanstack/react-router';
 import {
-  AgentIcon,
   AppsIcon,
   ArchiveIcon,
   ArchiveUpIcon,
@@ -16,7 +15,6 @@ import {
   EyeOffIcon,
   FolderAddIcon,
   FolderIcon,
-  LayersIcon,
   ListIcon,
   MoreIcon,
   PinIcon,
@@ -57,7 +55,7 @@ import { CreateProjectDialog } from '@/features/projects/create-project-dialog';
 import { useProjectApi, useProjects } from '@/features/projects/queries';
 import { useFeatureRead } from '@/lib/query';
 
-type GroupBy = 'project' | 'project-and-agent' | 'flat';
+type GroupBy = 'project' | 'flat';
 type OrderBy = 'manual' | 'updated';
 type ArchiveFilter = 'hide-archived' | 'all' | 'archived-only';
 
@@ -493,10 +491,7 @@ export function WorkspaceSidebarContent({
   };
 
   const loading = activeChatsRead.state.kind === 'loading' || projectsRead.state.kind === 'loading';
-  const defaultChats = filteredChats.filter(chat => !chat.projectId && !chat.agentId);
-  const agentChats = filteredChats.filter(chat => Boolean(chat.agentId) && !chat.projectId);
-  const activeChat = allChats.find(chat => pathname === chatHref(workspaceSlug, chat));
-  const activeAgentId = activeChat && !activeChat.projectId ? (activeChat.agentId ?? null) : null;
+  const personalChats = filteredChats.filter(chat => !chat.projectId);
 
   return (
     <nav aria-label="Workspace navigation" data-record-links data-sidebar-redesign="true">
@@ -562,16 +557,12 @@ export function WorkspaceSidebarContent({
                     <DropdownMenuRadioGroup
                       value={groupBy}
                       onValueChange={value => {
-                        if (value === 'project' || value === 'project-and-agent' || value === 'flat') setGroupBy(value);
+                        if (value === 'project' || value === 'flat') setGroupBy(value);
                       }}
                     >
                       <DropdownMenuRadioItem value="project">
                         <FolderIcon size="sm" aria-hidden="true" />
-                        Project
-                      </DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="project-and-agent">
-                        <LayersIcon size="sm" aria-hidden="true" />
-                        Project &amp; Agent
+                        By project
                       </DropdownMenuRadioItem>
                       <DropdownMenuRadioItem value="flat">
                         <ListIcon size="sm" aria-hidden="true" />
@@ -725,17 +716,17 @@ export function WorkspaceSidebarContent({
                 );
               })}
 
-              {(defaultChats.length > 0 || projects.length === 0) && (
+              {(personalChats.length > 0 || projects.length === 0) && (
                 <RealCollapsibleGroup
-                  id="default-workspace"
-                  label="Default workspace"
+                  id="personal-chats"
+                  label="Personal"
                   icon={<FolderIcon size="lg" aria-hidden="true" />}
-                  activeFolder={defaultChats.some(chat => pathname === chatHref(workspaceSlug, chat))}
-                  chats={defaultChats}
+                  activeFolder={personalChats.some(chat => pathname === chatHref(workspaceSlug, chat))}
+                  chats={personalChats}
                   workspaceSlug={workspaceSlug}
                   agentNames={agentNames}
                   pathname={pathname}
-                  showAgentAvatar={false}
+                  showAgentAvatar
                   onNewChat={() => {
                     setOpenMobile(false);
                     void navigate({ to: '/$workspaceSlug/chat', params: { workspaceSlug } });
@@ -744,59 +735,6 @@ export function WorkspaceSidebarContent({
                   onArchive={handleArchive}
                   onRename={handleRename}
                 />
-              )}
-
-              {groupBy === 'project' && agentChats.length > 0 && (
-                <div className="sidebar-redesign-agent-divider">
-                  <RealCollapsibleGroup
-                    id="agent-chats"
-                    label="Agent chats"
-                    icon={<AgentIcon size="lg" aria-hidden="true" />}
-                    activeFolder={activeAgentId !== null}
-                    chats={agentChats}
-                    workspaceSlug={workspaceSlug}
-                    agentNames={agentNames}
-                    pathname={pathname}
-                    showAgentAvatar
-                    onPin={handlePin}
-                    onArchive={handleArchive}
-                    onRename={handleRename}
-                  />
-                </div>
-              )}
-
-              {groupBy === 'project-and-agent' && agentChats.length > 0 && (
-                <div className="sidebar-redesign-agent-divider">
-                  <div className="sidebar-redesign-sub-header">Agent chats</div>
-                  {agentList.map(agent => {
-                    const directChats = agentChats.filter(chat => chat.agentId === agent.id);
-                    if (directChats.length === 0) return null;
-                    return (
-                      <RealCollapsibleGroup
-                        key={agent.id}
-                        id={agent.id}
-                        label={agent.name}
-                        icon={<AgentAvatar agentId={agent.id} name={agent.name} size="sm" />}
-                        activeFolder={activeAgentId === agent.id}
-                        chats={directChats}
-                        workspaceSlug={workspaceSlug}
-                        agentNames={agentNames}
-                        pathname={pathname}
-                        showAgentAvatar={false}
-                        onNewChat={() => {
-                          setOpenMobile(false);
-                          void navigate({
-                            to: '/$workspaceSlug/agents/$agentId',
-                            params: { workspaceSlug, agentId: agent.id },
-                          });
-                        }}
-                        onPin={handlePin}
-                        onArchive={handleArchive}
-                        onRename={handleRename}
-                      />
-                    );
-                  })}
-                </div>
               )}
             </div>
           )}
