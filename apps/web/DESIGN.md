@@ -456,6 +456,35 @@ Dropdowns are Sprout's searchable `Combobox` (`@tulipfarm/sprout/combobox`):
 `ComboboxItem`s, with `itemToStringLabel` for the field text. Never use a native
 `<select>`. Keep a Sprout `Select` only for a short, fixed list that can't grow.
 
+### People, teams, and large collections
+
+Assume every workspace can have hundreds of users and hundreds of teams (as well
+as large collections of projects, files, channels, or repositories). Design all
+pickers, lists, and sharing UIs for that scale by default:
+
+- **No long lists:** Never render every workspace user or team in a flat
+  checkbox matrix, an unbounded vertical checklist, or a plain `Select`. In
+  sharing and access views, list only the people and teams that currently have
+  access, and make that list filterable (`SearchField`) once it grows past a
+  handful of rows.
+- **Always searchable:** Adding people, teams, or any other growing collection
+  uses a searchable `Combobox` (or search-first picker with bounded/paginated
+  results) rather than scrolling through an unranked list.
+- **Recommendations on top:** Surface the most likely picks first before the
+  rest of the directory — based on last used / recently shared with, the
+  viewer's own teams, or relevant workspace context — clearly separated from
+  general search results.
+- **Google Docs sharing model:** By default, assets share the same three-level
+  mental model (with explicit exceptions when an asset cannot be shared
+  workspace-wide):
+  1. **Only me** (restricted to the owner until shared).
+  2. **Certain people and teams** with per-recipient access control, added via
+     the searchable picker on top and managed in a **People and teams with
+     access** list.
+  3. **Everyone in the workspace** with an access-level control, surfaced in a
+     **General access** section at the bottom (like Google Docs' Restricted vs.
+     Everyone toggle).
+
 ### Business record tables
 
 Shared Sprout tables always use a grid look: a visible `input`-color frame and
@@ -917,6 +946,11 @@ examples and browser checks.
 ## Do's and Don'ts
 
 - Do keep navigation neutral and reserve green fills for main actions.
+- Do design all people, team, and sharing UIs for hundreds of users and hundreds
+  of teams: search-first pickers, recommendations on top (last used, viewer's
+  teams), and bounded, filterable lists of assigned items.
 - Don't use dark-mode primary-button green as a body-text color.
 - Don't nest elevated cards to separate ordinary content.
 - Don't use a native `<select>`; use Sprout's searchable `Combobox`.
+- Don't render all workspace users or teams as long unsearchable lists, checkbox
+  matrices, or plain `Select` dropdowns.
