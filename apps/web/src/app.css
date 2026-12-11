@@ -251,8 +251,7 @@
 }
 
 [data-sidebar-redesign='true'] .sidebar-redesign-chat-lead .sprout-agent-avatar,
-[data-sidebar-redesign='true'] .sidebar-redesign-chat-lead > span:not(.sidebar-redesign-status-dot),
-[data-sidebar-redesign='true'] .sidebar-redesign-agent-trigger {
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-lead > span:not(.sidebar-redesign-status-dot) {
   width: 20px;
   height: 20px;
   min-width: 20px;
@@ -262,6 +261,43 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-agent-trigger {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  overflow: visible;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-run-pip {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sidebar-foreground);
+  color: var(--sidebar);
+  box-shadow: 0 0 0 1.5px var(--sidebar);
+  pointer-events: none;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-run-pip svg {
+  width: 6.5px;
+  height: 6.5px;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  margin-left: 0.75px;
 }
 
 .sidebar-redesign-agent-card {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from '@tanstack/react-router';
 import {
+  AgentIcon,
   ArchiveIcon,
   ArchiveUpIcon,
   ChatIcon,
@@ -16,6 +17,7 @@ import {
   MoreIcon,
   PinIcon,
   PinOffIcon,
+  PlayIcon,
   SearchIcon,
   SlidersIcon,
   SortIcon,
@@ -110,10 +112,12 @@ function RealAgentAvatarHoverCard({
   agentId,
   agentName,
   agents,
+  isRun = false,
 }: {
   agentId: string;
   agentName: string | undefined;
   agents: ReturnType<typeof agentApi>;
+  isRun?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const detailRead = useFeatureRead({
@@ -138,6 +142,11 @@ function RealAgentAvatarHoverCard({
         onClick={event => event.stopPropagation()}
       >
         <AgentAvatar agentId={agentId} name={displayName} size="sm" />
+        {isRun && (
+          <span className="sidebar-redesign-run-pip" aria-hidden="true">
+            <PlayIcon size="sm" />
+          </span>
+        )}
       </HoverCardTrigger>
       <HoverCardContent side="right" align="start" sideOffset={10}>
         <div className="sidebar-redesign-agent-card">
@@ -691,6 +700,7 @@ export function WorkspaceSidebarContent({
                       checked={itemFilters.chats}
                       onCheckedChange={checked => setItemFilters(current => ({ ...current, chats: Boolean(checked) }))}
                     >
+                      <ChatIcon size="sm" />
                       Chats
                     </DropdownMenuCheckboxItem>
                     <DropdownMenuCheckboxItem
@@ -699,6 +709,7 @@ export function WorkspaceSidebarContent({
                         setItemFilters(current => ({ ...current, agentChats: Boolean(checked) }))
                       }
                     >
+                      <AgentIcon size="sm" />
                       Agent chats
                     </DropdownMenuCheckboxItem>
                     <DropdownMenuCheckboxItem
@@ -707,6 +718,7 @@ export function WorkspaceSidebarContent({
                         setItemFilters(current => ({ ...current, agentRuns: Boolean(checked) }))
                       }
                     >
+                      <PlayIcon size="sm" />
                       Agent runs
                     </DropdownMenuCheckboxItem>
                     <DropdownMenuCheckboxItem
@@ -715,6 +727,7 @@ export function WorkspaceSidebarContent({
                         setItemFilters(current => ({ ...current, workflowRuns: Boolean(checked) }))
                       }
                     >
+                      <WorkflowIcon size="sm" />
                       Workflow runs
                     </DropdownMenuCheckboxItem>
                   </DropdownMenuGroup>
@@ -904,6 +917,7 @@ export function WorkspaceSidebarContent({
                                     agentId={task.agentId}
                                     agentName={agentName}
                                     agents={agents}
+                                    isRun
                                   />
                                 </span>
                                 <span className="sidebar-redesign-chat-title">

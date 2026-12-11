@@ -20,6 +20,7 @@ import {
   MoreIcon,
   PinIcon,
   PinOffIcon,
+  PlayIcon,
   PlugIcon,
   RefreshIcon,
   SearchIcon,
@@ -150,7 +151,7 @@ function displayTitle(chat: MockChat, scenario: MockScenario) {
   return `${chat.title} — extended specification notes and cross-team review thread`;
 }
 
-function AgentAvatarHoverCard({ agent }: { agent: MockAgent }) {
+function AgentAvatarHoverCard({ agent, isRun = false }: { agent: MockAgent; isRun?: boolean }) {
   return (
     <HoverCard>
       <HoverCardTrigger
@@ -160,6 +161,11 @@ function AgentAvatarHoverCard({ agent }: { agent: MockAgent }) {
         onClick={event => event.stopPropagation()}
       >
         <AgentAvatar agentId={agent.id} name={agent.name} size="sm" />
+        {isRun && (
+          <span className="sidebar-redesign-run-pip" aria-hidden="true">
+            <PlayIcon size="sm" />
+          </span>
+        )}
       </HoverCardTrigger>
       <HoverCardContent side="right" align="start" sideOffset={10}>
         <div className="sidebar-redesign-agent-card">
@@ -253,7 +259,7 @@ function ChatRow({
               aria-hidden={showAgentAvatar && agent ? undefined : true}
             >
               {showAgentAvatar && agent ? (
-                <AgentAvatarHoverCard agent={agent} />
+                <AgentAvatarHoverCard agent={agent} isRun={chatKind(chat) === 'agent-run'} />
               ) : chatKind(chat) === 'workflow-run' ? (
                 <WorkflowIcon size="md" aria-hidden="true" />
               ) : isRunning ? (
@@ -541,24 +547,28 @@ function SectionHeaderToolbar({
                 checked={itemFilters.chats}
                 onCheckedChange={checked => sidebarMockActions.setItemFilter('chats', Boolean(checked))}
               >
+                <ChatIcon size="sm" />
                 Chats
               </DropdownMenuCheckboxItem>
               <DropdownMenuCheckboxItem
                 checked={itemFilters.agentChats}
                 onCheckedChange={checked => sidebarMockActions.setItemFilter('agentChats', Boolean(checked))}
               >
+                <AgentIcon size="sm" />
                 Agent chats
               </DropdownMenuCheckboxItem>
               <DropdownMenuCheckboxItem
                 checked={itemFilters.agentRuns}
                 onCheckedChange={checked => sidebarMockActions.setItemFilter('agentRuns', Boolean(checked))}
               >
+                <PlayIcon size="sm" />
                 Agent runs
               </DropdownMenuCheckboxItem>
               <DropdownMenuCheckboxItem
                 checked={itemFilters.workflowRuns}
                 onCheckedChange={checked => sidebarMockActions.setItemFilter('workflowRuns', Boolean(checked))}
               >
+                <WorkflowIcon size="sm" />
                 Workflow runs
               </DropdownMenuCheckboxItem>
             </DropdownMenuGroup>
