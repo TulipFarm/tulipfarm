@@ -13,6 +13,7 @@ export interface MockAgent {
   id: string;
   name: string;
   role: string;
+  description: string;
 }
 
 export interface MockChat {
@@ -36,9 +37,26 @@ export const initialProjects: MockProject[] = [
 ];
 
 export const initialAgents: MockAgent[] = [
-  { id: 'agent-research', name: 'Research assistant', role: 'Market & competitor analysis' },
-  { id: 'agent-reviewer', name: 'PR reviewer', role: 'Code review & security checks' },
-  { id: 'agent-support', name: 'Customer success', role: 'Account health & escalations' },
+  {
+    id: 'agent-research',
+    name: 'Research assistant',
+    role: 'Market & competitor analysis',
+    description:
+      'Tracks competitor launches, pricing tiers, and industry reports, synthesizing structured briefs with cited sources.',
+  },
+  {
+    id: 'agent-reviewer',
+    name: 'PR reviewer',
+    role: 'Code review & security checks',
+    description: 'Reviews pull requests for regressions, auth edge cases, and performance issues before merge.',
+  },
+  {
+    id: 'agent-support',
+    name: 'Customer success',
+    role: 'Account health & escalations',
+    description:
+      'Monitors account onboarding milestones, triages escalations, and drafts follow-ups grounded in workspace tables.',
+  },
 ];
 
 export const initialChats: MockChat[] = [

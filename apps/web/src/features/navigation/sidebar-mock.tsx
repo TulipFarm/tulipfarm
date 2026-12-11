@@ -46,6 +46,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@tulipfarm/sprout/dropdown-menu';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@tulipfarm/sprout/hover-card';
 import { Input } from '@tulipfarm/sprout/input';
 import { Label } from '@tulipfarm/sprout/label';
 import { PageContent } from '@tulipfarm/sprout/page-content';
@@ -133,6 +134,36 @@ function displayTitle(chat: MockChat, scenario: MockScenario) {
   return `${chat.title} — extended specification notes and cross-team review thread`;
 }
 
+function AgentAvatarHoverCard({ agent }: { agent: MockAgent }) {
+  return (
+    <HoverCard>
+      <HoverCardTrigger
+        delay={180}
+        closeDelay={120}
+        render={<span className="sidebar-redesign-agent-trigger" />}
+        onClick={event => event.stopPropagation()}
+      >
+        <AgentAvatar agentId={agent.id} name={agent.name} size="sm" />
+      </HoverCardTrigger>
+      <HoverCardContent side="right" align="start" sideOffset={10}>
+        <div className="sidebar-redesign-agent-card">
+          <div className="sidebar-redesign-agent-card-header">
+            <AgentAvatar agentId={agent.id} name={agent.name} size="md" />
+            <div className="sidebar-redesign-agent-card-identity">
+              <div className="sidebar-redesign-agent-card-name-row">
+                <span className="sidebar-redesign-agent-card-name">{agent.name}</span>
+                <Badge variant="secondary">Agent</Badge>
+              </div>
+              <span className="sidebar-redesign-agent-card-role">{agent.role}</span>
+            </div>
+          </div>
+          <p className="sidebar-redesign-agent-card-description">{agent.description}</p>
+        </div>
+      </HoverCardContent>
+    </HoverCard>
+  );
+}
+
 function ChatRow({
   chat,
   agent,
@@ -203,9 +234,13 @@ function ChatRow({
           }}
         >
           <span className="sidebar-redesign-chat-inner">
-            <span className="sidebar-redesign-chat-lead" data-running={isRunning ? 'true' : 'false'} aria-hidden="true">
+            <span
+              className="sidebar-redesign-chat-lead"
+              data-running={isRunning ? 'true' : 'false'}
+              aria-hidden={showAgentAvatar && agent ? undefined : true}
+            >
               {showAgentAvatar && agent ? (
-                <AgentAvatar agentId={agent.id} name={agent.name} size="sm" />
+                <AgentAvatarHoverCard agent={agent} />
               ) : isRunning ? (
                 <span className="sidebar-redesign-running-spinner">
                   <Spinner size="sm" aria-hidden="true" />

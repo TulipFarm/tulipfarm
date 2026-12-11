@@ -21,6 +21,7 @@ import {
   SortIcon,
 } from '@tulipfarm/icons';
 import { AgentAvatar } from '@tulipfarm/sprout/agent-avatar';
+import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import {
   DropdownMenu,
@@ -34,6 +35,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@tulipfarm/sprout/dropdown-menu';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@tulipfarm/sprout/hover-card';
 import {
   SidebarGroup,
   SidebarInput,
@@ -85,10 +87,75 @@ function chatHref(workspaceSlug: string, chat: Chat): string {
   return `/${workspaceSlug}/chat/${chat.id}`;
 }
 
+function summarizeAgentInstructions(instructions: string): string {
+  const cleaned = instructions
+    .replace(/^#+\s*/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || 'Workspace agent';
+}
+
+function RealAgentAvatarHoverCard({
+  agentId,
+  agentName,
+  agents,
+}: {
+  agentId: string;
+  agentName: string | undefined;
+  agents: ReturnType<typeof agentApi>;
+}) {
+  const [open, setOpen] = useState(false);
+  const detailRead = useFeatureRead({
+    ...agentReads.detail(agents, agentId),
+    enabled: open,
+  });
+  const detail = detailRead.state.kind === 'ready' ? detailRead.state.data : null;
+  const displayName = detail?.definition.name ?? agentName ?? 'Agent';
+  const description = detail
+    ? summarizeAgentInstructions(detail.definition.instructions)
+    : detailRead.state.kind === 'loading'
+      ? 'Loading agent details...'
+      : 'Workspace agent';
+  const toolCount = detail?.definition.tools.length ?? 0;
+
+  return (
+    <HoverCard open={open} onOpenChange={setOpen}>
+      <HoverCardTrigger
+        delay={180}
+        closeDelay={120}
+        render={<span className="sidebar-redesign-agent-trigger" />}
+        onClick={event => event.stopPropagation()}
+      >
+        <AgentAvatar agentId={agentId} name={displayName} size="sm" />
+      </HoverCardTrigger>
+      <HoverCardContent side="right" align="start" sideOffset={10}>
+        <div className="sidebar-redesign-agent-card">
+          <div className="sidebar-redesign-agent-card-header">
+            <AgentAvatar agentId={agentId} name={displayName} size="md" />
+            <div className="sidebar-redesign-agent-card-identity">
+              <div className="sidebar-redesign-agent-card-name-row">
+                <span className="sidebar-redesign-agent-card-name">{displayName}</span>
+                <Badge variant="secondary">Agent</Badge>
+              </div>
+              {toolCount > 0 && (
+                <span className="sidebar-redesign-agent-card-role">
+                  {toolCount} {toolCount === 1 ? 'tool' : 'tools'} enabled
+                </span>
+              )}
+            </div>
+          </div>
+          <p className="sidebar-redesign-agent-card-description">{description}</p>
+        </div>
+      </HoverCardContent>
+    </HoverCard>
+  );
+}
+
 function RealChatRow({
   chat,
   workspaceSlug,
   agentName,
+  agents,
   active,
   indented,
   showAgentAvatar,
@@ -99,6 +166,7 @@ function RealChatRow({
   chat: Chat;
   workspaceSlug: string;
   agentName: string | undefined;
+  agents: ReturnType<typeof agentApi>;
   active: boolean;
   indented: boolean;
   showAgentAvatar: boolean;
@@ -174,9 +242,12 @@ function RealChatRow({
           onClick={() => setOpenMobile(false)}
         >
           <span className="sidebar-redesign-chat-inner">
-            <span className="sidebar-redesign-chat-lead" aria-hidden="true">
+            <span
+              className="sidebar-redesign-chat-lead"
+              aria-hidden={showAgentAvatar && chat.agentId ? undefined : true}
+            >
               {showAgentAvatar && chat.agentId ? (
-                <AgentAvatar agentId={chat.agentId} name={agentName ?? 'Agent'} size="sm" />
+                <RealAgentAvatarHoverCard agentId={chat.agentId} agentName={agentName} agents={agents} />
               ) : null}
             </span>
             <span className="sidebar-redesign-chat-title">{chat.title}</span>
@@ -273,6 +344,7 @@ function RealCollapsibleGroup({
   chats,
   workspaceSlug,
   agentNames,
+  agents,
   pathname,
   showAgentAvatar,
   onNewChat,
@@ -287,6 +359,7 @@ function RealCollapsibleGroup({
   chats: Chat[];
   workspaceSlug: string;
   agentNames: Map<string, string>;
+  agents: ReturnType<typeof agentApi>;
   pathname: string;
   showAgentAvatar: boolean;
   onNewChat?: () => void;
@@ -331,6 +404,7 @@ function RealCollapsibleGroup({
               chat={chat}
               workspaceSlug={workspaceSlug}
               agentName={chat.agentId ? agentNames.get(chat.agentId) : undefined}
+              agents={agents}
               active={pathname === chatHref(workspaceSlug, chat)}
               indented
               showAgentAvatar={showAgentAvatar}
@@ -646,6 +720,7 @@ export function WorkspaceSidebarContent({
                   chat={chat}
                   workspaceSlug={workspaceSlug}
                   agentName={chat.agentId ? agentNames.get(chat.agentId) : undefined}
+                  agents={agents}
                   active={pathname === chatHref(workspaceSlug, chat)}
                   indented={false}
                   showAgentAvatar={Boolean(chat.agentId)}
@@ -680,6 +755,7 @@ export function WorkspaceSidebarContent({
                     chats={projectChats}
                     workspaceSlug={workspaceSlug}
                     agentNames={agentNames}
+                    agents={agents}
                     pathname={pathname}
                     showAgentAvatar
                     onNewChat={() => {
@@ -705,6 +781,7 @@ export function WorkspaceSidebarContent({
                   chats={personalChats}
                   workspaceSlug={workspaceSlug}
                   agentNames={agentNames}
+                  agents={agents}
                   pathname={pathname}
                   showAgentAvatar
                   onNewChat={() => {
