@@ -122,6 +122,7 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
       ]);
       const shell = new Map(workspaceShellReads(workspace.id));
       shell.delete(`${base}/workspace-mcp/capabilities`);
+      shell.delete(`${base}/projects`);
       await page.route('**/v1/**', async route => {
         const request = route.request();
         const url = new URL(request.url());

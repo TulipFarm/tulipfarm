@@ -32,6 +32,7 @@ export function workspaceShellReads(workspaceId) {
     [`${base}/atlassian/accounts`, { accounts: [], providers: [] }],
     [`${base}/workspace-mcp/capabilities`, { enabled: false }],
     [`${base}/conversations/pinned`, { chats: [] }],
+    [`${base}/projects`, []],
     [`${base}/agents/recent`, []],
     [`${base}/inbox`, { items: [], open: 0 }],
     [

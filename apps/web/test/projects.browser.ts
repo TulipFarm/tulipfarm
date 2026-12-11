@@ -347,11 +347,13 @@ const file = (name, text = `${name} text`) => ({
 });
 
 async function projectChat(run, options = {}) {
+  const { seed, ...contextOptions } = options;
   const api = projectServer();
+  seed?.(api);
   const context = await browser.newContext({
     viewport: { width: 1280, height: 900 },
     reducedMotion: 'reduce',
-    ...options,
+    ...contextOptions,
   });
   await context.route('**/v1/**', api.handle);
   try {
@@ -509,18 +511,20 @@ test(
   },
 );
 test('project chat drafts do not move to a different project', { timeout: 60000 }, async () => {
-  await projectChat(async ({ page, editor, api }) => {
-    const otherId = '88888888-8888-4888-8888-888888888888';
-    api.state.created.push({ ...api.state.project, id: otherId, name: 'Other project' });
-    await editor.fill('Only for Spring launch.');
-    await page.getByRole('link', { name: 'Back to projects', exact: true }).click();
-    await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
-    await page.locator(`a[href="/${workspace.slug}/projects/${otherId}"]`).click();
-    await page.locator('[contenteditable=true]').first().waitFor();
-    assert.equal(await page.locator('[contenteditable=true]').first().textContent(), '');
-    assert.equal(api.state.chatCreates.length, 0);
-    assert.equal(api.state.sends.length, 0);
-  });
+  const otherId = '88888888-8888-4888-8888-888888888888';
+  await projectChat(
+    async ({ page, editor, api }) => {
+      await editor.fill('Only for Spring launch.');
+      await page.getByRole('link', { name: 'Back to projects', exact: true }).click();
+      await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
+      await page.locator(`a[href="/${workspace.slug}/projects/${otherId}"]`).click();
+      await page.locator('[contenteditable=true]').first().waitFor();
+      assert.equal(await page.locator('[contenteditable=true]').first().textContent(), '');
+      assert.equal(api.state.chatCreates.length, 0);
+      assert.equal(api.state.sends.length, 0);
+    },
+    { seed: api => api.state.created.push({ ...api.state.project, id: otherId, name: 'Other project' }) },
+  );
 });
 for (const width of [320, 375, 414, 768, 1440])
   test(`project chat recovery at ${width}px preserves keyboard editing`, { timeout: 60000 }, async () => {
@@ -859,7 +863,7 @@ test('archive and upload results reach cached project views after the page close
     const { page, errors } = await open(context, `${workspace.slug}/projects`);
     const project = page.getByRole('link', { name: 'Spring launch' });
     const back = page.getByRole('link', { name: 'Back to projects' });
-    await page.getByRole('button', { name: 'New project' }).click();
+    await page.getByRole('main').getByRole('button', { name: 'New project' }).click();
     await page.getByRole('textbox', { name: 'Project name' }).fill('Autumn launch');
     await page.getByRole('button', { name: 'Create project' }).click();
     await page.getByRole('heading', { name: 'Autumn launch', level: 1 }).waitFor();
