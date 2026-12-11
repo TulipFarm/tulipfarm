@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AuthorizationTransaction, HumanActor } from '@tulipfarm/access';
 import { keepConfiguration } from '@tulipfarm/config/keep';
 import {
-  createKeepClient,
+  createLazyKeepClient,
   keepMemberScope,
   keepProfilePath,
   type KeepClient,
@@ -52,22 +52,7 @@ type Dependencies = {
 };
 
 function defaults(): Dependencies {
-  let client: KeepClient | undefined | null = null;
-  return {
-    client() {
-      if (client !== null) return client;
-      const configuration = keepConfiguration();
-      client =
-        configuration.status === 'configured'
-          ? createKeepClient({
-              endpoint: configuration.endpoint,
-              token: configuration.token,
-              timeoutMs: writeTimeoutMs,
-            })
-          : undefined;
-      return client;
-    },
-  };
+  return { client: createLazyKeepClient(keepConfiguration, writeTimeoutMs) };
 }
 
 let dependencies = defaults();

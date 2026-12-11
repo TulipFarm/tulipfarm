@@ -596,4 +596,33 @@ export function createKeepClient(options: KeepClientOptions) {
 }
 
 export type KeepClient = ReturnType<typeof createKeepClient>;
+
+export type KeepConfigurationState =
+  | { readonly status: 'configured'; readonly endpoint: URL; readonly token?: string | undefined }
+  | { readonly status: string };
+
+export function createLazyKeepClient(
+  readConfiguration: () => KeepConfigurationState,
+  timeoutMs: number,
+): () => KeepClient | undefined {
+  let client: KeepClient | undefined | null = null;
+  return () => {
+    if (client !== null) return client;
+    const configuration = readConfiguration();
+    client =
+      configuration.status === 'configured' && 'endpoint' in configuration
+        ? createKeepClient({ endpoint: configuration.endpoint, token: configuration.token, timeoutMs })
+        : undefined;
+    return client;
+  };
+}
+
+export function keepFailureLabel(result: Exclude<KeepMemoryResult<unknown>, { status: 'ok' }>) {
+  return result.status === 'unavailable'
+    ? `${result.reason}${result.code ? `:${result.code}` : ''}`
+    : result.status === 'rejected'
+      ? `rejected:${result.code}`
+      : result.status;
+}
+
 export * from './scope.ts';

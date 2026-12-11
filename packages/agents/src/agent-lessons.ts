@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { keepConfiguration } from '@tulipfarm/config/keep';
 import {
-  createKeepClient,
+  createLazyKeepClient,
   keepAgentScope,
   keepLessonsPath,
   type KeepClient,
@@ -223,18 +223,7 @@ export function definitionVocabulary(definition: {
 type Dependencies = { readonly client: () => KeepClient | undefined };
 
 function defaults(): Dependencies {
-  let client: KeepClient | undefined | null = null;
-  return {
-    client() {
-      if (client !== null) return client;
-      const configuration = keepConfiguration();
-      client =
-        configuration.status === 'configured'
-          ? createKeepClient({ endpoint: configuration.endpoint, token: configuration.token, timeoutMs: 3000 })
-          : undefined;
-      return client;
-    },
-  };
+  return { client: createLazyKeepClient(keepConfiguration, 3000) };
 }
 let dependencies = defaults();
 
