@@ -6,6 +6,7 @@ import { planControlSchema, planViewSchema } from '@tulipfarm/agents/plan-contra
 import { knowledgeMockMessages, knowledgeScenarios } from './knowledge-mock';
 import { catalogFixture } from '@/features/models/catalog-fixture';
 import { apiReviewMock } from '@/features/api-calls/review-mock';
+import { installMockEventSource, installMockFetch } from '@/lib/dev-mock-api';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const tableId = '22222222-2222-4222-8222-222222222222';
@@ -266,24 +267,10 @@ export function completeCanvasMock() {
 }
 
 if (import.meta.env.DEV && window.location.pathname.startsWith('/canvas-mock/')) {
-  class MockEventSource extends EventTarget {
-    readyState = 0;
-    constructor() {
-      super();
-      mockSources.add(this);
-      queueMicrotask(() => {
-        if (this.readyState === 2) return;
-        this.readyState = 1;
-        this.dispatchEvent(new Event('open'));
-      });
-    }
-    close() {
-      this.readyState = 2;
-      mockSources.delete(this);
-    }
-  }
-  window.EventSource = MockEventSource as unknown as typeof EventSource;
-  const originalFetch = window.fetch.bind(window);
+  installMockEventSource({
+    onConnect: source => mockSources.add(source),
+    onClose: source => mockSources.delete(source),
+  });
   const started = new Date().toISOString();
   const chat = {
     id,
@@ -296,11 +283,7 @@ if (import.meta.env.DEV && window.location.pathname.startsWith('/canvas-mock/'))
   const planning = planningFixture();
   const planCommands = new Map<string, unknown>();
   const apiReview = apiReviewMock({ kind: 'chat', conversationId: id });
-  window.fetch = async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
-    if (!url.pathname.startsWith('/v1/')) return originalFetch(input, init);
-    const path = url.pathname;
-    const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+  installMockFetch(async ({ url, path, method, input, init }) => {
     if (scenario === 'api-approval') {
       const answer = apiReview.respond(path, method, init ?? undefined);
       if (answer) return answer;
@@ -733,5 +716,5 @@ if (import.meta.env.DEV && window.location.pathname.startsWith('/canvas-mock/'))
       );
     }
     return Response.json({ error: 'not-available-in-canvas-mock' }, { status: 404 });
-  };
+  });
 }

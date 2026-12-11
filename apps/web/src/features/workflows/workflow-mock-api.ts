@@ -9,6 +9,7 @@ import {
 import type { WorkflowLabels } from './diagram-model';
 import type { WorkflowView } from './workflow-viewer';
 import type { WorkflowStepState } from '../../components/workflow-diagram';
+import { installReadOnlyWorkspacePreviewMock } from '../../lib/dev-mock-api.ts';
 
 export const mockId = '11111111-1111-4111-8111-111111111111';
 const agentId = '22222222-2222-4222-8222-222222222222';
@@ -415,63 +416,13 @@ export function mockWorkflowView(scenario: MockScenario, phase: MockPhase, trigg
 }
 
 if (import.meta.env?.DEV && window.location.pathname.startsWith('/workflow-mock/')) {
-  class MockEventSource extends EventTarget {
-    static readonly CONNECTING = 0;
-    static readonly OPEN = 1;
-    static readonly CLOSED = 2;
-    readonly CONNECTING = 0;
-    readonly OPEN = 1;
-    readonly CLOSED = 2;
-    readonly withCredentials = false;
-    readonly url: string;
-    readyState = 0;
-    onopen: EventSource['onopen'] = null;
-    onmessage: EventSource['onmessage'] = null;
-    onerror: EventSource['onerror'] = null;
-    constructor(url: string | URL) {
-      super();
-      this.url = String(url);
-      queueMicrotask(() => {
-        if (this.readyState === 2) return;
-        this.readyState = 1;
-        this.dispatchEvent(new Event('open'));
-      });
-    }
-    close() {
-      this.readyState = 2;
-    }
-  }
-  window.EventSource = MockEventSource as typeof EventSource;
-  const workspace = {
+  installReadOnlyWorkspacePreviewMock({
     id: mockId,
     slug: 'workflow-mock',
     name: 'Workflow mock',
-    status: 'ready',
     createdAt: '2026-10-12T00:00:00Z',
-    soulCommit: 'a'.repeat(40),
-  };
-  const originalFetch = window.fetch.bind(window);
-  window.fetch = async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
-    if (!url.pathname.startsWith('/v1/')) return originalFetch(input, init);
-    const path = url.pathname,
-      method = init?.method ?? (input instanceof Request ? input.method : 'GET');
-    if (method !== 'GET') return Response.json({ error: 'workflow-mock-read-only' }, { status: 403 });
-    if (path === '/v1/auth/get-session')
-      return Response.json({
-        session: { id: 'workflow-mock', userId: 'mock' },
-        user: { id: 'mock', name: 'Demo user', email: 'mock@example.test' },
-      });
-    if (path === '/v1/user/visit') return Response.json({ firstSession: false });
-    if (path === '/v1/workspaces') return Response.json([workspace]);
-    if (path === '/v1/workspaces/workflow-mock') return Response.json(workspace);
-    if (path.endsWith('/governance/me'))
-      return Response.json({
-        membershipId: mockId,
-        role: 'member',
-        teams: [],
-        capabilities: { manageGovernance: false, canLeave: false },
-      });
-    return Response.json({ error: 'not-available-in-workflow-mock' }, { status: 404 });
-  };
+    readOnlyError: 'workflow-mock-read-only',
+    notFoundError: 'not-available-in-workflow-mock',
+    eventSource: true,
+  });
 }

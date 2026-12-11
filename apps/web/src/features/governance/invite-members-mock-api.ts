@@ -1,8 +1,8 @@
 import { invitationInputSchema, type GovernanceSnapshot } from '@tulipfarm/workspaces/governance-contracts';
 import { createMemberTablesMock } from '../tables/workspace-members-mock-api';
+import { installMockFetch } from '@/lib/dev-mock-api';
 
 function installInviteMembersMock() {
-  const originalFetch = window.fetch.bind(window);
   const id = '22222222-2222-4222-8222-222222222222';
   const workspace = {
     id,
@@ -64,11 +64,7 @@ function installInviteMembersMock() {
       };
     }
   >();
-  window.fetch = async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
-    if (!url.pathname.startsWith('/v1/')) return originalFetch(input, init);
-    const path = url.pathname;
-    const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+  installMockFetch(async ({ url, path, method, input, init }) => {
     const body: unknown =
       typeof init?.body === 'string'
         ? JSON.parse(init.body)
@@ -122,7 +118,7 @@ function installInviteMembersMock() {
     if (path === `/v1/workspaces/${id}/governance/invitations`)
       return Response.json({ items: [...receipts.values()].map(receipt => receipt.invitation), nextCursor: null });
     return Response.json({ error: 'not-available-in-invite-mock' }, { status: 404 });
-  };
+  });
 }
 
 if (import.meta.env.DEV && window.location.pathname.startsWith('/invite-mock/')) {
