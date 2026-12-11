@@ -919,4 +919,4 @@ examples and browser checks.
 - Do keep navigation neutral and reserve green fills for main actions.
 - Don't use dark-mode primary-button green as a body-text color.
 - Don't nest elevated cards to separate ordinary content.
-- Don't use a native `<select>`; use Sprout's searchable `Combobox`.
+- Don't use a native `<select>`; use `@tulipfarm/sprout/combobox` for searchable/growing lists or `@tulipfarm/sprout/select` for short, fixed lists.

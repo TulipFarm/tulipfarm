@@ -14,7 +14,8 @@ Applies on top of the root [AGENTS.md](../../AGENTS.md). Build settings, feature
 
 Root `.oxlintrc.json` loads `tooling/design-system-lint.ts` and enforces:
 
-- **Use `@tulipfarm/sprout/<name>` controls:** native interactive elements like `<button>` are rejected outside allowlisted wrapper files in `.oxlintrc.json`. Use Sprout's shared `Select` for dropdowns.
+- **Use `@tulipfarm/sprout/<name>` controls:** native interactive elements like `<button>` are rejected outside allowlisted wrapper files in `.oxlintrc.json`.
+- **Never use native `<select>`:** native `<select>`, `<option>`, and `<optgroup>` elements (and `NativeSelect` wrappers) are forbidden across the web app (`tulipfarm/shared-controls` and `tulipfarm/custom-select`, with no file exemptions). Always use `@tulipfarm/sprout/select` (`Select`, `SelectTrigger`, `SelectValue`, `SelectContent`, `SelectItem`) for short, fixed lists or `@tulipfarm/sprout/combobox` for searchable/growing lists.
 - **No restyling imported components:** `className`, `style`, and opaque spreads on imported Sprout/UI components are banned (`shadcn/no-restyle`, `no-inline-styles`, `no-raw-colors`, `no-arbitrary-values`, `require-static-classes`). Put layout on surrounding HTML instead.
 - **Complete UI states:** define loading, empty, success, and error states for every view change.
 - **Feature flags:** read via `useFlag(flag)` (`src/lib/feature-flags.ts`); flags fetch once per page load per workspace.
