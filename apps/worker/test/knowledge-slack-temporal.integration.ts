@@ -6,7 +6,7 @@ import { NativeConnection } from '@temporalio/worker';
 import { Client, Connection } from '@temporalio/client';
 import { createSlackKnowledgeParts } from '../dist/knowledge-slack-composition.js';
 import { createKnowledgeWorker } from '../dist/knowledge-worker.js';
-import { startSlackKnowledgeWorkflow } from '../../api/dist/knowledge-slack-dispatch.js';
+import { startSlackKnowledgeWorkflow } from '../../api/dist/knowledge-provider-dispatch.js';
 import { knowledgeFixture } from '../../api/test/knowledge-fixture.ts';
 import { slackProviderFixture } from '../../api/test/knowledge-slack-provider-fixture.ts';
 

@@ -24,7 +24,10 @@ import { readableWorkflow } from '@tulipfarm/workflows/authorization';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { recommendationCompatibility } from '@tulipfarm/workspace-storage/recommendations';
 import {
+  generatedPromptSchema,
   generatedPromptsSchema,
+  recommendationBrandSchema,
+  recommendationLimit,
   recommendationPolicy,
   recommendationSourceSchema,
   type Recommendation,
@@ -844,15 +847,26 @@ export async function collectRecommendationContext(transaction: Transaction, act
   return { signals, context, sources, fingerprint: recommendationContextFingerprint(context) };
 }
 
-export function validateGeneratedRecommendations(text: string, context: RecommendationContext) {
-  if (Buffer.byteLength(text) > 16 * 1024) throw new Error('Recommendation response too large');
-  const items = generatedPromptsSchema.parse(JSON.parse(text));
+export type RecommendationValidationReason = 'response-too-large' | 'invalid-json' | 'invalid-shape' | 'no-valid-items';
+
+export class RecommendationValidationError extends Error {
+  readonly reason: RecommendationValidationReason;
+  constructor(reason: RecommendationValidationReason) {
+    super(reason);
+    this.name = 'RecommendationValidationError';
+    this.reason = reason;
+  }
+}
+
+const proseReferencePattern = /\b(?:table|agent|skill|workflow|integration|memory|knowledge|file|project):[\w:-]+/g;
+
+function recommendationCapabilityState(context: RecommendationContext) {
   const available = new Map(context.entries.map(entry => [entry.key, entry]));
-  const brands = new Set([
-    ...((context.signals.gmail ?? context.signals.google) ? ['gmail'] : []),
-    ...((context.signals.googleCalendar ?? context.signals.google) ? ['google-calendar'] : []),
-    ...(context.signals.github ? ['github'] : []),
-    ...(context.signals.slack ? ['slack'] : []),
+  const brands = new Set<z.infer<typeof recommendationBrandSchema>>([
+    ...((context.signals.gmail ?? context.signals.google) ? (['gmail'] as const) : []),
+    ...((context.signals.googleCalendar ?? context.signals.google) ? (['google-calendar'] as const) : []),
+    ...(context.signals.github ? (['github'] as const) : []),
+    ...(context.signals.slack ? (['slack'] as const) : []),
   ]);
   const providerWords: [RegExp, boolean][] = [
     [/\bgmail\b/i, brands.has('gmail')],
@@ -863,30 +877,129 @@ export function validateGeneratedRecommendations(text: string, context: Recommen
     [/\b(?:atlassian|jira|confluence|trello)\b/i, context.entries.some(entry => entry.provider === 'atlassian')],
     [/\bmcp\b/i, context.entries.some(entry => entry.provider === 'mcp')],
   ];
+  const entryMatchesBrand = (
+    entry: RecommendationContextEntry | undefined,
+    brand: z.infer<typeof recommendationBrandSchema>,
+  ) =>
+    entry?.provider === (brand === 'gmail' || brand === 'google-calendar' ? 'google' : brand) &&
+    (brand !== 'gmail' || entry.capabilities.includes('gmail.read')) &&
+    (brand !== 'google-calendar' || entry.capabilities.includes('calendar.read'));
+  return { available, brands, providerWords, entryMatchesBrand };
+}
+
+function hasValidProse(
+  prose: string,
+  available: ReadonlyMap<string, RecommendationContextEntry>,
+  providerWords: readonly [RegExp, boolean][],
+) {
+  if (providerWords.some(([pattern, allowed]) => !allowed && pattern.test(prose))) return false;
+  for (const reference of prose.matchAll(proseReferencePattern)) {
+    if (!available.has(reference[0])) return false;
+  }
+  return true;
+}
+
+function extractGeneratedCandidates(text: string): unknown[] {
+  if (Buffer.byteLength(text) > 16 * 1024) throw new RecommendationValidationError('response-too-large');
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i);
+  const candidate = fenced ? fenced[1]!.trim() : trimmed;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    const start = candidate.indexOf('[');
+    const end = candidate.lastIndexOf(']');
+    if (start < 0 || end <= start) throw new RecommendationValidationError('invalid-json');
+    try {
+      parsed = JSON.parse(candidate.slice(start, end + 1));
+    } catch {
+      throw new RecommendationValidationError('invalid-json');
+    }
+  }
+  if (Array.isArray(parsed)) return parsed;
+  if (typeof parsed === 'object' && parsed !== null) {
+    const record = parsed as Record<string, unknown>;
+    if (Array.isArray(record.items)) return record.items;
+    if (Array.isArray(record.recommendations)) return record.recommendations;
+  }
+  throw new RecommendationValidationError('invalid-shape');
+}
+
+export function parseGeneratedRecommendations(text: string, context: RecommendationContext) {
+  const rawItems = extractGeneratedCandidates(text);
+  const { available, brands, providerWords, entryMatchesBrand } = recommendationCapabilityState(context);
+  const valid: z.infer<typeof generatedPromptSchema>[] = [];
+  const seenIds = new Set<string>();
+  for (const raw of rawItems) {
+    if (valid.length >= recommendationLimit) break;
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue;
+    const record = raw as Record<string, unknown>;
+    if ('tools' in record) continue;
+    if (record.kind !== undefined && record.kind !== 'prompt') continue;
+    if (typeof record.action !== 'object' || record.action === null || Array.isArray(record.action)) continue;
+    const action = record.action as Record<string, unknown>;
+    if (action.kind !== 'prompt' || typeof action.prompt !== 'string') continue;
+    const id = typeof record.id === 'string' ? boundedText(record.id.trim(), 100).trim() : '';
+    const label = typeof record.label === 'string' ? boundedText(record.label.trim(), 160).trim() : '';
+    const prompt = boundedText(action.prompt.trim(), 2000).trim();
+    if (!id || !label || !prompt || seenIds.has(id)) continue;
+    const sources: string[] = [];
+    if (Array.isArray(record.sources)) {
+      for (const source of record.sources) {
+        if (typeof source === 'string' && available.has(source) && !sources.includes(source) && sources.length < 30) {
+          sources.push(source);
+        }
+      }
+    }
+    const normalizedBrands: z.infer<typeof recommendationBrandSchema>[] = [];
+    if (Array.isArray(record.brands)) {
+      for (const candidateBrand of record.brands) {
+        const parsedBrand = recommendationBrandSchema.safeParse(candidateBrand);
+        if (!parsedBrand.success || !brands.has(parsedBrand.data) || normalizedBrands.includes(parsedBrand.data)) {
+          continue;
+        }
+        const brand = parsedBrand.data;
+        if (!sources.some(source => entryMatchesBrand(available.get(source), brand))) {
+          const matchingEntry = context.entries.find(entry => entryMatchesBrand(entry, brand));
+          if (!matchingEntry || sources.length >= 30) continue;
+          sources.push(matchingEntry.key);
+        }
+        if (normalizedBrands.length < 4) normalizedBrands.push(brand);
+      }
+    }
+    if (context.entries.length > 0 && sources.length === 0) continue;
+    const itemResult = generatedPromptSchema.safeParse({
+      id,
+      kind: 'prompt',
+      label,
+      brands: normalizedBrands,
+      action: { kind: 'prompt', prompt },
+      sources,
+    });
+    if (!itemResult.success) continue;
+    const prose = `${itemResult.data.label}\n${itemResult.data.action.prompt}`;
+    if (!hasValidProse(prose, available, providerWords)) continue;
+    seenIds.add(itemResult.data.id);
+    valid.push(itemResult.data);
+  }
+  if (rawItems.length > 0 && valid.length === 0) throw new RecommendationValidationError('no-valid-items');
+  return generatedPromptsSchema.parse(valid);
+}
+
+export function validateGeneratedRecommendations(text: string, context: RecommendationContext) {
+  if (Buffer.byteLength(text) > 16 * 1024) throw new Error('Recommendation response too large');
+  const items = generatedPromptsSchema.parse(JSON.parse(text));
+  const { available, brands, providerWords, entryMatchesBrand } = recommendationCapabilityState(context);
   for (const item of items) {
     const prose = `${item.label}\n${item.action.prompt}`;
     if (
       item.sources.some(source => !available.has(source)) ||
       item.brands.some(brand => !brands.has(brand)) ||
-      providerWords.some(([pattern, allowed]) => !allowed && pattern.test(prose)) ||
-      item.brands.some(
-        brand =>
-          !item.sources.some(source => {
-            const input = available.get(source);
-            return (
-              input?.provider === (brand === 'gmail' || brand === 'google-calendar' ? 'google' : brand) &&
-              (brand !== 'gmail' || input.capabilities.includes('gmail.read')) &&
-              (brand !== 'google-calendar' || input.capabilities.includes('calendar.read'))
-            );
-          }),
-      )
+      !hasValidProse(prose, available, providerWords) ||
+      item.brands.some(brand => !item.sources.some(source => entryMatchesBrand(available.get(source), brand)))
     )
       throw new Error('Unknown recommendation source or capability');
-    for (const reference of prose.matchAll(
-      /\b(?:table|agent|skill|workflow|integration|memory|knowledge|file|project):[\w:-]+/g,
-    )) {
-      if (!available.has(reference[0])) throw new Error('Unknown recommendation source');
-    }
   }
   return items;
 }

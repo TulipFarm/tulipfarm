@@ -14,7 +14,7 @@ import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime'
 import { createTaskRuntime } from '../../agents/dist/task-runtime.js';
 import { createTaskProgress } from '../../agents/dist/task-progress.js';
 import { createMemoryRouteHealth } from '../../agents/dist/model-health.js';
-import { initialBundleModels, initialModelMapping, modelBundleSchema } from '../../config/dist/index.js';
+import { syntheticOpusBundle } from '../../agents/test/continuity-fixture.ts';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { requireDraftSources } from '../../agents/dist/draft-sources.js';
@@ -55,17 +55,7 @@ const route = {
   maxOutputTokens: 4096,
   boundedDecision: true,
 };
-const bundle = modelBundleSchema.parse({
-  format: 1,
-  id: 'github-task-test',
-  mapping: {
-    ...initialModelMapping,
-    revision: 'github-task-test',
-    families: initialModelMapping.families.filter(family => family.id === 'claude-opus'),
-  },
-  models: initialBundleModels,
-  routes: [route],
-});
+const bundle = syntheticOpusBundle('github-task-test', route);
 const scripted = decide => ({
   activeBundle: () => ({ bundle, activationRevision: 1 }),
   restrictions: () => ({ allowedProviders: ['anthropic'], allowedLocations: ['test'] }),

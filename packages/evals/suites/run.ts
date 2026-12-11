@@ -1,5 +1,6 @@
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
+import { loadModelCatalog } from '@tulipfarm/config';
 import { createCaps, internalCaps } from '../src/caps.ts';
 import { evalCaseSchema, evalLimits } from '../src/contracts.ts';
 import { baselineSchema, gate, markdownReport, summarize } from '../src/report.ts';
@@ -34,7 +35,7 @@ async function main() {
   }
   if (!process.env.TEST_ADMIN_DATABASE_URL) throw new Error('Set TEST_ADMIN_DATABASE_URL to a disposable Postgres');
   const models = list(process.env.EVALS_MODELS);
-  if (!models.length) models.push('copilot-claude-sonnet');
+  if (!models.length) models.push(loadModelCatalog().defaultModel.id);
   const repeats = Number(process.env.EVALS_REPEATS ?? 3);
   if (!evalLimits.repeats.includes(repeats)) throw new Error('EVALS_REPEATS must be 1 or 3');
   const judge = chatJudge(process.env.EVALS_JUDGE_MODEL?.trim() || models[0]);

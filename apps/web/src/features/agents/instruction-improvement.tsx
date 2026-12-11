@@ -8,6 +8,7 @@ import {
 import { Button } from '@tulipfarm/sprout/button';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Disclosure } from '@/components/disclosure';
+import { useModelCatalog } from '@/features/models/use-model-catalog';
 import { TableRequestError } from '@/features/tables/request-state';
 import { agentAuthoringApi } from './authoring-assistance-api';
 
@@ -29,6 +30,9 @@ export function InstructionImprovement({
   onBusy: (busy: boolean) => void;
 }) {
   const controller = useRef<AbortController | null>(null);
+  const catalogState = useModelCatalog(workspaceId).state;
+  const catalog = catalogState.kind === 'ready' ? catalogState.data : undefined;
+  const defaultModelName = catalog?.families.find(family => family.id === catalog.defaultChatFamilyId)?.displayName;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [suggestion, setSuggestion] = useState<ImprovedAgentInstructions | null>(null);
@@ -79,11 +83,13 @@ export function InstructionImprovement({
             Cancel request
           </Button>
         )}
-        <p className="text-xs text-muted-foreground">GPT-6 Luna. Uses workspace credits. You review before applying.</p>
+        <p className="text-xs text-muted-foreground">
+          {defaultModelName ? `${defaultModelName}. ` : ''}Uses workspace credits. You review before applying.
+        </p>
       </div>
       {busy && (
         <p role="status" className="sr-only">
-          Luna is improving your instructions.
+          {defaultModelName ? `${defaultModelName} is improving your instructions.` : 'Improving your instructions.'}
         </p>
       )}
       {error && (

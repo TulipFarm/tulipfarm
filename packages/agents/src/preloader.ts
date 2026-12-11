@@ -44,8 +44,21 @@ function best<T>(items: readonly T[], text: (item: T) => string, request: string
     .map(entry => entry.item);
 }
 
-const modelTalk =
-  /\b(agents?|models?|llms?|workflows?|gpt|claude|gemini|grok|opus|sonnet|haiku|kimi|deepseek|byok|subscriptions?)\b/i;
+const modelTalk = /\b(agents?|models?|llms?|workflows?|byok|subscriptions?)\b/i;
+
+function mentionsAvailableModel(
+  availableModels: NonNullable<WorkspaceInventory['availableModels']>,
+  request: string,
+  requestWords: Set<string>,
+) {
+  const models = Array.isArray(availableModels) ? availableModels : (availableModels.models ?? []);
+  return models.some(
+    model =>
+      (model.name && fit(model.name, request, requestWords) > 0) ||
+      (model.id && fit(model.id, request, requestWords) > 0) ||
+      (model.vendor && fit(model.vendor, request, requestWords) > 0),
+  );
+}
 
 export function matchInventory(inventory: WorkspaceInventory, request: string) {
   const requestWords = words(request);
@@ -66,7 +79,10 @@ export function matchInventory(inventory: WorkspaceInventory, request: string) {
       ...(workflows.length && { workflows }),
       ...(skills.length && { skills: skills.map(({ id, name, revision }) => ({ id, name, revision })) }),
     },
-    ...(inventory.availableModels && modelTalk.test(request) ? { availableModels: inventory.availableModels } : {}),
+    ...(inventory.availableModels &&
+    (modelTalk.test(request) || mentionsAvailableModel(inventory.availableModels, request, requestWords))
+      ? { availableModels: inventory.availableModels }
+      : {}),
   };
 }
 

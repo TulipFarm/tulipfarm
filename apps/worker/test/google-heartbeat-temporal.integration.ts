@@ -7,7 +7,7 @@ import { Client, Connection } from '@temporalio/client';
 import { heartbeatFixture } from '../../../packages/google-workspace/test/heartbeat-fixture.ts';
 import { createGoogleHeartbeatActivities, heartbeatProcessor } from '../dist/google-heartbeat-activities.js';
 import { dispatchGmailHeartbeat } from '../../api/dist/google-heartbeat-dispatch.js';
-import { initialModelMapping, legacyModels } from '@tulipfarm/config';
+import { loadModelCatalog, servedModelBundle } from '@tulipfarm/config';
 
 test(
   'compiled Gmail Temporal workflow survives worker restart and never puts private email or answers in history',
@@ -39,15 +39,14 @@ test(
         model: 'gemini-3.8-flash',
         apiKey: 'fixture-only',
       };
-      const priced = legacyModels.find(
-        candidate => candidate.provider === 'google' && candidate.providerModelId === route.model,
-      );
+      const { bundle } = servedModelBundle(loadModelCatalog({ GEMINI_API_KEY: 'fixture-only' }));
+      const priced = bundle.models.find(candidate => candidate.familyId === 'gemini-flash');
       const model = {
         route,
         price: {
           familyId: priced.familyId,
           modelId: priced.id,
-          pricingRevision: initialModelMapping.pricingRevision,
+          pricingRevision: bundle.mapping.pricingRevision,
           rates: priced.rates,
           maxInputTokens: priced.maxInputTokens,
           maxOutputTokens: Math.min(4096, priced.maxOutputTokens),

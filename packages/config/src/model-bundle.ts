@@ -1,13 +1,10 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
-  initialModelMapping,
-  legacyModels,
   modelMappingSchema,
   modelPriceSchema,
   qualifiedModelRouteSchema,
   resolvedModelShapeSchema,
-  resolvedModelSchema,
   ModelResolutionError,
 } from './model-continuity.ts';
 import { modelFamilyIdSchema, modelIdentifierSchema as identifier } from './model-identifier.ts';
@@ -37,21 +34,6 @@ const bundleModelSchema = z
   .readonly();
 type BundleModel = z.infer<typeof bundleModelSchema>;
 
-export const initialBundleModels = z
-  .array(bundleModelSchema)
-  .readonly()
-  .parse(
-    legacyModels.map(model => ({
-      id: model.id,
-      familyId: model.familyId,
-      vendor: model.vendor,
-      provider: model.provider,
-      maxInputTokens: model.maxInputTokens,
-      maxOutputTokens: model.maxOutputTokens,
-      rates: model.rates,
-    })),
-  );
-
 export const modelBundleSchema = z
   .strictObject({
     format: z.literal(1),
@@ -67,25 +49,7 @@ export const modelBundleSchema = z
       new Set(bundle.routes.map(route => route.id)).size !== bundle.routes.length
     )
       fail('Duplicate bundle identity');
-    if (
-      bundle.mapping.revision === initialModelMapping.revision &&
-      JSON.stringify(bundle.mapping) !== JSON.stringify(initialModelMapping)
-    )
-      fail('Initial mapping is immutable');
     for (const model of bundle.models) {
-      const original = initialBundleModels.find(item => item.id === model.id);
-      if (
-        original &&
-        (original.familyId !== model.familyId ||
-          original.vendor !== model.vendor ||
-          original.provider !== model.provider)
-      )
-        fail('Family and vendor identity is immutable');
-      if (
-        bundle.mapping.pricingRevision === initialModelMapping.pricingRevision &&
-        (!original || JSON.stringify(original.rates) !== JSON.stringify(model.rates))
-      )
-        fail('Initial pricing is immutable');
       for (const rate of model.rates) {
         if (rate.validFrom && rate.validUntilExclusive && rate.validFrom >= rate.validUntilExclusive)
           fail('Invalid price interval');
@@ -157,22 +121,14 @@ const bundleModelIdPattern = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 function bundleModelIds(models: readonly ServedModel[]) {
   const used = new Set<string>();
   return models.map(model => {
-    const legacy = legacyModels.find(
-      item =>
-        item.familyId === model.id &&
-        item.vendor === model.vendor &&
-        item.provider === model.route.type &&
-        item.providerModelId === model.route.model,
-    );
     const base =
       model.route.model
         .toLowerCase()
         .replace(/[^a-z0-9._-]+/g, '-')
         .replace(/^[^a-z0-9]+/, '')
         .slice(0, 80) || model.id;
-    const taken = (id: string) => used.has(id) || legacyModels.some(item => item.id === id);
-    let id = legacy?.id ?? (bundleModelIdPattern.test(base) && !taken(base) ? base : `${base}-${model.route.provider}`);
-    for (let suffix = 2; !legacy && taken(id); suffix += 1) id = `${base}-${model.route.provider}-${suffix}`;
+    let id = bundleModelIdPattern.test(base) && !used.has(base) ? base : `${base}-${model.route.provider}`;
+    for (let suffix = 2; used.has(id); suffix += 1) id = `${base}-${model.route.provider}-${suffix}`;
     used.add(id);
     return id;
   });
@@ -209,16 +165,10 @@ export function servedModelBundle(served: Pick<ServedModelCatalog, 'models'>) {
     return { model, bundleModel, route };
   });
   const models = entries.map(entry => entry.bundleModel);
-  const legacyPrices = models.every(model => {
-    const original = initialBundleModels.find(item => item.id === model.id);
-    return original && JSON.stringify(original.rates) === JSON.stringify(model.rates);
-  });
-  const pricingRevision = legacyPrices
-    ? initialModelMapping.pricingRevision
-    : `prices-${createHash('sha256')
-        .update(JSON.stringify(canonical([...models].sort((a, b) => (a.id < b.id ? -1 : 1)))))
-        .digest('hex')
-        .slice(0, 32)}`;
+  const pricingRevision = `prices-${createHash('sha256')
+    .update(JSON.stringify(canonical([...models].sort((a, b) => (a.id < b.id ? -1 : 1)))))
+    .digest('hex')
+    .slice(0, 32)}`;
   const bundle = serverModelBundle({
     models,
     routes: entries.map(entry => entry.route),
@@ -276,7 +226,7 @@ export function resolveModelBundle(input: {
 }
 
 export function parseModelResolution(resolution: unknown, trustedBundle?: unknown) {
-  if (trustedBundle === undefined) return resolvedModelSchema.parse(resolution);
+  if (trustedBundle === undefined) return resolvedModelShapeSchema.parse(resolution);
   const parsed = resolvedModelShapeSchema.parse(resolution);
   const expected = resolveModelBundle({
     bundle: trustedBundle,

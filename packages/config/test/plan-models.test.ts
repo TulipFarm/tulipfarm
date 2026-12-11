@@ -30,10 +30,19 @@ test('dynamic plan and BYOK family IDs round-trip and scope custom endpoints per
   });
 });
 
-test('equivalentPlanFamilyIds links legacy short plan IDs with derived slug IDs', () => {
-  assert.deepEqual(equivalentPlanFamilyIds('chatgpt-sol').sort(), ['chatgpt-gpt-6--1-sol', 'chatgpt-sol']);
-  assert.deepEqual(equivalentPlanFamilyIds('chatgpt-gpt-6--1-sol').sort(), ['chatgpt-gpt-6--1-sol', 'chatgpt-sol']);
+test('equivalentPlanFamilyIds returns the requested family ID without hardcoded legacy aliases', () => {
+  assert.deepEqual(equivalentPlanFamilyIds('chatgpt-sol'), ['chatgpt-sol']);
   assert.deepEqual(equivalentPlanFamilyIds('copilot-gemini-4-neon'), ['copilot-gemini-4-neon']);
+});
+
+test('planCatalogModel resolves vendor from the active catalog before falling back to provider vendor', () => {
+  const { catalog } = readModelCatalog();
+  const known = planCatalogModel(catalog, 'copilot', 'claude-sonnet-5', 'Claude Sonnet 5');
+  assert.ok(known);
+  assert.equal(known.vendor, 'anthropic');
+  const unknown = planCatalogModel(catalog, 'copilot', 'custom-model-1', 'Custom Model 1');
+  assert.ok(unknown);
+  assert.equal(unknown.vendor, 'github');
 });
 
 test('planCatalogModel propagates provider-reported token limits and vision metadata', () => {

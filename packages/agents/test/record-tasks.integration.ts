@@ -7,7 +7,7 @@ import { AccessDenied } from '@tulipfarm/access';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { inTransaction } from '@tulipfarm/workspace-storage/provisioning';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
-import { initialBundleModels, initialModelMapping, modelBundleSchema } from '@tulipfarm/config';
+import { syntheticOpusBundle } from './continuity-fixture.ts';
 import { createGeneration, activateGeneration, writeGenerationRecord } from '@tulipfarm/tables/store';
 import { createTableService } from '@tulipfarm/tables/service';
 import { fixture, connect, denied } from '../../workspace-storage/test/integration/fixture.ts';
@@ -234,17 +234,7 @@ test('named-agent task records preserve exact protected approval with typed reco
     maxOutputTokens: 4096,
     boundedDecision: true,
   };
-  const bundle = modelBundleSchema.parse({
-    format: 1,
-    id: 'record-task-test',
-    mapping: {
-      ...initialModelMapping,
-      revision: 'record-task-test',
-      families: initialModelMapping.families.filter(f => f.id === 'claude-opus'),
-    },
-    models: initialBundleModels,
-    routes: [route],
-  });
+  const bundle = syntheticOpusBundle('record-task-test', route);
   async function taskJourney(id, field, rev, expected) {
     const decisions = [];
     const model = {

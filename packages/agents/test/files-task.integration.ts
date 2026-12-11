@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { initialBundleModels, initialModelMapping, modelBundleSchema } from '@tulipfarm/config';
+import { syntheticOpusBundle } from './continuity-fixture.ts';
 import { AccessDenied } from '@tulipfarm/access';
 import { createFiles } from '../../files/dist/index.js';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
@@ -81,17 +81,7 @@ test(
       maxOutputTokens: 4096,
       boundedDecision: true,
     };
-    const bundle = modelBundleSchema.parse({
-      format: 1,
-      id: 'files-task',
-      mapping: {
-        ...initialModelMapping,
-        revision: 'files-task',
-        families: initialModelMapping.families.filter(f => f.id === 'claude-opus'),
-      },
-      models: initialBundleModels,
-      routes: [route],
-    });
+    const bundle = syntheticOpusBundle('files-task', route);
     const prompts = [];
     const model = {
       activeBundle: () => ({ bundle, activationRevision: 1 }),

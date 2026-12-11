@@ -1,15 +1,13 @@
-import type { ReactNode, RefObject } from 'react';
 import { ArchiveIcon, ArchiveUpIcon } from '@tulipfarm/icons';
-import { ReviewCard, ReviewRow, ReviewRows } from '@tulipfarm/sprout/review-card';
-import { Button } from '@tulipfarm/sprout/button';
-import { Disclosure } from '@/components/disclosure';
-import { UnsavedChanges } from '@/features/tables/feedback';
-import type {
-  DefinitionLifecycleProposal,
-  DraftView,
-  WorkflowLifecycleProposal,
-} from '@tulipfarm/agents/draft-contracts';
-import { TechnicalDetail } from './row-draft-card';
+import { ReviewRow, ReviewRows } from '@tulipfarm/sprout/review-card';
+import type { DefinitionLifecycleProposal, WorkflowLifecycleProposal } from '@tulipfarm/agents/draft-contracts';
+import {
+  DraftCardShell,
+  DraftTechnicalDetails,
+  draftStatusBadges,
+  TechnicalDetail,
+  type DraftCardSharedProps,
+} from './draft-card-shell';
 
 const copy = {
   'workflow-archive': {
@@ -89,99 +87,36 @@ function itemsOf(proposal: LifecycleProposal) {
 }
 
 export function LifecycleDraftCard({
-  id,
-  draft,
+  shared,
   proposal,
-  locked,
-  sending,
-  dirty,
-  decide,
-  result,
-  feedback,
-  checkStatus,
 }: {
-  id: string;
-  draft: DraftView;
+  shared: DraftCardSharedProps;
   proposal: LifecycleProposal;
-  locked: boolean;
-  sending: boolean;
-  dirty: boolean;
-  decide: (decision: 'save' | 'dismiss') => void;
-  result: RefObject<HTMLDivElement | null>;
-  feedback: ReactNode;
-  checkStatus: ReactNode;
 }) {
+  const { id, draft } = shared;
   const items = itemsOf(proposal);
   const text = copy[proposal.kind];
   const archiving = text.verb === 'Archive';
   const noun = text.noun;
   const Noun = noun[0]!.toUpperCase() + noun.slice(1);
   const count = items.length === 1 ? `1 ${noun}` : `${items.length} ${noun}s`;
-  const badge = {
-    pending: { label: 'Needs approval', variant: 'warning' },
-    preparing: { label: text.doing.replace('…', ''), variant: 'secondary' },
-    saved: { label: text.done[0]!.toUpperCase() + text.done.slice(1), variant: 'info' },
-    dismissed: { label: 'Dismissed', variant: 'secondary' },
-    stale: { label: 'Out of date', variant: 'warning' },
-    failed: { label: `Not ${text.done}`, variant: 'destructive' },
-    continued: { label: 'Continued in builder', variant: 'secondary' },
-  } as const;
+  const badge = draftStatusBadges({ doing: text.doing, done: text.done });
   return (
-    <ReviewCard
+    <DraftCardShell
+      shared={shared}
       label={text.label}
       icon={archiving ? <ArchiveIcon size="md" /> : <ArchiveUpIcon size="md" />}
       title={items.length === 1 ? `${text.verb} “${items[0]!.name}”` : `${text.verb} ${count}`}
       badge={badge[draft.status]}
-      settled={draft.status === 'saved' || draft.status === 'dismissed' || draft.status === 'failed'}
-      actions={
-        draft.status === 'pending' ? (
-          <>
-            <Button
-              variant={archiving ? 'destructive' : 'default'}
-              disabled={locked}
-              aria-busy={sending}
-              onClick={() => decide('save')}
-            >
-              {items.length === 1 ? `${text.verb} ${noun}` : `${text.verb} ${count}`}
-            </Button>
-            <Button variant="ghost" disabled={locked} onClick={() => decide('dismiss')}>
-              Not now
-            </Button>
-          </>
-        ) : undefined
-      }
-      status={
-        <>
-          <UnsavedChanges dirty={dirty} />
-          <div ref={result} tabIndex={-1} className="text-sm">
-            {draft.status === 'stale' && (
-              <div className="space-y-2">
-                <p role="status">
-                  A {noun} changed after this draft. Nothing was {text.done}. Ask chat for a fresh draft.
-                </p>
-                {!draft.outcome && (
-                  <Button variant="ghost" disabled={locked} onClick={() => decide('dismiss')}>
-                    Dismiss draft
-                  </Button>
-                )}
-              </div>
-            )}
-            {draft.status === 'failed' && (
-              <p role="status">
-                The {noun}s could not be {text.done}. Ask chat to retry.
-              </p>
-            )}
-            {draft.status === 'preparing' && <p role="status">Your approval is recorded. {text.doing}</p>}
-            {draft.status === 'saved' && (
-              <p role="status">
-                {items.length === 1 ? `${Noun} ${text.done}.` : `${count} ${text.done}.`} {text.saved}
-              </p>
-            )}
-            {draft.status === 'dismissed' && <p role="status">Draft dismissed. Nothing was {text.done}.</p>}
-          </div>
-          {feedback}
-        </>
-      }
+      saveLabel={items.length === 1 ? `${text.verb} ${noun}` : `${text.verb} ${count}`}
+      saveVariant={archiving ? 'destructive' : 'default'}
+      statusMessages={{
+        stale: `A ${noun} changed after this draft. Nothing was ${text.done}. Ask chat for a fresh draft.`,
+        failed: `The ${noun}s could not be ${text.done}. Ask chat to retry.`,
+        preparing: `Your approval is recorded. ${text.doing}`,
+        saved: `${items.length === 1 ? `${Noun} ${text.done}.` : `${count} ${text.done}.`} ${text.saved}`,
+        dismissed: `Draft dismissed. Nothing was ${text.done}.`,
+      }}
     >
       <ReviewRows>
         {items.map(item => (
@@ -191,18 +126,13 @@ export function LifecycleDraftCard({
         ))}
       </ReviewRows>
       <p className="text-xs text-muted-foreground">{text.explanation}</p>
-      <Disclosure title="Technical details">
-        <dl aria-label="Technical details" className="grid gap-2 text-xs text-muted-foreground">
-          {items.map(item => (
-            <TechnicalDetail key={item.id} term={item.name}>
-              {item.detail ? `${item.id} · ${item.detail}` : item.id}
-            </TechnicalDetail>
-          ))}
-          <TechnicalDetail term="Draft ID">{id}</TechnicalDetail>
-          <TechnicalDetail term="SHA-256">{draft.digest}</TechnicalDetail>
-        </dl>
-      </Disclosure>
-      {checkStatus}
-    </ReviewCard>
+      <DraftTechnicalDetails id={id} digest={draft.digest}>
+        {items.map(item => (
+          <TechnicalDetail key={item.id} term={item.name}>
+            {item.detail ? `${item.id} · ${item.detail}` : item.id}
+          </TechnicalDetail>
+        ))}
+      </DraftTechnicalDetails>
+    </DraftCardShell>
   );
 }
