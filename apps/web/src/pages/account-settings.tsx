@@ -1,18 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useRouter } from '@tanstack/react-router';
-import { MonitorIcon, MoonIcon, SunIcon } from '@tulipfarm/icons';
 import { workspaceRoute } from '@/router';
 import { authClient } from '@/lib/auth';
 import { analytics } from '@/lib/analytics';
 import { preferencesEvent } from '@/lib/browser-analytics';
-import { readTheme, saveTheme, themes, type Theme } from '@/lib/theme';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
 import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
 import { Input } from '@tulipfarm/sprout/input';
-import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import { AvatarImagePicker } from '@/features/avatar/image-picker';
 import { RefreshingIndicator } from '@/components/read-feedback';
 import { UnsavedChanges } from '@/features/tables/feedback';
@@ -33,7 +30,7 @@ export function AccountSettingsPage() {
         titleId="account-heading"
         focusable
         title="Account"
-        description="Manage your profile, appearance, and this workspace's personal memory."
+        description="Manage your profile, assistant preferences, and this workspace's personal memory."
       />
       <SettingsGroup title="Profile" titleId="profile-heading">
         <ProfilePicture key={`picture:${user.id}`} />
@@ -47,7 +44,6 @@ export function AccountSettingsPage() {
         </PublicAuthQueryProvider>
       </SettingsGroup>
       <SettingsGroup title="Preferences" titleId="preferences-heading">
-        <ThemePreference />
         <OutputStyleSetting key={`style:${workspace.id}:${user.id}`} workspaceId={workspace.id} />
         {analytics.configured() && (
           <SettingsRow label="Analytics" description="Review or change optional analytics for this browser.">
@@ -422,41 +418,4 @@ function SaveStatus({ state, saving, saved }: { state: Save; saving?: string; sa
       </p>
     );
   return null;
-}
-
-const themeOptions: Record<Theme, { label: string; icon: typeof SunIcon }> = {
-  system: { label: 'System', icon: MonitorIcon },
-  light: { label: 'Light', icon: SunIcon },
-  dark: { label: 'Dark', icon: MoonIcon },
-};
-
-function ThemePreference() {
-  const [theme, setTheme] = useState<Theme>(readTheme);
-  return (
-    <SettingsRow label="Theme" description="System follows your device. Saved in this browser.">
-      <ToggleGroup
-        aria-label="Theme"
-        variant="outline"
-        size="sm"
-        spacing={0}
-        value={[theme]}
-        onValueChange={value => {
-          const next = themes.find(item => item === value[0]);
-          if (!next) return;
-          saveTheme(next);
-          setTheme(next);
-        }}
-      >
-        {themes.map(value => {
-          const { label, icon: Icon } = themeOptions[value];
-          return (
-            <ToggleGroupItem key={value} value={value}>
-              <Icon size={14} aria-hidden="true" />
-              {label}
-            </ToggleGroupItem>
-          );
-        })}
-      </ToggleGroup>
-    </SettingsRow>
-  );
 }

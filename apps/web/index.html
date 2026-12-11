@@ -192,7 +192,9 @@
           var home = !rest.length && !location.search;
           if (ids && slug && ids[slug] && (home || rest.length)) {
             var theme = localStorage.getItem('tulipfarm.theme');
-            var light = theme === 'light' || (theme !== 'dark' && matchMedia('(prefers-color-scheme: light)').matches);
+            var light =
+              theme === 'light' ||
+              (theme !== 'dark' && theme !== 'dim' && matchMedia('(prefers-color-scheme: light)').matches);
             var shell = document.createElement('div');
             shell.id = 'tf-early';
             shell.className = light ? 'light' : '';
@@ -292,7 +294,8 @@
           ) {
             var mode = localStorage.getItem('tulipfarm.theme');
             var lightMode =
-              mode === 'light' || (mode !== 'dark' && matchMedia('(prefers-color-scheme: light)').matches);
+              mode === 'light' ||
+              (mode !== 'dark' && mode !== 'dim' && matchMedia('(prefers-color-scheme: light)').matches);
             var back = query.get('redirect') || '/';
             if (back[0] !== '/' || back[1] === '/') back = '/';
             var style = document.createElement('style');

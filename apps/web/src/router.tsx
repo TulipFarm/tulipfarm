@@ -136,6 +136,7 @@ const IntegrationDetailPage = lazyRouteComponent(routePage('integrationDetail'),
 const ModelsPage = lazyRouteComponent(routePage('models'), 'ModelsPage');
 const SettingsPage = lazyRouteComponent(routePage('settings'), 'SettingsPage');
 const AccountSettingsPage = lazyRouteComponent(routePage('accountSettings'), 'AccountSettingsPage');
+const AppearanceSettingsPage = lazyRouteComponent(routePage('appearanceSettings'), 'AppearanceSettingsPage');
 const SecretsSettingsPage = lazyRouteComponent(routePage('secretsSettings'), 'SecretsSettingsPage');
 const BrowserLoginsSettingsPage = lazyRouteComponent(routePage('browserLoginsSettings'), 'BrowserLoginsSettingsPage');
 const CodeSettingsPage = lazyRouteComponent(routePage('codeSettings'), 'CodeSettingsPage');
@@ -993,6 +994,11 @@ const workspaceAccountRoute = createRoute({
   path: 'settings/account',
   component: AccountSettingsPage,
 });
+const workspaceAppearanceRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'settings/appearance',
+  component: AppearanceSettingsPage,
+});
 const workspaceSecretsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'settings/secrets',
@@ -1208,6 +1214,7 @@ export const router = createRouter({
       workspaceSettingsRoute,
       workspaceSoulRoute,
       workspaceAccountRoute,
+      workspaceAppearanceRoute,
       workspaceSecretsRoute,
       workspaceBrowserLoginsRoute,
       workspaceCodeSettingsRoute,

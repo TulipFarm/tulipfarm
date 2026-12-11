@@ -33,6 +33,7 @@ export const integrationDetail = () => import('@/pages/integration-detail');
 export const models = () => import('@/pages/models');
 export const settings = () => import('@/pages/settings');
 export const accountSettings = () => import('@/pages/account-settings');
+export const appearanceSettings = () => import('@/pages/appearance-settings');
 export const secretsSettings = () => import('@/pages/secrets-settings');
 export const browserLoginsSettings = () => import('@/pages/browser-logins-settings');
 export const codeSettings = () => import('@/pages/code-settings');

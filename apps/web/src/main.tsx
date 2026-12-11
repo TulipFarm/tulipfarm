@@ -22,7 +22,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { router, workspaceHomeRoute } from './router';
 import { takeEarlyComposer } from './lib/early-composer';
 import { takeEarlySignIn } from './lib/early-sign-in';
-import { applyTheme, readTheme } from './lib/theme';
+import { applyAppearance, readAppearance } from './lib/appearance';
 import { reportBuild } from './build-info';
 import { trackAssetLoadErrors } from './lib/asset-recovery';
 import { captureError, startAnalytics, trackPage } from './lib/analytics';
@@ -47,7 +47,7 @@ router.subscribe('onResolved', ({ toLocation }) => {
     takeEarlySignIn();
 });
 trackAssetLoadErrors();
-applyTheme(readTheme());
+applyAppearance(readAppearance());
 reportBuild();
 if (import.meta.env.PROD && 'serviceWorker' in navigator)
   void navigator.serviceWorker.register('/sw.js').catch(() => {});
