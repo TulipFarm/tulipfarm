@@ -322,5 +322,56 @@ test('an app chat turn edits its app, and only a turn that completes saves', { t
       },
     );
     assert.deepEqual(await apps.finishTurn(on, 'cancelled'), { saved: null });
+
+    const publishedOperations = [];
+    const publishing = workerAppEditing(
+      f.runtime,
+      appRepositories({ root: join(root, 'publish-tools'), storage: objects.storage }),
+      {
+        start: (workspaceId, buildId) => builds.buildApp({ workspaceId, buildId }),
+        startPublish: async (_workspaceId, operation) => {
+          publishedOperations.push(operation.id);
+        },
+        builders: () => ({ command: builder.id, server: undefined }),
+      },
+    );
+    await publishing.invoke(on, {
+      tool: 'apps.files.write',
+      path: 'app.json',
+      content: JSON.stringify(recipe('npm run build')),
+    });
+    // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
+    const published = await publishing.invoke(on, { tool: 'apps.preview.build' });
+    assert.equal(published.status, 'succeeded');
+    assert.equal(publishedOperations.length, 1);
+    const approval = (
+      await f.db.platform.query(
+        `SELECT approval_state, approval_by, approval_at IS NOT NULL AS has_approval_at
+         FROM ${f.table('tf_apps')} WHERE id = $1`,
+        [appId],
+      )
+    ).rows[0];
+    assert.deepEqual(approval, {
+      approval_state: 'approved',
+      approval_by: w.membershipId,
+      has_approval_at: true,
+    });
+
+    await f.db.platform.query(`UPDATE ${f.table('tf_apps')} SET approval_state = 'rejected' WHERE id = $1`, [appId]);
+    await publishing.invoke(on, {
+      tool: 'apps.files.write',
+      path: 'app.json',
+      content: JSON.stringify(recipe('npm run build -- --mode=rejected')),
+    });
+    // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
+    const rejectedPublish = await publishing.invoke(on, { tool: 'apps.preview.build' });
+    assert.equal(rejectedPublish.status, 'succeeded');
+    assert.equal(rejectedPublish.published, false);
+    assert.equal(publishedOperations.length, 1);
+    const stillRejected = (
+      await f.db.platform.query(`SELECT approval_state FROM ${f.table('tf_apps')} WHERE id = $1`, [appId])
+    ).rows[0];
+    assert.equal(stillRejected.approval_state, 'rejected');
+    assert.deepEqual(await publishing.finishTurn(on, 'cancelled'), { saved: null });
   });
 });

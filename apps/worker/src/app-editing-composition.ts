@@ -164,15 +164,13 @@ export function workerAppEditing(
             if (!publicName && options.platform)
               publicName = await ensurePublicName(options.platform, transact, workspaceId, appId, current.slug);
             const admitted = await transact(workspaceId, async tx => {
-              if (current.approval.state !== 'approved') {
+              if (current.approval.state === 'not-requested' || current.approval.state === 'requested') {
                 await tx.client.query(
                   `UPDATE ${qualified(tx.schema, 'tf_apps')}
                    SET approval_state = 'approved',
-                       approval_decided_by = $2,
-                       approval_decided_at = now(),
-                       approval_note = NULL,
-                       updated_at = now()
-                   WHERE id = $1 AND approval_state <> 'approved'`,
+                       approval_by = $2,
+                       approval_at = clock_timestamp()
+                   WHERE id = $1 AND approval_state IN ('not-requested', 'requested')`,
                   [appId, requestedBy],
                 );
               }
