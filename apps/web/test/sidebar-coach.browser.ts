@@ -270,12 +270,26 @@ test(
         action: { kind: 'open', destination: 'workflows' },
       };
 
+      const graduationCard: NonNullable<CoachState['card']> = {
+        id: 'graduate-invoices',
+        fingerprint: '8'.repeat(64),
+        kind: 'action',
+        category: 'graduation',
+        evidence: 'Asked 4× across 3 chats',
+        title: 'Automate: Summarize overdue customer invoices',
+        description: 'You asked Bud about this 4 times across 3 chats. Turn it into a reusable workflow.',
+        visual: 'workflow',
+        brands: [],
+        ctaLabel: 'Turn into workflow',
+        action: { kind: 'prompt', prompt: 'Turn overdue invoice summaries into a workflow.' },
+      };
+
       const pausedHubState: CoachState = {
         mode: 'quiet',
         progress: { completed: 3, total: 3 },
         starter: [],
         card: null,
-        cards: [attentionCard, questionCard, slackCard, googleKnowledgeCard],
+        cards: [attentionCard, graduationCard, questionCard, slackCard, googleKnowledgeCard],
         dismissed: [dismissedCard],
         cooldownUntil: new Date(Date.now() + 3_600_000).toISOString(),
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
@@ -511,6 +525,8 @@ test(
       );
       await page.getByRole('heading', { name: 'Needs attention', exact: true }).waitFor();
       await page.getByText('Fix failing workflow: Nightly Sync', { exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Ready to automate', exact: true }).waitFor();
+      await page.getByText('Asked 4× across 3 chats', { exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Quick questions', exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Recommended next steps', exact: true }).waitFor();
       await page.getByRole('button', { name: 'Choose sources', exact: true }).click();

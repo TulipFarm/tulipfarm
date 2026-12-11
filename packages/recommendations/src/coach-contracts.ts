@@ -101,6 +101,7 @@ export const coachCardSchema = z.strictObject({
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   kind: z.enum(['action', 'question']),
   category: coachCardCategorySchema.optional(),
+  evidence: z.string().trim().min(1).max(120).optional(),
   title: z.string().trim().min(1).max(120),
   description: z.string().trim().min(1).max(220),
   visual: coachVisualSchema,
