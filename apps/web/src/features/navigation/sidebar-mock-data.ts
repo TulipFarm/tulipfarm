@@ -23,7 +23,7 @@ export interface MockChat {
   updatedLabel: string;
   updatedMinutesAgo: number;
   manualOrder: number;
-  status?: 'answer';
+  status?: 'running' | 'answer';
   pinned: boolean;
   archived: boolean;
   isNewDraft?: boolean;
@@ -70,9 +70,10 @@ export const initialChats: MockChat[] = [
     title: 'Pricing page copy variations',
     projectId: 'proj-q4',
     agentId: null,
-    updatedLabel: '1d',
-    updatedMinutesAgo: 1440,
+    updatedLabel: 'now',
+    updatedMinutesAgo: 1,
     manualOrder: 2,
+    status: 'running',
     pinned: false,
     archived: false,
   },
@@ -226,9 +227,10 @@ export const initialChats: MockChat[] = [
     title: 'Review newly opened GitHub PRs',
     projectId: null,
     agentId: 'agent-reviewer',
-    updatedLabel: '5h',
-    updatedMinutesAgo: 300,
+    updatedLabel: 'now',
+    updatedMinutesAgo: 2,
     manualOrder: 16,
+    status: 'running',
     pinned: false,
     archived: false,
   },

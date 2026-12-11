@@ -281,6 +281,26 @@
   background: var(--warning);
 }
 
+[data-sidebar-redesign='true'] .sidebar-redesign-running-spinner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary);
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-running-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--primary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+[data-sidebar-redesign='true'] .sidebar-redesign-chat-lead[data-running='true'] .sprout-agent-avatar {
+  box-shadow: 0 0 0 1.5px var(--primary);
+}
+
 [data-sidebar-redesign='true'] .sidebar-redesign-chat-title {
   min-width: 0;
   flex: 1;

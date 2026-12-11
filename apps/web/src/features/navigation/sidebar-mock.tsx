@@ -63,6 +63,7 @@ import {
   SidebarMenuSkeleton,
   useSidebar,
 } from '@tulipfarm/sprout/sidebar';
+import { Spinner } from '@tulipfarm/sprout/spinner';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { toast } from '@tulipfarm/sprout/toast';
 import { takeEarlyComposer } from '@/lib/early-composer';
@@ -169,12 +170,15 @@ function ChatRow({
     );
   }
 
+  const isRunning = chat.status === 'running';
+
   return (
     <li
       className="sidebar-redesign-chat-item"
       data-active={active ? 'true' : 'false'}
       data-menu-open={menuOpen ? 'true' : 'false'}
       data-indented={indented ? 'true' : 'false'}
+      data-running={isRunning ? 'true' : 'false'}
     >
       <div className="sidebar-redesign-chat-main">
         <SidebarMenuButton
@@ -187,22 +191,31 @@ function ChatRow({
           }}
         >
           <span className="sidebar-redesign-chat-inner">
-            <span className="sidebar-redesign-chat-lead" aria-hidden="true">
-              {chat.status === 'answer' ? (
-                <span className="sidebar-redesign-status-dot" />
-              ) : showAgentAvatar && agent ? (
+            <span className="sidebar-redesign-chat-lead" data-running={isRunning ? 'true' : 'false'} aria-hidden="true">
+              {showAgentAvatar && agent ? (
                 <AgentAvatar agentId={agent.id} name={agent.name} size="sm" />
+              ) : isRunning ? (
+                <span className="sidebar-redesign-running-spinner">
+                  <Spinner size="sm" aria-hidden="true" />
+                </span>
+              ) : chat.status === 'answer' ? (
+                <span className="sidebar-redesign-status-dot" />
               ) : null}
             </span>
             <span className="sidebar-redesign-chat-title">{title}</span>
-            {(chat.pinned || chat.status === 'answer' || !chat.isNewDraft) && (
+            {(chat.pinned || isRunning || chat.status === 'answer' || !chat.isNewDraft) && (
               <span className="sidebar-redesign-chat-meta" aria-hidden="true">
                 {chat.pinned && (
                   <span className="sidebar-redesign-pin-indicator">
                     <PinIcon size="sm" />
                   </span>
                 )}
-                {chat.status === 'answer' ? (
+                {isRunning ? (
+                  <span className="sidebar-redesign-running-label">
+                    {showAgentAvatar && agent && <Spinner size="sm" aria-hidden="true" />}
+                    <span>Running</span>
+                  </span>
+                ) : chat.status === 'answer' ? (
                   <span className="sidebar-redesign-status-label">Answer</span>
                 ) : !chat.isNewDraft ? (
                   <span className="sidebar-redesign-time-label">{chat.updatedLabel}</span>
@@ -809,6 +822,12 @@ export function SidebarMockPage() {
             {activeProject && <Badge variant="secondary">Project: {activeProject.name}</Badge>}
             {activeAgent && <Badge variant="secondary">Direct agent chat: {activeAgent.name}</Badge>}
             {activeChat?.pinned && <Badge variant="outline">Pinned</Badge>}
+            {activeChat?.status === 'running' && (
+              <Badge variant="outline">
+                <Spinner size="sm" aria-hidden="true" />
+                In progress
+              </Badge>
+            )}
             {activeChat?.status === 'answer' && <Badge variant="outline">Waiting for answer</Badge>}
             {activeChat?.archived && <Badge variant="outline">Archived</Badge>}
           </div>
