@@ -28,7 +28,7 @@ import { useBud } from '@/features/chat/bud-context';
 import { runCoachAction } from './coach-actions';
 import { useCoach } from './coach-api';
 import { CoachSlackBindPopoverBody } from './coach-slack-popover';
-import { coachBrandNames, CoachStepGlyph, CoachVisualTile } from './coach-visuals';
+import { coachBrandNames, CoachBundleStrip, CoachStepGlyph, CoachVisualTile } from './coach-visuals';
 
 export function ChoiceCardsPopoverBody({
   card,
@@ -261,6 +261,13 @@ function OngoingCoachCard({
                 </Badge>
               </div>
             )}
+            {card.category === 'system' && (
+              <div>
+                <Badge variant="secondary" size="chip">
+                  Mini-system
+                </Badge>
+              </div>
+            )}
             <span className="line-clamp-2 text-xs leading-snug font-semibold text-foreground">{card.title}</span>
           </div>
         </div>
@@ -297,6 +304,8 @@ function OngoingCoachCard({
       </div>
 
       <p className="text-xs leading-relaxed text-muted-foreground">{card.description}</p>
+
+      {card.bundle && <CoachBundleStrip steps={card.bundle.steps} />}
 
       {card.kind === 'question' && choices.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">

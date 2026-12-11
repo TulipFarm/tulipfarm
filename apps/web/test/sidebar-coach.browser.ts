@@ -284,12 +284,33 @@ test(
         action: { kind: 'prompt', prompt: 'Turn overdue invoice summaries into a workflow.' },
       };
 
+      const systemCard: NonNullable<CoachState['card']> = {
+        id: 'system-engineering-release',
+        fingerprint: 'a'.repeat(64),
+        kind: 'action',
+        category: 'system',
+        title: 'Engineering Release System',
+        description: 'Stand up a connected Release Tracker table, Release Notes agent, and weekly digest workflow.',
+        visual: 'workflow',
+        brands: ['github', 'slack'],
+        bundle: {
+          steps: [
+            { kind: 'source', label: 'GitHub PRs', brand: 'github' },
+            { kind: 'table', label: 'Release Tracker' },
+            { kind: 'agent', label: 'Release Notes Agent' },
+            { kind: 'workflow', label: 'Weekly Slack Brief', brand: 'slack' },
+          ],
+        },
+        ctaLabel: 'Build system',
+        action: { kind: 'prompt', prompt: 'Set up an Engineering Release System.' },
+      };
+
       const pausedHubState: CoachState = {
         mode: 'quiet',
         progress: { completed: 3, total: 3 },
         starter: [],
         card: null,
-        cards: [attentionCard, graduationCard, questionCard, slackCard, googleKnowledgeCard],
+        cards: [attentionCard, graduationCard, systemCard, questionCard, slackCard, googleKnowledgeCard],
         dismissed: [dismissedCard],
         cooldownUntil: new Date(Date.now() + 3_600_000).toISOString(),
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
@@ -528,6 +549,9 @@ test(
       await page.getByRole('heading', { name: 'Ready to automate', exact: true }).waitFor();
       await page.getByText('Asked 4× across 3 chats', { exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Quick questions', exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Ready-made systems', exact: true }).waitFor();
+      await page.getByText('Engineering Release System', { exact: true }).waitFor();
+      await page.getByText('Release Tracker', { exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Recommended next steps', exact: true }).waitFor();
       await page.getByRole('button', { name: 'Choose sources', exact: true }).click();
       await page.waitForURL('**/acme/integrations/google-drive?tab=knowledge');

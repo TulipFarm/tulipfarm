@@ -9,6 +9,7 @@ import {
   RefreshIcon,
   SparklesIcon,
   WarningIcon,
+  WorkflowIcon,
 } from '@tulipfarm/icons';
 import type {
   CoachAction,
@@ -35,7 +36,7 @@ import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { runCoachAction } from '@/features/coach/coach-actions';
 import { useCoach } from '@/features/coach/coach-api';
 import { CoachSlackBindPopoverBody } from '@/features/coach/coach-slack-popover';
-import { coachBrandNames, CoachStepGlyph } from '@/features/coach/coach-visuals';
+import { coachBrandNames, CoachBundleStrip, CoachStepGlyph } from '@/features/coach/coach-visuals';
 import { ChoiceCardsPopoverBody } from '@/features/coach/sidebar-coach';
 import { workspaceRoute } from '@/router';
 
@@ -355,6 +356,7 @@ function HubCoachCard({
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{card.description}</p>
           </div>
         </div>
+        {card.bundle && <CoachBundleStrip steps={card.bundle.steps} />}
       </div>
 
       {card.kind === 'question' && choices.length > 0 ? (
@@ -601,7 +603,10 @@ export function WorkspaceHelloPage() {
   const actions = data ? data.cards.filter(card => card.kind === 'action') : [];
   const attentionCards = actions.filter(card => card.category === 'attention');
   const graduationCards = actions.filter(card => card.category === 'graduation');
-  const recommendedCards = actions.filter(card => card.category !== 'attention' && card.category !== 'graduation');
+  const systemCards = actions.filter(card => card.category === 'system');
+  const recommendedCards = actions.filter(
+    card => card.category !== 'attention' && card.category !== 'graduation' && card.category !== 'system',
+  );
   const dismissed = data ? data.dismissed : [];
   const remembered = data ? data.remembered : [];
   const briefing = data ? data.briefing : null;
@@ -843,6 +848,34 @@ export function WorkspaceHelloPage() {
                 </div>
                 <div className="grid auto-rows-fr gap-4 md:grid-cols-2 xl:grid-cols-3">
                   {questions.map(card => (
+                    <HubCoachCard
+                      key={card.fingerprint}
+                      workspaceId={workspace.id}
+                      card={card}
+                      busy={busy}
+                      onDirectAction={execute}
+                      onSelectChoice={handleChoice}
+                      onDismiss={() => void coach.dismiss(card.fingerprint, card.id, { pauseSidebar: false })}
+                      onRefresh={coach.refresh}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {systemCards.length > 0 && (
+              <section aria-label="Ready-made systems" className="flex flex-col gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="flex size-5 items-center justify-center text-primary-text">
+                    <WorkflowIcon size="sm" aria-hidden="true" />
+                  </span>
+                  <h2 className="text-base font-semibold text-foreground">Ready-made systems</h2>
+                  <Badge variant="secondary" size="chip">
+                    {systemCards.length}
+                  </Badge>
+                </div>
+                <div className="grid auto-rows-fr gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {systemCards.map(card => (
                     <HubCoachCard
                       key={card.fingerprint}
                       workspaceId={workspace.id}

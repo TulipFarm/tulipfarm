@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import {
   AgentIcon,
   BookOpenIcon,
+  ChevronRightIcon,
   ClockIcon,
   CodeIcon,
   DatabaseIcon,
@@ -14,7 +15,7 @@ import {
   WorkflowIcon,
 } from '@tulipfarm/icons';
 import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
-import type { CoachBrand, CoachVisual } from '@tulipfarm/recommendations/coach-contracts';
+import type { CoachBrand, CoachBundleStep, CoachVisual } from '@tulipfarm/recommendations/coach-contracts';
 
 const coachBrandToSprout: Record<CoachBrand, Brand> = {
   gmail: 'gmail',
@@ -67,6 +68,41 @@ export function CoachStepGlyph({ visual, brands }: { visual: CoachVisual; brands
     case 'team':
       return <UsersIcon size="sm" aria-hidden="true" />;
   }
+}
+
+export function CoachBundleStrip({ steps }: { steps: readonly CoachBundleStep[] }): ReactNode {
+  return (
+    <div
+      aria-label="System flow"
+      className="flex flex-wrap items-center gap-1 rounded-lg border border-border/70 bg-muted/40 px-2 py-1.5 text-xs"
+    >
+      {steps.map((step, index) => (
+        <span key={`${step.kind}-${step.label}`} className="inline-flex items-center gap-1">
+          {index > 0 && (
+            <span className="text-muted-foreground" aria-hidden="true">
+              <ChevronRightIcon size="xs" />
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-1.5 py-0.5 font-medium text-foreground">
+            {step.brand ? (
+              <BrandIcon brand={coachBrandToSprout[step.brand]} size="inline" />
+            ) : step.kind === 'table' ? (
+              <DatabaseIcon size="xs" aria-hidden="true" />
+            ) : step.kind === 'agent' ? (
+              <AgentIcon size="xs" aria-hidden="true" />
+            ) : step.kind === 'workflow' ? (
+              <WorkflowIcon size="xs" aria-hidden="true" />
+            ) : step.kind === 'destination' ? (
+              <RepeatIcon size="xs" aria-hidden="true" />
+            ) : (
+              <PlugIcon size="xs" aria-hidden="true" />
+            )}
+            <span>{step.label}</span>
+          </span>
+        </span>
+      ))}
+    </div>
+  );
 }
 
 export function CoachVisualTile({
