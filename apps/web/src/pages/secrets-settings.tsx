@@ -35,7 +35,14 @@ import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import { UnsavedChanges } from '@/features/tables/feedback';
 import { TableRequestError } from '@/features/tables/request-state';
 import { useOwnMembership } from '@/features/governance/queries';
-import { GrantsEditor, canManage, roleOptions, type People } from '@/features/secrets/grants-editor';
+import {
+  AudiencePicker,
+  GrantsEditor,
+  canManage,
+  roleOptions,
+  type AudienceOption,
+  type People,
+} from '@/components/sharing';
 import { secretErrorMessage } from '@/features/secrets/api';
 import {
   MAX_DESTINATIONS,
@@ -449,11 +456,17 @@ function AddSecretDialog({ workspaceId, people, close }: { workspaceId: string; 
   const variableInput = useRef<HTMLInputElement>(null);
   const kind: SecretKind = saving === 'login' ? 'username-password' : keyKind;
   const suggestedName = suggestVariableName(name, kind);
-  const targets = [
-    ...people.teams.map(team => ({ key: `team:${team.id}`, label: team.name, hint: 'Team' })),
+  const targets: AudienceOption[] = [
+    ...people.teams.map(team => ({ key: `team:${team.id}`, id: team.id, kind: 'team' as const, label: team.name })),
     ...people.members
       .filter(member => member.id !== people.you)
-      .map(member => ({ key: `member:${member.id}`, label: member.name, hint: 'Person' })),
+      .map(member => ({
+        key: `member:${member.id}`,
+        id: member.id,
+        kind: 'person' as const,
+        label: member.name,
+        subtitle: member.email,
+      })),
   ];
   const chosen = targets.find(option => option.key === target) ?? targets[0];
   const grant: SecretGrant | null =
@@ -601,30 +614,15 @@ function AddSecretDialog({ workspaceId, people, close }: { workspaceId: string; 
             <ToggleGroupItem value="everyone">Everyone</ToggleGroupItem>
           </ToggleGroup>
           {audience === 'team' && targets.length > 0 && chosen && (
-            <div className="pt-1 sm:w-1/2">
-              <Labelled id={`${id}-target`} label="Team or person" hidden>
-                <Select
-                  value={chosen.key}
-                  disabled={change.sending}
-                  onValueChange={key => {
-                    if (key) edited(setTarget)(key);
-                  }}
-                >
-                  <SelectTrigger id={`${id}-target`} width="full">
-                    <SelectValue>{chosen.label}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {targets.map(option => (
-                      <SelectItem key={option.key} value={option.key}>
-                        <span className="flex flex-col">
-                          <span>{option.label}</span>
-                          <span className="text-xs text-muted-foreground">{option.hint}</span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Labelled>
+            <div className="space-y-1.5 pt-1">
+              <AudiencePicker
+                workspaceId={workspaceId}
+                options={targets}
+                onSelect={option => edited(setTarget)(option.key)}
+                disabled={change.sending}
+                label="Choose team or person"
+                placeholder={`Selected: ${chosen.label} — search to change`}
+              />
             </div>
           )}
           {shown(errors.audience) && <p className="text-xs text-destructive">{errors.audience}</p>}
@@ -1000,6 +998,7 @@ function SharingDialog({
         onSubmit={() => void change.run(() => api.grants(secret.id, secret.policyVersion, grants))}
       >
         <GrantsEditor
+          workspaceId={workspaceId}
           value={grants}
           owner={secret.ownerMembershipId}
           people={people}

@@ -12,10 +12,17 @@ import {
   type CommandFilter,
 } from '@tulipfarm/sprout/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@tulipfarm/sprout/popover';
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from '@tulipfarm/sprout/combobox';
 import { Checkbox } from '@tulipfarm/sprout/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@tulipfarm/sprout/dialog';
 import { Label } from '@tulipfarm/sprout/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import type { ReadState } from '@/features/tables/request-state';
@@ -287,21 +294,29 @@ export function MoveToProjectDialog({
             >
               <div className="space-y-2">
                 <Label htmlFor="move-project">Project</Label>
-                <Select value={projectId} onValueChange={value => setProjectId(value ?? '')}>
-                  <SelectTrigger id="move-project" width="full">
-                    <SelectValue>
-                      {active.find(project => project.id === projectId)?.name ?? 'Choose a project'}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="">Choose a project</SelectItem>
-                    {active.map(project => (
-                      <SelectItem key={project.id} value={project.id}>
-                        {project.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Combobox<Project>
+                  items={active}
+                  value={active.find(project => project.id === projectId) ?? null}
+                  autoHighlight
+                  itemToStringLabel={project => project.name}
+                  filter={(project, query) => {
+                    const needle = query.trim().toLowerCase();
+                    return !needle || project.name.toLowerCase().includes(needle);
+                  }}
+                  onValueChange={project => setProjectId(project?.id ?? '')}
+                >
+                  <ComboboxInput id="move-project" placeholder="Search projects" />
+                  <ComboboxContent>
+                    <ComboboxEmpty>No matching projects.</ComboboxEmpty>
+                    <ComboboxList>
+                      {(project: Project) => (
+                        <ComboboxItem key={project.id} value={project}>
+                          {project.name}
+                        </ComboboxItem>
+                      )}
+                    </ComboboxList>
+                  </ComboboxContent>
+                </Combobox>
               </div>
               <div className="flex items-start gap-3">
                 <Checkbox id="move-confirm" checked={confirmed} onCheckedChange={setConfirmed} />

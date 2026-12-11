@@ -12,7 +12,7 @@ import { chatDocumentText, type ChatDocument } from '@tulipfarm/conversations/ri
 import { parseChatDraft, type ChatDraft } from '@/features/chat/editor-document';
 import { flushSync } from 'react-dom';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { AddIcon, DocumentTextIcon, FolderIcon, MoreIcon, SettingsIcon, UploadIcon, UsersIcon } from '@tulipfarm/icons';
+import { AddIcon, DocumentTextIcon, FolderIcon, MoreIcon, SettingsIcon, UploadIcon } from '@tulipfarm/icons';
 import { workspaceRoute, workspaceProjectsRoute, projectDetailRoute, projectSettingsRoute } from '@/router';
 import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
 import { AttachmentDropzone, FileTypeIcon } from '@tulipfarm/sprout/attachment';
@@ -40,7 +40,15 @@ import {
 } from '@tulipfarm/sprout/alert-dialog';
 import { Input } from '@tulipfarm/sprout/input';
 import { Label } from '@tulipfarm/sprout/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from '@tulipfarm/sprout/select';
+import { AudienceAvatar, AudiencePicker, GeneralAccess, type AudienceOption } from '@/components/sharing';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
@@ -1556,8 +1564,7 @@ function ProjectMembers({
   const navigate = useNavigate();
   const changed = useProjectChanges();
   const candidates = useProjectCandidates(api, project.manager && !project.archived);
-  const [adding, setAdding] = useState('');
-  const [role, setRole] = useState<ProjectMember['role']>('member');
+  const [filterQuery, setFilterQuery] = useState('');
   const [message, setMessage] = useState('');
   type Change = {
     membershipId: string;
@@ -1580,7 +1587,6 @@ function ProjectMembers({
         void navigate({ to: '/$workspaceSlug/projects', params: { workspaceSlug: workspace.slug } });
         return;
       }
-      setAdding('');
       setMessage(input.label);
       setUndo(
         input.removed && input.name
@@ -1598,16 +1604,56 @@ function ProjectMembers({
   const busy = write.state.kind === 'sending';
   const canEdit = project.manager && !project.archived;
   const managers = members.filter(member => member.role === 'manager').length;
+  const visibleMembers = useMemo(() => {
+    const needle = filterQuery.trim().toLowerCase();
+    if (!needle) return members;
+    return members.filter(
+      member => member.name.toLowerCase().includes(needle) || (member.email?.toLowerCase().includes(needle) ?? false),
+    );
+  }, [filterQuery, members]);
   const submit = (input: Change) => {
     setMessage('');
     setUndo(null);
     void write.submit(input);
   };
+  const removeValue = '__remove__';
   return (
-    <section aria-label="Project members" className="space-y-4 pt-4">
-      <p className="text-sm text-muted-foreground">
-        Members can read and reply in every project chat. Managers can also change files, instructions, and members.
-      </p>
+    <section aria-label="Project members" className="space-y-5 pt-4">
+      {canEdit && (
+        <ProjectRead state={candidates.state} refresh={candidates.refresh} label="workspace members">
+          {people => {
+            const available: AudienceOption[] = people
+              .filter(person => !members.some(member => member.membershipId === person.membershipId))
+              .map(person => ({
+                key: `person:${person.membershipId}`,
+                id: person.membershipId,
+                kind: 'person',
+                label: person.name,
+                subtitle: person.email ?? undefined,
+              }));
+            if (!available.length) return null;
+            return (
+              <AudiencePicker
+                workspaceId={workspace.id}
+                options={available}
+                onSelect={option => {
+                  if (!busy)
+                    submit({
+                      membershipId: option.id,
+                      role: 'member',
+                      removed: false,
+                      label: `${option.label} added.`,
+                      self: false,
+                    });
+                }}
+                disabled={busy}
+                label="Add people"
+                placeholder="Add people"
+              />
+            );
+          }}
+        </ProjectRead>
+      )}
       {message && !busy && (
         <div className="flex flex-wrap items-center gap-2">
           <p role="status" className="text-sm">
@@ -1647,169 +1693,129 @@ function ProjectMembers({
         </AlertDialogContent>
       </AlertDialog>
       <WriteFeedback state={write.state} checkStatus={() => void refresh()} retry={input => void write.submit(input)} />
-      <ul aria-label="Members" className="divide-y">
-        {members.map(member => {
-          const self = member.userId === user.id;
-          const lastManager = member.role === 'manager' && managers === 1;
-          return (
-            <li key={member.membershipId} className="flex min-w-0 flex-wrap items-center justify-between gap-3 py-3">
-              <div className="min-w-0 flex-1 basis-48">
-                <p className="break-words font-medium">
-                  {member.name}
-                  {self && ' (you)'}
-                </p>
-                {member.email && <p className="break-all text-sm text-muted-foreground">{member.email}</p>}
-                {canEdit && lastManager && (
-                  <p className="text-sm text-muted-foreground">
-                    Make another member a manager before this manager leaves or steps down.
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {canEdit ? (
-                  <Select
-                    value={member.role}
-                    disabled={busy || lastManager}
-                    onValueChange={value => {
-                      if (value === 'manager' || value === 'member')
-                        submit({
-                          membershipId: member.membershipId,
-                          role: value,
-                          removed: false,
-                          label: `${member.name} is now a ${value}.`,
-                          self,
-                        });
-                    }}
-                  >
-                    <SelectTrigger size="sm" aria-label={`Role for ${member.name}`}>
-                      <SelectValue>{member.role === 'manager' ? 'Manager' : 'Member'}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="manager">Manager</SelectItem>
-                      <SelectItem value="member">Member</SelectItem>
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <Badge variant="secondary">{member.role === 'manager' ? 'Manager' : 'Member'}</Badge>
-                )}
-                {(canEdit || self) && !lastManager && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() =>
-                      self
-                        ? setLeaving({
-                            membershipId: member.membershipId,
-                            role: member.role,
-                            removed: true,
-                            label: 'You left this project.',
-                            self,
-                          })
-                        : submit({
-                            membershipId: member.membershipId,
-                            role: member.role,
-                            removed: true,
-                            label: `${member.name} removed. They can no longer open this project's chats, files, or instructions.`,
-                            self,
-                            name: member.name,
-                          })
-                    }
-                    aria-label={self ? undefined : `Remove ${member.name}`}
-                  >
-                    {self ? 'Leave project' : 'Remove'}
-                  </Button>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {canEdit && (
-        <form
-          aria-label="Add a member"
-          className="space-y-3 border-t pt-4"
-          onSubmit={event => {
-            event.preventDefault();
-            const person =
-              candidates.state.kind === 'ready'
-                ? candidates.state.data.find(item => item.membershipId === adding)
-                : undefined;
-            if (person && !busy)
-              submit({
-                membershipId: person.membershipId,
-                role,
-                removed: false,
-                label: `${person.name} added.`,
-                self: false,
-              });
-          }}
-        >
-          <h3 className="font-medium">Add a member</h3>
-          <ProjectRead state={candidates.state} refresh={candidates.refresh} label="workspace members">
-            {people => {
-              const available = people.filter(
-                person => !members.some(member => member.membershipId === person.membershipId),
-              );
-              if (!available.length)
-                return (
-                  <p className="text-sm text-muted-foreground">
-                    Everyone in this workspace is already a member. Invite more people from workspace settings.
-                  </p>
-                );
-              const selectedPerson = available.find(person => person.membershipId === adding);
-              return (
-                <div className="flex flex-wrap items-end gap-2">
-                  <div className="min-w-0 space-y-2">
-                    <Label htmlFor="project-candidate">Person</Label>
-                    <Select value={adding} disabled={busy} onValueChange={value => setAdding(value ?? '')}>
-                      <SelectTrigger id="project-candidate">
-                        <SelectValue>
-                          {selectedPerson
-                            ? selectedPerson.email
-                              ? `${selectedPerson.name} (${selectedPerson.email})`
-                              : selectedPerson.name
-                            : 'Choose a person'}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="">Choose a person</SelectItem>
-                        {available.map(person => (
-                          <SelectItem key={person.membershipId} value={person.membershipId}>
-                            {person.email ? `${person.name} (${person.email})` : person.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-medium">People with access</h3>
+          {members.length > 5 && (
+            <div className="w-48">
+              <SearchField
+                label="Filter people with access"
+                placeholder="Filter"
+                value={filterQuery}
+                onChange={setFilterQuery}
+              />
+            </div>
+          )}
+        </div>
+        <ul aria-label="Members" className="space-y-1">
+          {visibleMembers.map(member => {
+            const self = member.userId === user.id;
+            const lastManager = member.role === 'manager' && managers === 1;
+            return (
+              <li key={member.membershipId} className="flex min-w-0 items-center justify-between gap-3 py-1.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <AudienceAvatar kind="person" id={member.membershipId} name={member.name} />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">
+                      {member.name}
+                      {self && ' (you)'}
+                    </p>
+                    {member.email && <p className="truncate text-xs text-muted-foreground">{member.email}</p>}
+                    {canEdit && lastManager && (
+                      <p className="text-xs text-muted-foreground">
+                        Make another member a manager before stepping down.
+                      </p>
+                    )}
                   </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="project-candidate-role">Role</Label>
-                    <Select
-                      value={role}
-                      disabled={busy}
+                </div>
+                <div className="shrink-0">
+                  {canEdit ? (
+                    <Select<string>
+                      value={member.role}
+                      disabled={busy || lastManager}
                       onValueChange={value => {
-                        if (value === 'manager' || value === 'member') setRole(value);
+                        if (value === removeValue) {
+                          if (self) {
+                            setLeaving({
+                              membershipId: member.membershipId,
+                              role: member.role,
+                              removed: true,
+                              label: 'You left this project.',
+                              self,
+                            });
+                          } else {
+                            submit({
+                              membershipId: member.membershipId,
+                              role: member.role,
+                              removed: true,
+                              label: `${member.name} removed.`,
+                              self,
+                              name: member.name,
+                            });
+                          }
+                          return;
+                        }
+                        if (value === 'manager' || value === 'member')
+                          submit({
+                            membershipId: member.membershipId,
+                            role: value,
+                            removed: false,
+                            label: `${member.name} is now a ${value}.`,
+                            self,
+                          });
                       }}
                     >
-                      <SelectTrigger id="project-candidate-role">
-                        <SelectValue>{role === 'manager' ? 'Manager' : 'Member'}</SelectValue>
+                      <SelectTrigger size="sm" aria-label={`Role for ${member.name}`}>
+                        <SelectValue>{member.role === 'manager' ? 'Manager' : 'Member'}</SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="member">Member</SelectItem>
                         <SelectItem value="manager">Manager</SelectItem>
+                        {!lastManager && (
+                          <>
+                            <SelectSeparator />
+                            <SelectItem value={removeValue}>{self ? 'Leave project' : 'Remove access'}</SelectItem>
+                          </>
+                        )}
                       </SelectContent>
                     </Select>
-                  </div>
-                  <Button type="submit" disabled={busy || !adding}>
-                    <UsersIcon size="md" aria-hidden="true" />
-                    Add member
-                  </Button>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm text-muted-foreground">
+                        {member.role === 'manager' ? 'Manager' : 'Member'}
+                      </span>
+                      {self && !lastManager && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() =>
+                            setLeaving({
+                              membershipId: member.membershipId,
+                              role: member.role,
+                              removed: true,
+                              label: 'You left this project.',
+                              self,
+                            })
+                          }
+                        >
+                          Leave project
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </div>
-              );
-            }}
-          </ProjectRead>
-        </form>
-      )}
+              </li>
+            );
+          })}
+        </ul>
+        {members.length > 0 && visibleMembers.length === 0 && (
+          <p className="text-sm text-muted-foreground">No people match your filter.</p>
+        )}
+      </div>
+
+      <GeneralAccess restrictedDescription="Only project members can open this project's chats, files, and instructions" />
     </section>
   );
 }

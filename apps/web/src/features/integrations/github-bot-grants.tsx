@@ -4,6 +4,7 @@ import { workspaceMemberLabel } from '@tulipfarm/tables/workspace-members';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { Input } from '@tulipfarm/sprout/input';
+import { AudienceAvatar } from '@/components/sharing';
 import { githubApi, githubError } from '@/lib/github';
 import { tableApi } from '@/features/tables/api';
 import { useMemberDirectory, useTableRowsById } from '@/features/tables/hooks';
@@ -127,29 +128,38 @@ function GrantList({
     return row ? workspaceMemberLabel(row.values) : 'Member';
   };
   return (
-    <ul aria-label="Bot authors" className="divide-y rounded-lg border">
-      {grants.map(grant => (
-        <li
-          key={`${grant.memberId}/${grant.repository}`}
-          className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2"
-        >
-          <p className="min-w-0 flex-1 break-all text-sm">
-            {manage && <span className="font-medium text-foreground">{label(grant.memberId)} · </span>}
-            {grant.repository}
-          </p>
-          {manage && (
-            <Button
-              variant="ghost-destructive"
-              size="sm"
-              disabled={busy}
-              aria-label={`Remove ${grant.repository} for ${label(grant.memberId)}`}
-              onClick={() => onRemove(grant)}
-            >
-              Remove
-            </Button>
-          )}
-        </li>
-      ))}
+    <ul aria-label="Bot authors" className="space-y-1">
+      {grants.map(grant => {
+        const name = label(grant.memberId);
+        return (
+          <li key={`${grant.memberId}/${grant.repository}`} className="flex items-center justify-between gap-3 py-1.5">
+            <div className="flex min-w-0 items-center gap-3">
+              {manage && <AudienceAvatar kind="person" id={grant.memberId} name={name} />}
+              <div className="min-w-0">
+                {manage ? (
+                  <>
+                    <p className="truncate text-sm font-medium text-foreground">{name}</p>
+                    <p className="truncate text-xs text-muted-foreground">{grant.repository}</p>
+                  </>
+                ) : (
+                  <p className="truncate text-sm font-medium text-foreground">{grant.repository}</p>
+                )}
+              </div>
+            </div>
+            {manage && (
+              <Button
+                variant="ghost-destructive"
+                size="sm"
+                disabled={busy}
+                aria-label={`Remove ${grant.repository} for ${name}`}
+                onClick={() => onRemove(grant)}
+              >
+                Remove
+              </Button>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

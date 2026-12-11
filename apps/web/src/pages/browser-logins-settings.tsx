@@ -314,14 +314,15 @@ function SharingDialog({
       onSubmit={() => void change.run(() => api.share(login.id, grants))}
     >
       <GrantsEditor
+        workspaceId={workspaceId}
         value={grants}
         owner={login.ownerMembershipId}
         people={people}
         disabled={change.sending}
-        description={`They can use it in their chats. Their agents act on ${login.site} with this account.`}
+        description={`Their agents act on ${login.site} with this account.`}
         roles={{
-          use: { label: 'Use it', hint: 'In their chats' },
-          manage: { label: 'Use and manage it', hint: 'Also rename, share or delete it' },
+          use: { label: 'Can use', hint: 'In their chats' },
+          manage: { label: 'Can manage', hint: 'Also rename, share or delete it' },
         }}
         onChange={next => {
           change.clear();

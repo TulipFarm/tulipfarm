@@ -23,15 +23,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@tulipfarm/sprout/dialog';
-import { Label } from '@tulipfarm/sprout/label';
-import { RadioGroup, RadioGroupItem } from '@tulipfarm/sprout/radio-group';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
+import { GrantsEditor, granteeKey, type RoleOptions } from '@/components/sharing';
 import { googleApi, googleError, type GoogleAccountSummary } from '@/lib/google-workspace';
 import { GoogleReadFeedback } from './read';
 import { useGoogleIntegration, useIntegrationChanges } from '@/features/integrations/queries';
 import { usePeople } from '@/features/models/subscription-sharing';
 import type { SecretGrant } from '@/features/secrets/contracts';
-import { GrantsEditor, granteeKey, type RoleOptions } from '@/features/secrets/grants-editor';
 import { GoogleProposals } from './proposals';
 import { GoogleHeartbeat } from './heartbeat';
 
@@ -41,11 +39,9 @@ type Disconnect =
   | { phase: 'pending'; integrationId: string }
   | { phase: 'uncertain' };
 
-type Reach = 'private' | 'workspace' | 'specific';
-
 const googleRoles = {
   use: { label: 'Can use', hint: 'Read, send, and run agents with this account' },
-  manage: { label: 'Can use and manage', hint: 'Also change sharing or disconnect this account' },
+  manage: { label: 'Can manage', hint: 'Also change sharing or disconnect this account' },
 } as const satisfies RoleOptions;
 
 const askShareKey = (workspaceId: string) => `tulipfarm:ask-to-share:${workspaceId}:google`;
@@ -102,8 +98,7 @@ function GoogleShareDialog({
   const people = usePeople(workspaceId);
   const [loading, setLoading] = useState(true);
   const [grantsVersion, setGrantsVersion] = useState(account.grantsVersion);
-  const [reach, setReach] = useState<Reach>(account.ownership === 'shared' ? 'workspace' : 'private');
-  const [chosen, setChosen] = useState<SecretGrant[]>([]);
+  const [grants, setGrants] = useState<SecretGrant[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -119,16 +114,7 @@ function GoogleShareDialog({
         const others = response.grants
           .map(toSecretGrant)
           .filter(grant => !(grant.grantee.kind === 'member' && grant.grantee.membershipId === people.you));
-        if (others.length === 0) {
-          setReach('private');
-          setChosen([]);
-        } else if (others.some(grant => grant.grantee.kind === 'workspace')) {
-          setReach('workspace');
-          setChosen(others.filter(grant => grant.grantee.kind !== 'workspace'));
-        } else {
-          setReach('specific');
-          setChosen(others);
-        }
+        setGrants(others);
         setLoading(false);
       })
       .catch((failure: unknown) => {
@@ -144,18 +130,12 @@ function GoogleShareDialog({
     setError(null);
     try {
       const nextGrants: GoogleGrantTarget[] =
-        reach === 'private'
+        grants.length === 0
           ? []
-          : reach === 'workspace'
-            ? [
-                ...(people.you ? [{ kind: 'member' as const, membershipId: people.you, role: 'manage' as const }] : []),
-                { kind: 'workspace' as const, role: 'use' as const },
-                ...chosen.filter(grant => grant.role === 'manage').map(toGoogleGrant),
-              ]
-            : [
-                ...(people.you ? [{ kind: 'member' as const, membershipId: people.you, role: 'manage' as const }] : []),
-                ...chosen.map(toGoogleGrant),
-              ];
+          : [
+              ...(people.you ? [{ kind: 'member' as const, membershipId: people.you, role: 'manage' as const }] : []),
+              ...grants.map(toGoogleGrant),
+            ];
       const deduped = new Map<string, GoogleGrantTarget>();
       for (const grant of nextGrants) {
         const key = granteeKey(toSecretGrant(grant));
@@ -174,13 +154,6 @@ function GoogleShareDialog({
     }
   }
 
-  const options: { value: Reach; label: string }[] = [
-    { value: 'private', label: 'Only you' },
-    { value: 'workspace', label: 'Everyone in the workspace' },
-    { value: 'specific', label: 'Specific people or teams' },
-  ];
-  const emptySpecific = reach === 'specific' && chosen.length === 0;
-
   return (
     <Dialog open onOpenChange={open => !open && !saving && onClose()}>
       <DialogContent size="form">
@@ -197,43 +170,18 @@ function GoogleShareDialog({
           </div>
         ) : (
           <div className="grid gap-4">
-            <RadioGroup
-              aria-label="Who can use this Google account"
-              value={reach}
+            <GrantsEditor
+              workspaceId={workspaceId}
+              value={grants}
+              owner={people.you}
+              people={people}
               disabled={saving}
-              onValueChange={value => {
+              onChange={next => {
                 setError(null);
-                setReach(value as Reach);
+                setGrants(next);
               }}
-            >
-              <div className="grid gap-3">
-                {options.map(option => (
-                  <div key={option.value} className="flex items-center gap-3">
-                    <RadioGroupItem id={`google-share-${account.integrationId}-${option.value}`} value={option.value} />
-                    <Label htmlFor={`google-share-${account.integrationId}-${option.value}`}>{option.label}</Label>
-                  </div>
-                ))}
-              </div>
-            </RadioGroup>
-            {reach === 'specific' && (
-              <div className="grid gap-2 pl-7">
-                <GrantsEditor
-                  value={chosen}
-                  owner={people.you}
-                  people={people}
-                  disabled={saving}
-                  onChange={next => {
-                    setError(null);
-                    setChosen(next);
-                  }}
-                  description="People and teams you add can read and send mail or use calendar with this account."
-                  roles={googleRoles}
-                  everyone={false}
-                  showOwner
-                  addLabel="Add people or teams"
-                />
-              </div>
-            )}
+              roles={googleRoles}
+            />
             {error && (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>
@@ -245,7 +193,7 @@ function GoogleShareDialog({
           <Button variant="outline" disabled={saving} onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={loading || saving || emptySpecific} aria-busy={saving} onClick={() => void save()}>
+          <Button disabled={loading || saving} aria-busy={saving} onClick={() => void save()}>
             {saving ? 'Saving…' : 'Save sharing'}
           </Button>
         </DialogFooter>

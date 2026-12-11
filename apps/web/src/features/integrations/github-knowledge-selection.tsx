@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@tulipfarm/sprout/popov
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { SearchField } from '@tulipfarm/sprout/search-field';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { ReadersPicker } from '@/components/sharing';
 import type { GitHubAccount } from '@/lib/github';
 import { useFeatureRead, useFeatureScope } from '@/lib/query';
 import {
@@ -71,7 +72,6 @@ export function GitHubSelectionForm({
   const [content, setContent] = useState(defaultGitHubContent);
   const [shared, setShared] = useState(false);
   const [memberIds, setMemberIds] = useState<string[]>([]);
-  const [memberSearch, setMemberSearch] = useState('');
   const [search, setSearch] = useState('');
   const [owner, setOwner] = useState('');
   const [limit, setLimit] = useState(50);
@@ -112,9 +112,6 @@ export function GitHubSelectionForm({
     members.state.kind === 'ready'
       ? members.state.data.members.filter(member => scope.kind !== 'workspace' || member.id !== scope.membershipId)
       : [];
-  const visibleMembers = candidates.filter(member =>
-    `${member.name} ${member.email}`.toLowerCase().includes(memberSearch.toLowerCase()),
-  );
   const audienceReady =
     !shared ||
     (members.state.kind === 'ready' &&
@@ -171,39 +168,13 @@ export function GitHubSelectionForm({
                 {shared && (
                   <ReadResult state={members.state} retry={members.refresh} label="workspace members">
                     {() => (
-                      <div className="space-y-3">
-                        <SearchField label="Find source readers" value={memberSearch} onChange={setMemberSearch} />
-                        {!candidates.length ? (
-                          <p className="text-sm">No other current workspace members are available.</p>
-                        ) : !visibleMembers.length ? (
-                          <StatePanel
-                            kind="empty"
-                            heading="h3"
-                            title="No members match"
-                            description="Try another name or email."
-                          >
-                            <Button variant="outline" onClick={() => setMemberSearch('')}>
-                              Clear member search
-                            </Button>
-                          </StatePanel>
-                        ) : (
-                          <ChoiceGroup
-                            type="checkbox"
-                            legend="Readers"
-                            required
-                            value={memberIds}
-                            onValueChange={setMemberIds}
-                            options={visibleMembers.map(member => ({
-                              value: member.id,
-                              label: `${member.name || member.email} (${member.email})`,
-                              disabled: memberIds.length >= 100 && !memberIds.includes(member.id),
-                            }))}
-                          />
-                        )}
-                        <p className="text-xs text-muted-foreground">
-                          {memberIds.length} readers selected, plus you. Workspace admins get no automatic access.
-                        </p>
-                      </div>
+                      <ReadersPicker
+                        workspaceId={scope.kind === 'workspace' ? scope.workspaceId : 'default'}
+                        candidates={candidates}
+                        selectedIds={memberIds}
+                        onChange={setMemberIds}
+                        footerNote="Workspace admins get no automatic access."
+                      />
                     )}
                   </ReadResult>
                 )}
