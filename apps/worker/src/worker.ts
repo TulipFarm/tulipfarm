@@ -565,8 +565,13 @@ async function run() {
         }
       : undefined;
     recommendations = coreResources
-      ? createRecommendationComposition(coreResources.runtime, (event, workspaceId, membershipId) =>
-          Runtime.instance().logger.info('Recommendation background work', { event, workspaceId, membershipId }),
+      ? createRecommendationComposition(coreResources.runtime, (event, workspaceId, membershipId, detail) =>
+          Runtime.instance().logger.info('Recommendation background work', {
+            event,
+            workspaceId,
+            membershipId,
+            ...(detail ? { detail } : {}),
+          }),
         )
       : undefined;
     const worker =
