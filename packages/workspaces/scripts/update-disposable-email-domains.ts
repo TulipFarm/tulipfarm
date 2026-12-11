@@ -50,6 +50,9 @@ const protectedDomains = [
   'aol.com',
   'apple.com',
   'duck.com',
+  'example.com',
+  'example.net',
+  'example.org',
   'fastmail.com',
   'github.com',
   'gmail.com',
@@ -76,6 +79,7 @@ const protectedDomains = [
   'relay.firefox.com',
   'simplelogin.co',
   'simplelogin.com',
+  'test.com',
   'tulipfarm.ai',
   'tuta.com',
   'tutanota.com',
@@ -86,7 +90,7 @@ const protectedDomains = [
   'zoho.com',
 ];
 
-const protectedSuffixes = ['.edu', '.gov', '.mil'];
+const protectedSuffixes = ['.edu', '.example', '.gov', '.invalid', '.local', '.localhost', '.mil', '.test'];
 
 const domainPattern = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 
@@ -129,8 +133,14 @@ function parseJsonArray(text: string): string[] {
 }
 
 function isProtected(domain: string, allowlist: ReadonlySet<string>): boolean {
-  if (allowlist.has(domain)) return true;
-  return protectedSuffixes.some(suffix => domain.endsWith(suffix));
+  if (protectedSuffixes.some(suffix => domain.endsWith(suffix))) return true;
+  let candidate = domain;
+  for (;;) {
+    if (allowlist.has(candidate)) return true;
+    const dot = candidate.indexOf('.');
+    if (dot === -1) return false;
+    candidate = candidate.slice(dot + 1);
+  }
 }
 
 async function main() {

@@ -31,6 +31,7 @@ describe('disposable-email', () => {
       'user@duck.com',
       'user@privaterelay.appleid.com',
       'user@tulipfarm.ai',
+      'user@example.com',
       'student@stanford.edu',
       'contact@agency.gov',
     ]) {
