@@ -105,3 +105,45 @@ test('coach routes map storage unavailable to 503', async () => {
   assert.equal(response.headers['cache-control'], 'no-store');
   await app.close();
 });
+
+test('coach refresh dispatches recommendation work immediately after commit', async () => {
+  const membershipId = '22222222-2222-4222-8222-222222222222';
+  const dispatched: Array<{ workspaceId: string; membershipId: string }> = [];
+  const state = {
+    mode: 'ongoing' as const,
+    progress: { completed: 3, total: 4 },
+    starter: [],
+    card: null,
+    cards: [],
+    dismissed: [],
+    cooldownUntil: null,
+    signals: { signedInWithGoogle: false, emailDomainKind: 'business' as const },
+    context: {
+      direction: null,
+      connected: { gmail: false, calendar: false, drive: false, slack: false, github: false },
+      counts: { agents: 0, tables: 0, workflows: 0 },
+      recommendationsStatus: 'pending' as const,
+      lastUpdatedAt: null,
+    },
+  };
+  const app = Fastify();
+  registerCoach(app, {
+    auth: auth('user-1'),
+    runtime: {
+      transaction: async () => ({ membershipId, state }),
+    } as unknown as WorkspaceRuntime,
+    dispatch: async (wsId, memberId) => {
+      dispatched.push({ workspaceId: wsId, membershipId: memberId });
+    },
+  });
+
+  const response = await app.inject({
+    method: 'POST',
+    url: `/workspaces/${workspaceId}/coach/refresh`,
+    headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
+    payload: {},
+  });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(dispatched, [{ workspaceId, membershipId }]);
+  await app.close();
+});
