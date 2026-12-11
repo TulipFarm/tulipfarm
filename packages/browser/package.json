@@ -22,6 +22,10 @@
     "./task-state": {
       "types": "./dist/task-state.d.ts",
       "default": "./dist/task-state.js"
+    },
+    "./profile": {
+      "types": "./dist/profile.d.ts",
+      "default": "./dist/profile.js"
     }
   },
   "scripts": {

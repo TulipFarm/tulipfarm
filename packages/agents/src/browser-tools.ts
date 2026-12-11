@@ -141,6 +141,9 @@ export type ChatBrowser = {
   secrets?:
     | ((holder: { workspaceId: string; actor: HumanActor; conversationId: string }) => BrowserSecrets)
     | undefined;
+  opened?:
+    | ((origin: { workspaceId: string; conversationId: string; actor: HumanActor; sessionId: string }) => Promise<void>)
+    | undefined;
 };
 
 type Output = {
@@ -430,6 +433,7 @@ export async function invokeBrowser(
   files?: BrowserFiles,
 ): Promise<Output> {
   const holder = browser.secrets;
+  const opened = browser.opened;
   const sessionId = browserSessionId(origin.workspaceId, { conversationId: origin.conversationId });
   const step = await runBrowserCall(
     {
@@ -440,6 +444,7 @@ export async function invokeBrowser(
       mode: 'chat',
       imageInput: browser.imageInput,
       secrets: holder ? () => holder(origin) : undefined,
+      opened: opened ? () => opened({ ...origin, sessionId }) : undefined,
       files,
     },
     call,

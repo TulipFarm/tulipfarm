@@ -244,8 +244,8 @@ export function LiveBrowserCanvas({
       actions={
         chatId &&
         siteOfPage(page.url) && (
-          <Button variant="ghost" size="sm" onClick={() => setSaving(siteOfPage(page.url))}>
-            Save login
+          <Button variant="outline" size="sm" onClick={() => setSaving(siteOfPage(page.url))}>
+            Save &amp; share login
           </Button>
         )
       }
