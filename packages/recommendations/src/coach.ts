@@ -24,13 +24,16 @@ import {
   coachCardSchema,
   coachStateSchema,
   type CoachBrand,
+  type CoachBriefingAsset,
   type CoachCard,
   type CoachChoice,
   type CoachDirection,
+  type CoachLearnedPreference,
   type CoachRecommendationStatus,
   type CoachSignals,
   type CoachState,
   type CoachStep,
+  type CoachTeammateBriefing,
   type CoachTopic,
   type CoachVisual,
 } from './coach-contracts.ts';
@@ -89,6 +92,8 @@ export type CoachSynthesisInput = {
   hasKnowledge: boolean;
   hasFiles: boolean;
   hasTeammates: boolean;
+  joinedExistingWorkspace?: boolean;
+  activeMemberCount?: number;
   memoryText: string;
   agents: readonly CoachAgentSnapshot[];
   tables: readonly CoachEntitySnapshot[];
@@ -101,6 +106,60 @@ export type CoachSynthesisInput = {
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 export const starterCollapsedFingerprint = hash(['coach:starter-collapsed:v1']);
+export const teammateBriefingFingerprint = hash(['coach:teammate-briefing:v1']);
+
+const topicLabels: Record<CoachTopic, string> = {
+  focus: 'Primary focus',
+  'reply-style': 'Reply style',
+  'workflow-goal': 'Workflow goal',
+  'briefing-time': 'Daily brief time',
+  'signal-channels': 'Slack focus',
+  autonomy: 'Bud autonomy',
+};
+
+const topicEntries = Object.entries(topicLabels) as readonly [CoachTopic, string][];
+
+export function extractRememberedPreferences(memoryText: string): CoachLearnedPreference[] {
+  const byTopic = new Map<CoachTopic, CoachLearnedPreference>();
+  for (const rawLine of memoryText.split(/\r?\n/)) {
+    const trimmed = rawLine.trim().replace(/^[-*]\s+/, '');
+    if (!trimmed) continue;
+    for (const [topic, label] of topicEntries) {
+      const prefix = `${label.toLowerCase()}:`;
+      if (trimmed.toLowerCase().startsWith(prefix)) {
+        const value = trimmed.slice(prefix.length).trim().slice(0, 240);
+        if (value) {
+          byTopic.set(topic, { topic, label, value });
+        }
+        break;
+      }
+    }
+  }
+  return topicEntries.flatMap(([topic]) => {
+    const found = byTopic.get(topic);
+    return found ? [found] : [];
+  });
+}
+
+export function upsertMemoryPreferenceLine(existingContent: string, topic: CoachTopic, value: string): string {
+  const label = topicLabels[topic];
+  const normalizedValue = value.trim().slice(0, 240);
+  const nextLine = `- ${label}: ${normalizedValue}`;
+  const prefix = `${label.toLowerCase()}:`;
+  const lines = existingContent ? existingContent.split(/\r?\n/) : [];
+  let replaced = false;
+  const updated = lines.map(line => {
+    const stripped = line.trim().replace(/^[-*]\s+/, '');
+    if (stripped.toLowerCase().startsWith(prefix)) {
+      replaced = true;
+      return nextLine;
+    }
+    return line;
+  });
+  if (replaced) return updated.join('\n').trim();
+  const trimmed = existingContent.trim();
+  return trimmed ? `${trimmed}\n${nextLine}` : nextLine;
+}
 
 export function classifyEmailDomain(email: string | null | undefined): 'business' | 'personal' {
   if (!email) return 'business';
@@ -502,12 +561,70 @@ function starterBuildChoices(direction: CoachDirection | null): CoachChoice[] {
   ];
 }
 
-function buildStarterSteps(input: CoachSynthesisInput, direction: CoachDirection | null): CoachStep[] {
+function pluralCount(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function buildTeammateBriefing(
+  input: CoachSynthesisInput,
+  customAgents: readonly CoachAgentSnapshot[],
+  direction: CoachDirection | null,
+): CoachTeammateBriefing | null {
+  if (!input.joinedExistingWorkspace) return null;
+  if (input.dismissedFingerprints.has(teammateBriefingFingerprint)) return null;
+  const totalAssets = customAgents.length + input.tables.length + input.workflows.length;
+  if (totalAssets === 0) return null;
+
+  const picked: CoachBriefingAsset[] = [];
+  const used = new Set<string>();
+  const addAsset = (asset: CoachBriefingAsset) => {
+    const key = `${asset.kind}:${asset.id}`;
+    if (used.has(key) || picked.length >= 6) return;
+    used.add(key);
+    picked.push(asset);
+  };
+
+  for (const agent of customAgents.slice(0, 2)) addAsset({ id: agent.id, name: agent.name, kind: 'agent' });
+  for (const table of input.tables.slice(0, 2)) addAsset({ id: table.id, name: table.name, kind: 'table' });
+  for (const workflow of input.workflows.slice(0, 2))
+    addAsset({ id: workflow.id, name: workflow.name, kind: 'workflow' });
+  for (const agent of customAgents) addAsset({ id: agent.id, name: agent.name, kind: 'agent' });
+  for (const table of input.tables) addAsset({ id: table.id, name: table.name, kind: 'table' });
+  for (const workflow of input.workflows) addAsset({ id: workflow.id, name: workflow.name, kind: 'workflow' });
+
+  const parts: string[] = [];
+  if (customAgents.length > 0) parts.push(pluralCount(customAgents.length, 'agent', 'agents'));
+  if (input.tables.length > 0) parts.push(pluralCount(input.tables.length, 'live table', 'live tables'));
+  if (input.workflows.length > 0) parts.push(pluralCount(input.workflows.length, 'workflow', 'workflows'));
+
+  const summary = `Your team already runs ${parts.join(', ')} here. Jump straight into what is active or ask Bud for a 60-second orientation.`;
+  const highlightList = picked.map(item => `${item.name} (${item.kind})`).join(', ');
+  const roleHint = direction ? ` focused on ${direction}` : '';
+  const topPrompt = `Give me a concise 60-second onboarding briefing for this workspace${roleHint}. Summarize how our active assets (${highlightList}) fit together, what I should check first, and how I can plug into the team's workflow.`;
+
+  return {
+    fingerprint: teammateBriefingFingerprint,
+    activeMemberCount: Math.max(2, input.activeMemberCount ?? 2),
+    summary: summary.slice(0, 240),
+    highlights: picked,
+    topPrompt: topPrompt.slice(0, 2000),
+  };
+}
+
+function buildStarterSteps(
+  input: CoachSynthesisInput,
+  direction: CoachDirection | null,
+  remembered: readonly CoachLearnedPreference[],
+  briefing: CoachTeammateBriefing | null,
+): CoachStep[] {
   const anyGoogle = input.google.gmail || input.google.calendar || input.google.drive;
   const anyIntegration = anyGoogle || input.hasSlack || input.hasGitHub;
+  const customAgents = input.agents.filter(agent => agent.id !== budSystemAgentId);
+  const existingSharedAssets = customAgents.length + input.tables.length + input.workflows.length > 0;
+  const isTeammateJoiner = Boolean(input.joinedExistingWorkspace && existingSharedAssets);
   const unwiredAgent =
-    input.agents.find(agent => ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding) ??
-    input.agents.find(agent => !agent.hasSlackBinding);
+    customAgents.find(agent => ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding) ??
+    customAgents.find(agent => !agent.hasSlackBinding);
 
   const steps: CoachStep[] = [];
 
@@ -574,6 +691,92 @@ function buildStarterSteps(input: CoachSynthesisInput, direction: CoachDirection
         facts: { anyIntegration },
       }),
     });
+  }
+
+  if (isTeammateJoiner) {
+    const primaryAsset = briefing?.highlights[0];
+    const briefingReviewed = input.dismissedFingerprints.has(teammateBriefingFingerprint);
+    steps.push({
+      id: 'starter-team-briefing',
+      label: briefingReviewed ? 'Team workspace reviewed' : "Explore your team's live setup",
+      completed: briefingReviewed,
+      card: makeCard({
+        id: 'starter-team-briefing',
+        kind: 'action',
+        title: "Get your team's 60-second briefing",
+        description:
+          briefing?.summary ??
+          'Review the active agents, tables, and workflows your team already runs in this workspace.',
+        visual: 'team',
+        brands: [],
+        ctaLabel: 'Run briefing',
+        action: briefing
+          ? { kind: 'prompt', prompt: briefing.topPrompt }
+          : primaryAsset
+            ? {
+                kind: 'open',
+                destination:
+                  primaryAsset.kind === 'agent' ? 'agents' : primaryAsset.kind === 'table' ? 'tables' : 'workflows',
+                entityId: primaryAsset.id,
+              }
+            : { kind: 'open', destination: 'agents' },
+        facts: { briefingReviewed, primaryAssetId: primaryAsset?.id ?? null },
+      }),
+    });
+
+    const personalized = remembered.length > 0 || Boolean(input.memoryText.trim());
+    steps.push({
+      id: 'starter-personalize',
+      label: personalized ? 'Bud tailored to your role' : 'Tell Bud how you work',
+      completed: personalized,
+      card: makeCard({
+        id: 'starter-personalize',
+        kind: 'question',
+        title: 'What is your focus on this team?',
+        description: 'Saves to your Keep personal memory so Bud adapts replies and suggestions to your role.',
+        visual: 'agent',
+        brands: [],
+        ctaLabel: 'Set focus',
+        choices: [
+          {
+            id: 'teammate-focus-eng',
+            label: 'Engineering & shipping',
+            description: 'PRs, incidents, releases, and technical docs.',
+            visual: 'code',
+            action: {
+              kind: 'answer',
+              topic: 'focus',
+              value: 'Engineering, GitHub PRs, issue triage, and technical operations',
+            },
+          },
+          {
+            id: 'teammate-focus-support',
+            label: 'Support & customer ops',
+            description: 'Customer requests, escalations, and SLAs.',
+            visual: 'channels',
+            action: {
+              kind: 'answer',
+              topic: 'focus',
+              value: 'Customer support tickets, Slack alerts, and operations trackers',
+            },
+          },
+          {
+            id: 'teammate-focus-mkt',
+            label: 'Marketing & growth',
+            description: 'Campaigns, content, launches, and research.',
+            visual: 'agent',
+            action: {
+              kind: 'answer',
+              topic: 'focus',
+              value: 'Marketing campaigns, content, launches, and competitor research',
+            },
+          },
+        ],
+        facts: { personalized },
+      }),
+    });
+
+    return steps.slice(0, 4);
   }
 
   if (unwiredAgent) {
@@ -707,9 +910,15 @@ function buildStarterSteps(input: CoachSynthesisInput, direction: CoachDirection
   return steps.slice(0, 4);
 }
 
-function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDirection | null): CoachCard[] {
+function buildOngoingCandidates(
+  input: CoachSynthesisInput,
+  direction: CoachDirection | null,
+  remembered: readonly CoachLearnedPreference[],
+): CoachCard[] {
   const candidates: CoachCard[] = [];
   const customAgents = input.agents.filter(agent => agent.id !== budSystemAgentId);
+  const rememberedTopics = new Set(remembered.map(item => item.topic));
+  const anyGoogle = input.google.gmail || input.google.calendar || input.google.drive;
 
   const unwiredAgents = [
     ...customAgents.filter(agent => ticketAgentPattern.test(agent.name) && !agent.hasSlackBinding),
@@ -808,7 +1017,7 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
     );
   }
 
-  if (!input.memoryText.trim() || !direction) {
+  if (!rememberedTopics.has('focus') && (!input.memoryText.trim() || !direction)) {
     candidates.push(
       makeCard({
         id: 'question-focus',
@@ -999,13 +1208,13 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
     ...buildWorkspaceGapCards(input, direction, customAgents.length, coveredBuildCategories, hasWorkflowCard),
   );
 
-  if (!/reply style|concise|detailed|bullet/i.test(input.memoryText)) {
+  if (!rememberedTopics.has('reply-style') && !/reply style|concise|detailed|bullet/i.test(input.memoryText)) {
     candidates.push(
       makeCard({
         id: 'question-reply-style',
         kind: 'question',
         title: 'How should Bud reply to you?',
-        description: 'Your preference saves to personal memory for every future response.',
+        description: 'Saves to your Keep personal memory for every future response.',
         visual: 'agent',
         brands: [],
         choices: [
@@ -1040,6 +1249,172 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
         facts: { hasStyle: false },
       }),
     );
+  }
+
+  const progressiveQuestions: CoachCard[] = [];
+  if (!rememberedTopics.has('signal-channels') && input.hasSlack) {
+    progressiveQuestions.push(
+      makeCard({
+        id: 'question-signal-channels',
+        kind: 'question',
+        title: 'What should Bud watch in Slack?',
+        description: 'Helps Bud separate high-signal threads from background noise in your Slack workspace.',
+        visual: 'channels',
+        brands: ['slack'],
+        choices: [
+          {
+            id: 'slack-alerts',
+            label: 'Alerts & blockers',
+            action: {
+              kind: 'answer',
+              topic: 'signal-channels',
+              value: 'Focus on incident alerts, blockers, and urgent escalations',
+            },
+          },
+          {
+            id: 'slack-customers',
+            label: 'Customer threads',
+            action: {
+              kind: 'answer',
+              topic: 'signal-channels',
+              value: 'Focus on customer questions, support requests, and account updates',
+            },
+          },
+          {
+            id: 'slack-eng',
+            label: 'Shipping & PRs',
+            action: {
+              kind: 'answer',
+              topic: 'signal-channels',
+              value: 'Focus on pull requests, deploys, and engineering release channels',
+            },
+          },
+          {
+            id: 'slack-mentions',
+            label: 'Only @mentions',
+            action: {
+              kind: 'answer',
+              topic: 'signal-channels',
+              value: 'Only flag direct @mentions and items assigned to me',
+            },
+          },
+        ],
+        facts: { hasSlack: true, hasSignalChannels: false },
+      }),
+    );
+  }
+
+  if (
+    !rememberedTopics.has('briefing-time') &&
+    (anyGoogle || input.hasSlack || customAgents.length > 0 || input.workflows.length > 0)
+  ) {
+    progressiveQuestions.push(
+      makeCard({
+        id: 'question-briefing-time',
+        kind: 'question',
+        title: 'When do you want your daily brief?',
+        description: 'Bud remembers your preferred schedule in Keep when proposing workflows and summaries.',
+        visual: 'workflow',
+        brands: [],
+        choices: [
+          {
+            id: 'brief-8am',
+            label: '8:00 AM',
+            action: {
+              kind: 'answer',
+              topic: 'briefing-time',
+              value: '8:00 AM weekdays before standup',
+            },
+          },
+          {
+            id: 'brief-9am',
+            label: '9:00 AM',
+            action: {
+              kind: 'answer',
+              topic: 'briefing-time',
+              value: '9:00 AM weekdays at the start of the workday',
+            },
+          },
+          {
+            id: 'brief-noon',
+            label: 'Midday check-in',
+            action: {
+              kind: 'answer',
+              topic: 'briefing-time',
+              value: '12:00 PM midday progress and blocker check-in',
+            },
+          },
+          {
+            id: 'brief-on-demand',
+            label: 'On demand only',
+            action: {
+              kind: 'answer',
+              topic: 'briefing-time',
+              value: 'On demand only — do not schedule automatic morning briefs',
+            },
+          },
+        ],
+        facts: { hasBriefingTime: false },
+      }),
+    );
+  }
+
+  if (
+    !rememberedTopics.has('autonomy') &&
+    (customAgents.length > 0 || input.tables.length > 0 || input.workflows.length > 0)
+  ) {
+    progressiveQuestions.push(
+      makeCard({
+        id: 'question-autonomy',
+        kind: 'question',
+        title: 'How proactive should Bud be?',
+        description: 'Sets your default operating style in Keep memory for drafts, tables, and automations.',
+        visual: 'agent',
+        brands: [],
+        choices: [
+          {
+            id: 'autonomy-draft',
+            label: 'Draft & ask first',
+            action: {
+              kind: 'answer',
+              topic: 'autonomy',
+              value: 'Prepare ready-to-approve drafts and always confirm before creating or sending',
+            },
+          },
+          {
+            id: 'autonomy-daily',
+            label: 'Batch daily',
+            action: {
+              kind: 'answer',
+              topic: 'autonomy',
+              value: 'Batch non-urgent suggestions into a single daily review instead of interrupting',
+            },
+          },
+          {
+            id: 'autonomy-blockers',
+            label: 'Blockers only',
+            action: {
+              kind: 'answer',
+              topic: 'autonomy',
+              value: 'Stay quiet unless something is blocked, failing, or overdue',
+            },
+          },
+        ],
+        facts: { hasAutonomy: false },
+      }),
+    );
+  }
+
+  const nextProgressiveQuestion = progressiveQuestions.find(
+    card => !input.dismissedFingerprints.has(card.fingerprint) && !input.answeredFingerprints.has(card.fingerprint),
+  );
+  if (nextProgressiveQuestion) {
+    candidates.push(nextProgressiveQuestion);
+  }
+  for (const card of progressiveQuestions) {
+    if (input.dismissedFingerprints.has(card.fingerprint)) {
+      candidates.push(card);
+    }
   }
 
   if (!input.hasKnowledge && !input.hasFiles) {
@@ -1094,6 +1469,7 @@ function buildOngoingCandidates(input: CoachSynthesisInput, direction: CoachDire
 
 export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
   const customAgents = input.agents.filter(agent => agent.id !== budSystemAgentId);
+  const remembered = extractRememberedPreferences(input.memoryText);
   const direction = inferCoachDirection({
     memoryText: input.memoryText,
     agents: customAgents,
@@ -1102,10 +1478,11 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
     hasGitHub: input.hasGitHub,
   });
 
-  const starter = buildStarterSteps(input, direction);
+  const briefing = buildTeammateBriefing(input, customAgents, direction);
+  const starter = buildStarterSteps(input, direction, remembered, briefing);
   const completedCount = starter.filter(step => step.completed).length;
   const starterCollapsed = input.dismissedFingerprints.has(starterCollapsedFingerprint);
-  const ongoingCandidates = buildOngoingCandidates(input, direction);
+  const ongoingCandidates = buildOngoingCandidates(input, direction, remembered);
   const activeCards = ongoingCandidates.filter(
     candidate =>
       !input.dismissedFingerprints.has(candidate.fingerprint) && !input.answeredFingerprints.has(candidate.fingerprint),
@@ -1141,6 +1518,8 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
       cooldownUntil: input.snoozed ? (input.cooldownUntil ?? null) : null,
       signals: input.signals,
       context,
+      remembered,
+      briefing,
     });
   }
 
@@ -1158,6 +1537,8 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
       cooldownUntil: null,
       signals: input.signals,
       context,
+      remembered,
+      briefing,
     });
   }
 
@@ -1172,6 +1553,8 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
       cooldownUntil: null,
       signals: input.signals,
       context,
+      remembered,
+      briefing,
     });
   }
 
@@ -1185,6 +1568,8 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
     cooldownUntil: null,
     signals: input.signals,
     context,
+    remembered,
+    briefing,
   });
 }
 
@@ -1317,21 +1702,40 @@ export async function readCoachState(
     has_knowledge: hasKnowledge,
     has_files: hasFiles,
     has_teammates: hasTeammates,
-  } = z.object({ has_knowledge: z.boolean(), has_files: z.boolean(), has_teammates: z.boolean() }).parse(
-    (
-      await tx.client.query(
-        `SELECT
-            EXISTS(SELECT 1 FROM ${table('tf_knowledge_sources')} WHERE owner_membership_id=$1 AND state='active') AS has_knowledge,
-            EXISTS(SELECT 1 FROM ${table('tf_files')} WHERE creator_membership_id=$1 AND kind='file' AND object_owner='files' AND ready AND trashed_at IS NULL AND deleting_at IS NULL) AS has_files,
-            EXISTS(
-              SELECT 1 FROM ${table('tf_memberships')} WHERE removed_at IS NULL AND id<>$1
-              UNION ALL
-              SELECT 1 FROM ${table('tf_invitations')} WHERE revoked_at IS NULL AND consumed_membership_id IS NULL AND expires_at>now()
-            ) AS has_teammates`,
-        [actor.membershipId],
-      )
-    ).rows[0],
-  );
+    active_member_count: activeMemberCount,
+    joined_existing_workspace: joinedExistingWorkspace,
+  } = z
+    .object({
+      has_knowledge: z.boolean(),
+      has_files: z.boolean(),
+      has_teammates: z.boolean(),
+      active_member_count: z.number().int().nonnegative(),
+      joined_existing_workspace: z.boolean(),
+    })
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT
+              EXISTS(SELECT 1 FROM ${table('tf_knowledge_sources')} WHERE owner_membership_id=$1 AND state='active') AS has_knowledge,
+              EXISTS(SELECT 1 FROM ${table('tf_files')} WHERE creator_membership_id=$1 AND kind='file' AND object_owner='files' AND ready AND trashed_at IS NULL AND deleting_at IS NULL) AS has_files,
+              EXISTS(
+                SELECT 1 FROM ${table('tf_memberships')} WHERE removed_at IS NULL AND id<>$1
+                UNION ALL
+                SELECT 1 FROM ${table('tf_invitations')} WHERE revoked_at IS NULL AND consumed_membership_id IS NULL AND expires_at>now()
+              ) AS has_teammates,
+              (SELECT count(*)::int FROM ${table('tf_memberships')} WHERE removed_at IS NULL) AS active_member_count,
+              (
+                EXISTS(SELECT 1 FROM ${table('tf_invitations')} WHERE consumed_membership_id=$1)
+                OR EXISTS(
+                  SELECT 1 FROM ${table('tf_memberships')} older
+                  JOIN ${table('tf_memberships')} self ON self.id=$1
+                  WHERE older.removed_at IS NULL AND older.id<>$1 AND older.created_at < self.created_at
+                )
+              ) AS joined_existing_workspace`,
+          [actor.membershipId],
+        )
+      ).rows[0],
+    );
 
   const agentRows = z
     .array(
@@ -1444,6 +1848,8 @@ export async function readCoachState(
     hasKnowledge,
     hasFiles,
     hasTeammates,
+    joinedExistingWorkspace,
+    activeMemberCount,
     memoryText: memory?.content ?? '',
     agents: agentRows.map(row => ({
       id: row.id,
@@ -1533,12 +1939,6 @@ export async function snoozeCoach(tx: CoachTransaction, actor: HumanActor, hours
   await notifyCoachChange(tx, tx.workspaceId, actor.membershipId);
 }
 
-const topicLabels: Record<CoachTopic, string> = {
-  focus: 'Primary focus',
-  'reply-style': 'Reply style',
-  'workflow-goal': 'Workflow goal',
-};
-
 export async function answerCoachQuestion(
   tx: CoachTransaction,
   actor: HumanActor,
@@ -1563,10 +1963,8 @@ export async function answerCoachQuestion(
     throw error;
   });
   if (memory) {
-    const line = `- ${topicLabels[input.topic]}: ${input.value.trim()}`;
-    const existing = memory.content.trim();
-    if (!existing.includes(line)) {
-      const next = existing ? `${existing}\n${line}` : line;
+    const next = upsertMemoryPreferenceLine(memory.content, input.topic, input.value);
+    if (next !== memory.content.trim()) {
       await replacePersonalMemory(tx, actor, next, memory.revision).catch((error: unknown) => {
         if (error instanceof PersonalMemoryUnavailable) return;
         throw error;

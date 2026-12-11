@@ -267,6 +267,14 @@ test(
         cooldownUntil: new Date(Date.now() + 3_600_000).toISOString(),
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
         context: coachContext,
+        remembered: [{ topic: 'focus', label: 'Focus', value: 'Engineering and PR workflows' }],
+        briefing: {
+          fingerprint: '8'.repeat(64),
+          activeMemberCount: 4,
+          summary: 'Here is what your team already runs in Acme.',
+          highlights: [{ id: agentId, name: 'Ticket Agent', kind: 'agent' }],
+          topPrompt: 'Give me a 60-second briefing on Acme.',
+        },
       };
 
       const quietState: CoachState = {
@@ -459,6 +467,10 @@ test(
       await page.waitForURL('**/acme/hello');
       await page.getByRole('heading', { name: 'For you', exact: true }).waitFor();
       await page.getByText('Focus: Engineering', { exact: true }).waitFor();
+      await page.getByText('Remembered in Keep', { exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Edit memory', exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Welcome to Acme', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Get 60-second briefing', exact: true }).waitFor();
       await page.getByRole('button', { name: 'Resume in sidebar', exact: true }).waitFor();
       await Promise.all([
         page.waitForResponse(res => res.url().endsWith('/coach/refresh') && res.status() === 200),
