@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAtlassianGrants, useIntegrationChanges } from '@/features/integrations/queries';
 import type { IntegrationCollaborators } from '@/lib/integrations';
 import { accountProtocolSchema, type AccountProtocol } from '@tulipfarm/atlassian/account-contracts';
@@ -7,9 +7,18 @@ import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import { Checkbox } from '@tulipfarm/sprout/checkbox';
 import { Label } from '@tulipfarm/sprout/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
+import { SearchField } from '@tulipfarm/sprout/search-field';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from '@tulipfarm/sprout/select';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Spinner } from '@tulipfarm/sprout/spinner';
+import { AudienceAvatar, AudiencePicker, GeneralAccess, type AudienceOption } from '@/components/sharing';
 import { atlassianApi, atlassianError, rejected, type Account, type AccountList, type Grants } from '@/lib/atlassian';
 import { accountConnectionState } from '@/features/integrations/connection-state';
 
@@ -367,23 +376,94 @@ function BusinessGrants({
       lock.current = false;
     }
   }
-  function toggle(key: 'memberIds' | 'teamIds', id: string, checked: boolean) {
-    if (draft) setDraft({ ...draft, [key]: checked ? [...draft[key], id] : draft[key].filter(value => value !== id) });
-  }
-  function toggleManager(key: 'memberIds' | 'teamIds', id: string, checked: boolean) {
+  const [filterQuery, setFilterQuery] = useState('');
+  const removeValue = '__remove__';
+
+  function addRecipient(option: AudienceOption) {
     if (!draft) return;
+    if (option.kind === 'team') {
+      if (!draft.teamIds.includes(option.id)) setDraft({ ...draft, teamIds: [...draft.teamIds, option.id] });
+      return;
+    }
+    if (!draft.memberIds.includes(option.id)) setDraft({ ...draft, memberIds: [...draft.memberIds, option.id] });
+  }
+
+  function updateRecipient(kind: 'member' | 'team', id: string, role: string) {
+    if (!draft) return;
+    const key = kind === 'team' ? 'teamIds' : 'memberIds';
     const managers = draft.managers ?? { memberIds: [], teamIds: [] };
+    if (role === removeValue) {
+      setDraft({
+        ...draft,
+        [key]: draft[key].filter(value => value !== id),
+        managers: { ...managers, [key]: managers[key].filter(value => value !== id) },
+      });
+      return;
+    }
+    const nextUse = draft[key].includes(id) ? draft[key] : [...draft[key], id];
+    const nextManagers =
+      role === 'manage'
+        ? managers[key].includes(id)
+          ? managers[key]
+          : [...managers[key], id]
+        : managers[key].filter(value => value !== id);
     setDraft({
       ...draft,
-      managers: { ...managers, [key]: checked ? [...managers[key], id] : managers[key].filter(value => value !== id) },
+      [key]: nextUse,
+      managers: { ...managers, [key]: nextManagers },
     });
   }
+
+  const activeRows = useMemo(() => {
+    if (!draft) return [];
+    const managerMembers = new Set(draft.managers?.memberIds ?? []);
+    const managerTeams = new Set(draft.managers?.teamIds ?? []);
+    const memberIds = new Set([...draft.memberIds, ...managerMembers]);
+    const teamIds = new Set([...draft.teamIds, ...managerTeams]);
+    const memberMap = new Map(governance.members.map(member => [member.id, member]));
+    const teamMap = new Map(governance.teams.map(team => [team.id, team]));
+    return [
+      ...[...teamIds].map(id => ({
+        key: `team:${id}`,
+        kind: 'team' as const,
+        id,
+        label: teamMap.get(id)?.name ?? 'A team',
+        subtitle: 'Team',
+        role: managerTeams.has(id) ? ('manage' as const) : ('use' as const),
+      })),
+      ...[...memberIds].map(id => ({
+        key: `person:${id}`,
+        kind: 'member' as const,
+        id,
+        label: memberMap.get(id)?.name ?? 'A member',
+        subtitle: 'Person',
+        role: managerMembers.has(id) ? ('manage' as const) : ('use' as const),
+      })),
+    ];
+  }, [draft, governance.members, governance.teams]);
+
+  const pickerOptions = useMemo<AudienceOption[]>(() => {
+    const activeKeys = new Set(activeRows.map(row => row.key));
+    return [
+      ...governance.teams
+        .filter(team => !activeKeys.has(`team:${team.id}`))
+        .map(team => ({ key: `team:${team.id}`, id: team.id, kind: 'team' as const, label: team.name })),
+      ...governance.members
+        .filter(member => !activeKeys.has(`person:${member.id}`))
+        .map(member => ({ key: `person:${member.id}`, id: member.id, kind: 'person' as const, label: member.name })),
+    ];
+  }, [activeRows, governance.members, governance.teams]);
+
+  const visibleRows = useMemo(() => {
+    const needle = filterQuery.trim().toLowerCase();
+    if (!needle) return activeRows;
+    return activeRows.filter(
+      row => row.label.toLowerCase().includes(needle) || row.subtitle.toLowerCase().includes(needle),
+    );
+  }, [activeRows, filterQuery]);
+
   return (
-    <section className="space-y-3 border-t border-border pt-4" aria-label="Business account use grants">
-      <h4 className="font-medium">Explicit use grants</h4>
-      <p className="text-muted-foreground">
-        Select every member or team allowed to use this business account, including admins. Saving replaces both lists.
-      </p>
+    <section className="space-y-4 border-t border-border pt-4" aria-label="Business account use grants">
       {status === 'loading' && (
         <p role="status" className="sr-only">
           Loading use grants…
@@ -397,50 +477,70 @@ function BusinessGrants({
         </StatePanel>
       )}
       {draft && (
-        <fieldset disabled={status !== 'ready' || conflict} className="grid gap-4 sm:grid-cols-2">
+        <fieldset disabled={status !== 'ready' || conflict} className="space-y-5">
           <legend className="sr-only">Members and teams with use access</legend>
+          {pickerOptions.length > 0 && (
+            <AudiencePicker
+              workspaceId={workspaceId}
+              options={pickerOptions}
+              onSelect={addRecipient}
+              disabled={status !== 'ready' || conflict}
+            />
+          )}
           <div className="space-y-3">
-            <p className="font-medium">Members</p>
-            {governance.members.map(member => (
-              <div key={member.id} className="space-y-2">
-                <Label>
-                  <Checkbox
-                    checked={draft.memberIds.includes(member.id)}
-                    onCheckedChange={checked => toggle('memberIds', member.id, checked === true)}
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-sm font-medium">People with access</h4>
+              {activeRows.length > 5 && (
+                <div className="w-48">
+                  <SearchField
+                    label="Filter people with access"
+                    placeholder="Filter"
+                    value={filterQuery}
+                    onChange={setFilterQuery}
                   />
-                  Allow {member.name} to use account
-                </Label>
-                <Label>
-                  <Checkbox
-                    checked={draft.managers?.memberIds.includes(member.id) ?? false}
-                    onCheckedChange={checked => toggleManager('memberIds', member.id, checked === true)}
-                  />
-                  Allow {member.name} to manage and share
-                </Label>
-              </div>
-            ))}
+                </div>
+              )}
+            </div>
+            {visibleRows.length > 0 ? (
+              <ul className="space-y-1">
+                {visibleRows.map(row => (
+                  <li key={row.key} className="flex items-center justify-between gap-3 py-1.5">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <AudienceAvatar kind={row.kind === 'team' ? 'team' : 'person'} id={row.id} name={row.label} />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">{row.label}</p>
+                        <p className="truncate text-xs text-muted-foreground">{row.subtitle}</p>
+                      </div>
+                    </div>
+                    <div className="shrink-0">
+                      <Select
+                        value={row.role}
+                        disabled={status !== 'ready' || conflict}
+                        onValueChange={next => {
+                          if (next) updateRecipient(row.kind, row.id, next);
+                        }}
+                      >
+                        <SelectTrigger size="sm" aria-label={`Access for ${row.label}`}>
+                          <SelectValue>{row.role === 'manage' ? 'Can manage' : 'Can use'}</SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="use">Can use</SelectItem>
+                          <SelectItem value="manage">Can manage</SelectItem>
+                          <SelectSeparator />
+                          <SelectItem value={removeValue}>Remove access</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {activeRows.length > 0 ? 'No people or teams match your filter.' : 'No people or teams added yet.'}
+              </p>
+            )}
           </div>
-          <div className="space-y-3">
-            <p className="font-medium">Teams</p>
-            {governance.teams.map(team => (
-              <div key={team.id} className="space-y-2">
-                <Label>
-                  <Checkbox
-                    checked={draft.teamIds.includes(team.id)}
-                    onCheckedChange={checked => toggle('teamIds', team.id, checked === true)}
-                  />
-                  Allow {team.name} to use account
-                </Label>
-                <Label>
-                  <Checkbox
-                    checked={draft.managers?.teamIds.includes(team.id) ?? false}
-                    onCheckedChange={checked => toggleManager('teamIds', team.id, checked === true)}
-                  />
-                  Allow {team.name} to manage and share
-                </Label>
-              </div>
-            ))}
-          </div>
+          <GeneralAccess restrictedDescription="Only people and teams with access can use this business account" />
         </fieldset>
       )}
       {conflict && (

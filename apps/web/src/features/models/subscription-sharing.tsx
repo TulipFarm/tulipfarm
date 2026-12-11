@@ -9,17 +9,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@tulipfarm/sprout/dialog';
-import { Label } from '@tulipfarm/sprout/label';
-import { RadioGroup, RadioGroupItem } from '@tulipfarm/sprout/radio-group';
 import { Switch } from '@tulipfarm/sprout/switch';
 import { planModelFamilyId, planVendors } from '@tulipfarm/config/plan-models';
 import { z } from 'zod';
+import { GrantsEditor, granteeKey, type People, type RoleOptions } from '@/components/sharing';
 import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { useFeatureChanges, useFeatureRead, useFeatureScope } from '@/lib/query';
 import { useOwnMembership } from '@/features/governance/queries';
 import type { SecretGrant } from '@/features/secrets/contracts';
-import { GrantsEditor, granteeKey, type People, type RoleOptions } from '@/features/secrets/grants-editor';
 import { useMemberDirectory } from '@/features/secrets/queries';
 import { TableRequestError } from '@/features/tables/request-state';
 import { ModelLogo } from './model-logo';
@@ -84,10 +82,8 @@ function subscriptionsApi(workspaceId: string) {
 
 const planRoles = {
   use: { label: 'Can use', hint: 'Pick its models in chat' },
-  manage: { label: 'Can use and share', hint: 'Also choose who can use it' },
+  manage: { label: 'Can manage', hint: 'Also choose who can use it' },
 } as const satisfies RoleOptions;
-
-type Reach = 'private' | 'workspace' | 'specific';
 
 export function usePeople(workspaceId: string): People {
   const scope = useFeatureScope();
@@ -185,30 +181,16 @@ export function ShareDialog({
   const { api } = useSubscriptions(workspaceId);
   const { change } = useFeatureChanges();
   const before = subscription.grants ?? [];
-  const [reach, setReach] = useState<Reach>(() =>
-    !before.length ? 'private' : before.some(grant => grant.grantee.kind === 'workspace') ? 'workspace' : 'specific',
-  );
-  const [chosen, setChosen] = useState<SecretGrant[]>(() => before.filter(grant => grant.grantee.kind !== 'workspace'));
+  const [grants, setGrants] = useState<SecretGrant[]>(before);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const provider = providerLabels[subscription.provider];
-  const grants: SecretGrant[] =
-    reach === 'private'
-      ? []
-      : reach === 'workspace'
-        ? [{ grantee: { kind: 'workspace' }, role: 'use' }, ...chosen.filter(grant => grant.role === 'manage')]
-        : chosen;
   const signature = (list: SecretGrant[]) =>
     list
       .map(grant => `${granteeKey(grant)}:${grant.role}`)
       .sort()
       .join();
   const unchanged = signature(before) === signature(grants);
-  const empty = reach === 'specific' && !chosen.length;
-  const nobodyElse =
-    !people.teams.length && people.members.every(member => member.id === subscription.ownerMembershipId);
-  const owner =
-    subscription.ownerMembershipId === people.you ? 'Only you' : `Only ${people.name(subscription.ownerMembershipId)}`;
   async function save() {
     if (unchanged) return close();
     setSending(true);
@@ -223,64 +205,31 @@ export function ShareDialog({
       setSending(false);
     }
   }
-  const options: { value: Reach; label: string }[] = [
-    { value: 'private', label: owner },
-    { value: 'workspace', label: 'Everyone in the workspace' },
-    { value: 'specific', label: 'Specific people or teams' },
-  ];
   return (
     <Dialog open onOpenChange={open => !open && close()}>
       <DialogContent size="form">
         <DialogHeader>
-          <DialogTitle>Who can use this {provider} plan?</DialogTitle>
-          <DialogDescription>Anyone you add can pick its models in chat but can’t see its sign-in.</DialogDescription>
+          <DialogTitle>Share {provider} plan</DialogTitle>
+          <DialogDescription>
+            Anyone with access can pick its models in chat but can’t see its sign-in.
+          </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
-          <RadioGroup
-            aria-label="Who can use this plan"
-            value={reach}
+          <GrantsEditor
+            workspaceId={workspaceId}
+            value={grants}
+            owner={subscription.ownerMembershipId}
+            people={people}
             disabled={sending}
-            onValueChange={value => {
+            roles={planRoles}
+            onChange={next => {
               setError(null);
-              setReach(value as Reach);
+              setGrants(next);
             }}
-          >
-            <div className="grid gap-3">
-              {options.map(option => (
-                <div key={option.value} className="flex items-center gap-3">
-                  <RadioGroupItem id={`share-${subscription.connectionId}-${option.value}`} value={option.value} />
-                  <Label htmlFor={`share-${subscription.connectionId}-${option.value}`}>{option.label}</Label>
-                </div>
-              ))}
-            </div>
-          </RadioGroup>
-          {reach === 'specific' && (
-            <div className="grid gap-2 pl-7">
-              <GrantsEditor
-                value={chosen}
-                owner={subscription.ownerMembershipId}
-                people={people}
-                disabled={sending}
-                roles={planRoles}
-                description=""
-                everyone={false}
-                showOwner={false}
-                addLabel="Add people or teams"
-                onChange={next => {
-                  setError(null);
-                  setChosen(next);
-                }}
-              />
-              {empty && (
-                <p className="text-sm text-muted-foreground">
-                  {nobodyElse ? 'No one else is in this workspace yet.' : 'Add at least one person or team.'}
-                </p>
-              )}
-            </div>
-          )}
-          {reach !== 'private' && (
-            <p className="text-sm text-muted-foreground">
-              {provider} may limit accounts that are shared, and everyone you add uses this plan’s limits.
+          />
+          {grants.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {provider} may limit accounts that are shared, and everyone with access uses this plan’s limits.
             </p>
           )}
           {error && (
@@ -293,7 +242,7 @@ export function ShareDialog({
           <Button variant="ghost" disabled={sending} onClick={close}>
             {asking ? 'Not now' : 'Cancel'}
           </Button>
-          <Button disabled={sending || empty || (!asking && unchanged)} aria-busy={sending} onClick={() => void save()}>
+          <Button disabled={sending || (!asking && unchanged)} aria-busy={sending} onClick={() => void save()}>
             {sending ? 'Saving…' : 'Save'}
           </Button>
         </DialogFooter>

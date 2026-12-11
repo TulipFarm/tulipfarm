@@ -4,8 +4,8 @@ import { Button } from '@tulipfarm/sprout/button';
 import { Checkbox } from '@tulipfarm/sprout/checkbox';
 import { Label } from '@tulipfarm/sprout/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
-import { SearchField } from '@tulipfarm/sprout/search-field';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { ReadersPicker } from '@/components/sharing';
 import { useFeatureRead, useFeatureScope } from '@/lib/query';
 import {
   AtlassianKnowledgeError,
@@ -155,7 +155,6 @@ export function AtlassianSelectionForm({
   const [selected, setSelected] = useState<AtlassianTargetChoice[]>([]);
   const [shared, setShared] = useState(false);
   const [memberIds, setMemberIds] = useState<string[]>([]);
-  const [search, setSearch] = useState('');
   const [attempted, setAttempted] = useState(false);
   const scope = useFeatureScope();
   const sites = useFeatureRead({
@@ -192,9 +191,6 @@ export function AtlassianSelectionForm({
     members.state.kind === 'ready'
       ? members.state.data.members.filter(member => scope.kind !== 'workspace' || member.id !== scope.membershipId)
       : [];
-  const visible = candidates.filter(member =>
-    `${member.name} ${member.email}`.toLowerCase().includes(search.toLowerCase()),
-  );
   const audienceReady =
     !shared ||
     (members.state.kind === 'ready' &&
@@ -392,44 +388,12 @@ export function AtlassianSelectionForm({
             {shared && (
               <ReadResult state={members.state} retry={members.refresh} label="workspace members">
                 {() => (
-                  <div className="space-y-3">
-                    <SearchField label="Find source readers" value={search} onChange={setSearch} />
-                    {!candidates.length ? (
-                      <p>No other current workspace members are available.</p>
-                    ) : !visible.length ? (
-                      <StatePanel
-                        kind="empty"
-                        heading="h3"
-                        title="No members match"
-                        description="Try another name or email."
-                      >
-                        <Button variant="outline" onClick={() => setSearch('')}>
-                          Clear member search
-                        </Button>
-                      </StatePanel>
-                    ) : (
-                      <ul className="max-h-64 space-y-3 overflow-y-auto p-3">
-                        {visible.map(member => (
-                          <li key={member.id} className="flex items-center gap-3">
-                            <Checkbox
-                              id={`atlassian-member-${member.id}`}
-                              checked={memberIds.includes(member.id)}
-                              disabled={!memberIds.includes(member.id) && memberIds.length >= 100}
-                              onCheckedChange={checked =>
-                                setMemberIds(ids =>
-                                  checked ? [...ids, member.id] : ids.filter(id => id !== member.id),
-                                )
-                              }
-                            />
-                            <Label htmlFor={`atlassian-member-${member.id}`}>
-                              {member.name || member.email} ({member.email})
-                            </Label>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    <p className="text-sm text-muted-foreground">{memberIds.length} readers selected, plus you.</p>
-                  </div>
+                  <ReadersPicker
+                    workspaceId={scope.kind === 'workspace' ? scope.workspaceId : 'default'}
+                    candidates={candidates}
+                    selectedIds={memberIds}
+                    onChange={setMemberIds}
+                  />
                 )}
               </ReadResult>
             )}

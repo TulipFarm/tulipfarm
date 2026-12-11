@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   fileRoleSchema,
   type FileDirectory,
@@ -17,19 +17,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@tulipfarm/sprout/dialog';
-import { Label } from '@tulipfarm/sprout/label';
 import { RefreshingIndicator } from '@/components/read-feedback';
+import { SearchField } from '@tulipfarm/sprout/search-field';
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from '@tulipfarm/sprout/select';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { AudienceAvatar, AudiencePicker, GeneralAccess, type AudienceOption } from '@/components/sharing';
 import { failedWrite } from '@/features/tables/request-state';
 import { useFeatureRead } from '@/lib/query';
 import { fileKeys, fileUrl, roleLabels, useFilesChanges, type FilesApi, type FileSummary } from './api';
@@ -190,6 +190,7 @@ export function SharingDialog({
           />
         )}
         <Access
+          workspaceSlug={workspaceSlug}
           item={item}
           snapshot={sharing.state.data}
           directory={directory.state.data}
@@ -287,7 +288,11 @@ function Invitation({
   );
 }
 
+const filterThreshold = 5;
+const removeValue = '__remove__';
+
 function Access({
+  workspaceSlug,
   item,
   snapshot,
   directory,
@@ -295,6 +300,7 @@ function Access({
   pending,
   save,
 }: {
+  workspaceSlug: string;
   item: Item;
   snapshot: FileSharingSnapshot;
   directory: FileDirectory;
@@ -303,170 +309,169 @@ function Access({
   save: (subject: FileSubject, role: FileRole | null, done: string) => void;
 }) {
   const busy = pending !== null;
-  const taken = new Set(snapshot.directGrants.map(grant => key(grant.subject)));
-  taken.add(key({ kind: 'individual', id: snapshot.creator.membershipId }));
-  const people = directory.members.filter(member => !taken.has(key({ kind: 'individual', id: member.membershipId })));
-  const teams = directory.teams.filter(team => !taken.has(key({ kind: 'team', id: team.id })));
-  const [adding, setAdding] = useState('');
-  const [role, setRole] = useState<FileRole>('viewer');
+  const [filterQuery, setFilterQuery] = useState('');
+
+  const pickerOptions = useMemo<AudienceOption[]>(() => {
+    const taken = new Set(snapshot.directGrants.map(grant => key(grant.subject)));
+    taken.add(key({ kind: 'individual', id: snapshot.creator.membershipId }));
+    const teamOptions: AudienceOption[] = directory.teams
+      .filter(team => !taken.has(key({ kind: 'team', id: team.id })))
+      .map(team => ({
+        key: `team:${team.id}`,
+        id: team.id,
+        kind: 'team',
+        label: team.name,
+      }));
+    const memberOptions: AudienceOption[] = directory.members
+      .filter(member => !taken.has(key({ kind: 'individual', id: member.membershipId })))
+      .map(member => ({
+        key: `person:${member.membershipId}`,
+        id: member.membershipId,
+        kind: 'person',
+        label: member.name,
+        subtitle: member.email ?? undefined,
+      }));
+    return [...teamOptions, ...memberOptions];
+  }, [directory.members, directory.teams, snapshot.creator.membershipId, snapshot.directGrants]);
+
+  const directRows = useMemo(() => {
+    const teamMap = new Map(directory.teams.map(team => [team.id, team.name]));
+    return snapshot.directGrants.map(grant => {
+      if (grant.subject.kind === 'team') {
+        const name = teamMap.get(grant.subject.id) ?? 'Removed team';
+        return { key: key(grant.subject), name, subtitle: 'Team', grant };
+      }
+      const name = names.person(grant.subject.id) ?? 'Workspace member';
+      const email = names.email(grant.subject.id);
+      return { key: key(grant.subject), name, subtitle: email || 'Person', grant };
+    });
+  }, [directory.teams, names, snapshot.directGrants]);
+
+  const visibleDirectRows = useMemo(() => {
+    const needle = filterQuery.trim().toLowerCase();
+    if (!needle) return directRows;
+    return directRows.filter(
+      row => row.name.toLowerCase().includes(needle) || row.subtitle.toLowerCase().includes(needle),
+    );
+  }, [directRows, filterQuery]);
+
   const groups = snapshot.inherited.reduce<FileSharingContribution[][]>((all, entry) => {
     if (entry.kind === 'ownership') all.push([entry]);
     else all.at(-1)?.push(entry);
     return all;
   }, []);
-  const audience = snapshot.effectiveAudience.map(member => names.person(member.membershipId) ?? 'Workspace member');
-  const subjectFrom = (value: string): FileSubject | null => {
-    const [kind, id] = value.split(':');
-    return (kind === 'individual' || kind === 'team') && id ? { kind, id } : null;
-  };
+
+  const ownerEmail = names.email(snapshot.creator.membershipId);
 
   return (
-    <>
-      <section aria-labelledby="direct-access" className="space-y-2">
-        <h3 id="direct-access" className="text-sm font-medium text-foreground">
-          Access to this {item.kind}
-        </h3>
-        <ul className="divide-y rounded-lg border">
-          <li className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
-            <span className="min-w-0 truncate text-sm text-foreground">
-              {names.person(snapshot.creator.membershipId)}
-            </span>
-            <span className="text-sm text-muted-foreground">Owner</span>
+    <div className="space-y-5">
+      {pickerOptions.length > 0 && (
+        <AudiencePicker
+          workspaceId={workspaceSlug}
+          options={pickerOptions}
+          onSelect={option => {
+            const subject: FileSubject =
+              option.kind === 'team' ? { kind: 'team', id: option.id } : { kind: 'individual', id: option.id };
+            save(subject, 'viewer', `Shared with ${option.label}.`);
+          }}
+          disabled={busy}
+        />
+      )}
+
+      <section aria-labelledby="direct-access" className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 id="direct-access" className="text-sm font-medium text-foreground">
+            People with access
+          </h3>
+          {directRows.length > filterThreshold && (
+            <div className="w-48">
+              <SearchField
+                label="Filter people with access"
+                placeholder="Filter"
+                value={filterQuery}
+                onChange={setFilterQuery}
+              />
+            </div>
+          )}
+        </div>
+        <ul className="space-y-1">
+          <li className="flex min-w-0 items-center justify-between gap-3 py-1.5">
+            <div className="flex min-w-0 items-center gap-3">
+              <AudienceAvatar
+                kind="person"
+                id={snapshot.creator.membershipId ?? 'owner'}
+                name={names.person(snapshot.creator.membershipId) ?? 'Owner'}
+              />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-foreground">
+                  {names.person(snapshot.creator.membershipId)}
+                </p>
+                {ownerEmail && <p className="truncate text-xs text-muted-foreground">{ownerEmail}</p>}
+              </div>
+            </div>
+            <span className="shrink-0 text-sm text-muted-foreground">Owner</span>
           </li>
-          {snapshot.directGrants.map(grant => {
-            const label = names.subject(grant.subject);
-            return (
-              <li key={key(grant.subject)} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
-                <span className="min-w-0 flex-1 basis-40 truncate text-sm text-foreground" title={label}>
-                  {label}
-                </span>
-                <div className="flex items-center gap-2">
-                  <Select
-                    value={grant.role}
-                    disabled={busy}
-                    onValueChange={value => {
-                      if (!value) return;
-                      const next = fileRoleSchema.parse(value);
-                      save(grant.subject, next, `${label} can now ${abilities[next]}.`);
-                    }}
-                  >
-                    <SelectTrigger size="sm" aria-label={`Access for ${label}`}>
-                      <SelectValue>{roleLabels[grant.role]}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {fileRoleSchema.options.map(option => (
-                        <SelectItem key={option} value={option}>
-                          {roleLabels[option]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    aria-label={`Remove access for ${label}`}
-                    onClick={() => save(grant.subject, null, `Removed access for ${label}.`)}
-                  >
-                    Remove
-                  </Button>
+          {visibleDirectRows.map(row => (
+            <li key={row.key} className="flex min-w-0 items-center justify-between gap-3 py-1.5">
+              <div className="flex min-w-0 items-center gap-3">
+                <AudienceAvatar
+                  kind={row.grant.subject.kind === 'team' ? 'team' : 'person'}
+                  id={row.grant.subject.id}
+                  name={row.name}
+                />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-foreground" title={row.name}>
+                    {row.name}
+                  </p>
+                  <p className="truncate text-xs text-muted-foreground">{row.subtitle}</p>
                 </div>
-              </li>
-            );
-          })}
+              </div>
+              <div className="shrink-0">
+                <Select<string>
+                  value={row.grant.role}
+                  disabled={busy}
+                  onValueChange={value => {
+                    if (!value) return;
+                    if (value === removeValue) {
+                      save(row.grant.subject, null, `Removed access for ${row.name}.`);
+                      return;
+                    }
+                    const next = fileRoleSchema.parse(value);
+                    save(row.grant.subject, next, `${row.name} can now ${abilities[next]}.`);
+                  }}
+                >
+                  <SelectTrigger size="sm" aria-label={`Access for ${row.name}`}>
+                    <SelectValue>{roleLabels[row.grant.role]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {fileRoleSchema.options.map(option => (
+                      <SelectItem key={option} value={option}>
+                        {roleLabels[option]}
+                      </SelectItem>
+                    ))}
+                    <SelectSeparator />
+                    <SelectItem value={removeValue}>Remove access</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </li>
+          ))}
         </ul>
-        {people.length + teams.length > 0 ? (
-          <form
-            aria-label="Add people or teams"
-            className="flex flex-wrap items-end gap-2 pt-2"
-            onSubmit={event => {
-              event.preventDefault();
-              const subject = subjectFrom(adding);
-              if (!subject || busy) return;
-              setAdding('');
-              save(subject, role, `Shared with ${names.subject(subject)}.`);
-            }}
-          >
-            <div className="min-w-0 flex-1 basis-48 space-y-1.5">
-              <Label htmlFor="share-subject">Person or team</Label>
-              <Select value={adding || null} disabled={busy} onValueChange={value => setAdding(value ?? '')}>
-                <SelectTrigger id="share-subject" width="full">
-                  <SelectValue>
-                    {(() => {
-                      const subject = adding ? subjectFrom(adding) : null;
-                      return subject ? names.subject(subject) : 'Choose a person or team';
-                    })()}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {people.length > 0 && (
-                    <SelectGroup>
-                      <SelectLabel>People</SelectLabel>
-                      {people.map(member => (
-                        <SelectItem
-                          key={member.membershipId}
-                          value={key({ kind: 'individual', id: member.membershipId })}
-                        >
-                          {member.email ? `${member.name} (${member.email})` : member.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  )}
-                  {teams.length > 0 && (
-                    <SelectGroup>
-                      <SelectLabel>Teams</SelectLabel>
-                      {teams.map(team => (
-                        <SelectItem key={team.id} value={key({ kind: 'team', id: team.id })}>
-                          {team.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="share-role">Access</Label>
-              <Select
-                value={role}
-                disabled={busy}
-                onValueChange={value => {
-                  if (value) setRole(fileRoleSchema.parse(value));
-                }}
-              >
-                <SelectTrigger id="share-role">
-                  <SelectValue>{roleLabels[role]}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {fileRoleSchema.options.map(option => (
-                    <SelectItem key={option} value={option}>
-                      {roleLabels[option]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <Button type="submit" variant="outline" disabled={busy || !adding}>
-              Share
-            </Button>
-          </form>
-        ) : (
-          <p className="text-sm text-muted-foreground">Everyone in the workspace already has direct access.</p>
+        {directRows.length > 0 && visibleDirectRows.length === 0 && (
+          <p className="text-sm text-muted-foreground">No people or teams match your filter.</p>
         )}
       </section>
+
       {groups.length > 0 && (
         <section aria-labelledby="inherited-access" className="space-y-2">
           <h3 id="inherited-access" className="text-sm font-medium text-foreground">
             Inherited from folders
           </h3>
-          <p className="text-sm text-muted-foreground">
-            Folder access applies to everything inside. Change it on the folder it comes from; it can’t be removed here.
-          </p>
           {groups.map((group, index) => {
             const source = group[0]?.source;
             return (
               <div key={source?.kind === 'readable' ? source.id : `restricted-${index}`} className="rounded-lg border">
-                <p className="truncate border-b px-3 py-2 text-sm text-foreground">
+                <p className="truncate border-b px-3 py-2 text-xs font-medium text-muted-foreground">
                   {source?.kind === 'readable' ? `From “${source.name}”` : 'From a folder you can’t open'}
                 </p>
                 <ul className="divide-y">
@@ -483,7 +488,7 @@ function Access({
                         <span className="min-w-0 truncate text-sm text-foreground" title={label}>
                           {label}
                         </span>
-                        <span className="shrink-0 text-sm text-muted-foreground">
+                        <span className="shrink-0 text-xs text-muted-foreground">
                           {entry.kind === 'ownership' ? 'Folder owner' : roleLabels[entry.grant.role]}
                         </span>
                       </li>
@@ -495,10 +500,8 @@ function Access({
           })}
         </section>
       )}
-      <p className="text-sm text-muted-foreground">
-        {audience.length === 1 ? 'Only 1 person can open this' : `${audience.length} people can open this`}, counting
-        teams and folders: {audience.join(', ')}.
-      </p>
-    </>
+
+      <GeneralAccess restrictedDescription={`Only people and teams with access can open this ${item.kind}`} />
+    </div>
   );
 }
