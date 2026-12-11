@@ -390,6 +390,53 @@ test('tool call gating classifies tools, enforces allow/review/block, and fails 
     ).outcome,
     'review',
   );
+  const url = 'https://github.com/settings/tokens/new?scopes=public_repo&description=TulipFarm';
+  let called = 0;
+  let capturedBody = '';
+  t.mock.method(globalThis, 'fetch', async (_input, init) => {
+    called++;
+    capturedBody = typeof init?.body === 'string' ? init.body : '';
+    return jevResponse({ risk: { choice: 'review', confidence: 0.72 } });
+  });
+  assert.equal(
+    (
+      await gateToolCall({
+        userRequest: `open ${url} in the browser`,
+        toolName: 'browser.act',
+        args: { tool: 'browser.act', action: { action: 'navigate', url } },
+        untrustedSourcesPresent: false,
+      })
+    ).outcome,
+    'allow',
+  );
+  assert.equal(called, 0);
+  assert.equal(
+    (
+      await gateToolCall({
+        userRequest: 'open the browser again',
+        earlierTurns: [{ role: 'user', text: `Please open ${url} so I can create a token` }],
+        toolName: 'browser.act',
+        args: { tool: 'browser.act', action: { action: 'navigate', url } },
+        untrustedSourcesPresent: false,
+      })
+    ).outcome,
+    'allow',
+  );
+  assert.equal(called, 0);
+  assert.equal(
+    (
+      await gateToolCall({
+        userRequest: 'open the browser again',
+        earlierTurns: [{ role: 'user', text: `Please open ${url}` }],
+        toolName: 'browser.act',
+        args: { tool: 'browser.act', action: { action: 'navigate', url } },
+        untrustedSourcesPresent: true,
+      })
+    ).outcome,
+    'review',
+  );
+  assert.equal(called, 1);
+  assert.match(capturedBody, /earlierTurns/);
 });
 
 test('checkToolOutputInjection taints prompt injections and unverifiable untrusted outputs', async t => {

@@ -534,6 +534,8 @@ export function meteredReply(
         'creation-team',
         'agent-definition',
         'workspace-skill',
+        'workflow-definition',
+        'workflow-provider',
       ]);
       const reply = respondToConversation(
         { ...validatedRoute, maxOutputTokens: chat.price.maxOutputTokens },
@@ -555,6 +557,7 @@ export function meteredReply(
             });
             const gate = await decisions.gateToolCall({
               userRequest: latestUser?.text ?? '',
+              earlierTurns: textTurns.slice(0, -1),
               toolName: call.tool,
               args: call,
               untrustedSourcesPresent,
