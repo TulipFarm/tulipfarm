@@ -215,6 +215,7 @@ test('missingKeys "skip" leaves models out, moves the default and drops skipped 
   const planOnly = loadModelCatalog({ TULIPFARM_ALLOW_PLAN_ONLY_MODELS: 'true' });
   assert.equal(planOnly.models.length, 0);
   assert.equal(planOnly.defaultModel.id, 'copilot-gpt-4--1');
+  assert.equal(servedModelBundle(planOnly).bundle.models.length, 0);
   const onlyHidden = {
     ...anthropic,
     MODEL_CATALOG_FILE: file(

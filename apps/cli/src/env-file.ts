@@ -3,8 +3,8 @@ import type { DetectedLocalServer } from './types.ts';
 
 export const MANAGED_SECRET_KEYS = [
   'POSTGRES_PASSWORD',
-  'GARAGE_RPC_SECRET',
-  'GARAGE_ADMIN_TOKEN',
+  'OBJECT_STORAGE_ACCESS_KEY_ID',
+  'OBJECT_STORAGE_SECRET_ACCESS_KEY',
   'BETTER_AUTH_SECRET',
   'APP_SECRET_KEY',
   'WORKSPACE_SECRET_KEY',
@@ -20,8 +20,8 @@ export function maskSecret(value: string): string {
 export function generateSecrets(): Record<(typeof MANAGED_SECRET_KEYS)[number], string> {
   return {
     POSTGRES_PASSWORD: randomBytes(24).toString('hex'),
-    GARAGE_RPC_SECRET: randomBytes(32).toString('hex'),
-    GARAGE_ADMIN_TOKEN: randomBytes(32).toString('base64url'),
+    OBJECT_STORAGE_ACCESS_KEY_ID: `tf_${randomBytes(12).toString('hex')}`,
+    OBJECT_STORAGE_SECRET_ACCESS_KEY: randomBytes(24).toString('hex'),
     BETTER_AUTH_SECRET: randomBytes(32).toString('base64url'),
     APP_SECRET_KEY: randomBytes(32).toString('base64url'),
     WORKSPACE_SECRET_KEY: randomBytes(32).toString('base64url'),

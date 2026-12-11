@@ -36,7 +36,7 @@ export function buildComposeArgs(
   const args = [
     'compose',
     '-p',
-    'tulipfarm',
+    'tulipfarm-self-host',
     '-f',
     join(tulipfarmHome, 'compose.yaml'),
     '-f',
