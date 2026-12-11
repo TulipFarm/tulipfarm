@@ -96,12 +96,25 @@ export type CoachChoice = z.infer<typeof coachChoiceSchema>;
 export const coachCardCategorySchema = z.enum(['attention', 'suggestion', 'graduation', 'system']);
 export type CoachCardCategory = z.infer<typeof coachCardCategorySchema>;
 
+export const coachBundleStepSchema = z.strictObject({
+  kind: z.enum(['source', 'table', 'agent', 'workflow', 'destination']),
+  label: z.string().trim().min(1).max(40),
+  brand: coachBrandSchema.optional(),
+});
+export type CoachBundleStep = z.infer<typeof coachBundleStepSchema>;
+
+export const coachBundleSchema = z.strictObject({
+  steps: z.array(coachBundleStepSchema).min(2).max(5),
+});
+export type CoachBundle = z.infer<typeof coachBundleSchema>;
+
 export const coachCardSchema = z.strictObject({
   id: z.string().min(1).max(100),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   kind: z.enum(['action', 'question']),
   category: coachCardCategorySchema.optional(),
   evidence: z.string().trim().min(1).max(120).optional(),
+  bundle: coachBundleSchema.optional(),
   title: z.string().trim().min(1).max(120),
   description: z.string().trim().min(1).max(220),
   visual: coachVisualSchema,

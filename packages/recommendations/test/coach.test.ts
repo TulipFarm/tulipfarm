@@ -682,3 +682,54 @@ test('chat-to-automation graduation clusters recurring private prompts across ch
   );
   assert.ok(!alreadyAutomated.cards.some(card => card.category === 'graduation'));
 });
+
+test('bundled mini-systems synthesize direction-matched multi-asset stacks and skip covered stacks', () => {
+  const engState = synthesizeCoachState(
+    baseInput({
+      hasGitHub: true,
+      hasSlack: true,
+      hasKnowledge: true,
+      hasTeammates: true,
+      memoryText: '- Primary focus: Engineering, GitHub PRs, and release ops',
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+    }),
+  );
+  const engSystem = engState.cards.find(card => card.id === 'system-engineering-release');
+  assert.ok(engSystem);
+  assert.equal(engSystem.category, 'system');
+  assert.equal(engSystem.ctaLabel, 'Build system');
+  assert.equal(engSystem.bundle?.steps.length, 4);
+  assert.equal(engSystem.bundle?.steps[0]?.brand, 'github');
+  assert.equal(engSystem.bundle?.steps[3]?.brand, 'slack');
+  assert.equal(engSystem.action?.kind, 'prompt');
+
+  const coveredEngState = synthesizeCoachState(
+    baseInput({
+      hasGitHub: true,
+      hasSlack: true,
+      hasKnowledge: true,
+      hasTeammates: true,
+      memoryText: '- Primary focus: Engineering, GitHub PRs, and release ops',
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+      tables: [{ id: '11111111-1111-4111-8111-111111111111', name: 'Release Tracker' }],
+      workflows: [{ id: '22222222-2222-4222-8222-222222222222', name: 'Weekly Release Notes Digest' }],
+    }),
+  );
+  assert.ok(!coveredEngState.cards.some(card => card.id === 'system-engineering-release'));
+
+  const supportState = synthesizeCoachState(
+    baseInput({
+      google: { gmail: true, calendar: true, drive: false },
+      hasSlack: true,
+      hasKnowledge: true,
+      hasTeammates: true,
+      memoryText: '- Primary focus: Customer support tickets and escalation triage',
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+    }),
+  );
+  const supportSystem = supportState.cards.find(card => card.id === 'system-support-escalation');
+  assert.ok(supportSystem);
+  assert.equal(supportSystem.category, 'system');
+  assert.equal(supportSystem.bundle?.steps[0]?.brand, 'gmail');
+  assert.equal(supportSystem.bundle?.steps[3]?.brand, 'slack');
+});

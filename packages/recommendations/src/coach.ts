@@ -1626,6 +1626,240 @@ function buildGraduationCards(input: CoachSynthesisInput, customAgents: readonly
   return cards;
 }
 
+function hasCoveredSystemStack(
+  input: CoachSynthesisInput,
+  customAgents: readonly CoachAgentSnapshot[],
+  pattern: RegExp,
+): boolean {
+  const hasTable = input.tables.some(tbl => pattern.test(tbl.name));
+  if (!hasTable) return false;
+  const hasWorkflow = input.workflows.some(workflow =>
+    pattern.test(`${workflow.name} ${workflow.definitionText ?? ''}`),
+  );
+  const hasAgent = customAgents.some(agent => pattern.test(`${agent.name} ${agent.instructions}`));
+  return hasWorkflow || hasAgent;
+}
+
+function buildBundledSystemCards(
+  input: CoachSynthesisInput,
+  direction: CoachDirection | null,
+  customAgents: readonly CoachAgentSnapshot[],
+): CoachCard[] {
+  const cards: CoachCard[] = [];
+  const anyGoogle = input.google.gmail || input.google.calendar || input.google.drive;
+
+  if (
+    (direction === 'engineering' || input.hasGitHub) &&
+    !hasCoveredSystemStack(input, customAgents, /\b(release|sprint|ship|prs?|pull requests?|changelog|issues?)\b/i)
+  ) {
+    const brands: CoachBrand[] = [
+      ...(input.hasGitHub ? (['github'] as const) : []),
+      ...(input.hasSlack ? (['slack'] as const) : []),
+    ];
+    cards.push(
+      makeCard({
+        id: 'system-engineering-release',
+        kind: 'action',
+        category: 'system',
+        title: 'Engineering Release System',
+        description:
+          'Stand up a connected Release Tracker table, Release Notes agent, and weekly digest workflow — each step approved by you.',
+        visual: 'workflow',
+        brands,
+        bundle: {
+          steps: [
+            {
+              kind: 'source',
+              label: input.hasGitHub ? 'GitHub PRs' : 'Repo updates',
+              brand: input.hasGitHub ? 'github' : undefined,
+            },
+            { kind: 'table', label: 'Release Tracker' },
+            { kind: 'agent', label: 'Release Notes Agent' },
+            {
+              kind: 'workflow',
+              label: input.hasSlack ? 'Weekly Slack Brief' : 'Weekly Digest',
+              brand: input.hasSlack ? 'slack' : undefined,
+            },
+          ],
+        },
+        ctaLabel: 'Build system',
+        action: {
+          kind: 'prompt',
+          prompt: `Set up an Engineering Release System with three connected pieces: (1) a "Release Tracker" table for PRs, owners, risk, and release status, (2) a "Release Notes Agent" that summarizes merged work${input.hasGitHub ? ' from GitHub' : ''}, and (3) a weekly digest workflow${input.hasSlack ? ' posting to Slack' : ''}. Walk me through each approval card before saving or activating.`,
+        },
+        facts: {
+          direction,
+          hasGitHub: input.hasGitHub,
+          hasSlack: input.hasSlack,
+          tables: input.tables.length,
+          workflows: input.workflows.length,
+        },
+      }),
+    );
+  }
+
+  if (
+    (direction === 'support' || (input.google.gmail && input.hasSlack)) &&
+    !hasCoveredSystemStack(input, customAgents, /\b(support|tickets?|triage|escalations?|customers?|helpdesk)\b/i)
+  ) {
+    const brands: CoachBrand[] = [
+      ...(input.google.gmail ? (['gmail'] as const) : []),
+      ...(input.hasSlack ? (['slack'] as const) : []),
+    ];
+    cards.push(
+      makeCard({
+        id: 'system-support-escalation',
+        kind: 'action',
+        category: 'system',
+        title: 'Support Escalation System',
+        description:
+          'Wire an inbound Ticket Queue table, a Triage Agent for priority replies, and escalation alerts in one coordinated setup.',
+        visual: 'inbox',
+        brands,
+        bundle: {
+          steps: [
+            {
+              kind: 'source',
+              label: input.google.gmail ? 'Gmail Inbox' : 'Inbound Mail',
+              brand: input.google.gmail ? 'gmail' : undefined,
+            },
+            { kind: 'table', label: 'Ticket Queue' },
+            { kind: 'agent', label: 'Triage Agent' },
+            {
+              kind: 'destination',
+              label: input.hasSlack ? 'Slack Alerts' : 'Priority Summary',
+              brand: input.hasSlack ? 'slack' : undefined,
+            },
+          ],
+        },
+        ctaLabel: 'Build system',
+        action: {
+          kind: 'prompt',
+          prompt: `Build a Support Escalation System with three connected pieces: (1) a "Ticket Queue" table tracking customer, severity, owner, and SLA status, (2) a "Support Triage Agent" that categorizes urgent threads and drafts replies${input.google.gmail ? ' from Gmail' : ''}, and (3) an escalation workflow${input.hasSlack ? ' routing urgent items to Slack' : ''}. Ask for my approval on each asset before saving.`,
+        },
+        facts: {
+          direction,
+          hasGmail: input.google.gmail,
+          hasSlack: input.hasSlack,
+          tables: input.tables.length,
+          workflows: input.workflows.length,
+        },
+      }),
+    );
+  }
+
+  if (
+    direction === 'marketing' &&
+    !hasCoveredSystemStack(input, customAgents, /\b(campaigns?|content|launch|editorial|marketing|newsletter)\b/i)
+  ) {
+    const brands: CoachBrand[] = [
+      ...(input.google.drive ? (['google-drive'] as const) : []),
+      ...(input.hasSlack ? (['slack'] as const) : []),
+    ];
+    cards.push(
+      makeCard({
+        id: 'system-marketing-launch',
+        kind: 'action',
+        category: 'system',
+        title: 'Marketing Launch System',
+        description:
+          'Combine a Campaign Calendar table, a Launch Copy Agent, and a weekly status workflow so every launch stays on track.',
+        visual: 'table',
+        brands,
+        bundle: {
+          steps: [
+            {
+              kind: 'source',
+              label: input.google.drive ? 'Drive Briefs' : 'Campaign Docs',
+              brand: input.google.drive ? 'google-drive' : undefined,
+            },
+            { kind: 'table', label: 'Campaign Calendar' },
+            { kind: 'agent', label: 'Launch Copy Agent' },
+            {
+              kind: 'workflow',
+              label: input.hasSlack ? 'Weekly Slack Check' : 'Weekly Status Brief',
+              brand: input.hasSlack ? 'slack' : undefined,
+            },
+          ],
+        },
+        ctaLabel: 'Build system',
+        action: {
+          kind: 'prompt',
+          prompt: `Set up a Marketing Launch System with three connected pieces: (1) a "Campaign Calendar" table tracking launch date, channel, owner, and readiness, (2) a "Launch Copy Agent" grounded in our docs${input.google.drive ? ' from Google Drive' : ''}, and (3) a weekly status workflow highlighting upcoming deadlines${input.hasSlack ? ' in Slack' : ''}. Let me approve each piece before creating it.`,
+        },
+        facts: {
+          direction,
+          hasDrive: input.google.drive,
+          hasSlack: input.hasSlack,
+          tables: input.tables.length,
+          workflows: input.workflows.length,
+        },
+      }),
+    );
+  }
+
+  if (
+    cards.length < 2 &&
+    (direction === 'operations' ||
+      (input.google.gmail && input.google.calendar) ||
+      (cards.length === 0 && (anyGoogle || input.hasSlack))) &&
+    !hasCoveredSystemStack(
+      input,
+      customAgents,
+      /\b(brief|actions?|ops|operations?|executive|meetings?|decisions?|follow-ups?)\b/i,
+    )
+  ) {
+    const brands: CoachBrand[] = [
+      ...(input.google.calendar ? (['google-calendar'] as const) : []),
+      ...(input.google.gmail ? (['gmail'] as const) : []),
+      ...(input.hasSlack ? (['slack'] as const) : []),
+    ];
+    cards.push(
+      makeCard({
+        id: 'system-daily-ops',
+        kind: 'action',
+        category: 'system',
+        title: 'Daily Executive Ops System',
+        description:
+          'Connect an Action Tracker table, a Chief of Staff agent, and a weekday morning briefing workflow in one guided flow.',
+        visual: 'workflow',
+        brands: brands.slice(0, 3),
+        bundle: {
+          steps: [
+            {
+              kind: 'source',
+              label: input.google.calendar ? 'Calendar & Mail' : 'Workspace Signals',
+              brand: input.google.calendar ? 'google-calendar' : input.google.gmail ? 'gmail' : undefined,
+            },
+            { kind: 'table', label: 'Action Tracker' },
+            { kind: 'agent', label: 'Chief of Staff' },
+            {
+              kind: 'workflow',
+              label: input.hasSlack ? 'Morning Slack Brief' : 'Morning Brief',
+              brand: input.hasSlack ? 'slack' : undefined,
+            },
+          ],
+        },
+        ctaLabel: 'Build system',
+        action: {
+          kind: 'prompt',
+          prompt: `Set up a Daily Executive Ops System with three connected pieces: (1) an "Action Tracker" table for decisions, owners, and due dates, (2) a "Chief of Staff" agent that prepares meeting context and follow-ups, and (3) a weekday morning briefing workflow${input.hasSlack ? ' posted to Slack' : ''}. Walk me through each approval card before saving.`,
+        },
+        facts: {
+          direction,
+          hasCalendar: input.google.calendar,
+          hasGmail: input.google.gmail,
+          hasSlack: input.hasSlack,
+          tables: input.tables.length,
+          workflows: input.workflows.length,
+        },
+      }),
+    );
+  }
+
+  return cards.slice(0, 2);
+}
+
 function buildOngoingCandidates(
   input: CoachSynthesisInput,
   direction: CoachDirection | null,
@@ -1930,6 +2164,7 @@ function buildOngoingCandidates(
   );
 
   candidates.push(...livingOps.bridges);
+  candidates.push(...buildBundledSystemCards(input, direction, customAgents));
 
   if (!rememberedTopics.has('reply-style') && !/reply style|concise|detailed|bullet/i.test(input.memoryText)) {
     candidates.push(
