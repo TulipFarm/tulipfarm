@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   AgentIcon,
   AppsIcon,
@@ -65,6 +65,7 @@ import {
 } from '@tulipfarm/sprout/sidebar';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { toast } from '@tulipfarm/sprout/toast';
+import { takeEarlyComposer } from '@/lib/early-composer';
 import { readTheme, saveTheme, type Theme } from '@/lib/theme';
 import type { Page } from '@/pages/workspace';
 import {
@@ -782,6 +783,9 @@ export function SidebarMockNavItem({ page: _page }: { page: Page }) {
 export function SidebarMockPage() {
   const mock = useSidebarMockState();
   const [theme, setTheme] = useState<Theme>(readTheme);
+  useEffect(() => {
+    takeEarlyComposer();
+  }, []);
   const activeChat = mock.chats.find(chat => chat.id === mock.activeChatId) ?? mock.chats[0];
   const activeProject = activeChat?.projectId
     ? mock.projects.find(project => project.id === activeChat.projectId)
