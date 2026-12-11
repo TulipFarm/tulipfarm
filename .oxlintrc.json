@@ -81,38 +81,7 @@
         "shadcn/no-arbitrary-values": "off",
         "shadcn/require-static-classes": "off",
         "tulipfarm/shared-controls": "off",
-        "tulipfarm/no-component-overrides": "off",
-        "tulipfarm/custom-select": "off"
-      }
-    },
-    {
-      "files": [
-        "apps/web/src/features/atlassian/accounts.tsx",
-        "apps/web/src/features/atlassian/operations.tsx",
-        "apps/web/src/features/atlassian/sources.tsx",
-        "apps/web/src/features/integrations/atlassian-knowledge-selection.tsx",
-        "apps/web/src/features/integrations/editor.tsx",
-        "apps/web/src/features/integrations/github-knowledge-selection.tsx",
-        "apps/web/src/features/integrations/google-knowledge-selection.tsx",
-        "apps/web/src/features/integrations/slack-knowledge-selection.tsx",
-        "apps/web/src/features/files/filters.tsx",
-        "apps/web/src/features/files/google-copy.tsx",
-        "apps/web/src/features/files/sharing.tsx",
-        "apps/web/src/features/projects/project-scope.tsx",
-        "apps/web/src/features/tables/field-input.tsx",
-        "apps/web/src/features/tables/person-grants.tsx",
-        "apps/web/src/features/tables/table-picker.tsx",
-        "apps/web/src/features/tables/tables.tsx",
-        "apps/web/src/features/workflows/editor-controls.tsx",
-        "apps/web/src/features/workflows/table-step-controls.tsx",
-        "apps/web/src/pages/files.tsx",
-        "apps/web/src/pages/governance.tsx",
-        "apps/web/src/pages/projects.tsx",
-        "apps/web/src/pages/team-administration.tsx",
-        "apps/web/src/pages/workflows.tsx"
-      ],
-      "rules": {
-        "tulipfarm/custom-select": "off"
+        "tulipfarm/no-component-overrides": "off"
       }
     }
   ],
