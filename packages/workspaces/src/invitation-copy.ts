@@ -1,4 +1,8 @@
-import { encryptEnvelope, decryptEnvelope, encryptedEnvelopeSchema as envelopeSchema } from './encrypted-envelope.ts';
+import {
+  encryptEnvelope,
+  decryptEnvelope,
+  encryptedEnvelopeSchema as envelopeSchema,
+} from '@tulipfarm/workspace-storage/encrypted-envelope';
 import { z } from 'zod';
 import type { EmailDeliveryKeys } from './email-delivery.ts';
 

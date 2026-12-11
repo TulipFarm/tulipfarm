@@ -40,6 +40,17 @@ export const appSlugSchema = z
   .brand<'AppSlug'>();
 export type AppSlug = z.infer<typeof appSlugSchema>;
 
+export function appSlugFromTitle(title: string) {
+  const base = title
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/, '');
+  return appSlugSchema.safeParse(base).success ? base : 'app';
+}
+
 export const appNameSchema = z
   .string()
   .regex(/^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/)

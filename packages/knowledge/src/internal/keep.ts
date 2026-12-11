@@ -3,13 +3,13 @@ import { keepConfiguration } from '@tulipfarm/config/keep';
 import { KnowledgeSearchUnavailable } from '@tulipfarm/memory-core/documents/contracts';
 import type { KnowledgeIndexHit, KnowledgeIndexSearch } from '@tulipfarm/memory-core/search';
 import {
-  createKeepClient,
+  createLazyKeepClient,
+  keepFailureLabel as failure,
   keepForgetSourcesLimit,
   keepKnowledgeAllowlistLimit,
   keepWorkspaceKnowledgeScope,
   type KeepClient,
   type KeepKnowledgeEpisode,
-  type KeepMemoryResult,
 } from '@tulipfarm/memory-keep';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { z } from 'zod';
@@ -29,26 +29,7 @@ export type KnowledgeKeepDependencies = {
   readonly client?: () => KeepClient | undefined;
 };
 
-function defaultClient(timeoutMs: number) {
-  let client: KeepClient | undefined | null = null;
-  return () => {
-    if (client !== null) return client;
-    const configuration = keepConfiguration();
-    client =
-      configuration.status === 'configured'
-        ? createKeepClient({ endpoint: configuration.endpoint, token: configuration.token, timeoutMs })
-        : undefined;
-    return client;
-  };
-}
-
-function failure(result: Exclude<KeepMemoryResult<unknown>, { status: 'ok' }>) {
-  return result.status === 'unavailable'
-    ? `${result.reason}${result.code ? `:${result.code}` : ''}`
-    : result.status === 'rejected'
-      ? `rejected:${result.code}`
-      : result.status;
-}
+const defaultClient = (timeoutMs: number) => createLazyKeepClient(keepConfiguration, timeoutMs);
 
 export function createKnowledgeKeepIndex({
   client = defaultClient(searchTimeoutMs),
