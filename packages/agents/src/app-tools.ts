@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { escapeIdentifier } from 'pg';
 import { z } from 'zod';
@@ -13,6 +12,8 @@ import {
   type AppId,
   type AppKind,
   type AppSlug,
+  appSlugFromTitle,
+  derivedAppId as derivedId,
   type GitCommit,
   type MembershipId,
 } from '@tulipfarm/apps';
@@ -473,23 +474,6 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
 }
 export type AppEditing = ReturnType<typeof createAppEditing>;
 
-function derivedId(...parts: string[]) {
-  const hex = createHash('sha256').update(parts.join('\n')).digest('hex');
-  const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
-
-function slugFrom(title: string) {
-  const base = title
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40)
-    .replace(/-+$/, '');
-  return appSlugSchema.safeParse(base).success ? base : 'app';
-}
-
 export type AppDirectoryOptions = {
   readonly publicAppsEnabled?: boolean;
   readonly appLink?: ((workspaceId: string, slug: string) => Promise<string | undefined>) | undefined;
@@ -564,7 +548,7 @@ export function createAppDirectory(runtime: AgentStorage, options: AppDirectoryO
     const created = await withHuman(runtime, chat.workspaceId, chat.actor, 'read', async raw => {
       const tx = appTx(raw);
       const id = derivedId('app', membership(chat.actor), callId) as AppId;
-      const base = input.slug ?? slugFrom(input.title);
+      const base = input.slug ?? appSlugFromTitle(input.title);
       const candidates = input.slug ? [base] : [base, ...[2, 3, 4, 5, 6, 7, 8, 9].map(n => `${base}-${n}`)];
       let lastFailure: AppFailure = {
         code: 'name-taken',

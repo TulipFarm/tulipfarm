@@ -1,14 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import type {
-  ExecutionAllocation,
-  ExecutionBackend,
-  ExecutionCommand,
-  ExecutionConfiguration,
-  ExecutionJob,
-  ExecutionJobState,
-  ExecutionProfile,
+import {
+  prepareExecutionAllocation,
+  resolveExecutionProfile,
+  runExecutionJob as runJob,
+  type ExecutionAllocation,
+  type ExecutionBackend,
+  type ExecutionCommand,
+  type RunnableExecutionConfiguration as RunnableConfiguration,
 } from '@tulipfarm/execution-contract';
 import {
   skillJobSchema,
@@ -19,8 +18,6 @@ import {
   type SkillResult,
 } from '@tulipfarm/workflow-snippets/skill-protocol';
 
-type RunnableConfiguration = Exclude<ExecutionConfiguration, { mode: 'off' }>;
-
 const skillTimeoutMs = 30_000;
 const inspectTimeoutMs = 15_000;
 const allocationMarginMs = 20_000;
@@ -28,8 +25,6 @@ const maxPackageBytes = 10 * 1024 * 1024;
 const maxOutputBytes = 10 * 1024 * 1024;
 const maxOutputFiles = 64;
 const maxLogBytes = 131_072;
-const pollMs = 200;
-const longestPollMs = 2_000;
 
 const skillRunnerScript = `root=$PWD
 pkg=$root/package
@@ -103,14 +98,6 @@ const outputManifestSchema = z.union([
   }),
 ]);
 
-type JobRunResult = {
-  state: Exclude<ExecutionJobState['state'], 'running'>;
-  exitCode?: number;
-  stdout: string;
-  stderr: string;
-  truncated: boolean;
-};
-
 type StagedFile = {
   path: string;
   bytes: Buffer;
@@ -123,12 +110,6 @@ function sha256Hex(bytes: Uint8Array): string {
 
 async function* singleChunk(bytes: Uint8Array): AsyncIterable<Uint8Array> {
   yield bytes;
-}
-
-function defaultProfileOf(configuration: RunnableConfiguration): ExecutionProfile {
-  const profile = configuration.policy.profiles.find(item => item.id === configuration.policy.defaultProfile);
-  if (!profile) throw new Error('execution-profile-missing');
-  return profile;
 }
 
 function normalizeExitCode(code: number | undefined): number {
@@ -172,86 +153,6 @@ export function skillExecutionCommand(job: Pick<SkillJob, 'language' | 'entrypoi
   };
 }
 
-async function prepareAllocation(
-  backend: ExecutionBackend,
-  configuration: RunnableConfiguration,
-  allocation: ExecutionAllocation,
-  workspaceId: string,
-  profile: ExecutionProfile,
-  deadline: string,
-  signal: AbortSignal,
-) {
-  let prepared = await backend.prepare(
-    {
-      ...allocation,
-      profile,
-      baseRevision: configuration.policy.baseRevision,
-      policyRevision: configuration.policyRevision,
-      deadline,
-      workspaceId,
-    },
-    { signal },
-  );
-  let wait = pollMs;
-  while (prepared.state === 'preparing') {
-    await delay(wait, undefined, { signal });
-    wait = Math.min(wait * 2, longestPollMs);
-    prepared = await backend.inspect(allocation, { signal });
-  }
-  return prepared.state;
-}
-
-async function runJob(
-  backend: ExecutionBackend,
-  job: ExecutionJob,
-  command: ExecutionCommand,
-  timeoutMs: number,
-  outputLimit: number,
-  signal: AbortSignal,
-): Promise<JobRunResult> {
-  let state = await backend.startJob(
-    { ...job, command, deadline: new Date(Date.now() + timeoutMs).toISOString() },
-    { signal },
-  );
-  let wait = pollMs;
-  while (state.state === 'running') {
-    await delay(wait, undefined, { signal });
-    wait = Math.min(wait * 2, longestPollMs);
-    state = await backend.inspectJob(job, { signal });
-  }
-  const streams = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
-  let after = 0;
-  let bytes = 0;
-  let truncated = false;
-  let ended = false;
-  while (!ended) {
-    let seen = false;
-    for await (const event of backend.readOutput({ ...job, after, maximumBytes: outputLimit }, { signal })) {
-      seen = true;
-      after = event.sequence;
-      if (event.kind === 'end') ended = true;
-      else if (event.kind === 'truncated') truncated = true;
-      else if (bytes < outputLimit) {
-        const data = Buffer.from(event.data, 'base64');
-        const kept = data.subarray(0, outputLimit - bytes);
-        bytes += kept.length;
-        truncated ||= kept.length < data.length;
-        streams[event.stream].push(kept);
-      } else {
-        truncated = true;
-      }
-    }
-    if (!seen && !ended) await delay(pollMs, undefined, { signal });
-  }
-  return {
-    state: state.state,
-    ...(state.state === 'completed' ? { exitCode: state.exitCode } : {}),
-    stdout: Buffer.concat(streams.stdout).toString('utf8'),
-    stderr: Buffer.concat(streams.stderr).toString('utf8'),
-    truncated,
-  };
-}
-
 async function readOutputFile(
   backend: ExecutionBackend,
   allocation: ExecutionAllocation,
@@ -280,7 +181,7 @@ export function createExecutionSkillClient(
   backend: ExecutionBackend,
   configuration: RunnableConfiguration,
 ): SkillClient {
-  const profile = defaultProfileOf(configuration);
+  const profile = resolveExecutionProfile(configuration);
   return {
     async available() {
       return true;
@@ -302,13 +203,15 @@ export function createExecutionSkillClient(
       };
 
       try {
-        const state = await prepareAllocation(
+        const state = await prepareExecutionAllocation(
           backend,
           configuration,
           allocation,
-          validJob.workspaceId,
-          profile,
-          new Date(Date.now() + timeoutMs + allocationMarginMs).toISOString(),
+          {
+            workspaceId: validJob.workspaceId,
+            profile,
+            deadline: new Date(Date.now() + timeoutMs + allocationMarginMs).toISOString(),
+          },
           signal,
         );
         if (state !== 'ready') throw new Error(`execution-allocation-${state}`);

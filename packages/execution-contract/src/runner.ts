@@ -1,0 +1,119 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import type {
+  ExecutionAllocation,
+  ExecutionBackend,
+  ExecutionCommand,
+  ExecutionConfiguration,
+  ExecutionJob,
+  ExecutionJobState,
+  ExecutionProfile,
+  ExecutionSecret,
+} from './index.ts';
+
+export type RunnableExecutionConfiguration = Exclude<ExecutionConfiguration, { mode: 'off' }>;
+
+export type ExecutionJobOutput = {
+  state: Exclude<ExecutionJobState['state'], 'running'>;
+  exitCode?: number;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+};
+
+const defaultPollMs = 200;
+const defaultLongestPollMs = 2_000;
+
+export function resolveExecutionProfile(configuration: RunnableExecutionConfiguration, id?: string): ExecutionProfile {
+  const { policy } = configuration;
+  const profile =
+    (id && policy.profiles.find(item => item.id === id)) ||
+    policy.profiles.find(item => item.id === policy.defaultProfile);
+  if (!profile) throw new Error('execution-profile-missing');
+  return profile;
+}
+
+export async function prepareExecutionAllocation(
+  backend: ExecutionBackend,
+  configuration: RunnableExecutionConfiguration,
+  allocation: ExecutionAllocation,
+  input: {
+    workspaceId: string;
+    profile: ExecutionProfile;
+    deadline: string;
+    secrets?: readonly ExecutionSecret[] | undefined;
+    idleSeconds?: number | undefined;
+  },
+  signal: AbortSignal,
+) {
+  let prepared = await backend.prepare(
+    {
+      ...allocation,
+      profile: input.profile,
+      baseRevision: configuration.policy.baseRevision,
+      policyRevision: configuration.policyRevision,
+      deadline: input.deadline,
+      workspaceId: input.workspaceId,
+      ...(input.secrets?.length ? { secrets: input.secrets } : {}),
+      ...(input.idleSeconds ? { idleSeconds: input.idleSeconds } : {}),
+    },
+    { signal },
+  );
+  let wait = defaultPollMs;
+  while (prepared.state === 'preparing') {
+    await delay(wait, undefined, { signal });
+    wait = Math.min(wait * 2, defaultLongestPollMs);
+    prepared = await backend.inspect(allocation, { signal });
+  }
+  return prepared.state;
+}
+
+export async function runExecutionJob(
+  backend: ExecutionBackend,
+  job: ExecutionJob,
+  command: ExecutionCommand,
+  timeoutMs: number,
+  outputLimit: number,
+  signal: AbortSignal,
+): Promise<ExecutionJobOutput> {
+  let state = await backend.startJob(
+    { ...job, command, deadline: new Date(Date.now() + timeoutMs).toISOString() },
+    { signal },
+  );
+  let wait = defaultPollMs;
+  while (state.state === 'running') {
+    await delay(wait, undefined, { signal });
+    wait = Math.min(wait * 2, defaultLongestPollMs);
+    state = await backend.inspectJob(job, { signal });
+  }
+  const streams = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
+  let after = 0;
+  let bytes = 0;
+  let truncated = false;
+  let ended = false;
+  while (!ended) {
+    let seen = false;
+    for await (const event of backend.readOutput({ ...job, after, maximumBytes: outputLimit }, { signal })) {
+      seen = true;
+      after = event.sequence;
+      if (event.kind === 'end') ended = true;
+      else if (event.kind === 'truncated') truncated = true;
+      else if (bytes < outputLimit) {
+        const data = Buffer.from(event.data, 'base64');
+        const kept = data.subarray(0, outputLimit - bytes);
+        bytes += kept.length;
+        truncated ||= kept.length < data.length;
+        streams[event.stream].push(kept);
+      } else {
+        truncated = true;
+      }
+    }
+    if (!seen && !ended) await delay(defaultPollMs, undefined, { signal });
+  }
+  return {
+    state: state.state,
+    ...(state.state === 'completed' ? { exitCode: state.exitCode } : {}),
+    stdout: Buffer.concat(streams.stdout).toString('utf8'),
+    stderr: Buffer.concat(streams.stderr).toString('utf8'),
+    truncated,
+  };
+}

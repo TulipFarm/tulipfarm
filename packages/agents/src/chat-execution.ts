@@ -1,24 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
-import type {
-  ExecutionBackend,
-  ExecutionCommand,
-  ExecutionConfiguration,
-  ExecutionFile,
-  ExecutionJob,
-  ExecutionJobState,
-  ExecutionProfile,
-  ExecutionSecret,
+import {
+  prepareExecutionAllocation as prepareAllocation,
+  resolveExecutionProfile as profileOf,
+  runExecutionJob as runJob,
+  type ExecutionAllocation as Allocation,
+  type ExecutionBackend,
+  type ExecutionCommand,
+  type ExecutionFile,
+  type ExecutionJobOutput,
+  type ExecutionSecret,
+  type RunnableExecutionConfiguration as RunnableConfiguration,
 } from '@tulipfarm/execution-contract';
 
 export type ChatExecutionLanguage = 'python' | 'javascript' | 'typescript' | 'bash';
-export type ChatExecutionResult = {
-  state: Exclude<ExecutionJobState['state'], 'running'>;
-  exitCode?: number;
-  stdout: string;
-  stderr: string;
-  truncated: boolean;
-};
+export type ChatExecutionResult = ExecutionJobOutput;
 export type ChatExecutionOutput =
   | { path: string; bytes: Uint8Array }
   | { path: string; error: 'missing' | 'not-a-file' | 'unchanged' | 'too-large' | 'unreadable' | 'not-run' };
@@ -43,8 +38,6 @@ const commands: Record<ChatExecutionLanguage, (code: string) => ExecutionCommand
   bash: code => ({ program: 'bash', args: ['-c', code] }),
 };
 const chatOutputLimit = 65536;
-const poll = 200;
-const longestPoll = 2000;
 const slack = 120000;
 export const chatProfileId = 'computer';
 export const chatJobMs = 5 * 60 * 1000;
@@ -53,102 +46,6 @@ export const chatIdleSeconds = 30 * 60;
 export const chatFileBytes = 100 * 1024 * 1024;
 const chatOutputBytes = 2 * chatFileBytes;
 const stopMs = 15000;
-
-type RunnableConfiguration = Exclude<ExecutionConfiguration, { mode: 'off' }>;
-type Allocation = { areaId: string; allocationId: string; generation: number };
-
-function profileOf(configuration: RunnableConfiguration, id?: string) {
-  const { policy } = configuration;
-  const profile =
-    (id && policy.profiles.find(item => item.id === id)) ||
-    policy.profiles.find(item => item.id === policy.defaultProfile);
-  if (!profile) throw new Error('execution-profile-missing');
-  return profile;
-}
-
-async function prepareAllocation(
-  backend: ExecutionBackend,
-  configuration: RunnableConfiguration,
-  allocation: Allocation,
-  input: {
-    workspaceId: string;
-    profile: ExecutionProfile;
-    deadline: string;
-    secrets?: readonly ExecutionSecret[] | undefined;
-    idleSeconds?: number;
-  },
-  signal: AbortSignal,
-) {
-  let prepared = await backend.prepare(
-    {
-      ...allocation,
-      profile: input.profile,
-      baseRevision: configuration.policy.baseRevision,
-      policyRevision: configuration.policyRevision,
-      deadline: input.deadline,
-      workspaceId: input.workspaceId,
-      ...(input.secrets?.length ? { secrets: input.secrets } : {}),
-      ...(input.idleSeconds ? { idleSeconds: input.idleSeconds } : {}),
-    },
-    { signal },
-  );
-  let wait = poll;
-  while (prepared.state === 'preparing') {
-    await delay(wait, undefined, { signal });
-    wait = Math.min(wait * 2, longestPoll);
-    prepared = await backend.inspect(allocation, { signal });
-  }
-  return prepared.state;
-}
-
-async function runJob(
-  backend: ExecutionBackend,
-  job: ExecutionJob,
-  command: ExecutionCommand,
-  timeout: number,
-  outputLimit: number,
-  signal: AbortSignal,
-): Promise<ChatExecutionResult> {
-  let state = await backend.startJob(
-    { ...job, command, deadline: new Date(Date.now() + timeout).toISOString() },
-    { signal },
-  );
-  let wait = poll;
-  while (state.state === 'running') {
-    await delay(wait, undefined, { signal });
-    wait = Math.min(wait * 2, longestPoll);
-    state = await backend.inspectJob(job, { signal });
-  }
-  const streams = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
-  let after = 0;
-  let bytes = 0;
-  let truncated = false;
-  let ended = false;
-  while (!ended) {
-    let seen = false;
-    for await (const event of backend.readOutput({ ...job, after, maximumBytes: outputLimit }, { signal })) {
-      seen = true;
-      after = event.sequence;
-      if (event.kind === 'end') ended = true;
-      else if (event.kind === 'truncated') truncated = true;
-      else if (bytes < outputLimit) {
-        const data = Buffer.from(event.data, 'base64');
-        const kept = data.subarray(0, outputLimit - bytes);
-        bytes += kept.length;
-        truncated ||= kept.length < data.length;
-        streams[event.stream].push(kept);
-      } else truncated = true;
-    }
-    if (!seen && !ended) await delay(poll, undefined, { signal });
-  }
-  return {
-    state: state.state,
-    ...(state.state === 'completed' ? { exitCode: state.exitCode } : {}),
-    stdout: Buffer.concat(streams.stdout).toString('utf8'),
-    stderr: Buffer.concat(streams.stderr).toString('utf8'),
-    truncated,
-  };
-}
 
 export async function runIsolated(
   backend: ExecutionBackend,
