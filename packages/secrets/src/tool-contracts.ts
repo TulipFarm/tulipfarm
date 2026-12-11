@@ -1,8 +1,11 @@
 import { z } from 'zod';
 
 export const MAX_DESTINATIONS = 10;
+export const MAX_VALUE_BYTES = 16 * 1024;
+export const TEMPORARY_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
-export const secretKindSchema = z.enum(['api-key', 'token', 'password', 'username-password', 'header']);
+export const secretKinds = ['api-key', 'token', 'password', 'username-password', 'header'] as const;
+export const secretKindSchema = z.enum(secretKinds);
 export type SecretKind = z.infer<typeof secretKindSchema>;
 
 const reservedHeaders = new Set([
@@ -31,19 +34,83 @@ const reservedHeaders = new Set([
   'traceparent',
   'tracestate',
 ]);
+export const headerNamePattern = /^[a-z][a-z0-9-]{0,63}$/;
+export const isReservedHeaderName = (name: string) =>
+  reservedHeaders.has(name) || /^(?:proxy-|sec-|mcp-|x-forwarded-|x-http-method)/.test(name);
 export const headerNameSchema = z
   .string()
   .transform(name => name.toLowerCase())
-  .refine(
-    name =>
-      /^[a-z][a-z0-9-]{0,63}$/.test(name) &&
-      !reservedHeaders.has(name) &&
-      !/^(?:proxy-|sec-|mcp-|x-forwarded-|x-http-method)/.test(name),
-    'Header name is not allowed',
-  );
-const cookieNameSchema = z.string().regex(/^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/);
-const queryNameSchema = z.string().regex(/^[A-Za-z0-9._~-]{1,64}$/);
-const bodyFieldSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}(?:\.[A-Za-z0-9_-]{1,64}){0,3}$/);
+  .refine(name => headerNamePattern.test(name) && !isReservedHeaderName(name), 'Header name is not allowed');
+export const cookieNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/;
+export const queryNamePattern = /^[A-Za-z0-9._~-]{1,64}$/;
+export const bodyFieldPattern = /^[A-Za-z0-9_-]{1,64}(?:\.[A-Za-z0-9_-]{1,64}){0,3}$/;
+const cookieNameSchema = z.string().regex(cookieNamePattern);
+const queryNameSchema = z.string().regex(queryNamePattern);
+const bodyFieldSchema = z.string().regex(bodyFieldPattern);
+
+export const MAX_VARIABLE_NAME_LENGTH = 64;
+export const variableNameSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z][A-Z0-9_]{0,63}$/, 'Use letters, digits and underscores, starting with a letter');
+
+const variableNameSuffixes: Record<SecretKind, string> = {
+  'api-key': '_KEY',
+  token: '_TOKEN',
+  password: '_PASSWORD',
+  'username-password': '_LOGIN',
+  header: '_HEADER',
+};
+
+export function suggestVariableName(name: string, kind: SecretKind): string {
+  let slug = name
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .replace(/[^A-Za-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toUpperCase();
+  if (!slug || /^[0-9]/.test(slug)) slug = `SECRET_${slug}`.replace(/_+$/, '');
+  const suffix = /(?:^|_)(?:KEY|TOKEN|PASSWORD|LOGIN|SECRET|HEADER)$/.test(slug) ? '' : variableNameSuffixes[kind];
+  return slug.slice(0, MAX_VARIABLE_NAME_LENGTH - suffix.length).replace(/_+$/, '') + suffix;
+}
+
+export function numberedVariableName(base: string, number: number): string {
+  const suffix = number > 1 ? `_${number}` : '';
+  return base.slice(0, MAX_VARIABLE_NAME_LENGTH - suffix.length).replace(/_+$/, '') + suffix;
+}
+
+const secretValueText = z
+  .string()
+  .min(1)
+  .refine(value => !/[\r\n\0]/.test(value), 'Value cannot contain line breaks');
+export const secretValueSchema = z.union([
+  z.strictObject({ value: secretValueText }),
+  z.strictObject({ username: secretValueText, password: secretValueText }),
+]);
+export type SecretValue = z.infer<typeof secretValueSchema>;
+
+export function valueParts(value: SecretValue): string[] {
+  return 'value' in value ? [value.value] : [value.username, value.password];
+}
+
+export const originSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('chat'), conversationId: z.uuid() }),
+  z.strictObject({ kind: z.literal('task'), taskId: z.uuid(), runId: z.uuid() }),
+]);
+export type SecretOrigin = z.infer<typeof originSchema>;
+export const sameOrigin = (a: SecretOrigin, b: SecretOrigin) =>
+  a.kind === 'chat'
+    ? b.kind === 'chat' && a.conversationId === b.conversationId
+    : b.kind === 'task' && a.taskId === b.taskId && a.runId === b.runId;
+
+export const granteeSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('member'), membershipId: z.uuid() }),
+  z.strictObject({ kind: z.literal('team'), teamId: z.uuid() }),
+  z.strictObject({ kind: z.literal('workspace') }),
+]);
+export const grantSchema = z.strictObject({ grantee: granteeSchema, role: z.enum(['use', 'manage']) });
+export type SecretGrant = z.infer<typeof grantSchema>;
 
 export const placementSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('bearer') }),

@@ -1,11 +1,43 @@
 import { z } from 'zod';
+import {
+  MAX_DESTINATIONS,
+  MAX_VALUE_BYTES,
+  TEMPORARY_LIFETIME_MS,
+  bodyFieldPattern,
+  cookieNamePattern,
+  headerNamePattern,
+  isReservedHeaderName,
+  placementFits,
+  placementKinds,
+  queryNamePattern,
+  secretKinds,
+  suggestVariableName,
+  valueParts,
+  variableNameSchema,
+  type DestinationInput,
+  type Placement,
+  type PlacementKind,
+  type SecretGrant,
+  type SecretKind,
+  type SecretValue,
+} from '@tulipfarm/secrets/tool-contracts';
 
-export const MAX_DESTINATIONS = 10;
-export const TEMPORARY_LIFETIME_MS = 24 * 60 * 60 * 1000;
-const MAX_VALUE_BYTES = 16 * 1024;
+export {
+  MAX_DESTINATIONS,
+  TEMPORARY_LIFETIME_MS,
+  placementFits,
+  placementKinds,
+  secretKinds,
+  suggestVariableName,
+  variableNameSchema,
+  type DestinationInput,
+  type Placement,
+  type PlacementKind,
+  type SecretGrant,
+  type SecretKind,
+  type SecretValue,
+};
 
-export const secretKinds = ['api-key', 'token', 'password', 'username-password', 'header'] as const;
-export type SecretKind = (typeof secretKinds)[number];
 export const kindLabels: Record<SecretKind, string> = {
   'api-key': 'API key',
   token: 'Token',
@@ -23,9 +55,6 @@ export const placementSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('body'), format: z.enum(['json', 'form']), fields: z.array(z.string()).min(1).max(2) }),
   z.object({ kind: z.literal('browser') }),
 ]);
-export type Placement = z.infer<typeof placementSchema>;
-export type PlacementKind = Placement['kind'];
-export const placementKinds = ['bearer', 'basic', 'header', 'cookie', 'query', 'body', 'browser'] as const;
 
 export const placementOptions: Record<PlacementKind, { label: string; hint: string }> = {
   bearer: { label: 'As a bearer token', hint: 'Most APIs. Authorization: Bearer …' },
@@ -43,7 +72,6 @@ const destinationSchema = z.object({
   plainHttp: z.boolean().optional(),
 });
 export type Destination = z.infer<typeof destinationSchema>;
-export type DestinationInput = { kind: 'host'; host: string } | { kind: 'endpoint'; url: string };
 
 const granteeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('member'), membershipId: z.uuid() }),
@@ -51,39 +79,11 @@ const granteeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('workspace') }),
 ]);
 export const grantSchema = z.object({ grantee: granteeSchema, role: z.enum(['use', 'manage']) });
-export type SecretGrant = z.infer<typeof grantSchema>;
 
 const originSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('chat'), conversationId: z.uuid() }),
   z.object({ kind: z.literal('task'), taskId: z.uuid(), runId: z.uuid() }),
 ]);
-
-export const variableNameSchema = z
-  .string()
-  .trim()
-  .toUpperCase()
-  .regex(/^[A-Z][A-Z0-9_]{0,63}$/);
-
-const MAX_VARIABLE_NAME_LENGTH = 64;
-const variableSuffixes: Record<SecretKind, string> = {
-  'api-key': '_KEY',
-  token: '_TOKEN',
-  password: '_PASSWORD',
-  'username-password': '_LOGIN',
-  header: '_HEADER',
-};
-
-export function suggestVariableName(name: string, kind: SecretKind) {
-  let slug = name
-    .normalize('NFKD')
-    .replace(/\p{M}+/gu, '')
-    .replace(/[^A-Za-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .toUpperCase();
-  if (!slug || /^[0-9]/.test(slug)) slug = `SECRET_${slug}`.replace(/_+$/, '');
-  const suffix = /(?:^|_)(?:KEY|TOKEN|PASSWORD|LOGIN|SECRET|HEADER)$/.test(slug) ? '' : variableSuffixes[kind];
-  return slug.slice(0, MAX_VARIABLE_NAME_LENGTH - suffix.length).replace(/_+$/, '') + suffix;
-}
 
 export const capabilitiesSchema = z.object({ enabled: z.boolean() });
 export const secretSummarySchema = z.object({
@@ -165,7 +165,6 @@ export const taskSecretRequestsSchema = z.object({
 export type TaskSecretRequest = z.infer<typeof taskSecretRequestsSchema>['requests'][number];
 export type SecretRequestField = SecretRequestView['fields'][number];
 
-export type SecretValue = { value: string } | { username: string; password: string };
 export type SubmitField =
   | { fieldId: string; secretId: string }
   | {
@@ -217,56 +216,18 @@ export function destinationLabel(destination: Destination) {
   return destination.kind === 'host' ? `${destination.value} (any address on this host)` : destination.value;
 }
 
-export function placementFits(kind: SecretKind, placement: Placement) {
-  if (placement.kind === 'browser') return kind === 'password' || kind === 'username-password';
-  if (placement.kind === 'body')
-    return (
-      new Set(placement.fields).size === placement.fields.length &&
-      placement.fields.length === (kind === 'username-password' ? 2 : 1)
-    );
-  return kind !== 'username-password' || placement.kind === 'basic';
-}
-
-const reservedHeaders = new Set([
-  'authorization',
-  'proxy-authorization',
-  'host',
-  'cookie',
-  'cookie2',
-  'set-cookie',
-  'connection',
-  'content-length',
-  'content-type',
-  'accept',
-  'accept-encoding',
-  'transfer-encoding',
-  'upgrade',
-  'te',
-  'trailer',
-  'origin',
-  'referer',
-  'user-agent',
-  'expect',
-  'forwarded',
-  'via',
-  'range',
-  'traceparent',
-  'tracestate',
-]);
-
 export function placementError(kind: SecretKind, placement: Placement): string | null {
   if (placement.kind === 'header') {
     const name = placement.name.toLowerCase();
-    if (!/^[a-z][a-z0-9-]{0,63}$/.test(name)) return 'Use letters, numbers and hyphens, starting with a letter.';
-    if (reservedHeaders.has(name) || /^(?:proxy-|sec-|mcp-|x-forwarded-|x-http-method)/.test(name))
-      return 'This header is reserved. Choose another name or another way to send it.';
+    if (!headerNamePattern.test(name)) return 'Use letters, numbers and hyphens, starting with a letter.';
+    if (isReservedHeaderName(name)) return 'This header is reserved. Choose another name or another way to send it.';
   }
-  if (placement.kind === 'cookie' && !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/.test(placement.name))
+  if (placement.kind === 'cookie' && !cookieNamePattern.test(placement.name))
     return 'Enter a cookie name without spaces.';
-  if (placement.kind === 'query' && !/^[A-Za-z0-9._~-]{1,64}$/.test(placement.name))
+  if (placement.kind === 'query' && !queryNamePattern.test(placement.name))
     return 'Enter a parameter name without spaces.';
   if (placement.kind === 'body') {
-    if (placement.fields.some(field => !/^[A-Za-z0-9_-]{1,64}(?:\.[A-Za-z0-9_-]{1,64}){0,3}$/.test(field)))
+    if (placement.fields.some(field => !bodyFieldPattern.test(field)))
       return 'Use letters, numbers, hyphens and underscores. Use dots for nested fields.';
     if (new Set(placement.fields).size !== placement.fields.length) return 'Use two different field names.';
   }
@@ -280,7 +241,7 @@ export function placementError(kind: SecretKind, placement: Placement): string |
 }
 
 export function valueError(value: SecretValue) {
-  const parts = 'value' in value ? [value.value] : [value.username, value.password];
+  const parts = valueParts(value);
   if (parts.some(part => !part)) return 'Enter a value.';
   if (parts.some(part => /[\r\n\0]/.test(part))) return 'Values cannot contain line breaks.';
   if (new TextEncoder().encode(JSON.stringify(value)).length > MAX_VALUE_BYTES) return 'This value is too long.';

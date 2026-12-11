@@ -2,22 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 import { z } from 'zod';
+import { mcpCatalogPackageStrictSchema as catalogPackage } from '@tulipfarm/workspace-mcp/http-contracts';
 
-const catalogPackage = z.strictObject({
-  registry: z.enum(['npm', 'pypi']),
-  name: z.string().max(512),
-  version: z.string().max(256),
-  environment: z
-    .array(
-      z.strictObject({
-        name: z.string().max(128),
-        description: z.string().max(4096),
-        required: z.boolean(),
-        secret: z.boolean(),
-      }),
-    )
-    .max(20),
-});
 const entrySchema = z.strictObject({
   id: z.string().max(1024),
   name: z.string().max(512),
