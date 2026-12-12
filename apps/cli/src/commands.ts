@@ -156,6 +156,29 @@ async function runCredentialWizard(
   return { envPatch, providers };
 }
 
+async function resolveTemporalUiPort(
+  runtime: CliRuntime,
+  tulipfarmHome: string,
+  existingConfig: LauncherConfig | null,
+  existingEnv: Record<string, string>,
+): Promise<string> {
+  const explicitTemporalUiPort = runtime.env.TEMPORAL_UI_PORT?.trim();
+  if (explicitTemporalUiPort) {
+    return explicitTemporalUiPort;
+  }
+  const probePort = runtime.findAvailablePort ?? defaultFindAvailablePort;
+  const parsedExisting = Number.parseInt(existingEnv.TEMPORAL_UI_PORT ?? '', 10);
+  const preferredTemporalUiPort = Number.isInteger(parsedExisting) && parsedExisting > 0 ? parsedExisting : 8233;
+  const temporalUiRunning = existingConfig
+    ? await isServiceRunning(tulipfarmHome, existingConfig, 'temporal-ui', runtime.exec)
+    : false;
+  const temporalUiPort = temporalUiRunning ? preferredTemporalUiPort : await probePort(preferredTemporalUiPort);
+  if (temporalUiPort !== preferredTemporalUiPort) {
+    runtime.out(`Temporal UI port ${preferredTemporalUiPort} is in use; using ${temporalUiPort}.`);
+  }
+  return String(temporalUiPort);
+}
+
 export async function runUpCommand(runtime: CliRuntime, flags: CommandFlags): Promise<number> {
   const docker = await checkDocker(runtime.exec);
   if (!docker.ok) {
@@ -209,21 +232,7 @@ export async function runUpCommand(runtime: CliRuntime, flags: CommandFlags): Pr
   }
 
   if (profiles.includes('temporal')) {
-    const explicitTemporalUiPort = runtime.env.TEMPORAL_UI_PORT?.trim();
-    if (explicitTemporalUiPort) {
-      envEntries.TEMPORAL_UI_PORT = explicitTemporalUiPort;
-    } else {
-      const parsedExisting = Number.parseInt(existingEnv.TEMPORAL_UI_PORT ?? '', 10);
-      const preferredTemporalUiPort = Number.isInteger(parsedExisting) && parsedExisting > 0 ? parsedExisting : 8233;
-      const temporalUiRunning = existingConfig
-        ? await isServiceRunning(tulipfarmHome, existingConfig, 'temporal-ui', runtime.exec)
-        : false;
-      const temporalUiPort = temporalUiRunning ? preferredTemporalUiPort : await probePort(preferredTemporalUiPort);
-      if (temporalUiPort !== preferredTemporalUiPort) {
-        runtime.out(`Temporal UI port ${preferredTemporalUiPort} is in use; using ${temporalUiPort}.`);
-      }
-      envEntries.TEMPORAL_UI_PORT = String(temporalUiPort);
-    }
+    envEntries.TEMPORAL_UI_PORT = await resolveTemporalUiPort(runtime, tulipfarmHome, existingConfig, existingEnv);
   }
 
   const config: LauncherConfig = {
@@ -412,7 +421,11 @@ export async function runUpgradeCommand(runtime: CliRuntime): Promise<number> {
   }
   const templatesDir = locateTemplatesDir(runtime.cwd);
   const existingEnv = ensureSecrets(readExistingEnv(tulipfarmHome));
-  materializeHome({ tulipfarmHome, templatesDir, config, envEntries: existingEnv });
+  const envEntries: Record<string, string | undefined> = { ...existingEnv };
+  if (config.profiles.includes('temporal')) {
+    envEntries.TEMPORAL_UI_PORT = await resolveTemporalUiPort(runtime, tulipfarmHome, config, existingEnv);
+  }
+  materializeHome({ tulipfarmHome, templatesDir, config, envEntries });
 
   if (!config.buildFromSource) {
     const pull = await runtime.exec('docker', buildComposeArgs(tulipfarmHome, config, ['pull']), { stdio: 'inherit' });
