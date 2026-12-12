@@ -16,6 +16,8 @@ import type { AccountRuntime, createGitHubAccounts, GitHubCredential } from './a
 import {
   batchOriginSchema,
   batchSnapshotSchema,
+  GITHUB_BATCH_BODY_MAX,
+  GITHUB_BATCH_MESSAGE_MAX,
   githubBatchInputSchema,
   GitHubBatchError,
   type BatchSnapshot,
@@ -264,16 +266,25 @@ export function createGitHubBatches(options: BatchOptions) {
         value.actions.some(
           action =>
             'body' in action &&
-            (action.body.length > 15900 || (rejectsBodyMarker(action) && action.body.includes('<!-- tulipfarm:'))),
+            (action.body.length > GITHUB_BATCH_BODY_MAX ||
+              (rejectsBodyMarker(action) && action.body.includes('<!-- tulipfarm:'))),
         )
       )
-        throw new GitHubBatchError('batch-conflict');
+        throw new GitHubBatchError(
+          'batch-conflict',
+          `Action body must be at most ${GITHUB_BATCH_BODY_MAX.toLocaleString('en-US')} characters and must not contain reserved markers. Shorten or clean the body and propose again.`,
+        );
       if (
         value.actions.some(
-          action => isFileWrite(action) && (action.message.length > 900 || action.message.includes('<!-- tulipfarm:')),
+          action =>
+            isFileWrite(action) &&
+            (action.message.length > GITHUB_BATCH_MESSAGE_MAX || action.message.includes('<!-- tulipfarm:')),
         )
       )
-        throw new GitHubBatchError('batch-conflict');
+        throw new GitHubBatchError(
+          'batch-conflict',
+          `Commit message must be at most ${GITHUB_BATCH_MESSAGE_MAX.toLocaleString('en-US')} characters and must not contain reserved markers. Shorten the message and propose again.`,
+        );
       return access(workspaceId, actor, context, async tx => {
         await requireGitHubSources(tx, [
           'taskId' in origin

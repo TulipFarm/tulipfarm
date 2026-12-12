@@ -32,6 +32,7 @@ import {
   conversationPlanning,
   createChatTools,
   discoverToolNames,
+  hasThirdPartyUntrustedSources,
   inventoryRequestForTurns,
   isExternalTool,
   privateChatResults,
@@ -544,34 +545,15 @@ export function meteredReply(
           })
       : undefined;
     try {
-      if (decisions?.checkInputSecurity && latestUser?.text) {
-        const inputVerdict = await decisions.checkInputSecurity(
-          latestUser.text,
-          externalContext ? 'external' : 'chat',
-          session.leaseSignal,
-        );
-        if (inputVerdict === 'block' || (inputVerdict === 'review' && externalContext)) {
+      if (externalContext && decisions?.checkInputSecurity && latestUser?.text) {
+        const inputVerdict = await decisions.checkInputSecurity(latestUser.text, 'external', session.leaseSignal);
+        if (inputVerdict === 'block') {
           return {
-            text:
-              inputVerdict === 'block'
-                ? 'I cannot process that request because it was flagged by workspace security guardrails.'
-                : 'This request requires human review before proceeding.',
+            text: 'I cannot process that request because it was flagged by workspace security guardrails.',
             sources: [],
           };
         }
       }
-      const trustedChatSources = new Set([
-        'private-conversation',
-        'shared-slack-turn',
-        'table',
-        'table-rows',
-        'table-schema',
-        'creation-team',
-        'agent-definition',
-        'workspace-skill',
-        'workflow-definition',
-        'workflow-provider',
-      ]);
       const reply = respondToConversation(
         { ...validatedRoute, maxOutputTokens: chat.price.maxOutputTokens },
         context,
@@ -582,14 +564,8 @@ export function meteredReply(
           const id = randomUUID();
           const title = activity ?? call.tool;
           void step?.step({ id, title, status: 'in_progress' });
-          if (decisions?.gateToolCall && isGatedSideEffectTool(call.tool)) {
-            const untrustedSourcesPresent = sources.some(source => {
-              if (trustedChatSources.has(source.kind)) return false;
-              if (source.kind === 'personal-memory' && requester && 'membershipId' in source) {
-                return source.membershipId !== requester.membershipId;
-              }
-              return true;
-            });
+          if (decisions?.gateToolCall && isGatedSideEffectTool(call.tool, call)) {
+            const untrustedSourcesPresent = hasThirdPartyUntrustedSources(sources, requester?.membershipId);
             const gate = await decisions.gateToolCall({
               userRequest: latestUser?.text ?? '',
               earlierTurns: textTurns.slice(0, -1),
@@ -598,7 +574,7 @@ export function meteredReply(
               untrustedSourcesPresent,
               signal: session.leaseSignal,
             });
-            if (gate.outcome !== 'allow') {
+            if (gate.outcome === 'block') {
               void step?.step({ id, title, status: 'error' });
               return {
                 result: {
@@ -702,7 +678,6 @@ export function meteredReply(
             const taint = await decisions.checkToolOutput({
               toolName: call.tool,
               output: innerOutput,
-              untrustedSourcesPresent: true,
               signal: session.leaseSignal,
             });
             if (taint.tainted && taint.warning) {

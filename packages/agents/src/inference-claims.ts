@@ -52,7 +52,7 @@ export const rejectionCauses: Record<ToolRejection, string> = {
   'ungrounded-outbound': "I tried to send something that wasn't backed by data I had read",
 };
 export const toolRejectedReply = (cause: ToolRejection | undefined) =>
-  `I stopped after three tries because I couldn't make a valid change${cause ? `: ${rejectionCauses[cause]}` : ''}. Nothing more was changed. Check anything I already finished, then ask again${cause === 'invalid-arguments' ? ' and name the table or fields if you can' : ''}.`;
+  `I stopped after three tries because I couldn't make a valid change${cause ? `: ${rejectionCauses[cause]}` : ''}. Nothing more was changed. Check anything I already finished, then ask again${cause === 'invalid-arguments' ? ' with the exact names or details if you can' : ''}.`;
 export const toolLoopReply =
   'I stopped because repeated tool requests were not making progress. Changes that already ran were not repeated. Review the completed actions and any unfinished work before continuing.';
 export const unfinishedNote = "I didn't finish everything you asked. Ask me again and I'll continue from here.";
@@ -119,10 +119,9 @@ export const agentAuthoringRefusal = (text: string) =>
   /\b(?:agents[._](?:context|draft)|(?:drafting|authoring) tools?)\b`?(?: tool| function)?(?:\s+|:\s*)(?:(?:(?:is|are)\s+)?(?:currently\s+)?(?:unavailable|not (?:available|offered|enabled|provided))|(?:isn't|isn’t|aren't|aren’t)\s+(?:currently\s+)?(?:available|offered|enabled|provided))\b|\b(?:i|we) (?:do not|don't|don’t) have (?:access to )?(?:the )?`?(?:agents[._](?:context|draft)|(?:drafting|authoring) tools?)\b/i.test(
     text,
   );
-const setupLookups = new Set(['agents.context', 'agents.status', 'slack.resolve']);
 const appDraftFileWrites = new Set(['apps.files.write', 'apps.files.delete']);
 export const isAppDraftFileWrite = (call: FrameworkCall) => appDraftFileWrites.has(call.tool);
-export const batchesWithReads = (call: FrameworkCall) => readOnlyCall(call) || setupLookups.has(call.tool);
+export const batchesWithReads = (call: FrameworkCall) => readOnlyCall(call) || call.tool === 'tables.import.file';
 export const writeAlone =
   'Not run. Request a tool that changes data alone, in its own response. Read-only tools can run together.';
 export const writeHeld =

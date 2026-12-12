@@ -150,6 +150,22 @@ function browserHandoffArguments(value: unknown) {
   return next;
 }
 
+function codingRunArguments(value: unknown) {
+  if (!object(value) || typeof value.repository !== 'string') return value;
+  const match = /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s?#]+?)(?:\.git)?\/?$/i.exec(
+    value.repository.trim(),
+  );
+  return match ? { ...value, repository: `${match[1]}/${match[2]}` } : value;
+}
+
+const toolValidationHints: Readonly<Record<string, string>> = {
+  'browser.act':
+    'Use {"activity":"...","action":{"action":"navigate","url":"https://..."}} (or snapshot/click/type/press/select/scroll/back/wait).',
+  'github.personal.propose':
+    'For pull.update, include owner, repo, repositoryId, pullNumber, pullRequestId, title, body (max 15,900 chars), and base copied from github_personal_read (pull.read).',
+  'coding.run': 'Pass repository as "owner/name" and githubSecret as a secret UUID from secrets_list.',
+};
+
 function nativeTools(
   access: Parameters<typeof discoverTools>[0],
   callSchema: typeof frameworkCallSchema | typeof chatCallSchema,
@@ -195,6 +211,7 @@ function nativeTools(
       if (tool === 'agents.draft') input = draftArguments(input, context);
       if (tool === 'browser.act') input = browserActArguments(input);
       if (tool === 'browser.handoff') input = browserHandoffArguments(input);
+      if (tool === 'coding.run') input = codingRunArguments(input);
       const fields = activityFieldsSchema.safeParse(input);
       if (!fields.success)
         return {
@@ -204,15 +221,14 @@ function nativeTools(
         };
       const { activity, ...rest } = fields.data;
       const call = callSchema.safeParse({ ...rest, tool });
-      if (!call.success)
+      if (!call.success) {
+        const hint = toolValidationHints[tool];
         return {
           ok: false,
-          error:
-            tool === 'browser.act'
-              ? `${issues(call.error)} Use {"activity":"...","action":{"action":"navigate","url":"https://..."}} (or snapshot/click/type/press/select/scroll/back/wait).`
-              : issues(call.error),
+          error: hint ? `${issues(call.error)} ${hint}` : issues(call.error),
           issues: call.error.issues.map(({ path, code }) => ({ path, code })),
         };
+      }
       if (call.data.tool === 'agents.draft' && call.data.input.setup) {
         const missing = (['expectedWorkflowRevision', 'expectedWorkflowGeneration'] as const)
           .filter(key => call.data.tool === 'agents.draft' && call.data.input[key] === undefined)

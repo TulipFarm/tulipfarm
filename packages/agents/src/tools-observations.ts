@@ -216,6 +216,20 @@ export const trustedSourceKinds: ReadonlySet<string> = new Set([
   'workspace-skill',
   'creation-team',
 ]);
+const workspaceOrTrustedSourceKinds: ReadonlySet<string> = new Set([
+  ...trustedSourceKinds,
+  'workflow-definition',
+  'workflow-provider',
+  'project',
+]);
+export const hasThirdPartyUntrustedSources = (sources: readonly SourceDependency[], membershipId?: string): boolean =>
+  sources.some(source => {
+    if (workspaceOrTrustedSourceKinds.has(source.kind)) return false;
+    if (source.kind === 'personal-memory' && membershipId && 'membershipId' in source) {
+      return source.membershipId !== membershipId;
+    }
+    return true;
+  });
 export const usedUntrustedContent = (sources: readonly SourceDependency[], actor: HumanActor) =>
   sources.some(source =>
     source.kind === 'personal-memory'

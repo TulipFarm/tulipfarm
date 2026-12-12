@@ -361,3 +361,55 @@ test('provider quota limits stay distinct from denied access and oversized evide
     /read-rate-limited/,
   );
 });
+
+test('accessCheck verifies REST authorization without tripping model-context size limits', async () => {
+  const oversized = 'x'.repeat(200000);
+  const sha = 'a'.repeat(40);
+  assert.deepEqual(
+    await dispatchGitHubRead({
+      operation: { kind: 'issue.read', ...repo, number: 7 },
+      credential,
+      accessCheck: true,
+      fetcher: async () => Response.json({ number: 7, body: oversized }),
+    }),
+    { transport: 'rest', data: null },
+  );
+  const checkPaths: string[] = [];
+  assert.deepEqual(
+    await dispatchGitHubRead({
+      operation: { kind: 'pull.checks', ...repo, number: 7 },
+      credential,
+      accessCheck: true,
+      fetcher: async url => {
+        const path = new URL(String(url)).pathname;
+        checkPaths.push(path);
+        return path.endsWith('/pulls/7')
+          ? Response.json({ head: { sha }, body: oversized })
+          : Response.json({ total_count: 50, check_runs: [{ output: { text: oversized } }] });
+      },
+    }),
+    { transport: 'rest', data: null },
+  );
+  assert.deepEqual(checkPaths, [
+    '/repos/octocat/hello-world/pulls/7',
+    `/repos/octocat/hello-world/commits/${sha}/check-runs`,
+  ]);
+  await assert.rejects(
+    dispatchGitHubRead({
+      operation: { kind: 'issue.read', ...repo, number: 7 },
+      credential,
+      accessCheck: true,
+      fetcher: async () => Response.json({}, { status: 404 }),
+    }),
+    /read-forbidden/,
+  );
+  await assert.rejects(
+    dispatchGitHubRead({
+      operation: { kind: 'issue.read', ...repo, number: 7 },
+      credential,
+      accessCheck: true,
+      fetcher: async () => Response.json({}, { status: 401 }),
+    }),
+    GitHubCredentialRejected,
+  );
+});
