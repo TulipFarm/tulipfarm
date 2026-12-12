@@ -38,7 +38,7 @@ const invalidStopped =
   "I couldn't draft this agent in chat. The setup I prepared had missing or invalid details twice, so nothing was changed. [Create it in the agent builder](/sample/agents/new) instead.";
 const options = { builtinSkills: ['agent-authoring'], agentBuilderUrl: '/sample/agents/new' };
 
-async function replay(t, replies, execute, { model = 'grok-4.3', messages, completion, ...extra } = {}) {
+async function replay(t, replies, execute, { model = 'grok-4.3', capabilities, messages, completion, ...extra } = {}) {
   const requests = [];
   const failures = [];
   t.after(() => assert.deepEqual(failures, [], 'all model request assertions must pass'));
@@ -56,7 +56,7 @@ async function replay(t, replies, execute, { model = 'grok-4.3', messages, compl
     }
   });
   const result = await inferWithTools(
-    { ...nativeRoutes.azure, model },
+    { ...nativeRoutes.azure, model, ...(capabilities ? { capabilities } : {}) },
     messages ?? [{ role: 'user', text: 'Create a read-only table agent. No team, skills, channels or triggers.' }],
     execute,
     undefined,
@@ -505,4 +505,80 @@ test('a draft tool loaded without the skill still gets one repair and the setup 
   );
   assert.equal(result.text, invalidStopped);
   assert.equal(requests.length, 3);
+});
+
+test('authoring recovery narrows offered tools to the required authoring tool on auto toolChoice routes', async t => {
+  const executed = [];
+  const { result } = await replay(
+    t,
+    [
+      { calls: [use('agents.context')] },
+      { text: 'I will draft that agent now.' },
+      body => {
+        assert.deepEqual(
+          body.tools.map(tool => tool.function?.name),
+          ['agents_draft'],
+        );
+        assert.equal(body.tool_choice, 'auto');
+        return { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] };
+      },
+      { text: ready },
+    ],
+    async call => {
+      executed.push(call.tool);
+      return call.tool === 'agents.context' ? context : receipt;
+    },
+    { capabilities: { toolChoice: 'auto' }, layout: true },
+  );
+  assert.equal(result.text, ready);
+  assert.deepEqual(executed, ['agents.context', 'agents.draft']);
+});
+
+test('a rendered form awaiting setup input is kept instead of triggering authoring recovery', async t => {
+  const form = {
+    placement: 'chat',
+    title: 'Agent setup details',
+    summary: 'I will draft the agent once you confirm these details.',
+    messages: [
+      { version: '1.0', createSurface: { surfaceId: 'setup', catalogId: 'sprout/basic@2' } },
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 'setup',
+          components: [
+            { id: 'root', component: 'Column', children: ['intro', 'repos', 'send'] },
+            { id: 'intro', component: 'Text', text: 'I will draft the agent once you confirm these details.' },
+            { id: 'repos', component: 'TextField', label: 'Repositories', value: { '@path': '/form/repos' } },
+            {
+              id: 'send',
+              component: 'Button',
+              label: 'Confirm',
+              variant: 'primary',
+              action: {
+                event: {
+                  name: 'submit_setup',
+                  userMessage: 'Confirm agent setup',
+                  context: { repos: { '@path': '/form/repos' } },
+                },
+              },
+            },
+          ],
+        },
+      },
+    ],
+  };
+  const executed = [];
+  const { result, requests } = await replay(
+    t,
+    [{ calls: [use('agents.context')] }, { calls: [{ name: 'reply_render', input: form }] }],
+    async call => {
+      executed.push(call.tool);
+      return context;
+    },
+    { layout: true },
+  );
+  assert.equal(result.text, form.summary);
+  assert.deepEqual(result.layout, form);
+  assert.deepEqual(executed, ['agents.context']);
+  assert.equal(requests.length, 2);
 });
