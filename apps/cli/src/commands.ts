@@ -1,7 +1,14 @@
 import { existsSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { discoverHostCredentials, readGitHubCopilotToken } from './discovery.ts';
-import { buildComposeArgs, checkDocker, openBrowser, waitForHealth } from './docker.ts';
+import {
+  buildComposeArgs,
+  checkDocker,
+  findAvailablePort as defaultFindAvailablePort,
+  isServiceRunning,
+  openBrowser,
+  waitForHealth,
+} from './docker.ts';
 import { buildLocalModelCatalog } from './env-file.ts';
 import {
   DEFAULT_LOCAL_PORT,
@@ -162,7 +169,16 @@ export async function runUpCommand(runtime: CliRuntime, flags: CommandFlags): Pr
   const existingEnv = readExistingEnv(tulipfarmHome);
   const firstRun = !existingConfig;
 
-  const port = flags.port ?? existingConfig?.port ?? DEFAULT_LOCAL_PORT;
+  const mode = existingConfig?.mode ?? 'local';
+  const probePort = runtime.findAvailablePort ?? defaultFindAvailablePort;
+  const preferredPort = flags.port ?? existingConfig?.port ?? DEFAULT_LOCAL_PORT;
+  const webAlreadyRunning =
+    existingConfig && !flags.port ? await isServiceRunning(tulipfarmHome, existingConfig, 'web', runtime.exec) : false;
+  const port = mode === 'local' && !flags.port && !webAlreadyRunning ? await probePort(preferredPort) : preferredPort;
+  if (mode === 'local' && !flags.port && port !== preferredPort) {
+    runtime.out(`Port ${preferredPort} is in use; using ${port}.`);
+  }
+
   const requestedProfiles = flags.profiles.length > 0 ? flags.profiles : (existingConfig?.profiles ?? ['temporal']);
   const profiles =
     existingEnv.TEMPORAL_ADDRESS || requestedProfiles.includes('temporal')
@@ -192,7 +208,24 @@ export async function runUpCommand(runtime: CliRuntime, flags: CommandFlags): Pr
     configuredProviders = wizard.providers;
   }
 
-  const mode = existingConfig?.mode ?? 'local';
+  if (profiles.includes('temporal')) {
+    const explicitTemporalUiPort = runtime.env.TEMPORAL_UI_PORT?.trim();
+    if (explicitTemporalUiPort) {
+      envEntries.TEMPORAL_UI_PORT = explicitTemporalUiPort;
+    } else {
+      const parsedExisting = Number.parseInt(existingEnv.TEMPORAL_UI_PORT ?? '', 10);
+      const preferredTemporalUiPort = Number.isInteger(parsedExisting) && parsedExisting > 0 ? parsedExisting : 8233;
+      const temporalUiRunning = existingConfig
+        ? await isServiceRunning(tulipfarmHome, existingConfig, 'temporal-ui', runtime.exec)
+        : false;
+      const temporalUiPort = temporalUiRunning ? preferredTemporalUiPort : await probePort(preferredTemporalUiPort);
+      if (temporalUiPort !== preferredTemporalUiPort) {
+        runtime.out(`Temporal UI port ${preferredTemporalUiPort} is in use; using ${temporalUiPort}.`);
+      }
+      envEntries.TEMPORAL_UI_PORT = String(temporalUiPort);
+    }
+  }
+
   const config: LauncherConfig = {
     version: 1,
     mode,

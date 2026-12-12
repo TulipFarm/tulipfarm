@@ -106,6 +106,7 @@ test('web, promote, and reset manage ~/.tulipfarm with 0600 secrets and preserve
     prompt: silentPrompt,
     out: line => logs.push(line),
     err: line => logs.push(line),
+    findAvailablePort: async preferred => preferred,
     exec: async (cmd, args) => {
       if (cmd === 'docker') {
         dockerCommands.push([...args]);
@@ -167,6 +168,46 @@ test('web, promote, and reset manage ~/.tulipfarm with 0600 secrets and preserve
     assert.equal(confirmedReset, 0);
     assert.equal(existsSync(tfHome), false);
     assert.ok(dockerCommands.some(args => args.includes('down') && args.includes('-v')));
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('web auto-selects free ports when 3080 or 8233 are already in use', async () => {
+  const fakeHome = createTempDir('tf-cli-ports-');
+  const logs: string[] = [];
+  const runtime: Partial<CliRuntime> = {
+    env: {},
+    homeDir: fakeHome,
+    cwd: process.cwd(),
+    isTTY: false,
+    prompt: silentPrompt,
+    out: line => logs.push(line),
+    err: line => logs.push(line),
+    findAvailablePort: async preferred => (preferred === 3080 ? 3081 : preferred === 8233 ? 8234 : preferred),
+    exec: async (cmd, args) => {
+      if (cmd === 'docker') {
+        if (args.includes('ps')) return { code: 0, stdout: '', stderr: '' };
+        return { code: 0, stdout: '27.0.0', stderr: '' };
+      }
+      return { code: 1, stdout: '', stderr: '' };
+    },
+    fetch: async url => {
+      if (url === 'http://127.0.0.1:3081/v1/health') return new Response('ok', { status: 200 });
+      throw new Error('unreachable');
+    },
+  };
+  try {
+    const code = await runCli(['web', '--yes', '--no-open'], runtime);
+    assert.equal(code, 0);
+    const tfHome = join(fakeHome, '.tulipfarm');
+    const envParsed = parseEnvFile(readFileSync(join(tfHome, '.env'), 'utf8'));
+    assert.equal(envParsed.TULIPFARM_PUBLIC_URL, 'http://127.0.0.1:3081');
+    assert.equal(envParsed.TEMPORAL_UI_PORT, '8234');
+    const override = readFileSync(join(tfHome, 'compose.override.yaml'), 'utf8');
+    assert.match(override, /127\.0\.0\.1:3081:80/);
+    assert.ok(logs.some(line => line.includes('Port 3080 is in use; using 3081.')));
+    assert.ok(logs.some(line => line.includes('Temporal UI port 8233 is in use; using 8234.')));
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
   }
