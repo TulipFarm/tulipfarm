@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, LockIcon, LockOpenIcon } from '@tulipfarm/icons';
+import { LockIcon, LockOpenIcon } from '@tulipfarm/icons';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
@@ -14,6 +14,7 @@ import { UnsavedChanges } from '@/features/tables/feedback';
 import { TableRequestError } from '@/features/tables/request-state';
 import { useFeatureScope } from '@/lib/query';
 import type { InformationRequest } from '@/features/chat/interaction-contracts';
+import { QuestionDockHeader, type QuestionDockControls } from '@/features/chat/pending-question';
 import { useQuestionAutoFocus, useQuestionKeyboardShortcuts } from '@/features/chat/question-dock-keyboard';
 import { secretErrorMessage } from './api';
 import {
@@ -44,14 +45,6 @@ import { useSecretRequest, useSecretsApi, useSecretsCapabilities, useSecretsChan
 
 type RequestContext = 'chat' | 'task';
 type SecretsAnswer = Extract<NonNullable<InformationRequest['response']>['answer'], { kind: 'secrets' }>;
-type SecretDockProps = {
-  index: number;
-  count: number;
-  collapsed: boolean;
-  focusRequest: number;
-  step: (delta: -1 | 1) => void;
-  collapse: () => void;
-};
 
 export function SecretRequestCard({
   request,
@@ -62,7 +55,7 @@ export function SecretRequestCard({
   request: InformationRequest;
   onSettled: () => Promise<void>;
   context?: RequestContext;
-  dock?: SecretDockProps | undefined;
+  dock?: QuestionDockControls | undefined;
 }) {
   const { status, expiresAt } = request;
   const secretRequestId = request.answerSchema.kind === 'secrets' ? request.answerSchema.secretRequestId : '';
@@ -224,7 +217,7 @@ function SecretRequestForm({
   view: SecretRequestView;
   context: RequestContext;
   expiresAt: string;
-  dock?: SecretDockProps | undefined;
+  dock?: QuestionDockControls | undefined;
   refresh: () => Promise<void>;
   onSettled: () => Promise<void>;
 }) {
@@ -357,51 +350,16 @@ function SecretRequestForm({
     >
       <UnsavedChanges dirty={dirty || !!reason} />
       {dock && (
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <span>Secret request</span>
-            {dock.count > 1 && (
-              <div className="flex items-center gap-0.5">
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="Previous question"
-                  title="Previous question ([)"
-                  onClick={() => dock.step(-1)}
-                >
-                  <ChevronLeftIcon size="sm" aria-hidden="true" />
-                </Button>
-                <span className="px-1 tabular-nums">
-                  {dock.index + 1}/{dock.count}
-                </span>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="Next question"
-                  title="Next question (])"
-                  onClick={() => dock.step(1)}
-                >
-                  <ChevronRightIcon size="sm" aria-hidden="true" />
-                </Button>
-              </div>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
+        <QuestionDockHeader
+          dock={dock}
+          label="Secret request"
+          trailing={
             <span className="hidden items-center gap-1 text-xs text-muted-foreground sm:inline-flex">
               <Kbd variant="outline">Esc</Kbd>
               <span>hide</span>
             </span>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Minimize question"
-              title="Minimize (Esc)"
-              onClick={dock.collapse}
-            >
-              <ChevronDownIcon size="sm" aria-hidden="true" />
-            </Button>
-          </div>
-        </div>
+          }
+        />
       )}
       <div className="space-y-0.5">
         <h4 id={`${id}-title`} className="flex items-center gap-2 text-sm font-medium">
