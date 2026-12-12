@@ -251,6 +251,7 @@ export function createWorkspaceRuntime(
   const entries = new Map<string, Entry>();
   const generations = new Map<string, number>();
   const inFlightMemberChecks = new Map<string, Promise<boolean>>();
+  const verifiedClients = new WeakSet<object>();
   let fenceSeen = false;
   const callerCredentials = new WeakMap<
     CallerScope,
@@ -626,11 +627,14 @@ export function createWorkspaceRuntime(
           const exclusive = compatibility.access === 'exclusive';
           const versionQuery = `SELECT count(*)::integer AS version FROM ${qualified(names.schema, commonTables.migrations)}`;
           const fenceKnown = fenceSeen;
+          const needIdentity = !fenceKnown || !verifiedClients.has(client);
           const result = await deadline.wait(() =>
             inPipelinedTransaction(
               client,
               connection => [
-                connection.query(`SELECT session_user, current_user, ${fenceInstalled} AS fenced`),
+                ...(needIdentity
+                  ? [connection.query(`SELECT session_user, current_user, ${fenceInstalled} AS fenced`)]
+                  : []),
                 ...(fenceKnown
                   ? [
                       connection.query('SELECT app.workspace_access($1::uuid, $2::boolean) AS allowed', [
@@ -641,27 +645,39 @@ export function createWorkspaceRuntime(
                     ]
                   : []),
               ],
-              async (connection, [identityResult, accessResult, versionResult]) => {
-                const identity = identitySchema.parse(settledValue<QueryResult>(identityResult).rows[0]);
-                if (identity.session_user !== names.runtime || identity.current_user !== names.runtime)
-                  throw new Error('Runtime login identity mismatch');
+              async (connection, settled) => {
+                let index = 0;
+                let fenced = fenceKnown;
+                if (needIdentity) {
+                  const identity = identitySchema.parse(settledValue<QueryResult>(settled[index++]).rows[0]);
+                  if (identity.session_user !== names.runtime || identity.current_user !== names.runtime)
+                    throw new Error('Runtime login identity mismatch');
+                  fenced = identity.fenced;
+                }
                 let versionRow: unknown;
                 if (fenceKnown) {
                   let access: QueryResult;
                   try {
-                    access = settledValue<QueryResult>(accessResult);
+                    access = settledValue<QueryResult>(settled[index++]);
                   } catch (error) {
-                    if (error instanceof Error && 'code' in error && error.code === '42883') fenceSeen = false;
+                    if (error instanceof Error && 'code' in error && error.code === '42883') {
+                      fenceSeen = false;
+                      verifiedClients.delete(client);
+                    }
                     throw error;
                   }
                   if (!workspaceAccessSchema.parse(access.rows[0]).allowed)
                     throw new StorageUnavailableError('disabled');
-                  versionRow = settledValue<QueryResult>(versionResult).rows[0];
+                  if (needIdentity) verifiedClients.add(client);
+                  versionRow = settledValue<QueryResult>(settled[index++]).rows[0];
                 } else {
                   await observeChatDetail('storage-fence', () =>
-                    fenceWorkspaceAccess(connection, workspaceId, exclusive, identity.fenced),
+                    fenceWorkspaceAccess(connection, workspaceId, exclusive, fenced),
                   );
-                  if (identity.fenced) fenceSeen = true;
+                  if (fenced) {
+                    fenceSeen = true;
+                    verifiedClients.add(client);
+                  }
                   versionRow = (await observeChatDetail('storage-version', () => connection.query(versionQuery)))
                     .rows[0];
                 }
