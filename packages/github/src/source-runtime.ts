@@ -88,6 +88,13 @@ async function verifyGitHubProof(
   limits: { attempts: number; deadline: number },
 ) {
   const pinnedSearch = proof.transport === 'rest' && proof.accessTargets !== undefined && !proof.download;
+  const fixedAccess =
+    pinnedSearch ||
+    (!proof.download &&
+      (proof.projectList !== undefined ||
+        proof.projectIdentity !== undefined ||
+        hasFixedAccessTarget(proof.operation)));
+  const authorizationOnly = fixedAccess && proof.transport === 'rest' && !proof.discussionIdentity;
   let transient: GitHubSourceUnavailable['code'] | null = null;
   try {
     const output = await withCredential(async credential => {
@@ -184,9 +191,11 @@ async function verifyGitHubProof(
         await Promise.all(
           Array.from({ length: Math.min(accessTargetConcurrency, targets.length) }, async () => {
             for (let operation = targets.shift(); operation && !failure; operation = targets.shift())
-              await dispatchGitHubRead({ operation, credential, bindings: [], fetcher }).catch((error: unknown) => {
-                failure ??= { error };
-              });
+              await dispatchGitHubRead({ operation, credential, bindings: [], fetcher, accessCheck: true }).catch(
+                (error: unknown) => {
+                  failure ??= { error };
+                },
+              );
           }),
         );
         if (failure) throw failure.error;
@@ -196,6 +205,7 @@ async function verifyGitHubProof(
         credential,
         bindings: proof.transport === 'official-mcp' ? bindings : [],
         fetcher,
+        accessCheck: authorizationOnly,
       });
     });
     const data = proof.download ? downloadIdentity(proof.download.operation, output.data) : output.data;
@@ -218,12 +228,6 @@ async function verifyGitHubProof(
           throw new AccessDenied();
       }
     }
-    const fixedAccess =
-      pinnedSearch ||
-      (!proof.download &&
-        (proof.projectList !== undefined ||
-          proof.projectIdentity !== undefined ||
-          hasFixedAccessTarget(proof.operation)));
     if (output.transport !== proof.transport) throw new AccessDenied();
     if (!fixedAccess && githubSourceDigest(data) !== proof.digest) throw new GitHubSourceDenied('source-changed');
     if (Date.now() >= limits.deadline) throw new GitHubSourceUnavailable('github-unavailable');
@@ -240,6 +244,11 @@ async function verifyGitHubProof(
     if (error instanceof StorageUnavailableError) throw error;
     if (error instanceof GitHubReadError && error.code === 'read-rate-limited')
       throw new GitHubSourceUnavailable('github-rate-limited');
+    if (
+      error instanceof GitHubReadError &&
+      (error.code === 'read-unavailable' || error.code === 'read-limit' || error.code === 'read-unqualified')
+    )
+      throw new GitHubSourceUnavailable('github-unavailable');
     if (accountUnavailable(error)) throw new GitHubSourceUnavailable('github-unavailable');
     if (error instanceof GitHubSourceDenied || error instanceof GitHubSourceUnavailable) throw error;
     if (Date.now() >= limits.deadline) throw new GitHubSourceUnavailable('github-unavailable');

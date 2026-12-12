@@ -1089,7 +1089,10 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         sources => requireKnowledgeSources(tx, actor, sources),
       );
       await conceal(
-        'This reply is unavailable because its selected GitHub account or access changed. Select an active account to start fresh context.',
+        error =>
+          'code' in error && error.code === 'source-changed'
+            ? 'This reply is unavailable because a GitHub source it used changed. Make a new request to use current GitHub data.'
+            : 'This reply is unavailable because its selected GitHub account or access changed. Select an active account to start fresh context.',
         false,
         sources => requireGitHubSources(tx, actor, sources),
       );
