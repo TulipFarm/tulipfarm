@@ -1,13 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, resolveHuman, type HumanActor } from '@tulipfarm/access';
-import {
-  calculateUsageCost,
-  isPlanProvider,
-  reserveModelCost,
-  usageTokenCounts,
-  type ResolvedModel,
-} from '@tulipfarm/config';
+import { isPlanProvider, reserveModelCost, usageTokenCounts, type ResolvedModel } from '@tulipfarm/config';
 import { creditUnitsForProviderCost, recordUsage } from '@tulipfarm/extensions';
 import {
   evalReadAdmitted,
@@ -21,6 +15,8 @@ import {
   inferDecision,
   inferWithSystem,
   isPlanRoute,
+  modelUsageQuote,
+  pricedInferenceUsage,
   type InferenceRoute,
   type InferenceUsage,
 } from '@tulipfarm/agents/inference';
@@ -119,7 +115,6 @@ const caseRowSchema = z.object({
 const estimateShape = { decisions: 4, decisionInput: 8000, decisionOutput: 800, judgeInput: 3000, judgeOutput: 400 };
 const outputTokens = 8192;
 const leaseMs = 10 * 60_000;
-const today = () => new Date().toISOString().slice(0, 10);
 const credits = (picoUsd: number | bigint) => Number(creditUnitsForProviderCost(BigInt(picoUsd))) / 1_000_000_000_000;
 
 function viewCase(row: z.infer<typeof caseRowSchema>) {
@@ -179,29 +174,10 @@ const tokens = (input: number, output: number) => ({
   kind: 'known' as const,
   tokens: { input, output, cacheRead: 0, cacheWrite: 0, cacheWrite5m: 0, cacheWrite1h: 0 },
 });
-function quoteOf(resolution: ResolvedModel, maxInputTokens: number) {
-  return {
-    modelId: resolution.modelId,
-    pricingRevision: resolution.pricingRevision,
-    rates: resolution.rates,
-    maxInputTokens: Math.min(maxInputTokens, resolution.route.maxInputTokens),
-    maxOutputTokens: Math.min(outputTokens, resolution.route.maxOutputTokens),
-    date: today(),
-  };
-}
-function priced(resolution: ResolvedModel, usage: InferenceUsage) {
-  if (usage.kind !== 'known') return null;
-  const { kind, ...counts } = usage;
-  try {
-    const cost = calculateUsageCost({
-      ...quoteOf(resolution, resolution.route.maxInputTokens),
-      usage: { kind, tokens: counts },
-    });
-    return cost.kind === 'known' ? cost.providerPicoUsd : null;
-  } catch {
-    return null;
-  }
-}
+const quoteOf = (resolution: ResolvedModel, maxInputTokens: number) =>
+  modelUsageQuote(resolution, maxInputTokens, outputTokens);
+const priced = (resolution: ResolvedModel, usage: InferenceUsage) =>
+  pricedInferenceUsage(resolution, usage, outputTokens);
 const pricedAt = (resolution: ResolvedModel, input: number, output: number) =>
   Number(priced(resolution, { ...tokens(input, output).tokens, kind: 'known' }) ?? 0);
 
