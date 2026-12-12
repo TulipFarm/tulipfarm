@@ -1,4 +1,14 @@
 import { z } from 'zod';
+import {
+  recommendationPreviewItemSchema,
+  recommendationPreviewSchema,
+  type RecommendationPreview,
+  type RecommendationPreviewItem,
+} from './contracts.ts';
+
+export { recommendationPreviewItemSchema, recommendationPreviewSchema };
+export type CoachPreview = RecommendationPreview;
+export type CoachPreviewItem = RecommendationPreviewItem;
 
 export const coachBrandSchema = z.enum(['gmail', 'google-calendar', 'google-drive', 'slack', 'github', 'jira']);
 export type CoachBrand = z.infer<typeof coachBrandSchema>;
@@ -115,6 +125,7 @@ export const coachCardSchema = z.strictObject({
   category: coachCardCategorySchema.optional(),
   evidence: z.string().trim().min(1).max(120).optional(),
   bundle: coachBundleSchema.optional(),
+  preview: recommendationPreviewSchema.optional(),
   title: z.string().trim().min(1).max(120),
   description: z.string().trim().min(1).max(220),
   visual: coachVisualSchema,

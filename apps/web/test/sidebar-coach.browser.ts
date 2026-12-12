@@ -276,6 +276,12 @@ test(
         kind: 'action',
         category: 'graduation',
         evidence: 'Asked 4× across 3 chats',
+        preview: {
+          kind: 'dry-run',
+          sourceLabel: 'Sample schedule',
+          summary: 'Sample automated brief for overdue customer invoices',
+          items: [{ title: 'Overdue accounts digest', subtitle: 'Grouped by days past due', meta: 'Output' }],
+        },
         title: 'Automate: Summarize overdue customer invoices',
         description: 'You asked Bud about this 4 times across 3 chats. Turn it into a reusable workflow.',
         visual: 'workflow',
@@ -300,6 +306,13 @@ test(
             { kind: 'agent', label: 'Release Notes Agent' },
             { kind: 'workflow', label: 'Weekly Slack Brief', brand: 'slack' },
           ],
+        },
+        preview: {
+          kind: 'live',
+          sourceLabel: 'GitHub · last 7 days',
+          summary: 'Sampled 1 active open item involving you',
+          items: [{ title: 'Fix billing retry race', subtitle: 'acme/api', meta: 'PR #412' }],
+          sampledAt: '2026-12-12T10:00:00.000Z',
         },
         ctaLabel: 'Build system',
         action: { kind: 'prompt', prompt: 'Set up an Engineering Release System.' },
@@ -548,10 +561,15 @@ test(
       await page.getByText('Fix failing workflow: Nightly Sync', { exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Ready to automate', exact: true }).waitFor();
       await page.getByText('Asked 4× across 3 chats', { exact: true }).waitFor();
+      await page.getByText('Dry-run sample', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Show sample', exact: true }).click();
+      await page.getByText('Overdue accounts digest', { exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Quick questions', exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Ready-made systems', exact: true }).waitFor();
       await page.getByText('Engineering Release System', { exact: true }).waitFor();
       await page.getByText('Release Tracker', { exact: true }).waitFor();
+      await page.getByText('Live 7-day sample', { exact: true }).waitFor();
+      await page.getByText('Fix billing retry race', { exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Recommended next steps', exact: true }).waitFor();
       await page.getByRole('button', { name: 'Choose sources', exact: true }).click();
       await page.waitForURL('**/acme/integrations/google-drive?tab=knowledge');

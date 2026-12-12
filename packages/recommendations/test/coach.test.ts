@@ -733,3 +733,78 @@ test('bundled mini-systems synthesize direction-matched multi-asset stacks and s
   assert.equal(supportSystem.bundle?.steps[0]?.brand, 'gmail');
   assert.equal(supportSystem.bundle?.steps[3]?.brand, 'slack');
 });
+
+test('live 7-day samples pass through without changing card fingerprints and dry-run samples fill non-live cards', () => {
+  const liveGitHubPreview = {
+    kind: 'live' as const,
+    sourceLabel: 'GitHub · last 7 days',
+    summary: 'Sampled 2 active open items involving you',
+    items: [
+      { title: 'Fix billing retry race', subtitle: 'acme/api', meta: 'PR #412' },
+      { title: 'Upgrade Temporal SDK', subtitle: 'acme/worker', meta: 'Issue #98' },
+    ],
+    sampledAt: '2026-12-12T10:00:00.000Z',
+  };
+
+  const withoutLive = synthesizeCoachState(
+    baseInput({
+      hasGitHub: true,
+      hasSlack: true,
+      hasKnowledge: true,
+      hasTeammates: true,
+      memoryText: '- Primary focus: Engineering, GitHub PRs, and release ops',
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+      savedRecommendations: [
+        {
+          id: 'gh-digest',
+          kind: 'prompt',
+          label: 'Build a weekly GitHub PR digest workflow',
+          brands: ['github'],
+          action: { kind: 'prompt', prompt: 'Build a weekly GitHub PR digest workflow for my review.' },
+        },
+      ],
+    }),
+  );
+
+  const withLive = synthesizeCoachState(
+    baseInput({
+      hasGitHub: true,
+      hasSlack: true,
+      hasKnowledge: true,
+      hasTeammates: true,
+      memoryText: '- Primary focus: Engineering, GitHub PRs, and release ops',
+      dismissedFingerprints: new Set([starterCollapsedFingerprint]),
+      savedRecommendations: [
+        {
+          id: 'gh-digest',
+          kind: 'prompt',
+          label: 'Build a weekly GitHub PR digest workflow',
+          brands: ['github'],
+          preview: liveGitHubPreview,
+          action: { kind: 'prompt', prompt: 'Build a weekly GitHub PR digest workflow for my review.' },
+        },
+      ],
+    }),
+  );
+
+  const recDryRun = withoutLive.cards.find(card => card.id === 'rec-gh-digest');
+  const recLive = withLive.cards.find(card => card.id === 'rec-gh-digest');
+  assert.ok(recDryRun && recLive);
+  assert.equal(recDryRun.preview?.kind, 'dry-run');
+  assert.equal(recLive.preview?.kind, 'live');
+  assert.equal(recLive.preview?.items[0]?.title, 'Fix billing retry race');
+  assert.equal(recLive.fingerprint, recDryRun.fingerprint);
+
+  const systemDryRun = withoutLive.cards.find(card => card.id === 'system-engineering-release');
+  const systemLive = withLive.cards.find(card => card.id === 'system-engineering-release');
+  assert.ok(systemDryRun && systemLive);
+  assert.equal(systemDryRun.preview?.kind, 'dry-run');
+  assert.equal(systemLive.preview?.kind, 'live');
+  assert.equal(systemLive.fingerprint, systemDryRun.fingerprint);
+
+  const bridgeDryRun = withoutLive.cards.find(card => card.id === 'ops-bridge-github-slack');
+  const bridgeLive = withLive.cards.find(card => card.id === 'ops-bridge-github-slack');
+  assert.ok(bridgeDryRun && bridgeLive);
+  assert.equal(bridgeDryRun.preview?.kind, 'dry-run');
+  assert.equal(bridgeLive.preview?.kind, 'live');
+});

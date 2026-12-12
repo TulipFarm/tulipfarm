@@ -32,6 +32,11 @@ import { recommendationConfiguration, recommendationEligibility } from '@tulipfa
 import { recommendationCompatibility } from '@tulipfarm/workspace-storage/recommendations';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
+import {
+  attachRecommendationPreviews,
+  createLiveRecommendationPreviewSampler,
+  type RecommendationPreviewSampler,
+} from './recommendation-previews.ts';
 
 type Meter = (maximumPicoUsd: string) => Promise<(providerPicoUsd: string | null) => Promise<void>>;
 export type RecommendationGenerateOptions = {
@@ -85,6 +90,7 @@ export function createRecommendationActivities(options: {
   eligible(workspaceId: string, userId: string): Promise<boolean>;
   model: RecommendationModel | null;
   budget: RecommendationBudget | null;
+  previewSampler?: RecommendationPreviewSampler | null;
   log(event: string, workspaceId: string, membershipId: string, detail?: string): void;
 }) {
   const work = createRecommendationWork(options.runtime);
@@ -181,6 +187,21 @@ export function createRecommendationActivities(options: {
     return result;
   }
 
+  async function attachLivePreviews(
+    workspaceId: string,
+    userId: string,
+    signals: Awaited<ReturnType<typeof collectRecommendationContext>>['signals'],
+    items: RecommendationOutput['items'],
+  ): Promise<RecommendationOutput['items']> {
+    if (!options.previewSampler || !items.some(item => item.kind === 'prompt')) return items;
+    try {
+      const previews = await options.previewSampler({ workspaceId, userId, signals });
+      return attachRecommendationPreviews(items, previews);
+    } catch {
+      return items;
+    }
+  }
+
   return {
     async generateRecommendations(workspaceId: string, membershipId: string): Promise<string> {
       let claim: RecommendationClaim | null = null;
@@ -212,16 +233,24 @@ export function createRecommendationActivities(options: {
           });
         }
         const slots = 5 - recommend(input.signals).items.filter(item => item.kind === 'onboarding').length;
-        if (slots === 0 || !options.model || !options.budget)
-          return await publish(workspaceId, claim, {
-            ...combineRecommendations(input.signals, []),
-            items: combineRecommendations(input.signals, []).items.map(item => ({
+        if (slots === 0 || !options.model || !options.budget) {
+          const fallback = combineRecommendations(input.signals, []);
+          const items = await attachLivePreviews(
+            workspaceId,
+            input.actor.userId,
+            input.signals,
+            fallback.items.map(item => ({
               ...item,
               facts: recommendationFacts(input.context, item),
             })),
+          );
+          return await publish(workspaceId, claim, {
+            ...fallback,
+            items,
             fingerprint: input.fingerprint,
             sources: input.sources,
           });
+        }
         if (
           !input.forceRefresh &&
           !(await shouldGenerateRecommendations({
@@ -238,12 +267,19 @@ export function createRecommendationActivities(options: {
               items: input.prior.items,
               sources: input.sources,
             });
-          return await publish(workspaceId, claim, {
-            ...combineRecommendations(input.signals, []),
-            items: combineRecommendations(input.signals, []).items.map(item => ({
+          const fallback = combineRecommendations(input.signals, []);
+          const items = await attachLivePreviews(
+            workspaceId,
+            input.actor.userId,
+            input.signals,
+            fallback.items.map(item => ({
               ...item,
               facts: recommendationFacts(input.context, item),
             })),
+          );
+          return await publish(workspaceId, claim, {
+            ...fallback,
+            items,
             fingerprint: input.fingerprint,
             sources: input.sources,
           });
@@ -282,9 +318,11 @@ export function createRecommendationActivities(options: {
         );
         const generated = parseGeneratedRecommendations(text, input.context);
         const combined = combineRecommendations(input.signals, generated);
-        const output = {
-          ...combined,
-          items: combined.items.map(item => ({
+        const items = await attachLivePreviews(
+          workspaceId,
+          input.actor.userId,
+          input.signals,
+          combined.items.map(item => ({
             ...item,
             facts: recommendationFacts(
               input.context,
@@ -292,6 +330,10 @@ export function createRecommendationActivities(options: {
               generated.find(candidate => candidate.id === item.id)?.sources,
             ),
           })),
+        );
+        const output = {
+          ...combined,
+          items,
           fingerprint: input.fingerprint,
           sources: input.sources,
         };
@@ -458,6 +500,7 @@ export function createRecommendationComposition(
     runtime,
     budget,
     model,
+    previewSampler: createLiveRecommendationPreviewSampler(runtime),
     eligible: pool ? recommendationEligibility(pool) : async () => true,
     log,
   });

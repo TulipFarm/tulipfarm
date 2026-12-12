@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   AgentIcon,
   BookOpenIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   ClockIcon,
   CodeIcon,
@@ -14,8 +15,15 @@ import {
   UsersIcon,
   WorkflowIcon,
 } from '@tulipfarm/icons';
+import { Badge } from '@tulipfarm/sprout/badge';
 import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
-import type { CoachBrand, CoachBundleStep, CoachVisual } from '@tulipfarm/recommendations/coach-contracts';
+import { Button } from '@tulipfarm/sprout/button';
+import type {
+  CoachBrand,
+  CoachBundleStep,
+  CoachPreview,
+  CoachVisual,
+} from '@tulipfarm/recommendations/coach-contracts';
 
 const coachBrandToSprout: Record<CoachBrand, Brand> = {
   gmail: 'gmail',
@@ -101,6 +109,56 @@ export function CoachBundleStrip({ steps }: { steps: readonly CoachBundleStep[] 
           </span>
         </span>
       ))}
+    </div>
+  );
+}
+
+export function CoachPreviewPanel({
+  preview,
+  defaultOpen,
+}: {
+  preview: CoachPreview;
+  defaultOpen?: boolean;
+}): ReactNode {
+  const [open, setOpen] = useState(defaultOpen ?? preview.kind === 'live');
+  const isLive = preview.kind === 'live';
+
+  return (
+    <div className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-muted/30 p-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Badge variant={isLive ? 'success' : 'secondary'} size="chip">
+            {isLive ? 'Live 7-day sample' : 'Dry-run sample'}
+          </Badge>
+          <span className="truncate text-muted-foreground">{preview.sourceLabel}</span>
+        </div>
+        <Button variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen(current => !current)}>
+          {open ? 'Hide sample' : 'Show sample'}
+          {open ? <ChevronDownIcon size="xs" aria-hidden="true" /> : <ChevronRightIcon size="xs" aria-hidden="true" />}
+        </Button>
+      </div>
+
+      {open && (
+        <div className="flex flex-col gap-1.5 border-t border-border/60 pt-1.5">
+          <p className="text-muted-foreground">{preview.summary}</p>
+          {preview.items.length > 0 && (
+            <ul className="flex flex-col gap-1">
+              {preview.items.map(item => (
+                <li
+                  key={`${item.title}-${item.meta ?? ''}`}
+                  className="flex items-start justify-between gap-2 rounded-md border border-border/60 bg-card px-2 py-1"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-foreground">{item.title}</p>
+                    {item.subtitle && <p className="truncate text-muted-foreground">{item.subtitle}</p>}
+                  </div>
+                  {item.meta && <span className="shrink-0 text-muted-foreground">{item.meta}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </div>
   );
 }

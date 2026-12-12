@@ -36,7 +36,7 @@ import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { runCoachAction } from '@/features/coach/coach-actions';
 import { useCoach } from '@/features/coach/coach-api';
 import { CoachSlackBindPopoverBody } from '@/features/coach/coach-slack-popover';
-import { coachBrandNames, CoachBundleStrip, CoachStepGlyph } from '@/features/coach/coach-visuals';
+import { coachBrandNames, CoachBundleStrip, CoachPreviewPanel, CoachStepGlyph } from '@/features/coach/coach-visuals';
 import { ChoiceCardsPopoverBody } from '@/features/coach/sidebar-coach';
 import { workspaceRoute } from '@/router';
 
@@ -357,6 +357,7 @@ function HubCoachCard({
           </div>
         </div>
         {card.bundle && <CoachBundleStrip steps={card.bundle.steps} />}
+        {card.preview && <CoachPreviewPanel preview={card.preview} defaultOpen={card.preview.kind === 'live'} />}
       </div>
 
       {card.kind === 'question' && choices.length > 0 ? (
