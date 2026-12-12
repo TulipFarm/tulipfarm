@@ -1,0 +1,839 @@
+import { API_CALL_LIMITS } from '@tulipfarm/api-calls/contracts';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { closeUnavailableDraft } from './activity.ts';
+import { createConversationRequests } from './requests.ts';
+import { presentChoiceSchema } from './request-contracts.ts';
+import { z } from 'zod';
+import { defaultCallTimeoutMs } from '@tulipfarm/config/timeouts';
+import { storedToolPresentation } from './tool-activity-history.ts';
+import { toolPresentation } from './tool-activity.ts';
+import {
+  AccessDenied,
+  McpEgressDenied,
+  SourceAuthorizationUnavailable,
+  currentMember,
+  lockAuthorization,
+  uuidSchema,
+  type AuthorizationTransaction,
+} from '@tulipfarm/access';
+
+import { commonCompatibility, transientStorageError } from '@tulipfarm/workspace-storage/runtime';
+import { chatToolCallLimit } from './contracts.ts';
+import { notifyConversationTool } from './event-publisher.ts';
+import { conversationResultSchema, mergeSources, type SourceDependency } from './results.ts';
+import { turnRequester } from './turn-requester.ts';
+import {
+  requireFileSources,
+  requireGitHubSources,
+  requireGoogleFileSources,
+  requireGoogleSources,
+  requireKnowledgeSources,
+  requireWorkflowSources,
+  requireResultSources,
+  requireReplyMcpSources,
+  requireChatReviewSources,
+} from './source-access.ts';
+import { type FileSource } from './file-references.ts';
+
+import { readPersonalMemoryContext } from './personal-memory.ts';
+
+import { isCalendarReadCall } from '@tulipfarm/google-workspace/calendar-events';
+import { errorType, log, observeChatTool, sourceKinds, toolFailureLogged } from '@tulipfarm/observability';
+
+import {
+  ExternalActionWaiting,
+  apiCallWaitSchema,
+  changed,
+  codingRunWaitSchema,
+  conversationToolNameAllowed,
+  failureFallbacks,
+  head,
+  mcpWaitSchema,
+  ownerTeamChoices,
+  projectAudienceCanRead,
+  protectedOutputSchema,
+  readableDrafts,
+  renewConversationReplyLease,
+  skillFailure,
+  staged,
+  table,
+  toolHeartbeatMs,
+  type ConversationPlanning,
+  type ConversationReply,
+  type ConversationRuntime,
+  type ConversationSecrets,
+  type ConversationToolContext,
+  type ExternalConversationContext,
+  type ReplyFence,
+  type ResumeApiCall,
+  type ResumeCodingRun,
+  type RootConversation,
+  type RuntimeTransaction,
+  type RuntimeTransactionRunner,
+} from './runtime-helpers.ts';
+import type { TurnContext } from './runtime-context.ts';
+
+export function createTurnToolExecutor(deps: {
+  runtime: ConversationRuntime;
+  transaction: RuntimeTransactionRunner;
+  root: (tx: RuntimeTransaction, work: ReplyFence) => Promise<RootConversation | null>;
+  externalContext?: ExternalConversationContext | undefined;
+  planning?: ConversationPlanning | undefined;
+  secrets?: ConversationSecrets | undefined;
+  resumeApiCall?: ResumeApiCall | undefined;
+  resumeCodingRun?: ResumeCodingRun | undefined;
+  fence: ReplyFence;
+  source: TurnContext;
+  durable: boolean;
+  interactiveChat: boolean;
+  inheritedSources: SourceDependency[];
+  changedKnowledge: Set<string>;
+  unchangedKnowledge: (list: SourceDependency[]) => SourceDependency[];
+  fileSources: FileSource[];
+}) {
+  const {
+    runtime,
+    transaction,
+    root,
+    externalContext,
+    planning,
+    secrets,
+    resumeApiCall,
+    resumeCodingRun,
+    fence,
+    source,
+    durable,
+    interactiveChat,
+    inheritedSources,
+    changedKnowledge,
+    unchangedKnowledge,
+    fileSources,
+  } = deps;
+  let calls = source.priorTools.length;
+  let apiCalls = source.priorTools.filter(call => call.tool === 'api.request').length;
+  let memoryUsed = false;
+  const preloadedPersonalMemory = async () => {
+    if (source.personalMemory?.content && !memoryUsed) {
+      memoryUsed = true;
+      inheritedSources.push({ kind: 'personal-memory', membershipId: source.requester.membershipId });
+    }
+    return source.personalMemory;
+  };
+  const earlierProposals =
+    source.tableProposals.filter(proposal => proposal.status === 'pending').length +
+    source.openGoogleProposals.filter(proposal => !proposal.approved).length;
+  const waitingCards = () =>
+    transaction(fence.workspaceId, async tx => {
+      const drafts = await readableDrafts(tx, fence, source.requester);
+      return drafts.readable + earlierProposals;
+    });
+  const waitingRowCards = () =>
+    transaction(fence.workspaceId, async tx =>
+      (
+        await tx.client.query<{ table: string | null; input: unknown }>(
+          `SELECT g.definition->>'label' AS table, d.proposal->'input' AS input FROM ${table(tx, 'tf_chat_authoring_drafts')} d
+            LEFT JOIN ${table(tx, 'tf_table_generations')} g ON g.table_id::text=d.proposal->'input'->>'tableId' AND g.state='active'
+            WHERE d.conversation_id=$1 AND d.membership_id=$2 AND d.user_id=$3 AND d.turn_id<>$4 AND d.proposal->>'kind'='row'
+            AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_chat_authoring_decisions')} c WHERE c.draft_id=d.id)
+            ORDER BY d.created_at DESC LIMIT 3`,
+          [fence.conversationId, source.requester.membershipId, source.requester.userId, fence.turnId],
+        )
+      ).rows.flatMap(row => (row.table ? [{ table: row.table, input: row.input }] : [])),
+    );
+  const currentPersonalMemory = () =>
+    staged('memory', () =>
+      transaction(fence.workspaceId, async tx => {
+        const chat = await root(tx, fence);
+        const turn = await head(tx, fence.conversationId);
+        if (
+          !chat ||
+          !turn ||
+          turn.id !== fence.turnId ||
+          turn.generation !== fence.generation ||
+          turn.attempt_epoch !== fence.epoch ||
+          turn.status !== 'processing' ||
+          !turn.lease_live
+        )
+          throw new AccessDenied();
+        if (chat.project_id || chat.slack || chat.context) return undefined;
+        await requireGitHubSources(tx, chat.requester, inheritedSources);
+        await requireGoogleSources(tx, chat.requester, inheritedSources);
+        await requireKnowledgeSources(tx, chat.requester, inheritedSources);
+        await requireGoogleFileSources(tx, chat.requester, inheritedSources);
+        await requireFileSources(tx, chat.requester, fileSources);
+        await requireReplyMcpSources(tx, chat.requester, fence.conversationId, inheritedSources);
+        const memory = await readPersonalMemoryContext(tx, chat.requester, source.currentMessage.text);
+        if (memory?.content)
+          inheritedSources.push({ kind: 'personal-memory', membershipId: chat.requester.membershipId });
+        return memory;
+      }),
+    );
+  const runTool: Parameters<ConversationReply>[0]['executeTool'] = async (
+    name,
+    external,
+    operation,
+    dependencies = [],
+    call,
+    activity,
+    narration,
+  ) => {
+    if (name === 'api.request' && apiCalls++ >= API_CALL_LIMITS.callsPerScope)
+      return {
+        result: {
+          status: 'failed',
+          code: 'call-limit',
+          message:
+            'I stopped after 50 API calls, the limit for one request. Some work may not be finished. Ask me to continue.',
+        },
+        sources: [],
+      };
+    const leaseMs = name.startsWith('knowledge.') ? defaultCallTimeoutMs + 60_000 : 60_000;
+    const captureOutput =
+      durable ||
+      name === 'present.choice' ||
+      name === 'secrets.request' ||
+      name === 'secrets.list' ||
+      name === 'agents.delegate' ||
+      name === 'followups.schedule' ||
+      [
+        'rows.list',
+        'rows.create',
+        'rows.create.batch',
+        'rows.update',
+        'rows.update.batch',
+        'tasks.create',
+        'tasks.update',
+        'tasks.assign',
+      ].includes(name) ||
+      (interactiveChat &&
+        (isCalendarReadCall(name, call) ||
+          name === 'web.fetch' ||
+          name === 'web.search' ||
+          name === 'api.request' ||
+          name === 'files.create'));
+    const currentSources = conversationResultSchema.shape.sources.parse(dependencies);
+    if (++calls > chatToolCallLimit || !conversationToolNameAllowed(name))
+      throw Object.assign(new Error('conversation-tool-unavailable'), { code: 'tool-unavailable' });
+    const callId = randomUUID();
+    const toolStarted = performance.now();
+    let sequence = calls;
+    let sequenceReserved = false;
+    async function guarded<T>(action: (tx: RuntimeTransaction, context: ConversationToolContext) => Promise<T>) {
+      const execute = async (tx: RuntimeTransaction) => {
+        const chat = await root(tx, fence);
+        const turn = await head(tx, fence.conversationId);
+        if (
+          !chat ||
+          !turn ||
+          turn.id !== fence.turnId ||
+          turn.generation !== fence.generation ||
+          turn.attempt_epoch !== fence.epoch ||
+          turn.status !== 'processing' ||
+          !turn.lease_live
+        )
+          throw new AccessDenied();
+        if (chat.slack) await requireResultSources(tx, chat.requester, fence.conversationId, currentSources);
+        await requireGitHubSources(tx, chat.requester, [...inheritedSources, ...currentSources]);
+        await requireGoogleSources(tx, chat.requester, [...inheritedSources, ...currentSources]);
+        await requireKnowledgeSources(tx, chat.requester, unchangedKnowledge([...inheritedSources, ...currentSources]));
+        await requireGoogleFileSources(tx, chat.requester, inheritedSources);
+        await requireFileSources(tx, chat.requester, fileSources);
+        await requireReplyMcpSources(tx, chat.requester, fence.conversationId, [
+          ...inheritedSources,
+          ...currentSources,
+        ]);
+        if (chat.context && externalContext) await externalContext(tx, fence, currentSources);
+        if (!sequenceReserved) {
+          sequence = Number(
+            (
+              await tx.client.query(
+                `SELECT COALESCE(max(sequence),0)+1 AS sequence FROM ${table(tx, 'tf_conversation_tool_calls')} WHERE turn_id=$1`,
+                [fence.turnId],
+              )
+            ).rows[0]?.sequence,
+          );
+          sequenceReserved = true;
+        }
+        if (
+          (
+            await tx.client.query(
+              `SELECT 1 FROM ${table(tx, 'tf_conversation_tool_calls')} WHERE turn_id = $1 AND sequence = $2 AND id <> $3`,
+              [fence.turnId, sequence, callId],
+            )
+          ).rowCount
+        )
+          throw new AccessDenied();
+        const bound: ConversationRuntime = {
+          transaction: async (workspace, range, action) => {
+            if (workspace !== fence.workspaceId || tx.commonVersion < range.minimum || tx.commonVersion > range.maximum)
+              throw new AccessDenied();
+            if (chat.slack) await requireResultSources(tx, chat.requester, fence.conversationId, currentSources);
+            if (chat.context && externalContext) await externalContext(tx, fence, currentSources);
+            return action(tx);
+          },
+        };
+        const result = await action(tx, {
+          runtime: bound,
+          workspaceId: fence.workspaceId,
+          actor: chat.requester,
+          callId,
+          origin: {
+            conversationId: fence.conversationId,
+            turnId: fence.turnId,
+            generation: fence.generation,
+            epoch: fence.epoch,
+            sources: mergeSources([...inheritedSources, ...currentSources]),
+            files: fileSources,
+          },
+        });
+        await tx.client.query(
+          `UPDATE ${table(tx, 'tf_conversation_turns')} SET lease_until = clock_timestamp() + $2*interval '1 millisecond' WHERE id = $1 AND status='processing'`,
+          [fence.turnId, leaseMs],
+        );
+        return result;
+      };
+      const attempt = () => transaction(fence.workspaceId, execute);
+      for (let retries = 0; ; retries++) {
+        try {
+          return await attempt();
+        } catch (error) {
+          if (name !== 'skills.read' || retries >= 2 || !transientStorageError(error)) throw error;
+          await delay(100 * (retries + 1));
+        }
+      }
+    }
+    async function receipt(
+      tx: AuthorizationTransaction & { commonVersion: number },
+      status: 'running' | 'completed' | 'blocked' | 'failed',
+    ) {
+      const label = [
+        ...(
+          await storedToolPresentation(
+            tx,
+            await turnRequester(tx, fence.conversationId, fence.turnId),
+            name,
+            call,
+            activity,
+            callId,
+          )
+        ).label,
+      ]
+        .slice(0, 120)
+        .join('');
+      const stored = tx.commonVersion >= 23 ? narration : undefined;
+      const saved = await tx.client.query(
+        `INSERT INTO ${table(tx, 'tf_conversation_tool_calls')} (id, conversation_id, turn_id, tool, status, sequence${stored === undefined ? '' : ', narration'}${label === undefined ? '' : ', activity'}) VALUES ($1,$2,$3,$4,$5,$6${stored === undefined ? '' : ',$7'}${label === undefined ? '' : `,$${stored === undefined ? 7 : 8}`}) ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status WHERE ${table(tx, 'tf_conversation_tool_calls')}.status = 'running' RETURNING id`,
+        [
+          callId,
+          fence.conversationId,
+          fence.turnId,
+          name,
+          status,
+          sequence,
+          ...(stored === undefined ? [] : [stored]),
+          ...(label === undefined ? [] : [label]),
+        ],
+      );
+      if (!saved.rowCount) throw new Error('tool-receipt-terminal');
+      await notifyConversationTool(tx, {
+        workspaceId: fence.workspaceId,
+        conversationId: fence.conversationId,
+        turnId: fence.turnId,
+        generation: fence.generation,
+        epoch: fence.epoch,
+        id: callId,
+        tool: name,
+        sequence,
+        status,
+        presentation: toolPresentation(name, name === 'api.request' ? call : undefined),
+      });
+      await changed(tx, fence);
+      if ((captureOutput || interactiveChat) && call !== undefined)
+        await tx.client.query(
+          `INSERT INTO ${table(tx, 'tf_conversation_execution_steps')} (call_id,turn_id,call,sources) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
+          [
+            callId,
+            fence.turnId,
+            JSON.stringify(call),
+            JSON.stringify(mergeSources(unchangedKnowledge([...inheritedSources, ...currentSources]))),
+          ],
+        );
+    }
+    async function saveOutput(tx: AuthorizationTransaction, output: unknown) {
+      const protectedOutput = protectedOutputSchema.safeParse(output);
+      const knowledgeChange =
+        name.startsWith('knowledge.') &&
+        protectedOutput.success &&
+        z.object({ status: z.literal('applied'), documentId: uuidSchema }).safeParse(protectedOutput.data.result);
+      if (knowledgeChange && knowledgeChange.success) {
+        changedKnowledge.add(knowledgeChange.data.documentId);
+        const kept = unchangedKnowledge(inheritedSources);
+        inheritedSources.splice(0, inheritedSources.length, ...kept);
+      }
+      if (protectedOutput.success) {
+        const requester = await turnRequester(tx, fence.conversationId, fence.turnId);
+        await requireGoogleSources(tx, requester, protectedOutput.data.sources);
+        await requireKnowledgeSources(tx, requester, protectedOutput.data.sources);
+        await requireWorkflowSources(tx, requester, protectedOutput.data.sources);
+        inheritedSources.push(
+          ...protectedOutput.data.sources.filter(
+            source =>
+              source.kind === 'google-integration' ||
+              source.kind === 'knowledge-document' ||
+              source.kind === 'workflow-definition' ||
+              source.kind === 'workflow-provider',
+          ),
+        );
+      }
+      if ((captureOutput || (interactiveChat && protectedOutput.success)) && call !== undefined) {
+        const parsed = protectedOutputSchema.parse(output);
+        if (Buffer.byteLength(JSON.stringify(parsed)) > 2 * 1024 * 1024) throw new Error('tool-result-limit');
+        await tx.client.query(
+          `UPDATE ${table(tx, 'tf_conversation_execution_steps')} SET output=$2 WHERE call_id=$1 AND output IS NULL`,
+          [callId, JSON.stringify(parsed)],
+        );
+      }
+    }
+    try {
+      if (source.planningMode && !planning?.allowsResearch(name, call)) {
+        const output = {
+          result: {
+            error: 'plan-only',
+            instruction:
+              'Plan mode permits research and a plan-only draft, not business writes, business drafts, activation, or dispatch. Save the plan and wait for an explicit Start action.',
+          },
+          sources: [],
+        };
+        await guarded(async tx => {
+          await receipt(tx, 'blocked');
+          await saveOutput(tx, output);
+        });
+        return output;
+      }
+      if (name === 'present.choice') {
+        if (!interactiveChat || external) throw new AccessDenied();
+        const choice = presentChoiceSchema.parse(call);
+        await guarded(async (tx, context) => {
+          const choices = choice.from ? await ownerTeamChoices(tx, context.actor) : choice.choices;
+          if (!choices || choices.length < 2) throw new AccessDenied();
+          if (
+            source.project &&
+            !(await projectAudienceCanRead(tx, source.project.projectId, fence.conversationId, [
+              ...context.origin.sources,
+              ...fileSources,
+            ]))
+          )
+            throw new AccessDenied();
+          await receipt(tx, 'running');
+          const request = await createConversationRequests(context.runtime).createForChat(
+            fence,
+            {
+              producerId: callId,
+              prompt: choice.prompt,
+              answerSchema: {
+                kind: 'choices',
+                choices,
+                multiple: false,
+                allowText: true,
+                ...((choice.searchable || choice.from) && { searchable: true }),
+              },
+            },
+            mergeSources([...context.origin.sources, ...fileSources]),
+          );
+          await receipt(tx, 'completed');
+          await saveOutput(tx, {
+            result: request,
+            sources: mergeSources([...context.origin.sources, ...fileSources]),
+          });
+        });
+        throw new ExternalActionWaiting();
+      }
+      if (name === 'secrets.request' || name === 'secrets.list') {
+        if (!interactiveChat || external || source.project || !secrets?.enabled()) throw new AccessDenied();
+        if (name === 'secrets.list')
+          return await guarded(async (tx, context) => {
+            await receipt(tx, 'running');
+            const output = {
+              result: await secrets.list(tx, context.actor.membershipId, fence.conversationId),
+              sources: [],
+            };
+            await receipt(tx, 'completed');
+            await saveOutput(tx, output);
+            return output;
+          });
+        const prepared = secrets.prepare(call);
+        if (!prepared.ok) {
+          const output = { result: prepared.result, sources: [] };
+          await guarded(async tx => {
+            await receipt(tx, 'failed');
+            await saveOutput(tx, output);
+          });
+          return output;
+        }
+        if (secrets.preflight) {
+          const check = await guarded(async (tx, context) =>
+            secrets.preflight!(tx, {
+              workspaceId: fence.workspaceId,
+              conversationId: fence.conversationId,
+              turnId: fence.turnId,
+              membershipId: context.actor.membershipId,
+              request: prepared.request,
+            }),
+          );
+          if (!check.ok) {
+            const output = { result: check.result, sources: [] };
+            await guarded(async tx => {
+              await receipt(tx, 'failed');
+              await saveOutput(tx, output);
+            });
+            return output;
+          }
+        }
+        await guarded(async (tx, context) => {
+          await receipt(tx, 'running');
+          const secretRequestId = randomUUID();
+          const request = await createConversationRequests(context.runtime).createForChat(
+            fence,
+            {
+              producerId: callId,
+              prompt: prepared.prompt,
+              answerSchema: { kind: 'secrets', secretRequestId },
+            },
+            context.origin.sources,
+          );
+          const result = await secrets.create(tx, {
+            id: secretRequestId,
+            membershipId: context.actor.membershipId,
+            origin: {
+              kind: 'chat',
+              conversationId: fence.conversationId,
+              turnId: fence.turnId,
+              conversationRequestId: request.requestId,
+            },
+            request: prepared.request,
+          });
+          await receipt(tx, 'completed');
+          await saveOutput(tx, { result, sources: [] });
+        });
+        throw new ExternalActionWaiting();
+      }
+      if (external) {
+        const context = await guarded(async (tx, context) => {
+          await receipt(tx, 'running');
+          await planning?.authorizeTool?.(tx, fence, name, callId);
+          const guardedRuntime: ConversationRuntime = {
+            transaction: async (workspace, range, action) =>
+              runtime.transaction(workspace, range, async current => {
+                if (workspace !== fence.workspaceId) throw new AccessDenied();
+                await lockAuthorization(current);
+                const chat = await root(current, fence);
+                if (!chat) throw new AccessDenied();
+                await renewConversationReplyLease(current, fence, leaseMs);
+                if (chat.slack)
+                  await requireResultSources(current, chat.requester, fence.conversationId, currentSources);
+                if (name !== 'github.personal.execute')
+                  await requireGitHubSources(current, chat.requester, [...inheritedSources, ...currentSources]);
+                await requireGoogleSources(current, chat.requester, [...inheritedSources, ...currentSources]);
+                await requireKnowledgeSources(
+                  current,
+                  chat.requester,
+                  unchangedKnowledge([...inheritedSources, ...currentSources]),
+                );
+                await requireGoogleFileSources(current, chat.requester, [...inheritedSources, ...fileSources]);
+                await requireReplyMcpSources(current, chat.requester, fence.conversationId, [
+                  ...inheritedSources,
+                  ...currentSources,
+                ]);
+                if (chat.context && externalContext) await externalContext(current, fence, currentSources);
+                await planning?.authorizeTool?.(current, fence, name, callId);
+                return action(current);
+              }),
+          };
+          return { ...context, runtime: guardedRuntime };
+        });
+        const live = new AbortController();
+        let beating = false;
+        const heartbeat = setInterval(() => {
+          if (beating || live.signal.aborted) return;
+          beating = true;
+          context.runtime
+            .transaction(fence.workspaceId, commonCompatibility, async () => {})
+            .catch(error => {
+              if (error instanceof AccessDenied) live.abort(error);
+            })
+            .finally(() => {
+              beating = false;
+            });
+        }, toolHeartbeatMs);
+        heartbeat.unref?.();
+        const result = await observeChatTool(() => operation({ ...context, signal: live.signal })).finally(() =>
+          clearInterval(heartbeat),
+        );
+        const mcp = mcpWaitSchema.safeParse(result);
+        if (mcp.success) {
+          if (!source.durable || mcp.data.result.actionId !== callId || name !== 'mcp.call') throw new AccessDenied();
+          await guarded(async tx => {
+            await tx.client.query(
+              `UPDATE ${table(tx, 'tf_conversation_turns')} SET status='waiting',lease_until=NULL,error_code='mcp-action-waiting' WHERE id=$1`,
+              [fence.turnId],
+            );
+            await changed(tx, fence, true);
+          });
+          throw new ExternalActionWaiting();
+        }
+        const apiCall = apiCallWaitSchema.safeParse(result);
+        if (apiCall.success) {
+          if (!source.durable || !resumeApiCall || apiCall.data.result.callId !== callId || name !== 'api.request')
+            throw new AccessDenied();
+          await guarded(async tx => {
+            await tx.client.query(
+              `UPDATE ${table(tx, 'tf_conversation_turns')} SET status='waiting',lease_until=NULL,error_code='api-call-waiting' WHERE id=$1`,
+              [fence.turnId],
+            );
+            await changed(tx, fence, true);
+          });
+          throw new ExternalActionWaiting();
+        }
+        const codingRun = codingRunWaitSchema.safeParse(result);
+        if (codingRun.success) {
+          if (!source.durable || !resumeCodingRun || codingRun.data.result.runId !== callId || name !== 'coding.run')
+            throw new AccessDenied();
+          await guarded(async tx => {
+            await tx.client.query(
+              `UPDATE ${table(tx, 'tf_conversation_turns')} SET status='waiting',lease_until=NULL,error_code='coding-run-waiting' WHERE id=$1`,
+              [fence.turnId],
+            );
+            await changed(tx, fence, true);
+          });
+          throw new ExternalActionWaiting();
+        }
+        const slack = z
+          .object({ result: z.object({ provider: z.literal('slack'), status: z.string() }) })
+          .safeParse(result);
+        if (slack.success && ['pending', 'retry', 'sending', 'approved'].includes(slack.data.result.status)) {
+          await guarded(async tx => {
+            await tx.client.query(
+              `UPDATE ${table(tx, 'tf_conversation_turns')} SET status='waiting',lease_until=NULL,error_code='slack-action-waiting' WHERE id=$1`,
+              [fence.turnId],
+            );
+            await changed(tx, fence, true);
+          });
+          throw new ExternalActionWaiting();
+        }
+        return await guarded(async tx => {
+          await receipt(tx, 'completed');
+          await saveOutput(tx, result);
+          return result;
+        });
+      }
+      await guarded(tx => receipt(tx, 'running'));
+      return await guarded(async (tx, context) => {
+        await planning?.authorizeTool?.(tx, fence, name, callId);
+        let result = await observeChatTool(() => operation(context));
+        const review = z
+          .object({
+            result: z.object({ draftId: uuidSchema.optional(), waitingDraftId: uuidSchema.optional() }),
+          })
+          .safeParse(result);
+        const draftId = review.success && (review.data.result.draftId ?? review.data.result.waitingDraftId);
+        if (draftId) {
+          const draft = (
+            await tx.client.query(
+              `SELECT id,turn_id,proposal->>'kind' AS kind,sources FROM ${table(tx, 'tf_chat_authoring_drafts')} WHERE id=$1 AND conversation_id=$2 AND membership_id=$3 AND user_id=$4`,
+              [draftId, fence.conversationId, context.actor.membershipId, context.actor.userId],
+            )
+          ).rows[0];
+          try {
+            if (!draft) throw new AccessDenied();
+            await requireChatReviewSources(
+              tx,
+              context.actor,
+              conversationResultSchema.shape.sources.parse(draft.sources),
+              draft.kind === 'row',
+            );
+          } catch (error) {
+            if (error instanceof SourceAuthorizationUnavailable) throw error;
+            if (!(error instanceof AccessDenied)) throw error;
+            if (draft)
+              await closeUnavailableDraft(
+                tx,
+                { ...fence, turnId: uuidSchema.parse(draft.turn_id) },
+                context.actor,
+                draftId,
+              );
+            result = {
+              result: {
+                error: 'review-unavailable',
+                instruction:
+                  'The review card could not be opened and is not waiting for approval. Do not point the person to it. Explain that the review failed and ask for a fresh request.',
+              },
+              sources: [],
+            };
+          }
+        }
+        await receipt(tx, 'completed');
+        await saveOutput(tx, result);
+        return result;
+      });
+    } catch (error) {
+      if (error instanceof ExternalActionWaiting) throw error;
+      const planningFailure = planning?.failure?.(error);
+      if (name === 'mcp.call' && durable && !planningFailure) {
+        await guarded(async tx => {
+          await tx.client.query(
+            `UPDATE ${table(tx, 'tf_conversation_turns')} SET status=$2,lease_until=NULL,error_code=$3 WHERE id=$1`,
+            [
+              fence.turnId,
+              error instanceof AccessDenied ? 'blocked' : 'waiting',
+              error instanceof AccessDenied ? 'requester-unavailable' : 'mcp-action-waiting',
+            ],
+          );
+          await changed(tx, fence, true);
+        });
+        throw new ExternalActionWaiting();
+      }
+      const status = error instanceof AccessDenied || planningFailure ? 'blocked' : 'failed';
+      const recorded = await staged('tool-recovery', () =>
+        guarded(async tx => {
+          if (
+            (
+              await tx.client.query(
+                `SELECT 1 FROM ${table(tx, 'tf_conversation_tool_calls')} WHERE id = $1 AND status = 'completed'`,
+                [callId],
+              )
+            ).rowCount
+          )
+            throw new Error('tool-outcome-already-committed');
+          await receipt(tx, status);
+          return true;
+        }).catch(async (denied: unknown) => {
+          if (!(denied instanceof AccessDenied)) throw denied;
+          await transaction(fence.workspaceId, async tx => {
+            const chat = await root(tx, fence);
+            const turn = await head(tx, fence.conversationId);
+            if (
+              !chat ||
+              !turn ||
+              turn.id !== fence.turnId ||
+              turn.generation !== fence.generation ||
+              turn.attempt_epoch !== fence.epoch ||
+              turn.status !== 'processing' ||
+              !turn.lease_live
+            )
+              throw denied;
+            if (
+              (
+                await tx.client.query(
+                  `UPDATE ${table(tx, 'tf_conversation_tool_calls')} SET status = $2 WHERE id = $1 AND status = 'running'`,
+                  [callId, status],
+                )
+              ).rowCount
+            )
+              await changed(tx, fence);
+          });
+          return false;
+        }),
+      );
+      if (name === 'agents.draft' && error instanceof z.ZodError)
+        log('warn', 'tool', 'call_failed', {
+          operation: 'chat.agent-draft-validation',
+          'error.type': 'invalid-arguments',
+          'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`),
+        });
+      const egress = error instanceof McpEgressDenied;
+      if (!toolFailureLogged(error))
+        log('error', 'tool', 'call_failed', {
+          tool: name,
+          runtime: 'chat',
+          operation: name,
+          outcome: status === 'blocked' ? 'blocked' : 'error',
+          'error.type': errorType(error),
+          ...(egress ? { 'error.code': error.code } : {}),
+          ...(error instanceof z.ZodError
+            ? { 'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`) }
+            : {}),
+        });
+      const admin =
+        !planningFailure && !egress && !(error instanceof SourceAuthorizationUnavailable)
+          ? await transaction(
+              fence.workspaceId,
+              async tx =>
+                (await currentMember(tx, await turnRequester(tx, fence.conversationId, fence.turnId))).role === 'admin',
+            ).catch(() => false)
+          : false;
+      if (admin && error instanceof AccessDenied)
+        log('error', 'activity', 'call_failed', {
+          operation: 'chat.admin-access-denied',
+          tool: name,
+          runtime: 'chat',
+          outcome: 'blocked',
+          'error.code': 'admin-access-denied',
+          'error.type': errorType(error),
+        });
+      const output = {
+        result: planningFailure
+          ? { error: planningFailure.code, instruction: planningFailure.instruction }
+          : ((name === 'agents.draft' && error instanceof z.ZodError
+              ? {
+                  error: 'invalid-arguments',
+                  issues: error.issues.map(({ path, code }) => ({ path, code })),
+                  instruction:
+                    'The draft was not created. Repair only these invalid fields and retry once. Do not repeat completed reads, delegate setup, or broaden permissions.',
+                }
+              : null) ??
+            skillFailure(name, error) ??
+            (egress
+              ? {
+                  error: 'mcp-egress-denied',
+                  instruction:
+                    'This step was not run. This reply includes data from a connected MCP integration, such as its tool descriptions or results, and TulipFarm does not pass that data to other tools or outside services. This is a data-protection rule, not missing access and not a fault. Tell the person plainly that this step is unavailable in this reply and that nothing changed. Do not mention permissions, roles or admins, and do not repeat this call in this reply. Answer with what you already have.',
+                }
+              : null) ??
+            (error instanceof SourceAuthorizationUnavailable
+              ? {
+                  error: 'source-unavailable',
+                  instruction:
+                    'A source this request depends on could not be verified right now, for example GitHub rate-limited or was unavailable, so the request was refused. This is not a permission denial. Tell the human the source is temporarily unavailable and do not repeat the call in this reply.',
+                }
+              : {
+                  error: error instanceof AccessDenied ? (admin ? 'internal-error' : 'access-denied') : 'tool-failed',
+                  instruction:
+                    admin && error instanceof AccessDenied
+                      ? 'A TulipFarm check failed unexpectedly. The requester is a workspace Admin and holds every permission, so this is a problem on our side, not missing access. Tell them plainly that this step failed because of a problem in TulipFarm and that nothing changed. Do not mention access, permissions, roles or admins, and do not repeat the call in this reply.'
+                      : admin
+                        ? `The tool failed for an unconfirmed reason. This is not a permission denial: the requester is a workspace Admin and holds every permission. Do not claim success, and never say or imply that they lack access, a permission or a role. Tell the requester this step failed, and do not state or guess anything it would have returned.${failureFallbacks[name] ? ` ${failureFallbacks[name]}` : ''} Check arguments and available status before a new request.`
+                        : error instanceof AccessDenied
+                          ? 'The request was denied. Do not claim success or bypass the denial. The error does not identify which access check failed, so do not say a missing role or permission caused it, and do not tell the requester to ask a workspace admin; the step under your reply explains what they can do.'
+                          : `The tool failed for an unconfirmed reason. This is not evidence of a permission denial. Do not claim success or tell the requester they lack permissions. Tell the requester this step failed, and do not state or guess anything it would have returned.${failureFallbacks[name] ? ` ${failureFallbacks[name]}` : ''} Check arguments and available status before a new request.`,
+                })),
+        sources: mergeSources([...inheritedSources, ...currentSources]),
+      };
+      if (captureOutput && recorded) await staged('tool-recovery', () => guarded(tx => saveOutput(tx, output)));
+      return output;
+    } finally {
+      if (planning?.recordToolTime)
+        await transaction(fence.workspaceId, tx =>
+          planning.recordToolTime!(tx, callId, performance.now() - toolStarted),
+        );
+    }
+  };
+  const executeTool: Parameters<ConversationReply>[0]['executeTool'] = (...args) =>
+    staged(
+      'tool',
+      () => runTool(...args),
+      error => ({
+        tool: args[0],
+        'source.kinds': sourceKinds([...inheritedSources, ...(args[3] ?? [])]),
+        'error.type': errorType(error),
+      }),
+    );
+
+  return {
+    preloadedPersonalMemory,
+    currentPersonalMemory,
+    waitingCards,
+    waitingRowCards,
+    executeTool,
+  };
+}
