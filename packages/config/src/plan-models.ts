@@ -139,6 +139,38 @@ export function planModelName(model: string, label?: string | null): string {
 
 const sameModel = (a: string, b: string) => a.replaceAll('.', '-') === b.replaceAll('.', '-');
 
+const vendorNamespacePrefixes: ReadonlyArray<readonly [string, string]> = [
+  ['anthropic/', 'anthropic'],
+  ['openai/', 'openai'],
+  ['google/', 'google'],
+  ['x-ai/', 'xai'],
+  ['xai/', 'xai'],
+  ['deepseek/', 'deepseek'],
+  ['moonshot/', 'moonshot'],
+  ['moonshotai/', 'moonshot'],
+];
+
+const vendorModelPatterns: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^claude(?:$|-)/, 'anthropic'],
+  [/^(?:gpt|chatgpt|codex)(?:$|-)|^o[134](?:$|-)/, 'openai'],
+  [/^(?:gemini|gemma)(?:$|-)/, 'google'],
+  [/^grok(?:$|-)/, 'xai'],
+  [/^deepseek(?:$|-)/, 'deepseek'],
+  [/^(?:kimi|moonshot)(?:$|-)/, 'moonshot'],
+];
+
+export function inferModelVendor(model: string): string | null {
+  const lower = model.trim().toLowerCase();
+  for (const [prefix, vendor] of vendorNamespacePrefixes) {
+    if (lower.startsWith(prefix)) return vendor;
+  }
+  const base = lower.includes('/') ? lower.slice(lower.lastIndexOf('/') + 1) : lower;
+  for (const [pattern, vendor] of vendorModelPatterns) {
+    if (pattern.test(base)) return vendor;
+  }
+  return null;
+}
+
 export const planVendors: Readonly<Record<PlanProvider, string>> = Object.freeze({
   chatgpt: 'openai',
   claude: 'anthropic',
@@ -204,7 +236,7 @@ export function planCatalogModel(
   return {
     id,
     name,
-    vendor: known?.vendor ?? planVendors[provider],
+    vendor: known?.vendor ?? inferModelVendor(model) ?? planVendors[provider],
     routes: [{ provider, model }],
     default: false,
     paused: false,
