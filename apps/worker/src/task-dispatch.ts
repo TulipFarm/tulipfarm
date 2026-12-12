@@ -25,8 +25,10 @@ export function createTaskRecovery(options: {
     },
     async recoverAgentTaskPage(workspaceId: string, after?: string) {
       try {
-        if (!after) await options.runtime.transaction(workspaceId, commonCompatibility, tx => recoverImageHolds(tx));
-        const page = await tasks.pending(workspaceId, after);
+        const page = await options.runtime.transaction(workspaceId, commonCompatibility, async tx => {
+          if (!after) await recoverImageHolds(tx);
+          return tasks.pendingInTransaction(tx, after);
+        });
         for (const taskId of page) {
           try {
             const state = await progress(workspaceId, taskId);

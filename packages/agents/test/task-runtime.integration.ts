@@ -1271,4 +1271,14 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     );
     assert.equal(called, 0);
   });
+  await t.test('pending skips undecided waiting-approval tasks and returns runnable ones', async () => {
+    const waiting = await start();
+    const runnable = await start();
+    await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET status='waiting-approval' WHERE id=$1`, [
+      waiting.id,
+    ]);
+    const list = await createTaskRuntime(runtime, null).pending(w.id);
+    assert.ok(!list.includes(waiting.id), 'undecided waiting-approval task is filtered out in SQL');
+    assert.ok(list.includes(runnable.id), 'pending task is returned');
+  });
 });

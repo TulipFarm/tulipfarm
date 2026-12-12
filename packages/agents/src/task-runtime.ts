@@ -1697,20 +1697,101 @@ export function createTaskRuntime(
       );
     }
   }
-  async function pending(workspaceId: string, after?: string) {
-    return runtime.transaction(workspaceId, compatibility, async tx => {
-      return z
-        .array(z.object({ id: z.uuid() }))
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT id FROM ${relation(tx, 'tf_agent_tasks')} t WHERE (status IN ('pending','waiting-approval') OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_task_model_accounting')} a WHERE a.task_id=t.id AND a.pending)) AND ($1::uuid IS NULL OR id>$1) ORDER BY id LIMIT 100`,
-              [after ? z.uuid().parse(after) : null],
-            )
-          ).rows,
-        )
-        .map(row => row.id);
-    });
+  async function pendingInTransaction(tx: Parameters<Parameters<AgentStorage['transaction']>[2]>[0], after?: string) {
+    const hasSecretRequests = await relationInstalled(tx.client, relation(tx, 'tf_secret_requests'));
+    const secretBranch = hasSecretRequests
+      ? `OR EXISTS (
+                    SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b
+                    JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id
+                    JOIN ${relation(tx, 'tf_secret_requests')} r ON r.id=c.id
+                    WHERE b.task_id=t.id AND b.generation=t.generation AND c.status='waiting'
+                      AND c.call->>'tool'='secrets.request'
+                      AND (r.status<>'waiting' OR r.expires_at<=clock_timestamp())
+                  )`
+      : '';
+    return z
+      .array(z.object({ id: z.uuid() }))
+      .parse(
+        (
+          await tx.client.query(
+            `SELECT t.id FROM ${relation(tx, 'tf_agent_tasks')} t
+            WHERE (
+              t.status='pending'
+              OR EXISTS (
+                SELECT 1 FROM ${relation(tx, 'tf_agent_task_model_accounting')} c
+                JOIN ${relation(tx, 'tf_model_attempts')} a ON a.id=c.attempt_id
+                JOIN ${relation(tx, 'tf_model_generations')} g USING (run_id,generation)
+                WHERE c.task_id=t.id AND c.pending
+                  AND (a.status<>'running' OR a.lease_until<=clock_timestamp() OR g.status<>'running' OR g.deadline<=clock_timestamp())
+              )
+              OR (
+                t.status='waiting-approval'
+                AND (
+                  EXISTS (
+                    SELECT 1 FROM ${relation(tx, 'tf_agent_task_steps')} s
+                    JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.id=s.call_id
+                    WHERE s.task_id=t.id AND s.generation=t.generation AND NOT s.completed
+                      AND c.call->>'tool'='github.personal.propose'
+                      AND NOT EXISTS (
+                        SELECT 1 FROM ${relation(tx, 'tf_github_batches')} b
+                        LEFT JOIN ${relation(tx, 'tf_github_batch_decisions')} d ON d.batch_id=b.id
+                        WHERE b.command_id=s.call_id AND b.task_id IS NOT NULL
+                          AND ((d.decision IS NULL AND b.expires_at>clock_timestamp())
+                            OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_github_action_receipts')} r WHERE r.batch_id=b.id AND r.status='unknown'))
+                      )
+                  )
+                  OR EXISTS (
+                    SELECT 1 FROM ${relation(tx, 'tf_agent_task_steps')} s
+                    JOIN ${relation(tx, 'tf_mcp_actions')} a ON a.id=s.call_id
+                    LEFT JOIN ${relation(tx, 'tf_mcp_claims')} c ON c.action_id=a.id
+                    LEFT JOIN ${relation(tx, 'tf_mcp_receipts')} r ON r.action_id=a.id
+                    WHERE s.task_id=t.id AND s.generation=t.generation AND NOT s.completed
+                      AND (
+                        r.status='succeeded'
+                        OR (c.action_id IS NULL AND (a.expires_at<=clock_timestamp() OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_mcp_decisions')} d WHERE d.action_id=a.id)))
+                        OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_mcp_cancellations')} x WHERE x.action_id=a.id)
+                        OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_mcp_reconciliations')} x WHERE x.action_id=a.id AND x.observation<>'still-unknown')
+                        OR (c.deadline<=clock_timestamp() AND r.action_id IS NULL)
+                      )
+                  )
+                  OR EXISTS (
+                    SELECT 1 FROM ${relation(tx, 'tf_agent_task_steps')} s
+                    JOIN ${relation(tx, 'tf_slack_actions')} a ON a.id=s.call_id
+                    JOIN ${relation(tx, 'tf_slack_action_effects')} e ON e.action_id=a.id
+                    LEFT JOIN ${relation(tx, 'tf_slack_action_decisions')} d ON d.action_id=a.id
+                    WHERE s.task_id=t.id AND s.generation=t.generation AND NOT s.completed
+                      AND (
+                        e.state NOT IN ('pending','retry','sending')
+                        OR a.expires_at<=clock_timestamp()
+                        OR (e.state='pending' AND (NOT a.approval_required OR d.decision IS NOT NULL))
+                        OR (e.state IN ('retry','sending') AND e.next_attempt_at<=clock_timestamp())
+                      )
+                  )
+                  ${secretBranch}
+                  OR EXISTS (
+                    SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b
+                    JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id
+                    WHERE b.task_id=t.id AND b.generation=t.generation AND c.status='waiting'
+                      AND c.call->>'tool'='browser.handoff'
+                      AND (c.result->>'waitingUntil')::timestamptz<=clock_timestamp()
+                  )
+                  OR EXISTS (
+                    SELECT 1 FROM ${relation(tx, 'tf_agent_task_steps')} s
+                    JOIN ${relation(tx, 'tf_agent_task_proposals')} p ON p.task_id=s.task_id AND p.generation=s.generation
+                    JOIN ${relation(tx, 'tf_agent_task_decisions')} d ON d.proposal_id=p.id
+                    WHERE s.task_id=t.id AND s.generation=t.generation AND NOT s.completed AND s.proposal_id IS NOT NULL
+                  )
+                )
+              )
+            ) AND ($1::uuid IS NULL OR t.id>$1) ORDER BY t.id LIMIT 100`,
+            [after ? z.uuid().parse(after) : null],
+          )
+        ).rows,
+      )
+      .map(row => row.id);
   }
-  return { process, pending };
+  async function pending(workspaceId: string, after?: string) {
+    return runtime.transaction(workspaceId, compatibility, tx => pendingInTransaction(tx, after));
+  }
+  return { process, pending, pendingInTransaction };
 }
