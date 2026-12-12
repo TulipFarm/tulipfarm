@@ -1249,19 +1249,23 @@ export async function inferWithTools(
     }
     return results;
   };
-  const roundTools = (active: ReturnType<typeof nativeChatTools>, finalizing: boolean) =>
-    finalizing
-      ? []
-      : [
-          ...active.tools.filter(
-            tool =>
-              (!slackLayout || tool.name !== presentChoiceName) &&
-              (!activeBuiltinSkills.has('agent-authoring') || tool.name !== 'agents_delegate') &&
-              (!webWithheld || !webToolNames.has(tool.name)),
-          ),
-          ...(rereadOffered || (limits && loaded.size) ? [toolResultReadTool] : []),
-          ...(renderer ? [renderer.tool] : []),
-        ];
+  const roundTools = (active: ReturnType<typeof nativeChatTools>, finalizing: boolean, onlyTool?: string) => {
+    if (finalizing) return [];
+    if (onlyTool) {
+      const only = active.tools.find(tool => tool.name === onlyTool);
+      if (only) return [only];
+    }
+    return [
+      ...active.tools.filter(
+        tool =>
+          (!slackLayout || tool.name !== presentChoiceName) &&
+          (!activeBuiltinSkills.has('agent-authoring') || tool.name !== 'agents_delegate') &&
+          (!webWithheld || !webToolNames.has(tool.name)),
+      ),
+      ...(rereadOffered || (limits && loaded.size) ? [toolResultReadTool] : []),
+      ...(renderer ? [renderer.tool] : []),
+    ];
+  };
   const roundBlocks = () => [
     ...chatSystemBlocks(tools?.projectInstructions, tools?.agentDefinition),
     ...(tools?.outputStyle ? [outputStylePrompt(tools.outputStyle)] : []),
@@ -1749,7 +1753,11 @@ export async function inferWithTools(
           served = target;
           const blocks = roundBlocks();
           const forced = required && routeCapabilities(target).toolChoice !== 'auto' ? required : undefined;
-          const shape = roundShape(target, [blocks, currentReminder, offered], items);
+          const roundOffered =
+            authoringTool && routeCapabilities(target).toolChoice === 'auto'
+              ? roundTools(activeCatalog, finalizing, authoringTool)
+              : offered;
+          const shape = roundShape(target, [blocks, currentReminder, roundOffered], items);
           const previous =
             baseline && extendsRound(baseline.shape, shape, items)
               ? {
@@ -1760,7 +1768,7 @@ export async function inferWithTools(
               : undefined;
           return send(
             observeChatDetailSync('serialize', () =>
-              nativeRequest(target, blocks, [{ kind: 'turn', turn: currentReminder }, ...items], offered, forced),
+              nativeRequest(target, blocks, [{ kind: 'turn', turn: currentReminder }, ...items], roundOffered, forced),
             ),
             body => {
               const selected = nativeStep(target, body);
@@ -2095,10 +2103,12 @@ export async function inferWithTools(
           ? finish(rendered.input.summary, true, { layout: rendered.input })
           : finish(selected.text, true);
       };
+      const awaitingLayoutInput = Boolean(rendered && layoutAwaitsInput(rendered.input.messages));
       if (
         activeBuiltinSkills.has('agent-authoring') &&
         !authoringDraftMade &&
-        (agentAuthoringRefusal(candidate) || (!candidate.includes('?') && promisesWork(candidate))) &&
+        (agentAuthoringRefusal(candidate) ||
+          (!awaitingLayoutInput && !candidate.includes('?') && promisesWork(candidate))) &&
         ['agents_context', 'agents_draft'].every(name => activeCatalog.tools.some(tool => tool.name === name))
       ) {
         preview('');
@@ -2271,15 +2281,14 @@ export async function inferWithTools(
         return accept();
       }
       if (
-        rendered &&
+        awaitingLayoutInput &&
         !rowReviewCheckNeeded &&
         !rowReviewMissing &&
         !unbacked &&
         !writeUnbacked &&
         !idAsked &&
         !misdescribed &&
-        !fileCheckNeeded &&
-        layoutAwaitsInput(rendered.input.messages)
+        !fileCheckNeeded
       ) {
         recordChatCompletionCheck('done', 'layout form awaiting input');
         return accept();
@@ -2347,10 +2356,9 @@ export async function inferWithTools(
                 waiting,
               ),
             );
-            const formEvidence =
-              rendered && layoutAwaitsInput(rendered.input.messages)
-                ? JSON.stringify({ ...JSON.parse(evidence), layoutAwaitingInput: true })
-                : evidence;
+            const formEvidence = awaitingLayoutInput
+              ? JSON.stringify({ ...JSON.parse(evidence), layoutAwaitingInput: true })
+              : evidence;
             const inventoryEvidence: string = tableCheckNeeded
               ? JSON.stringify({ ...JSON.parse(formEvidence), tableInventory })
               : formEvidence;
