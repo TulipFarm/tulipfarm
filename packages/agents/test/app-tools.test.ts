@@ -6,6 +6,7 @@ import { nativeChatTools, requestedTools } from '../src/native-tools.ts';
 import { chatCallSchema } from '../src/tools.ts';
 
 const appTools = [
+  'apps_code_run',
   'apps_files_delete',
   'apps_files_list',
   'apps_files_read',

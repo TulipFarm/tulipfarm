@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type {
   ExecutionBackend,
   ExecutionConfiguration,
@@ -53,6 +53,7 @@ export type AppHarnessTurnInput = {
   readonly prompt: string;
   readonly configuration?: Exclude<ExecutionConfiguration, { mode: 'off' }>;
   readonly conversationContext?: string;
+  readonly initialBundle?: Uint8Array;
   readonly bundleReadUrl?: string;
   readonly bundleWriteUrl?: string;
   readonly workspaceMcpUrl?: string;
@@ -75,6 +76,7 @@ export type AppHarnessTurnResult = {
   readonly commitSha: string | null;
   readonly buildPassed: boolean;
   readonly usage: AppHarnessUsage;
+  readonly bundle?: Uint8Array;
   readonly error?: string;
 };
 
@@ -269,6 +271,7 @@ export function buildAppHarnessScript(input: {
 }): string {
   const lines = [
     'set -euo pipefail',
+    'RUN_ROOT="$(pwd)"',
     'WORKDIR="/workspace/app"',
     'mkdir -p "$WORKDIR"',
     'cd "$WORKDIR"',
@@ -277,12 +280,16 @@ export function buildAppHarnessScript(input: {
     '  git config user.name "TulipFarm App Builder"',
     '  git config user.email "apps@tulipfarm.ai"',
     'fi',
+    'if [ -f "$RUN_ROOT/.tulipfarm/in.bundle" ]; then',
+    '  git fetch --quiet "$RUN_ROOT/.tulipfarm/in.bundle" refs/heads/main:refs/remotes/in/main',
+    '  git reset --hard --quiet refs/remotes/in/main',
+    'fi',
   ];
   if (input.hasBundleRead) {
     lines.push(
       'if [ -n "${APP_BUNDLE_READ_URL:-}" ] && curl -fsSL "$APP_BUNDLE_READ_URL" -o /tmp/app.bundle 2>/dev/null; then',
-      '  git fetch /tmp/app.bundle main:main >/dev/null 2>&1 || true',
-      '  git checkout -f main >/dev/null 2>&1 || true',
+      '  git fetch --quiet /tmp/app.bundle refs/heads/main:refs/remotes/in/main',
+      '  git reset --hard --quiet refs/remotes/in/main',
       '  rm -f /tmp/app.bundle',
       'fi',
     );
@@ -314,6 +321,10 @@ export function buildAppHarnessScript(input: {
     'fi',
     'AFTER_SHA="$(git rev-parse HEAD 2>/dev/null || echo "")"',
     'CHANGED="$(if [ -n "$BEFORE_SHA" ] && [ -n "$AFTER_SHA" ] && [ "$BEFORE_SHA" != "$AFTER_SHA" ]; then git diff --name-only "$BEFORE_SHA" "$AFTER_SHA"; fi)"',
+    'if [ -n "$AFTER_SHA" ]; then',
+    '  mkdir -p "$RUN_ROOT/.tulipfarm"',
+    '  git bundle create "$RUN_ROOT/.tulipfarm/out.bundle" main >/dev/null 2>&1 || true',
+    'fi',
   );
   if (input.hasBundleWrite) {
     lines.push(
@@ -508,7 +519,11 @@ export async function runAppHarnessTurn(
     p => p.id === input.configuration?.policy.defaultProfile,
   ) ??
     backend.descriptor.profiles[0] ?? { id: 'default', resources: { kind: 'shared' as const } };
-  const profile = { ...baseProfile, template: spawnboxTemplateForHarness(input.harness) };
+  const desiredTemplate = spawnboxTemplateForHarness(input.harness);
+  const availableTemplates = backend.descriptor.templates;
+  const chosenTemplate =
+    !availableTemplates || availableTemplates.includes(desiredTemplate) ? desiredTemplate : baseProfile.template;
+  const profile = { ...baseProfile, ...(chosenTemplate ? { template: chosenTemplate } : {}) };
   const controller = new AbortController();
   const op = { signal: controller.signal };
 
@@ -564,8 +579,27 @@ export async function runAppHarnessTurn(
 
   let cancelled = false;
   let timedOut = false;
+  let outputBundle: Uint8Array | undefined;
   const startedAt = Date.now();
   try {
+    if (input.initialBundle && input.initialBundle.byteLength > 0) {
+      const initial = input.initialBundle;
+      await backend.writeFile(
+        {
+          ...allocation,
+          file: {
+            path: '.tulipfarm/in.bundle',
+            size: initial.byteLength,
+            sha256: createHash('sha256').update(initial).digest('hex'),
+            executable: false,
+          },
+          bytes: (async function* () {
+            yield initial;
+          })(),
+        },
+        op,
+      );
+    }
     await backend.startJob(
       {
         ...job,
@@ -610,6 +644,24 @@ export async function runAppHarnessTurn(
       if (lineBuffer.trim()) {
         await processLine(lineBuffer);
       }
+      const produced = markerPayload as MarkerPayload | null;
+      if (
+        !cancelled &&
+        !timedOut &&
+        produced?.commitSha &&
+        typeof backend.listFiles === 'function' &&
+        typeof backend.readFile === 'function'
+      ) {
+        for await (const file of backend.listFiles(allocation, op)) {
+          if (file.path !== '.tulipfarm/out.bundle') continue;
+          const chunks: Uint8Array[] = [];
+          for await (const bytes of backend.readFile({ ...allocation, file }, op)) {
+            chunks.push(bytes);
+          }
+          outputBundle = Buffer.concat(chunks);
+          break;
+        }
+      }
     } finally {
       input.signal?.removeEventListener('abort', onAbort);
     }
@@ -650,5 +702,6 @@ export async function runAppHarnessTurn(
     commitSha: finalPayload?.commitSha ?? null,
     buildPassed: Boolean(finalPayload?.buildPassed),
     usage: totalUsage,
+    ...(outputBundle ? { bundle: outputBundle } : {}),
   };
 }

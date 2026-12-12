@@ -32,7 +32,11 @@ export async function appReferences(
   actor: HumanActor,
   row: { tool: string; status: string; output?: unknown },
 ) {
-  if (row.status !== 'completed' || (row.tool !== 'apps.create' && row.tool !== buildTool)) return undefined;
+  if (
+    row.status !== 'completed' ||
+    (row.tool !== 'apps.create' && row.tool !== buildTool && row.tool !== 'apps.code.run')
+  )
+    return undefined;
   const wrapped = z.object({ result: z.unknown() }).safeParse(row.output);
   if (!wrapped.success) return undefined;
   let buildId: string | undefined;

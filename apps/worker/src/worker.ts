@@ -490,6 +490,7 @@ async function run() {
             },
             process.env,
             apps?.platform,
+            coding ?? undefined,
           ),
           undefined,
           coreResources.githubSubscriptions,

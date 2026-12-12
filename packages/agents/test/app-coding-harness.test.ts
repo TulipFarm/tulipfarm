@@ -163,3 +163,85 @@ test('runAppHarnessTurn streams incremental activity and meters Pi usage increme
     true,
   );
 });
+
+test('runAppHarnessTurn syncs initialBundle and out.bundle via ExecutionBackend files and falls back template', async () => {
+  const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
+  const inBundle = new Uint8Array([1, 2, 3, 4]);
+  const outBundle = new Uint8Array([5, 6, 7, 8, 9]);
+  const written: Array<{ path: string; bytes: Uint8Array }> = [];
+  let preparedTemplate: string | undefined;
+  let readFinished = false;
+  const fakeBackend = {
+    descriptor: {
+      capabilities: {
+        isolation: 'microvm',
+        network: 'public-only',
+        hardDeadlines: true,
+        reconnect: true,
+        previews: false,
+      },
+      profiles: [{ id: 'default', resources: { kind: 'shared' } }],
+      templates: ['coding'],
+    },
+    async prepare(input: { profile: { template?: string } }) {
+      preparedTemplate = input.profile.template;
+      return { state: 'ready' };
+    },
+    async inspect() {
+      return { state: 'ready' };
+    },
+    async writeFile(input: { file: { path: string }; bytes: AsyncIterable<Uint8Array> }) {
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of input.bytes) chunks.push(chunk);
+      written.push({ path: input.file.path, bytes: new Uint8Array(Buffer.concat(chunks)) });
+    },
+    async startJob() {
+      return { state: 'running' };
+    },
+    async inspectJob() {
+      return readFinished ? { state: 'completed', exitCode: 0 } : { state: 'running' };
+    },
+    async *readOutput() {
+      readFinished = true;
+      yield {
+        kind: 'chunk',
+        sequence: 1,
+        stream: 'stdout',
+        data: b64(
+          `${APP_HARNESS_RESULT_MARKER}${JSON.stringify({ exitCode: 0, buildPassed: true, commitSha: 'def5678', changedFiles: ['src/App.tsx'] })}\n`,
+        ),
+      };
+      yield { kind: 'end', sequence: 2 };
+    },
+    async *listFiles() {
+      yield { path: '.tulipfarm/out.bundle', size: outBundle.byteLength, sha256: 'abc', executable: false };
+    },
+    async *readFile(input: { file: { path: string } }) {
+      assert.equal(input.file.path, '.tulipfarm/out.bundle');
+      yield outBundle;
+    },
+    async stopJob() {
+      return { state: 'cancelled' };
+    },
+    async destroy() {
+      return { state: 'absent' };
+    },
+  } as unknown as ExecutionBackend;
+
+  const result = await runAppHarnessTurn(fakeBackend, {
+    workspaceId: '11111111-1111-4111-8111-111111111111',
+    appId: '22222222-2222-4222-8222-222222222222',
+    appName: 'Status Page',
+    visibility: 'public',
+    harness: 'pi',
+    prompt: 'Show live health checks',
+    initialBundle: inBundle,
+  });
+
+  assert.equal(preparedTemplate, undefined);
+  assert.equal(written.length, 1);
+  assert.equal(written[0]?.path, '.tulipfarm/in.bundle');
+  assert.deepEqual(written[0]?.bytes, inBundle);
+  assert.deepEqual(new Uint8Array(result.bundle ?? []), outBundle);
+  assert.equal(result.buildPassed, true);
+});

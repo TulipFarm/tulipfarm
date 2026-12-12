@@ -34,8 +34,8 @@ export function AppWorkspaceSidebar({
   buildPassed: boolean;
   activity: readonly AppSidebarActivityEntry[];
   files: readonly string[];
-  onPublish?: () => void;
-  publishing?: boolean;
+  onPublish?: (() => void) | undefined;
+  publishing?: boolean | undefined;
 }) {
   const [tab, setTab] = useState<AppSidebarTab>(running ? 'activity' : 'app');
   const [reloadKey, setReloadKey] = useState(0);

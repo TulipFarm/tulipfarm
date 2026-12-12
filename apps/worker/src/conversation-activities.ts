@@ -90,6 +90,7 @@ import type { ImageOutputStore } from '@tulipfarm/conversations/image-outputs';
 import { pinnedImageModels } from '@tulipfarm/conversations/turn-image-models';
 import { pinnedImageChoice } from '@tulipfarm/agents/image-generation';
 import { chatSkills } from '@tulipfarm/agents/chat-skills';
+import { getConversationTurnMode } from '@tulipfarm/agents/code-session-store';
 import { createReplyTextPublisher } from '@tulipfarm/conversations/event-publisher';
 import { browserSessionId, createBrowserHostClient } from '@tulipfarm/browser';
 import { createBrowserLogins } from '@tulipfarm/browser/logins';
@@ -354,8 +355,22 @@ export function meteredReply(
               references,
             )
         : undefined;
+    const turnMode =
+      !externalContext && !project && requester
+        ? await getConversationTurnMode(runtime, fence.workspaceId, requester, fence.conversationId).catch(
+            () => 'normal' as const,
+          )
+        : ('normal' as const);
     const context = observeChatDetailSync('render', () => [
       ...projectReminder(project),
+      ...(turnMode === 'app'
+        ? [
+            {
+              role: 'user' as const,
+              text: 'Server note: this conversation is in App mode. Use apps.list or apps.create to select/create the target app, then call apps.code.run with detailed coding instructions to build or update the app in the coding harness. Keep your reply concise; the user sees the running app in the App sidebar and publishes explicitly.',
+            },
+          ]
+        : []),
       ...(destinations
         ? [
             {
