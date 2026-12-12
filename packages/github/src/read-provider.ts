@@ -168,6 +168,11 @@ function status(response: Response) {
   if (response.status === 422) throw new GitHubReadError('read-invalid');
   if (!response.ok) throw new GitHubReadError('read-unavailable');
 }
+const largeJsonBodyLimit = 8388608;
+async function accessChecked(response: Response) {
+  await response.body?.cancel();
+  return { transport: 'rest' as const, data: null };
+}
 const directoryEntry = z.object({
   name: z.string(),
   path: z.string(),
@@ -181,6 +186,7 @@ export async function dispatchGitHubRead(input: {
   credential: Pick<GitHubCredential, 'accessToken'>;
   bindings?: readonly GitHubReadBinding[];
   fetcher?: typeof fetch;
+  accessCheck?: boolean;
 }) {
   const operation = githubReadSchema.parse(input.operation);
   const definition = readDefinition(operation);
@@ -292,6 +298,7 @@ export async function dispatchGitHubRead(input: {
         if (!response.ok) throw new GitHubReadError('read-unavailable');
       }
       status(response);
+      if (input.accessCheck) return accessChecked(response);
       return {
         transport: 'rest' as const,
         data: checkedResult({ text: utf8(await boundedBody(response, 65536)), complete: true }, token),
@@ -300,6 +307,7 @@ export async function dispatchGitHubRead(input: {
     if (definition.format === 'content') {
       const metadataResponse = await request(route);
       status(metadataResponse);
+      if (input.accessCheck) return accessChecked(metadataResponse);
       const metadata = z
         .object({ type: z.literal('file'), size: z.number().int().nonnegative() })
         .parse(await jsonBody(metadataResponse));
@@ -315,7 +323,22 @@ export async function dispatchGitHubRead(input: {
     );
     status(response);
     let data: unknown;
-    if (definition.format === 'diff' || definition.format === 'content') {
+    if (
+      (definition.format === 'pull-checks' || definition.format === 'pull-status') &&
+      (operation.kind === 'pull.checks' || operation.kind === 'pull.status')
+    ) {
+      const pull = z
+        .object({ head: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) }) })
+        .parse(await jsonBody(response, input.accessCheck ? largeJsonBodyLimit : undefined));
+      const result = await request(
+        `/repos/${encodeURIComponent(operation.owner)}/${encodeURIComponent(operation.repo)}/commits/${pull.head.sha}/${definition.format === 'pull-checks' ? 'check-runs' : 'status'}?per_page=${operation.perPage}&page=${operation.page}`,
+      );
+      status(result);
+      if (input.accessCheck) return accessChecked(result);
+      data = { headSha: pull.head.sha, result: await jsonBody(result) };
+    } else if (input.accessCheck) {
+      return accessChecked(response);
+    } else if (definition.format === 'diff' || definition.format === 'content') {
       if (definition.format === 'diff' && response.headers.get('content-type')?.includes('json'))
         throw new GitHubReadError('read-unavailable');
       data = { text: utf8(await boundedBody(response, 65536)), complete: true };
@@ -330,20 +353,8 @@ export async function dispatchGitHubRead(input: {
         nextPage: start + operation.perPage < entries.length ? operation.page + 1 : null,
         directoryLimitReached: entries.length === 1000,
       };
-    } else if (
-      (definition.format === 'pull-checks' || definition.format === 'pull-status') &&
-      (operation.kind === 'pull.checks' || operation.kind === 'pull.status')
-    ) {
-      const pull = z
-        .object({ head: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/) }) })
-        .parse(await jsonBody(response));
-      const result = await request(
-        `/repos/${encodeURIComponent(operation.owner)}/${encodeURIComponent(operation.repo)}/commits/${pull.head.sha}/${definition.format === 'pull-checks' ? 'check-runs' : 'status'}?per_page=${operation.perPage}&page=${operation.page}`,
-      );
-      status(result);
-      data = { headSha: pull.head.sha, result: await jsonBody(result) };
     } else if (operation.kind === 'issue.search' || operation.kind === 'pull.search')
-      data = compactIssueSearch(await jsonBody(response, 8388608));
+      data = compactIssueSearch(await jsonBody(response, largeJsonBodyLimit));
     else if (operation.kind === 'repository.search') data = compactRepositorySearch(await jsonBody(response, 1048576));
     else if (operation.kind === 'repository.list')
       data = compactRepositoryList(await jsonBody(response, 1048576), operation, response.headers.get('link'));
