@@ -50,6 +50,15 @@ export type CanvasContent =
   | { kind: 'browser'; url: string }
   | { kind: 'live-browser'; workspaceId: string; chatId: string }
   | { kind: 'live-terminal'; workspaceId: string; sessionId: string }
+  | {
+      kind: 'app-workspace';
+      workspaceId: string;
+      appId: string;
+      appTitle: string;
+      visibility: 'private' | 'public';
+      running?: boolean;
+      buildPassed?: boolean;
+    }
   | { kind: 'file'; file: ViewableFile }
   | { kind: 'workspace-file'; workspaceId: string; fileId: string; name: string; mediaType: string };
 
@@ -93,6 +102,7 @@ type Canvas = {
   attention: string | null;
   registerAttention: (id: string, label: string | null) => void;
   open: boolean;
+  delegatesOpen: boolean;
   items: CanvasItem[];
   activeId: string | null;
   show: (item: CanvasItem) => void;
@@ -233,6 +243,7 @@ export function CanvasProvider({
       requestComposer,
       consumeComposer,
       open,
+      delegatesOpen: Boolean(onOpenItem),
       items,
       activeId,
       show,
@@ -246,6 +257,7 @@ export function CanvasProvider({
     }),
     [
       open,
+      onOpenItem,
       items,
       activeId,
       show,

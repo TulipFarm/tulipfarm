@@ -261,6 +261,7 @@ const requestHints: [RegExp, string][] = [
   [appRequestPattern, 'apps.list'],
   [appRequestPattern, 'apps.create'],
   [appRequestPattern, 'apps.status'],
+  [appRequestPattern, 'apps.code.run'],
   [appRequestPattern, 'apps.files.write'],
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
   [appRequestPattern, 'apps.preview.build'],
@@ -282,6 +283,7 @@ const appEditCoreTools = new Set(
     'apps.files.delete',
     // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
     'apps.preview.build',
+    'apps.code.run',
   ].map(nativeToolName),
 );
 
@@ -441,6 +443,7 @@ export function nativeChatTools(
                 'apps.files.write',
                 // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
                 'apps.preview.build',
+                'apps.code.run',
               ].map(nativeToolName)
             : [];
       const authoringTools = authoring.flatMap(name =>

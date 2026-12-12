@@ -1548,6 +1548,7 @@ export function ConversationDetail({
                                       chatId={chatId}
                                       slug={workspaceSlug}
                                       message={message}
+                                      latest={index === history.messages.length - 1}
                                       changed={read.refresh}
                                       githubLocked={
                                         locked ||

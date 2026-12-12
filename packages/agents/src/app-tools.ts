@@ -30,12 +30,14 @@ import {
   readSourceBundles,
   readStagedChanges,
   saveDraft,
+  saveHarnessBundle,
   stageDraftChange,
   type AppDraft,
   type AppRepositories,
   type AppTransaction,
 } from '@tulipfarm/apps/store';
 import { listDataViews, type DataViewEntry } from '@tulipfarm/tables/data-view-store';
+import { appHarnesses, type AppHarnessKind, type AppHarnessTurnResult } from './app-coding-harness.ts';
 import { activeMembers } from './members.ts';
 import { withHuman } from './saved-policy.ts';
 import type { AgentStorage, AgentTransaction } from './store.ts';
@@ -87,6 +89,20 @@ export const appToolCallSchemas = [
   z.strictObject({ tool: z.literal('apps.files.delete'), appId: optionalAppId, path: appFilePathSchema }),
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
   z.strictObject({ tool: z.literal('apps.preview.build'), appId: optionalAppId }),
+  z.strictObject({
+    tool: z.literal('apps.code.run'),
+    appId: optionalAppId,
+    prompt: z
+      .string()
+      .trim()
+      .min(1)
+      .max(16_000)
+      .describe('Clear coding instructions for the app harness to build or update the app.'),
+    harness: z
+      .enum(appHarnesses)
+      .optional()
+      .describe('Optional preferred harness (claude-code, codex, copilot, or pi); defaults to connected plan or pi.'),
+  }),
 ] as const;
 const appToolCallSchema = z.discriminatedUnion('tool', appToolCallSchemas);
 export type AppToolCall = z.infer<typeof appToolCallSchema>;
@@ -133,8 +149,7 @@ export const workspaceAppToolDescriptions: Record<WorkspaceAppToolName, string> 
   'apps.list':
     'List TulipFarm apps in this workspace that the user can open or edit, with their IDs, slugs, kinds (public or private), roles and links. Changes nothing.',
   'apps.create':
-    // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
-    'Create a new TulipFarm app. Use kind "public" for a hosted web app built from HTML/CSS/JS or Node server files (then write files with apps.files.write and build & publish live with apps.preview.build, passing appId). Use kind "private" for an internal workspace app built from structured pages (then write pages with apps.page.replace, passing appId, which publishes live automatically when valid). After publishing, reply in 1-2 short sentences with the live link; the chat card already renders the live app.',
+    'Create a new TulipFarm app (kind "public" for a hosted public web app or "private" for a signed-in internal workspace app). After creating the app, call apps.code.run with its appId to build the app in the coding harness.',
 };
 
 export const appToolDescriptions: Record<AppToolName, string> = {
@@ -144,13 +159,15 @@ export const appToolDescriptions: Record<AppToolName, string> = {
   'apps.files.read':
     "Read one text file of an app (this chat's app, or the given appId), including changes not yet saved. A binary file reports only its size. Long files return nextOffset; pass it as offset to continue. Changes nothing.",
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
-  'apps.files.write': `Create or replace one text file in a public app (this chat's app, or the given appId). Call apps.preview.build after writing files to build and publish the app live. Only one chat edits an app at a time; draft-busy means another chat holds it. ${recipeGuide}`,
+  'apps.files.write': `Create or replace one text file in an app (this chat's app, or the given appId). Prefer apps.code.run for building or multi-file changes; use apps.files.write only for small single-file edits, then call apps.preview.build. Only one chat edits an app at a time; draft-busy means another chat holds it. ${recipeGuide}`,
   'apps.files.delete':
     // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
-    "Delete one file from a public app (this chat's app, or the given appId). Call apps.preview.build to publish the updated app live. draft-busy means another chat is editing the app.",
+    "Delete one file from an app (this chat's app, or the given appId). Call apps.preview.build to rebuild the draft. draft-busy means another chat is editing the app.",
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
   'apps.preview.build':
-    "Save, build, and publish a public app (this chat's app, or the given appId) live immediately. Waits up to two minutes and returns the build status, published flag, and liveUrl. Keep your reply after publishing to 1-2 short sentences with the live link; never tell the user to open an app editor.",
+    "Save and build an app (this chat's app, or the given appId). Waits up to two minutes and returns the build status, published flag, and liveUrl.",
+  'apps.code.run':
+    'Run the coding harness (connected Claude Code / Codex / Copilot plan, or built-in Pi fallback) in an isolated sandbox to build or edit a public or private app, verify typecheck/build, save the draft, and build the app. Prefer this over manual apps.files.write loops whenever creating or meaningfully changing an app.',
 };
 
 export type AppChat = {
@@ -177,6 +194,18 @@ export type AppEditingOptions = {
     readonly requestedBy: MembershipId;
     readonly signal?: AbortSignal | undefined;
   }) => Promise<{ readonly published: boolean; readonly liveUrl: string | null; readonly error?: string | undefined }>;
+  readonly runHarness?: (input: {
+    readonly workspaceId: string;
+    readonly appId: AppId;
+    readonly appTitle: string;
+    readonly appKind: AppKind;
+    readonly actor: HumanActor;
+    readonly conversationId: string;
+    readonly prompt: string;
+    readonly preferredHarness?: AppHarnessKind | undefined;
+    readonly initialBundle?: Uint8Array | undefined;
+    readonly signal?: AbortSignal | undefined;
+  }) => Promise<AppHarnessTurnResult>;
   readonly buildWaitMs?: number;
   readonly buildPollMs?: number;
 };
@@ -417,6 +446,95 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     }
   }
 
+  async function codeRun(
+    chat: AppChat,
+    requestedAppId: string | undefined,
+    prompt: string,
+    preferredHarness: AppHarnessKind | undefined,
+  ) {
+    if (!options.runHarness) {
+      return failure({
+        code: 'build-failed',
+        message: 'App coding harness is not configured in this environment.',
+        retryable: false,
+      });
+    }
+    const target = await withApp(chat, requestedAppId, async (tx, appId) => ({
+      appId,
+      app: (await readApp(tx, appId))!,
+      draft: (await readDraft(tx, appId))!,
+      bundles: await readSourceBundles(tx, appId),
+    }));
+    if ('error' in target) return target;
+    let initialBundle: Uint8Array | undefined;
+    if (target.draft.headCommit) {
+      const repo = await repositories.open(chat.workspaceId, target.appId, target.draft.headCommit, target.bundles);
+      initialBundle = await repositories.exportBundle(repo, target.draft.headCommit);
+    }
+    const turn = await options.runHarness({
+      workspaceId: chat.workspaceId,
+      appId: target.appId,
+      appTitle: target.app.title,
+      appKind: target.app.kind,
+      actor: chat.actor,
+      conversationId: chat.conversationId,
+      prompt,
+      preferredHarness,
+      initialBundle,
+      signal: chat.signal,
+    });
+    if (!turn.bundle || !turn.commitSha) {
+      return {
+        appId: target.appId,
+        slug: target.app.slug,
+        title: target.app.title,
+        kind: target.app.kind,
+        harness: turn.harness,
+        status: turn.status === 'completed' ? 'succeeded' : 'failed',
+        summary: turn.summary,
+        changedFiles: turn.changedFiles,
+        buildPassed: turn.buildPassed,
+        usage: turn.usage,
+        ...(turn.error ? { error: turn.error } : {}),
+      };
+    }
+    const saved = await saveHarnessBundle(
+      action => withHuman(runtime, chat.workspaceId, chat.actor, 'read', raw => action(appTx(raw))),
+      repositories,
+      { workspaceId: chat.workspaceId, appId: target.appId, bundle: turn.bundle },
+    );
+    if (!saved.ok) return failure(saved.failure);
+    const buildId = await options.requestBuild({
+      workspaceId: chat.workspaceId,
+      appId: target.appId,
+      commit: saved.commit,
+      requestedBy: membership(chat.actor),
+    });
+    const deadline = Date.now() + buildWaitMs;
+    for (;;) {
+      const current = await withApp(chat, target.appId, tx => readBuild(tx, buildId));
+      if (current && 'error' in current) return current;
+      const finished = current?.status.status === 'succeeded' || current?.status.status === 'failed';
+      if (finished || Date.now() >= deadline || chat.signal?.aborted) {
+        return {
+          appId: target.appId,
+          slug: target.app.slug,
+          title: target.app.title,
+          kind: target.app.kind,
+          harness: turn.harness,
+          buildId,
+          commit: saved.commit,
+          summary: turn.summary,
+          changedFiles: turn.changedFiles,
+          buildPassed: turn.buildPassed && current?.status.status === 'succeeded',
+          usage: turn.usage,
+          ...(current?.status ?? { status: 'queued' }),
+        };
+      }
+      await sleep(buildPollMs, undefined, chat.signal ? { signal: chat.signal } : undefined).catch(() => undefined);
+    }
+  }
+
   return {
     async admitted(chat: AppChat) {
       return !('error' in (await withApp(chat, undefined, async () => ({ admitted: true }))));
@@ -437,6 +555,8 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
         // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
         case 'apps.preview.build':
           return build(chat, call.appId);
+        case 'apps.code.run':
+          return codeRun(chat, call.appId, call.prompt, call.harness);
       }
     },
 

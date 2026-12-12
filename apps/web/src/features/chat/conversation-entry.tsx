@@ -445,6 +445,7 @@ export function ConversationTools({
   slug,
   changed,
   message,
+  latest = false,
   githubLocked,
   pickGitHub,
   correct,
@@ -454,6 +455,7 @@ export function ConversationTools({
   slug: string;
   changed: () => Promise<void>;
   message: ConversationMessage;
+  latest?: boolean;
   githubLocked: boolean;
   pickGitHub: (login: string) => void;
   correct: () => void;
@@ -483,7 +485,13 @@ export function ConversationTools({
         />
       ))}
       {appResults(message.tools).map(reference => (
-        <AppResultCard key={reference.appId} workspaceSlug={workspace.slug} reference={reference} />
+        <AppResultCard
+          key={reference.appId}
+          workspaceId={workspace.id}
+          workspaceSlug={workspace.slug}
+          reference={reference}
+          latest={latest}
+        />
       ))}
       {message.tools
         .filter(

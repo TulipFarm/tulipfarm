@@ -13,7 +13,9 @@ import {
   TasksIcon,
   TerminalIcon,
   UsersIcon,
+  WindowIcon,
 } from '@tulipfarm/icons';
+import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { CanvasFrame, CanvasPanel, CanvasSection, CanvasToggle, ChatSplit } from '@tulipfarm/sprout/canvas';
 import { ChatPlan } from '@tulipfarm/sprout/chat-plan';
@@ -30,6 +32,9 @@ import { workspaceRoute } from '@/router';
 import { ActivityResultDetails } from './activity-result-card';
 import { LiveBrowserCanvas } from '@/features/browser/live-browser';
 import { LiveTerminalCanvas } from '@/features/code-sessions/LiveTerminalCanvas';
+import { appApi } from '@/features/apps/api';
+import { AppWorkspaceSidebar } from '@/features/apps/app-workspace-sidebar';
+import { useApp } from '@/features/apps/queries';
 
 import { lazyCard } from '@/components/lazy-card';
 
@@ -81,6 +86,7 @@ const icons: Record<CanvasContent['kind'], ComponentType<{ size?: number }>> = {
   browser: GlobeIcon,
   'live-browser': GlobeIcon,
   'live-terminal': TerminalIcon,
+  'app-workspace': WindowIcon,
   file: DocumentTextIcon,
   'workspace-file': DocumentTextIcon,
   'calendar-read': CalendarIcon,
@@ -308,6 +314,17 @@ export function CanvasItemView({
       return <LiveBrowserItem workspaceId={content.workspaceId} chatId={content.chatId} />;
     case 'live-terminal':
       return <LiveTerminalCanvas workspaceId={content.workspaceId} sessionId={content.sessionId} />;
+    case 'app-workspace':
+      return (
+        <AppWorkspaceCanvas
+          workspaceId={content.workspaceId}
+          appId={content.appId}
+          appTitle={content.appTitle}
+          visibility={content.visibility}
+          running={content.running ?? false}
+          buildPassed={content.buildPassed ?? false}
+        />
+      );
     case 'browser':
       return (
         <CanvasSection
@@ -404,6 +421,86 @@ function WorkspaceFile({
           renderers={fileRenderers}
         />
       )}
+    </div>
+  );
+}
+
+function AppWorkspaceCanvas({
+  workspaceId,
+  appId,
+  appTitle,
+  visibility,
+  running,
+  buildPassed,
+}: {
+  workspaceId: string;
+  appId: string;
+  appTitle: string;
+  visibility: 'private' | 'public';
+  running: boolean;
+  buildPassed: boolean;
+}) {
+  const detail = useApp(workspaceId, appId);
+  const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const app = detail.state.kind === 'ready' ? detail.state.data : null;
+  const isRunning = running || app?.draft.state === 'building' || app?.draft.state === 'editing';
+  const isBuilt =
+    buildPassed ||
+    // oxlint-disable-next-line tulipfarm/product-copy -- A draft state identifier, not user-facing copy.
+    app?.draft.state === 'preview-ready' ||
+    app?.draft.state === 'live' ||
+    Boolean(app?.draft.previewBuildId);
+  const publishableBuildId =
+    // oxlint-disable-next-line tulipfarm/product-copy -- A draft state identifier, not user-facing copy.
+    app?.draft.state === 'preview-ready' || app?.draft.state === 'live'
+      ? app.draft.buildId
+      : (app?.draft.previewBuildId ?? null);
+
+  const handlePublish = async () => {
+    if (!app || publishing) return;
+    setPublishing(true);
+    setPublishError(null);
+    try {
+      const api = appApi(workspaceId);
+      if (publishableBuildId) {
+        await api.publish(appId, publishableBuildId);
+      } else {
+        await api.publishDraft(appId, app.draft.revision);
+      }
+      await detail.refresh();
+    } catch (error) {
+      setPublishError(error instanceof Error ? error.message : 'Could not publish this app.');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const canPublish = Boolean(app && (app.role === 'edit' || app.role === null));
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {publishError && (
+        <div className="p-3">
+          <Alert variant="destructive">
+            <AlertTitle>Publish failed</AlertTitle>
+            <AlertDescription>{publishError}</AlertDescription>
+          </Alert>
+        </div>
+      )}
+      <div className="min-h-0 flex-1">
+        <AppWorkspaceSidebar
+          workspaceId={workspaceId}
+          appId={appId}
+          appTitle={app?.title ?? appTitle}
+          visibility={app?.kind ?? visibility}
+          running={isRunning}
+          buildPassed={isBuilt}
+          activity={[]}
+          files={[]}
+          onPublish={canPublish ? () => void handlePublish() : undefined}
+          publishing={publishing}
+        />
+      </div>
     </div>
   );
 }
