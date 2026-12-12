@@ -381,6 +381,7 @@ function ConnectedApp({
 }
 
 function StatusBadge({ integration }: { integration: Integration }) {
+  if (integration.paused || integration.barrier) return <Badge variant="warning">Paused</Badge>;
   if (integration.reauthorizationRequired) return <Badge variant="warning">Sign in again</Badge>;
   switch (integration.status) {
     case 'ready':
@@ -506,11 +507,12 @@ function ConnectedBody({
         </Alert>
       )}
       <ConnectError command={flow.command} name={name} />
-      {integration.barrier && (
+      {(integration.barrier || integration.paused) && (
         <Alert variant="destructive">
           <AlertDescription>
-            {name} is paused for everyone who uses it, because TulipFarm couldn’t confirm whether an earlier action
-            finished. Check {name}, then mark the action done or not done in Advanced.
+            {integration.barrier
+              ? `${name} is paused for everyone who uses it, because TulipFarm couldn’t confirm whether an earlier action finished. Check ${name}, then mark the action done or not done in Advanced.`
+              : `${name} is paused for everyone who uses it, because TulipFarm couldn’t confirm whether an earlier action by another workspace member finished. The person who started it needs to check ${name} and mark the action done or not done in Advanced.`}
           </AlertDescription>
         </Alert>
       )}
@@ -632,7 +634,7 @@ function Overview({
 }) {
   const on = detail.tools.filter(tool => tool.enabled);
   const asks = on.filter(tool => !tool.readOnly && !tool.standingException).length;
-  const changed = detail.tools.filter(tool => tool.review === 'changed').length;
+  const changed = detail.tools.filter(tool => tool.compatibility === 'compatible' && tool.review === 'changed').length;
   const stats: [string, string][] = [
     ['Tools on', `${on.length} of ${detail.tools.length}`],
     ['Ask you first', `${asks} ${asks === 1 ? 'tool' : 'tools'}`],

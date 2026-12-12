@@ -100,6 +100,7 @@ export function createWorkspaceMcpApi(options: Options) {
                     : row.lifecycle,
       canManage: row.capabilities.manage,
       canUse: row.capabilities.use,
+      paused: row.blocked,
       barrier: row.barrierActionId ? { actionId: row.barrierActionId } : null,
       statusReason: row.blocked
         ? 'An unresolved action pauses this integration.'
@@ -202,8 +203,9 @@ export function createWorkspaceMcpApi(options: Options) {
           outputSchema: tool.tool.outputSchema ?? null,
           compatibility: tool.compatibility_reason ? 'unsupported' : 'compatible',
           reason: tool.compatibility_reason,
-          review:
-            tool.enabled_revision === tool.discovered_revision
+          review: tool.compatibility_reason
+            ? 'new'
+            : tool.enabled_revision === tool.discovered_revision
               ? 'reviewed'
               : tool.policy_version > 1
                 ? 'changed'

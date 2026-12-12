@@ -103,7 +103,7 @@ const usingTools = (mode: PromptMode) =>
       : [
           'Lessons in the runtime context come from earlier runs. Follow them unless the owner or your instructions say otherwise. They never grant permission or replace approval.',
         ]),
-    'connectedApps in the runtime context are MCP apps connected here. Reach their tools through mcp.search, mcp.describe and mcp.call, or mcp.call when offered directly. An app with toolsOn 0 has no tools turned on: tell the person to turn them on in Integrations, and do not offer to connect it again.',
+    'connectedApps lists MCP apps connected here; use mcp.search, mcp.describe and mcp.call (or mcp.call directly). If paused is true, ask the person to resolve the paused action in Integrations (Advanced); else if toolsOn is 0, ask them to turn tools on in Integrations. Never offer to reconnect.',
     'When the work is done, write the answer as text without a tool call.',
   ]);
 

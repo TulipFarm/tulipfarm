@@ -988,9 +988,15 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
                   (!tool.enabled && tool.standingException)
                 )
                   throw new McpError('incompatible-tool');
+                const nextEnabledRevision = tool.enabled ? tool.revision : null;
+                if (
+                  policy.enabled_revision === nextEnabledRevision &&
+                  policy.standing_exception === tool.standingException
+                )
+                  continue;
                 await tx.client.query(
                   `UPDATE ${table(tx, 'tool_policies')} SET enabled_revision=$3,standing_exception=$4,policy_version=policy_version+1 WHERE integration_id=$1 AND name=$2`,
-                  [id, tool.name, tool.enabled ? tool.revision : null, tool.standingException],
+                  [id, tool.name, nextEnabledRevision, tool.standingException],
                 );
               }
               await tx.client.query(`UPDATE ${table(tx, 'integrations')} SET version=version+1 WHERE id=$1`, [id]);
@@ -1060,9 +1066,12 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
           store.active(row);
           if (binding.authorizationEpoch !== row.authorization_epoch) throw new AccessDenied();
           const before = tools.length;
-          const listed = { name: row.name, ownership: row.ownership, toolsOn: 0 };
+          const listed = { name: row.name, ownership: row.ownership, toolsOn: 0, paused: false };
           integrations.push(listed);
-          if (await store.barrier(tx, row.id)) continue;
+          if (await store.barrier(tx, row.id)) {
+            listed.paused = true;
+            continue;
+          }
           for (const policy of await policies(tx, row.id))
             if (
               policy.present &&
@@ -1457,8 +1466,7 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
         bounded(response, mcpLimits.responseBytes);
         rejectReflectedSecrets(response, claimed.credential, claimed.values);
         const parsed = mcpResultSchema.parse(response);
-        if (parsed.isError) throw new Error();
-        validateOutput(claimed.tool, parsed.structuredContent);
+        if (!parsed.isError) validateOutput(claimed.tool, parsed.structuredContent);
         result = parsed;
       } catch {
         result = null;

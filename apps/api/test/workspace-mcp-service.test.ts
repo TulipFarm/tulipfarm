@@ -51,3 +51,88 @@ test('listing integrations rereads when sign-in changes one mid-read, then gives
   await assert.rejects(api.integrations('workspace', 'user'), { code: 'mcp-conflict' });
   assert.equal(lists, 3);
 });
+
+test('paused integrations expose paused without another member barrierActionId and unsupported tools never report changed', async () => {
+  const pausedRow = {
+    ...row(2),
+    lifecycle: 'active',
+    blocked: true,
+    barrierActionId: null,
+    serverIdentity: 'a'.repeat(64),
+    approvedDescriptor: false,
+  };
+  const tools = [
+    {
+      name: 'query',
+      present: true,
+      discovered_revision: 'rev-1',
+      enabled_revision: 'rev-1',
+      standing_exception: true,
+      policy_version: 2,
+      compatibility_reason: null,
+      tool: {
+        name: 'query',
+        description: 'Run query',
+        inputSchema: { type: 'object' },
+        annotations: { readOnlyHint: true },
+      },
+    },
+    {
+      name: 'frontend_observability',
+      present: true,
+      discovered_revision: 'rev-2',
+      enabled_revision: null,
+      standing_exception: false,
+      policy_version: 3,
+      compatibility_reason: 'unsupported-schema',
+      tool: {
+        name: 'frontend_observability',
+        description: 'Complex tool',
+        inputSchema: { type: 'object' },
+      },
+    },
+  ];
+  const api = createWorkspaceMcpApi({
+    runtime: {
+      transaction: async (_workspaceId, _compatibility, run) =>
+        run({
+          schema: 'ws_test',
+          client: {
+            query: async sql =>
+              sql.includes('tf_memberships')
+                ? {
+                    rows: [
+                      {
+                        id: '00000000-0000-4000-8000-000000000001',
+                        user_id: 'user',
+                        role: 'admin',
+                        removed_at: null,
+                      },
+                    ],
+                    rowCount: 1,
+                  }
+                : { rows: [{ '?column?': 1 }], rowCount: 1 },
+          },
+        }),
+    },
+    service: {
+      list: async () => [pausedRow],
+      status: async () => pausedRow,
+      tools: async () => tools,
+      descriptorStatus: async () => ({ kind: 'chat-only', reason: 'not approved' }),
+    },
+    catalog: {},
+    oauth: {},
+    admissionEnabled: false,
+    dispatchEnabled: false,
+    permissions: {},
+    authorizeSelection: async () => {},
+    authorizeSources: async () => {},
+  });
+  const detail = await api.detail('workspace', 'user', pausedRow.id);
+  assert.equal(detail.integration.paused, true);
+  assert.equal(detail.integration.barrier, null);
+  assert.equal(detail.integration.statusReason, 'An unresolved action pauses this integration.');
+  assert.equal(detail.tools.find(tool => tool.name === 'frontend_observability')?.review, 'new');
+  assert.equal(detail.tools.find(tool => tool.name === 'query')?.review, 'reviewed');
+});
