@@ -29,6 +29,7 @@ import {
   type CoachChoice,
   type CoachDirection,
   type CoachLearnedPreference,
+  type CoachPreview,
   type CoachRecommendationStatus,
   type CoachSignals,
   type CoachState,
@@ -968,9 +969,102 @@ function truncateInline(value: string, maxLength: number): string {
   return `${clean.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
 }
 
+type LivePreviewMap = Partial<Record<'gmail' | 'google-calendar' | 'github', CoachPreview>>;
+
+function collectLiveProviderPreviews(savedRecommendations: readonly Recommendation[]): LivePreviewMap {
+  const map: LivePreviewMap = {};
+  for (const item of savedRecommendations) {
+    if (item.preview?.kind !== 'live') continue;
+    for (const brand of item.brands) {
+      if ((brand === 'gmail' || brand === 'google-calendar' || brand === 'github') && !map[brand]) {
+        map[brand] = item.preview;
+      }
+    }
+  }
+  return map;
+}
+
+function buildDryRunPreviewForPrompt(item: Recommendation, category: BuildCategory | null): CoachPreview | undefined {
+  if (category === 'table') {
+    return {
+      kind: 'dry-run',
+      sourceLabel: 'Sample table schema',
+      summary: 'Proposed table structure you will review before saving',
+      items: [
+        { title: 'Item / Record name', subtitle: 'Primary title column', meta: 'Text' },
+        { title: 'Owner & Status', subtitle: 'Assignee and workflow stage', meta: 'Select' },
+        { title: 'Priority & Next step', subtitle: 'Due date and follow-up action', meta: 'Date' },
+      ],
+    };
+  }
+  if (category === 'workflow') {
+    return {
+      kind: 'dry-run',
+      sourceLabel: 'Sample workflow output',
+      summary: 'Example recurring run output before you activate it',
+      items: [
+        { title: '1. Gather live workspace signals', subtitle: 'Reads only authorized sources', meta: 'Read' },
+        { title: '2. Summarize highlights & blockers', subtitle: 'Grouped by urgency and owner', meta: 'Draft' },
+        { title: '3. Deliver for review', subtitle: 'Nothing sends without approval', meta: 'Review' },
+      ],
+    };
+  }
+  if (category === 'agent') {
+    return {
+      kind: 'dry-run',
+      sourceLabel: 'Sample agent setup',
+      summary: 'Proposed specialist setup reviewed with you first',
+      items: [
+        { title: 'Focused instructions', subtitle: truncateInline(item.label, 100), meta: 'Scope' },
+        { title: 'Grounded context', subtitle: 'Workspace docs, tables, and linked apps', meta: 'Context' },
+        { title: 'Approval guardrails', subtitle: 'Drafts actions for human sign-off', meta: 'Safe' },
+      ],
+    };
+  }
+  return undefined;
+}
+
+function buildGraduationDryRunPreview(pattern: CoachRecurringChatPattern): CoachPreview {
+  if (pattern.suggestedKind === 'table') {
+    return {
+      kind: 'dry-run',
+      sourceLabel: 'Sample table layout',
+      summary: `Turns "${truncateInline(pattern.topicLabel, 72)}" into a live tracker`,
+      items: [
+        { title: 'Tracked item', subtitle: 'Structured record for every update', meta: 'Column' },
+        { title: 'Owner & Status', subtitle: 'Clear accountability across chats', meta: 'Column' },
+        { title: 'Last updated & Notes', subtitle: 'Keeps history instead of re-asking', meta: 'Column' },
+      ],
+    };
+  }
+  if (pattern.suggestedKind === 'agent') {
+    return {
+      kind: 'dry-run',
+      sourceLabel: 'Sample agent playbook',
+      summary: `Dedicated specialist for "${truncateInline(pattern.topicLabel, 68)}"`,
+      items: [
+        { title: 'Repeatable playbook', subtitle: 'Captures your recurring instructions once', meta: 'Rules' },
+        { title: 'Consistent format', subtitle: 'Same structure every time you ask', meta: 'Output' },
+        { title: 'Review before acting', subtitle: 'No external writes without approval', meta: 'Guardrail' },
+      ],
+    };
+  }
+  return {
+    kind: 'dry-run',
+    sourceLabel: 'Sample schedule',
+    summary: `Sample automated brief for "${truncateInline(pattern.topicLabel, 64)}"`,
+    items: [
+      { title: 'Scheduled run', subtitle: 'Runs automatically on your chosen cadence', meta: 'Trigger' },
+      { title: 'Key changes & blockers', subtitle: 'Pulls fresh context without manual prompting', meta: 'Summary' },
+      { title: 'Delivered digest', subtitle: 'Ready for quick scan or follow-up', meta: 'Output' },
+    ],
+  };
+}
+
 function buildLivingOpsCards(
   input: CoachSynthesisInput,
   customAgents: readonly CoachAgentSnapshot[],
+  livePreviews: LivePreviewMap,
 ): { attention: CoachCard[]; bridges: CoachCard[] } {
   const attention: CoachCard[] = [];
   const bridges: CoachCard[] = [];
@@ -1184,6 +1278,16 @@ function buildLivingOpsCards(
           'Both GitHub and Slack are connected, but no workflow routes PR reviews or open issues into Slack yet.',
         visual: 'workflow',
         brands: ['github', 'slack'],
+        preview: livePreviews.github ?? {
+          kind: 'dry-run',
+          sourceLabel: 'Dry-run Slack digest',
+          summary: 'Sample GitHub → Slack summary posted after you approve',
+          items: [
+            { title: 'Open PRs awaiting review', subtitle: 'Grouped by repository and age', meta: 'GitHub' },
+            { title: 'High-priority issues', subtitle: 'Newly opened or blocked items', meta: 'Triage' },
+            { title: 'Slack channel digest', subtitle: 'Concise morning update with links', meta: 'Slack' },
+          ],
+        },
         ctaLabel: 'Build bridge',
         action: {
           kind: 'prompt',
@@ -1206,6 +1310,16 @@ function buildLivingOpsCards(
           'Both Gmail and Slack are connected, but nothing surfaces urgent customer or partner threads in Slack yet.',
         visual: 'workflow',
         brands: ['gmail', 'slack'],
+        preview: livePreviews.gmail ?? {
+          kind: 'dry-run',
+          sourceLabel: 'Dry-run Slack alert',
+          summary: 'Sample Gmail → Slack triage alert before enabling',
+          items: [
+            { title: 'Urgent unanswered threads', subtitle: 'Flagged by sender and recency', meta: 'Gmail' },
+            { title: 'Suggested reply draft', subtitle: 'Prepared for review before sending', meta: 'Draft' },
+            { title: 'Slack escalation summary', subtitle: 'Sent to your chosen channel', meta: 'Slack' },
+          ],
+        },
         ctaLabel: 'Build bridge',
         action: {
           kind: 'prompt',
@@ -1232,6 +1346,16 @@ function buildLivingOpsCards(
         description: 'Both Google Calendar and Slack are connected — turn upcoming meetings into a morning prep brief.',
         visual: 'workflow',
         brands: ['google-calendar', 'slack'],
+        preview: livePreviews['google-calendar'] ?? {
+          kind: 'dry-run',
+          sourceLabel: 'Dry-run prep brief',
+          summary: 'Sample morning Calendar → Slack briefing',
+          items: [
+            { title: 'Upcoming meetings today', subtitle: 'Attendees, timing, and open goals', meta: 'Calendar' },
+            { title: 'Related workspace context', subtitle: 'Pulls notes and open action items', meta: 'Context' },
+            { title: 'Morning Slack post', subtitle: 'Delivered before your first call', meta: 'Slack' },
+          ],
+        },
         ctaLabel: 'Build bridge',
         action: {
           kind: 'prompt',
@@ -1605,6 +1729,7 @@ function buildGraduationCards(input: CoachSynthesisInput, customAgents: readonly
         kind: 'action',
         category: 'graduation',
         evidence: `Asked ${pattern.promptCount}× across ${pattern.conversationCount} chats`,
+        preview: buildGraduationDryRunPreview(pattern),
         title: `${titlePrefix}${truncateInline(pattern.topicLabel, 120 - titlePrefix.length)}`,
         description: truncateInline(
           `You asked Bud about this ${pattern.promptCount} times across ${pattern.conversationCount} chats. Turn it into a reusable ${pattern.suggestedKind} so it runs for you.`,
@@ -1644,6 +1769,7 @@ function buildBundledSystemCards(
   input: CoachSynthesisInput,
   direction: CoachDirection | null,
   customAgents: readonly CoachAgentSnapshot[],
+  livePreviews: LivePreviewMap,
 ): CoachCard[] {
   const cards: CoachCard[] = [];
   const anyGoogle = input.google.gmail || input.google.calendar || input.google.drive;
@@ -1680,6 +1806,16 @@ function buildBundledSystemCards(
               label: input.hasSlack ? 'Weekly Slack Brief' : 'Weekly Digest',
               brand: input.hasSlack ? 'slack' : undefined,
             },
+          ],
+        },
+        preview: livePreviews.github ?? {
+          kind: 'dry-run',
+          sourceLabel: 'Sample system setup',
+          summary: 'Three assets created step-by-step with your approval',
+          items: [
+            { title: 'Release Tracker table', subtitle: 'PR, owner, risk level, target release', meta: 'Table' },
+            { title: 'Release Notes Agent', subtitle: 'Summarizes merged changes and highlights', meta: 'Agent' },
+            { title: 'Weekly Digest workflow', subtitle: 'Shares ship readiness every week', meta: 'Workflow' },
           ],
         },
         ctaLabel: 'Build system',
@@ -1732,6 +1868,16 @@ function buildBundledSystemCards(
             },
           ],
         },
+        preview: livePreviews.gmail ?? {
+          kind: 'dry-run',
+          sourceLabel: 'Sample system setup',
+          summary: 'Three assets created step-by-step with your approval',
+          items: [
+            { title: 'Ticket Queue table', subtitle: 'Customer, severity, owner, SLA status', meta: 'Table' },
+            { title: 'Support Triage Agent', subtitle: 'Categorizes requests and drafts replies', meta: 'Agent' },
+            { title: 'Escalation alerts', subtitle: 'Flags urgent customer threads quickly', meta: 'Workflow' },
+          ],
+        },
         ctaLabel: 'Build system',
         action: {
           kind: 'prompt',
@@ -1780,6 +1926,16 @@ function buildBundledSystemCards(
               label: input.hasSlack ? 'Weekly Slack Check' : 'Weekly Status Brief',
               brand: input.hasSlack ? 'slack' : undefined,
             },
+          ],
+        },
+        preview: {
+          kind: 'dry-run',
+          sourceLabel: 'Sample system setup',
+          summary: 'Three assets created step-by-step with your approval',
+          items: [
+            { title: 'Campaign Calendar table', subtitle: 'Launch date, channel, owner, readiness', meta: 'Table' },
+            { title: 'Launch Copy Agent', subtitle: 'Drafts messaging grounded in your briefs', meta: 'Agent' },
+            { title: 'Weekly Status Brief', subtitle: 'Surfaces upcoming launch milestones', meta: 'Workflow' },
           ],
         },
         ctaLabel: 'Build system',
@@ -1840,6 +1996,17 @@ function buildBundledSystemCards(
             },
           ],
         },
+        preview: livePreviews['google-calendar'] ??
+          livePreviews.gmail ?? {
+            kind: 'dry-run',
+            sourceLabel: 'Sample system setup',
+            summary: 'Three assets created step-by-step with your approval',
+            items: [
+              { title: 'Action Tracker table', subtitle: 'Decision, owner, due date, status', meta: 'Table' },
+              { title: 'Chief of Staff agent', subtitle: 'Prepares meeting context and follow-ups', meta: 'Agent' },
+              { title: 'Morning Brief workflow', subtitle: 'Weekday priorities summary', meta: 'Workflow' },
+            ],
+          },
         ctaLabel: 'Build system',
         action: {
           kind: 'prompt',
@@ -1869,7 +2036,8 @@ function buildOngoingCandidates(
   const customAgents = input.agents.filter(agent => agent.id !== budSystemAgentId);
   const rememberedTopics = new Set(remembered.map(item => item.topic));
   const anyGoogle = input.google.gmail || input.google.calendar || input.google.drive;
-  const livingOps = buildLivingOpsCards(input, customAgents);
+  const livePreviews = collectLiveProviderPreviews(input.savedRecommendations);
+  const livingOps = buildLivingOpsCards(input, customAgents, livePreviews);
   const graduationCards = buildGraduationCards(input, customAgents);
 
   candidates.push(...livingOps.attention);
@@ -2116,6 +2284,7 @@ function buildOngoingCandidates(
     if (item.action.kind === 'prompt' && item.kind === 'prompt') {
       const presentation = classifyPromptRecommendation(item);
       if (presentation.category) coveredBuildCategories.add(presentation.category);
+      const preview = item.preview ?? buildDryRunPreviewForPrompt(item, presentation.category);
       candidates.push(
         makeCard({
           id: `rec-${item.id}`.slice(0, 100),
@@ -2124,6 +2293,7 @@ function buildOngoingCandidates(
           description: presentation.description,
           visual: presentation.visual,
           brands: item.brands,
+          ...(preview ? { preview } : {}),
           ctaLabel: presentation.ctaLabel,
           action: { kind: 'prompt', prompt: item.action.prompt },
           facts: { id: item.id, label: item.label, facts: item.facts ?? '' },
@@ -2164,7 +2334,7 @@ function buildOngoingCandidates(
   );
 
   candidates.push(...livingOps.bridges);
-  candidates.push(...buildBundledSystemCards(input, direction, customAgents));
+  candidates.push(...buildBundledSystemCards(input, direction, customAgents, livePreviews));
 
   if (!rememberedTopics.has('reply-style') && !/reply style|concise|detailed|bullet/i.test(input.memoryText)) {
     candidates.push(
