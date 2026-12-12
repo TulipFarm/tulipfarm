@@ -86,6 +86,7 @@ import type { GitHubSubscriptions } from '@tulipfarm/workflows/github-triggers';
 import { createWorkflows, WorkflowConflict } from '@tulipfarm/workflows';
 import type { FileBytes } from '@tulipfarm/files';
 import { createWorkflowDrafts, previewWorkflowRun, summarizeWorkflow } from './workflow-drafts.ts';
+import { invokeWorkflowRunTool } from './workflow-tools.ts';
 import {
   agentLinkedWorkflow,
   agentLinkedWorkflowId,
@@ -1291,6 +1292,12 @@ export function createChatTools(
       }
       case 'workflows.read':
         return createWorkflowDrafts(runtime, workspaceId).read(actor, call.workflowId);
+      case 'workflows.runs':
+      case 'workflows.run':
+      case 'workflows.retry':
+      case 'workflows.start':
+      case 'workflows.cancel':
+        return invokeWorkflowRunTool(call, { runtime, workspaceId, actor, callId, origin: context.origin });
       case 'workflows.providers': {
         const workflowDrafts = createWorkflowDrafts(runtime, workspaceId);
         return {
@@ -1321,6 +1328,7 @@ export function createChatTools(
             : null;
           if (problem) return problem;
           const origin = context.origin;
+          const woken: Work[] = [];
           const applied = await policyWrite(
             runtime,
             privateBud,
@@ -1336,7 +1344,12 @@ export function createChatTools(
               const url = await privateBud!.link(workspaceId, 'workflows', current.id);
               if (!url) return null;
               const draft = await createAuthoringDrafts(bound).propose(workspaceId, actor, callId, origin, proposal);
-              const outcome = await createWorkflowDrafts(bound, workspaceId).apply(actor, callId, callId, proposal);
+              const outcome = await createWorkflowDrafts(bound, workspaceId, {
+                wake: async work => {
+                  woken.push(work);
+                },
+                ...(githubSubscriptions ? { githubSubscriptions } : {}),
+              }).apply(actor, callId, callId, proposal);
               await tx.client.query(
                 `INSERT INTO ${relation(tx, 'tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$1,$3,$4)`,
                 [callId, actor.membershipId, { decision: 'workspace-policy', revision, digest: draft.digest }, outcome],
@@ -1360,7 +1373,10 @@ export function createChatTools(
             },
             { update: true },
           );
-          if (applied && 'result' in applied) return applied.result;
+          if (applied && 'result' in applied) {
+            if (workflowWake && woken.length) await Promise.all(woken.map(workflowWake));
+            return applied.result;
+          }
           return workflowStale(
             createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, {
               kind: 'workflow-activation',
@@ -1394,6 +1410,7 @@ export function createChatTools(
         const updating = Boolean(call.workflowId);
         const targetId = call.workflowId ?? callId;
         const origin = context.origin;
+        const woken: Work[] = [];
         const applied = await policyWrite(
           runtime,
           privateBud,
@@ -1413,7 +1430,12 @@ export function createChatTools(
             const url = await privateBud!.link(workspaceId, 'workflows', targetId);
             if (!url) return null;
             const draft = await createAuthoringDrafts(bound).propose(workspaceId, actor, callId, origin, proposal);
-            const outcome = await createWorkflowDrafts(bound, workspaceId).apply(actor, callId, callId, proposal);
+            const outcome = await createWorkflowDrafts(bound, workspaceId, {
+              wake: async work => {
+                woken.push(work);
+              },
+              ...(githubSubscriptions ? { githubSubscriptions } : {}),
+            }).apply(actor, callId, callId, proposal);
             await tx.client.query(
               `INSERT INTO ${relation(tx, 'tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$1,$3,$4)`,
               [callId, actor.membershipId, { decision: 'workspace-policy', revision, digest: draft.digest }, outcome],
@@ -1437,7 +1459,10 @@ export function createChatTools(
           },
           { update: updating },
         );
-        if (applied && 'result' in applied) return applied.result;
+        if (applied && 'result' in applied) {
+          if (workflowWake && woken.length) await Promise.all(woken.map(workflowWake));
+          return applied.result;
+        }
         return workflowStale(
           createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, {
             kind: 'workflow',

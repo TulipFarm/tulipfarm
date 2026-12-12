@@ -21,6 +21,7 @@ import {
 } from './draft-card-shell';
 import { RowDraftCard } from './row-draft-card';
 import { LifecycleDraftCard } from './lifecycle-draft-card';
+import { WorkflowRunDraftCard } from './workflow-run-draft-card';
 import { ProjectDraftCard } from './project-draft-card';
 import { FileDraftCard } from './file-draft-card';
 import { FileShareDraftCard } from './file-share-draft-card';
@@ -215,6 +216,12 @@ export function AuthoringDraftCard({
   if (proposal.kind === 'task-comment') return <TaskCommentDraftCard shared={shared} proposal={proposal} />;
   if (proposal.kind === 'memory') return <MemoryDraftCard shared={shared} proposal={proposal} />;
   if (proposal.kind === 'project') return <ProjectDraftCard shared={shared} proposal={proposal} />;
+  if (
+    proposal.kind === 'workflow-run-retry' ||
+    proposal.kind === 'workflow-run-start' ||
+    proposal.kind === 'workflow-run-cancel'
+  )
+    return <WorkflowRunDraftCard shared={shared} proposal={proposal} />;
   if (
     proposal.kind === 'workflow-archive' ||
     proposal.kind === 'workflow-restore' ||

@@ -2,7 +2,7 @@
 name: workflow-authoring
 title: Draft a workflow
 description: Draft or update an automated workflow for human review. Use it whenever someone wants work to happen on a schedule, when a row is created or changed, from a webhook, or as a repeatable sequence of steps, even if they do not say "workflow". Also use it to enable or disable one.
-tools: workflows.list workflows.read workflows.draft workflows.providers
+tools: workflows.list workflows.read workflows.runs workflows.run workflows.retry workflows.start workflows.cancel workflows.draft workflows.providers
 ---
 
 # Draft a workflow for review
@@ -27,7 +27,7 @@ Use the workflows the runtime context matched first. They carry readable workflo
 
 When the person asks for a new workflow, omit `workflowId` and `revision` so the draft creates one, even if an existing workflow looks similar or was saved earlier in this chat. Edit an existing workflow only when the person clearly asks to change that workflow; if it is unclear, ask which they want.
 
-Call `workflows.list` when the inventory is absent, needed trigger or step summary details are missing, or a stale response requires a fresh revision. Its result is also a summary, not a full definition. Before editing, call `workflows.read` with the workflow ID and preserve every unrelated setting and step from that full definition. Pass its `workflowId` and exact `revision` to `workflows.draft`. To only enable or disable a workflow, pass `workflowId` and `activate` without a definition. To remove or restore workflows, first load `workflows.archive` or `workflows.restore` with `tools_search` when they are not offered. To remove workflows, call `workflows.archive` with each `workflowId` and exact `revision` (up to 20 on one card). To bring archived workflows back, call `workflows.list` with `archived: true`, then `workflows.restore` with each `workflowId` and exact `revision`; restored workflows stay disabled until activated with `workflows.draft`. Human review and current permission checks still apply.
+Call `workflows.list` when the inventory is absent, needed trigger or step summary details are missing, or a stale response requires a fresh revision. Its result is also a summary, not a full definition. Before editing, call `workflows.read` with the workflow ID and preserve every unrelated setting and step from that full definition. Pass its `workflowId` and exact `revision` to `workflows.draft`. To only enable or disable a workflow, pass `workflowId` and `activate` without a definition. To inspect workflow runs, call `workflows.runs` (optionally filtering by `status` such as `failed`, `blocked`, `running`, `waiting`, `completed`, or `cancelled`, and paging with `before: nextCursor` while `nextCursor` is non-null) and `workflows.run` for full step receipts and error details. To retry failed or blocked runs, call `workflows.retry` with the workflow ID and 1–20 run IDs; to start a manual run, call `workflows.start`; to cancel unfinished runs, call `workflows.cancel`. To remove or restore workflows, first load `workflows.archive` or `workflows.restore` with `tools_search` when they are not offered. To remove workflows, call `workflows.archive` with each `workflowId` and exact `revision` (up to 20 on one card). To bring archived workflows back, call `workflows.list` with `archived: true`, then `workflows.restore` with each `workflowId` and exact `revision`; restored workflows stay disabled until activated with `workflows.draft`. Human review and current permission checks still apply.
 
 ## 3. Read the reference you need
 

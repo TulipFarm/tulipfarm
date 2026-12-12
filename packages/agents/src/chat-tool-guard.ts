@@ -11,6 +11,8 @@ const repeatableTools = new Set<string>([
   'tables.import.file',
   'workflows.list',
   'workflows.read',
+  'workflows.runs',
+  'workflows.run',
   'workflows.providers',
 ]);
 // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.

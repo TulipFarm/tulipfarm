@@ -486,9 +486,14 @@ export async function resultSources(
     case 'agents.draft':
     case 'skills.draft':
     case 'workflows.list':
+    case 'workflows.runs':
+    case 'workflows.run':
     case 'workflows.draft':
     case 'workflows.archive':
     case 'workflows.restore':
+    case 'workflows.retry':
+    case 'workflows.start':
+    case 'workflows.cancel':
     case 'projects.draft':
     case 'files.rename':
     case 'files.move':
