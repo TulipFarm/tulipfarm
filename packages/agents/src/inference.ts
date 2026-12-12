@@ -2852,6 +2852,20 @@ function presentsNewCard(candidate: string, items: readonly LoopItem[]) {
   );
 }
 
+function presentsBrowserHandoff(candidate: string, items: readonly LoopItem[]) {
+  const last = [...items].reverse().find(item => item.kind === 'results');
+  return (
+    !promisesWork(candidate) &&
+    last?.kind === 'results' &&
+    last.results.some(
+      result =>
+        !result.error &&
+        result.name === nativeToolName('browser.handoff') &&
+        (toolResultValue(result.output) as { status?: unknown } | null)?.status === 'waiting-for-person',
+    )
+  );
+}
+
 export function noCardReply(waiting = 0, card?: { table: string; summary: string }) {
   if (card && waiting)
     return `No new approval card was made. An earlier card to ${card.summary} "${card.table.slice(0, 80)}" is still waiting for your approval in this chat. Approve or dismiss it there.`;
@@ -6075,6 +6089,19 @@ export async function inferWithTools(
         presentsNewCard(candidate, items)
       ) {
         recordChatCompletionCheck('done', 'review card receipt');
+        return accept();
+      }
+      if (
+        !rowReviewCheckNeeded &&
+        !rowReviewMissing &&
+        !unbacked &&
+        !writeUnbacked &&
+        !idAsked &&
+        !misdescribed &&
+        !fileCheckNeeded &&
+        presentsBrowserHandoff(candidate, items)
+      ) {
+        recordChatCompletionCheck('done', 'browser handoff awaiting person');
         return accept();
       }
       if (

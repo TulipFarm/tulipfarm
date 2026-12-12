@@ -54,9 +54,11 @@ async function creationDecision(workspaceId: string, text: string, kind: string)
   return requested;
 }
 
+const hasQuestionMark = (text: string) => text.replace(/https?:\/\/\S+?(?=[?.!,;:)\]"']*(?:\s|$))/gi, '').includes('?');
+
 export function explicitCreation(text: string, kind: string) {
   const normalized = text.trim();
-  if (!normalized || normalized.includes('?') || previewOnlyPhrase.test(normalized)) return false;
+  if (!normalized || hasQuestionMark(normalized) || previewOnlyPhrase.test(normalized)) return false;
   const escapedKind = kind.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const match = new RegExp(
     `^(?:please\\s+)?(?:create|build|make|set\\s+up|add)\\s+(?:(?:me|a|an|my|our|one|new|private|inactive)\\s+)*((?:[\\w'&-]+\\s+){0,6})${escapedKind}(?:$|\\s|[.,:;!()\\/-])`,
@@ -69,7 +71,7 @@ export function explicitCreation(text: string, kind: string) {
 
 export function explicitUpdate(text: string, kind: string) {
   const normalized = text.trim();
-  if (!normalized || normalized.includes('?') || previewOnlyPhrase.test(normalized)) return false;
+  if (!normalized || hasQuestionMark(normalized) || previewOnlyPhrase.test(normalized)) return false;
   const escapedKind = kind.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(
     `\\b(?:fix|update|edit|change|modify|attach|wire|configure|enable|re-?enable|activate|save|repair|diagnose\\s+and\\s+fix)\\b[\\s\\S]{0,120}\\b${escapedKind}\\b`,
@@ -101,7 +103,7 @@ const draftDismissPhrase =
 
 export function chatDraftConfirmation(text: string, decision: ChatDraftDecisionChoice): boolean {
   const normalized = text.trim();
-  if (!normalized || normalized.includes('?')) return false;
+  if (!normalized || hasQuestionMark(normalized)) return false;
   if (decision === 'dismiss') return draftDismissPhrase.test(normalized);
   if (decision === 'activate') {
     if (saveDraftOnlyPhrase.test(normalized)) return false;
@@ -270,7 +272,7 @@ export async function policyWrite(
       const checkText = (text: string) =>
         options?.update ? Promise.resolve(explicitUpdate(text, kind)) : creationDecision(workspaceId, text, kind);
       let requested = await checkText(turn.text);
-      if (!requested && !turn.text.includes('?') && !previewOnlyPhrase.test(turn.text)) {
+      if (!requested && !hasQuestionMark(turn.text) && !previewOnlyPhrase.test(turn.text)) {
         const priorTurns = (
           await tx.client.query<{ text: string }>(
             `SELECT string_agg(p.text,' ' ORDER BY p.ordinal) AS text

@@ -15,7 +15,7 @@
           "model": "claude-haiku-4-5"
         }
       ],
-      "roles": ["title", "compaction", "heartbeat"],
+      "roles": ["title", "compaction", "heartbeat", "completion-check"],
       "limits": {
         "maxInputTokens": 200000,
         "maxOutputTokens": 64000,

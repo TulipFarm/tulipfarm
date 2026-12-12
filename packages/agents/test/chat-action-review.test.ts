@@ -52,6 +52,28 @@ test('explicitCreation keeps non-saving, draft, question, and wrong-kind request
 
 test('explicitUpdate accepts direct fix and update requests and rejects questions or draft-only requests', () => {
   assert.equal(explicitUpdate('Help me fix workflow 20220560-1202-4d89-be43-03c71c8d4e9f.', 'workflow'), true);
+  assert.equal(
+    explicitUpdate(
+      'Help me fix workflow 20220560-1202-4d89-be43-03c71c8d4e9f. Open https://github.com/settings/tokens/new?scopes=public_repo&description=TulipFarm to create a token.',
+      'workflow',
+    ),
+    true,
+  );
+  assert.equal(
+    explicitUpdate(
+      'Should I fix this workflow using https://github.com/settings/tokens/new?scopes=public_repo?',
+      'workflow',
+    ),
+    false,
+  );
+  assert.equal(
+    explicitCreation('Create a workflow that fetches https://api.example.com/items?limit=10.', 'workflow'),
+    true,
+  );
+  assert.equal(
+    explicitCreation('Can you create a workflow that fetches https://api.example.com/items?limit=10?', 'workflow'),
+    false,
+  );
   assert.equal(explicitUpdate('Update the workflow to attach the GitHub token and activate it.', 'workflow'), true);
   assert.equal(explicitUpdate('Re-enable this workflow now.', 'workflow'), true);
   assert.equal(explicitUpdate('Should I update this workflow?', 'workflow'), false);
