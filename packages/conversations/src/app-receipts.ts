@@ -27,23 +27,12 @@ const builtSchema = z.object({
   liveUrl: z.string().nullable().optional(),
 });
 
-const pageReplacedSchema = z.object({
-  appId: z.uuid(),
-  slug: z.string(),
-  title: z.string(),
-  published: z.boolean().optional(),
-});
-
 export async function appReferences(
   tx: AuthorizationTransaction,
   actor: HumanActor,
   row: { tool: string; status: string; output?: unknown },
 ) {
-  if (
-    row.status !== 'completed' ||
-    (row.tool !== 'apps.create' && row.tool !== buildTool && row.tool !== 'apps.page.replace')
-  )
-    return undefined;
+  if (row.status !== 'completed' || (row.tool !== 'apps.create' && row.tool !== buildTool)) return undefined;
   const wrapped = z.object({ result: z.unknown() }).safeParse(row.output);
   if (!wrapped.success) return undefined;
   let buildId: string | undefined;
@@ -60,33 +49,20 @@ export async function appReferences(
               }
             : null;
         })()
-      : row.tool === 'apps.page.replace'
-        ? (() => {
-            const parsed = pageReplacedSchema.safeParse(wrapped.data.result);
-            return parsed.success
-              ? {
-                  appId: parsed.data.appId,
-                  slug: parsed.data.slug,
-                  title: parsed.data.title,
-                  kind: 'private',
-                  ...(parsed.data.published !== undefined ? { published: parsed.data.published } : {}),
-                }
-              : null;
-          })()
-        : (() => {
-            const parsed = builtSchema.safeParse(wrapped.data.result);
-            if (!parsed.success) return null;
-            buildId = parsed.data.buildId;
-            return {
-              appId: parsed.data.appId,
-              slug: parsed.data.slug,
-              title: parsed.data.title,
-              kind: 'public',
-              buildStatus: parsed.data.status,
-              ...(parsed.data.published !== undefined ? { published: parsed.data.published } : {}),
-              ...(parsed.data.liveUrl ? { liveUrl: parsed.data.liveUrl } : {}),
-            };
-          })();
+      : (() => {
+          const parsed = builtSchema.safeParse(wrapped.data.result);
+          if (!parsed.success) return null;
+          buildId = parsed.data.buildId;
+          return {
+            appId: parsed.data.appId,
+            slug: parsed.data.slug,
+            title: parsed.data.title,
+            kind: 'public',
+            buildStatus: parsed.data.status,
+            ...(parsed.data.published !== undefined ? { published: parsed.data.published } : {}),
+            ...(parsed.data.liveUrl ? { liveUrl: parsed.data.liveUrl } : {}),
+          };
+        })();
   if (!candidate) return undefined;
   const found = await tx.client.query(
     `SELECT a.slug, a.title, a.kind, a.public_name, a.live_release_id FROM ${table(tx, 'tf_apps')} a

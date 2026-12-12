@@ -317,7 +317,6 @@ jobs:
           (
             set -euo pipefail
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/app-tools.integration.ts
-            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/app-page-tools.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/app-editing.integration.ts
           ) & pids+=($!)
           status=0

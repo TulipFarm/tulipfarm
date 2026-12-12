@@ -199,7 +199,7 @@ async fn ticket_opens_one_preview_session_and_cannot_be_reused()
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(full_body("ticket=ticket-1"))?;
     let (status2, headers2, body2) = read_body(gw.handle(req2, client()).await).await?;
-    assert_eq!(status2, StatusCode::FORBIDDEN);
+    assert_eq!(status2, StatusCode::NOT_FOUND);
     assert!(header_str(&headers2, "set-cookie").is_none());
     assert!(body2.contains(r#""preview-expired" }, "https://app.tulipfarm.test""#));
     Ok(())
@@ -251,7 +251,7 @@ async fn serves_draft_build_without_caching_and_stops_when_revoked()
         .body(empty_body())?;
     assert_eq!(
         gw.handle(no_cookie, client()).await.status(),
-        StatusCode::UNAUTHORIZED
+        StatusCode::NOT_FOUND
     );
 
     let post_req = Request::builder()
@@ -312,7 +312,7 @@ async fn gateway_routes_previews_and_liveness_and_rate_limits()
         .header(header::HOST, HOST)
         .body(empty_body())?;
     let (ph_status, ph_headers, _) = read_body(gw.handle(preview_health, remote).await).await?;
-    assert_eq!(ph_status, StatusCode::UNAUTHORIZED);
+    assert_eq!(ph_status, StatusCode::NOT_FOUND);
     assert_eq!(
         header_str(&ph_headers, "content-type"),
         Some("text/html; charset=utf-8")

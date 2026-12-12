@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { previewHosts } from '@tulipfarm/apps';
+import { previewHosts, privateAppViewerHeader, signPrivateAppViewer } from '@tulipfarm/apps';
 import { readAppObject, readPreviewSession, readPreviewTarget, redeemPreviewTicket } from '@tulipfarm/apps/store';
 import { AppHostUnavailableError, appHost } from '@tulipfarm/extensions';
 import { objectStorageClient } from '@tulipfarm/workspaces/object-storage';
@@ -25,6 +25,34 @@ export function previewGatewayFromEnvironment(
     if (!found) throw new Error('Workspace storage is unavailable');
     return found;
   };
+  const apiOrigin = (env.TULIPFARM_INTERNAL_API_ORIGIN ?? '').trim().replace(/\/+$/, '');
+  const viewerSecret = (env.TULIPFARM_PRIVATE_APP_VIEWER_SECRET ?? '').trim();
+  const privateApi: PreviewGatewayDependencies['privateApi'] =
+    apiOrigin && viewerSecret
+      ? async input => {
+          const token = signPrivateAppViewer(Buffer.from(viewerSecret, 'utf8'), {
+            workspaceId: input.session.workspaceId,
+            appId: input.session.appId,
+            membershipId: input.session.membershipId,
+            mode: 'live',
+            mintedAt: Math.floor(Date.now() / 1000),
+          });
+          const url = `${apiOrigin}/v1/private-app-api${input.subpath}${input.query ? `?${input.query}` : ''}`;
+          const headers = new Headers();
+          if (input.contentType) headers.set('content-type', input.contentType);
+          headers.set(privateAppViewerHeader, token);
+          const init: RequestInit = { method: input.method, headers, redirect: 'manual' };
+          if (input.method !== 'GET' && input.method !== 'HEAD' && input.body) {
+            init.body = new Uint8Array(input.body);
+          }
+          const response = await fetch(url, init);
+          const body = Buffer.from(await response.arrayBuffer());
+          const outHeaders: Record<string, string> = {};
+          const contentType = response.headers.get('content-type');
+          if (contentType) outHeaders['content-type'] = contentType;
+          return { status: response.status, headers: outHeaders, body };
+        }
+      : undefined;
   return {
     domain,
     prefix,
@@ -39,5 +67,6 @@ export function previewGatewayFromEnvironment(
       if (!host.connectHost) throw new AppHostUnavailableError();
       return host.connectHost(input, signal);
     },
+    ...(privateApi ? { privateApi } : {}),
   };
 }

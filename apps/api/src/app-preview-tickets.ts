@@ -12,6 +12,7 @@ import { requestBoundaryError } from './security.ts';
 import { requestSession } from './request-session.ts';
 
 const params = z.object({ workspaceId: z.uuid(), appId: z.uuid() });
+const ticketBody = z.object({ mode: z.enum(['draft', 'live']).optional() }).optional();
 
 export function registerPreviewTickets(
   app: FastifyInstance,
@@ -32,10 +33,14 @@ export function registerPreviewTickets(
       if (!parsed.success) return reply.code(404).send({ error: 'not-found' });
       const workspaceId = parsed.data.workspaceId.toLowerCase();
       const appId = parsed.data.appId.toLowerCase() as AppId;
+      const bodyParsed = ticketBody.safeParse(request.body ?? undefined);
+      const mode = bodyParsed.success ? (bodyParsed.data?.mode ?? 'draft') : 'draft';
       try {
         const admitted = await storage.runtime.transaction(workspaceId, commonCompatibility, async tx => {
-          const found = await admitPreview(tx, appId, session.user.id);
-          return found.ok ? { ...found, draftHost: await requestDraftHost(tx, appId) } : found;
+          const found = await admitPreview(tx, appId, session.user.id, mode);
+          return found.ok
+            ? { ...found, draftHost: mode === 'draft' ? await requestDraftHost(tx, appId) : { start: null } }
+            : found;
         });
         if (!admitted.ok)
           return reply

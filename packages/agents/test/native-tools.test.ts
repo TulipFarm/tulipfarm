@@ -97,19 +97,14 @@ test('native tool names and descriptions follow the registered chat tools', t =>
   const registered = chatCallSchema.options
     .map(option => option.shape.tool.value)
     .filter(tool => !tool.startsWith('mcp.'));
-  const pageTools = ['apps.page.read', 'apps.page.replace', 'apps.page.check'];
   const workspaceAppTools = ['apps.list', 'apps.create'];
   assert.deepEqual(
     tools.map(tool => tool.name),
-    registered.filter(tool => !pageTools.includes(tool) && !workspaceAppTools.includes(tool)).map(nativeToolName),
+    registered.filter(tool => !workspaceAppTools.includes(tool)).map(nativeToolName),
   );
   const privateTools = nativeChatTools(undefined, true, undefined, true, true, 'private', true).tools;
   const privateNames = privateTools.map(tool => tool.name);
-  assert.deepEqual(
-    pageTools.map(nativeToolName).filter(name => privateNames.includes(name)),
-    ['apps_page_read', 'apps_page_replace', 'apps_page_check'],
-  );
-  assert.equal(privateNames.includes('apps_files_write'), false);
+  assert.equal(privateNames.includes('apps_files_write'), true);
   const workspaceTools = nativeChatTools(undefined, true, undefined, true, true, undefined, true, 'all').tools;
   assert.deepEqual(
     workspaceTools.map(tool => tool.name),

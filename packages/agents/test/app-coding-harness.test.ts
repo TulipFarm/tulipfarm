@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { ExecutionBackend, ExecutionOutput } from '@tulipfarm/execution-contract';
+import {
+  APP_HARNESS_RESULT_MARKER,
+  buildAppAgentsMd,
+  parseHarnessEventLine,
+  resolveAppHarness,
+  runAppHarnessTurn,
+  spawnboxTemplateForHarness,
+  starterTemplateFiles,
+  type AppActivityEvent,
+  type AppHarnessUsage,
+} from '../src/app-coding-harness.ts';
+
+test('resolveAppHarness picks connected harness or falls back to built-in pi', () => {
+  assert.equal(resolveAppHarness({ 'claude-code': false, codex: false, copilot: false }), 'pi');
+  assert.equal(resolveAppHarness({ 'claude-code': true, codex: true, copilot: true }), 'claude-code');
+  assert.equal(resolveAppHarness({ 'claude-code': true, codex: true, copilot: false }, 'codex'), 'codex');
+  assert.equal(resolveAppHarness({ 'claude-code': false, codex: false, copilot: true }, 'claude-code'), 'copilot');
+  assert.equal(resolveAppHarness({ 'claude-code': true, codex: false, copilot: false }, 'pi'), 'pi');
+  assert.equal(spawnboxTemplateForHarness('pi'), 'pi');
+  assert.equal(spawnboxTemplateForHarness('claude-code'), 'coding');
+});
+
+test('starterTemplateFiles generates Vite+React+TS+Tailwind4+Sprout starter and visibility-aware AGENTS.md', () => {
+  const privateFiles = starterTemplateFiles({ appName: 'Ops Hub', visibility: 'private' });
+  assert.ok(privateFiles['package.json']?.includes('@tulipfarm/sprout'));
+  assert.ok(privateFiles['AGENTS.md']?.includes('/_tulipfarm/v1/me'));
+  assert.ok(privateFiles['AGENTS.md']?.includes('npm run typecheck && npm run build'));
+
+  const publicAgents = buildAppAgentsMd({ appName: 'Landing', visibility: 'public' });
+  assert.ok(publicAgents.includes('Public App API'));
+  assert.ok(!publicAgents.includes('/_tulipfarm/v1/me'));
+});
+
+test('parseHarnessEventLine extracts Pi streaming tool, text, and Usage events', () => {
+  const usageEvent = parseHarnessEventLine(
+    'pi',
+    JSON.stringify({
+      type: 'message_end',
+      message: {
+        model: 'claude-sonnet-4-6',
+        usage: { input: 1200, output: 350, cacheRead: 400, cacheWrite: 50, cost: { total: 0.012 } },
+      },
+    }),
+  );
+  assert.deepEqual(usageEvent, {
+    kind: 'usage',
+    usage: {
+      inputTokens: 1200,
+      outputTokens: 350,
+      cacheReadTokens: 400,
+      cacheWriteTokens: 50,
+      costUsd: 0.012,
+      model: 'claude-sonnet-4-6',
+    },
+  });
+
+  assert.deepEqual(parseHarnessEventLine('pi', JSON.stringify({ type: 'tool_execution_start', toolName: 'edit' })), {
+    kind: 'tool_start',
+    tool: 'edit',
+  });
+  assert.deepEqual(
+    parseHarnessEventLine('pi', JSON.stringify({ type: 'tool_execution_end', toolName: 'edit', isError: false })),
+    { kind: 'tool_end', tool: 'edit', ok: true },
+  );
+});
+
+test('runAppHarnessTurn streams incremental activity and meters Pi usage incrementally', async () => {
+  const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
+  const batches: ExecutionOutput[][] = [
+    [
+      {
+        kind: 'chunk',
+        sequence: 1,
+        stream: 'stdout',
+        data: b64(`${JSON.stringify({ type: 'tool_execution_start', toolName: 'write' })}\n`),
+      },
+    ],
+    [
+      {
+        kind: 'chunk',
+        sequence: 2,
+        stream: 'stdout',
+        data: b64(
+          `${JSON.stringify({
+            type: 'message_end',
+            message: { model: 'pi-model', usage: { input: 500, output: 100, cost: { total: 0.004 } } },
+          })}\n${JSON.stringify({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'Built Ops Hub' } })}\n${APP_HARNESS_RESULT_MARKER}${JSON.stringify({ exitCode: 0, buildPassed: true, commitSha: 'abc1234', changedFiles: ['src/App.tsx'] })}\n`,
+        ),
+      },
+      { kind: 'end', sequence: 3 },
+    ],
+  ];
+  let readIndex = 0;
+  let destroyed = false;
+  let preparedTemplate: string | undefined;
+  const fakeBackend = {
+    descriptor: {
+      capabilities: {
+        isolation: 'microvm',
+        network: 'public-only',
+        hardDeadlines: true,
+        reconnect: true,
+        previews: false,
+      },
+      profiles: [{ id: 'default', resources: { kind: 'shared' } }],
+      templates: ['coding', 'pi'],
+    },
+    async prepare(input: { profile: { template?: string } }) {
+      preparedTemplate = input.profile.template;
+      return { state: 'ready' };
+    },
+    async inspect() {
+      return { state: 'ready' };
+    },
+    async startJob() {
+      return { state: 'running' };
+    },
+    async inspectJob() {
+      return readIndex >= batches.length ? { state: 'completed', exitCode: 0 } : { state: 'running' };
+    },
+    async *readOutput() {
+      for (const item of batches[readIndex++] ?? []) yield item;
+    },
+    async stopJob() {
+      return { state: 'cancelled' };
+    },
+    async destroy() {
+      destroyed = true;
+      return { state: 'absent' };
+    },
+  } as unknown as ExecutionBackend;
+
+  const events: AppActivityEvent[] = [];
+  const usages: AppHarnessUsage[] = [];
+  const result = await runAppHarnessTurn(fakeBackend, {
+    workspaceId: '11111111-1111-4111-8111-111111111111',
+    appId: '22222222-2222-4222-8222-222222222222',
+    appName: 'Ops Hub',
+    visibility: 'private',
+    harness: 'pi',
+    prompt: 'Build an orders dashboard',
+    onActivity: event => events.push(event),
+    usageSink: usage => {
+      usages.push(usage);
+    },
+  });
+
+  assert.equal(preparedTemplate, 'pi');
+  assert.equal(destroyed, true);
+  assert.equal(result.status, 'completed');
+  assert.equal(result.buildPassed, true);
+  assert.equal(result.commitSha, 'abc1234');
+  assert.deepEqual(result.changedFiles, ['src/App.tsx']);
+  assert.equal(result.summary, 'Built Ops Hub');
+  assert.equal(result.usage.inputTokens, 500);
+  assert.equal(result.usage.outputTokens, 100);
+  assert.equal(usages.length, 1);
+  assert.equal(
+    events.some(e => e.kind === 'tool_start' && e.tool === 'write'),
+    true,
+  );
+});

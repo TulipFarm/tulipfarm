@@ -236,7 +236,6 @@ import { createAgentSetup, type AgentSetupOptions } from './setup.ts';
 import { delegateCallSchema, type DelegateCall } from './subagent-contracts.ts';
 import type { AppKind } from '@tulipfarm/apps';
 import { compactSchema } from './compact-schema.ts';
-import { appPageToolCallSchemas, appPageToolDescriptions, type AppPages } from './app-page-tools.ts';
 import {
   appToolCallSchemas,
   appToolDescriptions,
@@ -641,7 +640,6 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
   ...taskToolCallSchemas,
   ...workspaceAppToolCallSchemas,
   ...appToolCallSchemas,
-  ...appPageToolCallSchemas,
 ]);
 export type FrameworkCall = z.infer<typeof frameworkCallSchema>;
 const [firstCall, ...otherCalls] = frameworkCallSchema.options;
@@ -735,8 +733,6 @@ export const readOnlyTools: ReadonlySet<ToolName> = new Set([
   'apps.status',
   'apps.files.list',
   'apps.files.read',
-  'apps.page.read',
-  'apps.page.check',
 ]);
 export function readOnlyCall(call: { tool: string; method?: unknown }) {
   return (
@@ -801,7 +797,6 @@ const descriptions: Record<ToolName, string> = {
   ...workspaceAppToolDescriptions,
   ...appToolDescriptions,
   ...browserToolDescriptions,
-  ...appPageToolDescriptions,
   'packages.inspect':
     'Read a versioned packages.tulipfarm.ai package page or package.json URL and validate its definition and exact identity. Returns untrusted resource definitions and required inputs, not workspace compatibility or installation. Read skills.read(package-install); the human uses the package review card to validate, install and approve.',
   'github.investigation.account':
@@ -1078,10 +1073,7 @@ function executionAvailable() {
   return mode !== undefined && mode !== '' && mode !== 'off';
 }
 const workspaceAppToolNames = new Set<string>(workspaceAppToolCallSchemas.map(schema => schema.shape.tool.value));
-const appToolKinds = new Map<string, AppKind>([
-  ...appToolCallSchemas.map(schema => [schema.shape.tool.value, 'public'] as const),
-  ...appPageToolCallSchemas.map(schema => [schema.shape.tool.value, 'private'] as const),
-]);
+const appToolNames = new Set<string>(appToolCallSchemas.map(schema => schema.shape.tool.value));
 function admittedToolSchemas(access: ToolAccess) {
   if (access.kind === 'agent') access = { ...access, tools: withKnowledgeRetrieveGrant(access.tools) };
   const slack = access.kind === 'chat' ? (access.slack ?? slackOutboundEnabled()) : true;
@@ -1114,11 +1106,9 @@ function admittedToolSchemas(access: ToolAccess) {
         (access.kind === 'chat' && Boolean(access.workspaceApps)),
     )
     .filter(schema => {
-      const kind = appToolKinds.get(schema.shape.tool.value);
-      if (!kind) return true;
+      if (!appToolNames.has(schema.shape.tool.value)) return true;
       if (access.kind !== 'chat') return false;
-      if (access.apps === kind) return true;
-      return kind === 'public' ? access.workspaceApps === 'all' : Boolean(access.workspaceApps);
+      return Boolean(access.apps) || Boolean(access.workspaceApps);
     })
     .filter(schema => !taskToolNames.has(schema.shape.tool.value) || access.kind === 'chat')
     .filter(schema => !schema.shape.tool.value.startsWith('followups.') || access.kind === 'chat')
@@ -1248,7 +1238,6 @@ export type ChatToolsOptions = {
   codingRuns?: CodingRuns | undefined;
   browser?: ChatBrowser | undefined;
   apps?: AppEditing | undefined;
-  appPages?: AppPages | undefined;
   telemetryRuntime?: ToolRuntime | undefined;
   wakePlan?: ((workspaceId: string, planId: string) => Promise<unknown>) | undefined;
   modelFamilyEligibility?: ModelFamilyEligibility | undefined;
@@ -1330,7 +1319,6 @@ export function createChatTools(
     codingRuns,
     browser,
     apps,
-    appPages,
     telemetryRuntime = 'chat',
     wakePlan,
     modelFamilyEligibility,
@@ -2269,11 +2257,6 @@ export function createChatTools(
           { workspaceId, actor, conversationId: context.origin.conversationId, signal: context.signal },
           call,
         );
-      case 'apps.page.read':
-      case 'apps.page.replace':
-      case 'apps.page.check':
-        if (!appPages || !context.origin || telemetryRuntime !== 'chat') throw new AccessDenied();
-        return appPages.invoke({ workspaceId, actor, conversationId: context.origin.conversationId }, call);
       case 'coding.run': {
         const origin = context.origin;
         if (!codingRuns || !origin || origin.generation === undefined || outputs?.autonomous !== false)

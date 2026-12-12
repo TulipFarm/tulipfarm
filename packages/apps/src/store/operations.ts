@@ -141,8 +141,7 @@ async function admitRelease(
   if (repeat) return repeat.appId === app.id ? { ok: true, operation: repeat } : failed('not-found', 'App not found');
   if ((await appRole(tx, app.id, request.requestedBy)) !== 'edit')
     return failed('forbidden', 'You need edit access to this app');
-  if (app.kind !== 'public') return failed('forbidden', 'Only public apps have hosted releases');
-  if (app.approval.state !== 'approved')
+  if (app.kind === 'public' && app.approval.state !== 'approved')
     return failed('approval-required', 'A workspace admin must approve this app before it goes live');
   const chosen = await target(app);
   if (!chosen.ok) return chosen;

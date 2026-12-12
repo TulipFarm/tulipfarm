@@ -112,7 +112,7 @@ export async function createApp(
     `INSERT INTO ${table(tx, 'tf_apps')} (id, kind, slug, title, created_by, preview_key)
      VALUES ($1, $2, $3, $4, $5, $6)
      ON CONFLICT DO NOTHING RETURNING *`,
-    [input.id, input.kind, input.slug, input.title, input.createdBy, input.kind === 'public' ? newPreviewKey() : null],
+    [input.id, input.kind, input.slug, input.title, input.createdBy, newPreviewKey()],
   );
   if (!inserted) {
     const existing = await readApp(tx, input.id);

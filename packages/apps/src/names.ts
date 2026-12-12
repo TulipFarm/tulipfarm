@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 export const reservedAppNames: ReadonlySet<string> = new Set([
@@ -61,6 +62,13 @@ export const appNameSchema = z
 export type AppName = z.infer<typeof appNameSchema>;
 
 export const previewKeyPattern = /^[a-z2-7]{26}$/;
+
+const previewKeyAlphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+
+export function livePreviewKeyOf(previewKey: string): string {
+  const digest = createHash('sha256').update(`live:${previewKey}`).digest();
+  return Array.from(digest.subarray(0, 26), byte => previewKeyAlphabet[byte % 32]).join('');
+}
 
 const sharedPreviewPrefix = 'pv-';
 const sharedPreviewLabel = /^pv-[a-z2-7]{26}$/;

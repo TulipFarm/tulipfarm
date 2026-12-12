@@ -1000,6 +1000,24 @@ export const settings: readonly Setting[] = [
       'Parent domain for draft builds, served at <app host key>.<domain> by the gateway. Set it to `TULIPFARM_APP_SITES_DOMAIN` to serve drafts at pv-<app host key>.<domain> instead, so one wildcard record and certificate cover drafts and published apps. Point the wildcard record at the gateway. The gateway requires it, and the API uses it for the links that open draft builds.',
   },
   {
+    name: 'TULIPFARM_PRIVATE_APP_VIEWER_SECRET',
+    group: 'Runtime',
+    services: ['api', 'gateway'],
+    requirement: 'optional',
+    secret: true,
+    description:
+      'Shared HMAC secret used by the gateway to sign short-lived private-app viewer claims when proxying `/_tulipfarm/v1/*` requests to `/v1/private-app-api/*` on the API.',
+  },
+  {
+    name: 'TULIPFARM_INTERNAL_API_ORIGIN',
+    group: 'Runtime',
+    services: ['gateway'],
+    requirement: 'optional',
+    secret: false,
+    description:
+      'Internal API origin (for example `http://api:3001`) used by the gateway to proxy private-app `/_tulipfarm/v1/*` requests.',
+  },
+  {
     name: 'R2_ENDPOINT',
     group: 'Object storage',
     services: apps,

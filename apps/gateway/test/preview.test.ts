@@ -101,7 +101,7 @@ test('a ticket opens one preview session and cannot be used again', async t => {
   assert.match(first.body, /"preview-blocked" }, "https:\/\/app\.tulipfarm\.test"/);
 
   const second = await gateway.inject(enter('ticket-1'));
-  assert.equal(second.statusCode, 403);
+  assert.equal(second.statusCode, 404);
   assert.equal(second.headers['set-cookie'], undefined);
   assert.match(second.body, /"preview-expired" }, "https:\/\/app\.tulipfarm\.test"/);
 });
@@ -122,14 +122,58 @@ test('the preview serves the draft build without caching and stops when edit acc
   assert.equal(page.headers['set-cookie'], undefined);
 
   assert.equal((await gateway.inject(asset('/missing.js'))).statusCode, 404);
-  assert.equal((await gateway.inject({ url: '/', headers: { host } })).statusCode, 401);
-  assert.equal((await gateway.inject(asset('/', { cookie: '__Host-tf_preview=other' }))).statusCode, 401);
+  assert.equal((await gateway.inject({ url: '/', headers: { host } })).statusCode, 404);
+  assert.equal((await gateway.inject(asset('/', { cookie: '__Host-tf_preview=other' }))).statusCode, 404);
+  assert.equal((await gateway.inject(asset('/', { 'sec-fetch-dest': 'document' }))).statusCode, 404);
 
   state.role = 'use';
   const revoked = await gateway.inject(asset('/'));
   assert.equal(revoked.statusCode, 403);
   assert.equal(revoked.headers['cache-control'], 'no-store');
   assert.equal(state.builds, 3);
+});
+
+test('private-app API proxy enforces the curated capability allowlist and forwards viewer session', async t => {
+  const seen: { method: string; subpath: string; membershipId: string }[] = [];
+  const { dependencies } = fakes();
+  const { http: gateway } = buildPreviewGateway(
+    {
+      ...dependencies,
+      privateApi: async input => {
+        seen.push({ method: input.method, subpath: input.subpath, membershipId: input.session.membershipId });
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json', 'set-cookie': 'evil=1' },
+          body: JSON.stringify({ ok: true, subpath: input.subpath }),
+        };
+      },
+    },
+    {},
+  );
+  t.after(() => gateway.close());
+
+  const me = await gateway.inject(asset('/_tulipfarm/v1/me'));
+  assert.equal(me.statusCode, 200);
+  assert.equal(me.headers['set-cookie'], undefined);
+  assert.deepEqual(JSON.parse(me.body), { ok: true, subpath: '/me' });
+
+  const tables = await gateway.inject(asset('/_tulipfarm/v1/tables/t1/rows'));
+  assert.equal(tables.statusCode, 200);
+  assert.deepEqual(seen, [
+    { method: 'GET', subpath: '/me', membershipId: 'm' },
+    { method: 'GET', subpath: '/tables/t1/rows', membershipId: 'm' },
+  ]);
+
+  for (const forbidden of [
+    '/_tulipfarm/v1/members',
+    '/_tulipfarm/v1/billing/credits',
+    '/_tulipfarm/v1/secrets',
+    '/_tulipfarm/v1/apps',
+    '/_tulipfarm/v1/tables/../secrets',
+  ]) {
+    const blocked = await gateway.inject(asset(forbidden));
+    assert.equal(blocked.statusCode, 403, forbidden);
+  }
 });
 
 test('a draft that builds files answers only GET and HEAD', async t => {
@@ -166,7 +210,7 @@ test('the gateway process serves previews on preview hosts and only liveness els
   assert.equal(preview.body, html);
 
   const previewHealth = await gateway.inject({ url: '/health/live', headers: { host } });
-  assert.equal(previewHealth.statusCode, 401);
+  assert.equal(previewHealth.statusCode, 404);
   assert.equal(previewHealth.headers['content-type'], 'text/html; charset=utf-8');
 
   const stray = await gateway.inject({ url: '/', headers: { host: 'www.preview.tulipfarm.test' } });

@@ -229,9 +229,11 @@ export function appApi(workspaceId: string) {
     chat: async (appId: string) => z.object({ chatId: z.uuid() }).parse(await request(`/${appId}/chat`, 'POST')).chatId,
     build: async (appId: string) =>
       z.object({ buildId: z.string() }).parse(await request(`/${appId}/builds`, 'POST', withRequestId())).buildId,
-    previewTicket: async (appId: string) =>
-      // oxlint-disable-next-line tulipfarm/product-copy -- A route, not user-facing copy.
-      z.object({ ticket: z.string(), entryUrl: z.url() }).parse(await request(`/${appId}/preview-tickets`, 'POST')),
+    previewTicket: async (appId: string, mode: 'draft' | 'live' = 'draft') =>
+      z
+        .object({ ticket: z.string(), entryUrl: z.url() })
+        // oxlint-disable-next-line tulipfarm/product-copy -- A route, not user-facing copy.
+        .parse(await request(`/${appId}/preview-tickets`, 'POST', { mode })),
     publish: async (appId: string, buildId: string) =>
       operation.parse(await request(`/${appId}/publish`, 'POST', withRequestId({ buildId }))).operation,
     publishDraft: async (appId: string, revision: number) =>

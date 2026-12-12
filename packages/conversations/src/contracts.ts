@@ -106,7 +106,15 @@ export const sendMessageSchema = z.strictObject({
   messageId: uuidSchema,
   model: conversationModelSchema.optional(),
   planConnectionId: uuidSchema.optional(),
-  mode: z.enum(['normal', 'plan', 'code']).optional(),
+  mode: z.enum(['normal', 'plan', 'code', 'app']).optional(),
+  app: z
+    .strictObject({
+      appId: uuidSchema.optional(),
+      title: unicodeText.trim().min(1).max(120).optional(),
+      visibility: z.enum(['private', 'public']).optional(),
+      harness: z.enum(['claude-code', 'codex', 'copilot', 'pi']).optional(),
+    })
+    .optional(),
   code: z
     .strictObject({
       agent: z.enum(['claude-code', 'codex', 'copilot']),
