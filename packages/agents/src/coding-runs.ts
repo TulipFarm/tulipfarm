@@ -109,7 +109,7 @@ const commands: Record<CodingAgent, string> = {
   codex:
     'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; codex exec "${m[@]}" --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message "$out/message.txt" -- "$task" >"$out/agent.log" 2>&1 </dev/null',
   copilot:
-    'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; copilot "${m[@]}" --prompt="$task" --silent --allow-all >"$out/message.txt" 2>"$out/agent.log" </dev/null',
+    'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; copilot "${m[@]}" --prompt="$task" --output-format json --silent --allow-all >"$out/agent.jsonl" 2>"$out/agent.log" </dev/null',
 };
 
 const summary = `
@@ -141,6 +141,23 @@ const readText = (name, bytes) => {
 const tail = (name, bytes) => { try { const b = fs.readFileSync(out + '/' + name); return b.subarray(Math.max(0, b.length - bytes)).toString('utf8'); } catch { return ''; } };
 let message = '';
 if (agent === 'claude-code') { try { const r = JSON.parse(read('agent.json', ${outputBytes})[0]); message = typeof r.result === 'string' ? r.result : ''; } catch {} }
+else if (agent === 'copilot') {
+  const raw = readText('agent.jsonl', ${outputBytes});
+  let last = '';
+  let parsed = false;
+  for (const line of raw.split('\\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const event = JSON.parse(trimmed);
+      parsed = true;
+      if (event && event.type === 'assistant.message' && event.data && typeof event.data.content === 'string' && event.data.content.trim()) {
+        last = event.data.content;
+      }
+    } catch {}
+  }
+  message = parsed ? last : raw;
+}
 else message = readText('message.txt', ${outputBytes});
 const exit = read('agent.exit', 16)[0].trim();
 const [diff, diffTruncated] = read('diff.patch', ${diffBytes});

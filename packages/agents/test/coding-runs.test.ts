@@ -310,10 +310,61 @@ test('Copilot coding runs split the GitHub token prefix so placeholder env vars 
   assert.match(started.command.args[1], /COPILOT_GITHUB_TOKEN='gho_'"\$COPILOT_GITHUB_TOKEN"/);
 });
 
-test('Copilot coding run script passes --silent and --allow-all', () => {
+test('Copilot coding run script passes --output-format json, --silent, and --allow-all', () => {
   const script = codingRunScript('copilot');
-  assert.match(script, /copilot "\$\{m\[@\]\}" --prompt="\$task" --silent --allow-all >/);
+  assert.match(script, /copilot "\$\{m\[@\]\}" --prompt="\$task" --output-format json --silent --allow-all >/);
   assert.equal(script.includes('--allow-all-tools'), false);
+});
+
+test('Copilot run script extracts only the final assistant.message from JSONL output', t => {
+  const root = mkdtempSync(join(import.meta.dirname, '.coding-run-copilot-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', encoding: 'utf8' });
+  const origin = join(root, 'octo', 'app.git');
+  const seed = join(root, 'seed');
+  mkdirSync(seed);
+  git(seed, 'init', '-q', '-b', 'main');
+  writeFileSync(join(seed, 'a.txt'), 'one\n');
+  git(seed, 'add', '.');
+  git(seed, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'seed');
+  git(root, 'clone', '-q', '--bare', seed, origin);
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const tool = (name, body) => {
+    writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`);
+    chmodSync(join(bin, name), 0o755);
+  };
+  tool(
+    'copilot',
+    `echo two >> a.txt
+printf '%s\\n' '{"type":"assistant.message","data":{"content":"Checking README first.","phase":"commentary"}}'
+printf '%s\\n' '{"type":"assistant.message","data":{"content":"Edits are in.","phase":"commentary"}}'
+printf '%s\\n' '{"type":"assistant.message","data":{"content":"Adds TulipFarm to README.md.","phase":"final_answer"}}'
+printf '%s\\n' '{"type":"result","exitCode":0}'`,
+  );
+  tool('timeout', 'shift 2; exec "$@"');
+  const work = join(root, 'work');
+  mkdirSync(work);
+  const output = spawnSync(
+    'bash',
+    ['-c', codingRunScript('copilot'), 'coding-run', 'octo/app', 'update readme', '', 'copilot', '60', ''],
+    {
+      cwd: work,
+      encoding: 'utf8',
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        HOME: root,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: `url.${root}/.insteadOf`,
+        GIT_CONFIG_VALUE_0: 'https://github.com/',
+      },
+    },
+  );
+  assert.equal(output.status, 0, output.stderr);
+  const line = output.stdout.split('\n').find(item => item.startsWith('TULIPFARM_CODING_RUN '));
+  const result = JSON.parse(line.slice('TULIPFARM_CODING_RUN '.length));
+  assert.equal(result.message, 'Adds TulipFarm to README.md.');
 });
 
 test('An agent stopped by its own time limit reports timed-out with the work so far', async () => {

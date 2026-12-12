@@ -231,6 +231,19 @@ export const firstLine = (text: string) =>
     .join('')
     .trim();
 
+export function codingStepPrompt(job: Pick<CodingStepJob, 'prompt' | 'pullRequest'>): string {
+  if (!job.pullRequest) return job.prompt;
+  return [
+    job.prompt,
+    '',
+    'Pull request handling: edit the files in this checkout and stop. Do not run git push, do not open a pull request yourself, and do not mention push access or missing git/gh tools. After you finish, the host will automatically commit your changes, push them to a branch (using a fork if needed), and open the pull request using your final message as the pull request description. Write your final message strictly as a concise, ready-to-publish pull request description.',
+  ].join('\n');
+}
+
+export function pullRequestBody(message: string): string {
+  return truncateCodingMessage(message, 60000).trim() || 'Automated changes from a coding agent.';
+}
+
 export async function openPullRequestResult(
   token: string,
   job: Pick<CodingStepJob, 'repository' | 'prompt' | 'title'>,
@@ -379,7 +392,7 @@ export function createWorkflowCodingActivities(
         workspaceId,
         areaId: runId,
         repository: job.repository,
-        task: job.prompt,
+        task: codingStepPrompt(job),
         branch: job.branch,
         agent: job.agent,
         model: job.model,
@@ -404,12 +417,7 @@ export function createWorkflowCodingActivities(
     let pullRequest: { number: number; url: string } | null = null;
     if (branch && outcome.pushed && outcome.base) {
       if (!(await workflows.codingJob(workspaceId, runId, stepId, jobId))) return null;
-      const body = [
-        truncateCodingMessage(outcome.message, 60000) || 'A coding agent made these changes.',
-        '',
-        `---`,
-        `Opened by the TulipFarm workflow “${found.workflowName}”.`,
-      ].join('\n');
+      const body = pullRequestBody(outcome.message);
       const pullRequestResult = await openPullRequestResult(
         account.token,
         job,
