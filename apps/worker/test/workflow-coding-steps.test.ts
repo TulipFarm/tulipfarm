@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   allowsGitHubSecretDestinations,
   canPushRepository,
+  codingStepPrompt,
   completedCodingStepResult,
   ensureFork,
   ensureForkResult,
@@ -11,6 +12,7 @@ import {
   formatGitHubPullRequestFailure,
   openPullRequest,
   openPullRequestResult,
+  pullRequestBody,
   repositoryAccount,
   secretGitHubAccount,
 } from '../src/workflow-coding-steps.ts';
@@ -284,4 +286,17 @@ test('secretGitHubAccount returns null when secrets are disabled or lookup fails
     ),
     null,
   );
+});
+
+test('codingStepPrompt instructs the agent not to push or open a PR when pullRequest is enabled', () => {
+  assert.equal(codingStepPrompt({ prompt: 'Inspect the repo.', pullRequest: false }), 'Inspect the repo.');
+  const withPr = codingStepPrompt({ prompt: 'Add entry to README.md.', pullRequest: true });
+  assert.ok(withPr.startsWith('Add entry to README.md.'));
+  assert.match(withPr, /Do not run git push/);
+  assert.match(withPr, /ready-to-publish pull request description/);
+});
+
+test('pullRequestBody uses only the trimmed final message without appending an internal workflow footer', () => {
+  assert.equal(pullRequestBody('  Adds TulipFarm to README.md.  \n'), 'Adds TulipFarm to README.md.');
+  assert.equal(pullRequestBody('   \n  '), 'Automated changes from a coding agent.');
 });
