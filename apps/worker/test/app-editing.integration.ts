@@ -139,6 +139,7 @@ test('an app chat turn edits its app, and only a turn that completes saves', { t
       'apps_files_write',
       'apps_files_delete',
       'apps_preview_build',
+      'apps_code_run',
     ]);
     const after = await draft();
     assert.match(after.head, /^[0-9a-f]{40}$/);
@@ -206,6 +207,7 @@ test('an app chat turn edits its app, and only a turn that completes saves', { t
       'apps_files_write',
       'apps_files_delete',
       'apps_preview_build',
+      'apps_code_run',
     ]);
     const { rows } = await f.db.platform.query(
       `SELECT head_commit, lease_id FROM ${f.table('tf_app_drafts')} WHERE app_id = $1`,
