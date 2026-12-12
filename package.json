@@ -27,6 +27,8 @@
     "infra:up": "docker compose up -d --wait",
     "infra:down": "docker compose down",
     "build": "turbo run build --concurrency=4",
+    "release:cli": "node apps/cli/scripts/release.ts",
+    "release:cli:dry": "node apps/cli/scripts/release.ts --dry-run",
     "lint": "turbo run lint:repo",
     "lint:repo": "oxfmt --check && oxlint --deny-warnings --no-error-on-unmatched-pattern --threads=2 . && node --test --test-concurrency=1 tooling/*.test.ts && node tooling/check-no-new-js.ts && node tooling/check-doc-links.ts && node tooling/check-migration-numbers.ts && node packages/tables/scripts/table-schemas.ts --check",
     "test:slack:acceptance": "node tooling/slack-acceptance.ts",

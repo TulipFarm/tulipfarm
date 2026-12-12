@@ -5,7 +5,7 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "bin": {
-    "tulipfarm": "./dist/cli.js"
+    "tulipfarm": "dist/cli.js"
   },
   "files": [
     "dist",
@@ -17,7 +17,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/sync-templates.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "release": "node scripts/release.ts",
+    "release:dry": "node scripts/release.ts --dry-run"
   },
   "devDependencies": {
     "@tulipfarm/typescript-config": "workspace:*",
