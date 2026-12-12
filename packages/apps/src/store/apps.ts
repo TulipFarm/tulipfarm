@@ -97,6 +97,15 @@ export async function readApp(tx: AppTransaction, id: AppId, lock = false): Prom
 const previewKeyAlphabet = 'abcdefghijklmnopqrstuvwxyz234567';
 const newPreviewKey = () => Array.from(randomBytes(26), byte => previewKeyAlphabet[byte % 32]).join('');
 
+async function privatePreviewKeySupported(tx: AppTransaction): Promise<boolean> {
+  const [constraint] = await rows<{ def: string }>(
+    tx,
+    `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = $1::regclass AND conname = 'tf_apps_check'`,
+    [table(tx, 'tf_apps')],
+  );
+  return !constraint?.def.includes('preview_key IS NULL');
+}
+
 export async function createApp(
   tx: AppTransaction,
   input: {
@@ -107,12 +116,13 @@ export async function createApp(
     readonly createdBy: MembershipId;
   },
 ): Promise<AppResult<{ readonly app: AppRecord; readonly created: boolean }>> {
+  const previewKey = input.kind === 'public' || (await privatePreviewKeySupported(tx)) ? newPreviewKey() : null;
   const [inserted] = await rows<AppRow>(
     tx,
     `INSERT INTO ${table(tx, 'tf_apps')} (id, kind, slug, title, created_by, preview_key)
      VALUES ($1, $2, $3, $4, $5, $6)
      ON CONFLICT DO NOTHING RETURNING *`,
-    [input.id, input.kind, input.slug, input.title, input.createdBy, input.kind === 'public' ? newPreviewKey() : null],
+    [input.id, input.kind, input.slug, input.title, input.createdBy, previewKey],
   );
   if (!inserted) {
     const existing = await readApp(tx, input.id);

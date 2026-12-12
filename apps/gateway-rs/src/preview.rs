@@ -396,8 +396,8 @@ impl PreviewGateway {
     async fn check_access(&self, headers: &HeaderMap) -> Result<Access, DbError> {
         let Some(session) = self.session_of(headers).await? else {
             return Ok(Access::Denied {
-                status: StatusCode::UNAUTHORIZED,
-                title: "Your sign-in to the draft expired. Open the draft again from TulipFarm.",
+                status: StatusCode::NOT_FOUND,
+                title: "There is no draft at this address",
             });
         };
         match self.store.target(&session).await? {
@@ -520,6 +520,17 @@ impl PreviewGateway {
                 &[],
             );
         };
+
+        if header_str(req.headers(), "sec-fetch-dest") == Some("document") {
+            return page_response(
+                &self.shell_origin,
+                StatusCode::NOT_FOUND,
+                "There is no draft at this address",
+                None,
+                None,
+                &[],
+            );
+        }
 
         if header_str(req.headers(), "service-worker") == Some("script") {
             return page_response(
@@ -863,8 +874,8 @@ impl PreviewGateway {
             let script = notify_script(&self.shell_origin, EXPIRED_MESSAGE);
             return page_response(
                 &self.shell_origin,
-                StatusCode::FORBIDDEN,
-                "Your sign-in to the draft expired. Open the draft again from TulipFarm.",
+                StatusCode::NOT_FOUND,
+                "There is no draft at this address",
                 Some(&script),
                 None,
                 &[],

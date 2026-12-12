@@ -116,9 +116,8 @@ import { createSecretBrowserPreflight } from './secret-browser-preflight.ts';
 import { chatBrowserMeter } from './browser-usage.ts';
 import { heldSecrets } from '@tulipfarm/secrets/send';
 import { resumeApiCall, type ApiCallFiles } from '@tulipfarm/api-calls';
-import type { AppPages } from '@tulipfarm/agents/app-page-tools';
 import type { AppEditing } from '@tulipfarm/agents/app-tools';
-import { finishAppTurn, workerAppPages } from './app-editing-composition.ts';
+import { finishAppTurn } from './app-editing-composition.ts';
 
 export function chatTitleModel(env: NodeJS.ProcessEnv = process.env): ConversationModel | undefined {
   const model = roleModel('title', env);
@@ -144,7 +143,6 @@ export type MeteredReplyOptions = {
   chatExecution?: ChatExecution | undefined;
   codingRuns?: CodingRuns | undefined;
   apps?: AppEditing | undefined;
-  appPages?: AppPages | undefined;
   wakePlan?: PlanWake | undefined;
   wakeTask?: TaskWake | undefined;
   subagentStops?: SubagentStops | undefined;
@@ -187,7 +185,6 @@ export function meteredReply(
     chatExecution,
     codingRuns,
     apps,
-    appPages,
     wakePlan,
     wakeTask,
     subagentStops = (sharedSubagentStops ??= createSubagentStops()),
@@ -425,9 +422,8 @@ export function meteredReply(
         ? { workspaceId: fence.workspaceId, actor: requester, conversationId: fence.conversationId }
         : undefined;
     const appTools = apps && appChat && (await apps.admitted(appChat)) ? apps : undefined;
-    const pageTools = !appTools && appPages && appChat && (await appPages.admitted(appChat)) ? appPages : undefined;
-    const appKind = appTools ? 'public' : pageTools ? 'private' : undefined;
-    const workspaceApps = appChat && !appKind ? (apps ? 'all' : appPages ? 'private' : undefined) : undefined;
+    const appKind = appTools ? 'public' : undefined;
+    const workspaceApps = appChat && !appKind ? (apps ? 'all' : undefined) : undefined;
     const chatToolOptions = (
       toolRuntime: Parameters<typeof createChatTools>[0],
       tool?: string,
@@ -453,7 +449,6 @@ export function meteredReply(
       codingRuns: codingRunTools,
       browser,
       apps: appTools ?? (workspaceApps === 'all' ? apps : undefined),
-      appPages: pageTools ?? (workspaceApps ? appPages : undefined),
       telemetryRuntime: externalContext ? 'slack' : 'chat',
       wakePlan,
       modelFamilyEligibility: request => catalogEligibility(modelEnvironment())(request),
@@ -848,7 +843,7 @@ export function createConversationActivities(
   chatExecution?: ChatExecution,
   codingRuns?: CodingRunsFactory,
   apps?: AppEditing,
-  appPages: AppPages | undefined = workerAppPages(storage),
+  _legacyAppPages?: undefined,
   githubSubscriptions?: GitHubSubscriptions,
   fileBytes?: FileBytes,
 ) {
@@ -894,7 +889,6 @@ export function createConversationActivities(
             chatExecution,
             codingRuns: coding,
             apps,
-            appPages,
             wakePlan,
             wakeTask,
             inventory,
@@ -972,7 +966,7 @@ export function createConversationActivities(
         coding,
       );
       const result = await process(executor, parsed);
-      await finishAppTurn(storage, { apps, pages: appPages }, parsed);
+      await finishAppTurn(storage, { apps }, parsed);
       return result;
     });
   return {

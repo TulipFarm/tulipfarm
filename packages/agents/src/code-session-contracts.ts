@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { codingAgents, type CodingAgent } from './coding-run-contracts.ts';
 
-export const turnModes = ['normal', 'plan', 'code'] as const;
+export const turnModes = ['normal', 'plan', 'code', 'app'] as const;
 export type TurnMode = (typeof turnModes)[number];
 export const turnModeSchema = z.enum(turnModes);
 

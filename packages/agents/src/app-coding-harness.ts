@@ -1,0 +1,654 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  ExecutionBackend,
+  ExecutionConfiguration,
+  ExecutionJob,
+  ExecutionSecret,
+} from '@tulipfarm/execution-contract';
+
+export const appHarnesses = ['claude-code', 'codex', 'copilot', 'pi'] as const;
+export type AppHarnessKind = (typeof appHarnesses)[number];
+
+export const appHarnessLabels: Record<AppHarnessKind, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  copilot: 'GitHub Copilot',
+  pi: 'TulipFarm Built-in (Pi)',
+};
+
+export const APP_TURN_TIMEOUT_MS = 10 * 60 * 1000;
+
+export const APP_HARNESS_RESULT_MARKER = 'TULIPFARM_APP_TURN ';
+
+export type AppHarnessPlanAvailability = {
+  readonly 'claude-code': boolean;
+  readonly codex: boolean;
+  readonly copilot: boolean;
+};
+
+export type AppHarnessUsage = {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly costUsd: number;
+  readonly model?: string;
+};
+
+export type AppActivityEvent =
+  | { readonly kind: 'thinking'; readonly text: string }
+  | { readonly kind: 'tool_start'; readonly tool: string; readonly summary?: string }
+  | { readonly kind: 'tool_end'; readonly tool: string; readonly ok: boolean }
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'build'; readonly stage: 'typecheck' | 'build'; readonly ok: boolean; readonly output?: string }
+  | { readonly kind: 'usage'; readonly usage: AppHarnessUsage }
+  | { readonly kind: 'error'; readonly message: string };
+
+export type AppHarnessTurnInput = {
+  readonly workspaceId: string;
+  readonly appId: string;
+  readonly appName: string;
+  readonly visibility: 'private' | 'public';
+  readonly harness: AppHarnessKind;
+  readonly prompt: string;
+  readonly configuration?: Exclude<ExecutionConfiguration, { mode: 'off' }>;
+  readonly conversationContext?: string;
+  readonly bundleReadUrl?: string;
+  readonly bundleWriteUrl?: string;
+  readonly workspaceMcpUrl?: string;
+  readonly workspaceMcpToken?: string;
+  readonly harnessToken?: string;
+  readonly harnessHosts?: readonly string[];
+  readonly piModel?: string;
+  readonly model?: string;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+  readonly onActivity?: (event: AppActivityEvent) => void;
+  readonly usageSink?: (usage: AppHarnessUsage) => Promise<void> | void;
+};
+
+export type AppHarnessTurnResult = {
+  readonly status: 'completed' | 'failed' | 'timed-out' | 'cancelled';
+  readonly harness: AppHarnessKind;
+  readonly summary: string;
+  readonly changedFiles: readonly string[];
+  readonly commitSha: string | null;
+  readonly buildPassed: boolean;
+  readonly usage: AppHarnessUsage;
+  readonly error?: string;
+};
+
+export function resolveAppHarness(
+  available: AppHarnessPlanAvailability,
+  preferred?: AppHarnessKind | null,
+): AppHarnessKind {
+  if (preferred === 'pi') return 'pi';
+  if (preferred && available[preferred]) return preferred;
+  if (available['claude-code']) return 'claude-code';
+  if (available.codex) return 'codex';
+  if (available.copilot) return 'copilot';
+  return 'pi';
+}
+
+export function spawnboxTemplateForHarness(harness: AppHarnessKind): string {
+  if (harness === 'pi') return 'pi';
+  return 'coding';
+}
+
+export function buildAppAgentsMd(input: {
+  readonly appName: string;
+  readonly visibility: 'private' | 'public';
+}): string {
+  const apiSection =
+    input.visibility === 'private'
+      ? [
+          '## TulipFarm Private App API',
+          '- Call workspace capabilities on the same origin under `/_tulipfarm/v1/*`:',
+          '  - `GET /_tulipfarm/v1/me` — current viewer identity and app role',
+          '  - `/_tulipfarm/v1/tables/*` — workspace tables and rows (scoped to the viewer)',
+          '  - `/_tulipfarm/v1/files/*` — workspace files (scoped to the viewer)',
+          '  - `GET|POST /_tulipfarm/v1/workflows/*` — read and trigger workflows',
+          '  - `GET|POST /_tulipfarm/v1/agents/*` — read and invoke workspace agents',
+          '- Never store secrets or admin tokens in client code. All requests run as the signed-in viewer.',
+        ].join('\n')
+      : [
+          '## TulipFarm Public App API',
+          '- Public apps serve static or server-rendered content and read only explicitly approved data views.',
+          '- Never embed workspace credentials or private member data in public bundles.',
+        ].join('\n');
+
+  return [
+    `# ${input.appName}`,
+    '',
+    `Visibility: ${input.visibility}`,
+    '',
+    '## Stack & UI Rules',
+    '- Vite + React 19 + TypeScript + Tailwind CSS 4 + `@tulipfarm/sprout` + `@tulipfarm/icons`.',
+    '- Never use native HTML `<select>` elements; use Sprout `Select`.',
+    '- Never use emojis in UI; use icons from `@tulipfarm/icons`.',
+    '- Keep UI clean, responsive, and searchable for large datasets.',
+    '',
+    apiSection,
+    '',
+    '## Verification Gate',
+    '- Before finishing, run `npm run typecheck && npm run build` and fix all errors.',
+    '- Do not leave broken TypeScript or failing Vite builds.',
+    '',
+  ].join('\n');
+}
+
+export function starterTemplateFiles(input: {
+  readonly appName: string;
+  readonly visibility: 'private' | 'public';
+}): Readonly<Record<string, string>> {
+  const safeTitle = input.appName.replace(/[<>&"]/g, '');
+  return {
+    'package.json': JSON.stringify(
+      {
+        name: 'tulipfarm-app',
+        private: true,
+        version: '0.1.0',
+        type: 'module',
+        scripts: {
+          dev: 'vite',
+          typecheck: 'tsc --noEmit',
+          build: 'vite build',
+        },
+        dependencies: {
+          react: '^19.1.0',
+          'react-dom': '^19.1.0',
+          '@tulipfarm/sprout': 'latest',
+          '@tulipfarm/icons': 'latest',
+        },
+        devDependencies: {
+          '@types/react': '^19.1.0',
+          '@types/react-dom': '^19.1.0',
+          '@vitejs/plugin-react': '^4.3.4',
+          tailwindcss: '^4.0.0',
+          '@tailwindcss/vite': '^4.0.0',
+          typescript: '^5.8.0',
+          vite: '^6.2.0',
+        },
+      },
+      null,
+      2,
+    ),
+    'tsconfig.json': JSON.stringify(
+      {
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'ESNext',
+          moduleResolution: 'Bundler',
+          jsx: 'react-jsx',
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+        },
+        include: ['src'],
+      },
+      null,
+      2,
+    ),
+    'vite.config.ts': [
+      "import { defineConfig } from 'vite';",
+      "import react from '@vitejs/plugin-react';",
+      "import tailwindcss from '@tailwindcss/vite';",
+      '',
+      'export default defineConfig({',
+      '  plugins: [react(), tailwindcss()],',
+      '});',
+      '',
+    ].join('\n'),
+    'index.html': [
+      '<!doctype html>',
+      '<html lang="en">',
+      '  <head>',
+      '    <meta charset="UTF-8" />',
+      '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+      `    <title>${safeTitle}</title>`,
+      '  </head>',
+      '  <body>',
+      '    <div id="root"></div>',
+      '    <script type="module" src="/src/main.tsx"></script>',
+      '  </body>',
+      '</html>',
+      '',
+    ].join('\n'),
+    'src/index.css': '@import "tailwindcss";\n',
+    'src/main.tsx': [
+      "import { StrictMode } from 'react';",
+      "import { createRoot } from 'react-dom/client';",
+      "import './index.css';",
+      "import { App } from './App.tsx';",
+      '',
+      "createRoot(document.getElementById('root')!).render(",
+      '  <StrictMode>',
+      '    <App />',
+      '  </StrictMode>,',
+      ');',
+      '',
+    ].join('\n'),
+    'src/App.tsx': [
+      'export function App() {',
+      '  return (',
+      '    <main className="min-h-screen bg-white p-8 text-neutral-900">',
+      `      <h1 className="text-2xl font-semibold">${safeTitle}</h1>`,
+      '    </main>',
+      '  );',
+      '}',
+      '',
+    ].join('\n'),
+    'AGENTS.md': buildAppAgentsMd(input),
+  };
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+export function harnessInvocation(harness: AppHarnessKind, model?: string): string {
+  const modelFlag = model ? ` --model ${shellQuote(model)}` : '';
+  switch (harness) {
+    case 'claude-code':
+      return `printf %s "$APP_PROMPT" | IS_SANDBOX=1 claude -p${modelFlag} --output-format stream-json --verbose --dangerously-skip-permissions`;
+    case 'codex':
+      return `codex exec${modelFlag} --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check -- "$APP_PROMPT" </dev/null`;
+    case 'copilot':
+      return `copilot${modelFlag} --prompt="$APP_PROMPT" --allow-all </dev/null`;
+    case 'pi':
+      return `printf %s "$APP_PROMPT" | PI_OFFLINE=1 pi --mode json -p${modelFlag}`;
+  }
+}
+
+export function buildAppHarnessScript(input: {
+  readonly harness: AppHarnessKind;
+  readonly model?: string;
+  readonly hasBundleRead: boolean;
+  readonly hasBundleWrite: boolean;
+  readonly hasWorkspaceMcp: boolean;
+}): string {
+  const lines = [
+    'set -euo pipefail',
+    'WORKDIR="/workspace/app"',
+    'mkdir -p "$WORKDIR"',
+    'cd "$WORKDIR"',
+    'if [ ! -d .git ]; then',
+    '  git init -b main >/dev/null 2>&1',
+    '  git config user.name "TulipFarm App Builder"',
+    '  git config user.email "apps@tulipfarm.ai"',
+    'fi',
+  ];
+  if (input.hasBundleRead) {
+    lines.push(
+      'if [ -n "${APP_BUNDLE_READ_URL:-}" ] && curl -fsSL "$APP_BUNDLE_READ_URL" -o /tmp/app.bundle 2>/dev/null; then',
+      '  git fetch /tmp/app.bundle main:main >/dev/null 2>&1 || true',
+      '  git checkout -f main >/dev/null 2>&1 || true',
+      '  rm -f /tmp/app.bundle',
+      'fi',
+    );
+  }
+  lines.push(
+    'if [ ! -f package.json ]; then',
+    '  node -e \'const fs=require("node:fs"),p=require("node:path");const files=JSON.parse(process.argv[1]);for(const [k,v] of Object.entries(files)){fs.mkdirSync(p.dirname(k),{recursive:true});fs.writeFileSync(k,v);}\' "$APP_STARTER_JSON"',
+    '  git add -A && git commit -m "chore: bootstrap starter template" >/dev/null 2>&1 || true',
+    'fi',
+  );
+  if (input.hasWorkspaceMcp) {
+    lines.push(
+      'node -e \'const fs=require("node:fs");fs.writeFileSync(".mcp.json",JSON.stringify({mcpServers:{tulipfarm:{type:"http",url:process.argv[1],headers:{Authorization:"Bearer "+process.argv[2]}}}},null,2));\' "$WORKSPACE_MCP_URL" "$WORKSPACE_MCP_TOKEN"',
+    );
+  }
+  lines.push(
+    'BEFORE_SHA="$(git rev-parse HEAD 2>/dev/null || echo "")"',
+    'HARNESS_EXIT=0',
+    `${harnessInvocation(input.harness, input.model)} || HARNESS_EXIT=$?`,
+    'rm -f .mcp.json',
+    'BUILD_OK=1',
+    'if [ -f package.json ] && [ -d node_modules ]; then',
+    '  npm run typecheck >/tmp/typecheck.log 2>&1 || BUILD_OK=0',
+    '  if [ "$BUILD_OK" = "1" ]; then npm run build >/tmp/build.log 2>&1 || BUILD_OK=0; fi',
+    'fi',
+    'git add -A',
+    'if ! git diff --cached --quiet; then',
+    '  git commit -m "feat: app harness turn" >/dev/null 2>&1 || true',
+    'fi',
+    'AFTER_SHA="$(git rev-parse HEAD 2>/dev/null || echo "")"',
+    'CHANGED="$(if [ -n "$BEFORE_SHA" ] && [ -n "$AFTER_SHA" ] && [ "$BEFORE_SHA" != "$AFTER_SHA" ]; then git diff --name-only "$BEFORE_SHA" "$AFTER_SHA"; fi)"',
+  );
+  if (input.hasBundleWrite) {
+    lines.push(
+      'if [ -n "${APP_BUNDLE_WRITE_URL:-}" ] && [ -n "$AFTER_SHA" ]; then',
+      '  git bundle create /tmp/out.bundle main >/dev/null 2>&1',
+      '  curl -fsSL -X PUT --data-binary @/tmp/out.bundle "$APP_BUNDLE_WRITE_URL" >/dev/null',
+      '  rm -f /tmp/out.bundle',
+      'fi',
+    );
+  }
+  lines.push(
+    `node -e 'const out={exitCode:Number(process.argv[1]||0),buildPassed:process.argv[2]==="1",commitSha:process.argv[3]||null,changedFiles:(process.argv[4]||"").split("\\n").filter(Boolean)};process.stdout.write(${JSON.stringify(APP_HARNESS_RESULT_MARKER)}+JSON.stringify(out)+"\\n");' "$HARNESS_EXIT" "$BUILD_OK" "$AFTER_SHA" "$CHANGED"`,
+  );
+  return lines.join('\n');
+}
+
+function asNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+export function parsePiUsageEvent(record: Record<string, unknown>): AppHarnessUsage | null {
+  const type = record.type;
+  if (type !== 'message_end' && type !== 'turn_end') return null;
+  const message =
+    record.message && typeof record.message === 'object' ? (record.message as Record<string, unknown>) : null;
+  const rawUsage =
+    (message?.usage && typeof message.usage === 'object' ? (message.usage as Record<string, unknown>) : null) ??
+    (record.usage && typeof record.usage === 'object' ? (record.usage as Record<string, unknown>) : null);
+  if (!rawUsage) return null;
+  const costObj =
+    rawUsage.cost && typeof rawUsage.cost === 'object' ? (rawUsage.cost as Record<string, unknown>) : null;
+  const inputTokens = asNumber(rawUsage.input ?? rawUsage.inputTokens);
+  const outputTokens = asNumber(rawUsage.output ?? rawUsage.outputTokens);
+  const cacheReadTokens = asNumber(rawUsage.cacheRead ?? rawUsage.cacheReadTokens);
+  const cacheWriteTokens = asNumber(rawUsage.cacheWrite ?? rawUsage.cacheWriteTokens);
+  const costUsd = asNumber(costObj?.total ?? rawUsage.costUsd);
+  const model = typeof message?.model === 'string' ? message.model : undefined;
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    costUsd,
+    ...(model ? { model } : {}),
+  };
+}
+
+export function parseHarnessEventLine(harness: AppHarnessKind, line: string): AppActivityEvent | null {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.startsWith(APP_HARNESS_RESULT_MARKER)) return null;
+  if (!trimmed.startsWith('{')) {
+    return { kind: 'text', text: trimmed };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { kind: 'text', text: trimmed };
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const record = parsed as Record<string, unknown>;
+  if (harness === 'pi') {
+    const usage = parsePiUsageEvent(record);
+    if (usage) return { kind: 'usage', usage };
+    if (record.type === 'tool_execution_start' && typeof record.toolName === 'string') {
+      return { kind: 'tool_start', tool: record.toolName };
+    }
+    if (record.type === 'tool_execution_end' && typeof record.toolName === 'string') {
+      return { kind: 'tool_end', tool: record.toolName, ok: record.isError !== true };
+    }
+    if (record.type === 'message_update') {
+      const event = record.assistantMessageEvent as Record<string, unknown> | undefined;
+      if (event?.type === 'text_delta' && typeof event.delta === 'string') {
+        return { kind: 'text', text: event.delta };
+      }
+      if (event?.type === 'thinking_delta' && typeof event.delta === 'string') {
+        return { kind: 'thinking', text: event.delta };
+      }
+    }
+  }
+  if (record.type === 'tool_use' && typeof record.name === 'string') {
+    return { kind: 'tool_start', tool: record.name };
+  }
+  if (record.type === 'tool_result' && typeof record.name === 'string') {
+    return { kind: 'tool_end', tool: record.name, ok: record.is_error !== true };
+  }
+  if (typeof record.result === 'string' && record.result.length > 0) {
+    return { kind: 'text', text: record.result };
+  }
+  if (typeof record.text === 'string' && record.text.length > 0) {
+    return { kind: 'text', text: record.text };
+  }
+  return null;
+}
+
+export function addUsage(total: AppHarnessUsage, delta: AppHarnessUsage): AppHarnessUsage {
+  const model = delta.model ?? total.model;
+  return {
+    inputTokens: total.inputTokens + delta.inputTokens,
+    outputTokens: total.outputTokens + delta.outputTokens,
+    cacheReadTokens: total.cacheReadTokens + delta.cacheReadTokens,
+    cacheWriteTokens: total.cacheWriteTokens + delta.cacheWriteTokens,
+    costUsd: total.costUsd + delta.costUsd,
+    ...(model ? { model } : {}),
+  };
+}
+
+function defaultHostsForHarness(harness: AppHarnessKind): string[] {
+  switch (harness) {
+    case 'claude-code':
+      return ['api.anthropic.com'];
+    case 'codex':
+      return ['api.openai.com'];
+    case 'copilot':
+      return ['api.github.com', 'api.githubcopilot.com'];
+    case 'pi':
+      return ['api.anthropic.com', 'api.openai.com', 'generativelanguage.googleapis.com'];
+  }
+}
+
+function hostOfUrl(url: string): string | null {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export async function runAppHarnessTurn(
+  backend: ExecutionBackend,
+  input: AppHarnessTurnInput,
+): Promise<AppHarnessTurnResult> {
+  const timeoutMs = input.timeoutMs ?? APP_TURN_TIMEOUT_MS;
+  const starter = starterTemplateFiles({ appName: input.appName, visibility: input.visibility });
+  const script = buildAppHarnessScript({
+    harness: input.harness,
+    ...(input.model ? { model: input.model } : {}),
+    hasBundleRead: Boolean(input.bundleReadUrl),
+    hasBundleWrite: Boolean(input.bundleWriteUrl),
+    hasWorkspaceMcp: Boolean(input.workspaceMcpUrl && input.workspaceMcpToken),
+  });
+  const fullPrompt = input.conversationContext
+    ? `${input.conversationContext}\n\n---\n\n${input.prompt}`
+    : input.prompt;
+  const secrets: ExecutionSecret[] = [];
+  if (input.harnessToken) {
+    const envVar =
+      input.harness === 'claude-code'
+        ? 'CLAUDE_CODE_OAUTH_TOKEN'
+        : input.harness === 'codex'
+          ? 'OPENAI_API_KEY'
+          : input.harness === 'copilot'
+            ? 'COPILOT_GITHUB_TOKEN'
+            : 'ANTHROPIC_API_KEY';
+    secrets.push({
+      name: 'harness',
+      value: input.harnessToken,
+      env: envVar,
+      hosts: input.harnessHosts?.length ? [...input.harnessHosts] : defaultHostsForHarness(input.harness),
+    });
+  }
+  if (input.workspaceMcpToken && input.workspaceMcpUrl) {
+    const mcpHost = hostOfUrl(input.workspaceMcpUrl);
+    if (mcpHost) {
+      secrets.push({
+        name: 'workspacemcp',
+        value: input.workspaceMcpToken,
+        env: 'WORKSPACE_MCP_TOKEN',
+        hosts: [mcpHost],
+      });
+    }
+  }
+  const envExports = [
+    `export APP_PROMPT=${shellQuote(fullPrompt)}`,
+    `export APP_STARTER_JSON=${shellQuote(JSON.stringify(starter))}`,
+    ...(input.bundleReadUrl ? [`export APP_BUNDLE_READ_URL=${shellQuote(input.bundleReadUrl)}`] : []),
+    ...(input.bundleWriteUrl ? [`export APP_BUNDLE_WRITE_URL=${shellQuote(input.bundleWriteUrl)}`] : []),
+    ...(input.workspaceMcpUrl ? [`export WORKSPACE_MCP_URL=${shellQuote(input.workspaceMcpUrl)}`] : []),
+  ].join('\n');
+
+  const allocation = {
+    areaId: input.appId,
+    allocationId: randomUUID(),
+    generation: 1,
+  };
+  const job: ExecutionJob = {
+    ...allocation,
+    jobId: randomUUID(),
+  };
+  const deadline = new Date(Date.now() + timeoutMs).toISOString();
+  const baseProfile = input.configuration?.policy.profiles.find(
+    p => p.id === input.configuration?.policy.defaultProfile,
+  ) ??
+    backend.descriptor.profiles[0] ?? { id: 'default', resources: { kind: 'shared' as const } };
+  const profile = { ...baseProfile, template: spawnboxTemplateForHarness(input.harness) };
+  const controller = new AbortController();
+  const op = { signal: controller.signal };
+
+  await backend.prepare(
+    {
+      ...allocation,
+      profile,
+      baseRevision: input.configuration?.policy.baseRevision ?? '0'.repeat(64),
+      policyRevision: input.configuration?.policyRevision ?? '0'.repeat(64),
+      deadline,
+      ...(secrets.length > 0 ? { secrets } : {}),
+      workspaceId: input.workspaceId,
+      idleSeconds: 300,
+    },
+    op,
+  );
+
+  let totalUsage: AppHarnessUsage = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd: 0,
+  };
+  const textFragments: string[] = [];
+  type MarkerPayload = {
+    exitCode: number;
+    buildPassed: boolean;
+    commitSha: string | null;
+    changedFiles: string[];
+  };
+  let markerPayload: MarkerPayload | null = null;
+  let lineBuffer = '';
+  const processLine = async (line: string) => {
+    if (line.startsWith(APP_HARNESS_RESULT_MARKER)) {
+      try {
+        markerPayload = JSON.parse(line.slice(APP_HARNESS_RESULT_MARKER.length)) as MarkerPayload;
+      } catch {
+        markerPayload = null;
+      }
+      return;
+    }
+    const event = parseHarnessEventLine(input.harness, line);
+    if (!event) return;
+    if (event.kind === 'usage') {
+      totalUsage = addUsage(totalUsage, event.usage);
+      await input.usageSink?.(event.usage);
+    } else if (event.kind === 'text') {
+      textFragments.push(event.text);
+    }
+    input.onActivity?.(event);
+  };
+
+  let cancelled = false;
+  let timedOut = false;
+  const startedAt = Date.now();
+  try {
+    await backend.startJob(
+      {
+        ...job,
+        command: { program: 'bash', args: ['-lc', `${envExports}\n${script}`] },
+        deadline,
+      },
+      op,
+    );
+    const onAbort = () => {
+      cancelled = true;
+      void backend.stopJob(job, { signal: new AbortController().signal }).catch(() => undefined);
+    };
+    input.signal?.addEventListener('abort', onAbort, { once: true });
+    let after = 0;
+    try {
+      while (true) {
+        if (Date.now() - startedAt > timeoutMs) {
+          timedOut = true;
+          await backend.stopJob(job, { signal: new AbortController().signal }).catch(() => undefined);
+          break;
+        }
+        let sawEnd = false;
+        for await (const chunk of backend.readOutput({ ...job, after, maximumBytes: 1024 * 1024 }, op)) {
+          after = Math.max(after, chunk.sequence);
+          if (chunk.kind === 'end') {
+            sawEnd = true;
+            continue;
+          }
+          if (chunk.kind !== 'chunk') continue;
+          lineBuffer += Buffer.from(chunk.data, 'base64').toString('utf8');
+          const parts = lineBuffer.split(/\r?\n/);
+          lineBuffer = parts.pop() ?? '';
+          for (const part of parts) {
+            await processLine(part);
+          }
+        }
+        if (sawEnd) break;
+        const current = await backend.inspectJob(job, op);
+        if (current.state !== 'running') break;
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      if (lineBuffer.trim()) {
+        await processLine(lineBuffer);
+      }
+    } finally {
+      input.signal?.removeEventListener('abort', onAbort);
+    }
+  } finally {
+    await backend.destroy(allocation, { signal: new AbortController().signal }).catch(() => undefined);
+  }
+
+  const finalPayload = markerPayload as MarkerPayload | null;
+  const summary = textFragments.join('').trim() || 'App turn finished.';
+  if (cancelled) {
+    return {
+      status: 'cancelled',
+      harness: input.harness,
+      summary,
+      changedFiles: finalPayload?.changedFiles ?? [],
+      commitSha: finalPayload?.commitSha ?? null,
+      buildPassed: false,
+      usage: totalUsage,
+    };
+  }
+  if (timedOut) {
+    return {
+      status: 'timed-out',
+      harness: input.harness,
+      summary,
+      changedFiles: finalPayload?.changedFiles ?? [],
+      commitSha: finalPayload?.commitSha ?? null,
+      buildPassed: false,
+      usage: totalUsage,
+    };
+  }
+  const ok = Boolean(finalPayload && finalPayload.exitCode === 0 && finalPayload.buildPassed);
+  return {
+    status: ok ? 'completed' : 'failed',
+    harness: input.harness,
+    summary,
+    changedFiles: finalPayload?.changedFiles ?? [],
+    commitSha: finalPayload?.commitSha ?? null,
+    buildPassed: Boolean(finalPayload?.buildPassed),
+    usage: totalUsage,
+  };
+}

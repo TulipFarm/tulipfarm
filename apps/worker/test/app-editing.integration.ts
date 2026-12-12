@@ -187,7 +187,7 @@ test('an app chat turn edits its app, and only a turn that completes saves', { t
     assert.ok(appToolNames(requesting.requests[0]).includes('apps_list'));
   });
 
-  await t.test('a private app chat turn replaces a page and frees the draft when it completes', async () => {
+  await t.test('a private app chat turn writes a file and frees the draft when it completes', async () => {
     const privateApp = await createApp(platform, {
       id: randomUUID(),
       kind: 'private',
@@ -195,37 +195,24 @@ test('an app chat turn edits its app, and only a turn that completes saves', { t
       title: 'Deals',
       createdBy: w.membershipId,
     });
-    const page = {
-      id: 'home',
-      slug: 'home',
-      title: 'Home',
-      sources: [],
-      actions: [],
-      surface: [
-        {
-          version: '1.0',
-          createSurface: {
-            surfaceId: 'home',
-            catalogId: 'tulipfarm/apps@1',
-            components: [{ id: 'root', component: 'Text', text: 'Open deals' }],
-          },
-        },
-      ],
-    };
     const { result, requests } = await turn(await chat(privateApp.app.id), n =>
-      n === 1
-        ? Response.json(anthropicChat({ kind: 'tool', call: { tool: 'apps.page.replace', page, expectedRevision: 0 } }))
-        : answer('Done.'),
+      n === 1 ? write('index.html', '<h1>Open deals</h1>') : answer('Done.'),
     );
     assert.equal(result, 'completed');
-    assert.deepEqual(appToolNames(requests[0]), ['apps_page_read', 'apps_page_replace', 'apps_page_check']);
-    const [replaced] = requests[1].messages.at(-1).content;
-    assert.match(replaced.content, /apps\.page\.replace: \{.*"revision":1,"published":true,"issues":\[\]/);
+    assert.deepEqual(appToolNames(requests[0]), [
+      'apps_status',
+      'apps_files_list',
+      'apps_files_read',
+      'apps_files_write',
+      'apps_files_delete',
+      'apps_preview_build',
+    ]);
     const { rows } = await f.db.platform.query(
-      `SELECT revision, lease_id, definition FROM ${f.table('tf_app_drafts')} WHERE app_id = $1`,
+      `SELECT head_commit, lease_id FROM ${f.table('tf_app_drafts')} WHERE app_id = $1`,
       [privateApp.app.id],
     );
-    assert.deepEqual(rows, [{ revision: '1', lease_id: null, definition: { pages: [page] } }]);
+    assert.match(rows[0]?.head_commit ?? '', /^[0-9a-f]{40}$/);
+    assert.equal(rows[0]?.lease_id, null);
   });
 
   await t.test('building the app starts the build and reports how it ended', async () => {

@@ -58,6 +58,7 @@ import { appKeyRoot, requestHandleKey } from '@tulipfarm/apps/store';
 import { appBuilder, appHost } from '@tulipfarm/extensions';
 import type { Pool } from 'pg';
 import { registerPreviewTickets } from './app-preview-tickets.ts';
+import { registerPrivateAppApi } from './private-app-api.ts';
 import { appDataLookupPool, registerAppData } from './app-data.ts';
 import { createIdentityPool } from './identity-pool.ts';
 import { createTableService } from '@tulipfarm/tables/service';
@@ -166,6 +167,43 @@ export function buildApp(
           });
           if (preview)
             registerPreviewTickets(business, auth.auth, { pool: auth.pool, runtime: storage }, preview, start);
+          const privateAppViewerSecret = (process.env.TULIPFARM_PRIVATE_APP_VIEWER_SECRET ?? '').trim();
+          if (privateAppViewerSecret) {
+            registerPrivateAppApi(business, {
+              secret: Buffer.from(privateAppViewerSecret, 'utf8'),
+              resolveViewer: claim =>
+                storage.transaction(claim.workspaceId, commonCompatibility, async tx => {
+                  const found = await tx.client.query<{ user_id: string; app_role: string }>(
+                    `SELECT m.user_id,
+                            CASE
+                              WHEN m.role IN ('owner', 'admin') THEN 'edit'
+                              WHEN EXISTS (
+                                SELECT 1 FROM tf_app_memberships am
+                                WHERE am.app_id = $1 AND am.membership_id = m.id AND am.role = 'edit'
+                              ) THEN 'edit'
+                              WHEN EXISTS (
+                                SELECT 1 FROM tf_app_memberships am
+                                WHERE am.app_id = $1 AND am.membership_id = m.id AND am.role = 'use'
+                              ) THEN 'use'
+                              ELSE ''
+                            END AS app_role
+                     FROM tf_workspace_memberships m
+                     WHERE m.id = $2`,
+                    [claim.appId, claim.membershipId],
+                  );
+                  const row = found.rows[0];
+                  if (!row || (row.app_role !== 'edit' && row.app_role !== 'use')) return null;
+                  return {
+                    userId: row.user_id,
+                    membershipId: claim.membershipId,
+                    workspaceId: claim.workspaceId,
+                    appId: claim.appId,
+                    appRole: row.app_role,
+                    mode: claim.mode,
+                  };
+                }),
+            });
+          }
         }
         registerFeatureFlags(
           business,

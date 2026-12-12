@@ -262,8 +262,14 @@ export type ConversationCommand =
       planConnectionId?: string;
       parts: ConversationPart[];
       timeZone?: string;
-      mode?: 'normal' | 'plan' | 'code';
+      mode?: 'normal' | 'plan' | 'code' | 'app';
       code?: CodeSessionStartInput;
+      app?: {
+        appId?: string;
+        title?: string;
+        visibility?: 'private' | 'public';
+        harness?: 'claude-code' | 'codex' | 'copilot' | 'pi';
+      };
     }
   | ({ kind: 'layout-action'; chatId: string; commandId: string; replyId: string } & Omit<
       LayoutActionRequest,
@@ -568,6 +574,7 @@ export function conversationApi(workspaceId: string, denied: (status: number) =>
                 timeZone: command.timeZone,
                 mode: command.mode,
                 ...(command.code ? { code: command.code } : {}),
+                ...(command.app ? { app: command.app } : {}),
               }),
             );
         case 'layout-action': {

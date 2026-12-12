@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Client, Connection } from '@temporalio/client';
-import { createAppPages, type AppPages } from '@tulipfarm/agents/app-page-tools';
 import { createAppEditing, type AppEditing, type AppTurnOutcome } from '@tulipfarm/agents/app-tools';
 import {
   appBuildWorkflowId,
@@ -201,10 +200,6 @@ export function workerAppEditing(
   });
 }
 
-export function workerAppPages(runtime: ConversationRuntime): AppPages {
-  return createAppPages(runtime);
-}
-
 export function appEditingFromEnvironment(
   runtime: ConversationRuntime,
   builds: AppBuilds,
@@ -232,11 +227,11 @@ const turnEndings: Partial<Record<string, AppTurnOutcome>> = {
 
 export async function finishAppTurn(
   runtime: ConversationRuntime,
-  editing: { readonly apps?: AppEditing | undefined; readonly pages?: AppPages | undefined },
+  editing: { readonly apps?: AppEditing | undefined },
   work: { readonly workspaceId: string; readonly conversationId: string; readonly turnId: string },
 ) {
   try {
-    if (!editing.apps && !editing.pages) return;
+    if (!editing.apps) return;
     const settled = await runtime.transaction(work.workspaceId, commonCompatibility, async tx => {
       const [turn] = (
         await tx.client.query(
@@ -258,10 +253,9 @@ export async function finishAppTurn(
     });
     if (!settled) return;
     const chat = { workspaceId: work.workspaceId, actor: settled.actor, conversationId: work.conversationId };
-    const finished = await editing.apps?.finishTurn(chat, settled.outcome);
+    const finished = await editing.apps.finishTurn(chat, settled.outcome);
     if (finished && 'error' in finished)
       log('warn', 'activity', 'call_failed', { operation: 'app.finish-turn', 'error.code': finished.error });
-    await editing.pages?.finishTurn(chat);
   } catch (error) {
     log('warn', 'activity', 'call_failed', { ...errorAttributes(error), operation: 'app.finish-turn' });
   }

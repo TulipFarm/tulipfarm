@@ -2436,12 +2436,11 @@ export function unbackedWriteClaim(candidate: string, wrote: boolean, fileClaims
 const buildTool = 'apps.preview.build';
 const appTools = {
   public: `apps.status, apps.files.list, apps.files.read, apps.files.write, apps.files.delete and ${buildTool}`,
-  private: 'apps.page.read, apps.page.replace and apps.page.check',
+  private: `apps.status, apps.files.list, apps.files.read, apps.files.write, apps.files.delete and ${buildTool}`,
 } satisfies Record<AppKind, string>;
 export const appChatPrompt = {
   public: `This chat edits one app. Tool results from earlier turns may not be shown here, so check the app itself before answering about it: apps.status for the draft, its files and its newest build, apps.files.list for one folder's files and apps.files.read for a file's current contents. Make changes with apps.files.write and apps.files.delete, and run ${buildTool} when a change needs a build or the person asks for one. Never ask the person to paste or upload this app's files, and never say you cannot read, edit or build it.`,
-  private:
-    "This chat edits one private app's pages. Tool results from earlier turns may not be shown here, so read the pages with apps.page.read before answering about them, change them with apps.page.replace and check them with apps.page.check. Never ask the person to paste the pages, and never say you cannot read or edit them.",
+  private: `This chat edits one private app. Tool results from earlier turns may not be shown here, so check the app itself before answering about it: apps.status for the draft, its files and its newest build, apps.files.list for one folder's files and apps.files.read for a file's current contents. Make changes with apps.files.write and apps.files.delete, and run ${buildTool} when a change needs a build or the person asks for one. Never ask the person to paste or upload this app's files, and never say you cannot read, edit or build it.`,
 } satisfies Record<AppKind, string>;
 const toolsDenied =
   /\b(?:my|(?:file|write|writing|edit|editing|build|building)(?: or \w+)?(?: \w+)?) tools?\b[^.]*\b(?:not available|unavailable|not offered)\b|(?:\b(?:no|not have|without)|n['’]t have)(?: a| any| the)? (?:file|write|editing|build)\b[\w\s-]{0,24}\btools?\b/i;

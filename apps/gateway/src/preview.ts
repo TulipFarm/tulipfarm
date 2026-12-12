@@ -10,7 +10,12 @@ import Fastify, {
 } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import { z } from 'zod';
-import { previewKeyOf as previewKeyOfHost } from '@tulipfarm/apps';
+import {
+  isAllowedPrivateAppApiPath,
+  normalizePrivateAppApiSubpath,
+  previewKeyOf as previewKeyOfHost,
+  privateAppApiPrefix,
+} from '@tulipfarm/apps';
 import {
   previewSessionSeconds,
   type AppResult,
@@ -32,6 +37,21 @@ const blockedMessage = 'preview-blocked';
 const expiredMessage = 'preview-expired';
 /* oxlint-enable tulipfarm/product-copy */
 
+export type PrivateAppProxyRequest = {
+  readonly session: PreviewSession;
+  readonly method: string;
+  readonly subpath: string;
+  readonly query: string;
+  readonly contentType: string | undefined;
+  readonly body: Buffer | undefined;
+};
+
+export type PrivateAppProxyResponse = {
+  readonly status: number;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly body: Buffer | string;
+};
+
 export type PreviewGatewayDependencies = {
   readonly domain: string;
   readonly prefix?: string;
@@ -41,6 +61,7 @@ export type PreviewGatewayDependencies = {
   readonly target: (session: PreviewSession) => Promise<AppResult<{ readonly target: PreviewTarget }>>;
   readonly object: (key: string) => Promise<Readable | null>;
   readonly connectHost: NonNullable<AppHost['connectHost']>;
+  readonly privateApi?: (input: PrivateAppProxyRequest) => Promise<PrivateAppProxyResponse>;
   readonly wakeBudgetMs?: number;
   readonly recheckMs?: number;
 };
@@ -115,14 +136,15 @@ const notify = (shellOrigin: string, type: string) =>
   `if (window.parent !== window) window.parent.postMessage({ type: ${JSON.stringify(type)} }, ${JSON.stringify(shellOrigin)});`;
 
 type Access =
-  | { readonly kind: 'denied'; readonly status: number; readonly title: string }
-  | { readonly kind: 'files'; readonly build: PreviewBuild | null }
-  | { readonly kind: 'server'; readonly appId: string; readonly host: DraftServer };
+  | { readonly kind: 'denied'; readonly status: number; readonly title: string; readonly expired?: boolean }
+  | { readonly kind: 'files'; readonly session: PreviewSession; readonly build: PreviewBuild | null }
+  | { readonly kind: 'server'; readonly session: PreviewSession; readonly appId: string; readonly host: DraftServer };
 
 const ended: Access = {
   kind: 'denied',
-  status: 401,
-  title: 'Your sign-in to the draft expired. Open the draft again from TulipFarm.',
+  status: 404,
+  title: 'There is no draft at this address',
+  expired: true,
 };
 const notEditor: Access = { kind: 'denied', status: 403, title: 'You can no longer edit this app' };
 const nothing: Access = { kind: 'denied', status: 404, title: 'There is no draft at this address' };
@@ -204,7 +226,9 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
     if (!session) return ended;
     const found = await dependencies.target(session);
     if (!found.ok) return found.failure.code === 'forbidden' ? notEditor : nothing;
-    return found.target.kind === 'server' ? { ...found.target, appId: session.appId } : found.target;
+    return found.target.kind === 'server'
+      ? { ...found.target, session, appId: session.appId }
+      : { ...found.target, session };
   }
 
   function watch(headers: IncomingHttpHeaders, hostRef: string, end: () => void) {
@@ -260,6 +284,8 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
       .header('Referrer-Policy', 'no-referrer');
     if (!previewKeyOf(request.headers.host, domain, prefix))
       return page(reply, shellOrigin, 404, 'There is no draft at this address');
+    if (request.headers['sec-fetch-dest'] === 'document')
+      return page(reply, shellOrigin, 404, 'There is no draft at this address');
     if (request.headers['service-worker'] === 'script')
       return page(reply, shellOrigin, 403, 'Drafts cannot install service workers');
   });
@@ -275,13 +301,9 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
       const ticket = request.body instanceof URLSearchParams ? request.body.get('ticket') : null;
       const redeemed = ticket ? await dependencies.redeem(keyOf(request), ticket) : null;
       if (!redeemed)
-        return page(
-          reply,
-          shellOrigin,
-          403,
-          'Your sign-in to the draft expired. Open the draft again from TulipFarm.',
-          { script: notify(shellOrigin, expiredMessage) },
-        );
+        return page(reply, shellOrigin, 404, 'There is no draft at this address', {
+          script: notify(shellOrigin, expiredMessage),
+        });
       reply.header(
         'Set-Cookie',
         `${previewCookie}=${redeemed.token}; Path=/; Max-Age=${previewSessionSeconds}; Secure; HttpOnly; SameSite=None; Partitioned`,
@@ -312,7 +334,50 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
         if (!safeMethods.has(request.method) && request.headers.origin !== `${client.protocol}://${client.host}`)
           return page(reply, shellOrigin, 403, 'This draft cannot accept requests from other sites');
         const found = await access(request.headers);
-        if (found.kind === 'denied') return page(reply, shellOrigin, found.status, found.title);
+        if (found.kind === 'denied')
+          return page(
+            reply,
+            shellOrigin,
+            found.status,
+            found.title,
+            found.expired ? { script: notify(shellOrigin, expiredMessage) } : {},
+          );
+        const parsedUrl = new URL(request.url, 'http://draft');
+        if (parsedUrl.pathname === privateAppApiPrefix || parsedUrl.pathname.startsWith(`${privateAppApiPrefix}/`)) {
+          const subpath = normalizePrivateAppApiSubpath(parsedUrl.pathname);
+          if (!subpath || !isAllowedPrivateAppApiPath(request.method, subpath))
+            return reply
+              .code(403)
+              .type('application/json')
+              .send(JSON.stringify({ error: 'private-app-capability-denied' }));
+          if (!dependencies.privateApi)
+            return reply
+              .code(503)
+              .type('application/json')
+              .send(JSON.stringify({ error: 'private-app-api-unavailable' }));
+          let body: Buffer | undefined;
+          if (request.method !== 'GET' && request.method !== 'HEAD') {
+            const chunks: Buffer[] = [];
+            for await (const chunk of request.raw) chunks.push(Buffer.from(chunk));
+            body = chunks.length ? Buffer.concat(chunks) : undefined;
+          }
+          const proxied = await dependencies.privateApi({
+            session: found.session,
+            method: request.method,
+            subpath,
+            query: parsedUrl.search,
+            contentType:
+              typeof request.headers['content-type'] === 'string' ? request.headers['content-type'] : undefined,
+            body,
+          });
+          reply.code(proxied.status);
+          for (const [headerName, headerValue] of Object.entries(proxied.headers ?? {})) {
+            const lower = headerName.toLowerCase();
+            if (lower === 'set-cookie' || lower === 'content-security-policy') continue;
+            reply.header(headerName, headerValue);
+          }
+          return reply.send(proxied.body);
+        }
         if (found.kind === 'server') {
           const { appId, host } = found;
           if (host.state !== 'ready') {

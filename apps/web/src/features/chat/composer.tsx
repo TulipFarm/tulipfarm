@@ -24,6 +24,7 @@ import {
   SparkleIcon,
   StopIcon,
   TerminalIcon,
+  WindowIcon,
 } from '@tulipfarm/icons';
 import {
   Command,
@@ -62,7 +63,7 @@ export type ComposerModel = Model & {
   planUsage?: PlanUsage | undefined;
 };
 
-export type ChatMode = 'normal' | 'plan' | 'code';
+export type ChatMode = 'normal' | 'plan' | 'code' | 'app';
 
 type ComposerProps = {
   compact?: boolean;
@@ -232,7 +233,15 @@ export function Composer({
           )}
           <InputGroup
             variant={questionPending ? 'question-composer' : 'composer'}
-            data-mode={mode?.value === 'plan' ? 'plan' : mode?.value === 'code' ? 'code' : undefined}
+            data-mode={
+              mode?.value === 'plan'
+                ? 'plan'
+                : mode?.value === 'code'
+                  ? 'code'
+                  : mode?.value === 'app'
+                    ? 'app'
+                    : undefined
+            }
           >
             {codeHeader && mode?.value === 'code' && <div className="code-mode-header-slot w-full">{codeHeader}</div>}
             {codeNotice && mode?.value === 'code' && <div className="w-full">{codeNotice}</div>}
@@ -259,9 +268,11 @@ export function Composer({
                       ? 'Send a separate message…'
                       : mode?.value === 'code'
                         ? 'Describe what to build, fix, or refactor…'
-                        : persona?.value?.kind === 'agent'
-                          ? `Ask ${persona.value.agent.label} anything…`
-                          : (placeholder ?? 'Ask anything — / for commands, @ for files, agents, or people')
+                        : mode?.value === 'app'
+                          ? 'Describe what to build or change in this app…'
+                          : persona?.value?.kind === 'agent'
+                            ? `Ask ${persona.value.agent.label} anything…`
+                            : (placeholder ?? 'Ask anything — / for commands, @ for files, agents, or people')
                   }
                   value={editorValue}
                   disabled={disabled || sending}
@@ -512,7 +523,7 @@ function ModeMenu({
   onChange: (mode: ChatMode) => void;
   disabled: boolean;
 }) {
-  const modeLabel = value === 'plan' ? 'Plan' : value === 'code' ? 'Code' : 'Default';
+  const modeLabel = value === 'plan' ? 'Plan' : value === 'code' ? 'Code' : value === 'app' ? 'App' : 'Default';
   const active = value !== 'normal';
   return (
     <DropdownMenu>
@@ -548,6 +559,14 @@ function ModeMenu({
               <span className="hidden sm:inline">Code</span>
               <ChevronDownIcon size="xs" aria-hidden="true" />
             </>
+          ) : value === 'app' ? (
+            <>
+              <span className="flex">
+                <WindowIcon size="md" aria-hidden="true" />
+              </span>
+              <span className="hidden sm:inline">App</span>
+              <ChevronDownIcon size="xs" aria-hidden="true" />
+            </>
           ) : (
             <SlidersIcon size="md" aria-hidden="true" />
           )}
@@ -557,7 +576,9 @@ function ModeMenu({
             ? 'Plan proposes steps before it acts. Select to change mode.'
             : value === 'code'
               ? 'Code starts a coding agent session. Select to change mode.'
-              : 'Mode'}
+              : value === 'app'
+                ? 'App builds or updates a TulipFarm app. Select to change mode.'
+                : 'Mode'}
         </TooltipContent>
       </Tooltip>
       <DropdownMenuContent size="menu" side="top" align="start">
@@ -565,7 +586,9 @@ function ModeMenu({
           <DropdownMenuLabel>Mode</DropdownMenuLabel>
           <DropdownMenuRadioGroup
             value={value}
-            onValueChange={next => onChange(next === 'plan' ? 'plan' : next === 'code' ? 'code' : 'normal')}
+            onValueChange={next =>
+              onChange(next === 'plan' ? 'plan' : next === 'code' ? 'code' : next === 'app' ? 'app' : 'normal')
+            }
           >
             <DropdownMenuRadioItem value="normal" closeOnClick>
               <span className="flex items-start gap-2 py-0.5">
@@ -597,6 +620,17 @@ function ModeMenu({
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span>Code</span>
                   <span className="text-xs text-muted-foreground">Orchestrates a coding agent end to end</span>
+                </span>
+              </span>
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="app" closeOnClick>
+              <span className="flex items-start gap-2 py-0.5">
+                <span className="mt-0.5 flex shrink-0 text-primary">
+                  <WindowIcon size="md" aria-hidden="true" />
+                </span>
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span>App</span>
+                  <span className="text-xs text-muted-foreground">Builds a private or public TulipFarm app</span>
                 </span>
               </span>
             </DropdownMenuRadioItem>
