@@ -1,13 +1,10 @@
 import { useState } from 'react';
-import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
-import { Checkbox } from '@tulipfarm/sprout/checkbox';
 import { Input } from '@tulipfarm/sprout/input';
 import { Label } from '@tulipfarm/sprout/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
-import { ReadersPicker } from '@/components/sharing';
-import { useFeatureRead, useFeatureScope } from '@/lib/query';
+import { useFeatureRead } from '@/lib/query';
 import {
   GoogleKnowledgeError,
   googleConcealKeys,
@@ -20,10 +17,16 @@ import {
   type GoogleKnowledgeApi,
   type GoogleSource,
 } from './google-knowledge-api';
-import { CommandFeedback, ReadResult, useCommand } from './slack-knowledge-shared';
+import {
+  KNOWLEDGE_DAY_MS,
+  KnowledgeChoicePagination,
+  KnowledgeSelectionFooter,
+  KnowledgeShareSection,
+  isoDate,
+  useKnowledgeAudience,
+} from './knowledge-selection-shared';
+import { ReadResult, useCommand } from './slack-knowledge-shared';
 
-const day = 86_400_000;
-const isoDate = (time: number) => new Date(time).toISOString().slice(0, 10);
 const kindLabels: Record<GoogleKind, string> = {
   'drive-folder': 'My Drive or a folder',
   'shared-drive': 'Shared drive',
@@ -46,14 +49,11 @@ export function GoogleSelectionForm({
 }) {
   const [kind, setKind] = useState<GoogleKind>(kinds[0] ?? 'drive-folder');
   const [selected, setSelected] = useState<{ id: string; title: string } | null>(null);
-  const [after, setAfter] = useState(() => isoDate(Date.now() - 90 * day));
-  const [before, setBefore] = useState(() => isoDate(Date.now() + day));
-  const [shared, setShared] = useState(false);
-  const [memberIds, setMemberIds] = useState<string[]>([]);
+  const [after, setAfter] = useState(() => isoDate(Date.now() - 90 * KNOWLEDGE_DAY_MS));
+  const [before, setBefore] = useState(() => isoDate(Date.now() + KNOWLEDGE_DAY_MS));
   const [attempted, setAttempted] = useState(false);
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const cursor = cursors.at(-1) ?? null;
-  const scope = useFeatureScope();
   const discovery = useFeatureRead({
     key: [...googleSourceKeys, 'discover', accountId ?? null, kind, cursor],
     staleTime: 0,
@@ -73,10 +73,10 @@ export function GoogleSelectionForm({
         },
       ),
   });
-  const members = useFeatureRead({
-    key: [...googleSourceKeys, 'members'],
-    load: api.members,
-    enabled: shared && kind !== 'gmail',
+  const audience = useKnowledgeAudience({
+    sourceKeys: googleSourceKeys,
+    loadMembers: api.members,
+    allowSharing: kind !== 'gmail',
   });
   const command = useCommand<ConfigureGoogle, GoogleSource>(
     (input, signal) => api.configure(input, signal),
@@ -91,18 +91,7 @@ export function GoogleSelectionForm({
         : { kind, driveId: selected?.id },
   );
   const dateInvalid = kind === 'gmail' && !selection.success && !!selected;
-  const candidates =
-    members.state.kind === 'ready'
-      ? members.state.data.members.filter(member => scope.kind !== 'workspace' || member.id !== scope.membershipId)
-      : [];
-  const audienceReady =
-    !shared ||
-    (members.state.kind === 'ready' &&
-      !members.state.error &&
-      memberIds.length > 0 &&
-      memberIds.every(id => candidates.some(member => member.id === id)));
   const discoveryReady = discovery.state.kind === 'ready' && !discovery.state.error && !discovery.state.data.blocked;
-  const busy = command.state.kind === 'sending';
   const choiceLabel = kind === 'gmail' ? 'Gmail scope' : kind === 'shared-drive' ? 'Shared drive' : 'Folder';
   return (
     <section aria-label="Select Google source" className="space-y-4 border-t pt-4">
@@ -118,12 +107,12 @@ export function GoogleSelectionForm({
         onSubmit={event => {
           event.preventDefault();
           setAttempted(true);
-          if (command.locked || !selection.success || !audienceReady || !discoveryReady) return;
+          if (command.locked || !selection.success || !audience.ready || !discoveryReady) return;
           void command.send({
             commandId: crypto.randomUUID(),
             ...(accountId ? { accountId } : {}),
             selection: selection.data,
-            memberIds: kind === 'gmail' || !shared ? [] : memberIds,
+            memberIds: kind === 'gmail' || !audience.shared ? [] : audience.memberIds,
           });
         }}
       >
@@ -140,10 +129,7 @@ export function GoogleSelectionForm({
                     setSelected(null);
                     setCursors([null]);
                     setAttempted(false);
-                    if (result.data === 'gmail') {
-                      setShared(false);
-                      setMemberIds([]);
-                    }
+                    if (result.data === 'gmail') audience.reset();
                   }
                 }}
               >
@@ -229,26 +215,15 @@ export function GoogleSelectionForm({
                       </Select>
                     </div>
                   )}
-                  {(cursors.length > 1 || data.nextCursor) && (
-                    <nav aria-label="Google choice pages" className="flex flex-wrap gap-2">
-                      <Button
-                        variant="outline"
-                        disabled={cursors.length === 1}
-                        onClick={() => setCursors(cursors.slice(0, -1))}
-                      >
-                        Previous choices
-                      </Button>
-                      <Button
-                        variant="outline"
-                        disabled={!data.nextCursor}
-                        onClick={() => {
-                          if (data.nextCursor) setCursors([...cursors, data.nextCursor]);
-                        }}
-                      >
-                        Next choices
-                      </Button>
-                    </nav>
-                  )}
+                  <KnowledgeChoicePagination
+                    cursors={cursors}
+                    nextCursor={data.nextCursor}
+                    ariaLabel="Google choice pages"
+                    previousLabel="Previous choices"
+                    nextLabel="Next choices"
+                    onPrevious={() => setCursors(cursors.slice(0, -1))}
+                    onNext={next => setCursors([...cursors, next])}
+                  />
                 </div>
               )
             }
@@ -295,52 +270,23 @@ export function GoogleSelectionForm({
               )}
             </div>
           ) : (
-            <div className="space-y-3">
-              <div className="flex items-center gap-3">
-                <Checkbox id="google-share" checked={shared} onCheckedChange={checked => setShared(checked)} />
-                <Label htmlFor="google-share">Share with selected workspace members</Label>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                You are always included. Each selected reader needs their own Google integration and Google access to
-                the original files. Selection does not grant Google permission.
-              </p>
-              {shared && (
-                <ReadResult state={members.state} retry={members.refresh} label="workspace members">
-                  {() => (
-                    <ReadersPicker
-                      workspaceId={scope.kind === 'workspace' ? scope.workspaceId : 'default'}
-                      candidates={candidates}
-                      selectedIds={memberIds}
-                      onChange={setMemberIds}
-                    />
-                  )}
-                </ReadResult>
-              )}
-              {attempted && !audienceReady && (
-                <Alert variant="destructive">
-                  <AlertDescription>
-                    Load the current workspace members and select at least one reader, or turn off sharing to keep this
-                    source private.
-                  </AlertDescription>
-                </Alert>
-              )}
-            </div>
+            <KnowledgeShareSection
+              checkboxId="google-share"
+              description="You are always included. Each selected reader needs their own Google integration and Google access to the original files. Selection does not grant Google permission."
+              audience={audience}
+              attempted={attempted}
+            />
           )}
         </fieldset>
-        <CommandFeedback state={command.state} retry={command.retry} />
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={command.locked || !discoveryReady} aria-busy={busy}>
-            {busy ? 'Saving Google source…' : 'Save Google source'}
-          </Button>
-          <Button variant="ghost" disabled={command.locked} onClick={onClose}>
-            Cancel selection
-          </Button>
-        </div>
-        {command.locked && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Keep this selection open until the save is confirmed. A timed-out request may still complete.
-          </p>
-        )}
+        <KnowledgeSelectionFooter
+          commandState={command.state}
+          retry={command.retry}
+          locked={command.locked}
+          submitDisabled={!discoveryReady}
+          saveLabel="Save Google source"
+          savingLabel="Saving Google source…"
+          onClose={onClose}
+        />
       </form>
     </section>
   );
