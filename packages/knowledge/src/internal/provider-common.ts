@@ -179,10 +179,23 @@ export function createProviderKnowledgeCore<
   async function dueSources(workspaceId: string, options: { mode: 'read' | 'write'; states: ('active' | 'paused')[] }) {
     const stateFilter =
       options.states.length === 1 ? `s.state='${options.states[0]}'` : `s.state IN ('active','paused')`;
-    return transaction(workspaceId, options.mode, async tx => {
-      await tx.client.query(
-        `UPDATE ${knowledgeTable(tx, sourcesTable)} SET generation=generation+1,lease_token=NULL,lease_until=NULL WHERE lease_until<=clock_timestamp()`,
+    return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async raw => {
+      const tx = store.bind(raw);
+      const check = z.object({ expired: z.boolean(), ready: z.boolean() }).parse(
+        (
+          await tx.client.query(
+            `SELECT
+                EXISTS (SELECT 1 FROM ${knowledgeTable(tx, sourcesTable)} WHERE lease_until<=clock_timestamp()) AS expired,
+                EXISTS (SELECT 1 FROM ${knowledgeTable(tx, sourcesTable)} g JOIN ${knowledgeTable(tx, 'sources')} s ON s.id=g.source_id WHERE ${stateFilter} AND g.lease_token IS NULL AND g.next_attempt_at<=clock_timestamp()) AS ready`,
+          )
+        ).rows[0],
       );
+      if (!check.expired && !check.ready) return [];
+      await lockAuthorization(tx, options.mode);
+      if (check.expired)
+        await tx.client.query(
+          `UPDATE ${knowledgeTable(tx, sourcesTable)} SET generation=generation+1,lease_token=NULL,lease_until=NULL WHERE lease_until<=clock_timestamp()`,
+        );
       const rows = z
         .array(z.object({ source_id: uuidSchema, generation: z.number() }))
         .parse(

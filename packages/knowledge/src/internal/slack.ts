@@ -480,7 +480,7 @@ export function createSlackKnowledge({
           ).generation;
         return { s, c, binding, fence, authorizationVersion: reader.authorization_version };
       },
-      true,
+      false,
     );
     if (!owner && captured.c.state !== 'active') return false;
     let observed;
@@ -493,7 +493,7 @@ export function createSlackKnowledge({
         throw new SlackCorpusError('wrong-kind');
     } catch (error) {
       if (denial(error))
-        await transaction(workspaceId, 'write', async tx => {
+        await transaction(workspaceId, 'read', async tx => {
           if (owner && conversationDenials.includes(error.code))
             await unavailable(tx, sourceId, conversationId, error.code);
           else await invalidate(tx, sourceId, conversationId, actor.membershipId);
@@ -557,7 +557,7 @@ export function createSlackKnowledge({
         await project(tx, sourceId, conversationId, human.membershipId);
         return true;
       },
-      true,
+      false,
     );
   }
   async function renew(workspaceId: string, userId: string, sourceId: string, limit: number, staleOnly: boolean) {

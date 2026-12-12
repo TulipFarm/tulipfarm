@@ -390,14 +390,14 @@ export function createGoogleKnowledge({
           );
         return { s, binding, fence: fence.generation };
       },
-      true,
+      false,
     );
     let observed: GoogleCorpusObservation;
     try {
       observed = await corpus.permissions(workspaceId, actor.userId, captured.binding, captured.s.selection, nativeId);
     } catch (error) {
       if (denial(error))
-        await transaction(workspaceId, 'write', async tx => {
+        await transaction(workspaceId, 'read', async tx => {
           const manager = actor.membershipId === captured.s.owner_membership_id;
           await invalidate(tx, documentId, manager ? undefined : actor.membershipId);
           if (manager && error instanceof GoogleCorpusError && ['not-found', 'outside-selection'].includes(error.code))
@@ -471,34 +471,38 @@ export function createGoogleKnowledge({
         );
         return true;
       },
-      true,
+      false,
     );
   }
-  async function refresh(workspaceId: string, userId: string, sourceId: string) {
+  async function renew(workspaceId: string, userId: string, sourceId: string, staleOnly: boolean) {
     denyMcpEgress();
     sourceId = uuidSchema.parse(sourceId);
     const captured = await memberTransaction(
       workspaceId,
       userId,
       async (tx, actor) => {
+        const s = await source(tx, sourceId);
         await store.source(tx, actor, sourceId);
         await tx.client.query(
           `INSERT INTO ${table(tx, 'google_refresh')} (source_id,membership_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
           [sourceId, actor.membershipId],
         );
-        const rows = z
-          .array(z.object({ id: uuidSchema, native_id: z.string() }))
-          .parse(
-            (
-              await tx.client.query(
-                `SELECT d.id,d.native_id FROM ${table(tx, 'documents')} d JOIN ${table(tx, 'google_refresh')} f ON f.source_id=d.source_id AND f.membership_id=$2 WHERE d.source_id=$1 AND d.tombstoned_at IS NULL AND (f.after_id IS NULL OR d.id>f.after_id) AND f.next_attempt_at<=clock_timestamp() ORDER BY d.id LIMIT 20`,
-                [sourceId, actor.membershipId],
-              )
-            ).rows,
-          );
+        const rows = z.array(z.object({ id: uuidSchema, native_id: z.string() })).parse(
+          (
+            await tx.client.query(
+              `SELECT d.id,d.native_id FROM ${table(tx, 'documents')} d
+                  JOIN ${table(tx, 'google_refresh')} f ON f.source_id=d.source_id AND f.membership_id=$2
+                  LEFT JOIN ${table(tx, 'access_proofs')} p ON p.document_id=d.id AND p.membership_id=$2 AND p.access_epoch=$4
+                  WHERE d.source_id=$1 AND d.tombstoned_at IS NULL AND ($3 OR f.after_id IS NULL OR d.id>f.after_id) AND f.next_attempt_at<=clock_timestamp()
+                    AND (NOT $3 OR p.expires_at IS NULL OR p.expires_at<clock_timestamp()+interval '2 minutes')
+                  ORDER BY CASE WHEN $3 AND f.after_id IS NOT NULL AND d.id<=f.after_id THEN 1 ELSE 0 END, d.id LIMIT 20`,
+              [sourceId, actor.membershipId, staleOnly, s.access_epoch],
+            )
+          ).rows,
+        );
         return { actor, rows };
       },
-      true,
+      false,
     );
     let refreshed = 0,
       unavailable = 0;
@@ -515,7 +519,7 @@ export function createGoogleKnowledge({
           throw error;
         unavailable++;
         if (error instanceof GoogleCorpusError && error.code === 'rate-limited') {
-          await transaction(workspaceId, 'write', tx =>
+          await transaction(workspaceId, 'read', tx =>
             tx.client.query(
               `UPDATE ${table(tx, 'google_refresh')} SET next_attempt_at=clock_timestamp()+$3::double precision*interval '1 millisecond' WHERE source_id=$1 AND membership_id=$2`,
               [sourceId, captured.actor.membershipId, Math.max(30000, error.retryAfterMs ?? 0)],
@@ -525,29 +529,40 @@ export function createGoogleKnowledge({
         }
       }
     }
-    await transaction(workspaceId, 'write', tx =>
-      tx.client.query(`UPDATE ${table(tx, 'google_refresh')} SET after_id=$3 WHERE source_id=$1 AND membership_id=$2`, [
-        sourceId,
-        captured.actor.membershipId,
-        captured.rows.length === 20 ? captured.rows.at(-1)?.id : null,
-      ]),
-    );
+    if (captured.rows.length || !staleOnly)
+      await transaction(workspaceId, 'read', tx =>
+        tx.client.query(
+          `UPDATE ${table(tx, 'google_refresh')} SET after_id=$3 WHERE source_id=$1 AND membership_id=$2`,
+          [
+            sourceId,
+            captured.actor.membershipId,
+            staleOnly
+              ? (captured.rows.at(-1)?.id ?? null)
+              : captured.rows.length === 20
+                ? captured.rows.at(-1)?.id
+                : null,
+          ],
+        ),
+      );
     return { refreshed, unavailable, bounded: true };
   }
+  function refresh(workspaceId: string, userId: string, sourceId: string) {
+    return renew(workspaceId, userId, sourceId, false);
+  }
   function due(workspaceId: string): Promise<GoogleKnowledgeWork[]> {
-    return dueSources(workspaceId, { mode: 'write', states: ['active'] });
+    return dueSources(workspaceId, { mode: 'read', states: ['active'] });
   }
   async function fenced<T>(
     work: GoogleKnowledgeWork,
     token: string,
     operation: (tx: Tx, s: Source, actor: HumanActor) => Promise<T>,
   ) {
-    return transaction(work.workspaceId, 'write', async tx => {
-      const s = await source(tx, work.sourceId);
+    return transaction(work.workspaceId, 'read', async tx => {
       const owned = await tx.client.query(
-        `SELECT 1 FROM ${table(tx, 'google_sources')} WHERE source_id=$1 AND generation=$2 AND lease_token=$3 AND lease_until>clock_timestamp()`,
+        `SELECT 1 FROM ${table(tx, 'google_sources')} WHERE source_id=$1 AND generation=$2 AND lease_token=$3 AND lease_until>clock_timestamp() FOR NO KEY UPDATE`,
         [work.sourceId, work.generation, token],
       );
+      const s = await source(tx, work.sourceId);
       if (!owned.rowCount || s.state !== 'active') throw new KnowledgeError('superseded');
       const actor: HumanActor = { kind: 'human', membershipId: s.owner_membership_id, userId: s.owner_user_id };
       await currentMember(tx, actor);
@@ -886,21 +901,21 @@ export function createGoogleKnowledge({
     denyMcpEgress();
     const work = googleKnowledgeWorkSchema.parse(value);
     const token = randomUUID();
-    const claim = await transaction(work.workspaceId, 'write', async tx => {
+    const claim = await transaction(work.workspaceId, 'read', async tx => {
       const s = await source(tx, work.sourceId);
       if (s.generation !== work.generation || s.state !== 'active') return 'stale';
       if (s.lease_token) return 'busy';
       if (s.next_attempt_at.getTime() > clock.now()) return 'busy';
-      await tx.client.query(
-        `UPDATE ${table(tx, 'google_sources')} SET lease_token=$2,lease_until=clock_timestamp()+interval '15 minutes',sync_state='syncing' WHERE source_id=$1`,
-        [s.source_id, token],
+      const claimed = await tx.client.query(
+        `UPDATE ${table(tx, 'google_sources')} SET lease_token=$2,lease_until=clock_timestamp()+interval '15 minutes',sync_state='syncing' WHERE source_id=$1 AND generation=$3 AND lease_token IS NULL`,
+        [s.source_id, token, work.generation],
       );
-      return s;
+      return claimed.rowCount ? s : 'busy';
     });
     if (typeof claim === 'string') return { disposition: claim };
     try {
       await fenced(work, token, async () => undefined);
-      await refresh(work.workspaceId, claim.owner_user_id, claim.source_id);
+      await renew(work.workspaceId, claim.owner_user_id, claim.source_id, true);
       await recognizeWaiting(work, token, claim);
       const cursor = claim.cursor;
       if (cursor.phase === 'listing') {
@@ -1004,26 +1019,29 @@ export function createGoogleKnowledge({
       });
       return { disposition: 'retry' };
     } catch (error) {
-      return transaction(work.workspaceId, 'write', async tx => {
+      return transaction(work.workspaceId, 'read', async tx => {
         const current = await source(tx, work.sourceId);
         if (current.generation !== work.generation || current.lease_token !== token) return { disposition: 'stale' };
         const failure =
           error instanceof GoogleCorpusError ? error.code : error instanceof KnowledgeError ? error.code : 'provider';
-        if (denial(error))
-          await tx.client.query(`UPDATE ${table(tx, 'sources')} SET access_epoch=access_epoch+1 WHERE id=$1`, [
-            work.sourceId,
-          ]);
         const invalidCursor = failure === 'invalid-cursor';
-        await tx.client.query(
-          `UPDATE ${table(tx, 'google_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='failed',failure=$2,next_attempt_at=clock_timestamp()+$3::double precision*interval '1 millisecond',cursor=CASE WHEN $4 THEN $5::jsonb ELSE cursor END,reconciliation=reconciliation+CASE WHEN $4 THEN 1 ELSE 0 END WHERE source_id=$1`,
+        const updated = await tx.client.query(
+          `UPDATE ${table(tx, 'google_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='failed',failure=$2,next_attempt_at=clock_timestamp()+$3::double precision*interval '1 millisecond',cursor=CASE WHEN $4 THEN $5::jsonb ELSE cursor END,reconciliation=reconciliation+CASE WHEN $4 THEN 1 ELSE 0 END WHERE source_id=$1 AND generation=$6 AND lease_token=$7`,
           [
             work.sourceId,
             failure,
             Math.max(30000, error instanceof GoogleCorpusError ? (error.retryAfterMs ?? 0) : 0),
             invalidCursor,
             initialCursor(),
+            work.generation,
+            token,
           ],
         );
+        if (!updated.rowCount) return { disposition: 'stale' };
+        if (denial(error))
+          await tx.client.query(`UPDATE ${table(tx, 'sources')} SET access_epoch=access_epoch+1 WHERE id=$1`, [
+            work.sourceId,
+          ]);
         return { disposition: 'retry' };
       });
     }

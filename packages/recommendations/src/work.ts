@@ -343,6 +343,10 @@ export function createRecommendationWork(runtime: Runtime) {
 
     expireInvitations(workspaceId: string) {
       return runtime.transaction(z.uuid().parse(workspaceId), recommendationCompatibility, async tx => {
+        const due = await tx.client.query(
+          `SELECT 1 FROM ${table(tx, 'tf_recommendation_expiries')} WHERE delivered_at IS NULL AND expires_at<=clock_timestamp() LIMIT 1`,
+        );
+        if (!due.rowCount) return 0;
         await lockAuthorization(tx, 'write');
         const rows = z.array(z.object({ invitation_id: z.uuid(), expired: z.boolean() })).parse(
           (
