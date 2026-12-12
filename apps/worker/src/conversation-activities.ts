@@ -25,6 +25,7 @@ import { chatTurnFiles } from './turn-files-composition.ts';
 import type { AttachmentBytes } from '@tulipfarm/conversations/attachments';
 import type { FileBytes } from '@tulipfarm/files';
 import type { GitHubSubscriptions } from '@tulipfarm/workflows/github-triggers';
+import type { Work as WorkflowWork } from '@tulipfarm/workflows/contracts';
 import { respondToConversation } from './conversation-responder.ts';
 import {
   apiCallSources,
@@ -147,6 +148,7 @@ export type MeteredReplyOptions = {
   apps?: AppEditing | undefined;
   wakePlan?: PlanWake | undefined;
   wakeTask?: TaskWake | undefined;
+  workflowWake?: ((work: WorkflowWork) => Promise<void>) | undefined;
   subagentStops?: SubagentStops | undefined;
   inventory?: ConversationInventoryReads | undefined;
   compactor?: ConversationCompactor | undefined;
@@ -189,6 +191,7 @@ export function meteredReply(
     apps,
     wakePlan,
     wakeTask,
+    workflowWake,
     subagentStops = (sharedSubagentStops ??= createSubagentStops()),
     inventory,
     compactor,
@@ -467,6 +470,7 @@ export function meteredReply(
       apps: appTools ?? (workspaceApps === 'all' ? apps : undefined),
       telemetryRuntime: externalContext ? 'slack' : 'chat',
       wakePlan,
+      workflowWake,
       modelFamilyEligibility: request => catalogEligibility(modelEnvironment())(request),
       githubSubscriptions,
       fileBytes,
@@ -836,6 +840,7 @@ export function createConversationActivities(
   _legacyAppPages?: undefined,
   githubSubscriptions?: GitHubSubscriptions,
   fileBytes?: FileBytes,
+  workflowWake?: (work: WorkflowWork) => Promise<void>,
 ) {
   const runtime = withFileSources(withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage)));
   const slack = slackActionsFromEnvironment()?.(runtime);
@@ -881,6 +886,7 @@ export function createConversationActivities(
             apps,
             wakePlan,
             wakeTask,
+            workflowWake,
             inventory,
             compactor: effectiveCompactor,
             chatFiles: turnFiles ? { files, google: googleFiles, turnFiles } : undefined,

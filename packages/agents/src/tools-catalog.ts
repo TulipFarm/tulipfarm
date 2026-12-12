@@ -5,6 +5,7 @@ import { renameLegacyToolCall } from '@tulipfarm/conversations/tool-activity';
 import type { ConversationPlanning } from '@tulipfarm/conversations/runtime';
 import { z } from 'zod';
 import { AccessDenied } from '@tulipfarm/access';
+import { runHistoryCursorSchema, statusSchema as workflowRunStatusSchema } from '@tulipfarm/workflows/contracts';
 import { ownServiceDomains } from './own-service.ts';
 import { createRecordBatchSchema, updateRecordBatchSchema, rowsListModelSchema, toolCallSchema } from './contracts.ts';
 import { soulRevisionSchema } from './saved-contracts.ts';
@@ -195,6 +196,37 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
     archived: z.boolean().optional().describe('List archived workflows instead of current ones.'),
   }),
   z.strictObject({ tool: z.literal('workflows.read'), workflowId: z.uuid() }),
+  z.strictObject({
+    tool: z.literal('workflows.runs'),
+    workflowId: z.uuid(),
+    status: workflowRunStatusSchema
+      .optional()
+      .describe('Filter runs by status: queued, running, waiting, completed, failed, blocked, cancelled, or skipped.'),
+    triggerId: z.string().min(1).max(64).optional().describe('Filter runs by a specific trigger ID.'),
+    before: runHistoryCursorSchema
+      .optional()
+      .describe('Pagination cursor (nextCursor from a previous workflows.runs response).'),
+  }),
+  z.strictObject({
+    tool: z.literal('workflows.run'),
+    workflowId: z.uuid(),
+    runId: z.uuid(),
+  }),
+  z.strictObject({
+    tool: z.literal('workflows.retry'),
+    workflowId: z.uuid(),
+    runIds: z.array(z.uuid()).min(1).max(20).describe('1 to 20 failed or blocked run IDs to retry.'),
+  }),
+  z.strictObject({
+    tool: z.literal('workflows.start'),
+    workflowId: z.uuid(),
+    input: z.string().max(32768).optional().describe('Optional JSON object string passed as manual run input.'),
+  }),
+  z.strictObject({
+    tool: z.literal('workflows.cancel'),
+    workflowId: z.uuid(),
+    runIds: z.array(z.uuid()).min(1).max(20).describe('1 to 20 queued, running, or waiting run IDs to cancel.'),
+  }),
   z.strictObject({ tool: z.literal('workflows.providers') }),
   z.strictObject({
     tool: z.literal('workflows.draft'),
@@ -521,6 +553,8 @@ export const readOnlyTools: ReadonlySet<ToolName> = new Set([
   'rows.page',
   'workflows.list',
   'workflows.read',
+  'workflows.runs',
+  'workflows.run',
   'workflows.providers',
   'agents.list',
   'agents.read',
@@ -566,6 +600,8 @@ export const conversationPlanning: ConversationPlanning = {
         'agents.status',
         'workflows.list',
         'workflows.read',
+        'workflows.runs',
+        'workflows.run',
         'workflows.providers',
       ].includes(call.tool)
     );
@@ -773,6 +809,16 @@ const descriptions: Record<ToolName, string> = {
     'List readable workflows when the runtime context does not list the workflow you need, needed trigger or step summary details are missing, or a stale response requires a refresh. Reuse supplied IDs, revisions, and enabled/active state instead of listing them again. Returns current IDs, revisions, definition summaries, and enabled/active state, not full definitions; it is not paginated and omits unreadable workflows. Use workflows.draft with the exact ID and revision to revise one.',
   'workflows.read':
     'Read an authorized saved workflow definition and exact revision before editing. Preserve all unrelated fields and steps. This is read-only and does not start a run.',
+  'workflows.runs':
+    'List one page of authorized workflow runs and step summaries, newest first, optionally filtered by status (queued, running, waiting, completed, failed, blocked, cancelled, skipped) or triggerId. Pass before=nextCursor to fetch older pages; keep paging while nextCursor is non-null when gathering all runs of a status. Read-only.',
+  'workflows.run':
+    'Read full detail for one authorized workflow run, including its status, error, input, actor, and step receipts. Read-only.',
+  'workflows.retry':
+    'Prepare a human review card to retry 1–20 failed or blocked runs of one workflow. Each retried run resumes from its last completed step against the workflow’s active or saved revision. If the workflow is disabled, retrying requires manage permission and will re-enable the workflow (disclosed on the card). Returns one review card and retries nothing until the human approves it. Never treat chat text as approval.',
+  'workflows.start':
+    'Prepare a human review card to start a manual run of an active workflow, with optional JSON object input. Returns one review card and starts nothing until the human approves it. Never treat chat text as approval.',
+  'workflows.cancel':
+    'Prepare a human review card to cancel 1–20 unfinished (queued, running, or waiting) runs of one workflow. Returns one review card and cancels nothing until the human approves it. Never treat chat text as approval.',
   'workflows.providers':
     'List enabled, authorized workflow trigger sources you may use for provider triggers and HTTP credentials. Returns safe source configuration, never credentials. Only Sheets supports updated events; all support created events. Also returns githubRepositories: the connected GitHub repositories a github trigger may name. List their repositoryId values in repositories, or use {organizationId: ownerId, includeFuture: true} for every repository of that account. It does not list chat connections: an empty result never means Slack or GitHub is disconnected, and Slack message steps resolve their channel with slack.resolve instead. Missing trigger sources must be set up outside chat.',
   'workflows.draft':

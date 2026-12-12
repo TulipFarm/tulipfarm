@@ -40,6 +40,9 @@ export const agentDraftInputSchema = saveAgentSchema.omit({ requestId: true }).e
       "Optional starter test cases for the agent's Evals: realistic messages the agent should handle, each with checks that grade its reply.",
     ),
 });
+const workflowNameSchema = z.string().trim().min(1).max(160);
+const workflowRunBaseFields = { id: uuidSchema, createdAt: z.string() };
+
 const workflowLifecycleInput = z.strictObject({
   workflows: z
     .array(z.strictObject({ id: uuidSchema, revision: uuidSchema, name: z.string() }))
@@ -166,6 +169,16 @@ export const rowsAlreadyWrittenSchema = z.strictObject({
     .array(z.strictObject({ recordId: uuidSchema, values: createRecordBatchSchema.shape.rows.element.shape.values }))
     .max(directChatRowLimit),
 });
+export const retryableRunStatuses = ['failed', 'blocked'] as const;
+export type RetryableRunStatus = (typeof retryableRunStatuses)[number];
+export const isRetryableRunStatus = (status: string): status is RetryableRunStatus =>
+  (retryableRunStatuses as readonly string[]).includes(status);
+
+export const cancellableRunStatuses = ['queued', 'running', 'waiting'] as const;
+export type CancellableRunStatus = (typeof cancellableRunStatuses)[number];
+export const isCancellableRunStatus = (status: string): status is CancellableRunStatus =>
+  (cancellableRunStatuses as readonly string[]).includes(status);
+
 export const authoringProposalSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('agent'), targetId: uuidSchema, input: agentDraftInputSchema }),
   z.strictObject({
@@ -189,6 +202,48 @@ export const authoringProposalSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ kind: z.literal('workflow-archive'), targetId: uuidSchema, input: workflowLifecycleInput }),
   z.strictObject({ kind: z.literal('workflow-restore'), targetId: uuidSchema, input: workflowLifecycleInput }),
+  z.strictObject({
+    kind: z.literal('workflow-run-retry'),
+    targetId: uuidSchema,
+    input: z.strictObject({
+      workflowName: workflowNameSchema,
+      willEnableWorkflow: z.boolean(),
+      runs: z
+        .array(
+          z.strictObject({
+            ...workflowRunBaseFields,
+            status: z.enum(retryableRunStatuses),
+            error: z.string().nullable(),
+          }),
+        )
+        .min(1)
+        .max(20),
+    }),
+  }),
+  z.strictObject({
+    kind: z.literal('workflow-run-start'),
+    targetId: uuidSchema,
+    input: z.strictObject({
+      workflowName: workflowNameSchema,
+      input: z.record(z.string(), z.unknown()).default({}),
+    }),
+  }),
+  z.strictObject({
+    kind: z.literal('workflow-run-cancel'),
+    targetId: uuidSchema,
+    input: z.strictObject({
+      workflowName: workflowNameSchema,
+      runs: z
+        .array(
+          z.strictObject({
+            ...workflowRunBaseFields,
+            status: z.enum(cancellableRunStatuses),
+          }),
+        )
+        .min(1)
+        .max(20),
+    }),
+  }),
   z.strictObject({ kind: z.literal('agent-archive'), targetId: uuidSchema, input: agentLifecycleInput }),
   z.strictObject({ kind: z.literal('agent-restore'), targetId: uuidSchema, input: agentLifecycleInput }),
   z.strictObject({ kind: z.literal('skill-archive'), targetId: uuidSchema, input: skillLifecycleInput }),
@@ -262,6 +317,21 @@ export const draftOutcomeSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('workflow-archive'), workflowIds: z.array(z.uuid()) }),
   z.object({ kind: z.literal('workflow-restore'), workflowIds: z.array(z.uuid()) }),
+  z.object({
+    kind: z.literal('workflow-run-retry'),
+    workflowId: z.uuid(),
+    runs: z.array(z.object({ sourceRunId: z.uuid(), runId: z.uuid() })),
+  }),
+  z.object({
+    kind: z.literal('workflow-run-start'),
+    workflowId: z.uuid(),
+    runId: z.uuid(),
+  }),
+  z.object({
+    kind: z.literal('workflow-run-cancel'),
+    workflowId: z.uuid(),
+    runIds: z.array(z.uuid()),
+  }),
   z.object({ kind: z.literal('agent-archive'), agentIds: z.array(z.uuid()) }),
   z.object({ kind: z.literal('agent-restore'), agentIds: z.array(z.uuid()) }),
   z.object({ kind: z.literal('skill-archive'), skillIds: z.array(z.uuid()) }),
@@ -352,6 +422,14 @@ export type WorkflowProposal = Extract<AuthoringProposal, { kind: 'workflow' | '
 export type WorkflowLifecycleProposal = Extract<AuthoringProposal, { kind: 'workflow-archive' | 'workflow-restore' }>;
 export const isWorkflowLifecycle = (proposal: AuthoringProposal): proposal is WorkflowLifecycleProposal =>
   proposal.kind === 'workflow-archive' || proposal.kind === 'workflow-restore';
+export type WorkflowRunProposal = Extract<
+  AuthoringProposal,
+  { kind: 'workflow-run-retry' | 'workflow-run-start' | 'workflow-run-cancel' }
+>;
+export const isWorkflowRun = (proposal: AuthoringProposal): proposal is WorkflowRunProposal =>
+  proposal.kind === 'workflow-run-retry' ||
+  proposal.kind === 'workflow-run-start' ||
+  proposal.kind === 'workflow-run-cancel';
 export type DefinitionLifecycleProposal = Extract<
   AuthoringProposal,
   { kind: 'agent-archive' | 'agent-restore' | 'skill-archive' | 'skill-restore' }

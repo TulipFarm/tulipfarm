@@ -1356,22 +1356,18 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
   }
   async function start(workspaceId: string, user: string, id: string, value: unknown) {
     const input = startSchema.parse(value);
-    return memberTransaction(
-      workspaceId,
-      user,
-      async tx => {
-        const actor = await workflowMember(tx, user);
-        const { runId } = await admit(
-          tx,
-          idSchema.parse(id),
-          `manual:${actor.membershipId}:${input.requestId}`,
-          input.input,
-          actor.membershipId,
-        );
-        return { runId };
-      },
-      'write',
-    );
+    return memberWakeAfter(workspaceId, user, async (tx, woken) => {
+      const actor = await workflowMember(tx, user);
+      const { runId } = await admit(
+        tx,
+        idSchema.parse(id),
+        `manual:${actor.membershipId}:${input.requestId}`,
+        input.input,
+        actor.membershipId,
+      );
+      woken.add(runId);
+      return { runId };
+    });
   }
   async function sponsorship(workspaceId: string, user: string, id: string, value: unknown) {
     const input = sponsorshipSchema.parse(value);

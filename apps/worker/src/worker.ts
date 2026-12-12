@@ -43,6 +43,7 @@ import { createExecutionSkillClient } from './skill-execution-client.ts';
 import { createTaskComposition } from './task-composition.ts';
 import { createModelBundleRegistry } from './model-bundle-registry.ts';
 import { createTaskDispatcher, createTaskRecovery } from './task-dispatch.ts';
+import { createWorkflowDispatcher } from './workflow-dispatch.ts';
 import { createPlanComposition, createPlanDispatcher } from './plan-composition.ts';
 import { createPlanDocumentComposition, createPlanDocumentDispatcher } from './plan-document-composition.ts';
 import { createKnowledgeTools } from './knowledge-tools-composition.ts';
@@ -142,6 +143,7 @@ async function run() {
   let tasks: ReturnType<typeof createTaskComposition> | undefined;
   let modelBundles: ReturnType<typeof createModelBundleRegistry> | undefined;
   let taskDispatch: ReturnType<typeof createTaskDispatcher> | undefined;
+  let workflowDispatch: ReturnType<typeof createWorkflowDispatcher> | undefined;
   let codingDispatch: ReturnType<typeof createCodingRunDispatcher> | undefined;
   let workflowCoding: ReturnType<typeof createWorkflowCodingDispatcher> | undefined;
   let appBuilds: ReturnType<typeof createAppBuildDispatcher> | undefined;
@@ -466,6 +468,11 @@ async function run() {
         ? codingRunsFactory(coding.backend, coding.configuration, codingDispatch.start)
         : undefined;
     appBuilds = coreResources ? createAppBuildDispatcher() : undefined;
+    workflowDispatch = coreResources
+      ? createWorkflowDispatcher((workspaceId, runId) =>
+          Runtime.instance().logger.error('Workflow wake will retry', { workspaceId, runId }),
+        )
+      : undefined;
     const conversations = coreResources
       ? createConversationActivities(
           coreResources.runtime,
@@ -495,6 +502,7 @@ async function run() {
           undefined,
           coreResources.githubSubscriptions,
           chatObjects ?? undefined,
+          workflowDispatch?.wake,
         )
       : undefined;
     const gmail = coreResources ? createGoogleHeartbeatActivities(coreResources.runtime) : undefined;
@@ -700,6 +708,7 @@ async function run() {
     await tasks?.close();
     await modelBundles?.close();
     await taskDispatch?.close();
+    await workflowDispatch?.close();
     await codingDispatch?.close();
     await workflowCoding?.close();
     await appBuilds?.close();

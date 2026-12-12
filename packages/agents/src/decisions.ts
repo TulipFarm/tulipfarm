@@ -173,10 +173,16 @@ const toolGroups: Record<string, { purpose: string; tools: readonly string[] }> 
     ],
   },
   workflows: {
-    purpose: 'List, read, create, edit, enable/disable, archive or restore automated workflows and their triggers',
+    purpose:
+      'List, read, run, retry, cancel, create, edit, enable/disable, archive or restore automated workflows and their triggers',
     tools: [
       'workflows_list',
       'workflows_read',
+      'workflows_runs',
+      'workflows_run',
+      'workflows_start',
+      'workflows_retry',
+      'workflows_cancel',
       'workflows_providers',
       'workflows_draft',
       'workflows_archive',
