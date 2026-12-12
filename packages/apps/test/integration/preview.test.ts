@@ -63,7 +63,12 @@ test('a preview ticket opens one session on its own host within 60 seconds', { t
   const { db, workspace, tx, app, signIn } = await setup(t);
   const authSessionId = await signIn();
   const admitted = await admitPreview(tx, app.id, workspace.userId);
-  assert.deepEqual(admitted, { ok: true, membershipId: workspace.membershipId, previewKey: app.previewKey });
+  assert.deepEqual(admitted, {
+    ok: true,
+    membershipId: workspace.membershipId,
+    previewKey: app.previewKey,
+    mode: 'draft',
+  });
 
   const issue = () =>
     issuePreviewTicket(db.platform, {
