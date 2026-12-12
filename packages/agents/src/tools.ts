@@ -152,6 +152,7 @@ import { createChatToolSubsystems } from './tools-subsystems.ts';
 import { createInvokeWithSources } from './tools-sources.ts';
 
 export { inventoryRequestForTurns, matchedInventorySources, readWorkspaceInventory } from './workspace-inventory.ts';
+export { hasThirdPartyUntrustedSources } from './tools-observations.ts';
 export { apiCallSources, publicSourceUrl } from './tool-sources.ts';
 export {
   chatCallSchema,
@@ -421,6 +422,23 @@ export function createChatTools(
               error: error.code,
               instruction:
                 'No GitHub account is selected for this chat. Call github.personal.account to show the account picker, then stop.',
+            };
+          if (error.reason) return { error: error.code, instruction: error.reason };
+          if (error.code === 'batch-expired')
+            return {
+              error: error.code,
+              instruction:
+                'That review card expired before execution. Propose a new batch if the changes are still needed.',
+            };
+          if (error.code === 'batch-unavailable')
+            return {
+              error: error.code,
+              instruction: 'GitHub batch service is temporarily unavailable. Retry once or report the error.',
+            };
+          if (error.code === 'batch-approval-required')
+            return {
+              error: error.code,
+              instruction: 'The batch has not been approved yet. Ask the human to approve the review card and stop.',
             };
           return {
             error: error.code,

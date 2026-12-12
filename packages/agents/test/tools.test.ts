@@ -6,11 +6,13 @@ import {
   createChatTools,
   discoverToolNames,
   discoverTools,
+  hasThirdPartyUntrustedSources,
   parseToolCall,
   readOnlyCall,
   toolObservation,
   toolOutcome,
 } from '../src/tools.ts';
+import { nativeChatTools } from '../src/native-tools.ts';
 import { createChatToolGuard } from '../src/chat-tool-guard.ts';
 import { apiCallSources, resultSources } from '../src/tool-sources.ts';
 import { keepTaskApiFile, readTaskApiFile } from '../src/task-files.ts';
@@ -798,4 +800,64 @@ test('a task keeps an api.request response file that only its own later files.re
   assert.deepEqual(await resultSources({}, call, read), [{ kind: 'unavailable' }]);
   assert.deepEqual(await resultSources({}, call, cut), [{ kind: 'public-web', url: file.url }]);
   assert.deepEqual(await resultSources({}, call, await readTaskApiFile(undefined, scope, call, 16_000)), []);
+});
+
+test('readOnlyCall classifies read-only listings and keeps browser.act sequential', () => {
+  for (const tool of ['secrets.list', 'slack.resolve', 'agents.context', 'agents.status', 'integrations.mcp.search']) {
+    assert.equal(readOnlyCall({ tool }), true, tool);
+  }
+  assert.equal(readOnlyCall({ tool: 'browser.act' }), false);
+  assert.equal(readOnlyCall({ tool: 'google.read' }), true);
+});
+
+test('hasThirdPartyUntrustedSources excludes workspace-authored kinds and keeps unresolved provenance untrusted', () => {
+  const me = randomUUID();
+  const other = randomUUID();
+  assert.equal(
+    hasThirdPartyUntrustedSources(
+      [
+        { kind: 'private-conversation', conversationId: randomUUID() },
+        { kind: 'workflow-definition', workflowId: randomUUID() },
+        { kind: 'project', projectId: randomUUID() },
+        { kind: 'personal-memory', membershipId: me },
+      ],
+      me,
+    ),
+    false,
+  );
+  assert.equal(hasThirdPartyUntrustedSources([{ kind: 'unknown' }], me), true);
+  assert.equal(hasThirdPartyUntrustedSources([{ kind: 'unavailable' }], me), true);
+  assert.equal(hasThirdPartyUntrustedSources([{ kind: 'personal-memory', membershipId: other }], me), true);
+  assert.equal(hasThirdPartyUntrustedSources([{ kind: 'public-web', url: 'https://example.com' }], me), true);
+});
+
+test('nativeChatTools normalizes coding.run GitHub URLs and provides actionable validation hints', () => {
+  const catalog = nativeChatTools(undefined, false, undefined, false, true);
+  const normalized = catalog.resolve({
+    id: '1',
+    name: 'coding_run',
+    input: {
+      activity: 'Run coding agent',
+      repository: 'https://github.com/TulipFarm/tulipfarm.git',
+      task: 'Fix bug',
+      agent: 'codex',
+    },
+  });
+  assert.equal(normalized.ok, true);
+  if (normalized.ok && normalized.call.tool === 'coding.run') {
+    assert.equal(normalized.call.repository, 'TulipFarm/tulipfarm');
+  }
+  const invalidPull = catalog.resolve({
+    id: '2',
+    name: 'github_personal_propose',
+    input: {
+      activity: 'Update PR',
+      actions: [{ kind: 'pull.update', owner: 'TulipFarm', repo: 'tulipfarm', pullNumber: 1, body: 'hi' }],
+    },
+  });
+  assert.equal(invalidPull.ok, false);
+  if (!invalidPull.ok) {
+    assert.match(invalidPull.error, /repositoryId/);
+    assert.match(invalidPull.error, /pullRequestId/);
+  }
 });
