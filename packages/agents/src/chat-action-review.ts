@@ -3,7 +3,7 @@ import { readReviewPolicy, shouldAsk, type ReviewAction } from '@tulipfarm/works
 import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { withHuman } from './saved-policy.ts';
 import { digestJson } from '@tulipfarm/tables/canonical';
-import { creationRequested } from './decisions.ts';
+import { creationRequested, updateRequested } from './decisions.ts';
 import { log } from '@tulipfarm/observability';
 
 type Context = {
@@ -40,12 +40,14 @@ const trustedPrivateCreationSourceKinds: ReadonlySet<string> = new Set([
   'creation-team',
 ]);
 
-async function creationDecision(workspaceId: string, text: string, kind: string) {
+async function intentDecision(workspaceId: string, text: string, kind: string, update: boolean) {
   const started = performance.now();
-  const decided = await creationRequested(workspaceId, text, kind);
-  const requested = decided ?? explicitCreation(text, kind);
+  const decided = update
+    ? await updateRequested(workspaceId, text, kind)
+    : await creationRequested(workspaceId, text, kind);
+  const requested = decided ?? (update ? explicitUpdate(text, kind) : explicitCreation(text, kind));
   log('info', 'inference', 'call_completed', {
-    operation: 'chat.creation-review',
+    operation: update ? 'chat.update-review' : 'chat.creation-review',
     outcome: requested ? 'save' : 'card',
     'decision.source': decided === undefined ? 'fallback' : 'decision-model',
     'decision.kind': kind,
@@ -55,6 +57,12 @@ async function creationDecision(workspaceId: string, text: string, kind: string)
 }
 
 const hasQuestionMark = (text: string) => text.replace(/https?:\/\/\S+?(?=[?.!,;:)\]"']*(?:\s|$))/gi, '').includes('?');
+
+const updateNegationPhrase =
+  /\b(?:don't|don’t|do\s+not|never|without)\s+(?:updat(?:e|ing)|edit(?:ing)?|chang(?:e|ing)|modif(?:y|ying)|activat(?:e|ing)|enabl(?:e|ing)|disabl(?:e|ing)|fix(?:ing)?|add(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|replac(?:e|ing))\b/i;
+
+const updateVerbPattern =
+  '(?:fix|update|edit|change|modify|add|remove|replace|switch|set|use|attach|wire|configure|enable|re-?enable|disable|deactivate|activate|turn\\s+(?:on|off)|pause|resume|save|repair|rename|adjust|tweak|rewrite|improve|connect|disconnect|grant|revoke|schedule|post|send|notify|include|diagnose\\s+and\\s+fix)';
 
 export function explicitCreation(text: string, kind: string) {
   const normalized = text.trim();
@@ -71,12 +79,22 @@ export function explicitCreation(text: string, kind: string) {
 
 export function explicitUpdate(text: string, kind: string) {
   const normalized = text.trim();
-  if (!normalized || hasQuestionMark(normalized) || previewOnlyPhrase.test(normalized)) return false;
+  if (
+    !normalized ||
+    hasQuestionMark(normalized) ||
+    previewOnlyPhrase.test(normalized) ||
+    updateNegationPhrase.test(normalized)
+  )
+    return false;
   const escapedKind = kind.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(
-    `\\b(?:fix|update|edit|change|modify|attach|wire|configure|enable|re-?enable|activate|save|repair|diagnose\\s+and\\s+fix)\\b[\\s\\S]{0,120}\\b${escapedKind}\\b`,
-    'i',
-  ).test(normalized);
+  return (
+    new RegExp(`\\b${updateVerbPattern}\\b[\\s\\S]{0,160}\\b${escapedKind}s?\\b`, 'i').test(normalized) ||
+    new RegExp(`\\b${escapedKind}s?\\b[\\s\\S]{0,160}\\b${updateVerbPattern}\\b`, 'i').test(normalized) ||
+    new RegExp(
+      `^(?:(?:please|also|now|and|ok(?:ay)?|sure|yes|can\\s+you|could\\s+you|help\\s+me)\\s*[,!]?\\s*)*(?:(?:${updateVerbPattern})\\s+(?:it|this|that)\\b|(?:make|have)\\s+(?:it|this|that)\\b|turn\\s+(?:it|this|that)\\s+(?:on|off)\\b)`,
+      'i',
+    ).test(normalized)
+  );
 }
 
 export type ChatDraftDecisionChoice = 'save' | 'activate' | 'dismiss';
@@ -269,10 +287,10 @@ export async function policyWrite(
     if (shouldAsk(policy, action)) return { review: true };
     if (!row) {
       const kind = action.slice(7);
-      const checkText = (text: string) =>
-        options?.update ? Promise.resolve(explicitUpdate(text, kind)) : creationDecision(workspaceId, text, kind);
-      let requested = await checkText(turn.text);
-      if (!requested && !hasQuestionMark(turn.text) && !previewOnlyPhrase.test(turn.text)) {
+      const isUpdate = Boolean(options?.update);
+      const optedOut = (text: string) => previewOnlyPhrase.test(text) || (isUpdate && updateNegationPhrase.test(text));
+      let requested = await intentDecision(workspaceId, turn.text, kind, isUpdate);
+      if (!requested && !hasQuestionMark(turn.text) && !optedOut(turn.text)) {
         const priorTurns = (
           await tx.client.query<{ text: string }>(
             `SELECT string_agg(p.text,' ' ORDER BY p.ordinal) AS text
@@ -281,13 +299,13 @@ export async function policyWrite(
           WHERE m.conversation_id=$1 AND m.sequence<$2 AND m.author_kind='human' AND m.membership_id=$3
           GROUP BY m.id, m.sequence
           ORDER BY m.sequence DESC
-          LIMIT 2`,
-            [origin.conversationId, turn.sequence, actor.membershipId],
+          LIMIT $4`,
+            [origin.conversationId, turn.sequence, actor.membershipId, isUpdate ? 5 : 2],
           )
         ).rows;
         for (const prior of priorTurns) {
-          if (previewOnlyPhrase.test(prior.text)) break;
-          if (await checkText(prior.text)) {
+          if (optedOut(prior.text)) break;
+          if (await intentDecision(workspaceId, prior.text, kind, isUpdate)) {
             requested = true;
             break;
           }

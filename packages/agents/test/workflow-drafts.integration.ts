@@ -1341,4 +1341,20 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
   const [afterUpdate] = (await service.list(w.id, w.userId)).filter(item => item.id === direct.workflowId);
   assert.equal(afterUpdate.enabled, true);
   assert.equal(afterUpdate.definition.name, 'Weekday review (updated)');
+
+  const followUpChat = randomUUID();
+  await store.create(w.id, w.userId, { chatId: followUpChat, commandId: randomUUID() });
+  await runTurn(followUpChat, 'Update it to post a Slack notification to #github-notify when a PR is created.');
+  await runTurn(followUpChat, '#github-notify');
+  await runTurn(followUpChat, 'Post as the TulipFarm app.');
+  const multiTurnUpdated = await runTurn(followUpChat, 'Option 1', {
+    tool: 'workflows.draft',
+    workflowId: direct.workflowId,
+    revision: afterUpdate.revision,
+    definition: JSON.stringify({ ...weekdayReview, name: 'Weekday review (Slack)' }),
+    activate: true,
+  });
+  assert.equal(multiTurnUpdated.status, 'saved');
+  assert.equal(multiTurnUpdated.decision, 'workspace-policy');
+  assert.equal(multiTurnUpdated.enabled, true);
 });

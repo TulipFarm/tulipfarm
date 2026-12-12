@@ -76,9 +76,19 @@ test('explicitUpdate accepts direct fix and update requests and rejects question
   );
   assert.equal(explicitUpdate('Update the workflow to attach the GitHub token and activate it.', 'workflow'), true);
   assert.equal(explicitUpdate('Re-enable this workflow now.', 'workflow'), true);
+  assert.equal(explicitUpdate('In the awesome-list workflow, post to #github-notify after open_pr.', 'workflow'), true);
+  assert.equal(explicitUpdate('Update it to use Claude Opus 5.5.', 'agent'), true);
+  assert.equal(explicitUpdate('Make it reply in threads.', 'agent'), true);
+  assert.equal(explicitUpdate('Turn it on.', 'workflow'), true);
+  assert.equal(explicitUpdate('For the support agent, add #general.', 'agent'), true);
+  assert.equal(explicitUpdate('Send me a summary.', 'workflow'), false);
+  assert.equal(explicitUpdate('Post the summary in #general.', 'workflow'), false);
   assert.equal(explicitUpdate('Should I update this workflow?', 'workflow'), false);
   assert.equal(explicitUpdate('Update this workflow for my review first.', 'workflow'), false);
   assert.equal(explicitUpdate("Fix the workflow, don't save it yet.", 'workflow'), false);
+  assert.equal(explicitUpdate("Don't update the workflow.", 'workflow'), false);
+  assert.equal(explicitUpdate('What does this workflow do.', 'workflow'), false);
+  assert.equal(explicitUpdate('Summarize my inbox.', 'workflow'), false);
 });
 
 test('chatDraftConfirmation accepts explicit save and activate replies', () => {

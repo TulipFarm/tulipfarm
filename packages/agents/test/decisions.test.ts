@@ -12,6 +12,7 @@ import {
   confidenceBucket,
   containsSecretPattern,
   creationRequested,
+  updateRequested,
   DecisionUnavailableError,
   evaluateEscalationPolicy,
   evaluateGoalRubric,
@@ -144,6 +145,18 @@ test('creationRequested saves only at high confidence and leaves the decision to
   assert.equal(await creationRequested(workspaceId, 'Create a Leads table', 'table'), undefined);
   delete process.env.TYPESAFE_API_KEY;
   assert.equal(await creationRequested(workspaceId, 'Create a Leads table', 'table'), undefined);
+});
+
+test('updateRequested saves only at high confidence and falls back when Jev fails', async t => {
+  let saveNow = 0.8;
+  jev(t, () => ({ saveNow: { noul: saveNow } }));
+  assert.equal(await updateRequested(workspaceId, 'Add a Slack notification to #github-notify', 'workflow'), true);
+  saveNow = 0.5;
+  assert.equal(await updateRequested(workspaceId, 'Show me a draft before saving', 'workflow'), false);
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 500 }));
+  assert.equal(await updateRequested(workspaceId, 'Update the agent prompt', 'agent'), undefined);
+  delete process.env.TYPESAFE_API_KEY;
+  assert.equal(await updateRequested(workspaceId, 'Update the agent prompt', 'agent'), undefined);
 });
 
 test('scrubDecisionText redacts credentials including non-word endings before outbound Jev calls', async t => {

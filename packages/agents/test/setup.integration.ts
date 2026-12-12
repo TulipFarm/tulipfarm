@@ -1207,6 +1207,43 @@ test('private chat saves a personal agent with proposed access without activatin
     return { text: 'Prepared for review.', sources: [] };
   }).process({ workspaceId: f.w.id, conversationId: untrustedChatId, turnId: untrustedSent.turnId, generation: 0 });
   assert.equal(untrustedResult.status, 'review-required');
+
+  const updateChatId = randomUUID();
+  await chats.create(f.w.id, f.user, { chatId: updateChatId, commandId: randomUUID() });
+  const savedAgent = (
+    await f.db.platform.query(`SELECT saved_revision FROM ${f.table('tf_agents')} WHERE id=$1`, [result.agentId])
+  ).rows[0];
+  const updateSent = await chats.send(f.w.id, f.user, updateChatId, {
+    messageId: randomUUID(),
+    commandId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Update the helper agent to use concise answers and activate it.' }],
+  });
+  const updateSoulRevision = await f.head();
+  let updateResult;
+  await createConversationExecutor(f.runtime, async ({ executeTool }) => {
+    updateResult = await executeTool('agents.draft', false, ctx =>
+      createChatTools(ctx.runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } }).invoke(ctx, {
+        tool: 'agents.draft',
+        agent: { id: result.agentId, savedRevision: savedAgent.saved_revision },
+        input: {
+          ...input,
+          definition: { ...definition, instructions: 'Give concise answers.' },
+          expectedSoulRevision: updateSoulRevision,
+        },
+      }),
+    );
+    return { text: 'Updated and activated.', sources: [] };
+  }).process({ workspaceId: f.w.id, conversationId: updateChatId, turnId: updateSent.turnId, generation: 0 });
+  assert.equal(updateResult.status, 'saving');
+  assert.equal(updateResult.decision, 'workspace-policy');
+  assert.ok(updateResult.setupReceipt);
+  assert.equal((await f.worker.prepare(f.w.id, updateResult.receipt.commandId)).status, 'accepted');
+  assert.equal((await coordinator.advance(f.w.id, f.user, updateResult.setupReceipt.commandId)).status, 'saved');
+  assert.equal(
+    (await f.db.platform.query(`SELECT enabled FROM ${f.table('tf_agents')} WHERE id=$1`, [result.agentId])).rows[0]
+      ?.enabled,
+    false,
+  );
 });
 
 test('chat full setup approves the same coordinator or continues in the builder; historical drafts stay save-only', async t => {
