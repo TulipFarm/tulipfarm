@@ -1,12 +1,10 @@
 import { useState } from 'react';
-import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { Checkbox } from '@tulipfarm/sprout/checkbox';
 import { Label } from '@tulipfarm/sprout/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
-import { ReadersPicker } from '@/components/sharing';
-import { useFeatureRead, useFeatureScope } from '@/lib/query';
+import { useFeatureRead } from '@/lib/query';
 import {
   AtlassianKnowledgeError,
   atlassianConcealKeys,
@@ -21,7 +19,13 @@ import {
   type ConfigureAtlassian,
   type DiscoverKind,
 } from './atlassian-knowledge-api';
-import { CommandFeedback, ReadResult, useCommand } from './slack-knowledge-shared';
+import {
+  KnowledgeChoicePagination,
+  KnowledgeSelectionFooter,
+  KnowledgeShareSection,
+  useKnowledgeAudience,
+} from './knowledge-selection-shared';
+import { ReadResult, useCommand } from './slack-knowledge-shared';
 
 const productNames = { confluence: 'Confluence', jira: 'Jira' } as const;
 const blocked = (error: unknown) =>
@@ -108,26 +112,15 @@ function TargetList({
                 </ul>
               </fieldset>
             )}
-            {(cursors.length > 1 || data.nextCursor) && (
-              <nav aria-label={`${label} pages`} className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  disabled={cursors.length === 1}
-                  onClick={() => setCursors(cursors.slice(0, -1))}
-                >
-                  Previous {label.toLowerCase()}
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={!data.nextCursor}
-                  onClick={() => {
-                    if (data.nextCursor) setCursors([...cursors, data.nextCursor]);
-                  }}
-                >
-                  Next {label.toLowerCase()}
-                </Button>
-              </nav>
-            )}
+            <KnowledgeChoicePagination
+              cursors={cursors}
+              nextCursor={data.nextCursor}
+              ariaLabel={`${label} pages`}
+              previousLabel={`Previous ${label.toLowerCase()}`}
+              nextLabel={`Next ${label.toLowerCase()}`}
+              onPrevious={() => setCursors(cursors.slice(0, -1))}
+              onNext={next => setCursors([...cursors, next])}
+            />
           </div>
         )
       }
@@ -153,10 +146,7 @@ export function AtlassianSelectionForm({
   const [space, setSpace] = useState<string | null>(null);
   const [descendants, setDescendants] = useState(true);
   const [selected, setSelected] = useState<AtlassianTargetChoice[]>([]);
-  const [shared, setShared] = useState(false);
-  const [memberIds, setMemberIds] = useState<string[]>([]);
   const [attempted, setAttempted] = useState(false);
-  const scope = useFeatureScope();
   const sites = useFeatureRead({
     key: [...atlassianSourceKeys, 'sites', accountId ?? null],
     staleTime: 0,
@@ -177,7 +167,7 @@ export function AtlassianSelectionForm({
     enabled: product === 'confluence' && mode === 'pages' && !!site,
     load: signal => (site ? api.discover(site, 'spaces', null, null, signal) : Promise.reject(new Error('site'))),
   });
-  const members = useFeatureRead({ key: [...atlassianSourceKeys, 'members'], load: api.members, enabled: shared });
+  const audience = useKnowledgeAudience({ sourceKeys: atlassianSourceKeys, loadMembers: api.members });
   const command = useCommand<ConfigureAtlassian, AtlassianSource>(
     (input, signal) => api.configure(input, signal),
     onSaved,
@@ -187,17 +177,6 @@ export function AtlassianSelectionForm({
     .map(item => ({ kind: item.kind, id: item.id, descendants: item.kind === 'page' && descendants }))
     .sort((a, b) => (atlassianTargetKey(a) < atlassianTargetKey(b) ? -1 : 1));
   const selection = site ? atlassianCorpusSelectionSchema.safeParse({ product, cloudId: site, targets }) : null;
-  const candidates =
-    members.state.kind === 'ready'
-      ? members.state.data.members.filter(member => scope.kind !== 'workspace' || member.id !== scope.membershipId)
-      : [];
-  const audienceReady =
-    !shared ||
-    (members.state.kind === 'ready' &&
-      !members.state.error &&
-      memberIds.length > 0 &&
-      memberIds.every(id => candidates.some(member => member.id === id)));
-  const busy = command.state.kind === 'sending';
   const toggle = (item: AtlassianTargetChoice, checked: boolean) =>
     setSelected(current =>
       checked
@@ -220,12 +199,12 @@ export function AtlassianSelectionForm({
         onSubmit={event => {
           event.preventDefault();
           setAttempted(true);
-          if (command.locked || !selection?.success || !audienceReady) return;
+          if (command.locked || !selection?.success || !audience.ready) return;
           void command.send({
             commandId: crypto.randomUUID(),
             ...(accountId ? { accountId } : {}),
             selection: selection.data,
-            memberIds: shared ? memberIds : [],
+            memberIds: audience.shared ? audience.memberIds : [],
           });
         }}
       >
@@ -375,52 +354,22 @@ export function AtlassianSelectionForm({
               Choose at least one {product === 'jira' ? 'project' : 'space or page'} before saving.
             </p>
           )}
-          <div className="space-y-3">
-            <div className="flex items-center gap-3">
-              <Checkbox id="atlassian-share" checked={shared} onCheckedChange={setShared} />
-              <Label htmlFor="atlassian-share">Share with selected workspace members</Label>
-            </div>
-            <p className="text-sm text-muted-foreground">
-              You are always included. Each selected reader sees a {product === 'jira' ? 'issue' : 'page'} only after
-              their own Atlassian account confirms they can view it, including page restrictions and issue security.
-              Workspace admins get no automatic access.
-            </p>
-            {shared && (
-              <ReadResult state={members.state} retry={members.refresh} label="workspace members">
-                {() => (
-                  <ReadersPicker
-                    workspaceId={scope.kind === 'workspace' ? scope.workspaceId : 'default'}
-                    candidates={candidates}
-                    selectedIds={memberIds}
-                    onChange={setMemberIds}
-                  />
-                )}
-              </ReadResult>
-            )}
-            {attempted && !audienceReady && (
-              <Alert variant="destructive">
-                <AlertDescription>
-                  Load the current workspace members and select at least one reader, or turn off sharing to keep this
-                  source private.
-                </AlertDescription>
-              </Alert>
-            )}
-          </div>
+          <KnowledgeShareSection
+            checkboxId="atlassian-share"
+            description={`You are always included. Each selected reader sees a ${product === 'jira' ? 'issue' : 'page'} only after their own Atlassian account confirms they can view it, including page restrictions and issue security. Workspace admins get no automatic access.`}
+            audience={audience}
+            attempted={attempted}
+          />
         </fieldset>
-        <CommandFeedback state={command.state} retry={command.retry} />
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={command.locked || !site} aria-busy={busy}>
-            {busy ? `Saving ${name} source…` : `Save ${name} source`}
-          </Button>
-          <Button variant="ghost" disabled={command.locked} onClick={onClose}>
-            Cancel selection
-          </Button>
-        </div>
-        {command.locked && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Keep this selection open until the save is confirmed. A timed-out request may still complete.
-          </p>
-        )}
+        <KnowledgeSelectionFooter
+          commandState={command.state}
+          retry={command.retry}
+          locked={command.locked}
+          submitDisabled={!site}
+          saveLabel={`Save ${name} source`}
+          savingLabel={`Saving ${name} source…`}
+          onClose={onClose}
+        />
       </form>
     </section>
   );
