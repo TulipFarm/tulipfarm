@@ -211,7 +211,7 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     const appId = bound ?? (requestedAppId as AppId | undefined) ?? null;
     if (!appId) return null;
     const app = await readApp(tx, appId);
-    if (!app || app.kind !== 'public' || app.archivedAt !== null) return null;
+    if (!app || app.archivedAt !== null) return null;
     return (await appRole(tx, appId, membership(chat.actor))) === 'edit' ? appId : null;
   }
 
@@ -447,7 +447,7 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
         const toSave: { appId: AppId; draft: AppDraft }[] = [];
         for (const appId of ids) {
           const app = await readApp(tx, appId);
-          if (!app || app.kind !== 'public') continue;
+          if (!app) continue;
           const draft = await readDraft(tx, appId);
           if (!draft?.lease || draft.lease.conversationId !== chat.conversationId) continue;
           if (outcome === 'completed' && (await editedApp(tx, chat, appId)) === appId) toSave.push({ appId, draft });

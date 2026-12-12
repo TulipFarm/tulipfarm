@@ -92,6 +92,7 @@ test('a preview ticket opens one session on its own host within 60 seconds', { t
     workspaceId: workspace.id,
     appId: app.id,
     membershipId: workspace.membershipId,
+    previewKey: app.previewKey,
   });
   assert.equal(await readPreviewSession(db.platform, 'a'.repeat(26), redeemed.token), null);
   assert.equal(await readPreviewSession(db.platform, app.previewKey, ticket), null);
