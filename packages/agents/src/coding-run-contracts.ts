@@ -56,7 +56,7 @@ export const codingRunCallSchema = z.strictObject({
     .uuid()
     .optional()
     .describe(
-      'Optional secret reference or saved secret ID (allowed for github.com and api.github.com) used to clone, fork and open pull requests, especially on third-party public repositories where the GitHub App is not installed.',
+      'Optional saved secret ID (UUID from secrets.list or secrets.request, allowed for github.com and api.github.com) used to clone, fork and open pull requests, especially on third-party public repositories where the GitHub App is not installed.',
     ),
   pullRequest: z
     .boolean()

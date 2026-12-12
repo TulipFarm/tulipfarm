@@ -19,7 +19,9 @@ const repository = {
     .refine(value => value !== '.' && value !== '..'),
 };
 const target = { ...repository, issueNumber: z.number().int().positive().max(2147483647) };
-const body = z.string().max(16000);
+export const GITHUB_BATCH_BODY_MAX = 15900;
+export const GITHUB_BATCH_MESSAGE_MAX = 900;
+const body = z.string().max(GITHUB_BATCH_BODY_MAX);
 const identity = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const pullRepository = { ...repository, repositoryId: identity };
 const pullTarget = { ...pullRepository, pullNumber: target.issueNumber, pullRequestId: identity };
@@ -36,7 +38,12 @@ const ref = z
     'Invalid branch',
   );
 const login = repository.owner;
-const fileTarget = { ...pullRepository, branch: ref, headSha: sha, message: z.string().min(1).max(1000) };
+const fileTarget = {
+  ...pullRepository,
+  branch: ref,
+  headSha: sha,
+  message: z.string().min(1).max(GITHUB_BATCH_MESSAGE_MAX),
+};
 const releaseTarget = { ...pullRepository, releaseId: identity };
 const releaseFields = {
   tagName: ref,
@@ -329,9 +336,11 @@ export class GitHubBatchError extends Error {
     | 'batch-expired'
     | 'batch-tool-limit'
     | 'selection-required';
-  constructor(code: GitHubBatchError['code']) {
+  readonly reason?: string | undefined;
+  constructor(code: GitHubBatchError['code'], reason?: string) {
     super(code);
     this.code = code;
+    this.reason = reason;
   }
 }
 

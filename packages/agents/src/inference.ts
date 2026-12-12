@@ -443,6 +443,7 @@ export async function inferWithTools(
   const guard = createChatToolGuard(tools?.priorToolCalls, tools?.priorToolResults);
   let apiStopped = false;
   let corrections = 0;
+  let writeBatchCorrections = 0;
   let rejectionsSpent = false;
   let lastRejection: ToolRejection | undefined;
   let completionCorrections = 0;
@@ -3029,10 +3030,10 @@ export async function inferWithTools(
         operation: 'chat.tool-rejected',
         'error.type': 'write-batch',
         tool: [...new Set(valid.flatMap(({ call }) => (batchesWithReads(call) ? [] : [call.tool])))].sort().join(','),
-        attempt: corrections + 1,
+        attempt: writeBatchCorrections + 1,
       });
       lastRejection = 'write-batch';
-      if (corrections++ >= 2) rejectionsSpent = true;
+      if (writeBatchCorrections++ >= 2) rejectionsSpent = true;
       heldWrites.push(
         ...valid.flatMap(({ native, call }) => (batchesWithReads(call) ? [] : [result(native, writeHeld, true)])),
       );
