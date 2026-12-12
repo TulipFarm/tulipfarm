@@ -114,7 +114,6 @@ const EditTablePage = lazyRouteComponent(routePage('tables'), 'EditTablePage');
 const AgentsPage = lazyRouteComponent(routePage('agents'), 'AgentsPage');
 const NewAgentPage = lazyRouteComponent(routePage('agents'), 'NewAgentPage');
 const AgentDetailPage = lazyRouteComponent(routePage('agents'), 'AgentDetailPage');
-const AgentChatPage = lazyRouteComponent(routePage('agents'), 'AgentChatPage');
 const AgentEditPage = lazyRouteComponent(routePage('agents'), 'AgentEditPage');
 const ProjectsPage = lazyRouteComponent(routePage('projects'), 'ProjectsPage');
 const FilesPage = lazyRouteComponent(routePage('files'), 'FilesPage');
@@ -919,7 +918,10 @@ export const agentDetailRoute = createRoute({
 export const agentChatRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'agents/$agentId/chats/$chatId',
-  component: AgentChatPage,
+  beforeLoad: ({ params }) => {
+    if (!z.uuid().safeParse(params.chatId).success) throw notFound();
+  },
+  component: AgentDetailPage,
 });
 export const agentEditRoute = createRoute({
   getParentRoute: () => workspaceRoute,
