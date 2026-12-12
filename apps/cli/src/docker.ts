@@ -1,5 +1,43 @@
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import type { ExecFn, FetchFn, LauncherConfig } from './types.ts';
+
+function canBindPort(port: number, host: string): Promise<boolean> {
+  return new Promise(resolve => {
+    const server = createServer();
+    server.unref();
+    server.once('error', () => resolve(false));
+    server.listen({ port, host, exclusive: true }, () => {
+      server.close(() => resolve(true));
+    });
+  });
+}
+
+export async function findAvailablePort(preferredPort: number, host = '127.0.0.1', maxOffset = 100): Promise<number> {
+  for (let offset = 0; offset <= maxOffset; offset += 1) {
+    const candidate = preferredPort + offset;
+    if (candidate > 65535) break;
+    if (await canBindPort(candidate, host)) return candidate;
+  }
+  return preferredPort;
+}
+
+export async function isServiceRunning(
+  tulipfarmHome: string,
+  config: LauncherConfig,
+  service: string,
+  exec: ExecFn,
+): Promise<boolean> {
+  try {
+    const result = await exec(
+      'docker',
+      buildComposeArgs(tulipfarmHome, config, ['ps', '--status', 'running', '-q', service]),
+    );
+    return result.code === 0 && result.stdout.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
 
 export async function checkDocker(exec: ExecFn): Promise<{ readonly ok: boolean; readonly error?: string }> {
   try {

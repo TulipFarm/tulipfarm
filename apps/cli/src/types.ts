@@ -72,6 +72,7 @@ export interface CliRuntime {
   readonly out: (line: string) => void;
   readonly err: (line: string) => void;
   readonly isTTY: boolean;
+  readonly findAvailablePort?: ((preferredPort: number) => Promise<number>) | undefined;
 }
 
 export interface CommandFlags {
