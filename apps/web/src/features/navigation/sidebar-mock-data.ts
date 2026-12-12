@@ -1,15 +1,8 @@
-export type SidebarGroupBy = 'project' | 'flat';
-export type SidebarOrderBy = 'manual' | 'updated';
-export type SidebarArchiveFilter = 'hide-archived' | 'all' | 'archived-only';
+import type { SidebarArchiveFilter, SidebarGroupBy, SidebarItemFilters, SidebarOrderBy } from './sidebar-shared';
+
+export type { SidebarArchiveFilter, SidebarGroupBy, SidebarItemFilters, SidebarOrderBy };
 export type SidebarItemKind = 'chat' | 'agent-chat' | 'agent-run' | 'workflow-run';
 export type MockScenario = 'ready' | 'loading' | 'empty' | 'long';
-
-export interface SidebarItemFilters {
-  chats: boolean;
-  agentChats: boolean;
-  agentRuns: boolean;
-  workflowRuns: boolean;
-}
 
 export interface MockProject {
   id: string;

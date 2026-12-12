@@ -1,51 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from '@tanstack/react-router';
-import {
-  AgentIcon,
-  ArchiveIcon,
-  ArchiveUpIcon,
-  ChatIcon,
-  ClockIcon,
-  ComposeIcon,
-  CopyIcon,
-  EditIcon,
-  ExternalLinkIcon,
-  EyeOffIcon,
-  FolderAddIcon,
-  FolderIcon,
-  ListIcon,
-  MoreIcon,
-  PinIcon,
-  PinOffIcon,
-  PlayIcon,
-  SearchIcon,
-  SlidersIcon,
-  SortIcon,
-  WorkflowIcon,
-} from '@tulipfarm/icons';
-import { AgentAvatar } from '@tulipfarm/sprout/agent-avatar';
+import { FolderIcon, PinIcon, WorkflowIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuTrigger,
-} from '@tulipfarm/sprout/dropdown-menu';
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@tulipfarm/sprout/hover-card';
-import {
-  SidebarGroup,
-  SidebarInput,
-  SidebarMenuButton,
-  SidebarMenuSkeleton,
-  useSidebar,
-} from '@tulipfarm/sprout/sidebar';
+import { SidebarGroup, SidebarMenuButton, SidebarMenuSkeleton, useSidebar } from '@tulipfarm/sprout/sidebar';
 import { Spinner } from '@tulipfarm/sprout/spinner';
 import { toast } from '@tulipfarm/sprout/toast';
 import { agentApi } from '@/features/agents/api';
@@ -58,18 +15,17 @@ import { taskApi, taskStatusLabel } from '@/features/tasks/api';
 import { taskReads } from '@/features/tasks/queries';
 import { workflowQueries } from '@/features/workflows/queries';
 import { useFeatureRead } from '@/lib/query';
-
-type GroupBy = 'project' | 'flat';
-type OrderBy = 'manual' | 'updated';
-type ArchiveFilter = 'hide-archived' | 'all' | 'archived-only';
-interface ItemFilters {
-  chats: boolean;
-  agentChats: boolean;
-  agentRuns: boolean;
-  workflowRuns: boolean;
-}
-
-const defaultVisiblePerGroup = 5;
+import {
+  SidebarAgentAvatarHoverCard,
+  SidebarChatRow,
+  SidebarCollapsibleGroup,
+  SidebarSearchBox,
+  SidebarSectionHeader,
+  type SidebarArchiveFilter,
+  type SidebarGroupBy,
+  type SidebarItemFilters,
+  type SidebarOrderBy,
+} from './sidebar-shared';
 
 function formatRelativeAge(iso: string): string {
   const timestamp = Date.parse(iso);
@@ -92,7 +48,7 @@ function formatRelativeAge(iso: string): string {
   return future ? `in ${label}` : label;
 }
 
-function sortChats(chats: Chat[], orderBy: OrderBy): Chat[] {
+function sortChats(chats: Chat[], orderBy: SidebarOrderBy): Chat[] {
   return [...chats].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     if (orderBy === 'manual') return a.title.localeCompare(b.title);
@@ -139,37 +95,15 @@ function RealAgentAvatarHoverCard({
   const toolCount = detail?.definition.tools.length ?? 0;
 
   return (
-    <HoverCard open={open} onOpenChange={setOpen}>
-      <HoverCardTrigger
-        delay={180}
-        closeDelay={120}
-        render={<span className="sidebar-redesign-agent-trigger" />}
-        onClick={event => event.stopPropagation()}
-      >
-        <AgentAvatar agentId={agentId} name={displayName} size="sm" />
-        {isRun && (
-          <span className="sidebar-redesign-run-pip" aria-hidden="true">
-            <PlayIcon size="sm" />
-          </span>
-        )}
-      </HoverCardTrigger>
-      <HoverCardContent side="right" align="start" sideOffset={10}>
-        <div className="sidebar-redesign-agent-card">
-          <div className="sidebar-redesign-agent-card-header">
-            <AgentAvatar agentId={agentId} name={displayName} size="md" />
-            <div className="sidebar-redesign-agent-card-identity">
-              <span className="sidebar-redesign-agent-card-name">{displayName}</span>
-              {toolCount > 0 && (
-                <span className="sidebar-redesign-agent-card-role">
-                  {toolCount} {toolCount === 1 ? 'tool' : 'tools'} enabled
-                </span>
-              )}
-            </div>
-          </div>
-          <p className="sidebar-redesign-agent-card-description">{description}</p>
-        </div>
-      </HoverCardContent>
-    </HoverCard>
+    <SidebarAgentAvatarHoverCard
+      agentId={agentId}
+      name={displayName}
+      role={toolCount > 0 ? `${toolCount} ${toolCount === 1 ? 'tool' : 'tools'} enabled` : undefined}
+      description={description}
+      isRun={isRun}
+      open={open}
+      onOpenChange={setOpen}
+    />
   );
 }
 
@@ -196,255 +130,49 @@ function RealChatRow({
   onArchive: (chat: Chat) => void;
   onRename: (chat: Chat, title: string) => void;
 }) {
-  const { setOpenMobile } = useSidebar();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  const [draftTitle, setDraftTitle] = useState(chat.title);
-
-  const commitRename = () => {
-    const trimmed = draftTitle.trim();
-    setRenaming(false);
-    if (trimmed && trimmed !== chat.title) onRename(chat, trimmed);
-    else setDraftTitle(chat.title);
-  };
-
-  if (renaming) {
-    return (
-      <li className="sidebar-redesign-rename-row" data-indented={indented ? 'true' : 'false'}>
-        <form
-          onSubmit={event => {
-            event.preventDefault();
-            commitRename();
-          }}
-        >
-          <SidebarInput
-            autoFocus
-            value={draftTitle}
-            aria-label="Rename chat"
-            onChange={event => setDraftTitle(event.target.value)}
-            onBlur={() => commitRename()}
-            onKeyDown={event => {
-              if (event.key === 'Escape') {
-                setDraftTitle(chat.title);
-                setRenaming(false);
-              }
-            }}
-          />
-        </form>
-      </li>
-    );
-  }
-
-  const href = chatHref(workspaceSlug, chat);
   const age = formatRelativeAge(chat.activityAt);
+  const renderLink = chat.agentId ? (
+    <Link
+      to="/$workspaceSlug/agents/$agentId/chats/$chatId"
+      params={{ workspaceSlug, agentId: chat.agentId, chatId: chat.id }}
+    />
+  ) : (
+    <Link to="/$workspaceSlug/chat/$chatId" params={{ workspaceSlug, chatId: chat.id }} />
+  );
 
   return (
-    <li
-      className="sidebar-redesign-chat-item"
-      data-active={active ? 'true' : 'false'}
-      data-menu-open={menuOpen ? 'true' : 'false'}
-      data-indented={indented ? 'true' : 'false'}
-    >
-      <div className="sidebar-redesign-chat-main">
-        <SidebarMenuButton
-          nativeButton={false}
-          render={
-            chat.agentId ? (
-              <Link
-                to="/$workspaceSlug/agents/$agentId/chats/$chatId"
-                params={{ workspaceSlug, agentId: chat.agentId, chatId: chat.id }}
-              />
-            ) : (
-              <Link to="/$workspaceSlug/chat/$chatId" params={{ workspaceSlug, chatId: chat.id }} />
-            )
-          }
-          isActive={active}
-          aria-current={active ? 'page' : undefined}
-          title={agentName ? `${chat.title} · ${agentName}` : chat.title}
-          onClick={() => setOpenMobile(false)}
-        >
-          <span className="sidebar-redesign-chat-inner">
-            <span
-              className="sidebar-redesign-chat-lead"
-              aria-hidden={showAgentAvatar && chat.agentId ? undefined : true}
-            >
-              {showAgentAvatar && chat.agentId ? (
-                <RealAgentAvatarHoverCard agentId={chat.agentId} agentName={agentName} agents={agents} />
-              ) : null}
-            </span>
-            <span className="sidebar-redesign-chat-title">{chat.title}</span>
-            {(chat.pinned || age) && (
-              <span className="sidebar-redesign-chat-meta" aria-hidden="true">
-                {chat.pinned && (
-                  <span className="sidebar-redesign-pin-indicator">
-                    <PinIcon size="sm" />
-                  </span>
-                )}
-                {age && <span className="sidebar-redesign-time-label">{age}</span>}
+    <SidebarChatRow
+      chatId={chat.id}
+      chatTitle={chat.title}
+      href={chatHref(workspaceSlug, chat)}
+      pinned={chat.pinned}
+      archived={chat.archived}
+      active={active}
+      indented={indented}
+      buttonTitle={agentName ? `${chat.title} · ${agentName}` : chat.title}
+      lead={
+        showAgentAvatar && chat.agentId ? (
+          <RealAgentAvatarHoverCard agentId={chat.agentId} agentName={agentName} agents={agents} />
+        ) : null
+      }
+      leadAriaHidden={showAgentAvatar && chat.agentId ? undefined : true}
+      meta={
+        chat.pinned || age ? (
+          <>
+            {chat.pinned && (
+              <span className="sidebar-redesign-pin-indicator">
+                <PinIcon size="sm" />
               </span>
             )}
-          </span>
-        </SidebarMenuButton>
-      </div>
-      <div className="sidebar-redesign-chat-actions">
-        <span className="sidebar-redesign-chat-more">
-          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-            <DropdownMenuTrigger
-              render={<Button variant="ghost" size="icon-sm" aria-label={`More actions for ${chat.title}`} />}
-            >
-              <MoreIcon size="md" aria-hidden="true" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent size="menu" side="bottom" align="start">
-              <DropdownMenuGroup>
-                <DropdownMenuItem onClick={() => onPin(chat)}>
-                  {chat.pinned ? <PinOffIcon size="sm" aria-hidden="true" /> : <PinIcon size="sm" aria-hidden="true" />}
-                  {chat.pinned ? 'Unpin chat' : 'Pin chat'}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    setDraftTitle(chat.title);
-                    setRenaming(true);
-                  }}
-                >
-                  <EditIcon size="sm" aria-hidden="true" />
-                  Rename
-                  <DropdownMenuShortcut>⌥⌘G</DropdownMenuShortcut>
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuItem
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(chat.id).catch(() => {});
-                    toast.add({ title: 'Copied chat ID', type: 'success' });
-                  }}
-                >
-                  <CopyIcon size="sm" aria-hidden="true" />
-                  Copy chat ID
-                </DropdownMenuItem>
-                <DropdownMenuItem render={<a href={href} target="_blank" rel="noopener noreferrer" />}>
-                  <ExternalLinkIcon size="sm" aria-hidden="true" />
-                  Open in new tab
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuItem onClick={() => onArchive(chat)}>
-                  {chat.archived ? (
-                    <ArchiveUpIcon size="sm" aria-hidden="true" />
-                  ) : (
-                    <ArchiveIcon size="sm" aria-hidden="true" />
-                  )}
-                  {chat.archived ? 'Unarchive chat' : 'Archive chat'}
-                  <DropdownMenuShortcut>⌥⌘A</DropdownMenuShortcut>
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </span>
-        <span className="sidebar-redesign-chat-quick">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={chat.pinned ? `Unpin ${chat.title}` : `Pin ${chat.title}`}
-            title={chat.pinned ? 'Unpin chat' : 'Pin chat'}
-            onClick={() => onPin(chat)}
-          >
-            {chat.pinned ? <PinOffIcon size="md" aria-hidden="true" /> : <PinIcon size="md" aria-hidden="true" />}
-          </Button>
-        </span>
-      </div>
-    </li>
-  );
-}
-
-function RealCollapsibleGroup({
-  id,
-  label,
-  icon,
-  activeFolder,
-  chats,
-  workspaceSlug,
-  agentNames,
-  agents,
-  pathname,
-  showAgentAvatar,
-  onNewChat,
-  onPin,
-  onArchive,
-  onRename,
-}: {
-  id: string;
-  label: string;
-  icon: ReactNode;
-  activeFolder: boolean;
-  chats: Chat[];
-  workspaceSlug: string;
-  agentNames: Map<string, string>;
-  agents: ReturnType<typeof agentApi>;
-  pathname: string;
-  showAgentAvatar: boolean;
-  onNewChat?: () => void;
-  onPin: (chat: Chat) => void;
-  onArchive: (chat: Chat) => void;
-  onRename: (chat: Chat, title: string) => void;
-}) {
-  const [open, setOpen] = useState(true);
-  const [expanded, setExpanded] = useState(false);
-  const activeInHidden = chats.slice(defaultVisiblePerGroup).some(chat => pathname === chatHref(workspaceSlug, chat));
-  const showAll = expanded || activeInHidden;
-  const visibleChats = showAll ? chats : chats.slice(0, defaultVisiblePerGroup);
-  const hiddenCount = chats.length - visibleChats.length;
-
-  return (
-    <div className="sidebar-redesign-folder-block" data-group-id={id}>
-      <div className="sidebar-redesign-folder-row" data-active-folder={activeFolder ? 'true' : 'false'}>
-        <div className="sidebar-redesign-folder-main">
-          <SidebarMenuButton icon={icon} aria-expanded={open} onClick={() => setOpen(current => !current)}>
-            <span className="truncate">{label}</span>
-          </SidebarMenuButton>
-        </div>
-        {onNewChat && (
-          <div className="sidebar-redesign-folder-action">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`New chat in ${label}`}
-              title={`New chat in ${label}`}
-              onClick={onNewChat}
-            >
-              <ComposeIcon size="md" aria-hidden="true" />
-            </Button>
-          </div>
-        )}
-      </div>
-      {open && (
-        <ul className="sidebar-redesign-chat-list">
-          {visibleChats.map(chat => (
-            <RealChatRow
-              key={chat.id}
-              chat={chat}
-              workspaceSlug={workspaceSlug}
-              agentName={chat.agentId ? agentNames.get(chat.agentId) : undefined}
-              agents={agents}
-              active={pathname === chatHref(workspaceSlug, chat)}
-              indented
-              showAgentAvatar={showAgentAvatar}
-              onPin={onPin}
-              onArchive={onArchive}
-              onRename={onRename}
-            />
-          ))}
-          {chats.length > defaultVisiblePerGroup && (
-            <li className="sidebar-redesign-more-row">
-              <Button variant="ghost" size="sm" onClick={() => setExpanded(current => !current)}>
-                {showAll ? 'Show less' : `Show ${hiddenCount} more chats`}
-              </Button>
-            </li>
-          )}
-        </ul>
-      )}
-    </div>
+            {age && <span className="sidebar-redesign-time-label">{age}</span>}
+          </>
+        ) : null
+      }
+      renderLink={renderLink}
+      onPin={() => onPin(chat)}
+      onArchive={() => onArchive(chat)}
+      onRename={title => onRename(chat, title)}
+    />
   );
 }
 
@@ -462,10 +190,10 @@ export function WorkspaceSidebarContent({
   const pathname = useLocation({ select: location => location.pathname });
   const expandedSidebar = isMobile || sidebarState === 'expanded';
 
-  const [groupBy, setGroupBy] = useState<GroupBy>('project');
-  const [orderBy, setOrderBy] = useState<OrderBy>('updated');
-  const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>('hide-archived');
-  const [itemFilters, setItemFilters] = useState<ItemFilters>({
+  const [groupBy, setGroupBy] = useState<SidebarGroupBy>('project');
+  const [orderBy, setOrderBy] = useState<SidebarOrderBy>('updated');
+  const [archiveFilter, setArchiveFilter] = useState<SidebarArchiveFilter>('hide-archived');
+  const [itemFilters, setItemFilters] = useState<SidebarItemFilters>({
     chats: true,
     agentChats: true,
     agentRuns: false,
@@ -645,167 +373,37 @@ export function WorkspaceSidebarContent({
     <div data-sidebar-redesign="true">
       {workspaceReady && expandedSidebar && (
         <SidebarGroup>
-          <div className="sidebar-redesign-section-header">
-            <span className="sidebar-redesign-section-title">{groupBy === 'flat' ? 'Chats' : 'Projects'}</span>
-            <div className="sidebar-redesign-header-actions">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Filter chats and projects"
-                aria-pressed={searchOpen}
-                title="Filter chats and projects"
-                onClick={() => {
-                  setSearchOpen(current => {
-                    if (current) setSearchQuery('');
-                    return !current;
-                  });
-                }}
-              >
-                <SearchIcon size="md" aria-hidden="true" />
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="View and filter options"
-                      title="View and filter"
-                    />
-                  }
-                >
-                  <SlidersIcon size="md" aria-hidden="true" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent size="menu" side="bottom" align="end">
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>Group by</DropdownMenuLabel>
-                    <DropdownMenuRadioGroup
-                      value={groupBy}
-                      onValueChange={value => {
-                        if (value === 'project' || value === 'flat') setGroupBy(value);
-                      }}
-                    >
-                      <DropdownMenuRadioItem value="project">
-                        <FolderIcon size="sm" aria-hidden="true" />
-                        By project
-                      </DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="flat">
-                        <ListIcon size="sm" aria-hidden="true" />
-                        In one list
-                      </DropdownMenuRadioItem>
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>Order by</DropdownMenuLabel>
-                    <DropdownMenuRadioGroup
-                      value={orderBy}
-                      onValueChange={value => {
-                        if (value === 'manual' || value === 'updated') setOrderBy(value);
-                      }}
-                    >
-                      <DropdownMenuRadioItem value="manual">
-                        <SortIcon size="sm" aria-hidden="true" />
-                        Name
-                      </DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="updated">
-                        <ClockIcon size="sm" aria-hidden="true" />
-                        Last updated
-                      </DropdownMenuRadioItem>
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>Show</DropdownMenuLabel>
-                    <DropdownMenuCheckboxItem
-                      checked={itemFilters.chats}
-                      onCheckedChange={checked => setItemFilters(current => ({ ...current, chats: Boolean(checked) }))}
-                    >
-                      <ChatIcon size="sm" />
-                      Chats
-                    </DropdownMenuCheckboxItem>
-                    <DropdownMenuCheckboxItem
-                      checked={itemFilters.agentChats}
-                      onCheckedChange={checked =>
-                        setItemFilters(current => ({ ...current, agentChats: Boolean(checked) }))
-                      }
-                    >
-                      <AgentIcon size="sm" />
-                      Agent chats
-                    </DropdownMenuCheckboxItem>
-                    <DropdownMenuCheckboxItem
-                      checked={itemFilters.agentRuns}
-                      onCheckedChange={checked =>
-                        setItemFilters(current => ({ ...current, agentRuns: Boolean(checked) }))
-                      }
-                    >
-                      <PlayIcon size="sm" />
-                      Agent runs
-                    </DropdownMenuCheckboxItem>
-                    <DropdownMenuCheckboxItem
-                      checked={itemFilters.workflowRuns}
-                      onCheckedChange={checked =>
-                        setItemFilters(current => ({ ...current, workflowRuns: Boolean(checked) }))
-                      }
-                    >
-                      <WorkflowIcon size="sm" />
-                      Workflow runs
-                    </DropdownMenuCheckboxItem>
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>Filter chats</DropdownMenuLabel>
-                    <DropdownMenuRadioGroup
-                      value={archiveFilter}
-                      onValueChange={value => {
-                        if (value === 'hide-archived' || value === 'all' || value === 'archived-only')
-                          setArchiveFilter(value);
-                      }}
-                    >
-                      <DropdownMenuRadioItem value="hide-archived">
-                        <EyeOffIcon size="sm" aria-hidden="true" />
-                        Hide archived
-                      </DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="all">
-                        <ChatIcon size="sm" aria-hidden="true" />
-                        All chats (show archived)
-                      </DropdownMenuRadioItem>
-                      <DropdownMenuRadioItem value="archived-only">
-                        <ArchiveIcon size="sm" aria-hidden="true" />
-                        Archived only
-                      </DropdownMenuRadioItem>
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="New project"
-                title="New project"
-                onClick={() => setCreateProjectOpen(true)}
-              >
-                <FolderAddIcon size="md" aria-hidden="true" />
-              </Button>
-            </div>
-          </div>
+          <SidebarSectionHeader
+            groupBy={groupBy}
+            orderBy={orderBy}
+            archiveFilter={archiveFilter}
+            itemFilters={itemFilters}
+            searchOpen={searchOpen}
+            searchAriaLabel="Filter chats and projects"
+            searchTitle="Filter chats and projects"
+            manualOrderLabel="Name"
+            onToggleSearch={() => {
+              setSearchOpen(current => {
+                if (current) setSearchQuery('');
+                return !current;
+              });
+            }}
+            onGroupByChange={setGroupBy}
+            onOrderByChange={setOrderBy}
+            onItemFilterChange={(key, checked) => setItemFilters(current => ({ ...current, [key]: checked }))}
+            onArchiveFilterChange={setArchiveFilter}
+            onCreateProject={() => setCreateProjectOpen(true)}
+          />
 
           {searchOpen && (
-            <div className="sidebar-redesign-inline-box">
-              <SidebarInput
-                autoFocus
-                placeholder="Filter chats, projects, agents..."
-                aria-label="Filter chats, projects, and agents"
-                value={searchQuery}
-                onChange={event => setSearchQuery(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === 'Escape') {
-                    setSearchQuery('');
-                    setSearchOpen(false);
-                  }
-                }}
-              />
-            </div>
+            <SidebarSearchBox
+              value={searchQuery}
+              onChange={setSearchQuery}
+              onEscape={() => {
+                setSearchQuery('');
+                setSearchOpen(false);
+              }}
+            />
           )}
 
           <CreateProjectDialog api={projectsApi} open={createProjectOpen} onOpenChange={setCreateProjectOpen} />
@@ -862,18 +460,29 @@ export function WorkspaceSidebarContent({
                   pathname === `/${workspaceSlug}/projects/${project.id}` ||
                   projectChats.some(chat => pathname === chatHref(workspaceSlug, chat));
                 return (
-                  <RealCollapsibleGroup
+                  <SidebarCollapsibleGroup
                     key={project.id}
                     id={project.id}
                     label={project.name}
                     icon={<FolderIcon size="lg" aria-hidden="true" />}
                     activeFolder={isActiveFolder}
-                    chats={projectChats}
-                    workspaceSlug={workspaceSlug}
-                    agentNames={agentNames}
-                    agents={agents}
-                    pathname={pathname}
-                    showAgentAvatar
+                    items={projectChats}
+                    isItemActive={chat => pathname === chatHref(workspaceSlug, chat)}
+                    renderItem={chat => (
+                      <RealChatRow
+                        key={chat.id}
+                        chat={chat}
+                        workspaceSlug={workspaceSlug}
+                        agentName={chat.agentId ? agentNames.get(chat.agentId) : undefined}
+                        agents={agents}
+                        active={pathname === chatHref(workspaceSlug, chat)}
+                        indented
+                        showAgentAvatar
+                        onPin={handlePin}
+                        onArchive={handleArchive}
+                        onRename={handleRename}
+                      />
+                    )}
                     onNewChat={() => {
                       setOpenMobile(false);
                       void navigate({
@@ -881,32 +490,37 @@ export function WorkspaceSidebarContent({
                         params: { workspaceSlug, projectId: project.id },
                       });
                     }}
-                    onPin={handlePin}
-                    onArchive={handleArchive}
-                    onRename={handleRename}
                   />
                 );
               })}
 
               {(personalChats.length > 0 || projects.length === 0) && (
-                <RealCollapsibleGroup
+                <SidebarCollapsibleGroup
                   id="personal-chats"
                   label="Personal"
                   icon={<FolderIcon size="lg" aria-hidden="true" />}
                   activeFolder={personalChats.some(chat => pathname === chatHref(workspaceSlug, chat))}
-                  chats={personalChats}
-                  workspaceSlug={workspaceSlug}
-                  agentNames={agentNames}
-                  agents={agents}
-                  pathname={pathname}
-                  showAgentAvatar
+                  items={personalChats}
+                  isItemActive={chat => pathname === chatHref(workspaceSlug, chat)}
+                  renderItem={chat => (
+                    <RealChatRow
+                      key={chat.id}
+                      chat={chat}
+                      workspaceSlug={workspaceSlug}
+                      agentName={chat.agentId ? agentNames.get(chat.agentId) : undefined}
+                      agents={agents}
+                      active={pathname === chatHref(workspaceSlug, chat)}
+                      indented
+                      showAgentAvatar
+                      onPin={handlePin}
+                      onArchive={handleArchive}
+                      onRename={handleRename}
+                    />
+                  )}
                   onNewChat={() => {
                     setOpenMobile(false);
                     void navigate({ to: '/$workspaceSlug/chat', params: { workspaceSlug } });
                   }}
-                  onPin={handlePin}
-                  onArchive={handleArchive}
-                  onRename={handleRename}
                 />
               )}
 
