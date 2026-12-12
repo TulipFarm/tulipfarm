@@ -192,7 +192,8 @@ function SelectionEditor({
           !!choice.unavailableReason ||
           !choice.integration.canUse ||
           choice.integration.status !== 'ready' ||
-          !!choice.integration.barrier;
+          !!choice.integration.barrier ||
+          !!choice.integration.paused;
         return (
           <div key={`${choice.integration.id}/${choice.slotId}`} className="min-w-0 space-y-1 border-b py-3">
             <Label>
@@ -215,7 +216,7 @@ function SelectionEditor({
             {unavailable && (
               <p className="text-sm text-warning">
                 {choice.unavailableReason ??
-                  (choice.integration.barrier
+                  (choice.integration.barrier || choice.integration.paused
                     ? 'Paused by unknown outcome. Reconcile before use.'
                     : 'Unavailable. Check integration review and current access.')}
               </p>

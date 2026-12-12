@@ -29,6 +29,7 @@ export const mcpModelCatalogSchema = z.strictObject({
         name: z.string().min(1).max(200),
         ownership: z.enum(['personal', 'shared']),
         toolsOn: z.int().min(0),
+        paused: z.boolean().optional(),
       }),
     )
     .max(20)

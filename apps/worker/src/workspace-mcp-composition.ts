@@ -69,10 +69,11 @@ export function createMcpExecution(
           inputSchema: entry.tool.inputSchema,
         })),
       ),
-      connected: selected.integrations.map(({ name, ownership, toolsOn }) => ({
+      connected: selected.integrations.map(({ name, ownership, toolsOn, paused }) => ({
         name: name.slice(0, 200),
         ownership,
         toolsOn,
+        ...(paused ? { paused: true } : {}),
       })),
       sources: sourceDependenciesSchema.parse(selected.sources.map(source => ({ ...source, catalog: true }))),
     };

@@ -1628,3 +1628,68 @@ test('hosted packages provision once, send protected secrets only to the host an
     await f.close();
   }
 });
+
+test('tool isError responses succeed without pausing, paused integrations flag catalog, and reviewTools keeps unchanged policy versions', async () => {
+  const f = await mcpFixture();
+  try {
+    const integration = await f.connect(f.members[0]);
+    f.setTools([
+      ...f.getTools(),
+      {
+        name: 'complex',
+        description: 'Unsupported tool',
+        inputSchema: { type: 'object', oneOf: [{ type: 'object' }, { type: 'string' }] },
+      },
+    ]);
+    await f.service.discover(f.one.id, f.members[0], integration.id);
+    const before = await f.service.tools(f.one.id, f.members[0], integration.id);
+    const readBefore = before.find(tool => tool.name === 'read');
+    const writeBefore = before.find(tool => tool.name === 'write');
+    const complexBefore = before.find(tool => tool.name === 'complex');
+    assert.ok(complexBefore.compatibility_reason);
+
+    const reviewed = await f.service.reviewTools(
+      f.one.id,
+      f.members[0],
+      integration.id,
+      before.map(tool => ({
+        name: tool.name,
+        revision: tool.discovered_revision,
+        enabled: tool.name === 'write' ? false : Boolean(tool.enabled_revision),
+        standingException: tool.name === 'write' ? false : tool.standing_exception,
+      })),
+    );
+    assert.equal(reviewed.find(tool => tool.name === 'read').policy_version, readBefore.policy_version);
+    assert.equal(reviewed.find(tool => tool.name === 'complex').policy_version, complexBefore.policy_version);
+    assert.equal(reviewed.find(tool => tool.name === 'write').policy_version, writeBefore.policy_version + 1);
+
+    const origin = await f.select(integration);
+    const initialCatalog = await f.service.catalog(f.one.id, f.members[0], origin);
+    assert.deepEqual(initialCatalog.integrations, [
+      { name: integration.name, ownership: integration.ownership, toolsOn: 1, paused: false },
+    ]);
+
+    f.setCall(async () => ({
+      isError: true,
+      content: [{ type: 'text', text: 'invalid query syntax' }],
+    }));
+    const errored = await f.propose(integration, f.members[0], origin, 'read');
+    assert.equal((await f.service.dispatch(f.one.id, errored.id)).status, 'succeeded');
+    const erroredView = await f.service.action(f.one.id, f.members[0], errored.id);
+    assert.equal(erroredView.receipt.result.isError, true);
+    assert.equal((await f.service.status(f.one.id, f.members[0], integration.id)).blocked, false);
+
+    f.setCall(async () => {
+      throw new Error('connection dropped');
+    });
+    const unknown = await f.propose(integration, f.members[0], { ...origin, stepId: randomUUID() }, 'read');
+    assert.equal((await f.service.dispatch(f.one.id, unknown.id)).status, 'outcome-unknown');
+    const pausedCatalog = await f.service.catalog(f.one.id, f.members[0], origin);
+    assert.deepEqual(pausedCatalog.integrations, [
+      { name: integration.name, ownership: integration.ownership, toolsOn: 0, paused: true },
+    ]);
+    assert.equal(pausedCatalog.tools.length, 0);
+  } finally {
+    await f.close();
+  }
+});
