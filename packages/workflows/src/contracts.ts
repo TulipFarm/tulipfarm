@@ -977,6 +977,7 @@ export const runSourceSchema = z.enum([
   'gmail',
   'record',
   'row',
+  'retry',
 ]);
 export const runSchema = z.object({
   id: idSchema,

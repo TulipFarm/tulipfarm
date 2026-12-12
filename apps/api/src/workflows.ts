@@ -41,6 +41,7 @@ import {
   sponsorshipSchema,
 } from '@tulipfarm/workflows/contracts';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
+import { errorAttributes } from '@tulipfarm/observability';
 import { authConfig, type registerAuth } from './auth.ts';
 import { requestBoundaryError, sourceCheckUnavailable } from './security.ts';
 import { webhookRefusal } from './abuse.ts';
@@ -148,6 +149,7 @@ export function registerWorkflows(
         return reply.code(413).send({ error: 'run-input-too-large' });
       if (failure instanceof z.ZodError || (typeof failure === 'object' && failure !== null && 'validation' in failure))
         return reply.code(400).send({ error: 'invalid-request' });
+      routes.log.error(errorAttributes(failure), 'workflow_operation_failed');
       return reply.code(500).send({ error: 'workflow-operation-failed' });
     });
     const service = dependencies.service;
