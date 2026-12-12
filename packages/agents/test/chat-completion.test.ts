@@ -1314,7 +1314,7 @@ test("an app chat's reply cannot deny its tools or claim a build or edit no tool
     "I don't have a file editing tool in this chat.",
   ]) {
     assert.match(unbackedAppClaim(text, 'public', none)?.reason ?? '', /apps\.files\.write/, text);
-    assert.match(unbackedAppClaim(text, 'private', none)?.reason ?? '', /apps\.page\.replace/, text);
+    assert.match(unbackedAppClaim(text, 'private', none)?.reason ?? '', /apps\.files\.write/, text);
   }
   for (const text of [
     'The build succeeded. The updated server now tracks prevHandle.',

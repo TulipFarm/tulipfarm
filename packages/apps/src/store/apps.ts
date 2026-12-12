@@ -107,13 +107,45 @@ export async function createApp(
     readonly createdBy: MembershipId;
   },
 ): Promise<AppResult<{ readonly app: AppRecord; readonly created: boolean }>> {
-  const [inserted] = await rows<AppRow>(
-    tx,
-    `INSERT INTO ${table(tx, 'tf_apps')} (id, kind, slug, title, created_by, preview_key)
+  let inserted: AppRow | undefined;
+  const insertSql = `INSERT INTO ${table(tx, 'tf_apps')} (id, kind, slug, title, created_by, preview_key)
      VALUES ($1, $2, $3, $4, $5, $6)
-     ON CONFLICT DO NOTHING RETURNING *`,
-    [input.id, input.kind, input.slug, input.title, input.createdBy, newPreviewKey()],
-  );
+     ON CONFLICT DO NOTHING RETURNING *`;
+  if (input.kind === 'private') {
+    await tx.client.query('SAVEPOINT tf_create_private_app');
+    try {
+      [inserted] = await rows<AppRow>(tx, insertSql, [
+        input.id,
+        input.kind,
+        input.slug,
+        input.title,
+        input.createdBy,
+        newPreviewKey(),
+      ]);
+      await tx.client.query('RELEASE SAVEPOINT tf_create_private_app');
+    } catch (error) {
+      await tx.client.query('ROLLBACK TO SAVEPOINT tf_create_private_app');
+      await tx.client.query('RELEASE SAVEPOINT tf_create_private_app');
+      if ((error as { code?: string } | null)?.code !== '23514') throw error;
+      [inserted] = await rows<AppRow>(tx, insertSql, [
+        input.id,
+        input.kind,
+        input.slug,
+        input.title,
+        input.createdBy,
+        null,
+      ]);
+    }
+  } else {
+    [inserted] = await rows<AppRow>(tx, insertSql, [
+      input.id,
+      input.kind,
+      input.slug,
+      input.title,
+      input.createdBy,
+      newPreviewKey(),
+    ]);
+  }
   if (!inserted) {
     const existing = await readApp(tx, input.id);
     if (existing && existing.createdBy === input.createdBy && existing.kind === input.kind)
