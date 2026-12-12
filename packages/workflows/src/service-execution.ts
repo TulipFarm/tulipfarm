@@ -1,0 +1,904 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { AccessDenied, type AuthorizationTransaction } from '@tulipfarm/access';
+import { hasGrant } from './authorization.ts';
+import { log } from '@tulipfarm/observability';
+import {
+  isTableStep,
+  definitionSchema,
+  idSchema,
+  maxWaitSeconds,
+  payloadSchema,
+  resolveSlackText,
+  resolveValue,
+  runCondition,
+  ConditionIncomparable,
+  nextStep,
+  transform,
+  runTriggerKey,
+  manualRunTrigger,
+  waitUntilInstant,
+  workSchema,
+  codingBranchSchema,
+  codingReceiptSchema,
+  codingStepJobSchema,
+  codingStepResultSchema,
+  workflowRepositorySchema,
+  type CodingStepJob,
+  type CodingStepResult,
+  type Progress,
+  type Trigger,
+} from './contracts.ts';
+import { jobSchema, resultSchema, type SnippetJob, type SnippetResult } from '@tulipfarm/workflow-snippets/protocol';
+import { canonical } from '@tulipfarm/workflow-snippets/canonical';
+import { requireTableStepReader, runTableStep } from './table-steps.ts';
+import { requireAgentStepReader } from './agent-steps.ts';
+import { HttpStepError, requestHttp } from './http.ts';
+import {
+  agentTextLimit,
+  databaseNow,
+  recordWorkflowFailure,
+  resolveWorkflowFailureNotification,
+  table,
+  triggerContext,
+  withAgentContext,
+  type AgentTaskClient,
+  type SlackClient,
+  type WakeAfterRunner,
+  type WorkflowOptions,
+  type WorkflowProviders,
+  type WorkflowTransactionRunner,
+} from './service-helpers.ts';
+
+type CodeWork = { kind: 'code'; job: SnippetJob };
+type AgentWork = {
+  kind: 'agent';
+  workspaceId: string;
+  userId: string;
+  taskId?: string | undefined;
+  request?:
+    | {
+        requestId: string;
+        agentId: string;
+        activationId?: string;
+        text: string;
+        limits: { toolCalls: number; activeMilliseconds: number; credits: number };
+      }
+    | undefined;
+};
+type DecideClient = (input: {
+  workspaceId: string;
+  input: unknown;
+  questions: Record<
+    string,
+    | { type: 'choice'; question: string; criteria: Record<string, string> }
+    | { type: 'noul'; question: string; criteria: string }
+  >;
+  minConfidence: number;
+}) => Promise<{
+  answers: Record<
+    string,
+    { choice?: string | undefined; noul?: boolean | undefined; confidence: number; uncertain: boolean }
+  >;
+  fallbackUsed: boolean;
+}>;
+type DecideWork = {
+  kind: 'decide';
+  workspaceId: string;
+  stepId: string;
+  input: unknown;
+  questions: Record<
+    string,
+    | { type: 'choice'; question: string; criteria: Record<string, string> }
+    | { type: 'noul'; question: string; criteria: string }
+  >;
+  minConfidence: number;
+  onUncertain: 'continue' | 'fail';
+};
+type HttpWork = {
+  kind: 'http';
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body?: string | undefined;
+};
+type SlackWork = { kind: 'slack'; workspaceId: string; runId: string; stepId: string; actionId: string };
+type CodingWork = { kind: 'coding'; workspaceId: string; runId: string; stepId: string; jobId: string };
+
+export function createWorkflowExecution(deps: {
+  options: WorkflowOptions;
+  providers: WorkflowProviders;
+  codingStepsAvailable: boolean;
+  transaction: WorkflowTransactionRunner;
+  wakeAfter: WakeAfterRunner;
+  authorizeSource: (tx: AuthorizationTransaction, trigger: Trigger, membershipId: string) => Promise<void>;
+}) {
+  const { options, providers, codingStepsAvailable, transaction, wakeAfter, authorizeSource } = deps;
+  const isProgress = (
+    work: Progress | CodeWork | AgentWork | HttpWork | DecideWork | SlackWork | CodingWork,
+  ): work is Progress => work.kind === 'continue' || work.kind === 'wait' || work.kind === 'done';
+  const agentRequestId = (runId: string, stepId: string) => {
+    const hash = createHash('sha256').update(`${runId}:${stepId}`).digest('hex');
+    return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  };
+  async function advanceTransaction(
+    value: unknown,
+    completed?: { job: SnippetJob; result: SnippetResult },
+    agent?: {
+      work: AgentWork;
+      taskId?: string | undefined;
+      result?: Awaited<ReturnType<AgentTaskClient['result']>> | undefined;
+      failed?: boolean;
+    },
+    http?: { work: HttpWork; result?: Awaited<ReturnType<typeof requestHttp>>; error?: string },
+    slack?: { work: SlackWork; result: Awaited<ReturnType<SlackClient['workflow']>> },
+    coding?: { work: CodingWork; started: boolean },
+    decide?: {
+      work: DecideWork;
+      result?: Awaited<ReturnType<DecideClient>>;
+      error?: string;
+    },
+  ): Promise<Progress | CodeWork | AgentWork | HttpWork | DecideWork | SlackWork | CodingWork> {
+    const work = workSchema.parse(value);
+    return transaction(
+      work.workspaceId,
+      async tx => {
+        const raw = (
+          await tx.client.query(
+            `SELECT r.*,m.user_id,d.definition,w.enabled,w.sponsor_membership_id,w.sponsorship_id AS current_sponsorship_id FROM ${table(tx, 'tf_workflow_runs')} r JOIN ${table(tx, 'tf_memberships')} m ON m.id=r.membership_id JOIN ${table(tx, 'tf_workflow_revisions')} d ON d.workflow_id=r.workflow_id AND d.id=r.revision JOIN ${table(tx, 'tf_workflows')} w ON w.id=r.workflow_id WHERE r.id=$1 FOR UPDATE OF r`,
+            [work.runId],
+          )
+        ).rows[0];
+        if (!raw || !['queued', 'running', 'waiting'].includes(raw.status)) return { kind: 'done' };
+        const allowed =
+          raw.enabled &&
+          raw.membership_id &&
+          (await hasGrant(tx, raw.membership_id, raw.workflow_id, 'invoke')) &&
+          (raw.sponsorship_id
+            ? raw.sponsorship_id === raw.current_sponsorship_id && raw.membership_id === raw.sponsor_membership_id
+            : /^(manual|event):/.test(raw.request_key));
+        if (!allowed) {
+          await tx.client.query(
+            `UPDATE ${table(tx, 'tf_workflow_runs')} SET status='blocked',error='authority-revoked' WHERE id=$1`,
+            [work.runId],
+          );
+          return { kind: 'done' };
+        }
+        const definition = definitionSchema.parse(raw.definition);
+        for (const trigger of definition.triggers)
+          try {
+            await authorizeSource(tx, trigger, idSchema.parse(raw.membership_id));
+          } catch {
+            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='blocked',error=$2 WHERE id=$1`, [
+              work.runId,
+              `${trigger.kind}-authority-revoked`,
+            ]);
+            return { kind: 'done' };
+          }
+        const startedBy = definition.triggers.find(trigger => trigger.id === raw.trigger_id) ?? null;
+        try {
+          await requireTableStepReader(tx, idSchema.parse(raw.membership_id), definition);
+        } catch {
+          await tx.client.query(
+            `UPDATE ${table(tx, 'tf_workflow_runs')} SET status='blocked',error='table-authority-revoked' WHERE id=$1`,
+            [work.runId],
+          );
+          return { kind: 'done' };
+        }
+        try {
+          await requireAgentStepReader(tx, idSchema.parse(raw.membership_id), definition);
+        } catch {
+          await tx.client.query(
+            `UPDATE ${table(tx, 'tf_workflow_runs')} SET status='blocked',error='agent-authority-revoked' WHERE id=$1`,
+            [work.runId],
+          );
+          return { kind: 'done' };
+        }
+        try {
+          for (const step of definition.steps)
+            if (step.kind === 'http' && step.credential)
+              await providers.authorizeIntegration(
+                tx,
+                step.credential.integrationId,
+                idSchema.parse(raw.membership_id),
+              );
+        } catch {
+          await tx.client.query(
+            `UPDATE ${table(tx, 'tf_workflow_runs')} SET status='blocked',error='http-credential-authority-revoked' WHERE id=$1`,
+            [work.runId],
+          );
+          return { kind: 'done' };
+        }
+        const rows = (
+          await tx.client.query(
+            `SELECT step_id,status,output,EXTRACT(EPOCH FROM (due_at-clock_timestamp()))::float8 AS remaining FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 ORDER BY ordinal`,
+            [work.runId],
+          )
+        ).rows;
+        const outputs = new Map<string, z.infer<typeof payloadSchema>>();
+        for (const row of rows)
+          if (row.status === 'completed') outputs.set(z.string().parse(row.step_id), payloadSchema.parse(row.output));
+        outputs.set(runTriggerKey, startedBy ? { id: startedBy.id, kind: startedBy.kind } : manualRunTrigger);
+        const next = nextStep(definition.steps, outputs);
+        if (!next) {
+          await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='completed' WHERE id=$1`, [
+            work.runId,
+          ]);
+          await resolveWorkflowFailureNotification(tx, idSchema.parse(raw.workflow_id));
+          return { kind: 'done' };
+        }
+        const { step, index: ordinal } = next;
+        const failStep = async (error: string, stepMessage?: string | null): Promise<Progress> => {
+          await recordWorkflowFailure(tx, {
+            runId: work.runId,
+            workflowId: idSchema.parse(raw.workflow_id),
+            error,
+            stepId: step.id,
+            stepMessage: stepMessage ?? null,
+            recipientMembershipId:
+              typeof raw.sponsor_membership_id === 'string'
+                ? raw.sponsor_membership_id
+                : typeof raw.membership_id === 'string'
+                  ? raw.membership_id
+                  : null,
+            enabled: Boolean(raw.enabled),
+          });
+          return { kind: 'done' };
+        };
+        const receipt = rows.find(row => row.step_id === step.id);
+        if (step.kind === 'slack-message') {
+          const fail = (error: string) => failStep(error);
+          if (tx.commonVersion < 1 || !options.slackActions) return fail('slack-action-unavailable');
+          try {
+            z.string()
+              .min(1)
+              .max(4000)
+              .parse(resolveSlackText(step.text, payloadSchema.parse(raw.input), outputs));
+          } catch {
+            return fail('slack-message-text-invalid');
+          }
+          const actionId = agentRequestId(work.runId, step.id);
+          if (!receipt) {
+            await tx.client.query(
+              `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output,due_at) VALUES ($1,$2,$3,'waiting',$4,clock_timestamp()+interval '24 hours')`,
+              [work.runId, step.id, ordinal, JSON.stringify({ provider: 'slack', actionId, status: 'preparing' })],
+            );
+            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='waiting' WHERE id=$1`, [
+              work.runId,
+            ]);
+          }
+          if (slack?.work.actionId === actionId) {
+            const result = slack.result;
+            await tx.client.query(
+              `UPDATE ${table(tx, 'tf_workflow_steps')} SET output=$3,due_at=$4 WHERE run_id=$1 AND step_id=$2`,
+              [
+                work.runId,
+                step.id,
+                JSON.stringify({
+                  provider: 'slack',
+                  actionId,
+                  status: result.status,
+                  sentMessageTs: result.sentMessageTs ?? null,
+                }),
+                result.expiresAt,
+              ],
+            );
+            if (result.status === 'sent') {
+              await tx.client.query(
+                `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed' WHERE run_id=$1 AND step_id=$2`,
+                [work.runId, step.id],
+              );
+              await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='running' WHERE id=$1`, [
+                work.runId,
+              ]);
+              return { kind: 'continue' };
+            }
+            if (result.status === 'revoked' && result.reason && result.reason !== 'access-denied')
+              return fail(`slack-${result.reason}`);
+            if (
+              ['rejected', 'expired', 'stale', 'revoked', 'unknown', 'reauthorization-required'].includes(result.status)
+            )
+              return fail(`slack-action-${result.status}`);
+            const due = result.status === 'pending' ? result.expiresAt : result.nextAttemptAt;
+            return {
+              kind: 'wait',
+              seconds: Math.max(
+                1,
+                Math.ceil((Math.min(Date.parse(due), Date.parse(result.expiresAt)) - Date.now()) / 1000),
+              ),
+            };
+          }
+          return { kind: 'slack', workspaceId: work.workspaceId, runId: work.runId, stepId: step.id, actionId };
+        }
+        if (step.kind === 'condition') {
+          let output;
+          try {
+            output = runCondition(step, payloadSchema.parse(raw.input), outputs);
+          } catch (error) {
+            if (!(error instanceof ConditionIncomparable)) throw error;
+            return failStep('condition-values-incomparable');
+          }
+          await tx.client.query(
+            `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output) VALUES ($1,$2,$3,'completed',$4)`,
+            [work.runId, step.id, ordinal, JSON.stringify(output)],
+          );
+          await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='running' WHERE id=$1`, [
+            work.runId,
+          ]);
+          return { kind: 'continue' };
+        }
+        if (step.kind === 'code') {
+          const fail = (error: string) => failStep(error);
+          if (!options.snippets) return fail('snippet-runner-unavailable');
+          let input;
+          try {
+            input = resolveValue(step.input, payloadSchema.parse(raw.input), outputs);
+          } catch {
+            return fail('snippet-input-invalid');
+          }
+          const job: SnippetJob = {
+            workspaceId: work.workspaceId,
+            runId: work.runId,
+            revision: idSchema.parse(raw.revision),
+            stepId: step.id,
+            language: step.language,
+            source: step.source,
+            input,
+          };
+          if (!jobSchema.safeParse(job).success) return fail('snippet-input-invalid');
+          if (!receipt) {
+            await tx.client.query(
+              `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,due_at) VALUES ($1,$2,$3,'waiting',clock_timestamp()+interval '5 minutes')`,
+              [work.runId, step.id, ordinal],
+            );
+            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='waiting' WHERE id=$1`, [
+              work.runId,
+            ]);
+          } else if (z.number().parse(receipt.remaining) <= 0) return fail('snippet-runner-deadline');
+          if (completed && canonical(completed.job) === canonical(job)) {
+            if (completed.result.kind === 'failed') return fail(`snippet-${completed.result.error}`);
+            if (completed.result.kind === 'completed') {
+              await tx.client.query(
+                `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output=$3 WHERE run_id=$1 AND step_id=$2`,
+                [work.runId, step.id, JSON.stringify(completed.result.output)],
+              );
+              await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='running' WHERE id=$1`, [
+                work.runId,
+              ]);
+              return { kind: 'continue' };
+            }
+            return { kind: 'wait', seconds: 2 };
+          }
+          return { kind: 'code', job };
+        }
+        if (step.kind === 'coding') {
+          const fail = (error: string, message?: string | null) => failStep(error, message);
+          if (!codingStepsAvailable) return fail('coding-runner-unavailable');
+          const jobId = agentRequestId(work.runId, step.id);
+          const pending: CodingWork = {
+            kind: 'coding',
+            workspaceId: work.workspaceId,
+            runId: work.runId,
+            stepId: step.id,
+            jobId,
+          };
+          if (!receipt) {
+            let job: CodingStepJob;
+            try {
+              const input = payloadSchema.parse(raw.input);
+              let prompt = z
+                .string()
+                .trim()
+                .min(1)
+                .max(agentTextLimit)
+                .parse(resolveValue(step.prompt, input, outputs));
+              const context = step.context ? resolveValue(step.context, input, outputs) : input;
+              if (step.triggerContext) prompt = withAgentContext(prompt, triggerContext(startedBy, context));
+              else if (step.context) prompt = withAgentContext(prompt, context);
+              const branch = step.branch ? resolveValue(step.branch, input, outputs) : null;
+              const title = step.title ? resolveValue(step.title, input, outputs) : null;
+              job = codingStepJobSchema.parse({
+                agent: step.agent,
+                model: step.model ?? null,
+                repository: workflowRepositorySchema.parse(resolveValue(step.repository, input, outputs)),
+                branch: branch === null || branch === '' ? null : codingBranchSchema.parse(branch),
+                prompt,
+                pullRequest: step.pullRequest,
+                title:
+                  typeof title === 'string' && title.trim() ? Array.from(title.trim()).slice(0, 256).join('') : null,
+                githubAccount: step.githubAccount ?? null,
+                githubSecret: step.githubSecret ?? null,
+                planConnectionId: step.planConnectionId ?? null,
+              });
+            } catch {
+              return fail('coding-input-invalid');
+            }
+            await tx.client.query(
+              `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output,due_at) VALUES ($1,$2,$3,'waiting',$4,clock_timestamp()+interval '45 minutes')`,
+              [work.runId, step.id, ordinal, JSON.stringify({ jobId, state: 'starting', job })],
+            );
+            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='waiting' WHERE id=$1`, [
+              work.runId,
+            ]);
+            return pending;
+          }
+          const stored = codingReceiptSchema.safeParse(receipt.output);
+          if (!stored.success || stored.data.jobId !== jobId) return fail('coding-input-invalid');
+          const result = stored.data.result;
+          if (result?.kind === 'completed') {
+            await tx.client.query(
+              `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output=$3 WHERE run_id=$1 AND step_id=$2`,
+              [work.runId, step.id, JSON.stringify(result.output)],
+            );
+            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='running' WHERE id=$1`, [
+              work.runId,
+            ]);
+            return { kind: 'continue' };
+          }
+          if (result?.kind === 'failed') return fail(`coding-${result.error}`, result.message ?? null);
+          if (z.number().parse(receipt.remaining) <= 0) return fail('coding-deadline');
+          if (coding?.work.jobId === jobId && coding.started && stored.data.state === 'starting') {
+            await tx.client.query(
+              `UPDATE ${table(tx, 'tf_workflow_steps')} SET output=output||'{"state":"running"}'::jsonb WHERE run_id=$1 AND step_id=$2`,
+              [work.runId, step.id],
+            );
+            return { kind: 'wait', seconds: 30 };
+          }
+          if (stored.data.state === 'starting' && !coding) return pending;
+          return { kind: 'wait', seconds: stored.data.state === 'starting' ? 5 : 30 };
+        }
+        if (step.kind === 'agent') {
+          const fail = (error: string) => failStep(error);
+          if (!options.agentTasks) return fail('agent-task-runner-unavailable');
+          let text: string;
+          try {
+            const input = payloadSchema.parse(raw.input);
+            text = z
+              .string()
+              .trim()
+              .min(1)
+              .max(8000)
+              .parse(resolveValue(step.prompt, input, outputs));
+            const context = step.context ? resolveValue(step.context, input, outputs) : input;
+            if (step.triggerContext) text = withAgentContext(text, triggerContext(startedBy, context));
+            else if (step.context) text = withAgentContext(text, context);
+          } catch {
+            return fail('agent-prompt-invalid');
+          }
+          const storedTask =
+            receipt?.output === null || receipt?.output === undefined
+              ? undefined
+              : z.object({ taskId: idSchema }).safeParse(receipt.output);
+          const taskId = storedTask?.success ? storedTask.data.taskId : undefined;
+          if (
+            !taskId &&
+            step.activationId &&
+            !(
+              await tx.client.query(
+                `SELECT 1 FROM ${table(tx, 'tf_agent_activations')} WHERE id=$1 AND agent_id=$2 AND revoked_at IS NULL`,
+                [step.activationId, step.agentId],
+              )
+            ).rowCount
+          )
+            return fail('activation-unavailable');
+          const task: AgentWork = {
+            kind: 'agent',
+            workspaceId: work.workspaceId,
+            userId: z.string().parse(raw.user_id),
+            taskId,
+            request: taskId
+              ? undefined
+              : {
+                  requestId: agentRequestId(work.runId, step.id),
+                  agentId: step.agentId,
+                  ...(step.activationId ? { activationId: step.activationId } : {}),
+                  text,
+                  limits: step.limits,
+                },
+          };
+          if (!receipt) {
+            await tx.client.query(
+              `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status) VALUES ($1,$2,$3,'waiting')`,
+              [work.runId, step.id, ordinal],
+            );
+            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='waiting' WHERE id=$1`, [
+              work.runId,
+            ]);
+          }
+          if (agent && agent.work.request?.requestId === task.request?.requestId && agent.failed)
+            return fail('agent-task-unavailable');
+          if (agent && agent.work.taskId === task.taskId && agent.failed) return fail('agent-task-unavailable');
+          if (agent && agent.work.request?.requestId === task.request?.requestId && agent.taskId) {
+            await tx.client.query(
+              `UPDATE ${table(tx, 'tf_workflow_steps')} SET output=$3 WHERE run_id=$1 AND step_id=$2`,
+              [work.runId, step.id, JSON.stringify({ taskId: agent.taskId })],
+            );
+            return { kind: 'wait', seconds: 2 };
+          }
+          if (agent && agent.work.taskId === task.taskId && agent.result) {
+            if (agent.result.status === 'completed') {
+              await tx.client.query(
+                `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output=$3 WHERE run_id=$1 AND step_id=$2`,
+                [work.runId, step.id, JSON.stringify({ taskId, result: agent.result.text ?? '' })],
+              );
+              await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='running' WHERE id=$1`, [
+                work.runId,
+              ]);
+              return { kind: 'continue' };
+            }
+            const output = { taskId, status: agent.result.status, pauseReason: agent.result.pauseReason ?? null };
+            if (canonical(receipt?.output ?? null) !== canonical(output)) {
+              await tx.client.query(
+                `UPDATE ${table(tx, 'tf_workflow_steps')} SET output=$3 WHERE run_id=$1 AND step_id=$2`,
+                [work.runId, step.id, JSON.stringify(output)],
+              );
+            }
+            if (agent.result.status === 'failed') return fail('agent-task-failed');
+            return { kind: 'wait', seconds: 2 };
+          }
+          return task;
+        }
+        if (step.kind === 'decide') {
+          const fail = (error: string) => failStep(error);
+          let resolvedInput: unknown;
+          try {
+            resolvedInput = resolveValue(step.input, payloadSchema.parse(raw.input), outputs);
+          } catch {
+            return fail('decide-input-invalid');
+          }
+          const request: DecideWork = {
+            kind: 'decide',
+            workspaceId: work.workspaceId,
+            stepId: step.id,
+            input: resolvedInput,
+            questions: step.questions,
+            minConfidence: step.minConfidence,
+            onUncertain: step.onUncertain,
+          };
+          if (!receipt) {
+            await tx.client.query(
+              `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status) VALUES ($1,$2,$3,'waiting')`,
+              [work.runId, step.id, ordinal],
+            );
+            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='waiting' WHERE id=$1`, [
+              work.runId,
+            ]);
+          }
+          if (decide?.work.stepId === step.id && decide.error) return fail(`decide-${decide.error}`);
+          if (decide?.work.stepId === step.id && decide.result) {
+            const anyUncertain =
+              decide.result.fallbackUsed || Object.values(decide.result.answers).some(answer => answer.uncertain);
+            if (step.onUncertain === 'fail' && anyUncertain) return fail('decide-uncertain');
+            await tx.client.query(
+              `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output=$3 WHERE run_id=$1 AND step_id=$2`,
+              [work.runId, step.id, JSON.stringify(decide.result)],
+            );
+            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='running' WHERE id=$1`, [
+              work.runId,
+            ]);
+            return { kind: 'continue' };
+          }
+          return request;
+        }
+        if (step.kind === 'http') {
+          const fail = (error: string) => failStep(error);
+          let headers: Record<string, string>, body: string | undefined;
+          try {
+            headers = Object.fromEntries(
+              Object.entries(step.headers).map(([name, source]) => [
+                name,
+                z
+                  .string()
+                  .max(8192)
+                  .parse(resolveValue(source, payloadSchema.parse(raw.input), outputs)),
+              ]),
+            );
+            body = step.body
+              ? JSON.stringify(resolveValue(step.body, payloadSchema.parse(raw.input), outputs))
+              : undefined;
+            if (body && !headers['content-type']) headers['content-type'] = 'application/json';
+            if (step.credential)
+              headers[step.credential.header] = await providers.credential(
+                work.workspaceId,
+                tx,
+                step.credential.integrationId,
+                idSchema.parse(raw.membership_id),
+              );
+          } catch {
+            return fail('http-request-invalid');
+          }
+          const request: HttpWork = {
+            kind: 'http',
+            method: step.method,
+            url: step.url,
+            headers: { ...headers, 'idempotency-key': `${work.runId}:${step.id}` },
+            body,
+          };
+          if (!receipt) {
+            await tx.client.query(
+              `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status) VALUES ($1,$2,$3,'waiting')`,
+              [work.runId, step.id, ordinal],
+            );
+            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='waiting' WHERE id=$1`, [
+              work.runId,
+            ]);
+          }
+          if (http?.work.url === request.url && http.error) return fail(`http-${http.error}`);
+          if (http?.work.url === request.url && http.result) {
+            await tx.client.query(
+              `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output=$3 WHERE run_id=$1 AND step_id=$2`,
+              [work.runId, step.id, JSON.stringify(http.result)],
+            );
+            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='running' WHERE id=$1`, [
+              work.runId,
+            ]);
+            return { kind: 'continue' };
+          }
+          return request;
+        }
+        if (isTableStep(step)) {
+          const result = await runTableStep(
+            { ...tx, workspaceId: work.workspaceId },
+            step,
+            idSchema.parse(raw.membership_id),
+            payloadSchema.parse(raw.input),
+            outputs,
+          );
+          if (result.kind !== 'completed') {
+            if (result.kind === 'failed') return failStep(result.error);
+            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status=$2,error=$3 WHERE id=$1`, [
+              work.runId,
+              result.kind,
+              result.error,
+            ]);
+            return { kind: 'done' };
+          }
+          await tx.client.query(
+            `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output) VALUES ($1,$2,$3,'completed',$4)`,
+            [work.runId, step.id, ordinal, JSON.stringify(result.output)],
+          );
+          await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='running' WHERE id=$1`, [
+            work.runId,
+          ]);
+          return { kind: 'continue' };
+        }
+        if (step.kind === 'transform') {
+          let output;
+          try {
+            output = transform(step, payloadSchema.parse(raw.input), outputs);
+          } catch {
+            return failStep('transform-input-invalid');
+          }
+          await tx.client.query(
+            `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output) VALUES ($1,$2,$3,'completed',$4)`,
+            [work.runId, step.id, ordinal, JSON.stringify(output)],
+          );
+          await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='running' WHERE id=$1`, [
+            work.runId,
+          ]);
+          return { kind: 'continue' };
+        }
+        let remaining = receipt ? z.number().parse(receipt.remaining) : null;
+        if (remaining === null) {
+          let due: Date | null = null;
+          if (step.kind === 'wait-until') {
+            try {
+              due = waitUntilInstant(resolveValue(step.at, payloadSchema.parse(raw.input), outputs));
+            } catch {
+              return failStep('wait-until-invalid');
+            }
+          }
+          if (due && due.getTime() - (await databaseNow(tx)).getTime() > maxWaitSeconds * 1000) {
+            return failStep('wait-until-too-far');
+          }
+          const seconds = step.kind === 'delay' ? step.seconds : step.kind === 'human' ? step.timeoutSeconds : null;
+          const inserted = (
+            await tx.client.query(
+              `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,prompt,due_at) VALUES ($1,$2,$3,'waiting',$4,COALESCE($6::timestamptz,clock_timestamp()+$5*interval '1 second')) RETURNING EXTRACT(EPOCH FROM (due_at-clock_timestamp()))::float8 AS remaining`,
+              [work.runId, step.id, ordinal, step.kind === 'human' ? step.prompt : null, seconds, due],
+            )
+          ).rows[0];
+          remaining = z.number().parse(inserted.remaining);
+          await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='waiting' WHERE id=$1`, [
+            work.runId,
+          ]);
+        }
+        if (remaining > 0) return { kind: 'wait', seconds: Math.max(1, Math.ceil(remaining)) };
+        if (step.kind === 'human') {
+          return failStep('human-input-expired');
+        }
+        await tx.client.query(
+          `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output='null'::jsonb WHERE run_id=$1 AND step_id=$2`,
+          [work.runId, step.id],
+        );
+        return { kind: 'continue' };
+      },
+      'write',
+    );
+  }
+  async function advance(value: unknown): Promise<Progress> {
+    const progress = await advanceTransaction(value);
+    if (progress.kind === 'slack') {
+      const result = await options.slackActions!.workflow(
+        progress.workspaceId,
+        progress.runId,
+        progress.stepId,
+        progress.actionId,
+      );
+      const next = await advanceTransaction(value, undefined, undefined, undefined, { work: progress, result });
+      return isProgress(next) ? next : { kind: 'wait', seconds: 5 };
+    }
+    if (progress.kind === 'coding') {
+      let started = false;
+      try {
+        if (!options.codingRuns) throw new Error('coding-runner-unavailable');
+        await options.codingRuns.start(progress.workspaceId, progress.runId, progress.stepId, progress.jobId);
+        started = true;
+      } catch (error) {
+        log('warn', 'activity', 'call_failed', {
+          operation: 'workflow.coding.start',
+          outcome: 'error',
+          'error.type': error instanceof Error ? error.message.slice(0, 100) : 'unknown',
+        });
+      }
+      const next = await advanceTransaction(value, undefined, undefined, undefined, undefined, {
+        work: progress,
+        started,
+      });
+      return isProgress(next) ? next : { kind: 'wait', seconds: 5 };
+    }
+    if (progress.kind === 'agent') {
+      let agentOutcome: {
+        taskId?: string | undefined;
+        result?: Awaited<ReturnType<AgentTaskClient['result']>> | undefined;
+        failed?: true;
+      };
+      try {
+        if (progress.request) {
+          if (typeof options.agentTasks?.start !== 'function') agentOutcome = { failed: true };
+          else {
+            const task = await options.agentTasks.start(progress.workspaceId, progress.userId, progress.request);
+            agentOutcome = { taskId: task?.id };
+          }
+        } else if (typeof options.agentTasks?.result !== 'function') {
+          agentOutcome = { failed: true };
+        } else {
+          const result = await options.agentTasks.result(progress.workspaceId, progress.userId, progress.taskId!);
+          agentOutcome = { result };
+        }
+      } catch (error) {
+        log('warn', 'activity', 'call_failed', {
+          operation: progress.request ? 'workflow.agent.start' : 'workflow.agent.result',
+          outcome: 'error',
+          'error.type': error instanceof Error ? error.message.slice(0, 100) : 'unknown',
+        });
+        if (!(error instanceof AccessDenied || error instanceof z.ZodError)) return { kind: 'wait', seconds: 5 };
+        agentOutcome = { failed: true };
+      }
+      try {
+        const next = await advanceTransaction(value, undefined, { work: progress, ...agentOutcome });
+        return isProgress(next) ? next : { kind: 'wait', seconds: agentOutcome.failed ? 5 : 2 };
+      } catch {
+        return { kind: 'wait', seconds: 5 };
+      }
+    }
+    if (progress.kind === 'decide') {
+      try {
+        const result = options.decide
+          ? await options.decide({
+              workspaceId: progress.workspaceId,
+              input: progress.input,
+              questions: progress.questions,
+              minConfidence: progress.minConfidence,
+            })
+          : {
+              answers: Object.fromEntries(
+                Object.keys(progress.questions).map(key => [key, { confidence: 0, uncertain: true }]),
+              ),
+              fallbackUsed: true,
+            };
+        const next = await advanceTransaction(value, undefined, undefined, undefined, undefined, undefined, {
+          work: progress,
+          result,
+        });
+        return isProgress(next) ? next : { kind: 'continue' };
+      } catch (error) {
+        log('warn', 'activity', 'call_failed', {
+          operation: 'workflow.decide',
+          outcome: 'error',
+          'error.type': error instanceof Error ? error.message.slice(0, 100) : 'unknown',
+        });
+        const next = await advanceTransaction(value, undefined, undefined, undefined, undefined, undefined, {
+          work: progress,
+          error: 'failed',
+        });
+        return isProgress(next) ? next : { kind: 'continue' };
+      }
+    }
+    if (progress.kind === 'http') {
+      try {
+        const result = await requestHttp(progress);
+        const next = await advanceTransaction(value, undefined, undefined, { work: progress, result });
+        return isProgress(next) ? next : { kind: 'continue' };
+      } catch (error) {
+        if (error instanceof HttpStepError) {
+          log('warn', 'activity', 'call_failed', {
+            operation: 'workflow.http.request',
+            outcome: 'error',
+            'error.code': `http-${error.code}`,
+            ...(error.reason ? { 'error.type': error.reason } : {}),
+          });
+          const next = await advanceTransaction(value, undefined, undefined, { work: progress, error: error.code });
+          return isProgress(next) ? next : { kind: 'continue' };
+        }
+        throw error;
+      }
+    }
+    if (progress.kind !== 'code') return progress;
+    let result: SnippetResult;
+    try {
+      result = resultSchema.parse(await options.snippets?.submit(progress.job));
+    } catch {
+      return { kind: 'wait', seconds: 5 };
+    }
+    const next = await advanceTransaction(value, { job: progress.job, result });
+    return isProgress(next) ? next : { kind: 'continue' };
+  }
+  async function codingJob(workspaceId: string, runId: string, stepId: string, jobId: string) {
+    return transaction(
+      workspaceId,
+      async tx => {
+        const row = (
+          await tx.client.query(
+            `SELECT r.membership_id,m.user_id,r.workflow_id,r.sponsorship_id,r.request_key,s.output,w.enabled,w.sponsor_membership_id,w.sponsorship_id AS current_sponsorship_id,d.definition->>'name' AS name
+             FROM ${table(tx, 'tf_workflow_runs')} r
+             JOIN ${table(tx, 'tf_memberships')} m ON m.id=r.membership_id AND m.removed_at IS NULL
+             JOIN ${table(tx, 'tf_workflow_steps')} s ON s.run_id=r.id AND s.step_id=$2 AND s.status='waiting'
+             JOIN ${table(tx, 'tf_workflows')} w ON w.id=r.workflow_id
+             JOIN ${table(tx, 'tf_workflow_revisions')} d ON d.workflow_id=r.workflow_id AND d.id=r.revision
+             WHERE r.id=$1 AND r.status IN ('running','waiting')`,
+            [idSchema.parse(runId), stepId],
+          )
+        ).rows[0];
+        if (!row?.membership_id || !row.enabled) return null;
+        const authorized =
+          (await hasGrant(tx, row.membership_id, row.workflow_id, 'invoke')) &&
+          (row.sponsorship_id
+            ? row.sponsorship_id === row.current_sponsorship_id && row.membership_id === row.sponsor_membership_id
+            : /^(manual|event):/.test(row.request_key));
+        const stored = codingReceiptSchema.safeParse(row.output);
+        if (!authorized || !stored.success || stored.data.jobId !== jobId || stored.data.result) return null;
+        return {
+          membershipId: idSchema.parse(row.membership_id),
+          userId: z.string().parse(row.user_id),
+          workflowName: z.string().parse(row.name),
+          job: stored.data.job,
+        };
+      },
+      'read',
+    );
+  }
+  async function recordCodingResult(
+    workspaceId: string,
+    runId: string,
+    stepId: string,
+    jobId: string,
+    value: CodingStepResult,
+  ) {
+    const result = codingStepResultSchema.parse(value);
+    return wakeAfter(workspaceId, async (tx, woken) => {
+      const updated = await tx.client.query(
+        `UPDATE ${table(tx, 'tf_workflow_steps')} SET output=output||jsonb_build_object('result',$4::jsonb) WHERE run_id=$1 AND step_id=$2 AND status='waiting' AND output->>'jobId'=$3 AND NOT output ? 'result'`,
+        [idSchema.parse(runId), stepId, jobId, JSON.stringify(result)],
+      );
+      if (updated.rowCount) woken.add(idSchema.parse(runId));
+      return (updated.rowCount ?? 0) > 0;
+    });
+  }
+
+  return {
+    advance,
+    codingJob,
+    recordCodingResult,
+  };
+}
