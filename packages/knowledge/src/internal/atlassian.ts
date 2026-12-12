@@ -511,7 +511,7 @@ export function createAtlassianKnowledge({
         });
         return { s, binding, fences };
       },
-      true,
+      false,
     );
     if (!captured.fences.length) return { visible: 0, denied: 0 };
     let observed;
@@ -525,7 +525,7 @@ export function createAtlassianKnowledge({
       );
     } catch (error) {
       if (credentialDenied(error) || (error instanceof AtlassianCorpusError && itemGone.includes(error.code)))
-        await transaction(workspaceId, 'write', async tx =>
+        await transaction(workspaceId, 'read', async tx =>
           invalidate(tx, sourceId, {
             nativeIds: captured.fences.map(f => f.native_id),
             membershipId: actor.membershipId,
@@ -584,7 +584,7 @@ export function createAtlassianKnowledge({
         if (advanced.length) await project(tx, sourceId, advanced, human.membershipId);
         return { visible: advanced.length, denied: captured.fences.length - advanced.length };
       },
-      true,
+      false,
     );
   }
   async function renew(
@@ -641,19 +641,19 @@ export function createAtlassianKnowledge({
     return result;
   }
   function due(workspaceId: string): Promise<AtlassianKnowledgeWork[]> {
-    return dueSources(workspaceId, { mode: 'write', states: ['active', 'paused'] });
+    return dueSources(workspaceId, { mode: 'read', states: ['active', 'paused'] });
   }
   async function fenced<T>(
     work: AtlassianKnowledgeWork,
     token: string,
     operation: (tx: Tx, s: Source, actor: HumanActor) => Promise<T>,
   ) {
-    return transaction(work.workspaceId, 'write', async tx => {
-      const s = await source(tx, work.sourceId);
+    return transaction(work.workspaceId, 'read', async tx => {
       const owned = await tx.client.query(
-        `SELECT 1 FROM ${table(tx, 'atlassian_sources')} WHERE source_id=$1 AND generation=$2 AND lease_token=$3 AND lease_until>clock_timestamp()`,
+        `SELECT 1 FROM ${table(tx, 'atlassian_sources')} WHERE source_id=$1 AND generation=$2 AND lease_token=$3 AND lease_until>clock_timestamp() FOR NO KEY UPDATE`,
         [work.sourceId, work.generation, token],
       );
+      const s = await source(tx, work.sourceId);
       if (!owned.rowCount || s.state !== 'active') throw new KnowledgeError('superseded');
       const actor: HumanActor = { kind: 'human', membershipId: s.owner_membership_id, userId: s.owner_user_id };
       await currentMember(tx, actor);
@@ -939,16 +939,16 @@ export function createAtlassianKnowledge({
     denyMcpEgress();
     const work = atlassianKnowledgeWorkSchema.parse(value);
     const token = randomUUID();
-    const claim = await transaction(work.workspaceId, 'write', async tx => {
+    const claim = await transaction(work.workspaceId, 'read', async tx => {
       const s = await source(tx, work.sourceId);
       if (s.generation !== work.generation || !['active', 'paused'].includes(s.state)) return 'stale' as const;
       if (s.lease_token) return 'busy' as const;
       if (s.next_attempt_at.getTime() > clock.now()) return 'busy' as const;
-      await tx.client.query(
-        `UPDATE ${table(tx, 'atlassian_sources')} SET lease_token=$2,lease_until=clock_timestamp()+interval '15 minutes',sync_state=CASE WHEN $3 THEN sync_state ELSE 'syncing' END WHERE source_id=$1`,
-        [s.source_id, token, s.state === 'paused'],
+      const claimed = await tx.client.query(
+        `UPDATE ${table(tx, 'atlassian_sources')} SET lease_token=$2,lease_until=clock_timestamp()+interval '15 minutes',sync_state=CASE WHEN $3 THEN sync_state ELSE 'syncing' END WHERE source_id=$1 AND generation=$4 AND lease_token IS NULL`,
+        [s.source_id, token, s.state === 'paused', work.generation],
       );
-      return s;
+      return claimed.rowCount ? s : ('busy' as const);
     });
     if (typeof claim === 'string') return { disposition: claim };
     if (claim.state === 'paused') {
@@ -957,7 +957,7 @@ export function createAtlassianKnowledge({
         const result = await renew(work.workspaceId, claim.owner_user_id, claim.source_id, 100, true, permissionAfter);
         permissionAfter = result.after;
       } finally {
-        await transaction(work.workspaceId, 'write', tx =>
+        await transaction(work.workspaceId, 'read', tx =>
           tx.client.query(
             `UPDATE ${table(tx, 'atlassian_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,next_attempt_at=clock_timestamp()+interval '1 minute',cursor=jsonb_set(cursor,'{permissionAfter}',$4::jsonb) WHERE source_id=$1 AND generation=$2 AND lease_token=$3`,
             [work.sourceId, work.generation, token, JSON.stringify(permissionAfter)],
@@ -1088,7 +1088,7 @@ export function createAtlassianKnowledge({
       });
       return { disposition: 'retry' };
     } catch (error) {
-      return transaction(work.workspaceId, 'write', async tx => {
+      return transaction(work.workspaceId, 'read', async tx => {
         const current = await source(tx, work.sourceId);
         if (current.generation !== work.generation || current.lease_token !== token)
           return { disposition: 'stale' as const };
@@ -1100,21 +1100,24 @@ export function createAtlassianKnowledge({
               : error instanceof AccessDenied
                 ? 'not-linked'
                 : 'provider';
-        if (credentialDenied(error) || error instanceof AccessDenied)
-          await tx.client.query(`UPDATE ${table(tx, 'sources')} SET access_epoch=access_epoch+1 WHERE id=$1`, [
-            work.sourceId,
-          ]);
         const invalidCursor = failure === 'invalid-cursor';
-        await tx.client.query(
-          `UPDATE ${table(tx, 'atlassian_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='failed',failure=$2,next_attempt_at=clock_timestamp()+$3::double precision*interval '1 millisecond',cursor=CASE WHEN $4 THEN $5::jsonb ELSE cursor END,reconciliation=reconciliation+CASE WHEN $4 THEN 1 ELSE 0 END WHERE source_id=$1`,
+        const updated = await tx.client.query(
+          `UPDATE ${table(tx, 'atlassian_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='failed',failure=$2,next_attempt_at=clock_timestamp()+$3::double precision*interval '1 millisecond',cursor=CASE WHEN $4 THEN $5::jsonb ELSE cursor END,reconciliation=reconciliation+CASE WHEN $4 THEN 1 ELSE 0 END WHERE source_id=$1 AND generation=$6 AND lease_token=$7`,
           [
             work.sourceId,
             failure,
             Math.max(30000, error instanceof AtlassianCorpusError ? (error.retryAfterMs ?? 0) : 0),
             invalidCursor,
             initialCursor(),
+            work.generation,
+            token,
           ],
         );
+        if (!updated.rowCount) return { disposition: 'stale' as const };
+        if (credentialDenied(error) || error instanceof AccessDenied)
+          await tx.client.query(`UPDATE ${table(tx, 'sources')} SET access_epoch=access_epoch+1 WHERE id=$1`, [
+            work.sourceId,
+          ]);
         return { disposition: 'retry' as const };
       });
     }

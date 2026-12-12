@@ -431,11 +431,25 @@ export function createDefaultKnowledge({
   }
 
   async function due(workspaceId: string): Promise<DefaultKnowledgeWork[]> {
-    return transaction(workspaceId, 'write', async tx => {
+    return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async tx => {
       if (!(await installed(tx))) return [];
-      await tx.client.query(
-        `UPDATE ${table(tx, 'default_intents')} SET generation=generation+1,lease_token=NULL,lease_until=NULL WHERE lease_until<=clock_timestamp()`,
+      const at = now();
+      const check = z.object({ expired: z.boolean(), ready: z.boolean() }).parse(
+        (
+          await tx.client.query(
+            `SELECT
+                EXISTS (SELECT 1 FROM ${table(tx, 'default_intents')} WHERE lease_until<=clock_timestamp()) AS expired,
+                EXISTS (SELECT 1 FROM ${table(tx, 'default_intents')} i JOIN ${qualified(tx.schema, 'tf_memberships')} m ON m.id=i.membership_id AND m.removed_at IS NULL WHERE i.state='active' AND i.lease_token IS NULL AND i.next_attempt_at<=$1) AS ready`,
+            [at],
+          )
+        ).rows[0],
       );
+      if (!check.expired && !check.ready) return [];
+      await lockAuthorization(tx, 'read');
+      if (check.expired)
+        await tx.client.query(
+          `UPDATE ${table(tx, 'default_intents')} SET generation=generation+1,lease_token=NULL,lease_until=NULL WHERE lease_until<=clock_timestamp()`,
+        );
       return z
         .array(z.object({ id: uuidSchema, generation: z.coerce.number().int() }))
         .parse(
@@ -443,7 +457,7 @@ export function createDefaultKnowledge({
             await tx.client.query(
               `SELECT i.id,i.generation FROM ${table(tx, 'default_intents')} i JOIN ${qualified(tx.schema, 'tf_memberships')} m ON m.id=i.membership_id AND m.removed_at IS NULL
         WHERE i.state='active' AND i.lease_token IS NULL AND i.next_attempt_at<=$1 ORDER BY i.next_attempt_at,i.id LIMIT 20`,
-              [now()],
+              [at],
             )
           ).rows,
         )
@@ -452,10 +466,13 @@ export function createDefaultKnowledge({
   }
 
   async function fenced<T>(work: DefaultKnowledgeWork, token: string, operation: (tx: Tx, i: Intent) => Promise<T>) {
-    return transaction(work.workspaceId, 'write', async tx => {
+    return transaction(work.workspaceId, 'read', async tx => {
+      const owned = await tx.client.query(
+        `SELECT 1 FROM ${table(tx, 'default_intents')} WHERE id=$1 AND generation=$2 AND lease_token=$3 AND state='active' FOR NO KEY UPDATE`,
+        [work.intentId, work.generation, token],
+      );
+      if (!owned.rowCount) throw new KnowledgeError('superseded');
       const i = await intent(tx, work.intentId);
-      if (i.generation !== work.generation || i.lease_token !== token || i.state !== 'active')
-        throw new KnowledgeError('superseded');
       await currentMember(tx, { kind: 'human', membershipId: i.membership_id, userId: i.user_id });
       return operation(tx, i);
     });
@@ -600,7 +617,7 @@ export function createDefaultKnowledge({
     denyMcpEgress();
     const work = defaultKnowledgeWorkSchema.parse(value);
     const token = randomUUID();
-    const claim = await transaction(work.workspaceId, 'write', async tx => {
+    const claim = await transaction(work.workspaceId, 'read', async tx => {
       const i = await intent(tx, work.intentId);
       if (i.generation !== work.generation || i.state !== 'active') return 'stale' as const;
       if (i.lease_token || i.next_attempt_at.getTime() > now().getTime()) return 'busy' as const;
@@ -609,7 +626,7 @@ export function createDefaultKnowledge({
     if (typeof claim === 'string') return { disposition: claim };
     const leased = await transaction(
       work.workspaceId,
-      'write',
+      'read',
       async tx =>
         (
           await tx.client.query(
@@ -724,7 +741,7 @@ export function createDefaultKnowledge({
     } catch (error) {
       if (error instanceof KnowledgeError && error.code === 'superseded') return { disposition: 'stale' };
       const code = failureCode(error);
-      return transaction(work.workspaceId, 'write', async tx => {
+      return transaction(work.workspaceId, 'read', async tx => {
         const current = await intent(tx, work.intentId);
         if (current.generation !== work.generation || current.lease_token !== token)
           return { disposition: 'stale' as const };
@@ -733,11 +750,11 @@ export function createDefaultKnowledge({
           retryAfter(error),
           Math.min(3_600_000, 30_000 * 2 ** Math.min(current.attempts, 7)),
         );
-        await tx.client.query(
-          `UPDATE ${table(tx, 'default_intents')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='failed',failure=$2,attempts=attempts+1,next_attempt_at=$3::timestamptz+$4::double precision*interval '1 millisecond' WHERE id=$1`,
-          [work.intentId, code === 'quota' ? 'quota' : code, now(), backoff],
+        const updated = await tx.client.query(
+          `UPDATE ${table(tx, 'default_intents')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='failed',failure=$2,attempts=attempts+1,next_attempt_at=$3::timestamptz+$4::double precision*interval '1 millisecond' WHERE id=$1 AND generation=$5 AND lease_token=$6`,
+          [work.intentId, code === 'quota' ? 'quota' : code, now(), backoff, work.generation, token],
         );
-        return { disposition: 'retry' as const };
+        return { disposition: updated.rowCount ? ('retry' as const) : ('stale' as const) };
       });
     }
   }
