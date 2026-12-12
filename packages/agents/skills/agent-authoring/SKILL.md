@@ -77,7 +77,7 @@ The cases appear on the card. They are not saved with the agent; after saving, t
 
 ## 4. Hand over for review
 
-Follow the `agents.draft` result. For a workspace-policy save, link to the inactive agent and explain what still needs activation; do not ask the person to create it again. Only ask them to review Basics, Skills, Access and Triggers if the tool actually returned a pending card.
+Follow the `agents.draft` result. For a workspace-policy save, follow its instruction: link to the agent without asking the person to save or create it again, and explain what still needs activation only when it is inactive. Only ask them to review Basics, Skills, Access and Triggers if the tool actually returned a pending card.
 
 Explain what happens next, so that nobody assumes the agent is already running:
 

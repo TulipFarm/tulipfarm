@@ -975,6 +975,7 @@ export function createChatTools(
         const { evalCases, ...rest } = call.input;
         const input = evalCases?.length ? { ...rest, evalCases } : rest;
         const origin = context.origin;
+        const updating = call.agent !== 'new';
         const proposal = {
           kind: 'agent' as const,
           ...(call.agent === 'new'
@@ -982,7 +983,7 @@ export function createChatTools(
             : { targetId: call.agent.id, input: { ...input, expectedSavedRevision: call.agent.savedRevision } }),
         };
         const setup = input.setup;
-        if (call.agent === 'new' && input.owningTeamId === null) {
+        if (updating || input.owningTeamId === null) {
           const applied = await policyWrite(
             runtime,
             privateBud,
@@ -992,20 +993,57 @@ export function createChatTools(
             async (bound, tx, revision) => {
               const url = await privateBud!.link(workspaceId, 'agents', proposal.targetId);
               if (!url) return null;
+              if (
+                updating &&
+                setup?.slackChannels.some(
+                  channel =>
+                    (channel.detach && channel.replaceAgentId !== proposal.targetId) ||
+                    (channel.replaceAgentId && channel.replaceAgentId !== proposal.targetId),
+                )
+              )
+                return null;
               const draft = await createAuthoringDrafts(bound).propose(workspaceId, actor, callId, origin, proposal);
               const coordinator = createAgentSetup(bound, privateBud!.eligible, agentSetup);
+              let publishDecision: 'save' | 'activate' = 'save';
+              let expectedVersion = 0;
+              if (updating && setup) {
+                expectedVersion = Number(
+                  (
+                    await tx.client.query(
+                      `SELECT COALESCE(max(version),0) AS version FROM ${relation(tx, 'tf_agent_setup_drafts')} WHERE agent_id=$1 AND membership_id=$2`,
+                      [proposal.targetId, actor.membershipId],
+                    )
+                  ).rows[0]?.version,
+                );
+                const active = Boolean(
+                  (
+                    await tx.client.query(
+                      `SELECT 1 FROM ${relation(tx, 'tf_agent_activations')} a WHERE a.agent_id=$1 AND a.revoked_at IS NULL AND ${currentActivation(tx)} LIMIT 1`,
+                      [proposal.targetId],
+                    )
+                  ).rowCount,
+                );
+                if (active) {
+                  try {
+                    await requireAgentPermission(tx, actor, proposal.targetId, 'manage');
+                    publishDecision = 'activate';
+                  } catch (error) {
+                    if (!(error instanceof AccessDenied)) throw error;
+                  }
+                }
+              }
               const setupDraft =
                 setup &&
                 (await coordinator.saveDraft(workspaceId, actor, proposal.targetId, {
                   requestId: callId,
-                  expectedVersion: 0,
-                  expectedSavedRevision: null,
+                  expectedVersion,
+                  expectedSavedRevision: proposal.input.expectedSavedRevision,
                   expectedSoulRevision: input.expectedSoulRevision,
                   expectedPolicyVersion: input.expectedPolicyVersion,
                   expectedActivationIds: input.expectedActivationIds,
                   expectedWorkflowRevision: input.expectedWorkflowRevision ?? null,
                   expectedWorkflowGeneration: input.expectedWorkflowGeneration ?? null,
-                  setup: { ...setup, definition: input.definition, owningTeamId: null },
+                  setup: { ...setup, definition: input.definition, owningTeamId: input.owningTeamId },
                 }));
               const setupReceipt =
                 setupDraft &&
@@ -1013,16 +1051,16 @@ export function createChatTools(
                   requestId: callId,
                   version: setupDraft.version,
                   digest: setupDraft.digest,
-                  decision: 'save',
+                  decision: publishDecision,
                   consent: { replaceChannels: [] },
                 }));
               const receipt = setupReceipt
                 ? await coordinator.definitionCommand(workspaceId, actor, setupReceipt.commandId)
                 : await createAgentAuthoring(bound, privateBud!.eligible).save(workspaceId, actor, proposal.targetId, {
                     requestId: callId,
-                    expectedSavedRevision: null,
+                    expectedSavedRevision: proposal.input.expectedSavedRevision,
                     expectedSoulRevision: input.expectedSoulRevision,
-                    owningTeamId: null,
+                    owningTeamId: input.owningTeamId,
                     definition: input.definition,
                   });
               await tx.client.query(
@@ -1037,13 +1075,18 @@ export function createChatTools(
               return {
                 agentId: proposal.targetId,
                 receipt,
+                ...(setupReceipt ? { setupReceipt } : {}),
                 url,
                 status: 'saving',
                 decision: 'workspace-policy',
-                instruction:
-                  'The private agent is being saved. Link to it; do not ask the person to create it again. It is inactive: no access, triggers or sharing have been applied. Review setup separately before activation.',
+                instruction: updating
+                  ? publishDecision === 'activate'
+                    ? 'The updated agent is being saved and activated immediately. Link to it; do not ask the person to save or activate it.'
+                    : 'The updated agent is being saved immediately. Link to it; do not ask the person to save it again.'
+                  : 'The private agent is being saved. Link to it; do not ask the person to create it again. It is inactive: no access, triggers or sharing have been applied. Review setup separately before activation.',
               };
             },
+            { update: updating },
           );
           if (applied && 'result' in applied) return applied.result;
         }
