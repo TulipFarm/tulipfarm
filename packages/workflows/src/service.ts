@@ -424,6 +424,19 @@ const workflowWaitingOutputSchema = z
   })
   .loose();
 
+export class StoredWorkflowDataError extends Error {
+  constructor(cause: z.ZodError) {
+    super('Stored workflow record did not match expected schema', { cause });
+    this.name = 'StoredWorkflowDataError';
+  }
+}
+
+function parseStored<T>(schema: z.ZodType<T>, value: unknown): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new StoredWorkflowDataError(parsed.error);
+  return parsed.data;
+}
+
 export function createWorkflows(
   runtime: WorkflowRuntime,
   options: ProviderOptions & {
@@ -2259,14 +2272,11 @@ export function createWorkflows(
       )
     ).rows;
     const withheldFrom = await unreadableAgentResult(tx, actor, rows);
-    return receiptSchema
-      .array()
-      .parse(rows)
-      .map(step =>
-        withheldFrom === null || step.ordinal < withheldFrom
-          ? step
-          : { ...step, output: step.status === 'completed' ? withheldOutput : step.output, prompt: null },
-      );
+    return parseStored(receiptSchema.array(), rows).map(step =>
+      withheldFrom === null || step.ordinal < withheldFrom
+        ? step
+        : { ...step, output: step.status === 'completed' ? withheldOutput : step.output, prompt: null },
+    );
   }
   async function runDetail(workspaceId: string, user: string, id: string, runId: string) {
     return memberTransaction(
@@ -2282,8 +2292,8 @@ export function createWorkflows(
           )
         ).rows[0];
         await requireDefinitionProvenance(tx, actor, id, row.revision);
-        return runDetailSchema.parse({
-          run: { ...runSchema.parse(row), steps: await runReceipts(tx, actor, runId) },
+        return parseStored(runDetailSchema, {
+          run: { ...parseStored(runSchema, row), steps: await runReceipts(tx, actor, runId) },
           definition: row.definition,
           actor: await person(tx, row.membership_id),
           canManage: await hasGrant(tx, actor.membershipId, id, 'manage'),
@@ -2326,9 +2336,11 @@ export function createWorkflows(
           ? await runs([query.status], runHistoryPageSize + 1)
           : await runs(finished, runHistoryPageSize + 1, actionableSkips);
         const nextCursor =
-          page.length > runHistoryPageSize ? runHistoryCursorSchema.parse(page[runHistoryPageSize - 1].cursor) : null;
+          page.length > runHistoryPageSize
+            ? parseStored(runHistoryCursorSchema, page[runHistoryPageSize - 1].cursor)
+            : null;
         const result = [];
-        for (const run of runSchema.array().parse([...pinned, ...page.slice(0, runHistoryPageSize)])) {
+        for (const run of parseStored(runSchema.array(), [...pinned, ...page.slice(0, runHistoryPageSize)])) {
           try {
             await requireRunAccess(tx, actor.membershipId, id, run.id, false);
           } catch (error) {

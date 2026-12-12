@@ -1440,6 +1440,7 @@ const runSourceLabel = {
   gmail: 'Started by Gmail message',
   record: 'Started by record date',
   row: 'Started by row change',
+  retry: 'Retried from failed run',
 } as const;
 const formatTime = (value: string) => formatWorkflowTime(value);
 function formatDuration(startedAt: string, finishedAt: string) {
