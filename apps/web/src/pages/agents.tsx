@@ -437,12 +437,15 @@ function NewAgentBuilder({
 }
 export function AgentDetailPage() {
   const { workspace } = workspaceRoute.useRouteContext();
-  const { agentId } = agentDetailRoute.useParams();
-  const legacyTab = agentDetailRoute.useSearch({ select: search => search.tab });
+  const detailParams = agentDetailRoute.useParams({ shouldThrow: false });
+  const chatParams = agentChatRoute.useParams({ shouldThrow: false });
+  const agentId = chatParams?.agentId ?? detailParams?.agentId ?? '';
+  const chatId = chatParams?.chatId;
+  const legacyTab = agentDetailRoute.useSearch({ shouldThrow: false })?.tab;
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (!legacyTab || legacyTab === 'overview') return;
+    if (chatId || !legacyTab || legacyTab === 'overview') return;
     const mapped = normalizeEditTab(legacyTab);
     void navigate({
       to: '/$workspaceSlug/agents/$agentId/edit',
@@ -450,16 +453,8 @@ export function AgentDetailPage() {
       search: { tab: mapped.tab, sub: mapped.sub },
       replace: true,
     });
-  }, [legacyTab, navigate, workspace.slug, agentId]);
+  }, [chatId, legacyTab, navigate, workspace.slug, agentId]);
 
-  return (
-    <AgentChatHome key={`${workspace.id}/${agentId}`} workspaceId={workspace.id} slug={workspace.slug} id={agentId} />
-  );
-}
-
-export function AgentChatPage() {
-  const { workspace } = workspaceRoute.useRouteContext();
-  const { agentId, chatId } = agentChatRoute.useParams();
   return (
     <AgentChatHome
       key={`${workspace.id}/${agentId}`}
