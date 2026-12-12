@@ -197,7 +197,7 @@ export function registerStorageComposition(
   registerSystemPackages(app, { auth: dependencies.auth, service: services.systemPackages });
   const mcp = workspaceMcpApi(app, runtime, confirmation.resolveConfirmationCredential, temporal, dependencies.pool);
   registerWorkspaceMcp(app, dependencies.auth, mcp, wakeTaskAction);
-  registerSecrets(app, dependencies.auth, secretsServices(runtime), wakeTask);
+  registerSecrets(app, dependencies.auth, secretsServices(runtime), wakeTask, replies.sent);
   const github = githubAccounts(runtime);
   if (github) {
     const batchOptions = {

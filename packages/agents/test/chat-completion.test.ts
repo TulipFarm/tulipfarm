@@ -3515,6 +3515,46 @@ for (const mode of ['forced-write', 'wrong-id', 'fallback'])
       );
   });
 
+test('browser.handoff waiting-for-person skips the model completion check', async t => {
+  const outcomes = checkOutcomes(t);
+  let checks = 0;
+  let replies = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (isCompletionRequest(body)) {
+      checks++;
+      return Response.json(selectReply('azure', verdict()));
+    }
+    replies++;
+    return replies === 1
+      ? Response.json(
+          nativeReply('azure', {
+            calls: [use('browser.handoff', { reason: 'Sign in to GitHub in the browser panel.' })],
+          }),
+        )
+      : stream(nativeReply('azure', { text: 'Please sign in to GitHub in the browser panel and reply when done.' }));
+  });
+  const result = await inferWithTools(
+    nativeRoutes.azure,
+    [{ role: 'user', text: 'Help me set up a GitHub token in the browser.' }],
+    async call => {
+      assert.equal(call.tool, 'browser.handoff');
+      return {
+        status: 'waiting-for-person',
+        instruction:
+          'The browser panel now asks the member to do this. End your reply now: say what they need to do and that you will continue when they reply.',
+      };
+    },
+    undefined,
+    false,
+    null,
+    { browser: true },
+  );
+  assert.equal(result.text, 'Please sign in to GitHub in the browser panel and reply when done.');
+  assert.equal(checks, 0);
+  assert.deepEqual(outcomes, ['done']);
+});
+
 test('one completion-check error releases an informational table answer without extra reply rounds', async t => {
   const outcomes = checkOutcomes(t);
   const text = 'It tracks item names and amounts.';
