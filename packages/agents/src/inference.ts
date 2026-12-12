@@ -21,6 +21,7 @@ import { z } from 'zod';
 import { fitFileImportSelection, parseImportFile, TableImportError } from '@tulipfarm/tables/imports';
 import {
   byokWireProvider,
+  calculateUsageCost,
   estimateInputTokens,
   isByokProvider,
   modelApiSupported,
@@ -31,6 +32,7 @@ import {
   modelImageLimits,
   reasoningRequestFields,
   type ModelCapabilities,
+  type ResolvedModel,
 } from '@tulipfarm/config';
 import { withKnowledgeRetrieveGrant } from './knowledge-tool-contracts.ts';
 import {
@@ -338,6 +340,36 @@ export type InferenceUsage =
       cacheWrite5m: number;
       cacheWrite1h: number;
     };
+
+export function modelUsageQuote(
+  resolution: ResolvedModel,
+  maxInputTokens: number,
+  maxOutputTokens: number,
+  date = new Date().toISOString().slice(0, 10),
+) {
+  return {
+    modelId: resolution.modelId,
+    pricingRevision: resolution.pricingRevision,
+    rates: resolution.rates,
+    maxInputTokens: Math.min(maxInputTokens, resolution.route.maxInputTokens),
+    maxOutputTokens: Math.min(maxOutputTokens, resolution.route.maxOutputTokens),
+    date,
+  };
+}
+
+export function pricedInferenceUsage(resolution: ResolvedModel, usage: InferenceUsage, maxOutputTokens: number) {
+  if (usage.kind !== 'known') return null;
+  const { kind, ...counts } = usage;
+  try {
+    const cost = calculateUsageCost({
+      ...modelUsageQuote(resolution, resolution.route.maxInputTokens, maxOutputTokens),
+      usage: { kind, tokens: counts },
+    });
+    return cost.kind === 'known' ? cost.providerPicoUsd : null;
+  } catch {
+    return null;
+  }
+}
 
 type UsageReport = {
   usage(input: number, output: number): void;
