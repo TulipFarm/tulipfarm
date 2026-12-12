@@ -28,12 +28,30 @@ Build one operation, then connect the next to the same information. Agents propo
 
 <!-- TODO: 10-20s demo GIF: assign a task -> agent proposes an Invoices row change -> person approves -> row updates -->
 
-Run it locally (needs Docker; see [DEVELOPMENT.md](DEVELOPMENT.md) for prerequisites):
+## Run
+
+### Run from `npm`
+
+Install `Node.js` and `Docker`, then run:
 
 ```sh
-git clone https://github.com/TulipFarm/tulipfarm.git && cd tulipfarm
-pnpm install && pnpm dev
+npx @tulipfarm/cli web
 ```
+
+The command starts TulipFarm at `http://127.0.0.1:3080` by default, signs you in locally, and opens it in your default browser. On first run it can detect local provider API keys, GitHub Copilot (`gh`), and local model servers (Ollama / LM Studio) with your confirmation. Pass `--no-open` to start without opening a browser, or run `npx @tulipfarm/cli promote` later to switch to a team HTTPS domain. See [self-host/README.md](self-host/README.md).
+
+### Run from source
+
+To run from a repository checkout (needs Docker; see [DEVELOPMENT.md](DEVELOPMENT.md) for prerequisites):
+
+```sh
+git clone https://github.com/TulipFarm/tulipfarm.git
+cd tulipfarm
+pnpm install
+pnpm dev
+```
+
+`pnpm dev` starts PostgreSQL, Temporal, object storage, and Keep via Docker Compose, then launches the API, worker, and web app.
 
 ---
 
@@ -113,6 +131,7 @@ A TypeScript monorepo using pnpm workspaces, Turborepo, and PostgreSQL with pgve
 | `apps/web`    | React web app                                      |
 | `apps/api`    | HTTP API                                           |
 | `apps/worker` | Temporal worker                                    |
+| `apps/cli`    | Local & self-host launcher CLI (`@tulipfarm/cli`)  |
 | `packages/`   | Shared domain packages                             |
 | `self-host/`  | Self-hosting files ([README](self-host/README.md)) |
 
