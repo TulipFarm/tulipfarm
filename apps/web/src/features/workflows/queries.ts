@@ -25,12 +25,23 @@ const githubRepositoryListSchema = z.array(
 );
 export type WorkflowGitHubRepository = z.infer<typeof githubRepositoryListSchema>[number];
 type RunHistoryPage = z.infer<typeof runHistoryPageSchema>;
-type RunHistory = { pages: RunHistoryPage[]; runs: RunHistoryPage['runs']; nextCursor: string | null };
+type RunHistory = {
+  pages: RunHistoryPage[];
+  runs: RunHistoryPage['runs'];
+  nextCursor: string | null;
+  totalCount: number | null;
+};
 
 function flattenRunPages(pages: RunHistoryPage[]): RunHistory {
   const runs = new Map<string, RunHistoryPage['runs'][number]>();
   for (const page of pages) for (const run of page.runs) runs.set(run.id, run);
-  return { pages, runs: [...runs.values()], nextCursor: pages.at(-1)?.nextCursor ?? null };
+  const rawTotal = pages[0]?.totalCount;
+  return {
+    pages,
+    runs: [...runs.values()],
+    nextCursor: pages.at(-1)?.nextCursor ?? null,
+    totalCount: typeof rawTotal === 'number' ? Math.max(rawTotal, runs.size) : null,
+  };
 }
 
 async function readRunPage(

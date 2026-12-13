@@ -1022,6 +1022,7 @@ export type RunHistoryQuery = z.infer<typeof runHistoryQuerySchema>;
 export const runHistoryPageSchema = z.object({
   runs: z.array(runSchema.extend({ steps: z.array(receiptSchema) })),
   nextCursor: runHistoryCursorSchema.nullable(),
+  totalCount: z.number().int().nonnegative().optional(),
 });
 export const definitionQuerySchema = z.strictObject({
   revision: z.union([z.enum(['saved', 'active']), idSchema]).default('saved'),

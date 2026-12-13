@@ -156,8 +156,8 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       page.on('pageerror', error => errors.push(String(error)));
       const shown = () =>
         page
-          .locator('article[id^="workflow-run-"]')
-          .evaluateAll(articles => articles.map(article => article.id.slice('workflow-run-'.length)));
+          .locator('tr[id^="workflow-run-"]')
+          .evaluateAll(rows => rows.map(row => row.id.slice('workflow-run-'.length)));
 
       await page.goto(`${origin}/history-proof/workflows`);
       await page.getByRole('link', { name: 'Nightly copy', exact: true }).click();
@@ -200,7 +200,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       );
 
       await choose(page, page.getByLabel('Show', { exact: true }), 'Cancelled');
-      await page.waitForFunction(() => document.querySelectorAll('article[id^="workflow-run-"]').length === 1);
+      await page.waitForFunction(() => document.querySelectorAll('tr[id^="workflow-run-"]').length === 1);
       assert.deepEqual(await shown(), [runIds[0]]);
       await choose(page, page.getByLabel('Show', { exact: true }), 'Failed');
       await page.getByText('No runs in your history for this workflow match these filters.', { exact: true }).waitFor();
@@ -342,6 +342,75 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         .filter({ hasText: /^Completed$/ })
         .waitFor();
       assert.equal(await agentArticle.getByRole('link', { name: 'Open agent task', exact: true }).count(), 0);
+
+      const failWorkflowId = randomUUID(),
+        failRevision = randomUUID();
+      await service.save(w.id, w.userId, failWorkflowId, {
+        revision: failRevision,
+        expectedRevision: null,
+        definition: {
+          version: 1,
+          name: 'Bulk retry proof',
+          triggers: [],
+          steps: [
+            { id: 'fail_step', kind: 'transform', fields: { v: { kind: 'input', path: ['missing', 'nested'] } } },
+          ],
+        },
+      });
+      await service.activate(w.id, w.userId, failWorkflowId, {
+        commandId: randomUUID(),
+        expectedGeneration: 1,
+        revision: failRevision,
+        enabled: true,
+      });
+      for (let n = 0; n < 52; n++) {
+        const shouldFail = n < 2 || (n >= 10 && n < 20);
+        const { runId } = await service.start(w.id, w.userId, failWorkflowId, {
+          requestId: randomUUID(),
+          input: shouldFail ? { n } : { n, missing: { nested: n } },
+        });
+        while ((await service.advance({ workspaceId: w.id, runId })).kind !== 'done');
+        if (shouldFail && (n + 1) % 2 === 0) {
+          const { runId: okId } = await service.start(w.id, w.userId, failWorkflowId, {
+            requestId: randomUUID(),
+            input: { n, missing: { nested: n } },
+          });
+          while ((await service.advance({ workspaceId: w.id, runId: okId })).kind !== 'done');
+        }
+      }
+      const firstAllPage = await service.history(w.id, w.userId, failWorkflowId);
+      assert.equal(firstAllPage.totalCount, 58);
+      assert.equal(firstAllPage.runs.length, 50);
+      assert.ok(firstAllPage.nextCursor);
+      const firstFailedPage = await service.history(w.id, w.userId, failWorkflowId, { status: 'failed' });
+      assert.equal(firstFailedPage.totalCount, 12);
+
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.goto(`${origin}/history-proof/workflows?workflow=${failWorkflowId}&view=runs`);
+      await choose(page, page.getByLabel('Show', { exact: true }), 'Failed');
+      await page.locator(`#workflow-run-${firstFailedPage.runs[0]!.id}`).waitFor();
+
+      await page
+        .locator(`#workflow-run-${firstFailedPage.runs[0]!.id}`)
+        .getByRole('button', { name: 'Retry', exact: true })
+        .click();
+      await page.getByText('Retry queued from the last completed step.', { exact: true }).waitFor();
+      assert.equal(
+        await page.getByLabel('Show', { exact: true }).getByText('Failed', { exact: true }).count(),
+        1,
+        'single retry keeps the Failed status filter active',
+      );
+
+      await choose(page, page.getByLabel('Show', { exact: true }), 'All runs');
+      await page.locator(`#workflow-run-${firstAllPage.runs[0]!.id}`).waitFor();
+      await page.getByRole('checkbox', { name: 'Select all rows', exact: true }).click();
+      await page.getByRole('button', { name: 'Select all 59 matching runs', exact: true }).click();
+      await page.getByText('All 59 matching runs selected', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Retry failed matching', exact: true }).click();
+      await page.getByText('Queued 12 retries from their last completed step.', { exact: true }).waitFor();
+      const queuedAfterBulk = await service.history(w.id, w.userId, failWorkflowId, { status: 'queued' });
+      assert.equal(queuedAfterBulk.totalCount, 13);
+
       assert.deepEqual(errors, []);
     } finally {
       try {

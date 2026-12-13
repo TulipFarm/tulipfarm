@@ -636,10 +636,11 @@ export function createWorkflowQueries(deps: {
       async tx => {
         const actor = await workflowMember(tx, user);
         await requireGrant(tx, actor.membershipId, id, 'read');
+        const visibleSql = `WITH visible AS (SELECT r.* FROM ${table(tx, 'tf_workflow_runs')} r WHERE workflow_id=$1 AND ((sponsorship_id IS NULL AND membership_id=$2 AND (request_key LIKE 'manual:%' OR request_key LIKE 'event:%')) OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_run_audience')} a WHERE a.run_id=r.id AND a.membership_id=$2)))`;
         const runs = async (statuses: readonly string[], limit: number | null, skips: readonly string[] = []) =>
           (
             await tx.client.query(
-              `WITH visible AS (SELECT r.* FROM ${table(tx, 'tf_workflow_runs')} r WHERE workflow_id=$1 AND ((sponsorship_id IS NULL AND membership_id=$2 AND (request_key LIKE 'manual:%' OR request_key LIKE 'event:%')) OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_run_audience')} a WHERE a.run_id=r.id AND a.membership_id=$2))) SELECT id,workflow_id AS "workflowId",revision,status,split_part(request_key,':',1) AS source,input,created_at::text AS "createdAt",${utcInstant('scheduled_for')} AS "scheduledFor",${utcInstant('started_at')} AS "startedAt",${utcInstant('finished_at')} AS "finishedAt",error,trigger_id AS "triggerId",fired_trigger_ids AS "firedTriggerIds",to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '~' || id AS cursor FROM visible WHERE (status=ANY($3::text[]) OR (status='skipped' AND error=ANY($8::text[]))) AND ($4::timestamptz IS NULL OR (created_at,id)<($4::timestamptz,$5::uuid)) AND ($7::text IS NULL OR $7=ANY(fired_trigger_ids)) ORDER BY created_at DESC,id DESC LIMIT $6`,
+              `${visibleSql} SELECT id,workflow_id AS "workflowId",revision,status,split_part(request_key,':',1) AS source,input,created_at::text AS "createdAt",${utcInstant('scheduled_for')} AS "scheduledFor",${utcInstant('started_at')} AS "startedAt",${utcInstant('finished_at')} AS "finishedAt",error,trigger_id AS "triggerId",fired_trigger_ids AS "firedTriggerIds",to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '~' || id AS cursor FROM visible WHERE (status=ANY($3::text[]) OR (status='skipped' AND error=ANY($8::text[]))) AND ($4::timestamptz IS NULL OR (created_at,id)<($4::timestamptz,$5::uuid)) AND ($7::text IS NULL OR $7=ANY(fired_trigger_ids)) ORDER BY created_at DESC,id DESC LIMIT $6`,
               [
                 id,
                 actor.membershipId,
@@ -655,6 +656,18 @@ export function createWorkflowQueries(deps: {
         const finished = statusSchema.options.filter(
           status => !unfinishedStatuses.some(live => live === status) && status !== 'skipped',
         );
+        let totalCount: number | undefined;
+        if (!query.before) {
+          const totalStatuses = query.status ? [query.status] : [...unfinishedStatuses, ...finished];
+          const totalSkips = query.status ? [] : actionableSkips;
+          const totalRow = (
+            await tx.client.query(
+              `${visibleSql} SELECT COUNT(*)::int AS total FROM visible WHERE (status=ANY($3::text[]) OR (status='skipped' AND error=ANY($5::text[]))) AND ($4::text IS NULL OR $4=ANY(fired_trigger_ids))`,
+              [id, actor.membershipId, totalStatuses, query.triggerId ?? null, totalSkips],
+            )
+          ).rows[0];
+          totalCount = Number(totalRow?.total ?? 0);
+        }
         const pinned = query.status || query.before ? [] : await runs(unfinishedStatuses, null);
         const page = query.status
           ? await runs([query.status], runHistoryPageSize + 1)
@@ -673,7 +686,7 @@ export function createWorkflowQueries(deps: {
           }
           result.push({ ...run, steps: await runReceipts(tx, actor, run.id) });
         }
-        return { runs: result, nextCursor };
+        return totalCount === undefined ? { runs: result, nextCursor } : { runs: result, nextCursor, totalCount };
       },
       'write',
     );
