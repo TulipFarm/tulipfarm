@@ -1,0 +1,77 @@
+import { MapIcon, TerminalIcon, WindowIcon } from '@tulipfarm/icons';
+import { conversationTurnModes, type ConversationTurnMode } from '@tulipfarm/conversations/turn-modes';
+
+export const chatModes = conversationTurnModes;
+export type ChatMode = ConversationTurnMode;
+export type ActiveChatMode = Exclude<ChatMode, 'normal'>;
+
+export type ActiveChatModeSpec = {
+  id: ActiveChatMode;
+  label: string;
+  description: string;
+  tooltip: string;
+  placeholder?: string;
+  slashKeywords: readonly [string, ...string[]];
+  slashDescription: string;
+  slashActiveDescription: string;
+  icon: typeof MapIcon;
+  tone: 'default' | 'info';
+  menuTone: 'info' | 'primary';
+};
+
+export const activeChatModeSpecs: Record<ActiveChatMode, ActiveChatModeSpec> = {
+  plan: {
+    id: 'plan',
+    label: 'Plan',
+    description: 'Proposes steps before it acts',
+    tooltip: 'Plan proposes steps before it acts. Select to change mode.',
+    slashKeywords: ['plan'],
+    slashDescription: 'Enter or leave plan mode',
+    slashActiveDescription: 'Active · Leave plan mode',
+    icon: MapIcon,
+    tone: 'info',
+    menuTone: 'info',
+  },
+  code: {
+    id: 'code',
+    label: 'Code',
+    description: 'Orchestrates a coding agent end to end',
+    tooltip: 'Code starts a coding agent session. Select to change mode.',
+    placeholder: 'Describe what to build, fix, or refactor…',
+    slashKeywords: ['code', 'coding'],
+    slashDescription: 'Enter or leave code mode',
+    slashActiveDescription: 'Active · Leave code mode',
+    icon: TerminalIcon,
+    tone: 'default',
+    menuTone: 'primary',
+  },
+  app: {
+    id: 'app',
+    label: 'App',
+    description: 'Builds a private or public TulipFarm app',
+    tooltip: 'App builds or updates a TulipFarm app. Select to change mode.',
+    placeholder: 'Describe what to build or change in this app…',
+    slashKeywords: ['app', 'apps'],
+    slashDescription: 'Enter or leave app mode',
+    slashActiveDescription: 'Active · Leave app mode',
+    icon: WindowIcon,
+    tone: 'default',
+    menuTone: 'primary',
+  },
+};
+
+export const activeChatModes: readonly ActiveChatModeSpec[] = Object.values(activeChatModeSpecs);
+
+export function isChatMode(value: string): value is ChatMode {
+  return (chatModes as readonly string[]).includes(value);
+}
+
+export function activeChatModeSpec(mode: ChatMode): ActiveChatModeSpec | null {
+  return mode === 'normal' ? null : activeChatModeSpecs[mode];
+}
+
+export function matchingActiveChatModes(filter: string): readonly ActiveChatModeSpec[] {
+  if (!filter) return activeChatModes;
+  const needle = filter.toLowerCase();
+  return activeChatModes.filter(spec => spec.slashKeywords.some(keyword => keyword.toLowerCase().startsWith(needle)));
+}

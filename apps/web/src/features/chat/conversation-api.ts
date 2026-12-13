@@ -16,6 +16,7 @@ import { draftViewSchema, draftOutcomeSchema, type draftDecisionSchema } from '@
 import type { CodeSessionStartInput } from '@tulipfarm/agents/code-session-contracts';
 import { chatDocumentSchema } from '@tulipfarm/conversations/rich-content';
 import { layoutActionResultSchema, type LayoutActionRequest } from '@tulipfarm/conversations/layout-contracts';
+import type { ConversationTurnMode } from '@tulipfarm/conversations/turn-modes';
 import {
   compactCommandPartSchema,
   compactionDetailSchema,
@@ -262,7 +263,7 @@ export type ConversationCommand =
       planConnectionId?: string;
       parts: ConversationPart[];
       timeZone?: string;
-      mode?: 'normal' | 'plan' | 'code' | 'app';
+      mode?: ConversationTurnMode;
       code?: CodeSessionStartInput;
       app?: {
         appId?: string;

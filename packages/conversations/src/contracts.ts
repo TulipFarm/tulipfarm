@@ -19,6 +19,7 @@ import { chatDocumentReferences, chatDocumentSchema, chatDocumentText } from './
 import { rowChangeSchema, rowViewSchema } from './row-view.ts';
 import { subagentCardSchema, subagentResultSchema } from './events.ts';
 import { layoutActionSchema, layoutSchema } from './layout-contracts.ts';
+import { conversationTurnModes } from './turn-modes.ts';
 
 const unicodeText = z
   .string()
@@ -106,7 +107,7 @@ export const sendMessageSchema = z.strictObject({
   messageId: uuidSchema,
   model: conversationModelSchema.optional(),
   planConnectionId: uuidSchema.optional(),
-  mode: z.enum(['normal', 'plan', 'code', 'app']).optional(),
+  mode: z.enum(conversationTurnModes).optional(),
   app: z
     .strictObject({
       appId: uuidSchema.optional(),

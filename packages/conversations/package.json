@@ -155,6 +155,10 @@
       "types": "./dist/turn-files.d.ts",
       "default": "./dist/turn-files.js"
     },
+    "./turn-modes": {
+      "types": "./dist/turn-modes.d.ts",
+      "default": "./dist/turn-modes.js"
+    },
     "./file-references": {
       "types": "./dist/file-references.d.ts",
       "default": "./dist/file-references.js"
