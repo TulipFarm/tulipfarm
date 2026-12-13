@@ -21,7 +21,14 @@ import {
   AlertDialogAction,
   AlertDialogCancel,
 } from '@tulipfarm/sprout/alert-dialog';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from '@tulipfarm/sprout/select';
 import { Status, type StatusState } from '@tulipfarm/sprout/status';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
@@ -984,12 +991,23 @@ function WorkflowPage({
                           onValueChange={value => filterRuns(value ? statusSchema.parse(value) : null, runTrigger)}
                         >
                           <SelectTrigger id="workflow-run-status" size="sm">
-                            <SelectValue>{runStatus ? runStatusLabel[runStatus] : 'All runs'}</SelectValue>
+                            <SelectValue>
+                              {runStatus ? (
+                                <>
+                                  <Status state={runMark[runStatus]} size="sm" aria-hidden="true" tooltip={false} />
+                                  {runStatusLabel[runStatus]}
+                                </>
+                              ) : (
+                                'All runs'
+                              )}
+                            </SelectValue>
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="">All runs</SelectItem>
+                            <SelectSeparator />
                             {statusSchema.options.map(status => (
                               <SelectItem key={status} value={status}>
+                                <Status state={runMark[status]} size="sm" aria-hidden="true" tooltip={false} />
                                 {runStatusLabel[status]}
                               </SelectItem>
                             ))}
