@@ -620,6 +620,13 @@ test('every lifecycle hook reaches its subscriber, and a failing subscriber is l
       activity: 'chat',
       providerPicoUsd: '1',
     },
+    'chat.message-sent': {
+      workspaceId: 'w',
+      conversationId: 'c',
+      userId: 'u',
+      sequence: 1,
+      prompt: 'Hello world',
+    },
   };
   await registerExtension(
     defineExtension({

@@ -30,6 +30,7 @@ import { mergeSources, sourceDependenciesSchema } from './results.ts';
 import { requireCredits, CreditsExhausted } from '@tulipfarm/workspace-storage/credits';
 import { pipelinedAll } from '@tulipfarm/workspace-storage/transaction-reads';
 import { recordFileUse } from '@tulipfarm/files';
+import { emitHook } from '@tulipfarm/extensions';
 import { observeChatDetail, trackEvent } from '@tulipfarm/observability';
 import {
   AccessDenied,
@@ -95,6 +96,7 @@ import {
   integrationCardSchema,
   ConversationConflict,
   createChatSchema,
+  extractPromptText,
   moveChatSchema,
   historyQuerySchema,
   initialTitle,
@@ -831,7 +833,19 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         }
         await notifyConversationChange(tx, { workspaceId, conversationId: chatId, turnId });
         recorded?.();
-        afterCommit(tx.client, () => trackEvent('message_sent', { userId: actor.userId, workspaceId }));
+        const prompt = extractPromptText(input.parts);
+        afterCommit(tx.client, () => {
+          trackEvent('message_sent', { userId: actor.userId, workspaceId });
+          if (prompt) {
+            void emitHook('chat.message-sent', {
+              workspaceId,
+              conversationId: chatId,
+              userId: actor.userId,
+              sequence: chat.nextSequence,
+              prompt,
+            });
+          }
+        });
         return {
           messageId: input.messageId,
           turnId,

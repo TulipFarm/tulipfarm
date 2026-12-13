@@ -222,6 +222,17 @@ export function shortenTitle(text: string) {
     }
   return `${cut.trimEnd()}…`;
 }
+export function extractPromptText(parts: readonly z.infer<typeof inputPartSchema>[], maxLength = 500): string {
+  const collapsed = parts
+    .flatMap(part => (part.kind === 'text' ? [part.text] : []))
+    .join('')
+    .replace(/\uFFFC/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  if (!collapsed) return '';
+  if (collapsed.length <= maxLength) return collapsed;
+  return `${collapsed.slice(0, maxLength - 1).trimEnd()}…`;
+}
 export function initialTitle(parts: readonly z.infer<typeof inputPartSchema>[], skillName = '') {
   const collapse = (value: string) =>
     value

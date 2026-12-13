@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   chatTitleSchema,
   displayPartSchema,
+  extractPromptText,
   initialTitle,
   sendMessageSchema,
   shortenTitle,
@@ -195,6 +196,20 @@ test('ordered exact text stays unchanged while titles collapse whitespace and pr
   assert.equal(initialTitle([{ kind: 'text', text: 'e\u0301'.repeat(50) }]), 'e\u0301'.repeat(50));
   assert.equal(initialTitle([{ kind: 'text', text: 'e\u0301'.repeat(51) }]), `${'e\u0301'.repeat(49)}…`);
   assert.equal(initialTitle([{ kind: 'text', text: ' \n ' }]), 'New chat');
+});
+
+test('extractPromptText collapses text parts, ignores non-text parts, and truncates long prompts', () => {
+  assert.equal(
+    extractPromptText([
+      { kind: 'text', text: '  Hello\n\tworld\uFFFC' },
+      { kind: 'file', fileId: randomUUID() },
+      { kind: 'text', text: '  again ' },
+    ]),
+    'Hello world again',
+  );
+  assert.equal(extractPromptText([{ kind: 'file', fileId: randomUUID() }]), '');
+  const long = extractPromptText([{ kind: 'text', text: 'a'.repeat(600) }], 20);
+  assert.equal(long, `${'a'.repeat(19)}…`);
 });
 
 test('a fallback title that is too long ends at the last whole word with an ellipsis', () => {

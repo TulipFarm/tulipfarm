@@ -229,6 +229,7 @@
     "@tulipfarm/content-budget": "workspace:*",
     "@tulipfarm/execution": "workspace:*",
     "@tulipfarm/execution-contract": "workspace:*",
+    "@tulipfarm/extensions": "workspace:*",
     "@tulipfarm/files": "workspace:*",
     "@tulipfarm/google-workspace": "workspace:*",
     "@tulipfarm/knowledge": "workspace:*",
@@ -246,7 +247,6 @@
     "zod": "4.6.6"
   },
   "devDependencies": {
-    "@tulipfarm/extensions": "workspace:*",
     "@tulipfarm/typescript-config": "workspace:*",
     "@types/node": "26.6.3"
   }

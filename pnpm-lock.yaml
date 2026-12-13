@@ -1152,6 +1152,9 @@ importers:
       '@tulipfarm/execution-contract':
         specifier: workspace:*
         version: link:../execution-contract
+      '@tulipfarm/extensions':
+        specifier: workspace:*
+        version: link:../extensions
       '@tulipfarm/files':
         specifier: workspace:*
         version: link:../files
@@ -1198,9 +1201,6 @@ importers:
         specifier: 4.6.6
         version: 4.6.6
     devDependencies:
-      '@tulipfarm/extensions':
-        specifier: workspace:*
-        version: link:../extensions
       '@tulipfarm/typescript-config':
         specifier: workspace:*
         version: link:../typescript-config

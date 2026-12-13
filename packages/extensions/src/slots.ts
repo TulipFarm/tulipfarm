@@ -179,6 +179,13 @@ export type HookEvents = {
     readonly activity: CreditActivity;
     readonly providerPicoUsd: string;
   };
+  'chat.message-sent': {
+    readonly workspaceId: string;
+    readonly conversationId: string;
+    readonly userId: string;
+    readonly sequence: number;
+    readonly prompt: string;
+  };
 };
 export type HookEvent = keyof HookEvents;
 export type HookSubscriber = { readonly [E in HookEvent]?: (payload: HookEvents[E]) => void | Promise<void> };
