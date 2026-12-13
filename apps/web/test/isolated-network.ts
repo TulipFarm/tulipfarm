@@ -1,9 +1,8 @@
 import { createConnection, createServer } from 'node:net';
 
-const socketPath = process.env.TULIPFARM_TEST_DATABASE_SOCKET;
-const port = Number(process.env.TULIPFARM_TEST_DATABASE_PORT);
-
-if (socketPath && port) {
+async function bridge(socketPath: string | undefined, portValue: string | undefined) {
+  const port = Number(portValue);
+  if (!socketPath || !port) return;
   const server = createServer(client => {
     const upstream = createConnection(socketPath);
     client.pipe(upstream).pipe(client);
@@ -16,3 +15,6 @@ if (socketPath && port) {
   });
   server.unref();
 }
+
+await bridge(process.env.TULIPFARM_TEST_DATABASE_SOCKET, process.env.TULIPFARM_TEST_DATABASE_PORT);
+await bridge(process.env.TULIPFARM_TEST_VALKEY_SOCKET, process.env.TULIPFARM_TEST_VALKEY_PORT);
