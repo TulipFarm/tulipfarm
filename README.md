@@ -8,6 +8,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-188038?labelColor=202326" alt="License: AGPL-3.0-only"></a>
   <a href="https://tulipfarm.ai"><img src="https://img.shields.io/badge/status-research%20preview-e8456b?labelColor=202326" alt="Status: research preview"></a>
   <a href="https://tulipfarm.ai/docs/"><img src="https://img.shields.io/badge/docs-tulipfarm.ai%2Fdocs-188038?labelColor=202326" alt="Docs"></a>
+  <a href="https://github.com/NipunaRanasinghe/awesome-ai-agents/blob/main/EMERGING.md"><img src="https://img.shields.io/badge/Emerging_in-Awesome_AI_Agents-0969da" alt="Emerging in Awesome AI Agents" /></a>
 </p>
 
 **[Try Cloud free: $50 in credits, no card](https://tulipfarm.ai)** · [Self-host](https://tulipfarm.ai/docs/self-hosting/) · [Docs](https://tulipfarm.ai/docs/) · [Community](https://www.reddit.com/r/TulipFarmAI/)
