@@ -161,9 +161,33 @@ export const githubRateLimited = (response: Response) =>
   (response.status === 403 &&
     (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after')));
 
-function status(response: Response) {
+const rateLimitMessage = /\b(?:secondary\s+rate\s+limit|rate\s+limit\s+exceeded|abuse\s+detection)\b/i;
+const rateLimitErrorBody = z.object({
+  message: z.string().optional(),
+  documentation_url: z.string().optional(),
+});
+async function isSecondaryRateLimit(response: Response) {
+  if (response.status !== 403 || !response.body) return false;
+  if (!response.headers.get('content-type')?.includes('json')) {
+    await response.body.cancel();
+    return false;
+  }
+  try {
+    const parsed = rateLimitErrorBody.safeParse(JSON.parse(utf8(await boundedBody(response, 4096))));
+    if (!parsed.success) return false;
+    return (
+      (parsed.data.message !== undefined && rateLimitMessage.test(parsed.data.message)) ||
+      (parsed.data.documentation_url !== undefined && /rate-limit/i.test(parsed.data.documentation_url))
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function status(response: Response) {
   if (response.status === 401) throw new GitHubCredentialRejected();
-  if (githubRateLimited(response)) throw new GitHubReadError('read-rate-limited');
+  if (githubRateLimited(response) || (await isSecondaryRateLimit(response)))
+    throw new GitHubReadError('read-rate-limited');
   if (response.status === 403 || response.status === 404) throw new GitHubReadError('read-forbidden');
   if (response.status === 422) throw new GitHubReadError('read-invalid');
   if (!response.ok) throw new GitHubReadError('read-unavailable');
@@ -260,7 +284,7 @@ export async function dispatchGitHubRead(input: {
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ query, variables }),
       });
-      status(response);
+      await status(response);
       return {
         transport: 'graphql' as const,
         data: checkedResult(parseGraphqlRead(await jsonBody(response), operation), token),
@@ -297,7 +321,7 @@ export async function dispatchGitHubRead(input: {
         });
         if (!response.ok) throw new GitHubReadError('read-unavailable');
       }
-      status(response);
+      await status(response);
       if (input.accessCheck) return accessChecked(response);
       return {
         transport: 'rest' as const,
@@ -306,7 +330,7 @@ export async function dispatchGitHubRead(input: {
     }
     if (definition.format === 'content') {
       const metadataResponse = await request(route);
-      status(metadataResponse);
+      await status(metadataResponse);
       if (input.accessCheck) return accessChecked(metadataResponse);
       const metadata = z
         .object({ type: z.literal('file'), size: z.number().int().nonnegative() })
@@ -321,7 +345,7 @@ export async function dispatchGitHubRead(input: {
           ? 'application/vnd.github.raw+json'
           : headers.Accept,
     );
-    status(response);
+    await status(response);
     let data: unknown;
     if (
       (definition.format === 'pull-checks' || definition.format === 'pull-status') &&
@@ -333,7 +357,7 @@ export async function dispatchGitHubRead(input: {
       const result = await request(
         `/repos/${encodeURIComponent(operation.owner)}/${encodeURIComponent(operation.repo)}/commits/${pull.head.sha}/${definition.format === 'pull-checks' ? 'check-runs' : 'status'}?per_page=${operation.perPage}&page=${operation.page}`,
       );
-      status(result);
+      await status(result);
       if (input.accessCheck) return accessChecked(result);
       data = { headSha: pull.head.sha, result: await jsonBody(result) };
     } else if (input.accessCheck) {

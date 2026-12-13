@@ -78,7 +78,7 @@ function spendReread(limits: { attempts: number }) {
   if (limits.attempts++ >= rereadsPerSource) throw new GitHubSourceUnavailable('github-unavailable');
 }
 
-const accessTargetConcurrency = 8;
+const accessTargetConcurrency = 4;
 
 async function verifyGitHubProof(
   source: PersonalSource,
@@ -199,6 +199,8 @@ async function verifyGitHubProof(
           }),
         );
         if (failure) throw failure.error;
+        if (proof.accessTargets.length > 0 && !proof.discussionIdentity)
+          return { transport: 'rest' as const, data: null };
       }
       return dispatchGitHubRead({
         operation: proof.operation,

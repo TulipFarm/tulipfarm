@@ -333,13 +333,20 @@ test('provider quota limits stay distinct from denied access and oversized evide
     { kind: 'repository.read', ...repo },
     { kind: 'discussion.read', ...repo, number: 1 },
   ]) {
-    for (const response of [
-      { status: 429 },
-      { status: 403, headers: { 'retry-after': '60' } },
-      { status: 403, headers: { 'x-ratelimit-remaining': '0' } },
-    ]) {
+    for (const [body, init] of [
+      [{}, { status: 429 }],
+      [{}, { status: 403, headers: { 'retry-after': '60' } }],
+      [{}, { status: 403, headers: { 'x-ratelimit-remaining': '0' } }],
+      [
+        {
+          message: 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.',
+          documentation_url: 'https://docs.github.com/rest/overview/resources-in-the-rest-api#secondary-rate-limits',
+        },
+        { status: 403, headers: { 'x-ratelimit-remaining': '4900' } },
+      ],
+    ] as const) {
       await assert.rejects(
-        dispatchGitHubRead({ operation, credential, fetcher: async () => Response.json({}, response) }),
+        dispatchGitHubRead({ operation, credential, fetcher: async () => Response.json(body, init) }),
         /read-rate-limited/,
       );
     }
