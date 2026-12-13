@@ -1112,6 +1112,16 @@ export const settings: readonly Setting[] = [
     selfHost: { section: 'temporal', example: 'temporal.example.com:7233', commented: true },
   },
   {
+    name: 'VALKEY_URL',
+    group: 'Runtime',
+    services: apiWorker,
+    requirement: 'optional',
+    secret: false,
+    default: 'redis://127.0.0.1:6379',
+    description:
+      'Valkey connection URL (`redis://host:port`) used for real-time conversation streaming, pub/sub event fanout, and ephemeral turn buffers.',
+  },
+  {
     name: 'TEMPORAL_TLS',
     group: 'Temporal',
     services: [...apps, 'render-worker', 'database'],

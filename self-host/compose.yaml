@@ -83,6 +83,8 @@ x-runtime: &runtime
   depends_on:
     setup:
       condition: service_completed_successfully
+    valkey:
+      condition: service_healthy
     # Skipped when the temporal profile is off (needs Compose 2.20 or later).
     temporal-namespace:
       condition: service_completed_successfully
@@ -116,6 +118,17 @@ services:
       - object-storage-data:/data
     healthcheck:
       test: ['CMD-SHELL', 'curl -fs http://localhost:9000/health || wget -qO- http://localhost:9000/health']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  valkey:
+    image: valkey/valkey:8.1-alpine
+    restart: unless-stopped
+    command:
+      ['valkey-server', '--save', '', '--appendonly', 'no', '--maxmemory', '64mb', '--maxmemory-policy', 'allkeys-lru']
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
       interval: 3s
       timeout: 3s
       retries: 20
@@ -250,6 +263,7 @@ services:
     volumes: [generated:/run/tulipfarm:ro]
     environment:
       <<: [*temporal-client, *models, *flags, *telemetry, *public-web]
+      VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379}
       TEMPORAL_UI_URL: ${TEMPORAL_UI_URL-http://temporal-ui:8080}
       BETTER_AUTH_URL: ${TULIPFARM_PUBLIC_URL:?Set TULIPFARM_PUBLIC_URL}
       WEB_ORIGIN: ${TULIPFARM_PUBLIC_URL}
@@ -282,6 +296,7 @@ services:
     volumes: [generated:/run/tulipfarm:ro]
     environment:
       <<: [*temporal-client, *models, *flags, *telemetry, *public-web]
+      VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379}
       BETTER_AUTH_URL: ${TULIPFARM_PUBLIC_URL:?Set TULIPFARM_PUBLIC_URL}
       API_CALL_PRIVATE_HOSTS: ${API_CALL_PRIVATE_HOSTS:-}
       TULIPFARM_ALLOW_PLAN_ONLY_MODELS: ${TULIPFARM_ALLOW_PLAN_ONLY_MODELS:-}

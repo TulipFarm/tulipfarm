@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { AuthorizationTransaction } from '@tulipfarm/access';
-import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, qualified, workspaceIdFromSchema } from '@tulipfarm/workspace-storage/runtime';
+import { deleteTurnStreamBuffer, getTurnStreamBuffer, turnStreamKey } from '@tulipfarm/workspace-storage/realtime';
 import { stoppedReplyVersion } from './event-publisher.ts';
 import { mergeSources, sourceDependenciesSchema } from './results.ts';
 
@@ -38,9 +39,27 @@ export async function keepStoppedReply(
   turn: { id: string; generation: number; epoch: number },
 ) {
   if (Number((tx as { commonVersion?: number }).commonVersion ?? 0) < stoppedReplyVersion) return null;
-  const stored = (
-    await tx.client.query(`SELECT streamed FROM ${table(tx, 'tf_conversation_turns')} WHERE id=$1`, [turn.id])
-  ).rows[0]?.streamed;
+  const workspaceId = workspaceIdFromSchema(tx.schema);
+  const bufferKey = workspaceId
+    ? turnStreamKey(workspaceId, conversationId, turn.id, turn.generation, turn.epoch)
+    : null;
+  let stored: unknown = null;
+  if (bufferKey) {
+    const raw = await getTurnStreamBuffer(bufferKey);
+    if (raw) {
+      try {
+        stored = JSON.parse(raw);
+      } catch {}
+    }
+    afterCommit(tx.client, () => {
+      void deleteTurnStreamBuffer(bufferKey);
+    });
+  }
+  if (stored === null) {
+    stored = (
+      await tx.client.query(`SELECT streamed FROM ${table(tx, 'tf_conversation_turns')} WHERE id=$1`, [turn.id])
+    ).rows[0]?.streamed;
+  }
   await tx.client.query(`UPDATE ${table(tx, 'tf_conversation_turns')} SET streamed=NULL WHERE id=$1`, [turn.id]);
   const streamed = streamedSchema.safeParse(stored).data;
   if (!streamed || streamed.generation !== turn.generation || streamed.epoch !== turn.epoch || !streamed.text.trim())

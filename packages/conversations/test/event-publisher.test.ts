@@ -8,6 +8,12 @@ import {
   notifyConversationTool,
   streamTextPayloads,
 } from '../src/event-publisher.ts';
+import {
+  createRealtimeSubscriber,
+  getTurnStreamBuffer,
+  resetInMemoryRealtimeForTests,
+  turnStreamKey,
+} from '@tulipfarm/workspace-storage/realtime';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
 const address = {
@@ -18,14 +24,27 @@ const identity = { turnId: '00000000-0000-4000-8000-000000000003', generation: 2
 const fence = { ...address, turnId: identity.turnId, generation: 2, epoch: 3 };
 const textUpdate = ({ kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update }) => update;
 
-test('transactional receipts publish distinct running and terminal lifecycle notifications without coalescing', async () => {
+async function collectNotifications(t) {
+  resetInMemoryRealtimeForTests();
   const sent = [];
+  const sub = await createRealtimeSubscriber();
+  await sub.subscribe([conversationEventChannel]);
+  sub.on('message', (channel, payload) => {
+    if (channel !== conversationEventChannel) return;
+    sent.push({ at: Date.now(), event: conversationNotificationSchema.parse(JSON.parse(payload)) });
+  });
+  t.after(async () => {
+    await sub.close();
+  });
+  return sent;
+}
+
+test('transactional receipts publish distinct running and terminal lifecycle notifications without coalescing', async t => {
+  const sent = await collectNotifications(t);
   const tx = {
     client: {
-      query: async (sql, values) => {
-        assert.equal(sql, 'SELECT pg_notify($1, $2)');
-        assert.equal(values[0], conversationEventChannel);
-        sent.push(conversationNotificationSchema.parse(JSON.parse(values[1])));
+      query: async () => {
+        assert.fail('realtime notifications should not execute SQL');
       },
     },
   };
@@ -38,8 +57,9 @@ test('transactional receipts publish distinct running and terminal lifecycle not
   };
   await notifyConversationTool(tx, { ...call, status: 'running' });
   await notifyConversationTool(tx, { ...call, status: 'completed' });
+  await delay(10);
   assert.deepEqual(
-    sent.map(event => [event.kind, event.id, event.status]),
+    sent.map(({ event }) => [event.kind, event.id, event.status]),
     [
       ['tool', call.id, 'running'],
       ['tool', call.id, 'completed'],
@@ -107,24 +127,16 @@ function recordingRuntime({ fail = () => false, hold = () => null } = {}) {
       const attempt = attempts++;
       const startedAt = Date.now();
       try {
-        const sent = [];
         await hold(attempt);
         await operation({
+          commonVersion: commonCompatibility.maximum,
+          schema: `"ws_${workspaceId}"`,
           client: {
-            query: async (sql, values) => {
-              assert.equal(sql, 'SELECT pg_notify($1, $2)');
-              assert.equal(values[0], conversationEventChannel);
-              sent.push(conversationNotificationSchema.parse(JSON.parse(values[1])));
-            },
+            query: async () => ({ rows: [] }),
           },
         });
         if (fail(attempt)) throw new Error('database unavailable');
-        transactions.push({
-          workspaceId,
-          range,
-          startedAt,
-          sent: sent.map(textUpdate).map(({ step, seq, text, reset }) => ({ step, seq, text, reset })),
-        });
+        transactions.push({ workspaceId, range, startedAt });
       } finally {
         open--;
       }
@@ -132,7 +144,8 @@ function recordingRuntime({ fail = () => false, hold = () => null } = {}) {
   };
 }
 
-test('publisher coalesces bursts, throttles, starts each step at seq 0, and flushes on close', async () => {
+test('publisher coalesces bursts, throttles, records first-text timing once, updates live buffer, and flushes on close', async t => {
+  const sent = await collectNotifications(t);
   const runtime = recordingRuntime();
   const publisher = createReplyTextPublisher(runtime, fence, 100);
   publisher.update(0, 'H');
@@ -141,7 +154,7 @@ test('publisher coalesces bursts, throttles, starts each step at seq 0, and flus
   publisher.update(0, 'Hel');
   publisher.update(0, 'Hello');
   await sleep(40);
-  assert.equal(runtime.transactions.length, 1, 'second publication waits for the interval');
+  assert.equal(sent.length, 1, 'second publication waits for the interval');
   await sleep(100);
   publisher.update(1, 'Done');
   publisher.update(1, 'Done.');
@@ -149,22 +162,30 @@ test('publisher coalesces bursts, throttles, starts each step at seq 0, and flus
   publisher.update(1, 'ignored after close');
   await sleep(150);
   assert.deepEqual(
-    runtime.transactions.map(({ sent }) => sent),
+    sent.map(({ event }) => {
+      const { step, seq, text, reset } = textUpdate(event);
+      return { step, seq, text, reset };
+    }),
     [
-      [{ step: 0, seq: 0, text: 'He', reset: true }],
-      [{ step: 0, seq: 1, text: 'Hello', reset: true }],
-      [{ step: 1, seq: 0, text: 'Done.', reset: true }],
+      { step: 0, seq: 0, text: 'He', reset: true },
+      { step: 0, seq: 1, text: 'Hello', reset: true },
+      { step: 1, seq: 0, text: 'Done.', reset: true },
     ],
   );
+  assert.equal(runtime.transactions.length, 1, 'Postgres is touched once for timing_first_text_at');
   assert.deepEqual(runtime.transactions[0].range, commonCompatibility);
   assert.equal(runtime.transactions[0].workspaceId, address.workspaceId);
-  assert.ok(
-    runtime.transactions[1].startedAt - runtime.transactions[0].startedAt >= 95,
-    'publications start at least one interval apart',
+  assert.ok(sent[1].at - sent[0].at >= 95, 'publications start at least one interval apart');
+  const buffered = JSON.parse(
+    await getTurnStreamBuffer(
+      turnStreamKey(address.workspaceId, address.conversationId, identity.turnId, identity.generation, identity.epoch),
+    ),
   );
+  assert.equal(buffered.text, 'Done.');
 });
 
-test('publisher keeps one transaction in flight', async () => {
+test('publisher keeps one transaction in flight', async t => {
+  const sent = await collectNotifications(t);
   const runtime = recordingRuntime({ hold: () => sleep(60) });
   const publisher = createReplyTextPublisher(runtime, fence, 5);
   for (let index = 1; index <= 10; index++) {
@@ -172,37 +193,38 @@ test('publisher keeps one transaction in flight', async () => {
     await sleep(15);
   }
   await publisher.close();
+  await sleep(10);
   assert.equal(runtime.concurrency(), 1);
-  assert.equal(runtime.transactions.at(-1).sent.at(-1).text, 'x'.repeat(10));
-  assert.ok(runtime.transactions.length < 10, 'updates during a publication coalesce');
+  assert.equal(sent.at(-1).event.text, 'x'.repeat(10));
+  assert.ok(sent.length < 10, 'updates during a publication coalesce');
 });
 
-test('publisher swallows failures and resets after an uncertain publication', async () => {
+test('publisher swallows first-text timing failures and continues streaming subsequent chunks', async t => {
+  const sent = await collectNotifications(t);
   const runtime = recordingRuntime({ fail: attempt => attempt === 0 });
   const publisher = createReplyTextPublisher(runtime, fence, 10);
   publisher.update(0, 'first');
   await sleep(30);
   publisher.update(0, 'first second');
   await publisher.close();
+  await sleep(10);
   assert.deepEqual(
-    runtime.transactions.map(({ sent }) => sent),
-    [[{ step: 0, seq: 1, text: 'first', reset: true }], [{ step: 0, seq: 2, text: 'first second', reset: true }]],
+    sent.map(({ event }) => {
+      const { step, seq, text, reset } = textUpdate(event);
+      return { step, seq, text, reset };
+    }),
+    [
+      { step: 0, seq: 1, text: 'first', reset: true },
+      { step: 0, seq: 2, text: 'first second', reset: true },
+    ],
   );
 });
 
-test('progress publishes each round in order, swallows failures, and stops after close', async () => {
-  const sent = [];
-  let attempts = 0;
+test('progress publishes each round in order and stops after close without touching Postgres', async t => {
+  const sent = await collectNotifications(t);
   const runtime = {
-    async transaction(_workspaceId, _range, operation) {
-      if (attempts++ === 1) throw new Error('database unavailable');
-      await operation({
-        client: {
-          query: async (_sql, values) => {
-            sent.push(conversationNotificationSchema.parse(JSON.parse(values[1])));
-          },
-        },
-      });
+    async transaction() {
+      assert.fail('progress should not open a Postgres transaction');
     },
   };
   const publisher = createReplyTextPublisher(runtime, fence, 10);
@@ -213,21 +235,35 @@ test('progress publishes each round in order, swallows failures, and stops after
   await publisher.close();
   publisher.progress({ step: 3, round: 4, status: 'thinking', toolRounds: 1 });
   await sleep(20);
-  assert.deepEqual(sent, [
-    { kind: 'progress', ...address, ...identity, step: 0, round: 1 },
-    {
-      kind: 'progress',
-      ...address,
-      ...identity,
-      step: 1,
-      round: 2,
-      status: 'tool',
-      toolRounds: 0,
-      seq: 1,
-      tool: 'x'.repeat(64),
-    },
-    { kind: 'progress', ...address, ...identity, step: 2, round: 3, status: 'done', toolRounds: 1, seq: 2 },
-  ]);
+  assert.deepEqual(
+    sent.map(({ event }) => event),
+    [
+      { kind: 'progress', ...address, ...identity, step: 0, round: 1 },
+      {
+        kind: 'progress',
+        ...address,
+        ...identity,
+        step: 1,
+        round: 2,
+        status: 'tool',
+        toolRounds: 0,
+        seq: 0,
+        tool: 'Knowledge',
+      },
+      {
+        kind: 'progress',
+        ...address,
+        ...identity,
+        step: 1,
+        round: 2,
+        status: 'tool',
+        toolRounds: 0,
+        seq: 1,
+        tool: 'x'.repeat(64),
+      },
+      { kind: 'progress', ...address, ...identity, step: 2, round: 3, status: 'done', toolRounds: 1, seq: 2 },
+    ],
+  );
 });
 
 test('close is bounded when the database hangs', async () => {
@@ -238,36 +274,30 @@ test('close is bounded when the database hangs', async () => {
   assert.ok(Date.now() - started < 500, 'close returns after its timeout');
 });
 
-test('change notifications carry a parseable changed payload', async () => {
-  const calls = [];
+test('change notifications carry a parseable changed payload', async t => {
+  const sent = await collectNotifications(t);
   await notifyConversationChange(
     {
       client: {
-        query: async (sql, values) => {
-          calls.push([sql, values[0], JSON.parse(values[1])]);
+        query: async () => {
+          assert.fail('change notifications should not execute SQL');
         },
       },
     },
     { ...address, turnId: identity.turnId, settled: true },
   );
-  assert.deepEqual(calls, [
-    [
-      'SELECT pg_notify($1, $2)',
-      'tf_conversation_events',
-      { kind: 'changed', ...address, turnId: identity.turnId, settled: true },
-    ],
-  ]);
+  await sleep(10);
+  assert.deepEqual(
+    sent.map(({ event }) => event),
+    [{ kind: 'changed', ...address, turnId: identity.turnId, settled: true }],
+  );
 });
 
-test('sub-agent cards coalesce per call, carry the reply fence, and flush on close', async () => {
-  const sent = [];
+test('sub-agent cards coalesce per call, carry the reply fence, and flush on close', async t => {
+  const sent = await collectNotifications(t);
   const runtime = {
-    async transaction(_workspaceId, _range, operation) {
-      await operation({
-        client: {
-          query: async (_sql, values) => sent.push(conversationNotificationSchema.parse(JSON.parse(values[1]))),
-        },
-      });
+    async transaction() {
+      assert.fail('subagent cards should not open a Postgres transaction');
     },
   };
   const card = (status, step) => ({
@@ -290,7 +320,7 @@ test('sub-agent cards coalesce per call, carry the reply fence, and flush on clo
   publisher.subagents(callId, [card('failed')]);
   await delay(40);
   assert.deepEqual(
-    sent.map(({ kind, id, turnId, generation, epoch, seq, agents }) => ({
+    sent.map(({ event: { kind, id, turnId, generation, epoch, seq, agents } }) => ({
       kind,
       id,
       turnId,

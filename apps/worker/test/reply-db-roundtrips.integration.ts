@@ -18,7 +18,7 @@ await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 const unitsPerCredit = 1_000_000_000_000n;
 const writesCredits = record => record.statements.some(s => /^\s*(INSERT|UPDATE)\b[^]*tf_credit_usage/i.test(s));
 const delivers = record => record.statements.some(s => /^\s*INSERT\b[^]*tf_conversation_results/i.test(s));
-const publishes = record => record.statements.some(s => /pg_notify/.test(s));
+const recordsFirstText = record => record.statements.some(s => /timing_first_text_at/.test(s));
 
 async function harness(t, respond) {
   const f = await conversationFixture();
@@ -100,15 +100,15 @@ test('a greeting reads once at the start and writes once at the end', { timeout:
   assert.ok(delivers(end), 'the reply, its result and the settlement commit together');
   const between = all.slice(all.indexOf(start) + 1, all.indexOf(end));
   assert.deepEqual(
-    between.filter(r => !publishes(r)),
+    between.filter(r => !recordsFirstText(r)),
     [],
   );
   assert.deepEqual(
-    [...h.openDuringModel].filter(r => !publishes(r)),
+    [...h.openDuringModel].filter(r => !recordsFirstText(r)),
     [],
     'no transaction stays open while a model call runs',
   );
-  assert.ok(all.length <= 9, `greeting used ${all.length} transactions`);
+  assert.ok(all.length <= 5, `greeting used ${all.length} transactions`);
   const summary = await h.summary();
   assert.equal(summary.used, 0.1);
   assert.equal(summary.available, 999.9);

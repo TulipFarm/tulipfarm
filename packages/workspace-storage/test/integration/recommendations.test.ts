@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fixture, connect, denied } from './fixture.ts';
 import { invalidateRecommendationSource, recordRecommendationChange } from '../../src/recommendations.ts';
+import { createRealtimeSubscriber } from '../../src/realtime.ts';
+import { commonCompatibility } from '../../src/runtime.ts';
 
 test(
   'recommendation events commit atomically, preserve the first window and invalidate private output',
@@ -108,7 +111,12 @@ test('source invalidation fences private output without scheduling a new batch',
   try {
     const workspace = await db.create();
     client = await connect(db.login(workspace));
-    const tx = { client, schema: workspace.names.schema, workspaceId: workspace.id, commonVersion: 30 };
+    const tx = {
+      client,
+      schema: workspace.names.schema,
+      workspaceId: workspace.id,
+      commonVersion: commonCompatibility.maximum,
+    };
     const table = name => `"${tx.schema}"."${name}"`;
     const pending = randomUUID(),
       unrelated = randomUUID(),
@@ -164,11 +172,19 @@ test('source invalidation fences private output without scheduling a new batch',
     await client.query('ROLLBACK');
 
     const notifications = [];
-    client.on('notification', message => notifications.push(JSON.parse(message.payload)));
-    await client.query('LISTEN tulipfarm_recommendations_v1');
-    await client.query('BEGIN');
-    await invalidateRecommendationSource(tx, sourceId);
-    await client.query('COMMIT');
+    const subscriber = await createRealtimeSubscriber();
+    subscriber.on('message', (channel, payload) => {
+      if (channel === 'tulipfarm_recommendations_v1') notifications.push(JSON.parse(payload));
+    });
+    await subscriber.subscribe(['tulipfarm_recommendations_v1']);
+    try {
+      await client.query('BEGIN');
+      await invalidateRecommendationSource(tx, sourceId);
+      await client.query('COMMIT');
+      for (let wait = 0; wait < 50 && notifications.length < 2; wait++) await delay(10);
+    } finally {
+      await subscriber.close();
+    }
     const cleared = await state(workspace.membershipId);
     assert.equal(cleared.status, 'unavailable');
     assert.equal(cleared.generation, '2');

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { AccessDenied, SourceAuthorizationUnavailable } from '@tulipfarm/access';
+import { createRealtimeSubscriber } from '@tulipfarm/workspace-storage/realtime';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
@@ -472,10 +473,14 @@ test(
   async t => {
     const { w, runtime, db, table, starter, starterMember, plans, create, attempts, read, lifecycle } = await setup(t);
     const notified = [];
-    db.platform.on('notification', message => {
-      if (message.channel === 'tf_conversation_events') notified.push(JSON.parse(message.payload));
+    const subscriber = await createRealtimeSubscriber();
+    t.after(async () => {
+      await subscriber.close();
     });
-    await db.platform.query('LISTEN tf_conversation_events');
+    subscriber.on('message', (channel, payload) => {
+      if (channel === 'tf_conversation_events') notified.push(JSON.parse(payload));
+    });
+    await subscriber.subscribe(['tf_conversation_events']);
     const planError = code => error => error.code === code;
     const scheduler = createPlanRuntime(runtime, createAgentTasks(runtime));
     const agent = await savedTaskAgent(db, w, runtime, starter, starterMember, [], ['rows.list']);

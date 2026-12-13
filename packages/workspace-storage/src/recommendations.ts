@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { publishRealtimeEvent } from './realtime.ts';
 import { commonCompatibility, qualified, type SqlClient } from './runtime.ts';
 import { relationInstalled } from './transaction-reads.ts';
+import { afterCommit } from './transactions.ts';
 
 export const recommendationCompatibility = { minimum: 1, maximum: commonCompatibility.maximum };
 export const recommendationEventChannel = 'tulipfarm_recommendations_v1';
@@ -27,6 +29,19 @@ export const recommendationChangeSchema = z.strictObject({
 export type RecommendationChange = z.input<typeof recommendationChangeSchema>;
 export type RecommendationTransaction = { client: SqlClient; schema: string; commonVersion?: number };
 
+const recommendationChangeEventRowSchema = z.object({
+  recorded: z.boolean(),
+  workspace_id: z.uuid().nullable(),
+  membership_id: z.uuid().nullable(),
+  version: z.coerce.number().int().positive().nullable(),
+  kind: z.enum(['changed', 'invalidated']).nullable(),
+});
+
+const fencedInvalidationRowSchema = z.object({
+  membership_id: z.uuid(),
+  generation: z.coerce.number().int().positive(),
+});
+
 export async function recommendationsInstalled(tx: RecommendationTransaction) {
   if (tx.commonVersion !== undefined) return tx.commonVersion >= recommendationCompatibility.minimum;
   return relationInstalled(tx.client, qualified(tx.schema, 'tf_recommendation_refresh'));
@@ -35,9 +50,45 @@ export async function recommendationsInstalled(tx: RecommendationTransaction) {
 export async function recordRecommendationChange(tx: RecommendationTransaction, input: RecommendationChange) {
   const change = recommendationChangeSchema.parse(input);
   if (!(await recommendationsInstalled(tx))) return { kind: 'migration-pending' as const };
+  const members = [...new Set(change.membershipIds)].sort();
+  if (tx.commonVersion === undefined || tx.commonVersion >= 140) {
+    const result = await tx.client.query(
+      `SELECT recorded, workspace_id, membership_id, version, kind
+       FROM ${qualified(tx.schema, 'record_recommendation_change_events')}($1,$2,$3,$4,$5)`,
+      [change.id, change.kind, change.sourceId, members, change.invalidate],
+    );
+    const rows = z.array(recommendationChangeEventRowSchema).parse(result.rows);
+    const recorded = rows[0]?.recorded ?? false;
+    const events = rows
+      .filter(
+        (
+          row,
+        ): row is {
+          recorded: boolean;
+          workspace_id: string;
+          membership_id: string;
+          version: number;
+          kind: 'changed' | 'invalidated';
+        } => row.workspace_id !== null && row.membership_id !== null && row.version !== null && row.kind !== null,
+      )
+      .map(row => ({
+        workspaceId: row.workspace_id,
+        membershipId: row.membership_id,
+        version: row.version,
+        kind: row.kind,
+      }));
+    if (events.length > 0) {
+      afterCommit(tx.client, () => {
+        for (const event of events) {
+          void publishRealtimeEvent(recommendationEventChannel, JSON.stringify(event));
+        }
+      });
+    }
+    return { kind: 'recorded' as const, recorded };
+  }
   const result = await tx.client.query(
     `SELECT ${qualified(tx.schema, 'record_recommendation_change')}($1,$2,$3,$4,$5) AS recorded`,
-    [change.id, change.kind, change.sourceId, [...new Set(change.membershipIds)].sort(), change.invalidate],
+    [change.id, change.kind, change.sourceId, members, change.invalidate],
   );
   return { kind: 'recorded' as const, recorded: z.object({ recorded: z.boolean() }).parse(result.rows[0]).recorded };
 }
@@ -50,7 +101,7 @@ export async function invalidateRecommendationSource(
   z.uuid().parse(tx.workspaceId);
   if (!(await recommendationsInstalled(tx))) return;
   const table = (name: string) => qualified(tx.schema, name);
-  await tx.client.query(
+  const result = await tx.client.query(
     `WITH affected AS (
     SELECT r.membership_id FROM ${table('tf_recommendation_refresh')} r
     JOIN ${table('tf_recommendation_dependencies')} d USING (membership_id)
@@ -68,10 +119,26 @@ export async function invalidateRecommendationSource(
   ), dependencies AS (
     DELETE FROM ${table('tf_recommendation_dependencies')} WHERE membership_id IN (SELECT membership_id FROM fenced)
   )
-  SELECT pg_notify($2,json_build_object('workspaceId',$3::uuid,'membershipId',membership_id,
-    'version',generation,'kind','invalidated')::text) FROM fenced`,
-    [sourceId, recommendationEventChannel, tx.workspaceId],
+  SELECT membership_id, generation FROM fenced`,
+    [sourceId],
   );
+  const rows = z.array(fencedInvalidationRowSchema).parse(result.rows);
+  if (rows.length > 0) {
+    const workspaceId = tx.workspaceId;
+    afterCommit(tx.client, () => {
+      for (const row of rows) {
+        void publishRealtimeEvent(
+          recommendationEventChannel,
+          JSON.stringify({
+            workspaceId,
+            membershipId: row.membership_id,
+            version: row.generation,
+            kind: 'invalidated',
+          }),
+        );
+      }
+    });
+  }
 }
 
 export async function activeRecommendationMembers(tx: RecommendationTransaction): Promise<string[]> {

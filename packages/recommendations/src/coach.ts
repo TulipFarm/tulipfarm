@@ -14,7 +14,8 @@ import {
   replacePersonalMemory,
 } from '@tulipfarm/conversations/personal-memory';
 import { readableWorkflow } from '@tulipfarm/workflows/authorization';
-import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, qualified } from '@tulipfarm/workspace-storage/runtime';
+import { publishRealtimeEvent } from '@tulipfarm/workspace-storage/realtime';
 import {
   recommendationCompatibility,
   recommendationEventChannel,
@@ -2702,11 +2703,15 @@ export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
 }
 
 async function notifyCoachChange(tx: AuthorizationTransaction, workspaceId: string, membershipId: string) {
-  await tx.client.query(
-    `SELECT pg_notify($1,json_build_object('workspaceId',$2::uuid,'membershipId',$3::uuid,
-    'version',COALESCE((SELECT generation FROM ${qualified(tx.schema, 'tf_recommendation_refresh')} WHERE membership_id=$3),0),'kind','changed')::text)`,
-    [recommendationEventChannel, workspaceId, membershipId],
+  const result = await tx.client.query(
+    `SELECT COALESCE((SELECT generation FROM ${qualified(tx.schema, 'tf_recommendation_refresh')} WHERE membership_id=$1),0) AS version`,
+    [membershipId],
   );
+  const version = z.object({ version: z.coerce.number().int().nonnegative() }).parse(result.rows[0]).version;
+  const payload = JSON.stringify({ workspaceId, membershipId, version, kind: 'changed' });
+  afterCommit(tx.client, () => {
+    void publishRealtimeEvent(recommendationEventChannel, payload);
+  });
 }
 
 const googleScopePrefix = 'https://www.googleapis.com/auth/';

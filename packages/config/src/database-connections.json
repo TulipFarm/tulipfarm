@@ -17,7 +17,6 @@
     "appPlatform": 4,
     "slackPrompts": 1,
     "recommendationBudget": 2,
-    "subagentStops": 1,
     "migrationRegistry": 2,
     "workspaceMaintenance": 2,
     "maintenanceSessions": 3
@@ -46,8 +45,7 @@
         "objectCleanup",
         "appPlatform",
         "slackPrompts",
-        "recommendationBudget",
-        "subagentStops"
+        "recommendationBudget"
       ]
     },
     "knowledge-worker": { "workspaceRuntimes": 1, "pools": ["tableAuthoring"] },

@@ -52,6 +52,7 @@ import {
   commonCompatibility,
   type createWorkspaceRuntime,
 } from '@tulipfarm/workspace-storage/runtime';
+import { getTurnStreamBuffer, publishRealtimeEvent, turnStreamKey } from '@tulipfarm/workspace-storage/realtime';
 import { AttachmentError } from './attachments.ts';
 import { cancelExecutionTurn, chatExecutionVersion, deleteChatExecution, hasExecutionWork } from './execution.ts';
 import { interruptToolReceipts } from './tool-receipts.ts';
@@ -1326,13 +1327,23 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
           chat.projectId ? chatId : undefined,
         );
       }
+      let streamedSource: unknown = null;
+      const bufferedRaw = await getTurnStreamBuffer(
+        turnStreamKey(workspaceId, chatId, input.turnId, input.generation, input.epoch),
+      );
+      if (bufferedRaw) {
+        try {
+          streamedSource = JSON.parse(bufferedRaw);
+        } catch {}
+      }
+      if (streamedSource === null) streamedSource = row.streamed;
       const streamed = z
         .object({
           generation: z.literal(input.generation),
           epoch: z.literal(input.epoch),
           sources: sourceDependenciesSchema,
         })
-        .safeParse(row.streamed);
+        .safeParse(streamedSource);
       const modelSources = z.array(sourceDependenciesSchema).safeParse(row.model_sources ?? []);
       if (!streamed.success || !modelSources.success) return false;
       return canReadToolDetails(
@@ -1745,7 +1756,9 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         id: input.id,
         key: input.key,
       };
-      await tx.client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, JSON.stringify(payload)]);
+      afterCommit(tx.client, () => {
+        void publishRealtimeEvent(conversationEventChannel, JSON.stringify(payload));
+      });
       return { requested: true };
     });
   }

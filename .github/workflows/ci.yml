@@ -138,8 +138,18 @@ jobs:
           --health-interval 3s
           --health-timeout 3s
           --health-retries 20
+      valkey:
+        image: valkey/valkey:8.1-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
     env:
       TEST_ADMIN_DATABASE_URL: postgres://postgres:local-postgres@127.0.0.1:5432/postgres
+      VALKEY_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -225,8 +235,18 @@ jobs:
           --health-interval 3s
           --health-timeout 3s
           --health-retries 20
+      valkey:
+        image: valkey/valkey:8.1-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
     env:
       TEST_ADMIN_DATABASE_URL: postgres://postgres:local-postgres@127.0.0.1:5432/postgres
+      VALKEY_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

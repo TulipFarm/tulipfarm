@@ -8,6 +8,7 @@ import {
   conversationStreamEvents,
   type StreamChange,
   type StreamLayoutCalls,
+  type StreamPresence,
   type StreamProgress,
   type StreamText,
   type StreamTextState,
@@ -15,14 +16,8 @@ import {
   type StreamSubagents,
 } from '@tulipfarm/conversations/events';
 import { recommendationEventChannel } from '@tulipfarm/workspace-storage/recommendations';
+import { createRealtimeSubscriber, type RealtimeSubscriber } from '@tulipfarm/workspace-storage/realtime';
 import { recommendationNotificationSchema, type RecommendationStreamEvent } from '@tulipfarm/recommendations/contracts';
-
-export type ListenClient = {
-  query(text: string, values?: unknown[]): Promise<unknown>;
-  on(event: 'notification', listener: (message: { channel: string; payload?: string | undefined }) => void): unknown;
-  on(event: 'error' | 'end', listener: () => void): unknown;
-  release(destroy: boolean): void;
-};
 
 export type ConversationStreamEvent =
   | { event: typeof conversationStreamEvents.text; data: StreamText }
@@ -32,6 +27,7 @@ export type ConversationStreamEvent =
   | { event: typeof conversationStreamEvents.progress; data: StreamProgress }
   | { event: typeof conversationStreamEvents.tool; data: StreamTool }
   | { event: typeof conversationStreamEvents.subagents; data: StreamSubagents }
+  | { event: typeof conversationStreamEvents.presence; data: StreamPresence }
   | { event: typeof conversationStreamEvents.resync; data: Record<string, never> };
 
 export function concealStreamDetails(event: ConversationStreamEvent): ConversationStreamEvent {
@@ -83,7 +79,7 @@ export type ConversationEventHub = {
 };
 
 export type ConversationEventHubOptions = {
-  connect: () => Promise<ListenClient>;
+  connect?: () => Promise<RealtimeSubscriber>;
   probeTimeoutMs?: number;
   backoffMs?: { initial: number; maximum: number };
   idleMs?: number;
@@ -102,7 +98,8 @@ type Status = 'connecting' | 'healthy' | 'closed';
 
 const resync: ConversationStreamEvent = { event: conversationStreamEvents.resync, data: {} };
 
-export function createConversationEventHub(options: ConversationEventHubOptions): ConversationEventHub {
+export function createConversationEventHub(options: ConversationEventHubOptions = {}): ConversationEventHub {
+  const connect = options.connect ?? (() => createRealtimeSubscriber());
   const probeTimeoutMs = options.probeTimeoutMs ?? 5_000;
   const backoff = options.backoffMs ?? { initial: 1_000, maximum: 30_000 };
   const idleMs = options.idleMs ?? 300_000;
@@ -111,7 +108,7 @@ export function createConversationEventHub(options: ConversationEventHubOptions)
   const recommendationSubscribers = new Map<string, Set<(event: RecommendationStreamEvent) => void>>();
   const previews = new Map<string, Preview>();
   let status: Status = 'connecting';
-  let current: ListenClient | undefined;
+  let current: RealtimeSubscriber | undefined;
   let wake: (() => void) | undefined;
 
   const closed = () => status === 'closed';
@@ -205,12 +202,21 @@ export function createConversationEventHub(options: ConversationEventHubOptions)
       broadcast({ event: conversationStreamEvents.progress, data: update }, target);
       return;
     }
+    if (result.data.kind === 'access-revoked') {
+      broadcast(resync, target);
+      return;
+    }
+    if (result.data.kind === 'presence') {
+      const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
+      broadcast({ event: conversationStreamEvents.presence, data: update }, target);
+      return;
+    }
     const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...change } = result.data;
     if (change.settled && change.turnId) previews.delete(`${target}:${change.turnId}`);
     broadcast({ event: conversationStreamEvents.changed, data: change }, target);
   }
 
-  async function listen(client: ListenClient) {
+  async function listen(client: RealtimeSubscriber) {
     const probe = `probe:${randomUUID()}`;
     let probed!: () => void;
     const received = new Promise<'ready'>(resolve => {
@@ -228,18 +234,17 @@ export function createConversationEventHub(options: ConversationEventHubOptions)
       client.on('error', drop);
       client.on('end', drop);
     });
-    client.on('notification', message => {
-      if (message.channel === recommendationEventChannel) {
-        receiveRecommendation(message.payload);
+    client.on('message', (channel, payload) => {
+      if (channel === recommendationEventChannel) {
+        receiveRecommendation(payload);
         return;
       }
-      if (message.channel !== conversationEventChannel) return;
-      if (message.payload === probe) probed();
-      else receive(message.payload);
+      if (channel !== conversationEventChannel) return;
+      if (payload === probe) probed();
+      else receive(payload);
     });
-    await client.query(`LISTEN ${conversationEventChannel}`);
-    await client.query(`LISTEN ${recommendationEventChannel}`);
-    await client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, probe]);
+    await client.subscribe([conversationEventChannel, recommendationEventChannel]);
+    await client.publish(conversationEventChannel, probe);
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<'timeout'>(resolve => {
       timer = setTimeout(() => resolve('timeout'), probeTimeoutMs);
@@ -257,15 +262,16 @@ export function createConversationEventHub(options: ConversationEventHubOptions)
   async function run() {
     for (let failures = 0; !closed(); failures++) {
       try {
-        current = await options.connect();
+        current = await connect();
         if (closed()) break;
         await listen(current);
         failures = 0;
       } catch (error) {
         options.log?.(`Conversation event listener failed: ${error instanceof Error ? error.message : 'unknown'}`);
       } finally {
-        current?.release(true);
+        const closing = current;
         current = undefined;
+        await closing?.close().catch(() => {});
       }
       if (closed()) break;
       await new Promise<void>(resolve => {
@@ -343,8 +349,9 @@ export function createConversationEventHub(options: ConversationEventHubOptions)
       clearInterval(sweep);
       previewJob.close();
       wake?.();
-      current?.release(true);
+      const closing = current;
       current = undefined;
+      void closing?.close().catch(() => {});
     },
   };
 }

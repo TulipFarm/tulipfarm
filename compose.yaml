@@ -101,6 +101,18 @@ services:
       timeout: 3s
       retries: 20
 
+  valkey:
+    image: valkey/valkey:8.1-alpine
+    command:
+      ['valkey-server', '--save', '', '--appendonly', 'no', '--maxmemory', '64mb', '--maxmemory-policy', 'allkeys-lru']
+    ports:
+      - '127.0.0.1:6379:6379'
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
 volumes:
   postgres-data:
   object-storage-data:

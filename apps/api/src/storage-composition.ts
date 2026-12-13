@@ -89,6 +89,7 @@ import { registerSecrets } from './secrets.ts';
 import { secretsServices } from './secrets-composition.ts';
 import { registerWorkspaceMcp } from './workspace-mcp.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { closeRealtimePublisher } from '@tulipfarm/workspace-storage/realtime';
 import type { AgentSetupOptions } from '@tulipfarm/agents/setup';
 import { registerAgentAuthoringAssistance } from './agent-authoring-assistance.ts';
 import { registerSystemPackages } from './system-packages.ts';
@@ -273,7 +274,6 @@ export function registerStorageComposition(
     confirmation.atlassian,
   );
   const events = createConversationEventHub({
-    connect: () => dependencies.pool.connect(),
     log: message => app.log.warn(message),
   });
   registerRecommendationEvents(app, {
@@ -284,6 +284,7 @@ export function registerStorageComposition(
   });
   app.addHook('preClose', async () => {
     events.close();
+    await closeRealtimePublisher();
   });
   registerApiCalls(
     app,

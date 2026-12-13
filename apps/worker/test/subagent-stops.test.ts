@@ -13,21 +13,22 @@ const target = {
 
 function fakeClient() {
   const client = new EventEmitter();
-  client.queries = [];
-  client.ended = false;
-  client.connect = async () => {};
-  client.query = async sql => client.queries.push(sql);
-  client.end = async () => {
-    client.ended = true;
+  client.subscribed = [];
+  client.closed = false;
+  client.subscribe = async channels => {
+    client.subscribed.push([...channels]);
+  };
+  client.publish = async () => {};
+  client.close = async () => {
+    client.closed = true;
   };
   return client;
 }
-const notify = (client, payload) =>
-  client.emit('notification', { channel: conversationEventChannel, payload: JSON.stringify(payload) });
+const notify = (client, payload) => client.emit('message', conversationEventChannel, JSON.stringify(payload));
 
 test('a Stop notification reaches only the listener of its call, and the connection closes when none remain', async () => {
   const clients = [];
-  const stops = createSubagentStops({ WORKSPACE_AUTHORING_DATABASE_URL: 'postgresql://worker@db/tulipfarm' }, () => {
+  const stops = createSubagentStops({ VALKEY_URL: 'redis://127.0.0.1:6379' }, async () => {
     const client = fakeClient();
     clients.push(client);
     return client;
@@ -38,28 +39,26 @@ test('a Stop notification reaches only the listener of its call, and the connect
   const unsubscribeOther = stops({ ...target, id: '00000000-0000-4000-8000-000000000005' }, key => other.push(key));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(clients.length, 1);
-  assert.deepEqual(clients[0].queries, [`LISTEN ${conversationEventChannel}`]);
+  assert.deepEqual(clients[0].subscribed, [[conversationEventChannel]]);
 
   notify(clients[0], { kind: 'subagent-stop', ...target, key: 'a2' });
   notify(clients[0], { kind: 'subagent-stop', ...target, key: 'not-a-key' });
   notify(clients[0], { kind: 'changed', workspaceId: target.workspaceId, conversationId: target.conversationId });
-  clients[0].emit('notification', { channel: conversationEventChannel, payload: '{' });
+  clients[0].emit('message', conversationEventChannel, '{');
   assert.deepEqual(stopped, ['a2']);
   assert.deepEqual(other, []);
 
   unsubscribe();
-  assert.equal(clients[0].ended, false);
+  assert.equal(clients[0].closed, false);
   unsubscribeOther();
-  assert.equal(clients[0].ended, true);
+  assert.equal(clients[0].closed, true);
 });
 
-test('without a database URL, per-card Stop is unavailable but registration still works', () => {
-  let connected = false;
-  const stops = createSubagentStops({}, () => {
-    connected = true;
-    return fakeClient();
+test('a failed subscriber connect cleans up cleanly without throwing', async () => {
+  const stops = createSubagentStops({ VALKEY_URL: 'redis://127.0.0.1:6379' }, async () => {
+    throw new Error('valkey down');
   });
   const unsubscribe = stops(target, () => assert.fail('No stop can arrive'));
+  await new Promise(resolve => setImmediate(resolve));
   unsubscribe();
-  assert.equal(connected, false);
 });

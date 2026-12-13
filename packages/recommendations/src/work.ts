@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { lockAuthorization } from '@tulipfarm/access';
-import { qualified, type createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, qualified, type createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
+import { publishRealtimeEvent } from '@tulipfarm/workspace-storage/realtime';
 import {
   activeRecommendationMembers,
   recordRecommendationChange,
@@ -43,10 +44,10 @@ export function createRecommendationWork(runtime: Runtime) {
   }
 
   async function notify(tx: RecommendationTransaction, workspaceId: string, membershipId: string, generation: number) {
-    await tx.client.query('SELECT pg_notify($1,$2)', [
-      recommendationEventChannel,
-      JSON.stringify({ workspaceId, membershipId, version: generation, kind: 'changed' }),
-    ]);
+    const payload = JSON.stringify({ workspaceId, membershipId, version: generation, kind: 'changed' });
+    afterCommit(tx.client, () => {
+      void publishRealtimeEvent(recommendationEventChannel, payload);
+    });
   }
   async function track(tx: RecommendationTransaction, membershipId: string, sources: RecommendationSource[]) {
     await tx.client.query(
