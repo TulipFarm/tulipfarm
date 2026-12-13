@@ -1755,6 +1755,23 @@
     border-color: var(--chat-mode);
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--chat-mode) 14%, transparent);
   }
+  .sprout-input-group[data-mode='app'] {
+    --chat-mode: var(--sprout-warning);
+    border-color: var(--chat-mode);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--chat-mode) 14%, transparent);
+  }
+  [data-app-sidebar-tabs] > * {
+    display: flex;
+    flex: 1 1 0%;
+    min-height: 0;
+    flex-direction: column;
+  }
+  [data-app-sidebar-tabs] [role='tabpanel']:not([hidden]) {
+    display: flex;
+    flex: 1 1 0%;
+    min-height: 0;
+    flex-direction: column;
+  }
   .sprout-input-group[data-mode='code'] {
     --chat-mode: #bd93f9;
     --background: #282a36;

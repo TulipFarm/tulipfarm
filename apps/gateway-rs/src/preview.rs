@@ -329,8 +329,8 @@ impl Drop for WatchGuard {
 }
 
 struct ManifestCache {
-    entries: HashMap<Uuid, Arc<HashMap<String, PreviewFile>>>,
-    order: VecDeque<Uuid>,
+    entries: HashMap<String, Arc<HashMap<String, PreviewFile>>>,
+    order: VecDeque<String>,
 }
 
 pub struct PreviewGateway {
@@ -452,8 +452,8 @@ impl PreviewGateway {
         {
             cache.entries.remove(&oldest);
         }
-        cache.order.push_back(build.build_id);
-        cache.entries.insert(build.build_id, arc.clone());
+        cache.order.push_back(build.build_id.clone());
+        cache.entries.insert(build.build_id.clone(), arc.clone());
         Ok(Some(arc))
     }
 

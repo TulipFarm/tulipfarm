@@ -5,6 +5,7 @@ import type {
   ExecutionJob,
   ExecutionSecret,
 } from '@tulipfarm/execution-contract';
+import { copilotTokenPrefix } from './coding-runs.ts';
 
 export const appHarnesses = ['claude-code', 'codex', 'copilot', 'pi'] as const;
 export type AppHarnessKind = (typeof appHarnesses)[number];
@@ -256,7 +257,7 @@ export function harnessInvocation(harness: AppHarnessKind, model?: string): stri
     case 'codex':
       return `codex exec${modelFlag} --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check -- "$APP_PROMPT" </dev/null`;
     case 'copilot':
-      return `copilot${modelFlag} --prompt="$APP_PROMPT" --allow-all </dev/null`;
+      return `copilot${modelFlag} --prompt="$APP_PROMPT" --output-format json --silent --allow-all </dev/null`;
     case 'pi':
       return `printf %s "$APP_PROMPT" | PI_OFFLINE=1 pi --mode json -p${modelFlag}`;
   }
@@ -265,6 +266,7 @@ export function harnessInvocation(harness: AppHarnessKind, model?: string): stri
 export function buildAppHarnessScript(input: {
   readonly harness: AppHarnessKind;
   readonly model?: string;
+  readonly copilotPrefix?: string;
   readonly hasBundleRead: boolean;
   readonly hasBundleWrite: boolean;
   readonly hasWorkspaceMcp: boolean;
@@ -305,9 +307,16 @@ export function buildAppHarnessScript(input: {
       'node -e \'const fs=require("node:fs");fs.writeFileSync(".mcp.json",JSON.stringify({mcpServers:{tulipfarm:{type:"http",url:process.argv[1],headers:{Authorization:"Bearer "+process.argv[2]}}}},null,2));\' "$WORKSPACE_MCP_URL" "$WORKSPACE_MCP_TOKEN"',
     );
   }
+  const prefixToken =
+    input.harness === 'copilot' && input.copilotPrefix
+      ? [
+          `if [ -n "\${COPILOT_GITHUB_TOKEN:-}" ] && [[ "$COPILOT_GITHUB_TOKEN" != ${input.copilotPrefix}* ]]; then export COPILOT_GITHUB_TOKEN=${shellQuote(input.copilotPrefix)}"$COPILOT_GITHUB_TOKEN"; fi`,
+        ]
+      : [];
   lines.push(
     'BEFORE_SHA="$(git rev-parse HEAD 2>/dev/null || echo "")"',
     'HARNESS_EXIT=0',
+    ...prefixToken,
     `${harnessInvocation(input.harness, input.model)} || HARNESS_EXIT=$?`,
     'rm -f .mcp.json',
     'BUILD_OK=1',
@@ -411,6 +420,12 @@ export function parseHarnessEventLine(harness: AppHarnessKind, line: string): Ap
   if (record.type === 'tool_result' && typeof record.name === 'string') {
     return { kind: 'tool_end', tool: record.name, ok: record.is_error !== true };
   }
+  if (record.type === 'assistant.message') {
+    const data = record.data as Record<string, unknown> | undefined;
+    if (typeof data?.content === 'string' && data.content.trim()) {
+      return { kind: 'text', text: data.content };
+    }
+  }
   if (typeof record.result === 'string' && record.result.length > 0) {
     return { kind: 'text', text: record.result };
   }
@@ -439,7 +454,7 @@ function defaultHostsForHarness(harness: AppHarnessKind): string[] {
     case 'codex':
       return ['api.openai.com'];
     case 'copilot':
-      return ['api.github.com', 'api.githubcopilot.com'];
+      return ['api.github.com', 'api.githubcopilot.com', '*.githubcopilot.com'];
     case 'pi':
       return ['api.anthropic.com', 'api.openai.com', 'generativelanguage.googleapis.com'];
   }
@@ -459,9 +474,11 @@ export async function runAppHarnessTurn(
 ): Promise<AppHarnessTurnResult> {
   const timeoutMs = input.timeoutMs ?? APP_TURN_TIMEOUT_MS;
   const starter = starterTemplateFiles({ appName: input.appName, visibility: input.visibility });
+  const copilotPrefix = input.harness === 'copilot' && input.harnessToken ? copilotTokenPrefix(input.harnessToken) : '';
   const script = buildAppHarnessScript({
     harness: input.harness,
     ...(input.model ? { model: input.model } : {}),
+    ...(copilotPrefix ? { copilotPrefix } : {}),
     hasBundleRead: Boolean(input.bundleReadUrl),
     hasBundleWrite: Boolean(input.bundleWriteUrl),
     hasWorkspaceMcp: Boolean(input.workspaceMcpUrl && input.workspaceMcpToken),
@@ -471,20 +488,44 @@ export async function runAppHarnessTurn(
     : input.prompt;
   const secrets: ExecutionSecret[] = [];
   if (input.harnessToken) {
-    const envVar =
-      input.harness === 'claude-code'
-        ? 'CLAUDE_CODE_OAUTH_TOKEN'
-        : input.harness === 'codex'
-          ? 'OPENAI_API_KEY'
-          : input.harness === 'copilot'
-            ? 'COPILOT_GITHUB_TOKEN'
-            : 'ANTHROPIC_API_KEY';
-    secrets.push({
-      name: 'harness',
-      value: input.harnessToken,
-      env: envVar,
-      hosts: input.harnessHosts?.length ? [...input.harnessHosts] : defaultHostsForHarness(input.harness),
-    });
+    const hosts = input.harnessHosts?.length ? [...input.harnessHosts] : defaultHostsForHarness(input.harness);
+    if (input.harness === 'claude-code') {
+      secrets.push({
+        name: 'harness',
+        value: input.harnessToken,
+        env: 'CLAUDE_CODE_OAUTH_TOKEN',
+        hosts,
+        header: 'Authorization',
+        format: 'Bearer {value}',
+      });
+    } else if (input.harness === 'codex') {
+      secrets.push({
+        name: 'harness',
+        value: input.harnessToken,
+        env: 'CODEX_API_KEY',
+        hosts,
+        header: 'Authorization',
+        format: 'Bearer {value}',
+      });
+    } else if (input.harness === 'copilot') {
+      secrets.push({
+        name: 'harness',
+        value: copilotPrefix ? input.harnessToken.slice(copilotPrefix.length) : input.harnessToken,
+        env: 'COPILOT_GITHUB_TOKEN',
+        hosts,
+        header: 'Authorization',
+        format: 'Bearer {value}',
+      });
+    } else {
+      secrets.push({
+        name: 'harness',
+        value: input.harnessToken,
+        env: 'ANTHROPIC_API_KEY',
+        hosts,
+        header: 'x-api-key',
+        format: '{value}',
+      });
+    }
   }
   if (input.workspaceMcpToken && input.workspaceMcpUrl) {
     const mcpHost = hostOfUrl(input.workspaceMcpUrl);

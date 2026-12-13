@@ -36,7 +36,7 @@ pub enum DraftServer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewBuild {
-    pub build_id: Uuid,
+    pub build_id: String,
     pub manifest_key: String,
 }
 
@@ -251,7 +251,7 @@ pub async fn read_preview_target(
         };
         return Ok(PreviewAccessResult::Ok(PreviewTarget::Server { host }));
     }
-    let build_id: Option<Uuid> = row.try_get("id")?;
+    let build_id: Option<String> = row.try_get("id")?;
     let manifest_key: Option<String> = row.try_get("manifest_key")?;
     let build = match (build_id, manifest_key) {
         (Some(build_id), Some(manifest_key)) => Some(PreviewBuild {

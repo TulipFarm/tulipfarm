@@ -533,7 +533,15 @@ function ModeMenu({
         >
           {activeSpec && ActiveIcon ? (
             <>
-              <span className={activeSpec.tone === 'info' ? 'flex text-info' : 'flex'}>
+              <span
+                className={
+                  activeSpec.tone === 'info'
+                    ? 'flex text-info'
+                    : activeSpec.tone === 'warning'
+                      ? 'flex text-warning'
+                      : 'flex'
+                }
+              >
                 <ActiveIcon size="md" aria-hidden="true" />
               </span>
               <span className="hidden sm:inline">{activeSpec.label}</span>
@@ -569,7 +577,9 @@ function ModeMenu({
                       className={
                         spec.menuTone === 'info'
                           ? 'mt-0.5 flex shrink-0 text-info'
-                          : 'mt-0.5 flex shrink-0 text-primary'
+                          : spec.menuTone === 'warning'
+                            ? 'mt-0.5 flex shrink-0 text-warning'
+                            : 'mt-0.5 flex shrink-0 text-primary'
                       }
                     >
                       <Icon size="md" aria-hidden="true" />

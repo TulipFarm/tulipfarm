@@ -245,3 +245,83 @@ test('runAppHarnessTurn syncs initialBundle and out.bundle via ExecutionBackend 
   assert.deepEqual(new Uint8Array(result.bundle ?? []), outBundle);
   assert.equal(result.buildPassed, true);
 });
+
+test('runAppHarnessTurn configures Copilot secret prefix, wildcard host, and JSON output', async () => {
+  const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
+  let preparedSecrets: Array<{
+    name: string;
+    value: string;
+    env?: string;
+    hosts: readonly string[];
+    header?: string;
+    format?: string;
+  }> = [];
+  let startedScript = '';
+  let readFinished = false;
+  const fakeBackend = {
+    descriptor: {
+      capabilities: {
+        isolation: 'microvm',
+        network: 'public-only',
+        hardDeadlines: true,
+        reconnect: true,
+        previews: false,
+      },
+      profiles: [{ id: 'default', resources: { kind: 'shared' } }],
+      templates: ['coding'],
+    },
+    async prepare(input: { secrets?: typeof preparedSecrets }) {
+      preparedSecrets = input.secrets ?? [];
+      return { state: 'ready' };
+    },
+    async inspect() {
+      return { state: 'ready' };
+    },
+    async startJob(input: { command: { args: string[] } }) {
+      startedScript = input.command.args[1] ?? '';
+      return { state: 'running' };
+    },
+    async inspectJob() {
+      return readFinished ? { state: 'completed', exitCode: 0 } : { state: 'running' };
+    },
+    async *readOutput() {
+      readFinished = true;
+      yield {
+        kind: 'chunk',
+        sequence: 1,
+        stream: 'stdout',
+        data: b64(
+          `${JSON.stringify({ type: 'assistant.message', data: { content: 'Built Calculator' } })}\n${APP_HARNESS_RESULT_MARKER}${JSON.stringify({ exitCode: 0, buildPassed: true, commitSha: '1234567', changedFiles: ['src/App.tsx'] })}\n`,
+        ),
+      };
+      yield { kind: 'end', sequence: 2 };
+    },
+    async stopJob() {
+      return { state: 'cancelled' };
+    },
+    async destroy() {
+      return { state: 'absent' };
+    },
+  } as unknown as ExecutionBackend;
+
+  const result = await runAppHarnessTurn(fakeBackend, {
+    workspaceId: '11111111-1111-4111-8111-111111111111',
+    appId: '22222222-2222-4222-8222-222222222222',
+    appName: 'Calculator',
+    visibility: 'private',
+    harness: 'copilot',
+    harnessToken: 'gho_secret_token_body',
+    prompt: 'Build a calculator',
+  });
+
+  assert.equal(preparedSecrets.length, 1);
+  assert.equal(preparedSecrets[0]?.env, 'COPILOT_GITHUB_TOKEN');
+  assert.equal(preparedSecrets[0]?.value, 'secret_token_body');
+  assert.equal(preparedSecrets[0]?.header, 'Authorization');
+  assert.equal(preparedSecrets[0]?.format, 'Bearer {value}');
+  assert.ok(preparedSecrets[0]?.hosts.includes('*.githubcopilot.com'));
+  assert.ok(startedScript.includes('export COPILOT_GITHUB_TOKEN=\'gho_\'"$COPILOT_GITHUB_TOKEN"'));
+  assert.ok(startedScript.includes('--output-format json --silent'));
+  assert.equal(result.status, 'completed');
+  assert.equal(result.summary, 'Built Calculator');
+});

@@ -74,7 +74,7 @@ impl PreviewStore for FakePreviewStore {
         }
         Ok(PreviewAccessResult::Ok(PreviewTarget::Files {
             build: Some(PreviewBuild {
-                build_id: Uuid::from_u128(10),
+                build_id: "a".repeat(64),
                 manifest_key: "manifests/b1.json".to_owned(),
             }),
         }))

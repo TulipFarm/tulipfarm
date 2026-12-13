@@ -15,8 +15,8 @@ export type ActiveChatModeSpec = {
   slashDescription: string;
   slashActiveDescription: string;
   icon: typeof MapIcon;
-  tone: 'default' | 'info';
-  menuTone: 'info' | 'primary';
+  tone: 'default' | 'info' | 'warning';
+  menuTone: 'info' | 'warning' | 'primary';
 };
 
 export const activeChatModeSpecs: Record<ActiveChatMode, ActiveChatModeSpec> = {
@@ -55,8 +55,8 @@ export const activeChatModeSpecs: Record<ActiveChatMode, ActiveChatModeSpec> = {
     slashDescription: 'Enter or leave app mode',
     slashActiveDescription: 'Active · Leave app mode',
     icon: WindowIcon,
-    tone: 'default',
-    menuTone: 'primary',
+    tone: 'warning',
+    menuTone: 'warning',
   },
 };
 

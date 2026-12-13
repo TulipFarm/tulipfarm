@@ -208,6 +208,10 @@ export function useSlashCommandPicker(options: SlashCommandPickerOptions) {
                     <span className="flex text-info">
                       <Icon size="md" aria-hidden="true" />
                     </span>
+                  ) : spec.tone === 'warning' ? (
+                    <span className="flex text-warning">
+                      <Icon size="md" aria-hidden="true" />
+                    </span>
                   ) : (
                     <Icon size="md" aria-hidden="true" />
                   ),
