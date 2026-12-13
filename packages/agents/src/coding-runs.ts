@@ -168,13 +168,14 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({
 }) + '\\n');
 `;
 
+export function copilotPrefixCommand(tokenPrefix: string): string | null {
+  if (!tokenPrefix) return null;
+  return `if [ -n "\${COPILOT_GITHUB_TOKEN:-}" ] && [[ "$COPILOT_GITHUB_TOKEN" != ${tokenPrefix}* ]]; then export COPILOT_GITHUB_TOKEN=${shellQuote(tokenPrefix)}"$COPILOT_GITHUB_TOKEN"; fi`;
+}
+
 export function codingRunScript(agent: CodingAgent, tokenPrefix = '') {
-  const prefixToken =
-    agent === 'copilot' && tokenPrefix
-      ? [
-          `if [ -n "\${COPILOT_GITHUB_TOKEN:-}" ] && [[ "$COPILOT_GITHUB_TOKEN" != ${tokenPrefix}* ]]; then export COPILOT_GITHUB_TOKEN=${shellQuote(tokenPrefix)}"$COPILOT_GITHUB_TOKEN"; fi`,
-        ]
-      : [];
+  const prefixLine = agent === 'copilot' ? copilotPrefixCommand(tokenPrefix) : null;
+  const prefixToken = prefixLine ? [prefixLine] : [];
   return [
     'repo=$1 task=$2 branch=$3 agent=$4 limit=$5 model=$6 push=$7 name=$8 email=$9 message=${10} pushRepo=${11}',
     'work=$PWD out=$PWD/.tulipfarm-run',
@@ -220,6 +221,42 @@ export function copilotTokenPrefix(token: string): string {
   return copilotTokenPrefixes.find(prefix => token.startsWith(prefix)) ?? '';
 }
 
+export function codingPlanSecret(
+  agent: CodingAgent,
+  planToken: string,
+  options?: { readonly name?: string; readonly hosts?: readonly string[] },
+): ExecutionSecret {
+  const name = options?.name ?? 'plan';
+  const copilotPrefix = agent === 'copilot' ? copilotTokenPrefix(planToken) : '';
+  const plan: Record<CodingAgent, ExecutionSecret> = {
+    'claude-code': {
+      name,
+      value: planToken,
+      env: 'CLAUDE_CODE_OAUTH_TOKEN',
+      hosts: options?.hosts ? [...options.hosts] : ['api.anthropic.com'],
+      header: 'Authorization',
+      format: 'Bearer {value}',
+    },
+    codex: {
+      name,
+      value: planToken,
+      env: 'CODEX_API_KEY',
+      hosts: options?.hosts ? [...options.hosts] : ['api.openai.com'],
+      header: 'Authorization',
+      format: 'Bearer {value}',
+    },
+    copilot: {
+      name,
+      value: copilotPrefix ? planToken.slice(copilotPrefix.length) : planToken,
+      env: 'COPILOT_GITHUB_TOKEN',
+      hosts: options?.hosts ? [...options.hosts] : ['api.github.com', 'api.githubcopilot.com', '*.githubcopilot.com'],
+      header: 'Authorization',
+      format: 'Bearer {value}',
+    },
+  };
+  return plan[agent];
+}
+
 export function codingRunSecrets(agent: CodingAgent, planToken: string, githubToken: string): ExecutionSecret[] {
   const git: ExecutionSecret = {
     name: 'git',
@@ -228,34 +265,7 @@ export function codingRunSecrets(agent: CodingAgent, planToken: string, githubTo
     header: 'Authorization',
     format: 'Basic {value}',
   };
-  const copilotPrefix = agent === 'copilot' ? copilotTokenPrefix(planToken) : '';
-  const plan: Record<CodingAgent, ExecutionSecret> = {
-    'claude-code': {
-      name: 'plan',
-      value: planToken,
-      env: 'CLAUDE_CODE_OAUTH_TOKEN',
-      hosts: ['api.anthropic.com'],
-      header: 'Authorization',
-      format: 'Bearer {value}',
-    },
-    codex: {
-      name: 'plan',
-      value: planToken,
-      env: 'CODEX_API_KEY',
-      hosts: ['api.openai.com'],
-      header: 'Authorization',
-      format: 'Bearer {value}',
-    },
-    copilot: {
-      name: 'plan',
-      value: copilotPrefix ? planToken.slice(copilotPrefix.length) : planToken,
-      env: 'COPILOT_GITHUB_TOKEN',
-      hosts: ['api.github.com', 'api.githubcopilot.com', '*.githubcopilot.com'],
-      header: 'Authorization',
-      format: 'Bearer {value}',
-    },
-  };
-  return [git, plan[agent]];
+  return [git, codingPlanSecret(agent, planToken)];
 }
 
 export function codingRunDigest(call: CodingRunCall, planOwnerMembershipId: string) {

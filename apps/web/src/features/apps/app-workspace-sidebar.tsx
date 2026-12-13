@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs';
+import { Tabs, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs';
 import { CodeIcon, RefreshIcon, TerminalIcon, WindowIcon } from '@tulipfarm/icons';
 import { AppPreviewFrame } from './app-preview-frame';
 
@@ -69,77 +69,77 @@ export function AppWorkspaceSidebar({
         </div>
       </div>
 
-      <div data-app-sidebar-tabs className="flex min-h-0 flex-1 flex-col">
+      <div className="border-b px-3 py-1.5">
         <Tabs value={tab} onValueChange={next => setTab(next as AppSidebarTab)}>
-          <div className="border-b px-3 py-1.5">
-            <TabsList>
-              <TabsTrigger value="app">
-                <WindowIcon size="xs" aria-hidden="true" />
-                <span>App</span>
-              </TabsTrigger>
-              <TabsTrigger value="activity">
-                <TerminalIcon size="xs" aria-hidden="true" />
-                <span>Activity</span>
-              </TabsTrigger>
-              <TabsTrigger value="files">
-                <CodeIcon size="xs" aria-hidden="true" />
-                <span>Files</span>
-              </TabsTrigger>
-            </TabsList>
-          </div>
-
-          <TabsContent value="app">
-            <div className="min-h-0 flex-1">
-              <AppPreviewFrame
-                workspaceId={workspaceId}
-                appId={appId}
-                title={appTitle}
-                mode="draft"
-                reloadKey={reloadKey}
-              />
-            </div>
-          </TabsContent>
-
-          <TabsContent value="activity">
-            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
-              {activity.length === 0 ? (
-                <StatePanel
-                  kind="empty"
-                  heading="h3"
-                  icon={TerminalIcon}
-                  title="No activity yet"
-                  description="Send a message in App mode to see live harness activity."
-                />
-              ) : (
-                activity.map(entry => (
-                  <div key={entry.id} className="rounded-md border px-2.5 py-1.5 text-xs">
-                    <span className="font-mono text-muted-foreground">{entry.label}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          </TabsContent>
-
-          <TabsContent value="files">
-            <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-3">
-              {files.length === 0 ? (
-                <StatePanel
-                  kind="empty"
-                  heading="h3"
-                  icon={CodeIcon}
-                  title="No files changed yet"
-                  description="Modified files from the app harness will appear here."
-                />
-              ) : (
-                files.map(file => (
-                  <div key={file} className="rounded-md border px-2.5 py-1.5 font-mono text-xs">
-                    {file}
-                  </div>
-                ))
-              )}
-            </div>
-          </TabsContent>
+          <TabsList>
+            <TabsTrigger value="app">
+              <WindowIcon size="xs" aria-hidden="true" />
+              <span>App</span>
+            </TabsTrigger>
+            <TabsTrigger value="activity">
+              <TerminalIcon size="xs" aria-hidden="true" />
+              <span>Activity</span>
+            </TabsTrigger>
+            <TabsTrigger value="files">
+              <CodeIcon size="xs" aria-hidden="true" />
+              <span>Files</span>
+            </TabsTrigger>
+          </TabsList>
         </Tabs>
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col">
+        {tab === 'app' && (
+          <div className="min-h-0 flex-1">
+            <AppPreviewFrame
+              workspaceId={workspaceId}
+              appId={appId}
+              title={appTitle}
+              mode="draft"
+              reloadKey={reloadKey}
+            />
+          </div>
+        )}
+
+        {tab === 'activity' && (
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+            {activity.length === 0 ? (
+              <StatePanel
+                kind="empty"
+                heading="h3"
+                icon={TerminalIcon}
+                title="No activity yet"
+                description="Send a message in App mode to see live harness activity."
+              />
+            ) : (
+              activity.map(entry => (
+                <div key={entry.id} className="rounded-md border px-2.5 py-1.5 text-xs">
+                  <span className="font-mono text-muted-foreground">{entry.label}</span>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {tab === 'files' && (
+          <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-3">
+            {files.length === 0 ? (
+              <StatePanel
+                kind="empty"
+                heading="h3"
+                icon={CodeIcon}
+                title="No files changed yet"
+                description="Modified files from the app harness will appear here."
+              />
+            ) : (
+              files.map(file => (
+                <div key={file} className="rounded-md border px-2.5 py-1.5 font-mono text-xs">
+                  {file}
+                </div>
+              ))
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -47,7 +47,14 @@ import {
 } from '@tulipfarm/sprout/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@tulipfarm/sprout/popover';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@tulipfarm/sprout/tooltip';
-import { activeChatModeSpec, activeChatModes, isChatMode, type ChatMode } from './chat-modes';
+import {
+  activeChatModeSpec,
+  activeChatModes,
+  chatModeMenuToneClass,
+  chatModeToneClass,
+  isChatMode,
+  type ChatMode,
+} from './chat-modes';
 import { type Model, type Agent, type Mode, type Persona } from './composer-options';
 import type { PlanProvider } from '@/features/models/chatgpt-plan-api';
 import type { PlanAccountChoice } from './plan-account';
@@ -533,15 +540,7 @@ function ModeMenu({
         >
           {activeSpec && ActiveIcon ? (
             <>
-              <span
-                className={
-                  activeSpec.tone === 'info'
-                    ? 'flex text-info'
-                    : activeSpec.tone === 'warning'
-                      ? 'flex text-warning'
-                      : 'flex'
-                }
-              >
+              <span className={chatModeToneClass[activeSpec.tone]}>
                 <ActiveIcon size="md" aria-hidden="true" />
               </span>
               <span className="hidden sm:inline">{activeSpec.label}</span>
@@ -573,15 +572,7 @@ function ModeMenu({
               return (
                 <DropdownMenuRadioItem key={spec.id} value={spec.id} closeOnClick>
                   <span className="flex items-start gap-2 py-0.5">
-                    <span
-                      className={
-                        spec.menuTone === 'info'
-                          ? 'mt-0.5 flex shrink-0 text-info'
-                          : spec.menuTone === 'warning'
-                            ? 'mt-0.5 flex shrink-0 text-warning'
-                            : 'mt-0.5 flex shrink-0 text-primary'
-                      }
-                    >
+                    <span className={chatModeMenuToneClass[spec.menuTone]}>
                       <Icon size="md" aria-hidden="true" />
                     </span>
                     <span className="flex min-w-0 flex-col gap-0.5">

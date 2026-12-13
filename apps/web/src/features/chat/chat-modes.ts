@@ -62,6 +62,18 @@ export const activeChatModeSpecs: Record<ActiveChatMode, ActiveChatModeSpec> = {
 
 export const activeChatModes: readonly ActiveChatModeSpec[] = Object.values(activeChatModeSpecs);
 
+export const chatModeToneClass: Record<ActiveChatModeSpec['tone'], string> = {
+  default: 'flex',
+  info: 'flex text-info',
+  warning: 'flex text-warning',
+};
+
+export const chatModeMenuToneClass: Record<ActiveChatModeSpec['menuTone'], string> = {
+  info: 'mt-0.5 flex shrink-0 text-info',
+  warning: 'mt-0.5 flex shrink-0 text-warning',
+  primary: 'mt-0.5 flex shrink-0 text-primary',
+};
+
 export function isChatMode(value: string): value is ChatMode {
   return (chatModes as readonly string[]).includes(value);
 }

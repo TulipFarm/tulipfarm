@@ -5,7 +5,7 @@ import type {
   ExecutionJob,
   ExecutionSecret,
 } from '@tulipfarm/execution-contract';
-import { copilotTokenPrefix } from './coding-runs.ts';
+import { codingPlanSecret, copilotPrefixCommand, copilotTokenPrefix } from './coding-runs.ts';
 
 export const appHarnesses = ['claude-code', 'codex', 'copilot', 'pi'] as const;
 export type AppHarnessKind = (typeof appHarnesses)[number];
@@ -307,12 +307,9 @@ export function buildAppHarnessScript(input: {
       'node -e \'const fs=require("node:fs");fs.writeFileSync(".mcp.json",JSON.stringify({mcpServers:{tulipfarm:{type:"http",url:process.argv[1],headers:{Authorization:"Bearer "+process.argv[2]}}}},null,2));\' "$WORKSPACE_MCP_URL" "$WORKSPACE_MCP_TOKEN"',
     );
   }
-  const prefixToken =
-    input.harness === 'copilot' && input.copilotPrefix
-      ? [
-          `if [ -n "\${COPILOT_GITHUB_TOKEN:-}" ] && [[ "$COPILOT_GITHUB_TOKEN" != ${input.copilotPrefix}* ]]; then export COPILOT_GITHUB_TOKEN=${shellQuote(input.copilotPrefix)}"$COPILOT_GITHUB_TOKEN"; fi`,
-        ]
-      : [];
+  const prefixLine =
+    input.harness === 'copilot' && input.copilotPrefix ? copilotPrefixCommand(input.copilotPrefix) : null;
+  const prefixToken = prefixLine ? [prefixLine] : [];
   lines.push(
     'BEFORE_SHA="$(git rev-parse HEAD 2>/dev/null || echo "")"',
     'HARNESS_EXIT=0',
@@ -488,43 +485,22 @@ export async function runAppHarnessTurn(
     : input.prompt;
   const secrets: ExecutionSecret[] = [];
   if (input.harnessToken) {
-    const hosts = input.harnessHosts?.length ? [...input.harnessHosts] : defaultHostsForHarness(input.harness);
-    if (input.harness === 'claude-code') {
-      secrets.push({
-        name: 'harness',
-        value: input.harnessToken,
-        env: 'CLAUDE_CODE_OAUTH_TOKEN',
-        hosts,
-        header: 'Authorization',
-        format: 'Bearer {value}',
-      });
-    } else if (input.harness === 'codex') {
-      secrets.push({
-        name: 'harness',
-        value: input.harnessToken,
-        env: 'CODEX_API_KEY',
-        hosts,
-        header: 'Authorization',
-        format: 'Bearer {value}',
-      });
-    } else if (input.harness === 'copilot') {
-      secrets.push({
-        name: 'harness',
-        value: copilotPrefix ? input.harnessToken.slice(copilotPrefix.length) : input.harnessToken,
-        env: 'COPILOT_GITHUB_TOKEN',
-        hosts,
-        header: 'Authorization',
-        format: 'Bearer {value}',
-      });
-    } else {
+    if (input.harness === 'pi') {
       secrets.push({
         name: 'harness',
         value: input.harnessToken,
         env: 'ANTHROPIC_API_KEY',
-        hosts,
+        hosts: input.harnessHosts?.length ? [...input.harnessHosts] : defaultHostsForHarness('pi'),
         header: 'x-api-key',
         format: '{value}',
       });
+    } else {
+      secrets.push(
+        codingPlanSecret(input.harness, input.harnessToken, {
+          name: 'harness',
+          ...(input.harnessHosts?.length ? { hosts: input.harnessHosts } : {}),
+        }),
+      );
     }
   }
   if (input.workspaceMcpToken && input.workspaceMcpUrl) {

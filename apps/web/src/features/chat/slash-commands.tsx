@@ -5,7 +5,7 @@ import { BrandIcon } from '@tulipfarm/sprout/brand-icon';
 import type { RichTextEditorHandle } from '@tulipfarm/sprout/rich-text-editor';
 import { requestSignal } from '@/lib/http';
 import { skillApi } from '@/features/skills/api';
-import { matchingActiveChatModes } from './chat-modes';
+import { chatModeToneClass, matchingActiveChatModes } from './chat-modes';
 import { compactCommandName } from './compaction-copy';
 import type { ChatMode, ComposerModel } from './composer';
 import type { SkillReference } from './conversation-api';
@@ -203,18 +203,11 @@ export function useSlashCommandPicker(options: SlashCommandPickerOptions) {
                 group: 'Add',
                 title: spec.label,
                 description: active ? spec.slashActiveDescription : spec.slashDescription,
-                media:
-                  spec.tone === 'info' ? (
-                    <span className="flex text-info">
-                      <Icon size="md" aria-hidden="true" />
-                    </span>
-                  ) : spec.tone === 'warning' ? (
-                    <span className="flex text-warning">
-                      <Icon size="md" aria-hidden="true" />
-                    </span>
-                  ) : (
+                media: (
+                  <span className={chatModeToneClass[spec.tone]}>
                     <Icon size="md" aria-hidden="true" />
-                  ),
+                  </span>
+                ),
                 apply: (target, range) => {
                   target.chain().focus().deleteRange(range).run();
                   state.mode?.onChange(active ? 'normal' : spec.id);
