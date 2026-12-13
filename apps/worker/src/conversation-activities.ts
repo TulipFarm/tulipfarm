@@ -612,7 +612,8 @@ export function meteredReply(
                   },
                   output => toolObservation(output.result, call.tool),
                 );
-                if (call.tool === 'mcp.describe') describedHandles = [call.handle];
+                if (call.tool === 'mcp.describe' && output.result.kind === 'catalog' && output.result.tools.length)
+                  describedHandles = output.result.tools.map(tool => tool.handle);
                 return { ...output, receiptId: context.callId };
               }
               const invoke = () =>

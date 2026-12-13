@@ -428,6 +428,11 @@ export const integrationMetadataSchema = z.object({
   egress: z.array(z.string()).nullable(),
   blocked: z.boolean(),
   barrierActionId: z.uuid().nullable(),
+  barrierToolName: z.string().nullable().optional(),
+  barrierDigest: z.string().nullable().optional(),
+  barrierRequesterUserId: z.string().nullable().optional(),
+  barrierDispatchedAt: z.date().nullable().optional(),
+  barrierInFlight: z.boolean().optional(),
   capabilities: z.object({ read: z.boolean(), manage: z.boolean(), use: z.boolean() }),
 });
 export type IntegrationRow = z.infer<typeof integrationRowSchema>;

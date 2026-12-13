@@ -66,13 +66,17 @@ test('large catalogs require bounded search, exact describe and described-handle
   const catalog = createMcpCatalog(entries);
   assert.deepEqual(catalog.model(), { discovery: true, tools: [] });
   assert.equal(catalog.search('ticket').tools.length, 10);
+  assert.equal('revision' in catalog.search('ticket').tools[0], false);
   assert.equal(catalog.search('ticket').nextOffset, 10);
   assert.equal(catalog.search('ticket', 30).nextOffset, null);
   assert.throws(() => validateMcpCall({ ...call, handle: entries[0].handle }, catalog.model()));
   const described = catalog.describe(entries[0].handle);
   assert.deepEqual(described.tools[0].inputSchema, entry.inputSchema);
+  assert.deepEqual(catalog.describe(entries[0].name).tools[0].handle, entries[0].handle);
   validateMcpCall({ ...call, handle: entries[0].handle }, catalog.model([entries[0].handle]));
-  assert.throws(() => catalog.describe('not_selected_handle'));
+  const missing = catalog.describe('not_selected_handle');
+  assert.deepEqual(missing.tools, []);
+  assert.match(missing.error ?? '', /Unknown tool handle/);
 });
 
 test('search ranks tools by matching words and finds singular names from plural words', () => {

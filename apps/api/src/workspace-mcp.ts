@@ -42,6 +42,7 @@ import {
   mcpSelectionSchema,
   mcpSetupResultSchema,
   mcpSetupSchema,
+  mcpUnpauseSchema,
 } from './workspace-mcp-contracts.ts';
 import type { createWorkspaceMcpApi } from './workspace-mcp-service.ts';
 
@@ -265,6 +266,23 @@ export function registerWorkspaceMcp(
       request => {
         const p = integrationContext(request);
         return api().lifecycle(p.workspaceId, p.userId, p.integrationId, mcpLifecycleSchema.parse(request.body));
+      },
+    );
+    routes.post(
+      `${base}/integrations/:integrationId/unpause`,
+      {
+        logLevel: 'silent',
+        bodyLimit: 32768,
+        schema: http.schema(
+          'unpauseWorkspaceMcpIntegrationV1',
+          mcpIntegrationDetailSchema,
+          mcpIntegrationParams,
+          mcpUnpauseSchema,
+        ),
+      },
+      request => {
+        const p = integrationContext(request);
+        return api().unpause(p.workspaceId, p.userId, p.integrationId, mcpUnpauseSchema.parse(request.body));
       },
     );
     routes.get(

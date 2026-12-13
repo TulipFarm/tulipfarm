@@ -4,7 +4,6 @@ import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import { Label } from '@tulipfarm/sprout/label';
 import { Textarea } from '@tulipfarm/sprout/textarea';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { useMcpActions } from './queries';
 import type { McpApi } from './api';
 import { packageLabel, type Action, type Capabilities } from './contracts';
@@ -114,11 +113,9 @@ function ActionReview({
 }) {
   const command = useMcpCommand();
   const [now, setNow] = useState(Date.now);
-  const [outcome, setOutcome] = useState<'completed' | 'not-performed' | 'still-unknown'>('still-unknown');
   const [notes, setNotes] = useState('');
   useEffect(() => {
     setNotes('');
-    setOutcome('still-unknown');
     command.reset();
   }, [action.visibility]);
   const expires = Date.parse(action.expiresAt);
@@ -304,57 +301,57 @@ function ActionReview({
         </section>
       )}
       {action.status === 'outcome-unknown' && action.canReconcile && (
-        <form
-          className="space-y-3"
-          onSubmit={event => {
-            event.preventDefault();
-            if (locked || !notes.trim()) return;
-            void command.run(
-              () =>
-                api.reconcile(action.id, {
-                  requestId: crypto.randomUUID(),
-                  digest: action.digest,
-                  outcome,
-                  notes: notes.trim(),
-                }),
-              refresh,
-            );
-          }}
-        >
-          <h5 className="font-medium">Record external observation</h5>
-          <Label htmlFor={`outcome-${action.id}`}>Observed outcome</Label>
-          <Select
-            value={outcome}
-            disabled={locked}
-            onValueChange={value => {
-              if (value === 'completed' || value === 'not-performed' || value === 'still-unknown') setOutcome(value);
-            }}
-          >
-            <SelectTrigger id={`outcome-${action.id}`}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="still-unknown">Still unknown, keep integration paused</SelectItem>
-              <SelectItem value="completed">Completed, observed externally</SelectItem>
-              <SelectItem value="not-performed">Confirmed not performed</SelectItem>
-            </SelectContent>
-          </Select>
-          <Label htmlFor={`notes-${action.id}`}>Evidence and notes</Label>
+        <div className="space-y-3">
+          <h5 className="font-medium">Resume integration</h5>
+          <Label htmlFor={`notes-${action.id}`}>Optional note</Label>
           <Textarea
             id={`notes-${action.id}`}
             disabled={locked}
             value={notes}
             maxLength={4000}
+            placeholder="Optional note about what you checked in the external app"
             onChange={event => setNotes(event.target.value)}
           />
-          <p className="text-sm text-muted-foreground">
-            Still unknown keeps the barrier. Confirmed not performed permits a newly reviewed action, never replay of
-            this dispatch. Separate integrations to the same account are not covered by this barrier.
-          </p>
-          <Button type="submit" disabled={locked || !notes.trim()} aria-busy={command.busy}>
-            Record reconciliation
-          </Button>
-        </form>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={locked}
+              aria-busy={command.busy}
+              onClick={() =>
+                void command.run(
+                  () =>
+                    api.reconcile(action.id, {
+                      requestId: crypto.randomUUID(),
+                      digest: action.digest,
+                      outcome: 'not-performed',
+                      notes: notes.trim(),
+                    }),
+                  refresh,
+                )
+              }
+            >
+              Didn’t run — resume
+            </Button>
+            <Button
+              variant="outline"
+              disabled={locked}
+              aria-busy={command.busy}
+              onClick={() =>
+                void command.run(
+                  () =>
+                    api.reconcile(action.id, {
+                      requestId: crypto.randomUUID(),
+                      digest: action.digest,
+                      outcome: 'completed',
+                      notes: notes.trim(),
+                    }),
+                  refresh,
+                )
+              }
+            >
+              Already completed — resume
+            </Button>
+          </div>
+        </div>
       )}
       <McpCommandFeedback
         command={command}

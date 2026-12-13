@@ -144,7 +144,20 @@ export function createWorkspaceMcpHttpContracts<Id extends z.ZodType<string>>(op
     canManage: z.boolean(),
     canUse: z.boolean(),
     paused: withDefault(z.boolean(), false),
-    barrier: obj({ actionId: id }).nullable(),
+    barrier: obj({
+      actionId: id,
+      digest: revision.optional(),
+      toolName: z.string().optional(),
+      dispatchedAt: time.nullable().optional(),
+    }).nullable(),
+    pause: obj({
+      requesterName: z.string().nullable(),
+      dispatchedAt: time.nullable(),
+      inFlight: z.boolean(),
+      canAdminUnpause: z.boolean(),
+    })
+      .nullable()
+      .optional(),
     statusReason: z.string().nullable(),
     reauthorizationRequired: z.boolean().optional(),
   });

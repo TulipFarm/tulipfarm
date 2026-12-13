@@ -55,6 +55,7 @@ test('listing integrations rereads when sign-in changes one mid-read, then gives
 test('paused integrations expose paused without another member barrierActionId and unsupported tools never report changed', async () => {
   const pausedRow = {
     ...row(2),
+    ownership: 'shared',
     lifecycle: 'active',
     blocked: true,
     barrierActionId: null,
@@ -111,7 +112,9 @@ test('paused integrations expose paused without another member barrierActionId a
                     ],
                     rowCount: 1,
                   }
-                : { rows: [{ '?column?': 1 }], rowCount: 1 },
+                : sql.includes('tf_teams')
+                  ? { rows: [], rowCount: 0 }
+                  : { rows: [{ '?column?': 1 }], rowCount: 1 },
           },
         }),
     },
@@ -119,6 +122,12 @@ test('paused integrations expose paused without another member barrierActionId a
       list: async () => [pausedRow],
       status: async () => pausedRow,
       tools: async () => tools,
+      grants: async () => ({
+        memberIds: [],
+        teamIds: [],
+        workspace: true,
+        managers: { memberIds: [], teamIds: [] },
+      }),
       descriptorStatus: async () => ({ kind: 'chat-only', reason: 'not approved' }),
     },
     catalog: {},
@@ -132,6 +141,8 @@ test('paused integrations expose paused without another member barrierActionId a
   const detail = await api.detail('workspace', 'user', pausedRow.id);
   assert.equal(detail.integration.paused, true);
   assert.equal(detail.integration.barrier, null);
+  assert.equal(detail.integration.pause?.canAdminUnpause, true);
+  assert.equal(detail.integration.pause?.inFlight, false);
   assert.equal(detail.integration.statusReason, 'An unresolved action pauses this integration.');
   assert.equal(detail.tools.find(tool => tool.name === 'frontend_observability')?.review, 'new');
   assert.equal(detail.tools.find(tool => tool.name === 'query')?.review, 'reviewed');

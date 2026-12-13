@@ -79,10 +79,11 @@ export function createMcpExecution(
     };
   }
   function result(view: Awaited<ReturnType<WorkspaceMcpService['action']>>) {
-    const observation = view.reconciliations.find(item => item.observation !== 'still-unknown')?.observation;
+    const resolution = view.reconciliations.find(item => item.observation !== 'still-unknown');
+    const observation = resolution && !resolution.administrative ? resolution.observation : undefined;
     const waiting =
       ['awaiting-approval', 'ready', 'dispatched'].includes(view.status) ||
-      (view.status === 'outcome-unknown' && !view.reconciliations.some(item => item.observation !== 'still-unknown'));
+      (view.status === 'outcome-unknown' && !view.readOnly && !resolution);
     return {
       result: mcpExecutionResultSchema.parse(
         waiting

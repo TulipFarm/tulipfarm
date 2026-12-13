@@ -143,6 +143,10 @@ export const mcpReconciliationSchema = z.strictObject({
   requestId: mcpHttpId,
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   outcome: mcpReconciliationOutcomeSchema,
-  notes: z.string().trim().min(1).max(4000),
+  notes: z.string().trim().max(4000).default(''),
+});
+export const mcpUnpauseSchema = z.strictObject({
+  requestId: mcpHttpId,
+  notes: z.string().trim().max(4000).default(''),
 });
 export const mcpCancelSchema = z.strictObject({ requestId: mcpHttpId });
