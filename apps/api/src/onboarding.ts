@@ -20,12 +20,18 @@ import {
   OnboardingUnavailable,
   workspaceUrlAvailable,
 } from '@tulipfarm/workspaces/onboarding';
-import { createWorkspace, WorkspaceConflict, WorkspaceNotFound } from '@tulipfarm/workspaces/store';
+import {
+  createWorkspace,
+  WorkspaceConflict,
+  WorkspaceLimitReached,
+  WorkspaceNotFound,
+} from '@tulipfarm/workspaces/store';
 import type { WorkspaceStore } from '@tulipfarm/workspaces/storage';
 import { authConfig, type registerAuth } from './auth.ts';
 import { createTurnstileVerifier, turnstileConfig } from './turnstile.ts';
 import { routeValidation } from './route-validation.ts';
 import { workspaceUpdatingError } from './security.ts';
+import { workspaceLimitOptions } from './workspaces.ts';
 import { requestSession } from './request-session.ts';
 
 const validation = routeValidation({
@@ -72,6 +78,7 @@ export function registerOnboarding(
         return reply.code(404).send({ error: error.message });
       if (error instanceof OnboardingConflict || error instanceof WorkspaceConflict)
         return reply.code(409).send({ error: error.message });
+      if (error instanceof WorkspaceLimitReached) return reply.code(403).send({ error: error.message });
       if (error instanceof APIError)
         return reply.code(error.statusCode === 503 ? 503 : 403).send({ error: error.message });
       throw error;
@@ -173,6 +180,7 @@ export function registerOnboarding(
               slug,
             },
             verifyOnce,
+            workspaceLimitOptions(session.user.email),
           );
         let workspace: Workspace;
         if (!saved.details.autoSlug) {

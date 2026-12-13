@@ -42,19 +42,19 @@ function failure(error: unknown) {
 
 const defaultMaxWorkspacesPerUser = 3;
 
-function maxWorkspacesForUser(email: string | undefined, env: NodeJS.ProcessEnv = process.env) {
+export function workspaceLimitOptions(email: string | undefined, env: NodeJS.ProcessEnv = process.env) {
   const allowlist = env.UNLIMITED_WORKSPACE_EMAILS;
   if (email && allowlist?.trim()) {
     const normalized = email.trim().toLowerCase();
     for (const entry of allowlist.split(',')) {
-      if (entry.trim().toLowerCase() === normalized) return 0;
+      if (entry.trim().toLowerCase() === normalized) return { maxWorkspacesPerUser: 0, bypassUserLimit: true };
     }
   }
   const raw = env.MAX_WORKSPACES_PER_USER?.trim();
-  if (!raw) return defaultMaxWorkspacesPerUser;
+  if (!raw) return { maxWorkspacesPerUser: defaultMaxWorkspacesPerUser };
   const parsed = Number(raw);
-  if (!Number.isInteger(parsed) || parsed < 0) return defaultMaxWorkspacesPerUser;
-  return parsed;
+  if (!Number.isInteger(parsed) || parsed < 0) return { maxWorkspacesPerUser: defaultMaxWorkspacesPerUser };
+  return { maxWorkspacesPerUser: parsed };
 }
 
 export function registerWorkspaces(
@@ -160,7 +160,7 @@ export function registerWorkspaces(
             session.user.id,
             parsed.data,
             () => verifyChallenge(parsed.data.challengeToken ?? null),
-            { maxWorkspacesPerUser: maxWorkspacesForUser(session.user.email) },
+            workspaceLimitOptions(session.user.email),
           );
           if (workspace.status === 'provisioning') {
             try {

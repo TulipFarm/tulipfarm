@@ -46,7 +46,23 @@ async function isMember(store: WorkspaceStore, workspaceId: string, userId: stri
 
 export type CreateWorkspaceOptions = {
   maxWorkspacesPerUser?: number;
+  bypassUserLimit?: boolean;
 };
+
+async function userWorkspaceLimit(client: SqlClient, userId: string): Promise<number | null> {
+  await client.query('SAVEPOINT user_workspace_limit');
+  try {
+    const row = (await client.query('SELECT max_workspaces FROM app.users WHERE id = $1', [userId])).rows[0];
+    await client.query('RELEASE SAVEPOINT user_workspace_limit');
+    const custom = row && typeof row === 'object' && 'max_workspaces' in row ? row.max_workspaces : null;
+    return typeof custom === 'number' && Number.isInteger(custom) && custom >= 0 ? custom : null;
+  } catch (error) {
+    await client.query('ROLLBACK TO SAVEPOINT user_workspace_limit');
+    await client.query('RELEASE SAVEPOINT user_workspace_limit');
+    if ((error as { code?: string }).code === '42703') return null;
+    throw error;
+  }
+}
 
 export async function reserveWorkspace(
   client: SqlClient,
@@ -55,8 +71,9 @@ export async function reserveWorkspace(
   beforeCreate: () => Promise<void>,
   options: CreateWorkspaceOptions = {},
 ) {
-  const limit = options.maxWorkspacesPerUser;
-  if (limit && limit > 0) {
+  const customLimit = options.bypassUserLimit ? null : await userWorkspaceLimit(client, userId);
+  const limit = options.bypassUserLimit ? 0 : (customLimit ?? options.maxWorkspacesPerUser ?? 0);
+  if (limit > 0) {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`workspace-create-user:${userId}`]);
   }
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
@@ -67,7 +84,7 @@ export async function reserveWorkspace(
     input.requestId,
   ]);
   if (!existing.rows[0]) {
-    if (limit && limit > 0) {
+    if (limit > 0) {
       const countRow = z
         .object({ count: z.number().int().nonnegative() })
         .parse(
