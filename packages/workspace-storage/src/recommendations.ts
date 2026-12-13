@@ -47,11 +47,19 @@ export async function recommendationsInstalled(tx: RecommendationTransaction) {
   return relationInstalled(tx.client, qualified(tx.schema, 'tf_recommendation_refresh'));
 }
 
+async function valkeyRecommendationEventsInstalled(tx: RecommendationTransaction) {
+  if (tx.commonVersion !== undefined) return tx.commonVersion >= 140;
+  const result = await tx.client.query(`SELECT to_regproc($1) IS NOT NULL AS present`, [
+    qualified(tx.schema, 'record_recommendation_change_events'),
+  ]);
+  return Boolean((result.rows[0] as { present?: unknown } | undefined)?.present);
+}
+
 export async function recordRecommendationChange(tx: RecommendationTransaction, input: RecommendationChange) {
   const change = recommendationChangeSchema.parse(input);
   if (!(await recommendationsInstalled(tx))) return { kind: 'migration-pending' as const };
   const members = [...new Set(change.membershipIds)].sort();
-  if (tx.commonVersion === undefined || tx.commonVersion >= 140) {
+  if (await valkeyRecommendationEventsInstalled(tx)) {
     const result = await tx.client.query(
       `SELECT recorded, workspace_id, membership_id, version, kind
        FROM ${qualified(tx.schema, 'record_recommendation_change_events')}($1,$2,$3,$4,$5)`,
