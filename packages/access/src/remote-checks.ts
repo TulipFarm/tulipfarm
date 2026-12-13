@@ -64,6 +64,10 @@ export class RemoteSourceChecksDeferred extends Error {
   }
 }
 
+export function flushDeferredRemoteSourceChecks() {
+  if (scopes.getStore()?.pending.size) throw new RemoteSourceChecksDeferred();
+}
+
 export async function deferRemoteSourceChecks<T>(operation: () => Promise<T>, rounds = 3): Promise<T> {
   if (scopes.getStore()) return operation();
   return withRemoteSourceCheckBudget(() => deferWithin(budgets.getStore()!, operation, rounds));

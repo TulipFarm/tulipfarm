@@ -7,6 +7,8 @@ import {
   AccessDenied,
   SourceAuthorizationUnavailable,
   currentMember,
+  deferRemoteSourceChecks,
+  flushDeferredRemoteSourceChecks,
   lockAuthorization,
   uuidSchema,
   withRemoteSourceCheckMemo,
@@ -172,10 +174,12 @@ export function createConversationExecutor(
 
   async function transaction<T>(workspaceId: string, operation: (tx: RuntimeTransaction) => Promise<T>) {
     return guardChatReplyFinal(() =>
-      runtime.transaction(workspaceId, { minimum: 1, maximum: commonCompatibility.maximum }, async tx => {
-        await lockAuthorization(tx);
-        return operation(bindFileSources(tx));
-      }),
+      deferRemoteSourceChecks(() =>
+        runtime.transaction(workspaceId, { minimum: 1, maximum: commonCompatibility.maximum }, async tx => {
+          await lockAuthorization(tx);
+          return operation(bindFileSources(tx));
+        }),
+      ),
     );
   }
 
@@ -849,6 +853,7 @@ export function createConversationExecutor(
         await requireFileSources(tx, chat.requester, fileSources);
         await requireReplyMcpSources(tx, chat.requester, fence.conversationId, [...source.inherited, ...sources]);
         if (chat.context && externalContext) await externalContext(tx, fence, sources);
+        flushDeferredRemoteSourceChecks();
         if (chat.project_id && !replied) sources = [];
         if (chat.project_id && replied && source.project)
           sources = [

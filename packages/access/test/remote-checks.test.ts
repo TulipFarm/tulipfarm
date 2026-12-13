@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { SourceAuthorizationUnavailable } from '../src/index.ts';
 import {
   deferRemoteSourceChecks,
+  flushDeferredRemoteSourceChecks,
   remoteSourceCheck,
   remoteSourceCheckDeadline,
   remoteSourceCheckLimits,
@@ -262,4 +263,32 @@ test('a memo keeps no failed checks, and nothing is remembered outside one', asy
     remoteSourceCheck('outside', async () => {}),
     'inline',
   );
+});
+
+test('flushDeferredRemoteSourceChecks stops before side effects when checks are pending and no-ops otherwise', async () => {
+  flushDeferredRemoteSourceChecks();
+  const log = [];
+  let open = false;
+  let sideEffects = 0;
+  const result = await deferRemoteSourceChecks(async () => {
+    open = true;
+    log.push('begin');
+    try {
+      const mode = remoteSourceCheck('github-proof', async () => {
+        assert.equal(open, false, 'deferred check runs after transaction closes');
+        log.push('check');
+      });
+      if (mode === 'inline') log.push('inline');
+      flushDeferredRemoteSourceChecks();
+      sideEffects++;
+      log.push('side-effect');
+      return mode;
+    } finally {
+      open = false;
+      log.push('end');
+    }
+  });
+  assert.equal(result, 'verified');
+  assert.equal(sideEffects, 1);
+  assert.deepEqual(log, ['begin', 'end', 'check', 'begin', 'side-effect', 'end']);
 });

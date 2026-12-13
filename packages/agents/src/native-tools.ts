@@ -419,7 +419,11 @@ export function nativeChatTools(
       const resolved = full.resolve(call, context);
       const unloaded = deferred.some(tool => tool.name === call.name && !loaded.has(tool.name));
       return !resolved.ok && unloaded
-        ? { ok: false, error: `${resolved.error} Its schema is not loaded. Call ${toolSearchName} first.` }
+        ? {
+            ok: false,
+            error: `${resolved.error} Its schema is not loaded. Call ${toolSearchName} first.`,
+            ...(resolved.issues ? { issues: resolved.issues } : {}),
+          }
         : resolved;
     },
     search(query) {

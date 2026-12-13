@@ -1076,11 +1076,17 @@ export async function inferWithTools(
     heldWrites = [];
     items.push({ kind: 'results', results: all }, ...after);
   };
-  const reject = (results: ToolResult[], reason: ToolRejection, tools: readonly string[]) => {
+  const reject = (
+    results: ToolResult[],
+    reason: ToolRejection,
+    tools: readonly string[],
+    issues?: readonly string[],
+  ) => {
     log('warn', 'activity', 'call_failed', {
       operation: 'chat.tool-rejected',
       'error.type': reason,
       tool: [...new Set(tools)].sort().join(','),
+      ...(issues?.length ? { 'error.issues': issues.slice(0, 20) } : {}),
       attempt: corrections + 1,
     });
     lastRejection = reason;
@@ -2986,6 +2992,11 @@ export async function inferWithTools(
         continue;
       }
       const unresolved = resolved.filter(entry => !entry.resolved.ok).map(entry => entry.native.name);
+      const issues = resolved.flatMap(({ resolved }) =>
+        resolved.ok || !resolved.issues?.length
+          ? []
+          : resolved.issues.map(issue => `${issue.path.join('.')}:${issue.code}`),
+      );
       const offered = unresolved.filter(
         name => nativeFrameworkToolNames.has(name) || active.tools.some(tool => tool.name === name),
       );
@@ -2999,6 +3010,7 @@ export async function inferWithTools(
           operation: 'chat.tool-rejected',
           'error.type': 'invalid-arguments',
           tool: [...new Set(unresolved)].sort().join(','),
+          ...(issues.length ? { 'error.issues': issues.slice(0, 20) } : {}),
           attempt: corrections + 1,
         });
         lastRejection = 'invalid-arguments';
@@ -3016,6 +3028,7 @@ export async function inferWithTools(
           ),
           offered.length < unresolved.length ? 'unknown-tool' : 'invalid-arguments',
           unresolved.map(name => (offered.includes(name) ? name : 'unknown')),
+          issues,
         );
         continue;
       }

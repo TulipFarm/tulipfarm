@@ -3,6 +3,7 @@ import { observeFetch } from '@tulipfarm/observability';
 import { z } from 'zod';
 import {
   AccessDenied,
+  flushDeferredRemoteSourceChecks,
   remoteSourceCheckDeadline,
   SourceAuthorizationUnavailable,
   requirePersonalGitHubSelection,
@@ -505,6 +506,7 @@ export function createGitHubBatches(options: BatchOptions) {
                     const fetcher = executionFetch(tx, claimed.actor, claimed.row.snapshot);
                     await freshBatch(tx, claimed.actor, await loadBatch(tx, claimed.actor, conversationId, id));
                     await check(tx, claimed.actor, claimed.row.snapshot);
+                    flushDeferredRemoteSourceChecks();
                     return prepareFileCommit({
                       operation,
                       credential,
@@ -545,6 +547,7 @@ export function createGitHubBatches(options: BatchOptions) {
               )
                 throw new GitHubBatchError('batch-conflict');
               await check(tx, claimed.actor, claimed.row.snapshot);
+              flushDeferredRemoteSourceChecks();
               try {
                 await requireWriteTarget(operation, credential, fetcher, true);
               } catch (error) {

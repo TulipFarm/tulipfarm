@@ -13,6 +13,8 @@ import {
   McpEgressDenied,
   SourceAuthorizationUnavailable,
   currentMember,
+  deferRemoteSourceChecks,
+  flushDeferredRemoteSourceChecks,
   lockAuthorization,
   uuidSchema,
   type AuthorizationTransaction,
@@ -163,6 +165,7 @@ export function createTurnToolExecutor(deps: {
         await requireGoogleFileSources(tx, chat.requester, inheritedSources);
         await requireFileSources(tx, chat.requester, fileSources);
         await requireReplyMcpSources(tx, chat.requester, fence.conversationId, inheritedSources);
+        flushDeferredRemoteSourceChecks();
         const memory = await readPersonalMemoryContext(tx, chat.requester, source.currentMessage.text);
         if (memory?.content)
           inheritedSources.push({ kind: 'personal-memory', membershipId: chat.requester.membershipId });
@@ -244,6 +247,7 @@ export function createTurnToolExecutor(deps: {
           ...currentSources,
         ]);
         if (chat.context && externalContext) await externalContext(tx, fence, currentSources);
+        flushDeferredRemoteSourceChecks();
         if (!sequenceReserved) {
           sequence = Number(
             (
@@ -524,31 +528,34 @@ export function createTurnToolExecutor(deps: {
           await planning?.authorizeTool?.(tx, fence, name, callId);
           const guardedRuntime: ConversationRuntime = {
             transaction: async (workspace, range, action) =>
-              runtime.transaction(workspace, range, async current => {
-                if (workspace !== fence.workspaceId) throw new AccessDenied();
-                await lockAuthorization(current);
-                const chat = await root(current, fence);
-                if (!chat) throw new AccessDenied();
-                await renewConversationReplyLease(current, fence, leaseMs);
-                if (chat.slack)
-                  await requireResultSources(current, chat.requester, fence.conversationId, currentSources);
-                if (name !== 'github.personal.execute')
-                  await requireGitHubSources(current, chat.requester, [...inheritedSources, ...currentSources]);
-                await requireGoogleSources(current, chat.requester, [...inheritedSources, ...currentSources]);
-                await requireKnowledgeSources(
-                  current,
-                  chat.requester,
-                  unchangedKnowledge([...inheritedSources, ...currentSources]),
-                );
-                await requireGoogleFileSources(current, chat.requester, [...inheritedSources, ...fileSources]);
-                await requireReplyMcpSources(current, chat.requester, fence.conversationId, [
-                  ...inheritedSources,
-                  ...currentSources,
-                ]);
-                if (chat.context && externalContext) await externalContext(current, fence, currentSources);
-                await planning?.authorizeTool?.(current, fence, name, callId);
-                return action(current);
-              }),
+              deferRemoteSourceChecks(() =>
+                runtime.transaction(workspace, range, async current => {
+                  if (workspace !== fence.workspaceId) throw new AccessDenied();
+                  await lockAuthorization(current);
+                  const chat = await root(current, fence);
+                  if (!chat) throw new AccessDenied();
+                  await renewConversationReplyLease(current, fence, leaseMs);
+                  if (chat.slack)
+                    await requireResultSources(current, chat.requester, fence.conversationId, currentSources);
+                  if (name !== 'github.personal.execute')
+                    await requireGitHubSources(current, chat.requester, [...inheritedSources, ...currentSources]);
+                  await requireGoogleSources(current, chat.requester, [...inheritedSources, ...currentSources]);
+                  await requireKnowledgeSources(
+                    current,
+                    chat.requester,
+                    unchangedKnowledge([...inheritedSources, ...currentSources]),
+                  );
+                  await requireGoogleFileSources(current, chat.requester, [...inheritedSources, ...fileSources]);
+                  await requireReplyMcpSources(current, chat.requester, fence.conversationId, [
+                    ...inheritedSources,
+                    ...currentSources,
+                  ]);
+                  if (chat.context && externalContext) await externalContext(current, fence, currentSources);
+                  await planning?.authorizeTool?.(current, fence, name, callId);
+                  flushDeferredRemoteSourceChecks();
+                  return action(current);
+                }),
+              ),
           };
           return { ...context, runtime: guardedRuntime };
         });
