@@ -932,7 +932,7 @@ export function createGitHubKnowledge({
         );
         return { s, r, bindings: owner ? bindings.slice(0, 1) : bindings, fence };
       },
-      true,
+      false,
     );
     if ((!owner && captured.r.state !== 'active') || captured.r.excluded) return false;
     let result: { observed: GitHubRepositoryAccess; binding: GitHubCorpusBinding } | null = null;
@@ -962,7 +962,7 @@ export function createGitHubKnowledge({
           if (owner && ownerDenials.includes(error.code)) await unavailable(tx, sourceId, repositoryId, error.code);
           else await invalidate(tx, sourceId, repositoryId, actor.membershipId);
         },
-        'write',
+        'read',
       );
       throw error;
     }
@@ -1016,7 +1016,7 @@ export function createGitHubKnowledge({
         await project(tx, sourceId, repositoryId, human.membershipId);
         return true;
       },
-      true,
+      false,
     );
   }
   async function renew(workspaceId: string, userId: string, sourceId: string, limit: number, staleOnly: boolean) {

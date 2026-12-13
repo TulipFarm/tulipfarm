@@ -908,7 +908,7 @@ export function createDefaultKnowledge({
   }
   async function rebind(work: DefaultKnowledgeWork, i: Intent) {
     if (!i.github_user_id || !engines.github?.manage) return;
-    const stale = await transaction(work.workspaceId, 'write', async tx =>
+    const stale = await transaction(work.workspaceId, 'read', async tx =>
       z.array(z.object({ source_id: uuidSchema })).parse(
         (
           await tx.client.query(

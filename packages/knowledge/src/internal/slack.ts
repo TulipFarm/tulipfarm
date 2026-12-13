@@ -327,7 +327,7 @@ export function createSlackKnowledge({
   }
   async function project(tx: Tx, sourceId: string, conversationId: string, membershipId?: string, documentId?: string) {
     await tx.client.query(
-      `INSERT INTO ${table(tx, 'access_proofs')} (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at)
+      `INSERT INTO ${table(tx, 'access_proofs')} AS proof (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at)
       SELECT gen_random_uuid(),d.id,x.membership_id,s.access_epoch,x.binding->>'slackUserId',r.source_revision,x.binding->>'installationGeneration',x.observed_at,x.observed_at,x.expires_at
       FROM ${table(tx, 'slack_access')} x
       JOIN ${table(tx, 'slack_conversations')} c ON c.source_id=x.source_id AND c.conversation_id=x.conversation_id AND c.state='active'
@@ -336,7 +336,9 @@ export function createSlackKnowledge({
       JOIN ${table(tx, 'revisions')} r ON r.id=d.observed_revision_id
       JOIN ${table(tx, 'sources')} s ON s.id=x.source_id
       WHERE x.source_id=$1 AND x.conversation_id=$2 AND ($3::uuid IS NULL OR x.membership_id=$3) AND ($4::uuid IS NULL OR d.id=$4) AND x.expires_at>clock_timestamp()
-      ON CONFLICT (document_id,membership_id) DO UPDATE SET id=EXCLUDED.id,access_epoch=EXCLUDED.access_epoch,principal=EXCLUDED.principal,acl_version=EXCLUDED.acl_version,membership_version=EXCLUDED.membership_version,acl_checked_at=EXCLUDED.acl_checked_at,membership_checked_at=EXCLUDED.membership_checked_at,expires_at=EXCLUDED.expires_at`,
+      ON CONFLICT (document_id,membership_id) DO UPDATE SET id=EXCLUDED.id,access_epoch=EXCLUDED.access_epoch,principal=EXCLUDED.principal,acl_version=EXCLUDED.acl_version,membership_version=EXCLUDED.membership_version,acl_checked_at=EXCLUDED.acl_checked_at,membership_checked_at=EXCLUDED.membership_checked_at,expires_at=EXCLUDED.expires_at
+      WHERE (proof.access_epoch,proof.principal,proof.acl_version,proof.membership_version,proof.acl_checked_at,proof.membership_checked_at,proof.expires_at)
+        IS DISTINCT FROM (EXCLUDED.access_epoch,EXCLUDED.principal,EXCLUDED.acl_version,EXCLUDED.membership_version,EXCLUDED.acl_checked_at,EXCLUDED.membership_checked_at,EXCLUDED.expires_at)`,
       [sourceId, conversationId, membershipId ?? null, documentId ?? null],
     );
   }

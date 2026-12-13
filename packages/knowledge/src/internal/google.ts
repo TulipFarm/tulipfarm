@@ -452,7 +452,7 @@ export function createGoogleKnowledge({
           return false;
         }
         await tx.client.query(
-          `INSERT INTO ${table(tx, 'access_proofs')} (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9) ON CONFLICT(document_id,membership_id) DO UPDATE SET id=EXCLUDED.id,access_epoch=EXCLUDED.access_epoch,principal=EXCLUDED.principal,acl_version=EXCLUDED.acl_version,membership_version=EXCLUDED.membership_version,acl_checked_at=EXCLUDED.acl_checked_at,membership_checked_at=EXCLUDED.membership_checked_at,expires_at=EXCLUDED.expires_at`,
+          `INSERT INTO ${table(tx, 'access_proofs')} AS proof (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9) ON CONFLICT(document_id,membership_id) DO UPDATE SET id=EXCLUDED.id,access_epoch=EXCLUDED.access_epoch,principal=EXCLUDED.principal,acl_version=EXCLUDED.acl_version,membership_version=EXCLUDED.membership_version,acl_checked_at=EXCLUDED.acl_checked_at,membership_checked_at=EXCLUDED.membership_checked_at,expires_at=EXCLUDED.expires_at WHERE (proof.access_epoch,proof.principal,proof.acl_version,proof.membership_version,proof.acl_checked_at,proof.membership_checked_at,proof.expires_at) IS DISTINCT FROM (EXCLUDED.access_epoch,EXCLUDED.principal,EXCLUDED.acl_version,EXCLUDED.membership_version,EXCLUDED.acl_checked_at,EXCLUDED.membership_checked_at,EXCLUDED.expires_at)`,
           [
             randomUUID(),
             documentId,

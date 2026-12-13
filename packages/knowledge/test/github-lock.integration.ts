@@ -30,7 +30,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   );
   const binding = { accountId, accountGeneration: 1, githubUserId: '101', login: 'owner' };
   const repository = { repositoryId: '1', fullName: 'acme/repo-1', visibility: 'private', title: 'acme/repo-1' };
-  const state = { hold: null, calls: 0, reached: null, reach: null };
+  const state = { hold: null, calls: 0, reached: null, reach: null, readable: true };
   const stall = async () => {
     if (!state.hold) return;
     state.calls++;
@@ -43,7 +43,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       return { binding, items: [repository], nextCursor: null };
     },
     inspectSelection: async () => ({ binding, title: 'Chosen', repositories: [repository] }),
-    access: async () => ({ ...repository, accessedAt: new Date().toISOString(), readable: true }),
+    access: async () => ({ ...repository, accessedAt: new Date().toISOString(), readable: state.readable }),
     list: async () => {
       await stall();
       return { observations: [], nextCursor: null };
@@ -197,3 +197,45 @@ test('member reads share the workspace lock with other readers', { timeout: 1200
     await s.close();
   }
 });
+
+test(
+  'access refresh shares the workspace lock with other readers on grant and denial',
+  { timeout: 120000 },
+  async () => {
+    const s = await setup();
+    try {
+      const work = await s.next();
+      assert.ok(work);
+      await s.github.process(work);
+      let free, held;
+      const locked = new Promise(resolve => (held = resolve)),
+        done = new Promise(resolve => (free = resolve));
+      const reader = s.runtime.transaction(s.ws.id, commonCompatibility, async tx => {
+        await lockAuthorization(tx, 'read');
+        held();
+        await done;
+      });
+      await locked;
+      try {
+        const granted = await Promise.race([s.github.refresh(s.ws.id, s.ws.userId, s.sourceId), blocked()]);
+        assert.deepEqual(
+          granted,
+          { refreshed: 1, unavailable: 0, bounded: true },
+          'granted refresh is not held up by a reader',
+        );
+        s.state.readable = false;
+        const denied = await Promise.race([s.github.refresh(s.ws.id, s.ws.userId, s.sourceId), blocked()]);
+        assert.deepEqual(
+          denied,
+          { refreshed: 0, unavailable: 1, bounded: true },
+          'denied refresh is not held up by a reader',
+        );
+      } finally {
+        free();
+        await reader;
+      }
+    } finally {
+      await s.close();
+    }
+  },
+);

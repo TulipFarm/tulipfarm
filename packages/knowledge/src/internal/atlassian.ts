@@ -368,7 +368,7 @@ export function createAtlassianKnowledge({
   }
   async function project(tx: Tx, sourceId: string, nativeIds: string[] | null, membershipId?: string) {
     await tx.client.query(
-      `INSERT INTO ${table(tx, 'access_proofs')} (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at)
+      `INSERT INTO ${table(tx, 'access_proofs')} AS proof (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at)
       SELECT gen_random_uuid(),d.id,x.membership_id,s.access_epoch,x.binding->>'atlassianAccountId',r.source_revision,x.binding->>'accountGeneration',x.observed_at,x.observed_at,x.expires_at
       FROM ${table(tx, 'atlassian_access')} x
       JOIN ${table(tx, 'atlassian_items')} i ON i.source_id=x.source_id AND i.native_id=x.native_id
@@ -377,7 +377,9 @@ export function createAtlassianKnowledge({
       JOIN ${table(tx, 'revisions')} r ON r.id=d.observed_revision_id
       JOIN ${table(tx, 'sources')} s ON s.id=x.source_id
       WHERE x.source_id=$1 AND ($2::text[] IS NULL OR x.native_id=ANY($2::text[])) AND ($3::uuid IS NULL OR x.membership_id=$3) AND x.expires_at>clock_timestamp()
-      ON CONFLICT (document_id,membership_id) DO UPDATE SET id=EXCLUDED.id,access_epoch=EXCLUDED.access_epoch,principal=EXCLUDED.principal,acl_version=EXCLUDED.acl_version,membership_version=EXCLUDED.membership_version,acl_checked_at=EXCLUDED.acl_checked_at,membership_checked_at=EXCLUDED.membership_checked_at,expires_at=EXCLUDED.expires_at`,
+      ON CONFLICT (document_id,membership_id) DO UPDATE SET id=EXCLUDED.id,access_epoch=EXCLUDED.access_epoch,principal=EXCLUDED.principal,acl_version=EXCLUDED.acl_version,membership_version=EXCLUDED.membership_version,acl_checked_at=EXCLUDED.acl_checked_at,membership_checked_at=EXCLUDED.membership_checked_at,expires_at=EXCLUDED.expires_at
+      WHERE (proof.access_epoch,proof.principal,proof.acl_version,proof.membership_version,proof.acl_checked_at,proof.membership_checked_at,proof.expires_at)
+        IS DISTINCT FROM (EXCLUDED.access_epoch,EXCLUDED.principal,EXCLUDED.acl_version,EXCLUDED.membership_version,EXCLUDED.acl_checked_at,EXCLUDED.membership_checked_at,EXCLUDED.expires_at)`,
       [sourceId, nativeIds, membershipId ?? null],
     );
   }
