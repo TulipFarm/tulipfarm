@@ -360,7 +360,7 @@ export function createSlackDirectMessages(options: {
     const work = slackPromptWorkSchema.parse(value),
       attemptId = randomUUID();
     if (!(await slackCredentialsReady(runtime, work))) return 'idle';
-    const claim = await transaction(work.workspaceId, 'write', async tx => {
+    const claim = await transaction(work.workspaceId, 'read', async tx => {
       const row = await load(tx, work.eventId);
       if (!row || !row.due || !['pending', 'sending', 'retry'].includes(row.state)) return false;
       if (row.state === 'sending') {
@@ -378,7 +378,7 @@ export function createSlackDirectMessages(options: {
       return true;
     });
     if (!claim) return 'idle';
-    return transaction(work.workspaceId, 'write', async tx => {
+    return transaction(work.workspaceId, 'read', async tx => {
       const row = await load(tx, work.eventId);
       if (!row || row.state !== 'sending' || row.attempt_id !== attemptId) return 'idle';
       let outcome: BotMessageOutcome = { kind: 'blocked' };

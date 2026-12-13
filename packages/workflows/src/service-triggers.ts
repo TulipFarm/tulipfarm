@@ -671,18 +671,23 @@ export function createWorkflowTriggers(deps: {
           const sponsor = await requireSponsor(tx, workflowId, revision);
           const actor = await gmailActor(tx, sponsor.sponsor_membership_id);
           const verified = await gmailAccess.verifyAccess(tx, actor, trigger.integrationId);
-          return { revision, trigger, sponsor, actor, accountEmail: verified.accountEmail };
+          return { disabled: false as const, revision, trigger, sponsor, actor, accountEmail: verified.accountEmail };
         } catch (error) {
-          if (error instanceof AccessDenied) {
-            await disableAutomatically(tx, workflowId, 'workflow.disable.sponsor-access-lost');
-            return null;
-          }
+          if (error instanceof AccessDenied) return { disabled: true as const };
           throw error;
         }
       },
-      'write',
+      'read',
     );
     if (!prepared) return { polled: false, admitted: [], deduplicated: 0, cursor: null };
+    if (prepared.disabled) {
+      await transaction(
+        workspaceId,
+        tx => disableAutomatically(tx, workflowId, 'workflow.disable.sponsor-access-lost'),
+        'write',
+      );
+      return { polled: false, admitted: [], deduplicated: 0, cursor: null };
+    }
 
     const stateKey = `${workspaceId}:${workflowId}:${triggerId}:${prepared.revision}`;
     const cursor =
@@ -707,46 +712,48 @@ export function createWorkflowTriggers(deps: {
     const admitted: string[] = [];
     let deduplicated = 0;
 
-    await wakeAfter(workspaceId, async (tx, woken) => {
-      const live = (
-        await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'tf_workflows')} w
-           JOIN ${table(tx, 'tf_workflow_triggers')} t ON t.workflow_id=w.id AND t.trigger_id=$3
-           WHERE w.id=$1 AND w.enabled AND w.active_revision=$2 AND t.enabled`,
-          [workflowId, prepared.revision, triggerId],
-        )
-      ).rowCount;
-      if (live !== 1) return;
-      try {
-        const sponsor = await requireSponsor(tx, workflowId, prepared.revision);
-        if (sponsor.sponsorship_id !== prepared.sponsor.sponsorship_id) return;
-        for (const item of polled.events) {
-          const key = `gmail:${prepared.revision}:${triggerId}:${item.externalId}`;
-          const result = await admit(
-            tx,
-            workflowId,
-            key,
-            payloadSchema.parse(item.payload),
-            null,
-            firedBy([triggerId]),
-            gmailReplayIdentity,
-          );
-          if (result.replayed) {
-            deduplicated++;
-          } else {
-            admitted.push(result.runId);
-            woken.add(result.runId);
+    if (polled.events.length > 0) {
+      await wakeAfter(workspaceId, async (tx, woken) => {
+        const live = (
+          await tx.client.query(
+            `SELECT 1 FROM ${table(tx, 'tf_workflows')} w
+             JOIN ${table(tx, 'tf_workflow_triggers')} t ON t.workflow_id=w.id AND t.trigger_id=$3
+             WHERE w.id=$1 AND w.enabled AND w.active_revision=$2 AND t.enabled`,
+            [workflowId, prepared.revision, triggerId],
+          )
+        ).rowCount;
+        if (live !== 1) return;
+        try {
+          const sponsor = await requireSponsor(tx, workflowId, prepared.revision);
+          if (sponsor.sponsorship_id !== prepared.sponsor.sponsorship_id) return;
+          for (const item of polled.events) {
+            const key = `gmail:${prepared.revision}:${triggerId}:${item.externalId}`;
+            const result = await admit(
+              tx,
+              workflowId,
+              key,
+              payloadSchema.parse(item.payload),
+              null,
+              firedBy([triggerId]),
+              gmailReplayIdentity,
+            );
+            if (result.replayed) {
+              deduplicated++;
+            } else {
+              admitted.push(result.runId);
+              woken.add(result.runId);
+            }
           }
+        } catch (error) {
+          if (error instanceof AccessDenied) {
+            await disableAutomatically(tx, workflowId, 'workflow.disable.sponsor-access-lost');
+            return;
+          }
+          if (error instanceof WorkflowLimitReached) return;
+          throw error;
         }
-      } catch (error) {
-        if (error instanceof AccessDenied) {
-          await disableAutomatically(tx, workflowId, 'workflow.disable.sponsor-access-lost');
-          return;
-        }
-        if (error instanceof WorkflowLimitReached) return;
-        throw error;
-      }
-    });
+      });
+    }
 
     gmailPollState.set(stateKey, {
       cursor: polled.nextCursor,

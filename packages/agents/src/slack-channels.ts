@@ -1208,7 +1208,7 @@ export function createSlackChannelAgents(options: {
         await admit(workspaceId, candidate.id);
       } catch (error) {
         if (error instanceof AccessDenied && !(error instanceof SourceAuthorizationUnavailable)) {
-          const target = await transaction(workspaceId, 'write', tx => recordSlackRejection(tx, candidate.id));
+          const target = await transaction(workspaceId, 'read', tx => recordSlackRejection(tx, candidate.id));
           await announceSlackRejection({
             surface: 'channel',
             workspaceId,
@@ -1226,7 +1226,7 @@ export function createSlackChannelAgents(options: {
               : reauthorize
                 ? 300
                 : 30;
-          await transaction(workspaceId, 'write', tx =>
+          await transaction(workspaceId, 'read', tx =>
             tx.client.query(
               `INSERT INTO ${table(tx, 'tf_slack_agent_admission_waits')} (event_id,state,next_attempt_at) VALUES ($1,$2,clock_timestamp()+$3*interval '1 second') ON CONFLICT (event_id) DO UPDATE SET state=EXCLUDED.state,next_attempt_at=EXCLUDED.next_attempt_at,attempts=tf_slack_agent_admission_waits.attempts+1`,
               [candidate.id, reauthorize ? 'reauthorization-required' : 'retry', seconds],
@@ -1251,7 +1251,7 @@ export function createSlackChannelAgents(options: {
   async function process(work: { workspaceId: string; eventId: string }) {
     const { workspaceId, eventId } = work;
     if (!(await slackCredentialsReady(runtime, work))) return 'idle';
-    const ready = await transaction(workspaceId, 'write', async tx => {
+    const ready = await transaction(workspaceId, 'read', async tx => {
       const row = z
         .object({ model_started: z.boolean(), status: z.string() })
         .optional()
@@ -1281,7 +1281,7 @@ export function createSlackChannelAgents(options: {
     if (!ready) return 'idle';
     try {
       if (options.publicDelivery && ready.replyPending)
-        await transaction(workspaceId, 'write', async tx => {
+        await transaction(workspaceId, 'read', async tx => {
           await guard(tx, workspaceId, eventId);
           const row = z
             .object({ root: rootSchema, bot_credential: z.unknown(), request_snapshot: messageSchema })
@@ -1313,7 +1313,7 @@ export function createSlackChannelAgents(options: {
     } catch (error) {
       if (!(error instanceof AccessDenied)) throw error;
       blockedReply();
-      await transaction(workspaceId, 'write', tx =>
+      await transaction(workspaceId, 'read', tx =>
         tx.client.query(
           `UPDATE ${table(tx, 'tf_slack_agent_turns')} SET state='blocked' WHERE event_id=$1 AND state IN ('pending','retry')`,
           [eventId],
@@ -1321,7 +1321,7 @@ export function createSlackChannelAgents(options: {
       );
       return 'blocked';
     }
-    await transaction(workspaceId, 'write', tx =>
+    await transaction(workspaceId, 'read', tx =>
       tx.client.query(
         `UPDATE ${table(tx, 'tf_slack_agent_turns')} SET next_attempt_at=clock_timestamp() WHERE event_id=$1 AND state IN ('pending','retry')`,
         [eventId],
@@ -1329,7 +1329,7 @@ export function createSlackChannelAgents(options: {
     );
     const status = await transaction(
       workspaceId,
-      'write',
+      'read',
       async tx =>
         (await tx.client.query(`SELECT status FROM ${table(tx, 'tf_agent_chat_turns')} WHERE id=$1`, [eventId])).rows[0]
           ?.status,
@@ -1338,7 +1338,7 @@ export function createSlackChannelAgents(options: {
     const attempt = randomUUID();
     const claimed = await transaction(
       workspaceId,
-      'write',
+      'read',
       async tx =>
         (
           await tx.client.query(
@@ -1348,7 +1348,7 @@ export function createSlackChannelAgents(options: {
         ).rowCount,
     );
     if (!claimed) return 'idle';
-    return transaction(workspaceId, 'write', async tx => {
+    return transaction(workspaceId, 'read', async tx => {
       const row = z
         .object({
           root: rootSchema,

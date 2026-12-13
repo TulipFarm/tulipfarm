@@ -157,7 +157,7 @@ export function createSlackDefault(
       (SELECT e.payload->'tf_followup' FROM ${table(tx, 'tf_slack_events')} e WHERE e.id=t.event_id) AS followup
       FROM ${table(tx, 'tf_slack_default_turns')} t JOIN ${table(tx, 'tf_slack_agent_branches')} b ON b.id=t.branch_id JOIN ${table(tx, 'tf_slack_channel_roots')} r ON r.id=b.root_id
       JOIN ${table(tx, 'tf_slack_identities')} i ON i.id=b.identity_id JOIN ${table(tx, 'tf_slack_installations')} s ON s.id=r.installation_id
-      JOIN ${table(tx, 'tf_conversation_turns')} c ON c.id=t.turn_id LEFT JOIN ${table(tx, 'tf_conversation_results')} v ON v.turn_id=t.turn_id WHERE t.event_id=$1`,
+      JOIN ${table(tx, 'tf_conversation_turns')} c ON c.id=t.turn_id LEFT JOIN ${table(tx, 'tf_conversation_results')} v ON v.turn_id=t.turn_id WHERE t.event_id=$1 FOR UPDATE OF t`,
           [eventId],
         )
       ).rows[0],
@@ -544,7 +544,7 @@ export function createSlackDefault(
         await admit(workspaceId, event.id, share, adopted);
       } catch (error) {
         if (error instanceof AccessDenied && !(error instanceof SourceAuthorizationUnavailable)) {
-          const target = await transaction(workspaceId, 'write', tx => recordSlackRejection(tx, event.id));
+          const target = await transaction(workspaceId, 'read', tx => recordSlackRejection(tx, event.id));
           await announceSlackRejection({
             surface: 'default',
             workspaceId,
@@ -562,7 +562,7 @@ export function createSlackDefault(
               : reauthorize
                 ? 300
                 : 30;
-          await transaction(workspaceId, 'write', tx =>
+          await transaction(workspaceId, 'read', tx =>
             tx.client.query(
               `INSERT INTO ${table(tx, 'tf_slack_agent_admission_waits')} (event_id,state,next_attempt_at) VALUES ($1,$2,clock_timestamp()+$3*interval '1 second') ON CONFLICT (event_id) DO UPDATE SET state=EXCLUDED.state,next_attempt_at=EXCLUDED.next_attempt_at,attempts=tf_slack_agent_admission_waits.attempts+1`,
               [event.id, reauthorize ? 'reauthorization-required' : 'retry', seconds],
@@ -593,7 +593,7 @@ export function createSlackDefault(
     const { workspaceId, eventId } = work;
     if (!(await slackCredentialsReady(runtime, work))) return 'idle';
     let stopped: Blocked | undefined;
-    const selected = await transaction(workspaceId, 'write', async tx => {
+    const selected = await transaction(workspaceId, 'read', async tx => {
       const row = await load(tx, eventId);
       if (!['pending', 'retry'].includes(row.state) || !row.due) return null;
       if (row.model_started && ['failed', 'cancelled', 'blocked'].includes(row.status)) {
@@ -648,7 +648,7 @@ export function createSlackDefault(
           : executor.process(replyWork));
       } catch (error) {
         const denied = error instanceof AccessDenied;
-        const target = await transaction(workspaceId, 'write', async tx => {
+        const target = await transaction(workspaceId, 'read', async tx => {
           const updated = await tx.client.query(
             `UPDATE ${table(tx, 'tf_slack_default_turns')} SET state='blocked' WHERE event_id=$1 AND state='pending'`,
             [eventId],
@@ -659,7 +659,7 @@ export function createSlackDefault(
         return 'blocked';
       }
     }
-    const waiting = await transaction(workspaceId, 'write', async tx => {
+    const waiting = await transaction(workspaceId, 'read', async tx => {
       const row = await load(tx, eventId);
       if (!['waiting', 'queued', 'processing', 'reconciling'].includes(row.status)) return false;
       await tx.client.query(
@@ -670,14 +670,14 @@ export function createSlackDefault(
     });
     if (waiting) return 'waiting';
     const attempt = randomUUID();
-    const claimed = await transaction(workspaceId, 'write', tx =>
+    const claimed = await transaction(workspaceId, 'read', tx =>
       tx.client.query(
         `UPDATE ${table(tx, 'tf_slack_default_turns')} SET state='sending',attempt_id=$2,next_attempt_at=clock_timestamp()+interval '30 seconds' WHERE event_id=$1 AND state IN ('pending','retry') RETURNING event_id`,
         [eventId, attempt],
       ),
     );
     if (!claimed.rowCount) return 'idle';
-    const result = await transaction(workspaceId, 'write', async (tx): Promise<string | Blocked> => {
+    const result = await transaction(workspaceId, 'read', async (tx): Promise<string | Blocked> => {
       const row = await load(tx, eventId);
       if (row.state !== 'sending' || row.attempt_id !== attempt) return 'idle';
       if (row.status !== 'completed') {
