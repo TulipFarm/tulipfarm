@@ -17,6 +17,7 @@ const referenceSchema = z.union([
   sourceDependencySchema,
   z.strictObject({ kind: z.literal('task'), taskId: uuidSchema, throughSequence: z.number().int().nonnegative() }),
   z.strictObject({ kind: z.literal('attachment'), conversationId: uuidSchema, attachmentId: uuidSchema }),
+  z.strictObject({ kind: z.literal('row-attachment'), tableId: uuidSchema, attachmentId: uuidSchema }),
   z.strictObject({ kind: z.literal('file'), fileId: uuidSchema, read: fileReadReceiptSchema.optional() }),
   taskGoogleFileSourceSchema,
 ]);
@@ -227,7 +228,12 @@ async function sourceClosure(
     )
       continue;
     if (source.kind === 'task') retained.set(`task:${source.taskId}`, { kind: 'private-task', taskId: source.taskId });
-    else if (source.kind !== 'attachment' && source.kind !== 'file' && source.kind !== 'google-drive-file')
+    else if (
+      source.kind !== 'attachment' &&
+      source.kind !== 'row-attachment' &&
+      source.kind !== 'file' &&
+      source.kind !== 'google-drive-file'
+    )
       retained.set(key, source);
     switch (source.kind) {
       case 'file':
@@ -258,6 +264,9 @@ async function sourceClosure(
         )
           throw new AccessDenied();
         append([{ kind: 'private-conversation', conversationId: source.conversationId }]);
+        break;
+      case 'row-attachment':
+        append([{ kind: 'table', tableId: source.tableId }]);
         break;
       case 'workspace-skill': {
         const row = (
@@ -338,9 +347,19 @@ async function sourceClosure(
           `SELECT soul_revision FROM ${table(tx, 'tf_agent_saved_revisions')} WHERE agent_id=$1 AND definition_revision=$2`,
           [task.agent_id, task.definition_revision],
         );
-        if (!definitions.rowCount) throw new AccessDenied();
-        for (const definition of definitions.rows)
-          append([{ kind: 'agent-definition', agentId: task.agent_id, revision: definition.soul_revision }]);
+        if (definitions.rowCount) {
+          for (const definition of definitions.rows)
+            append([{ kind: 'agent-definition', agentId: task.agent_id, revision: definition.soul_revision }]);
+        } else if (
+          !(await has('tf_private_tasks')) ||
+          !(
+            await tx.client.query(`SELECT 1 FROM ${table(tx, 'tf_agents')} WHERE id=$1 AND built_in='bud'`, [
+              task.agent_id,
+            ])
+          ).rowCount
+        ) {
+          throw new AccessDenied();
+        }
         const skills = skillReferencesSchema.parse(task.skills);
         append(
           skills

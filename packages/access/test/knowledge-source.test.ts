@@ -170,3 +170,21 @@ test('a catalog read of an MCP integration needs access but is not MCP data', as
   assert.equal(await hasMcpDerivedSources(tx, [integration]), true);
   await assert.rejects(requireProtectedSource(tx, actor, catalog), AccessDenied);
 });
+
+test('row-attachment references expand to their owning table in provenance closures', async () => {
+  const tableId = randomUUID();
+  const attachmentId = randomUUID();
+  const attachment = { kind: 'row-attachment', tableId, attachmentId };
+  const tx = {
+    schema: 'workspace',
+    client: {
+      query: async (sql: string) => {
+        if (sql === 'SELECT to_regclass($1) IS NOT NULL AS installed')
+          return { rows: [{ installed: true }], rowCount: 1 };
+        throw new AccessDenied();
+      },
+    },
+  };
+  assert.deepEqual(await protectedSourceClosure(tx, [attachment]), [{ kind: 'table', tableId }]);
+  assert.deepEqual(await mcpSourceClosure(tx, [attachment]), []);
+});

@@ -497,22 +497,31 @@ const runSchema = z.object({
 });
 
 async function agentAuthority(transaction: AuthorizationTransaction, runId: string) {
+  const builtIn = await relationInstalled(transaction.client, table(transaction, 'tf_private_tasks'));
   const row = (
     await transaction.client.query(
-      `SELECT r.*, a.enabled, v.scope AS activation_scope, l.scope AS limit_scope FROM ${table(transaction, 'tf_agent_runs')} r JOIN ${table(transaction, 'tf_agents')} a ON a.id = r.agent_id JOIN ${table(transaction, 'tf_agent_activations')} v ON v.id = r.activation_id AND v.agent_id = r.agent_id AND v.definition_revision = r.definition_revision JOIN ${table(transaction, 'tf_agent_limits')} l ON l.agent_id = r.agent_id WHERE r.id = $1 AND v.revoked_at IS NULL`,
+      `SELECT r.*, a.enabled, ${builtIn ? 'a.built_in,' : 'NULL::text AS built_in,'} v.scope AS activation_scope, COALESCE(l.scope, '[]'::jsonb) AS limit_scope, l.agent_id IS NOT NULL AS has_limits FROM ${table(transaction, 'tf_agent_runs')} r JOIN ${table(transaction, 'tf_agents')} a ON a.id = r.agent_id JOIN ${table(transaction, 'tf_agent_activations')} v ON v.id = r.activation_id AND v.agent_id = r.agent_id AND v.definition_revision = r.definition_revision LEFT JOIN ${table(transaction, 'tf_agent_limits')} l ON l.agent_id = r.agent_id WHERE r.id = $1 AND v.revoked_at IS NULL`,
       [runId],
     )
   ).rows[0];
   const authority = runSchema
-    .extend({ enabled: z.boolean(), activation_scope: scopeSchema, limit_scope: scopeSchema })
+    .extend({
+      enabled: z.boolean(),
+      built_in: z.string().nullable(),
+      activation_scope: scopeSchema,
+      limit_scope: scopeSchema,
+      has_limits: z.boolean(),
+    })
     .optional()
     .parse(row);
   if (!authority || !authority.enabled || !['ready', 'running', 'waiting'].includes(authority.status))
     throw new AccessDenied();
+  const isBuiltIn = authority.built_in === 'bud';
+  if (!isBuiltIn && !authority.has_limits) throw new AccessDenied();
   if (
     !(
       await transaction.client.query(
-        `SELECT 1 FROM ${table(transaction, 'tf_agents')} WHERE id = $1 AND saved_revision IS NOT NULL AND deleted_at IS NULL`,
+        `SELECT 1 FROM ${table(transaction, 'tf_agents')} WHERE id = $1 AND (${isBuiltIn ? `built_in = 'bud'` : 'saved_revision IS NOT NULL'}) AND deleted_at IS NULL`,
         [authority.agent_id],
       )
     ).rowCount
@@ -521,7 +530,7 @@ async function agentAuthority(transaction: AuthorizationTransaction, runId: stri
   if (authority.kind !== 'delegated' || !authority.user_id || !authority.membership_id) throw new AccessDenied();
   const owner: HumanActor = { kind: 'human', userId: authority.user_id, membershipId: authority.membership_id };
   await currentMember(transaction, owner);
-  await requireAgentRunInvocation(transaction, owner, authority.agent_id, runId);
+  if (!isBuiltIn) await requireAgentRunInvocation(transaction, owner, authority.agent_id, runId);
   return { authority, owner };
 }
 
