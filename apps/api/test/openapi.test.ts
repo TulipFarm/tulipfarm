@@ -256,6 +256,7 @@ test('v1 documentation describes the routes and their response contracts', async
         '/v1/workspaces/{workspaceId}/workspace-mcp/integrations/{integrationId}/setup',
         '/v1/workspaces/{workspaceId}/workspace-mcp/integrations/{integrationId}/discover',
         '/v1/workspaces/{workspaceId}/workspace-mcp/integrations/{integrationId}/tools',
+        '/v1/workspaces/{workspaceId}/workspace-mcp/integrations/{integrationId}/unpause',
         '/v1/workspaces/{workspaceId}/workspace-mcp/integrations/{integrationId}/descriptor',
         '/v1/workspaces/{workspaceId}/workspace-mcp/integrations/{integrationId}/grants',
         '/v1/workspaces/{workspaceId}/workspace-mcp/integrations/{integrationId}/lifecycle',
