@@ -7,6 +7,8 @@ import {
   sourceDependencySchema,
   protectedSourceClosure,
   mcpSourceClosure,
+  withMcpSourceContext,
+  denyMcpEgress,
   requireProtectedSource,
   requireNoMcpDerived,
   hasMcpDerivedSources,
@@ -167,6 +169,21 @@ test('a catalog read of an MCP integration needs access but is not MCP data', as
   assert.deepEqual(await mcpSourceClosure(tx, [catalog, memory]), []);
   assert.equal(await hasMcpDerivedSources(tx, [catalog, memory]), false);
   await assert.rejects(mcpSourceClosure(tx, [integration, memory]), McpEgressDenied);
+  assert.equal(
+    await withMcpSourceContext(tx, [integration, memory], async () => {
+      assert.throws(() => denyMcpEgress(), McpEgressDenied);
+      await assert.rejects(requireNoMcpDerived(tx, []), McpEgressDenied);
+      return 'read-ok';
+    }),
+    'read-ok',
+  );
+  assert.equal(
+    await withMcpSourceContext(tx, [catalog, memory], async () => {
+      denyMcpEgress();
+      return 'catalog-ok';
+    }),
+    'catalog-ok',
+  );
   assert.equal(await hasMcpDerivedSources(tx, [integration]), true);
   await assert.rejects(requireProtectedSource(tx, actor, catalog), AccessDenied);
 });

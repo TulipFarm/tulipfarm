@@ -28,6 +28,7 @@ import { createTableService } from '@tulipfarm/tables/service';
 import { executionCompatibility } from '@tulipfarm/tables/execution';
 import { commonCompatibility } from '@tulipfarm/workspaces/storage';
 import { createAgentAuthoring } from '../src/authoring.ts';
+import { createAuthoringDrafts } from '../src/drafts.ts';
 import { agentDefinitionSchema } from '../src/contracts.ts';
 import { startTaskSchema } from '../src/task-contracts.ts';
 
@@ -239,6 +240,85 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   await db.platform.query(
     `INSERT INTO ${s}.tf_conversation_turns (id,conversation_id,source_message_id,response_message_id,accepted_sequence,responder,status) VALUES ($1,$2,$3,$3,1,'reverse-text-v1','completed')`,
     [turnId, chatId, messageId],
+  );
+  const drafts = createAuthoringDrafts(runtime);
+  const workflowId = randomUUID();
+  const workflowCallId = randomUUID();
+  await db.platform.query(
+    `INSERT INTO ${s}.tf_conversation_tool_calls (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,99,'workflows.draft','running')`,
+    [workflowCallId, chatId, turnId],
+  );
+  const workflowDraft = await tx(tx =>
+    withMcpSourceContext(tx, [source, ownMemory], () =>
+      drafts.propose(
+        w.id,
+        actor,
+        workflowCallId,
+        { conversationId: chatId, turnId, sources: [source, ownMemory] },
+        {
+          kind: 'workflow',
+          targetId: workflowId,
+          input: {
+            expectedRevision: null,
+            activate: false,
+            definition: {
+              version: 1,
+              name: 'MCP alert workflow',
+              triggers: [{ id: 'cron', kind: 'cron', expression: '0 9 * * 1-5', timezone: 'UTC' }],
+              steps: [{ id: 'review', kind: 'human', prompt: 'Review', timeoutSeconds: 86400 }],
+            },
+          },
+        },
+      ),
+    ),
+  );
+  const approvedWorkflow = await drafts.decide(w.id, actor, chatId, workflowDraft.draftId, {
+    commandId: randomUUID(),
+    digest: workflowDraft.digest,
+    decision: 'save',
+  });
+  assert.equal(approvedWorkflow.kind, 'workflow');
+  assert.equal(approvedWorkflow.workflowId, workflowId);
+  await assert.rejects(
+    tx(tx =>
+      withMcpSourceContext(tx, [source, ownMemory], () =>
+        drafts.propose(
+          w.id,
+          actor,
+          randomUUID(),
+          { conversationId: chatId, turnId, sources: [source, ownMemory] },
+          {
+            kind: 'workflow-run-start',
+            targetId: workflowId,
+            input: { workflowId, input: { leaked: 'mcp-data' } },
+          },
+        ),
+      ),
+    ),
+    McpEgressDenied,
+  );
+  await assert.rejects(
+    tx(tx =>
+      withMcpSourceContext(tx, [source, ownMemory], () =>
+        drafts.propose(
+          w.id,
+          actor,
+          randomUUID(),
+          { conversationId: chatId, turnId, sources: [source, ownMemory] },
+          {
+            kind: 'agent',
+            targetId: randomUUID(),
+            input: {
+              owningTeamId: agent.teamId,
+              expectedSoulRevision: soul,
+              expectedSavedRevision: null,
+              definition: { name: 'MCP derived agent', instructions: 'Blocked', tools: [] },
+            },
+          },
+        ),
+      ),
+    ),
+    McpEgressDenied,
   );
   await db.platform.query(
     `INSERT INTO ${s}.tf_conversation_results (conversation_id,turn_id,message_id,sources) VALUES ($1,$2,$3,$4)`,

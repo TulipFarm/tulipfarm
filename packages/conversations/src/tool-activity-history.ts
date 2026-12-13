@@ -292,12 +292,22 @@ export type StoredToolActivity = {
 };
 type BlockingWorkflow = z.infer<typeof blockingWorkflowsSchema>[number];
 const blockingWorkflowsSchema = z.array(z.object({ id: z.uuid(), name: z.string().min(1).max(256) })).max(5);
+const mcpEgressDeniedSchema = z.union([
+  z.object({ error: z.literal('mcp-egress-denied') }),
+  z.object({ result: z.object({ error: z.literal('mcp-egress-denied') }) }),
+]);
 
 export async function storedToolActivity(
   tx: AuthorizationTransaction,
   row: StoredToolRow,
   viewer: { admin?: boolean } = {},
 ): Promise<StoredToolActivity> {
+  if (row.status === 'blocked' && mcpEgressDeniedSchema.safeParse(row.output).success)
+    return {
+      status: 'blocked',
+      detail:
+        'Not run: this chat includes data from a connected integration, which TulipFarm doesn’t pass to other tools.',
+    };
   if (row.status === 'blocked' && row.tool === 'tables.propose') {
     const detail = viewer.admin ? adminTableDenial : deniedProposalDetail(row.call);
     if (detail) return { status: 'blocked', detail };

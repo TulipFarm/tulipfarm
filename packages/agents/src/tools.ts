@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { errorSite, log, observeTool, type ToolRuntime } from '@tulipfarm/observability';
 import {
   AccessDenied,
+  denyMcpEgress,
   SourceAuthorizationUnavailable,
   type AuthorizationTransaction,
   type HumanActor,
@@ -1112,6 +1113,7 @@ export function createChatTools(
         return createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, proposal);
       }
       case 'drafts.decide': {
+        denyMcpEgress();
         if (!context.origin) throw new AccessDenied();
         const origin = context.origin;
         const verified = await verifyChatDraftDecision(

@@ -604,10 +604,11 @@ export function createAuthoringDrafts(
       await owned(tx, actor, origin.conversationId);
       if (parsed.kind === 'memory') await requireMemoryChat(tx, actor, origin.conversationId);
       const proposal = parsed.kind === 'workflow' ? await chatWorkflow(tx, origin.conversationId, parsed) : parsed;
-      await requireNoMcpDerived(tx, [
-        { kind: 'private-conversation', conversationId: origin.conversationId },
-        ...sources,
-      ]);
+      if (proposal.kind !== 'workflow')
+        await requireNoMcpDerived(tx, [
+          { kind: 'private-conversation', conversationId: origin.conversationId },
+          ...sources,
+        ]);
       await requireSources(tx, workspaceId, actor, proposal, sources);
       await writable(tx, actor, proposal, bound, workspaceId);
       if (proposal.kind === 'row' && proposal.input.tool === 'rows.update.batch') {
@@ -1046,7 +1047,7 @@ export function createAuthoringDrafts(
         outcome = { kind: 'builder', agentId: row.proposal.targetId };
       } else if (input.decision !== 'dismiss') {
         if (row.proposal.kind === 'skill') throw new AgentError('draft-stale');
-        await requireNoMcpDerived(tx, row.sources);
+        if (row.proposal.kind !== 'workflow') await requireNoMcpDerived(tx, row.sources);
         if (await stale(tx, row.proposal, actor, bound, workspaceId, id)) throw new AgentError('draft-stale');
         const proposal = row.proposal;
         if (proposal.kind === 'agent') await resolveProcedures(tx, proposal.input.definition.skills, actor);

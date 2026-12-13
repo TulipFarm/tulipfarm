@@ -32,9 +32,14 @@ const context = new AsyncLocalStorage<readonly McpSource[]>();
 const table = (tx: AuthorizationTransaction, name: string) =>
   `${escapeIdentifier(tx.schema)}.${escapeIdentifier(name)}`;
 
-export async function mcpSourceClosure(tx: AuthorizationTransaction, sources: unknown): Promise<McpSource[]> {
+async function mcpClosure(tx: AuthorizationTransaction, sources: unknown) {
   const retained = await sourceClosure(tx, sources, false);
   const mcp = retained.filter((source): source is McpSource => source.kind === 'mcp-integration' && !source.catalog);
+  return { retained, mcp };
+}
+
+export async function mcpSourceClosure(tx: AuthorizationTransaction, sources: unknown): Promise<McpSource[]> {
+  const { retained, mcp } = await mcpClosure(tx, sources);
   if (
     mcp.length &&
     retained.some(
@@ -501,7 +506,8 @@ export async function withMcpSourceContext<T>(
   sources: unknown,
   operation: () => Promise<T>,
 ): Promise<T> {
-  const inherited = [...(context.getStore() ?? []), ...(await mcpSourceClosure(tx, sources))];
+  const { mcp } = await mcpClosure(tx, sources);
+  const inherited = [...(context.getStore() ?? []), ...mcp];
   return context.run(inherited, operation);
 }
 
