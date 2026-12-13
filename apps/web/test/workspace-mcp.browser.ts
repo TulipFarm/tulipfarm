@@ -672,15 +672,8 @@ try {
   await page.getByText('Outcome unknown', { exact: true }).waitFor();
   assert.equal(writes.length, before + 1);
   assert.equal(await page.getByRole('button', { name: /retry|execute|approve/i }).count(), 0);
-  await page.getByLabel('Evidence and notes').fill('External service still unavailable.');
-  await page.getByRole('button', { name: 'Record reconciliation' }).click();
-  await page.getByRole('region', { name: 'Human reconciliation' }).waitFor();
-  assert.equal(actions[0].integrationPaused, true);
-  await page.reload();
-  await page.getByText('Outcome unknown', { exact: true }).waitFor();
-  await select('Observed outcome', 'Confirmed not performed');
-  await page.getByLabel('Evidence and notes').fill('Provider audit log confirms no operation.');
-  await page.getByRole('button', { name: 'Record reconciliation' }).click();
+  await page.getByLabel('Optional note').fill('Provider audit log confirms no operation.');
+  await page.getByRole('button', { name: 'Didn’t run — resume' }).click();
   await page
     .getByRole('region', { name: 'Human reconciliation' })
     .getByText('Provider audit log confirms no operation.', { exact: true })
@@ -705,14 +698,13 @@ try {
   assert.equal(await page.getByText(/The requester has left/).count(), 0);
   assert.equal(await page.getByText('Provider audit log confirms no operation.', { exact: true }).count(), 0);
   await page.getByText(/Arguments, results, and previous notes are concealed/).waitFor();
-  await select('Observed outcome', 'Confirmed not performed');
-  await page.getByLabel('Evidence and notes').fill('Independent private recovery evidence');
-  await page.getByRole('button', { name: 'Record reconciliation' }).click();
+  await page.getByLabel('Optional note').fill('Independent private recovery evidence');
+  await page.getByRole('button', { name: 'Didn’t run — resume' }).click();
   await page
     .getByRole('region', { name: 'Human reconciliation' })
     .getByText(/not-performed/)
     .waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Record reconciliation' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Didn’t run — resume' }).count(), 0);
   assert.equal(await page.getByText('Independent private recovery evidence', { exact: true }).count(), 0);
   assert.equal(actions[0].integrationPaused, false);
   actions = [{ ...structuredClone(action), expiresAt: new Date(Date.now() + 600).toISOString() }];
