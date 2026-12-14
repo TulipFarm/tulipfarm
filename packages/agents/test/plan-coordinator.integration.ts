@@ -544,3 +544,107 @@ test(
     assert.equal((await read()).pause, 'starter');
   },
 );
+
+test(
+  'resuming a plan cancels its blocking failed turn so the resume reply is dispatched at the head of the queue',
+  { timeout: 60000 },
+  async t => {
+    const db = await fixture();
+    let runtime;
+    t.after(async () => {
+      await runtime?.close();
+      await db.close();
+    });
+    await loadPlatformBaseline(db.platform);
+    const w = await db.create(await workspaceTableMigrations());
+    runtime = createWorkspaceRuntime({
+      replicaCount: 1,
+      reservedConnections: 2,
+      databaseConnectionBudget: 20,
+      resolveCredential: async () => ({ workspaceId: w.id, generation: 1, connectionString: db.login(w) }),
+    });
+    const table = name => `"${w.names.schema}".${name}`;
+    const conversations = createConversations(runtime);
+    const chatId = randomUUID();
+    await conversations.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+    const sent = await conversations.send(w.id, w.userId, chatId, {
+      commandId: randomUUID(),
+      messageId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Route Grafana alerts to Slack.' }],
+    });
+    const turnId = sent.turnId;
+    await db.platform.query(
+      `UPDATE ${table('tf_conversation_turns')} SET status='processing',attempt_epoch=1,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1`,
+      [turnId],
+    );
+    const plans = createAgentPlans(runtime),
+      scheduler = createPlanRuntime(runtime);
+    const created = await plans.create(
+      w.id,
+      w.userId,
+      chatId,
+      randomUUID(),
+      {
+        title: 'Grafana alerts',
+        budget: { toolCalls: 2, activeMilliseconds: 60000, credits: 10 },
+        planning: {
+          requirements: [{ key: 'route', description: 'Route Grafana alerts to Slack.', tasks: ['configure'] }],
+          prerequisites: [],
+          verificationTask: 'verify',
+        },
+        tasks: [
+          {
+            key: 'configure',
+            title: 'Configure alert notification',
+            criteria: ['Workflow sends firing alerts to Slack'],
+            assignee: { kind: 'coordinator' },
+          },
+          {
+            key: 'verify',
+            title: 'Verify Slack delivery',
+            criteria: ['Test alert reaches Slack'],
+            dependsOn: ['configure'],
+            assignee: { kind: 'coordinator' },
+          },
+        ],
+      },
+      turnId,
+    );
+    await db.platform.query(
+      `UPDATE ${table('tf_conversation_turns')} SET status='failed',lease_until=NULL,error_code='plan-budget' WHERE id=$1`,
+      [turnId],
+    );
+    await scheduler.step(w.id, created.id);
+    const paused = await plans.read(w.id, w.userId, created.id);
+    assert.equal(paused.lifecycle, 'paused');
+
+    await plans.control(w.id, w.userId, created.id, {
+      requestId: randomUUID(),
+      expectedVersion: paused.version,
+      action: 'resume',
+      budget: { toolCalls: 20, activeMilliseconds: 120000, credits: 50 },
+    });
+
+    const turns = (
+      await db.platform.query(
+        `SELECT id, status, error_code, plan_id FROM ${table('tf_conversation_turns')} WHERE conversation_id=$1 ORDER BY accepted_sequence`,
+        [chatId],
+      )
+    ).rows;
+    assert.equal(turns.length, 2);
+    assert.equal(turns[0].id, turnId);
+    assert.equal(turns[0].status, 'cancelled');
+    assert.equal(turns[0].error_code, null);
+    assert.equal(turns[1].status, 'queued');
+    assert.equal(turns[1].plan_id, created.id);
+
+    const outbox = (
+      await db.platform.query(
+        `SELECT turn_id, dispatched_at FROM ${table('tf_conversation_outbox')} WHERE conversation_id=$1 AND turn_id=$2`,
+        [chatId, turns[1].id],
+      )
+    ).rows;
+    assert.equal(outbox.length, 1);
+    assert.equal(outbox[0].dispatched_at, null);
+  },
+);

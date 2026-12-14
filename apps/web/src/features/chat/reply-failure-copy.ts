@@ -150,7 +150,7 @@ export function proposalKeptNote(
   return `Reply text missing. The ${saved} ${created + updated === 1 ? 'is' : 'are'} saved.`;
 }
 
-const repeatsOnRetry = new Set(['model-refusal', 'model-invalid-request']);
+const repeatsOnRetry = new Set(['model-refusal', 'model-invalid-request', 'plan-budget']);
 
 export function retryHelps(code: string | null | undefined): boolean {
   return !code || !repeatsOnRetry.has(code);

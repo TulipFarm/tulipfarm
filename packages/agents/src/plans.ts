@@ -1055,10 +1055,32 @@ export function createAgentPlans(
           }
           lifecycleChanges.push({ op: 'lifecycle', to: 'active' });
           if (plan.planning) {
-            const turnId =
-              sourceTurnId ??
-              (
-                await createConversations(boundRuntime(tx, workspaceId)).send(workspaceId, user, plan.chatId, {
+            let turnId = sourceTurnId;
+            if (!turnId) {
+              const conversations = createConversations(boundRuntime(tx, workspaceId));
+              await tx.client.query(`SELECT id FROM ${relation(tx, 'tf_conversations')} WHERE id=$1 FOR UPDATE`, [
+                plan.chatId,
+              ]);
+              const failed = z.array(z.object({ id: uuidSchema, generation: z.number().int() })).parse(
+                (
+                  await tx.client.query(
+                    `SELECT t.id, t.generation FROM ${relation(tx, 'tf_conversation_turns')} t
+                      WHERE t.conversation_id=$1 AND t.status='failed'
+                        AND (t.plan_id=$2 OR t.id=(SELECT source_turn_id FROM ${relation(tx, 'tf_agent_plans')} WHERE id=$2)
+                          OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_attempts')} a WHERE a.plan_id=$2 AND a.turn_id=t.id)
+                          OR (t.error_code='plan-budget' AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_conversation_messages')} m WHERE m.id=t.source_message_id AND m.membership_id=$3)))
+                      ORDER BY t.accepted_sequence FOR UPDATE OF t`,
+                    [plan.chatId, plan.id, actor.membershipId],
+                  )
+                ).rows,
+              );
+              for (const turn of failed)
+                await conversations.cancel(workspaceId, user, plan.chatId, turn.id, {
+                  commandId: randomUUID(),
+                  expectedGeneration: turn.generation,
+                });
+              turnId = (
+                await conversations.send(workspaceId, user, plan.chatId, {
                   commandId: requestId,
                   messageId: requestId,
                   mode: 'normal',
@@ -1073,6 +1095,7 @@ export function createAgentPlans(
                   ],
                 })
               ).turnId;
+            }
             const linked = await tx.client.query(
               `UPDATE ${relation(tx, 'tf_conversation_turns')} t SET plan_id=$2
               FROM ${relation(tx, 'tf_conversation_messages')} m WHERE t.id=$1 AND t.conversation_id=$3
