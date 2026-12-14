@@ -5,6 +5,8 @@ async function bridge(socketPath: string | undefined, portValue: string | undefi
   if (!socketPath || !port) return;
   const server = createServer(client => {
     const upstream = createConnection(socketPath);
+    client.unref();
+    upstream.unref();
     client.pipe(upstream).pipe(client);
     client.on('error', () => upstream.destroy());
     upstream.on('error', () => client.destroy());
