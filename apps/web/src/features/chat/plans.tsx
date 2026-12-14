@@ -554,25 +554,15 @@ export function PlanCanvas({
     </div>
   );
   const outline = (
-    <>
-      <TaskTree title={view.title} tasks={planTree(view)} summary={planProgress(view.counts)} />
-      <Collapsible>
-        <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>
-          Plan details and verification
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <PlanOutline
-            title={view.title}
-            brief={view.brief}
-            status={status}
-            tone={tone}
-            progress={planProgress(view.counts)}
-            notice={checks}
-            tasks={planOutline(view, workspaceSlug)}
-          />
-        </CollapsibleContent>
-      </Collapsible>
-    </>
+    <PlanOutline
+      title={view.title}
+      brief={view.brief}
+      status={status}
+      tone={tone}
+      progress={planProgress(view.counts)}
+      notice={checks}
+      tasks={planOutline(view, workspaceSlug)}
+    />
   );
   return (
     <CanvasSection>

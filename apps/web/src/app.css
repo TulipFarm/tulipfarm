@@ -930,6 +930,12 @@
     box-shadow: none;
   }
 
+  /* @xyflow/react/dist/base.css defaults .react-flow to #141414 in dark mode; TaskTree is designed to sit transparently on its parent surface. */
+  .sprout-task-tree-canvas {
+    --xy-background-color: transparent;
+    background-color: transparent;
+  }
+
   /* Every auth field is required, so the per-field "Required" tag is noise; aria-required still announces it. */
   [data-slot='auth-panel'] [data-slot='requirement'][aria-hidden='true'] {
     display: none;

@@ -252,7 +252,6 @@ test(
       }
       await publish();
       await reference.getByRole('button', { name: 'Open plan' }).click();
-      await canvas.getByRole('button', { name: 'Plan details and verification', exact: true }).click();
       await canvas.getByText('Verified', { exact: true }).first().waitFor();
       await canvas.getByRole('button', { name: /Verify first and repeat alerts/ }).click();
       await canvas.getByText('Verification details').click();
