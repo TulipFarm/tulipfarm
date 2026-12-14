@@ -1,7 +1,7 @@
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { modelImageMediaTypes } from '@tulipfarm/media';
 import { z } from 'zod';
-import { agentDefinitionSchema, scopeSchema, toolCallSchema, taskMutationSchema } from './contracts.ts';
+import { agentDefinitionSchema, scopeSchema, taskMutationSchema } from './contracts.ts';
 import { googleAgentToolCallSchema } from './google-tool-contracts.ts';
 import { resolvedProceduresSchema } from './workspace-skill-contracts.ts';
 import { resolveSelectedSkills, skillSelectionsSchema } from './skills.ts';
@@ -10,14 +10,11 @@ import { validateMcpCall } from './mcp-catalog.ts';
 import { agentRuntimeToolNames, taskDirectToolNames, withBrowserGrant } from './tool-capabilities.ts';
 import { skillDefinitionRevision } from './skill-packages.ts';
 import { nativeAgentTools, type NativeCall, type ResolvedCall } from './native-tools.ts';
-import { readOnlyCall, type ToolName } from './tools.ts';
+import { frameworkCallSchema, readOnlyCall, type ToolName } from './tools.ts';
 import { withKnowledgeRetrieveGrant } from './knowledge-tool-contracts.ts';
 
-export const chatToolSchema = toolCallSchema;
+export const chatToolSchema = frameworkCallSchema;
 export const taskReadTools = new Set<string>(taskDirectToolNames);
-const taskMutationTools: ReadonlySet<string> = new Set(
-  taskMutationSchema.options.map(option => option.shape.tool.value),
-);
 const modelToolSchema = z.strictObject({
   id: z.uuid().optional(),
   activity: z.string().trim().min(1).max(120),
@@ -135,26 +132,27 @@ type ModelInput = Parameters<AgentModel>[0];
 export function modelNativeTools(input: ModelInput) {
   const runtimeTools = input.runtime ? new Set<string>(agentRuntimeToolNames[input.runtime]) : null;
   const allowed: ToolName[] = input.task
-    ? input.definition.tools.filter(tool => taskReadTools.has(tool) || taskMutationTools.has(tool))
+    ? input.definition.tools.filter(tool => taskReadTools.has(tool))
     : runtimeTools
       ? input.definition.tools.filter(tool => runtimeTools.has(tool))
       : [...input.definition.tools];
   if (!input.images) allowed.splice(0, allowed.length, ...allowed.filter(tool => tool !== 'images.generate'));
-  if (!input.task || !input.browser)
-    allowed.splice(0, allowed.length, ...allowed.filter(tool => tool !== 'browser.act'));
+  if (!input.browser) allowed.splice(0, allowed.length, ...allowed.filter(tool => !tool.startsWith('browser.')));
   else if (allowed.includes('browser.act'))
     allowed.push('browser.handoff', 'browser.upload', ...(input.taskSecrets ? (['browser.signIn'] as const) : []));
-  if (!input.task || !input.codingRuns)
-    allowed.splice(0, allowed.length, ...allowed.filter(tool => tool !== 'coding.run'));
+  if (!input.codingRuns) allowed.splice(0, allowed.length, ...allowed.filter(tool => tool !== 'coding.run'));
   if (
     (input.definition.skills?.length ?? 0) > 0 &&
     !allowed.includes('skills.read') &&
     (!runtimeTools || runtimeTools.has('skills.read'))
   )
     allowed.push('skills.read');
-  if (input.task) allowed.push('api.request');
-  if (input.task && input.taskFiles) allowed.push('files.read');
-  if (input.task && input.taskSecrets) allowed.push('secrets.request', 'secrets.list');
+  if (input.task && !allowed.includes('api.request')) allowed.push('api.request');
+  if (input.task && input.taskFiles && !allowed.includes('files.read')) allowed.push('files.read');
+  if (input.task && input.taskSecrets) {
+    if (!allowed.includes('secrets.request')) allowed.push('secrets.request');
+    if (!allowed.includes('secrets.list')) allowed.push('secrets.list');
+  }
   return nativeAgentTools(allowed, input.mcp, input.task === true);
 }
 
@@ -256,9 +254,6 @@ export function parseNativeAgentDecision(
     );
   }
   const text = value.text.trim() || calls.map(item => item.activity).join('\n');
-  if (input.task && calls.every(item => taskMutationTools.has(item.call.tool))) {
-    return parseModelDecision({ kind: 'propose', text, calls: calls.map(item => item.call) }, input);
-  }
   return parseModelDecision(
     calls.length === 1 ? { kind: 'tool', text, call: calls[0]?.call } : { kind: 'tools', text, calls },
     input,
@@ -280,21 +275,23 @@ export function parseModelDecision(value: unknown, input: Parameters<AgentModel>
         : input.runtime
           ? new Set<string>(agentRuntimeToolNames[input.runtime])
           : null;
+      const grantedTools = withBrowserGrant(withKnowledgeRetrieveGrant(input.definition.tools));
       if (call.tool === 'api.request' || call.tool === 'files.read') {
-        if (!input.task || (call.tool === 'files.read' && !input.taskFiles)) throw new Error('tool-not-admitted');
+        if (input.task && (call.tool === 'api.request' || input.taskFiles)) continue;
+        if (!grantedTools.includes(call.tool)) throw new Error('tool-not-admitted');
         continue;
       }
       if (call.tool === 'secrets.request' || call.tool === 'secrets.list') {
-        if (!input.task || !input.taskSecrets) throw new Error('tool-not-admitted');
+        if (input.task && input.taskSecrets) continue;
+        if (!grantedTools.includes(call.tool)) throw new Error('tool-not-admitted');
         continue;
       }
       const automaticSkillRead = call.tool === 'skills.read' && (input.definition.skills?.length ?? 0) > 0;
       if (automaticSkillRead && call.revision === undefined)
         call.revision = input.definition.skills?.find(selection => selection.id === call.skillId)?.revision;
       if (
-        (!withBrowserGrant(withKnowledgeRetrieveGrant(input.definition.tools)).includes(call.tool) &&
-          !automaticSkillRead) ||
-        (call.tool.startsWith('browser.') && !(input.task && input.browser)) ||
+        (!grantedTools.includes(call.tool) && !automaticSkillRead) ||
+        (call.tool.startsWith('browser.') && !input.browser) ||
         (runtimeTools && !withBrowserGrant([...runtimeTools]).includes(call.tool))
       )
         throw new Error('tool-not-admitted');

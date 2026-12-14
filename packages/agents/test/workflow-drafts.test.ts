@@ -17,7 +17,7 @@ const weekdayReview = {
   steps: [{ id: 'review', kind: 'human', prompt: 'Review open tickets.', timeoutSeconds: 86400 }],
 };
 
-test('chat offers workflow tools and saved agents cannot call them', () => {
+test('chat and granted saved agents offer workflow tools while ungranted agents cannot call them', () => {
   const chat = discoverTools({ kind: 'chat' }).map(tool => tool.name);
   for (const name of [
     'workflows.list',
@@ -33,16 +33,13 @@ test('chat offers workflow tools and saved agents cannot call them', () => {
     assert.ok(chat.includes(name), name);
   const call = { tool: 'workflows.draft', definition: JSON.stringify(weekdayReview), activate: true };
   assert.deepEqual(parseToolCall(call, { kind: 'chat' }), call);
-  assert.throws(() => parseToolCall(call, { kind: 'agent', tools: ['workflows.draft'] }));
-  assert.throws(() =>
-    parseToolCall(
-      { tool: 'workflows.draft', workflowId: '11111111-1111-4111-8111-111111111111', activate: true },
-      { kind: 'agent', tools: ['workflows.draft'] },
-    ),
-  );
+  assert.deepEqual(parseToolCall(call, { kind: 'agent', tools: ['workflows.draft'] }), call);
+  assert.throws(() => parseToolCall(call, { kind: 'agent', tools: ['workflows.list'] }));
   assert.deepEqual(
-    discoverTools({ kind: 'agent', tools: ['workflows.list', 'workflows.runs', 'workflows.retry'] }),
-    [],
+    discoverTools({ kind: 'agent', tools: ['workflows.list', 'workflows.runs', 'workflows.retry'] }).map(
+      tool => tool.name,
+    ),
+    ['workflows.list', 'workflows.runs', 'workflows.retry'],
   );
 });
 
@@ -89,10 +86,17 @@ test('workflow run tools validate arguments, read-only classification, and revie
     ),
   );
   assert.throws(() => parseToolCall({ tool: 'workflows.runs', workflowId, status: 'unknown' }, { kind: 'chat' }));
-  assert.throws(() =>
+  assert.deepEqual(
     parseToolCall(
       { tool: 'workflows.retry', workflowId, runIds: [runId] },
       { kind: 'agent', tools: ['workflows.retry'] },
+    ),
+    { tool: 'workflows.retry', workflowId, runIds: [runId] },
+  );
+  assert.throws(() =>
+    parseToolCall(
+      { tool: 'workflows.retry', workflowId, runIds: [runId] },
+      { kind: 'agent', tools: ['workflows.runs'] },
     ),
   );
 

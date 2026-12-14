@@ -17,7 +17,7 @@ import {
 import { skillDraftInputSchema } from './skill-tools.ts';
 import { skillImportInputSchema, skillImportSelectionSchema } from './skill-import-contracts.ts';
 import { relation, type AgentStorage } from './store.ts';
-import { taskReadTools, taskToolCallSchemas, taskToolDescriptions, taskToolNames } from './task-tools.ts';
+import { taskReadTools, taskToolCallSchemas, taskToolDescriptions } from './task-tools.ts';
 import { listSkills } from './skills.ts';
 import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import { atlassianCallSchema, atlassianDescriptions } from './atlassian-tools.ts';
@@ -945,7 +945,15 @@ export type ToolAccess = (
       workspaceApps?: 'all' | 'private' | undefined;
       slack?: boolean;
     }
-  | { kind: 'agent'; tools: readonly ToolName[]; selectedSkills?: boolean; task?: boolean }
+  | {
+      kind: 'agent';
+      tools: readonly ToolName[];
+      selectedSkills?: boolean;
+      task?: boolean;
+      taskFiles?: boolean;
+      browser?: boolean;
+      codingRuns?: boolean;
+    }
 ) & { mcp?: McpModelCatalog | undefined };
 function secretsAvailable() {
   try {
@@ -966,44 +974,38 @@ function admittedToolSchemas(access: ToolAccess) {
   const slack = access.kind === 'chat' ? (access.slack ?? slackOutboundEnabled()) : true;
   return frameworkCallSchema.options
     .filter(schema => slack || !schema.shape.tool.value.startsWith('slack.'))
-    .filter(schema => schema.shape.tool.value !== 'rows.create.batch' || access.kind === 'chat')
-    .filter(schema => schema.shape.tool.value !== 'rows.update.batch' || access.kind === 'chat')
-    .filter(schema => !schema.shape.tool.value.startsWith('bud.') || access.kind === 'chat')
     .filter(
       schema =>
         !schema.shape.tool.value.startsWith('secrets.') ||
-        ((access.kind === 'chat' || (access.kind === 'agent' && access.task === true)) && secretsAvailable()),
+        ((access.kind === 'chat' ||
+          (access.kind === 'agent' && (access.task === true || access.tools.includes(schema.shape.tool.value)))) &&
+          secretsAvailable()),
     )
-    .filter(schema => schema.shape.tool.value !== 'agents.delegate' || access.kind === 'chat')
-    .filter(schema => schema.shape.tool.value !== 'drafts.decide' || access.kind === 'chat')
-    .filter(schema => schema.shape.tool.value !== 'execution.run' || (access.kind === 'chat' && executionAvailable()))
+    .filter(schema => schema.shape.tool.value !== 'execution.run' || executionAvailable())
     .filter(
       schema =>
         schema.shape.tool.value !== 'coding.run' ||
-        (access.kind === 'chat' ? access.codingRuns === true : access.task === true),
+        (access.kind === 'chat'
+          ? access.codingRuns === true
+          : (access.codingRuns === true || access.task === true) && access.tools.includes('coding.run')),
     )
     .filter(
       schema =>
         !schema.shape.tool.value.startsWith('browser.') ||
-        (access.kind === 'chat' ? access.browser === true : access.task === true),
+        (access.kind === 'chat'
+          ? access.browser === true
+          : (access.browser === true || access.task === true) && access.tools.includes(schema.shape.tool.value)),
     )
     .filter(
       schema =>
         !workspaceAppToolNames.has(schema.shape.tool.value) ||
-        (access.kind === 'chat' && Boolean(access.workspaceApps)),
+        (access.kind === 'chat' ? Boolean(access.workspaceApps) : access.tools.includes(schema.shape.tool.value)),
     )
     .filter(schema => {
       if (!appToolNames.has(schema.shape.tool.value)) return true;
-      if (access.kind !== 'chat') return false;
+      if (access.kind !== 'chat') return access.tools.includes(schema.shape.tool.value);
       return Boolean(access.apps) || Boolean(access.workspaceApps);
     })
-    .filter(schema => !taskToolNames.has(schema.shape.tool.value) || access.kind === 'chat')
-    .filter(schema => !schema.shape.tool.value.startsWith('followups.') || access.kind === 'chat')
-    .filter(schema => !schema.shape.tool.value.startsWith('projects.') || access.kind === 'chat')
-    .filter(schema => !chatFileTools.has(schema.shape.tool.value) || access.kind === 'chat')
-    .filter(schema => !chatKnowledgeTools.has(schema.shape.tool.value) || access.kind === 'chat')
-    .filter(schema => !chatMemoryTools.has(schema.shape.tool.value) || access.kind === 'chat')
-    .filter(schema => !chatIntegrationTools.has(schema.shape.tool.value) || access.kind === 'chat')
     .filter(schema =>
       isMcpTool(schema.shape.tool.value)
         ? admittedMcpTools(access.mcp).includes(schema.shape.tool.value)
@@ -1011,22 +1013,13 @@ function admittedToolSchemas(access: ToolAccess) {
           ? (access.earlierMessages === true || schema.shape.tool.value !== 'conversation.messages.read') &&
             (access.chatFiles === true ||
               (schema.shape.tool.value !== 'files.read' && schema.shape.tool.value !== 'images.generate'))
-          : (access.task === true ||
-              (![
-                'files.read',
-                'tables.propose',
-                'tables.import.file',
-                'tables.import.paste',
-                'tables.import.attachments',
-                'conversation.messages.read',
-              ].includes(schema.shape.tool.value) &&
-                !schema.shape.tool.value.startsWith('github.personal.') &&
-                !schema.shape.tool.value.startsWith('github.investigation.') &&
-                !schema.shape.tool.value.startsWith('atlassian.') &&
-                !schema.shape.tool.value.startsWith('workflows.'))) &&
-            (access.tools.includes(schema.shape.tool.value) ||
-              (schema.shape.tool.value === 'skills.read' && access.selectedSkills === true) ||
-              (schema.shape.tool.value === 'api.request' && access.task === true)),
+          : access.tools.includes(schema.shape.tool.value) ||
+            (schema.shape.tool.value === 'skills.read' && access.selectedSkills === true) ||
+            (schema.shape.tool.value === 'files.read' && access.task === true && access.taskFiles === true) ||
+            ((schema.shape.tool.value === 'api.request' ||
+              schema.shape.tool.value === 'secrets.request' ||
+              schema.shape.tool.value === 'secrets.list') &&
+              access.task === true),
     );
 }
 export function discoverToolNames(access: ToolAccess) {
@@ -1107,19 +1100,17 @@ export function parseToolCall(value: unknown, access: ToolAccess): FrameworkCall
     validateMcpCall(call, access.mcp);
     return call;
   }
-  if (
-    access.kind === 'agent' &&
-    (call.tool === 'tables.propose' ||
-      call.tool === 'conversation.messages.read' ||
-      call.tool.startsWith('tables.import.') ||
-      'importSelection' in call ||
-      call.tool.startsWith('github.personal.') ||
-      call.tool.startsWith('github.investigation.') ||
-      call.tool.startsWith('atlassian.') ||
-      call.tool.startsWith('workflows.') ||
-      call.tool.startsWith('plans.') ||
-      !access.tools.includes(call.tool))
-  )
-    throw new AccessDenied();
+  if (access.kind === 'agent') {
+    const granted = withKnowledgeRetrieveGrant(access.tools);
+    const implicitSkillRead = call.tool === 'skills.read' && access.selectedSkills === true;
+    const implicitTaskFiles = call.tool === 'files.read' && access.task === true && access.taskFiles === true;
+    const implicitTaskTool =
+      access.task === true &&
+      (call.tool === 'api.request' || call.tool === 'secrets.request' || call.tool === 'secrets.list');
+    if (call.tool === 'coding.run' && access.codingRuns !== true && access.task !== true) throw new AccessDenied();
+    if (call.tool.startsWith('browser.') && access.browser !== true && access.task !== true) throw new AccessDenied();
+    if (!granted.includes(call.tool) && !implicitSkillRead && !implicitTaskFiles && !implicitTaskTool)
+      throw new AccessDenied();
+  }
   return call;
 }

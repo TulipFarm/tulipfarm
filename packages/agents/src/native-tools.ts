@@ -519,7 +519,18 @@ export function chatToolSizes(
 }
 
 export function nativeAgentTools(tools: readonly ToolName[], mcp?: McpModelCatalog, task = false): NativeCatalog {
-  return nativeTools({ kind: 'agent', tools, mcp, task }, frameworkCallSchema);
+  return nativeTools(
+    {
+      kind: 'agent',
+      tools,
+      mcp,
+      task,
+      taskFiles: tools.includes('files.read'),
+      browser: tools.some(tool => tool.startsWith('browser.')),
+      codingRuns: tools.includes('coding.run'),
+    },
+    frameworkCallSchema,
+  );
 }
 
 function issues(error: z.ZodError) {

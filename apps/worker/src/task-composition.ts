@@ -38,6 +38,7 @@ import type { TaskBrowser, TaskCodingRuns } from '@tulipfarm/agents/task-runtime
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { endRunBrowser } from './browser-logins.ts';
 import { taskBrowserMeter } from './browser-usage.ts';
+import { agentChatToolsComposition } from './agent-chat-tools-composition.ts';
 
 export function createTaskComposition(
   storage: Parameters<typeof createTaskRuntime>[0],
@@ -100,6 +101,7 @@ export function createTaskComposition(
         },
       }
     : undefined;
+  const skillExecution = objects ? createSkillExecutionFactory(objects, skillClient) : undefined;
   const tasks = createTaskRuntime(
     runtime,
     model,
@@ -129,7 +131,7 @@ export function createTaskComposition(
     knowledge,
     files ? taskFilesReader(files) : undefined,
     taskGoogleFilesReader(drive),
-    objects ? createSkillExecutionFactory(objects, skillClient) : undefined,
+    skillExecution,
     {
       attachments: attachments ?? undefined,
       files: files ?? undefined,
@@ -142,6 +144,12 @@ export function createTaskComposition(
     taskSecretsAccess(secrets),
     browser,
     codingRuns,
+    agentChatToolsComposition(runtime, {
+      knowledge,
+      ...(objects ? { objects: { attachments: objects, snapshots: objects }, fileBytes: objects } : {}),
+      ...(files ? { outputs: files } : {}),
+      ...(skillExecution ? { skillExecution } : {}),
+    }),
   );
   async function endTaskBrowser(workspaceId: string, taskId: string) {
     if (!browser) return;

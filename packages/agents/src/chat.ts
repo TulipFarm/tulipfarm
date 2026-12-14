@@ -10,10 +10,10 @@ import {
   agentDefinitionSchema,
   recordConflict,
   scopeSchema,
-  toolCallSchema,
   toolResultSchema,
   type ExecutionStatus,
 } from './contracts.ts';
+import { frameworkCallSchema } from './tools-catalog.ts';
 import { chatInputSchema, chatReceiptSchema, modelAttemptReceiptSchema } from './chat-contracts.ts';
 import { modelDecisionSchema } from './model.ts';
 import type { InferenceResult } from './inference.ts';
@@ -101,7 +101,7 @@ const readTokenTools = new Set<string>([
   'rows.classify',
   'rows.resolveReference',
 ]);
-const callsSchema = z.array(z.object({ call: toolCallSchema, status: z.string(), result: toolResultSchema }));
+const callsSchema = z.array(z.object({ call: frameworkCallSchema, status: z.string(), result: toolResultSchema }));
 function boundRuntime(runtime: Runtime, tx: Transaction, workspaceId: string): Runtime {
   return {
     ...runtime,
@@ -153,6 +153,7 @@ export function createAgentChat(
   google?: GoogleOperationsFactory,
   externalGuard?: ExternalRunGuard,
   slack?: SlackActionsFactory,
+  chatTools?: Parameters<typeof createAgentExecutor>[0]['chatTools'],
 ) {
   const executor = createAgentExecutor({
     runtime,
@@ -161,6 +162,7 @@ export function createAgentChat(
     ...(google ? { google } : {}),
     externalGuard,
     slack,
+    ...(chatTools ? { chatTools } : {}),
   });
   async function submit(workspaceId: string, user: string, agentId: string, value: unknown) {
     const input = chatInputSchema.parse(value);

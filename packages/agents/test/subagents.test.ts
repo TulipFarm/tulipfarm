@@ -279,11 +279,10 @@ test('delegated task request IDs are stable, UUID-shaped, and bounded by the chi
   assert.throws(() => delegatedRequestId(callId, 5), RangeError);
 });
 
-test('only chats are offered agents.delegate, and it is refused without a reply context', async () => {
+test('agents.delegate is offered in chat and to granted agents, and refused without a reply context', async () => {
   assert.ok(discoverToolNames({ kind: 'chat' }).includes('agents.delegate'));
-  assert.ok(
-    !discoverToolNames({ kind: 'agent', tools: ['agents.delegate', 'web.search'] }).includes('agents.delegate'),
-  );
+  assert.ok(discoverToolNames({ kind: 'agent', tools: ['agents.delegate', 'web.search'] }).includes('agents.delegate'));
+  assert.ok(!discoverToolNames({ kind: 'agent', tools: ['web.search'] }).includes('agents.delegate'));
   const context = {
     workspaceId: '11111111-1111-4111-8111-111111111111',
     actor: { userId: '22222222-2222-4222-8222-222222222222' },

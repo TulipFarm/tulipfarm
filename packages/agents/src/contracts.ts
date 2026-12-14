@@ -110,7 +110,7 @@ export type AgentEscalationPolicy = z.infer<typeof agentEscalationPolicySchema>;
 export const agentDefinitionSchema = z.strictObject({
   name: z.string().trim().min(1).max(120),
   instructions: z.string().min(1).max(32000),
-  tools: z.array(toolNameSchema).max(20),
+  tools: z.array(toolNameSchema).max(200),
   modelFamilyId: modelFamilyIdSchema.optional(),
   skills: procedureSelectionsSchema.optional(),
   responseRule: z.enum(['tag', 'every-message']).optional(),

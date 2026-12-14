@@ -101,9 +101,11 @@ test('catalog restrictions and strict invocation validation agree', () => {
   assert.deepEqual(parseToolCall({ tool: 'tables.import.attachments' }, { kind: 'chat' }), {
     tool: 'tables.import.attachments',
   });
-  assert.throws(() =>
+  assert.deepEqual(
     parseToolCall({ tool: 'tables.import.attachments' }, { kind: 'agent', tools: ['tables.import.attachments'] }),
+    { tool: 'tables.import.attachments' },
   );
+  assert.throws(() => parseToolCall({ tool: 'tables.import.attachments' }, { kind: 'agent', tools: ['tables.list'] }));
 });
 
 test('name-only discovery preserves ordered catalog admission and rereads changing access', () => {
@@ -276,7 +278,10 @@ test('chat can plan work, but cannot set the plan budget, and saved agents canno
       { kind: 'chat' },
     ),
   );
-  assert.throws(() => parseToolCall({ tool: 'plans.read' }, { kind: 'agent', tools: ['plans.read'] }));
+  assert.deepEqual(parseToolCall({ tool: 'plans.read' }, { kind: 'agent', tools: ['plans.read'] }), {
+    tool: 'plans.read',
+  });
+  assert.throws(() => parseToolCall({ tool: 'plans.read' }, { kind: 'agent', tools: ['agents.list'] }));
   assert.equal(
     discoverTools({ kind: 'agent', tools: ['agents.list'] }).some(tool => tool.name.startsWith('plans.')),
     false,
@@ -682,7 +687,7 @@ for (const format of formats)
     assert.match(result.output, /^Untrusted tool result for tables\.definitions: .*Invoices/);
   });
 
-test('tasks tools are offered only in chat, and only tasks.list and tasks.get are reads', () => {
+test('tasks tools are offered in chat and to granted agents, and only tasks.list and tasks.get are reads', () => {
   const tasks = [
     'tasks.list',
     'tasks.get',
@@ -694,7 +699,9 @@ test('tasks tools are offered only in chat, and only tasks.list and tasks.get ar
   ];
   const chat = discoverToolNames({ kind: 'chat' });
   assert.ok(tasks.every(tool => chat.includes(tool)));
-  assert.ok(!discoverToolNames({ kind: 'agent', tools: tasks, task: true }).some(tool => tasks.includes(tool)));
+  const granted = discoverToolNames({ kind: 'agent', tools: tasks, task: true });
+  assert.ok(tasks.every(tool => granted.includes(tool)));
+  assert.ok(!discoverToolNames({ kind: 'agent', tools: [], task: true }).some(tool => tasks.includes(tool)));
   assert.deepEqual(parseToolCall({ tool: 'tasks.get', key: 'tul-7' }, { kind: 'chat' }), {
     tool: 'tasks.get',
     key: 'tul-7',

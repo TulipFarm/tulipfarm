@@ -49,13 +49,14 @@ import {
   agentRowClassificationResultSchema,
   executionIdsSchema,
   recordConflict,
-  toolCallSchema,
   toolNameSchema,
   toolResultSchema,
   type ExecutionIds,
   type ExecutionStatus,
-  type ToolCall,
 } from './contracts.ts';
+import { frameworkCallSchema, type FrameworkCall } from './tools-catalog.ts';
+import { invokeAgentChatTool, type AgentChatToolsOptions } from './agent-chat-tools.ts';
+export type { AgentChatToolsOptions } from './agent-chat-tools.ts';
 import { classifyTableRows, DecisionUnavailableError } from './decisions.ts';
 import { agentCompatibility, createAgentStore, relation, type AgentStorage } from './store.ts';
 import { createToolRegistry } from './registry.ts';
@@ -67,6 +68,7 @@ import { resolveRunProcedure, resolveRunProcedures } from './workspace-skills.ts
 import {
   admitTaskCall,
   executeTaskCall,
+  hasTaskProposalAction,
   taskActionEligibility,
   taskRun,
   lockTask,
@@ -171,6 +173,7 @@ type Options = {
   taskSecrets?: TaskSecretsAccess | undefined;
   browser?: TaskBrowser | undefined;
   codingRuns?: TaskCodingRuns | undefined;
+  chatTools?: AgentChatToolsOptions | undefined;
 };
 export type TaskCodingRuns = {
   run(input: {
@@ -208,7 +211,7 @@ const callRowSchema = z.object({
   id: z.uuid(),
   run_id: z.uuid(),
   sequence: z.number().int(),
-  call: toolCallSchema,
+  call: frameworkCallSchema,
   status: z.enum(['pending', 'completed', 'waiting', 'blocked', 'failed']),
   result: toolResultSchema,
 });
@@ -236,7 +239,7 @@ class TaskWorkFenced extends AccessDenied {}
 async function requireIssueAccess(
   transaction: AuthorizationTransaction,
   actor: Actor,
-  call: Extract<ToolCall, { tool: 'github.issue.read' }>,
+  call: Extract<FrameworkCall, { tool: 'github.issue.read' }>,
 ) {
   for (const permission of ['integration.read', 'integration.use'] as const)
     if (!(await canAccessAsset(transaction, actor, call.integrationId, permission))) throw new AccessDenied();
@@ -256,7 +259,7 @@ export function createAgentExecutor(options: Options) {
   const runtime = withTaskTelemetry(options.runtime);
   const store = createAgentStore(runtime, options.externalGuard);
   const taskFileLinks = options.reading?.links;
-  async function captureExternalSources(tx: Transaction, ids: ExecutionIds, actor: HumanActor, call: ToolCall) {
+  async function captureExternalSources(tx: Transaction, ids: ExecutionIds, actor: HumanActor, call: FrameworkCall) {
     if (
       !(await tx.client.query(`SELECT 1 FROM ${relation(tx, 'tf_slack_agent_turns')} WHERE run_id=$1`, [ids.runId]))
         .rowCount
@@ -293,7 +296,7 @@ export function createAgentExecutor(options: Options) {
 
   async function runTaskBrowser(
     ids: ExecutionIds,
-    call: Extract<ToolCall, { tool: `browser.${string}` }>,
+    call: Extract<FrameworkCall, { tool: `browser.${string}` }>,
     actor: HumanActor,
     task: {
       taskId: string;
@@ -475,7 +478,7 @@ export function createAgentExecutor(options: Options) {
             parsed.data.runId,
           ])
         ).rows[0];
-        return toolCallSchema.optional().parse(row?.call);
+        return frameworkCallSchema.optional().parse(row?.call);
       })
       .catch(() => undefined);
     if (!call) return perform(input, batch);
@@ -587,6 +590,7 @@ export function createAgentExecutor(options: Options) {
                     return null;
                   if (
                     ['rows.create', 'rows.update', 'rows.delete'].includes(row.call.tool) &&
+                    (await hasTaskProposalAction(tx, ids.runId, ids.callId)) &&
                     typeof (await taskActionEligibility(tx, owner, ids.runId, ids.callId, row.call, false)) === 'string'
                   )
                     return null;
@@ -1234,18 +1238,85 @@ export function createAgentExecutor(options: Options) {
                     );
                     return { call: row.call, actor };
                   }
-                  const permission =
-                    row.call.tool === 'rows.create'
-                      ? 'table.row.create'
-                      : row.call.tool === 'rows.update'
-                        ? 'table.row.update'
-                        : row.call.tool === 'rows.delete'
-                          ? 'table.row.delete'
-                          : 'table.row.read';
-                  if (row.call.tool !== 'schema.inspect' && row.call.tool !== 'schema.status') {
-                    await requireTablePermission(transaction, actor, row.call.tableId, permission);
-                  } else if (!(await canAccessTable(transaction, actor, row.call.tableId, 'table.schema.manage'))) {
-                    await requireTablePermission(transaction, actor, row.call.tableId, 'table.row.read');
+                  const directRecordReadTools = new Set<string>([
+                    'schema.inspect',
+                    'schema.status',
+                    'rows.list',
+                    'rows.summarize',
+                    'rows.classify',
+                    'rows.resolveReference',
+                    'rows.reverse',
+                    'rows.get',
+                  ]);
+                  if (!directRecordReadTools.has(row.call.tool)) {
+                    if (
+                      row.call.tool === 'rows.create' ||
+                      row.call.tool === 'rows.update' ||
+                      row.call.tool === 'rows.delete' ||
+                      row.call.tool === 'rows.create.batch' ||
+                      row.call.tool === 'rows.update.batch'
+                    ) {
+                      const writePermission =
+                        row.call.tool === 'rows.create' || row.call.tool === 'rows.create.batch'
+                          ? 'table.row.create'
+                          : row.call.tool === 'rows.update' || row.call.tool === 'rows.update.batch'
+                            ? 'table.row.update'
+                            : 'table.row.delete';
+                      await requireTablePermission(transaction, actor, row.call.tableId, writePermission);
+                    }
+                    if (row.status === 'completed' || row.status === 'failed' || row.status === 'blocked')
+                      return row.status;
+                    if (
+                      !batch &&
+                      !taskAssociated &&
+                      (
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed'`,
+                          [ids.runId, row.sequence],
+                        )
+                      ).rowCount
+                    )
+                      return 'waiting';
+                    const ownerRow = (
+                      await transaction.client.query(
+                        `SELECT m.user_id,m.id AS membership_id FROM ${relation(transaction, 'tf_agent_runs')} r
+          JOIN ${relation(transaction, 'tf_memberships')} m ON m.id=COALESCE(r.membership_id,r.sponsor_membership_id) AND m.removed_at IS NULL WHERE r.id=$1`,
+                        [ids.runId],
+                      )
+                    ).rows[0];
+                    if (!ownerRow) throw new AccessDenied();
+                    const owner = z.object({ user_id: z.string(), membership_id: z.uuid() }).parse(ownerRow);
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
+                      [ids.callId],
+                    );
+                    return {
+                      kind: 'chat-tool' as const,
+                      call: row.call,
+                      actor: { kind: 'human' as const, userId: owner.user_id, membershipId: owner.membership_id },
+                      agentId: run.agent_id,
+                      taskId: binding?.task_id ?? null,
+                      taskAssociated,
+                    };
+                  }
+                  const recordCall = row.call as Extract<
+                    FrameworkCall,
+                    {
+                      tool:
+                        | 'schema.inspect'
+                        | 'schema.status'
+                        | 'rows.list'
+                        | 'rows.summarize'
+                        | 'rows.classify'
+                        | 'rows.resolveReference'
+                        | 'rows.reverse'
+                        | 'rows.get';
+                    }
+                  >;
+                  if (recordCall.tool !== 'schema.inspect' && recordCall.tool !== 'schema.status') {
+                    await requireTablePermission(transaction, actor, recordCall.tableId, 'table.row.read');
+                  } else if (!(await canAccessTable(transaction, actor, recordCall.tableId, 'table.schema.manage'))) {
+                    await requireTablePermission(transaction, actor, recordCall.tableId, 'table.row.read');
                   }
                   const boundResourceRuntime: Options['runtime'] = {
                     ...runtime,
@@ -1262,8 +1333,8 @@ export function createAgentExecutor(options: Options) {
                   const resources = { records: createAgentRecordTools(boundResourceRuntime) };
                   const registry = createToolRegistry(resources);
                   if (row.status === 'completed') {
-                    if (row.call.tool === 'schema.inspect' || row.call.tool === 'schema.status')
-                      await resources.records.status(ids.workspaceId, actor, row.call.tableId);
+                    if (recordCall.tool === 'schema.inspect' || recordCall.tool === 'schema.status')
+                      await resources.records.status(ids.workspaceId, actor, recordCall.tableId);
                     return 'completed';
                   }
                   if (row.status === 'failed' || row.status === 'blocked') return row.status;
@@ -1272,13 +1343,13 @@ export function createAgentExecutor(options: Options) {
                     [ids.runId, row.sequence, JSON.stringify(recordConflict)],
                   );
                   if (!batch && !taskAssociated && predecessor.rowCount) return 'waiting';
-                  if (row.call.tool === 'rows.classify') {
+                  if (recordCall.tool === 'rows.classify') {
                     const fetched = await resources.records.fetchRowsForClassification(
                       ids.workspaceId,
                       actor,
-                      row.call.tableId,
-                      row.call.expectedAppliedRevision,
-                      { recordIds: row.call.recordIds, limit: row.call.limit },
+                      recordCall.tableId,
+                      recordCall.expectedAppliedRevision,
+                      { recordIds: recordCall.recordIds, limit: recordCall.limit },
                     );
                     if (Array.isArray(fetched)) {
                       await transaction.client.query(
@@ -1288,7 +1359,7 @@ export function createAgentExecutor(options: Options) {
                       return {
                         kind: 'rows-classify' as const,
                         actor,
-                        call: row.call,
+                        call: recordCall,
                         rows: fetched,
                         taskAssociated,
                       };
@@ -1310,7 +1381,7 @@ export function createAgentExecutor(options: Options) {
                   }
                   const result = await registry.invoke(
                     { workspaceId: ids.workspaceId, actor, callId: ids.callId },
-                    row.call,
+                    recordCall,
                   );
                   await transaction.client.query(
                     `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = 'completed', result = $2 WHERE id = $1`,
@@ -1398,6 +1469,57 @@ export function createAgentExecutor(options: Options) {
             );
             if (typeof outcome === 'string')
               return z.enum(['completed', 'waiting', 'blocked', 'failed']).parse(outcome);
+            if ('kind' in outcome && outcome.kind === 'chat-tool') {
+              const result = await invokeAgentChatTool({
+                runtime,
+                chatTools: options.chatTools,
+                telemetryRuntime: options.telemetryRuntime ?? 'task',
+                workspaceId: ids.workspaceId,
+                actor: outcome.actor,
+                callId: ids.callId,
+                agentId: outcome.agentId,
+                taskId: outcome.taskId,
+                call: outcome.call,
+              });
+              return await executionTransaction(ids, async transaction => {
+                await lockAuthorization(transaction);
+                const run = runRowSchema
+                  .optional()
+                  .parse(
+                    (
+                      await transaction.client.query(
+                        `SELECT * FROM ${relation(transaction, 'tf_agent_runs')} WHERE id = $1 FOR UPDATE`,
+                        [ids.runId],
+                      )
+                    ).rows[0],
+                  );
+                if (!run || !['ready', 'running', 'waiting'].includes(run.status)) throw new AccessDenied();
+                const row = callRowSchema.parse(
+                  (
+                    await transaction.client.query(
+                      `SELECT * FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE id = $1 AND run_id = $2 FOR UPDATE`,
+                      [ids.callId, ids.runId],
+                    )
+                  ).rows[0],
+                );
+                if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
+                  return row.status;
+                await transaction.client.query(
+                  `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = 'completed', result = $2 WHERE id = $1`,
+                  [ids.callId, JSON.stringify(toolResultSchema.parse(result ?? null))],
+                );
+                if (outcome.taskAssociated)
+                  await transaction.client.query(
+                    `INSERT INTO ${relation(transaction, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
+                    [ids.callId],
+                  );
+                await transaction.client.query(
+                  `UPDATE ${relation(transaction, 'tf_agent_runs')} SET status = 'running' WHERE id = $1`,
+                  [ids.runId],
+                );
+                return 'completed';
+              });
+            }
             if ('kind' in outcome && outcome.kind === 'rows-classify') {
               const classified = await classifyTableRows({
                 workspaceId: ids.workspaceId,
@@ -1836,7 +1958,7 @@ export function createAgentExecutor(options: Options) {
                 ).rows;
                 const sources: SourceDependency[] = [];
                 for (const row of rows) {
-                  const previous = toolCallSchema.parse(row.call);
+                  const previous = frameworkCallSchema.parse(row.call);
                   sources.push(
                     ...sourceDependenciesSchema.parse(row.sources ?? []),
                     ...(await resultSources(tx, previous, row.result)),
@@ -2428,10 +2550,12 @@ export function createAgentExecutor(options: Options) {
           await requireIssueAccess(transaction, principal, row.call);
         return { status: row.status, result: row.result };
       }
+      if (!('tableId' in row.call) || typeof row.call.tableId !== 'string')
+        return { status: row.status, result: row.result };
       const schemaReadable = row.call.tool === 'schema.inspect' || row.call.tool === 'schema.status';
       const permission = row.call.tool === 'rows.delete' ? 'table.row.delete' : 'table.row.read';
       const assetId = row.call.tableId;
-      const linked = await queryTargetTables(transaction, row.call, row.result);
+      const linked = await queryTargetTables(transaction, { tool: row.call.tool, tableId: assetId }, row.result);
       for (const principal of [human, { kind: 'agent', runId: ids.runId } satisfies Actor]) {
         if (!schemaReadable || !(await canAccessTable(transaction, principal, assetId, 'table.schema.manage')))
           await requireTablePermission(transaction, principal, assetId, permission);

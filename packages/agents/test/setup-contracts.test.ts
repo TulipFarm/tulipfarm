@@ -49,7 +49,7 @@ test('setup surrounds the unchanged strict definition and enforces existing limi
   for (const definition of [
     { name: 'x'.repeat(121) },
     { instructions: 'x'.repeat(32001) },
-    { tools: Array(21).fill('rows.list') },
+    { tools: Array(201).fill('rows.list') },
     { skills: Array(17).fill({ id: 'agent-authoring', revision: 'latest' }) },
   ])
     assert.equal(

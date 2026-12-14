@@ -35,7 +35,8 @@ import { requireDraftSources } from './draft-sources.ts';
 import { requireNoMcpDerived } from '@tulipfarm/access';
 import { requireAgentPermission } from './saved-policy.ts';
 import { resultSources } from './tool-sources.ts';
-import { toolCallSchema, toolResultSchema } from './contracts.ts';
+import { toolResultSchema } from './contracts.ts';
+import { frameworkCallSchema } from './tools-catalog.ts';
 import { taskRun } from './task-approval-gate.ts';
 import { requireCurrentConversationSources } from '@tulipfarm/conversations/source-access';
 import { standaloneTurn, turnRequester } from '@tulipfarm/conversations/turn-requester';
@@ -423,7 +424,7 @@ export function createSlackActions(options: Options) {
     for (const row of derived.rows)
       await requireDraftSources(tx, actor, sourceDependenciesSchema.parse(row.sources), new Set(), undefined, true);
     const calls = z
-      .array(z.object({ call: toolCallSchema, result: toolResultSchema }))
+      .array(z.object({ call: frameworkCallSchema, result: toolResultSchema }))
       .parse(
         (
           await tx.client.query(
@@ -435,7 +436,11 @@ export function createSlackActions(options: Options) {
     for (const row of calls) {
       if (row.call.tool.startsWith('slack.')) continue;
       if (row.call.tool === 'github.issue.read' || row.call.tool.startsWith('google.')) throw new AccessDenied();
-      if ('tableId' in row.call && !(await canAccessAsset(tx, actor, row.call.tableId, 'table.row.read')))
+      if (
+        'tableId' in row.call &&
+        typeof row.call.tableId === 'string' &&
+        !(await canAccessAsset(tx, actor, row.call.tableId, 'table.row.read'))
+      )
         throw new AccessDenied();
       await requireDraftSources(
         tx,

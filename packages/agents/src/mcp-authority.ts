@@ -13,7 +13,8 @@ import type { WorkspaceMcpOptions } from '@tulipfarm/workspace-mcp';
 import { sourceDependenciesSchema, mergeSources, type SourceDependency } from '@tulipfarm/conversations/results';
 import { standaloneTurn, turnRequester } from '@tulipfarm/conversations/turn-requester';
 import { requireDraftSources, requireTaskDefinitionSources } from './draft-sources.ts';
-import { agentDefinitionSchema, toolCallSchema, toolResultSchema } from './contracts.ts';
+import { agentDefinitionSchema, toolResultSchema } from './contracts.ts';
+import { frameworkCallSchema } from './tools-catalog.ts';
 import { currentActivation, relation } from './store.ts';
 import { taskSourcesSchema } from './task-contracts.ts';
 import { createAgentTasks } from './tasks.ts';
@@ -216,7 +217,7 @@ export async function taskMcpSources(
     for (const row of receipts.rows)
       result.push(...z.object({ sources: sourceDependenciesSchema }).parse(row.result).sources);
     const native = z
-      .array(z.object({ call: toolCallSchema, result: toolResultSchema }))
+      .array(z.object({ call: frameworkCallSchema, result: toolResultSchema }))
       .parse(
         (
           await tx.client.query(
@@ -227,7 +228,8 @@ export async function taskMcpSources(
       );
     if (native.length > 1000) throw new AccessDenied();
     for (const row of native) {
-      if ('tableId' in row.call) result.push({ kind: 'table', tableId: row.call.tableId });
+      if ('tableId' in row.call && typeof row.call.tableId === 'string')
+        result.push({ kind: 'table', tableId: row.call.tableId });
       if (row.call.tool === 'tables.list' && row.result && typeof row.result === 'object' && 'tables' in row.result)
         result.push(...row.result.tables.map(resource => ({ kind: 'table' as const, tableId: resource.id })));
     }

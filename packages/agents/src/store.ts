@@ -20,7 +20,7 @@ import {
   executionPolicySchema,
   maximumTaskLimits,
   scopeSchema,
-  toolCallSchema,
+  toolNameSchema,
 } from './contracts.ts';
 import { AgentError, replaceAgentActivationSchema } from './saved-contracts.ts';
 import { requireHumanRun } from './internal-privacy.ts';
@@ -713,7 +713,7 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
         runId: uuidSchema,
         callId: uuidSchema,
         sequence: z.number().int().min(0).max(9999),
-        call: toolCallSchema,
+        call: z.object({ tool: toolNameSchema }).catchall(z.unknown()),
       })
       .parse(input);
     return storage.transaction(uuidSchema.parse(workspaceId), agentCompatibility, async transaction => {
@@ -775,7 +775,11 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
           [value.callId, run.id, value.sequence, JSON.stringify(value.call)],
         );
       const saved = z
-        .object({ run_id: uuidSchema, sequence: z.number(), call: toolCallSchema })
+        .object({
+          run_id: uuidSchema,
+          sequence: z.number(),
+          call: z.object({ tool: toolNameSchema }).catchall(z.unknown()),
+        })
         .parse(
           (
             await transaction.client.query(

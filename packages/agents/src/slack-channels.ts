@@ -18,7 +18,8 @@ import {
 import { qualified, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { requireAgentPermission } from './saved-policy.ts';
 import { currentActivation } from './store.ts';
-import { scopeSchema, toolCallSchema, toolResultSchema } from './contracts.ts';
+import { scopeSchema, toolResultSchema } from './contracts.ts';
+import { frameworkCallSchema } from './tools-catalog.ts';
 import { createAgentChat, type ModelContinuity } from './chat.ts';
 import { requireDraftSources } from './draft-sources.ts';
 import { requireNoMcpDerived } from '@tulipfarm/access';
@@ -122,6 +123,7 @@ export function createSlackChannelAgents(options: {
   publicDelivery?: boolean;
   integrations?: Parameters<typeof createAgentChat>[2];
   google?: Parameters<typeof createAgentChat>[3];
+  chatTools?: Parameters<typeof createAgentChat>[6];
 }) {
   const { runtime } = options;
   const provider = createChannelProvider(options);
@@ -210,7 +212,7 @@ export function createSlackChannelAgents(options: {
         await requireDraftSources(tx, actor, sources, new Set(), undefined, publicOnly);
       }
     const calls = z
-      .array(z.object({ id: z.uuid(), call: toolCallSchema, result: toolResultSchema, status: z.string() }))
+      .array(z.object({ id: z.uuid(), call: frameworkCallSchema, result: toolResultSchema, status: z.string() }))
       .parse(
         (
           await tx.client.query(
@@ -229,7 +231,7 @@ export function createSlackChannelAgents(options: {
           undefined,
           publicOnly,
         );
-      if ('tableId' in call) {
+      if ('tableId' in call && typeof call.tableId === 'string') {
         if (!(await canAccessTable(tx, actor, call.tableId, 'table.row.read'))) throw new AccessDenied();
       } else if (call.tool === 'tables.list') {
         const resources = z.object({ tables: z.array(z.object({ id: z.uuid() })) }).parse(result);
@@ -860,7 +862,7 @@ export function createSlackChannelAgents(options: {
       throw new AccessDenied();
     await requireRequests(tx, workspaceId, actor, row.root, [runId, ...row.history_run_ids]);
     const calls = z
-      .array(z.object({ id: z.uuid(), call: toolCallSchema, result: toolResultSchema, status: z.string() }))
+      .array(z.object({ id: z.uuid(), call: frameworkCallSchema, result: toolResultSchema, status: z.string() }))
       .parse(
         (
           await tx.client.query(
@@ -871,7 +873,7 @@ export function createSlackChannelAgents(options: {
       );
     for (const { id, call, result, status } of calls) {
       if (status === 'completed') await requireDraftSources(tx, actor, await resultSources(tx, call, result, actor));
-      if ('tableId' in call) {
+      if ('tableId' in call && typeof call.tableId === 'string') {
         for (const principal of [actor, { kind: 'agent' as const, runId }])
           if (!(await canAccessTable(tx, principal, call.tableId, 'table.row.read'))) throw new AccessDenied();
       } else if (call.tool === 'tables.list') {
@@ -944,7 +946,15 @@ export function createSlackChannelAgents(options: {
             delivery.sources(tx, workspaceId, actor, runId, new Set(), true),
         })
     : undefined;
-  const chat = createAgentChat(runtime, options.model, options.integrations, options.google, guard, slack);
+  const chat = createAgentChat(
+    runtime,
+    options.model,
+    options.integrations,
+    options.google,
+    guard,
+    slack,
+    options.chatTools,
+  );
   async function openDm(
     tx: AuthorizationTransaction,
     workspaceId: string,
