@@ -351,7 +351,7 @@ try {
     text: 'Review customers needing follow-up this week.',
     sources: [{ kind: 'file', fileId }],
     scope,
-    limits: { toolCalls: 100, activeMilliseconds: 300000, credits: 250 },
+    limits: { toolCalls: 100, activeMilliseconds: 3600000, credits: 250 },
   });
 
   const followUp = page.getByRole('textbox', { name: 'Follow up on this task', exact: true });

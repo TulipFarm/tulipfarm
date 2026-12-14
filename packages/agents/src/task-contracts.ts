@@ -70,14 +70,14 @@ export const startTaskSchema = z.strictObject({
   activationId: uuidSchema.optional(),
   mcpSelection: z.strictObject({ selectionId: uuidSchema, version: z.number().int().positive() }).optional(),
   scope: scopeSchema.optional(),
-  limits: taskLimitsSchema.default({ toolCalls: 100, activeMilliseconds: 300000, credits: 100 }),
+  limits: taskLimitsSchema.default({ toolCalls: 100, activeMilliseconds: 3600000, credits: 100 }),
   ...messageInput,
 });
 export const delegatedTaskInputSchema = z.strictObject({
   agentId: uuidSchema,
   activationId: uuidSchema.optional(),
   scope: scopeSchema.optional(),
-  limits: taskLimitsSchema.default({ toolCalls: 100, activeMilliseconds: 300000, credits: 100 }),
+  limits: taskLimitsSchema.default({ toolCalls: 100, activeMilliseconds: 3600000, credits: 100 }),
   text: z.string().trim().min(1).max(8000),
 });
 export const reopenTaskSchema = z.strictObject({

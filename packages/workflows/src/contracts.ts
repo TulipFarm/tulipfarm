@@ -195,7 +195,7 @@ export const comparisonSchema = z.discriminatedUnion('op', [
 export type Comparison = z.infer<typeof comparisonSchema>;
 export const agentTaskLimitsSchema = z.strictObject({
   toolCalls: z.number().int().min(1).max(1000).default(100),
-  activeMilliseconds: z.number().int().min(1000).max(3600000).default(300000),
+  activeMilliseconds: z.number().int().min(1000).max(14400000).default(3600000),
   credits: z.number().int().min(1).max(10000).default(100),
 });
 export const workflowCodingAgents = ['claude-code', 'codex', 'copilot'] as const;
@@ -239,7 +239,7 @@ export const stepSchema = z.discriminatedUnion('kind', [
     context: valueSchema.optional(),
     triggerContext: z.boolean().optional(),
     activationId: idSchema.optional(),
-    limits: agentTaskLimitsSchema.default({ toolCalls: 100, activeMilliseconds: 300000, credits: 100 }),
+    limits: agentTaskLimitsSchema.default({ toolCalls: 100, activeMilliseconds: 3600000, credits: 100 }),
   }),
   z.strictObject({
     id: name,

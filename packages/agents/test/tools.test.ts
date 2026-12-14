@@ -222,7 +222,7 @@ test('chat and saved agents can start bounded saved-agent tasks and read their r
     tool: 'agents.task.start',
     agentId,
     text: 'Do bounded work.',
-    limits: { toolCalls: 100, activeMilliseconds: 300000, credits: 100 },
+    limits: { toolCalls: 100, activeMilliseconds: 3600000, credits: 100 },
   });
   assert.deepEqual(parseToolCall({ tool: 'agents.task.read', taskId }, { kind: 'agent', tools }), {
     tool: 'agents.task.read',

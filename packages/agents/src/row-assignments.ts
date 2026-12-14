@@ -21,7 +21,7 @@ import {
   type WaitConditionSpec,
 } from './wait-conditions.ts';
 
-const runLimits = { toolCalls: 100, activeMilliseconds: 300000, credits: 100 };
+const runLimits = { toolCalls: 100, activeMilliseconds: 3600000, credits: 100 };
 const creditUnit = '1000000000000';
 const defaultAgentConcurrency = 3;
 const defaultWorkspaceConcurrency = 10;

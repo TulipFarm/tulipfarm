@@ -2,7 +2,7 @@ type TaskLimits = { toolCalls: number; activeMilliseconds: number; credits: numb
 type LimitKey = keyof TaskLimits;
 export type LimitDraft = Record<LimitKey, string>;
 
-export const defaultTaskLimits: TaskLimits = { toolCalls: 100, activeMilliseconds: 300000, credits: 100 };
+export const defaultTaskLimits: TaskLimits = { toolCalls: 100, activeMilliseconds: 3600000, credits: 100 };
 type LimitErrors = Partial<Record<LimitKey, string>>;
 
 export const taskLimitFields = [
@@ -13,7 +13,7 @@ export const taskLimitFields = [
     label: 'Active seconds limit',
     unit: 'seconds',
     min: 1,
-    max: 3600,
+    max: 14400,
     storedPerShown: 1000,
   },
 ] as const;

@@ -72,7 +72,7 @@ export function requireAgentTriggerCadence(trigger: AgentTrigger) {
   if (trigger.kind === 'interval' || trigger.kind === 'cron') previewAgentTriggerCadence(trigger);
 }
 
-const defaultRunLimits = { toolCalls: 100, activeMilliseconds: 300000, credits: 100 };
+const defaultRunLimits = { toolCalls: 100, activeMilliseconds: 3600000, credits: 100 };
 const workflowName = (agentName: string) => (agentName.length > 100 ? `${agentName.slice(0, 99)}…` : agentName);
 
 function agentStep(

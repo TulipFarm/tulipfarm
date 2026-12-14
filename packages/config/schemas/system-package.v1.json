@@ -1745,10 +1745,10 @@
                     "maximum": 1000
                   },
                   "activeMilliseconds": {
-                    "default": 300000,
+                    "default": 3600000,
                     "type": "integer",
                     "minimum": 1000,
-                    "maximum": 3600000
+                    "maximum": 14400000
                   },
                   "credits": {
                     "default": 100,
@@ -2139,10 +2139,10 @@
                               "maximum": 1000
                             },
                             "activeMilliseconds": {
-                              "default": 300000,
+                              "default": 3600000,
                               "type": "integer",
                               "minimum": 1000,
-                              "maximum": 3600000
+                              "maximum": 14400000
                             },
                             "credits": {
                               "default": 100,
@@ -4654,10 +4654,10 @@
                               "maximum": 1000
                             },
                             "activeMilliseconds": {
-                              "default": 300000,
+                              "default": 3600000,
                               "type": "integer",
                               "minimum": 1000,
-                              "maximum": 3600000
+                              "maximum": 14400000
                             },
                             "credits": {
                               "default": 100,
