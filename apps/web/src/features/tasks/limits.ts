@@ -1,19 +1,35 @@
+import { defaultTaskLimits, maximumTaskLimits } from '@tulipfarm/agents/contracts';
+
 type TaskLimits = { toolCalls: number; activeMilliseconds: number; credits: number };
 type LimitKey = keyof TaskLimits;
 export type LimitDraft = Record<LimitKey, string>;
 
-export const defaultTaskLimits: TaskLimits = { toolCalls: 100, activeMilliseconds: 3600000, credits: 100 };
+export { defaultTaskLimits };
 type LimitErrors = Partial<Record<LimitKey, string>>;
 
 export const taskLimitFields = [
-  { key: 'toolCalls', label: 'Tool call limit', unit: 'tool calls', min: 1, max: 1000, storedPerShown: 1 },
-  { key: 'credits', label: 'Credit limit', unit: 'credits', min: 1, max: 10000, storedPerShown: 1 },
+  {
+    key: 'toolCalls',
+    label: 'Tool call limit',
+    unit: 'tool calls',
+    min: 1,
+    max: maximumTaskLimits.toolCalls,
+    storedPerShown: 1,
+  },
+  {
+    key: 'credits',
+    label: 'Credit limit',
+    unit: 'credits',
+    min: 1,
+    max: maximumTaskLimits.credits,
+    storedPerShown: 1,
+  },
   {
     key: 'activeMilliseconds',
     label: 'Active seconds limit',
     unit: 'seconds',
     min: 1,
-    max: 14400,
+    max: maximumTaskLimits.activeMilliseconds / 1000,
     storedPerShown: 1000,
   },
 ] as const;

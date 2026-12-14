@@ -45,6 +45,7 @@ import {
   skillFileResultSchema,
 } from './skill-execution-contracts.ts';
 import { skillPackageSchema } from './skill-package-contracts.ts';
+import { agentTaskLimitsSchema, defaultTaskLimits, maximumTaskLimits } from '@tulipfarm/workflows/contracts';
 
 export const scopeSchema = z
   .array(
@@ -54,12 +55,8 @@ export const scopeSchema = z
     }),
   )
   .max(100);
-export const taskLimitsSchema = z.strictObject({
-  toolCalls: z.number().int().min(1).max(1000).default(100),
-  activeMilliseconds: z.number().int().min(1000).max(14400000).default(3600000),
-  credits: z.number().int().min(1).max(10000).default(100),
-});
-export const maximumTaskLimits = { toolCalls: 1000, activeMilliseconds: 14400000, credits: 10000 };
+export const taskLimitsSchema = agentTaskLimitsSchema;
+export { defaultTaskLimits, maximumTaskLimits };
 export const executionPolicySchema = z.strictObject({
   version: z.number().int().nonnegative(),
   enabled: z.boolean(),
@@ -320,7 +317,7 @@ export const toolCallSchema = z.discriminatedUnion('tool', [
     agentId: uuidSchema,
     activationId: uuidSchema.optional(),
     scope: scopeSchema.optional(),
-    limits: taskLimitsSchema.default({ toolCalls: 100, activeMilliseconds: 3600000, credits: 100 }),
+    limits: taskLimitsSchema.default(defaultTaskLimits),
     text: z.string().trim().min(1).max(8000),
   }),
   z.strictObject({ tool: z.literal('agents.task.read'), taskId: uuidSchema }),

@@ -10,7 +10,7 @@ import { agentCompatibility, relation, type AgentStorage, type AgentTransaction 
 import { lockTask } from './task-approval-gate.ts';
 import { recordsTaskFailure } from './task-pause.ts';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
-import { agentDefinitionSchema } from './contracts.ts';
+import { agentDefinitionSchema, defaultTaskLimits } from './contracts.ts';
 import { loadAgentEscalationPolicy, resolveEscalationRecipients } from './escalation-recipients.ts';
 import { listRowAttachments, type RowAttachment } from './row-attachments.ts';
 import { createRowClarification, parseClarificationBlock } from './task-clarifications.ts';
@@ -21,7 +21,7 @@ import {
   type WaitConditionSpec,
 } from './wait-conditions.ts';
 
-const runLimits = { toolCalls: 100, activeMilliseconds: 3600000, credits: 100 };
+const runLimits = defaultTaskLimits;
 const creditUnit = '1000000000000';
 const defaultAgentConcurrency = 3;
 const defaultWorkspaceConcurrency = 10;
