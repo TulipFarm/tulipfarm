@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
+import { maximumTaskLimits } from '@tulipfarm/agents/contracts';
 import { shellRead } from './shell-reads.ts';
 import { reviewDefinition } from './workflow-definition.fixture.ts';
 
@@ -18,7 +19,6 @@ const workspace = {
   createdAt: '2026-09-30T00:00:00Z',
   soulCommit: 'a'.repeat(40),
 };
-const maximumTaskLimits = { toolCalls: 1000, activeMilliseconds: 3600000, credits: 10000 };
 const engineering = '33333333-3333-4333-8333-333333333333';
 const support = '44444444-4444-4444-8444-444444444444';
 const tableId = '55555555-5555-4555-8555-555555555555';
