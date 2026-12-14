@@ -779,7 +779,7 @@ export function registerConversations(
               queuedBytes -= bytes;
             });
         };
-        const unsubscribe = hub.subscribe(workspaceId, chatId, event => send(event));
+        const unsubscribe = hub.subscribe(workspaceId, chatId, (event, id) => send(event, id));
         function end() {
           if (ended) return;
           ended = true;

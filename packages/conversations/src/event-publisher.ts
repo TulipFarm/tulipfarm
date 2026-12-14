@@ -11,6 +11,7 @@ import {
 import type { ConversationRuntime, ReplyFence } from './runtime.ts';
 import { afterCommit, commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
 import {
+  appendConversationStream,
   conversationStreamKey,
   getTurnStreamBuffer,
   publishRealtimeEvent,
@@ -28,10 +29,16 @@ export const stoppedReplyVersion = 47;
 export const notificationPayloadLimit = 7000;
 const payloadBytes = (payload: unknown) => Buffer.byteLength(JSON.stringify(payload));
 
-function publishConversationNotification(payload: ConversationNotification) {
-  return publishRealtimeEvent(conversationEventChannel, JSON.stringify(payload), {
-    streamKey: conversationStreamKey(payload.workspaceId, payload.conversationId),
-  });
+async function publishConversationNotification(payload: ConversationNotification) {
+  const serialized = JSON.stringify(payload);
+  const streamId = await appendConversationStream(
+    conversationStreamKey(payload.workspaceId, payload.conversationId),
+    serialized,
+  );
+  return publishRealtimeEvent(
+    conversationEventChannel,
+    streamId ? JSON.stringify({ ...payload, streamId }) : serialized,
+  );
 }
 
 export async function notifyConversationChange(

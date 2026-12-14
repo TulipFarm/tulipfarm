@@ -278,6 +278,18 @@ test('idle reply text expires and the buffer count stays bounded', async t => {
   await until(() => hub.snapshot(workspaceId, conversationId).length === 0, 'idle reply text expires');
 });
 
+test('live notifications forward validated streamId cursors to subscribers', async t => {
+  const { hub, client } = await healthyHub(t);
+  const received = [];
+  hub.subscribe(workspaceId, conversationId, (event, id) => received.push({ event, id }));
+  client.notify({ ...text({ text: 'hello' }), streamId: '1765712345678-0' });
+  client.notify({ ...text({ seq: 2, text: ' world', offset: 5, reset: false }), streamId: 'not-a-stream-id' });
+  client.notify(text({ seq: 3, text: '!', offset: 11, reset: false }));
+  assert.equal(received.length, 2);
+  assert.equal(received[0].id, '1765712345678-0');
+  assert.equal(received[1].id, undefined);
+});
+
 test('closing the hub releases its integration and stops reconnecting', async t => {
   const { hub, database, client } = await healthyHub(t);
   hub.close();

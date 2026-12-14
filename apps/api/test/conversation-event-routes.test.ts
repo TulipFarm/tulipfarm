@@ -40,8 +40,8 @@ function fakeHub({ healthy = true, snapshot = [] } = {}) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    emit: event => {
-      for (const listener of listeners) listener(event);
+    emit: (event, id) => {
+      for (const listener of listeners) listener(event, id);
     },
   };
 }
@@ -331,5 +331,16 @@ test('Last-Event-ID replays missed conversation stream entries through per-viewe
   assert.match(stream.body, /^id: \d+-\d+\nevent: text\n/m);
   assert.match(stream.body, /"text":"","reset":true/);
   assert.match(stream.body, /^id: \d+-\d+\nevent: changed\n/m);
+  await stream.cancel();
+});
+
+test('live conversation events emit SSE id lines when a stream cursor is present', async t => {
+  const events = fakeHub();
+  const { url } = await start(t, { events });
+  const stream = reader(await open(url));
+  await stream.until(body => body.startsWith('retry: 2000\n\n'), 'stream opens');
+  events.emit({ event: 'text', data: preview }, '1765712345678-0');
+  await stream.until(body => body.includes('event: text'), 'live event arrives');
+  assert.equal(stream.body, `retry: 2000\n\nid: 1765712345678-0\nevent: text\ndata: ${JSON.stringify(preview)}\n\n`);
   await stream.cancel();
 });

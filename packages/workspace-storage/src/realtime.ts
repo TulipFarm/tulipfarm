@@ -168,6 +168,30 @@ export function resetInMemoryRealtimeForTests(): void {
   memoryBus.removeAllListeners();
 }
 
+export async function appendConversationStream(
+  streamKey: string,
+  payload: string,
+  options?: { maxLen?: number; ttlSeconds?: number },
+): Promise<string | undefined> {
+  const maxLen = options?.maxLen ?? defaultConversationStreamMaxLen;
+  const ttl = options?.ttlSeconds ?? defaultConversationStreamTtlSeconds;
+  const url = configuredValkeyUrl();
+  if (!url) return appendMemoryStream(streamKey, payload, maxLen, ttl);
+  try {
+    const client = await getReadyPublisher(url);
+    if (!client) return undefined;
+    const results = await client
+      .pipeline()
+      .xadd(streamKey, 'MAXLEN', '~', String(maxLen), '*', 'payload', payload)
+      .expire(streamKey, ttl)
+      .exec();
+    const id = results?.[0]?.[1];
+    return typeof id === 'string' ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function publishRealtimeEvent(
   channel: string,
   payload: string,

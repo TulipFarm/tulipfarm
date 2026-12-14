@@ -235,8 +235,9 @@ test('progress publishes each round in order and stops after close without touch
   await publisher.close();
   publisher.progress({ step: 3, round: 4, status: 'thinking', toolRounds: 1 });
   await sleep(20);
+  for (const { event } of sent) assert.match(event.streamId ?? '', /^\d+-\d+$/);
   assert.deepEqual(
-    sent.map(({ event }) => event),
+    sent.map(({ event: { streamId: _streamId, ...event } }) => event),
     [
       { kind: 'progress', ...address, ...identity, step: 0, round: 1 },
       {
@@ -287,8 +288,9 @@ test('change notifications carry a parseable changed payload', async t => {
     { ...address, turnId: identity.turnId, settled: true },
   );
   await sleep(10);
+  for (const { event } of sent) assert.match(event.streamId ?? '', /^\d+-\d+$/);
   assert.deepEqual(
-    sent.map(({ event }) => event),
+    sent.map(({ event: { streamId: _streamId, ...event } }) => event),
     [{ kind: 'changed', ...address, turnId: identity.turnId, settled: true }],
   );
 });

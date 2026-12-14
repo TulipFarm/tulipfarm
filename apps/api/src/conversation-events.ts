@@ -67,7 +67,7 @@ export type ConversationEventHub = {
   subscribe(
     workspaceId: string,
     conversationId: string,
-    listener: (event: ConversationStreamEvent) => void,
+    listener: (event: ConversationStreamEvent, id?: string) => void,
   ): () => void;
   subscribeRecommendations(
     workspaceId: string,
@@ -100,7 +100,7 @@ const resync: ConversationStreamEvent = { event: conversationStreamEvents.resync
 
 export function parseConversationStreamEvent(
   payload: string | undefined,
-): { workspaceId: string; conversationId: string; event: ConversationStreamEvent } | null {
+): { workspaceId: string; conversationId: string; event: ConversationStreamEvent; streamId?: string } | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(payload ?? '');
@@ -109,40 +109,90 @@ export function parseConversationStreamEvent(
   }
   const result = conversationNotificationSchema.safeParse(parsed);
   if (!result.success || result.data.kind === 'subagent-stop') return null;
-  const { workspaceId, conversationId } = result.data;
+  const { workspaceId, conversationId, streamId } = result.data;
+  const wrap = (event: ConversationStreamEvent) =>
+    streamId ? { workspaceId, conversationId, event, streamId } : { workspaceId, conversationId, event };
   if (result.data.kind === 'subagents') {
-    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-    return { workspaceId, conversationId, event: { event: conversationStreamEvents.subagents, data: update } };
+    const {
+      kind: _kind,
+      workspaceId: _workspaceId,
+      conversationId: _conversationId,
+      streamId: _streamId,
+      ...update
+    } = result.data;
+    return wrap({ event: conversationStreamEvents.subagents, data: update });
   }
   if (result.data.kind === 'tool') {
-    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-    return { workspaceId, conversationId, event: { event: conversationStreamEvents.tool, data: update } };
+    const {
+      kind: _kind,
+      workspaceId: _workspaceId,
+      conversationId: _conversationId,
+      streamId: _streamId,
+      ...update
+    } = result.data;
+    return wrap({ event: conversationStreamEvents.tool, data: update });
   }
   if (result.data.kind === 'layout-calls') {
-    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-    return { workspaceId, conversationId, event: { event: conversationStreamEvents.layoutCalls, data: update } };
+    const {
+      kind: _kind,
+      workspaceId: _workspaceId,
+      conversationId: _conversationId,
+      streamId: _streamId,
+      ...update
+    } = result.data;
+    return wrap({ event: conversationStreamEvents.layoutCalls, data: update });
   }
   if (result.data.kind === 'layout') {
-    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-    return { workspaceId, conversationId, event: { event: conversationStreamEvents.layout, data: update } };
+    const {
+      kind: _kind,
+      workspaceId: _workspaceId,
+      conversationId: _conversationId,
+      streamId: _streamId,
+      ...update
+    } = result.data;
+    return wrap({ event: conversationStreamEvents.layout, data: update });
   }
   if (result.data.kind === 'text') {
-    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-    return { workspaceId, conversationId, event: { event: conversationStreamEvents.text, data: update } };
+    const {
+      kind: _kind,
+      workspaceId: _workspaceId,
+      conversationId: _conversationId,
+      streamId: _streamId,
+      ...update
+    } = result.data;
+    return wrap({ event: conversationStreamEvents.text, data: update });
   }
   if (result.data.kind === 'progress') {
-    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-    return { workspaceId, conversationId, event: { event: conversationStreamEvents.progress, data: update } };
+    const {
+      kind: _kind,
+      workspaceId: _workspaceId,
+      conversationId: _conversationId,
+      streamId: _streamId,
+      ...update
+    } = result.data;
+    return wrap({ event: conversationStreamEvents.progress, data: update });
   }
   if (result.data.kind === 'access-revoked') {
-    return { workspaceId, conversationId, event: resync };
+    return wrap(resync);
   }
   if (result.data.kind === 'presence') {
-    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-    return { workspaceId, conversationId, event: { event: conversationStreamEvents.presence, data: update } };
+    const {
+      kind: _kind,
+      workspaceId: _workspaceId,
+      conversationId: _conversationId,
+      streamId: _streamId,
+      ...update
+    } = result.data;
+    return wrap({ event: conversationStreamEvents.presence, data: update });
   }
-  const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...change } = result.data;
-  return { workspaceId, conversationId, event: { event: conversationStreamEvents.changed, data: change } };
+  const {
+    kind: _kind,
+    workspaceId: _workspaceId,
+    conversationId: _conversationId,
+    streamId: _streamId,
+    ...change
+  } = result.data;
+  return wrap({ event: conversationStreamEvents.changed, data: change });
 }
 
 export function createConversationEventHub(options: ConversationEventHubOptions = {}): ConversationEventHub {
@@ -151,7 +201,7 @@ export function createConversationEventHub(options: ConversationEventHubOptions 
   const backoff = options.backoffMs ?? { initial: 1_000, maximum: 30_000 };
   const idleMs = options.idleMs ?? 300_000;
   const maxBuffers = options.maxBuffers ?? 5_000;
-  const subscribers = new Map<string, Set<(event: ConversationStreamEvent) => void>>();
+  const subscribers = new Map<string, Set<(event: ConversationStreamEvent, id?: string) => void>>();
   const recommendationSubscribers = new Map<string, Set<(event: RecommendationStreamEvent) => void>>();
   const previews = new Map<string, Preview>();
   let status: Status = 'connecting';
@@ -160,9 +210,9 @@ export function createConversationEventHub(options: ConversationEventHubOptions 
 
   const closed = () => status === 'closed';
   const address = (workspaceId: string, conversationId: string) => `${workspaceId}:${conversationId}`;
-  function broadcast(event: ConversationStreamEvent, target?: string) {
+  function broadcast(event: ConversationStreamEvent, target?: string, id?: string) {
     const groups = target ? [subscribers.get(target)] : [...subscribers.values()];
-    for (const listener of groups.flatMap(group => (group ? [...group] : []))) listener(event);
+    for (const listener of groups.flatMap(group => (group ? [...group] : []))) listener(event, id);
   }
   function touch(key: string, preview: Preview) {
     previews.delete(key);
@@ -219,7 +269,7 @@ export function createConversationEventHub(options: ConversationEventHubOptions 
     } else if (event.event === 'changed' && event.data.settled && event.data.turnId) {
       previews.delete(`${target}:${event.data.turnId}`);
     }
-    broadcast(event, target);
+    broadcast(event, target, parsed.streamId);
   }
 
   async function listen(client: RealtimeSubscriber) {

@@ -120,7 +120,8 @@ export const streamAccessRevokedSchema = z.strictObject({
 });
 export type StreamAccessRevoked = z.infer<typeof streamAccessRevokedSchema>;
 
-const address = { workspaceId: id, conversationId: id };
+const streamId = z.string().regex(/^\d+-\d+$/);
+const address = { workspaceId: id, conversationId: id, streamId: streamId.optional() };
 export const conversationNotificationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('text'), ...address, ...streamTextSchema.shape }),
   z.strictObject({ kind: z.literal('layout'), ...address, ...streamTextSchema.shape }),
