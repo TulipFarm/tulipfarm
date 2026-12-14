@@ -9,7 +9,7 @@ tools: tables.definitions schema.context schema.inspect tables.propose
 
 Use this procedure when a person wants to create a table, change its fields, or archive or restore it. A table defines the shape of business data; a row is one item in it. Submit the proposal and follow its result. For `saving`, creation is queued under workspace policy: do not ask for approval, link to an unpublished table or say it already exists.
 
-When this table is part of a larger setup, prepare it first; the agent and workflow come after it is approved. No plan is needed. A proposal awaiting review does not complete the table deliverable.
+When this table is part of a larger multi-asset setup (such as with an app, agent, workflow, or external channel), use the planning skill and `plans.create` to track all deliverables and final verification, and prepare the table first; dependent assets come after it is approved. A proposal awaiting review does not complete the table deliverable.
 
 ## 1. Understand what the person needs
 

@@ -1,7 +1,7 @@
 ---
 name: planning
 title: Plan, execute, and verify work
-description: Research prerequisites, build a visible deliverable plan, carry out a complex request, and verify every original requirement. Use for work with several dependent outcomes, not a simple answer, a single action, or setting up tables, agents and workflows, which their own skills order. Plan mode researches and saves without executing.
+description: Research prerequisites, build a visible deliverable plan, carry out a complex or multi-asset request (such as combining a table, app, agent, workflow, or external integration), and verify every original requirement. Use whenever a request touches multiple assets or has several dependent outcomes, not for a simple answer or a single standalone action. Plan mode researches and saves without executing.
 tools: plans.create plans.read plans.update plans.claim plans.report plans.start
 ---
 

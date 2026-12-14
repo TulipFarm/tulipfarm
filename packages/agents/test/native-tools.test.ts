@@ -480,10 +480,16 @@ test('the catalog follows MCP content and loaded tools between calls', () => {
   assert.notEqual(nativeChatTools(undefined, false, loaded).tools.length, before);
 });
 
-test('a greeting loads no deferred tools; files, pasted rows and named tools load theirs', () => {
+test('a greeting loads no deferred tools; files, pasted rows, multi-asset requests and named tools load theirs', () => {
   const imports = ['tables.import.attachments', 'tables.import.file', 'tables.import.paste'];
   assert.deepEqual(requestedTools(['hi']), []);
-  assert.deepEqual(requestedTools(['Create an agent with a workflow and a table']), []);
+  assert.deepEqual(requestedTools(['Create a table for leads']), []);
+  assert.deepEqual(requestedTools(['Create an agent with a workflow and a table']), ['plans.create']);
+  assert.ok(
+    requestedTools([
+      'Create a form public app for our startup program credits, save the info in a table, and send a message on #tech slack channel',
+    ]).includes('plans.create'),
+  );
   assert.deepEqual(requestedTools(['Add these <chat-attachment name="leads.csv"></chat-attachment>']), imports);
   assert.deepEqual(requestedTools(['Add these:\nName\tDue\nAda\t2026-01-02\nBo\t2026-01-03']), imports);
   assert.deepEqual(requestedTools(['Draft a launch plan']), ['plans.create']);

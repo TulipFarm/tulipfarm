@@ -7,7 +7,7 @@ tools: apps.list apps.create apps.status apps.files.list apps.files.read apps.fi
 
 # Build and design a TulipFarm app
 
-Use this procedure whenever you create or meaningfully update a public web app or private workspace app in TulipFarm.
+Use this procedure whenever you create or meaningfully update a public web app or private workspace app in TulipFarm. When the app is part of a multi-asset request (for example also creating a table, workflow, agent, or external notification), use the planning skill and `plans.create` first so every deliverable and end-to-end verification is tracked.
 
 Read the bundled references on demand for deep checklists:
 

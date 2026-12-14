@@ -269,6 +269,18 @@ export function importSource(text: string) {
 const appRequestPattern =
   /\b(?:web ?apps?|websites?|status pages?|landing pages?|micro[- ]?apps?|tulipfarm\.site)\b|\b(?:create|build|make|host|publish|edit|update)\b[\w\s]{0,30}\bapps?\b/iu;
 
+const multiAssetPatterns: readonly RegExp[] = [
+  appRequestPattern,
+  /\btables?\b/iu,
+  /\b(?:workflows?|automations?)\b/iu,
+  /\bagents?\b/iu,
+  /\b(?:slack|emails?|webhooks?|github|jira|confluence|gmail|google (?:docs?|sheets?|slides?|drive|calendar))\b/iu,
+];
+
+function touchesMultipleAssets(texts: readonly string[]) {
+  return multiAssetPatterns.filter(pattern => texts.some(text => pattern.test(text))).length >= 2;
+}
+
 const requestHints: [RegExp, string][] = [
   [/\bplans?\b|\broadmap|\bmilestones?\b/iu, 'plans.create'],
   [/\bdelegat\w*|\b(?:ask|have|tell|let) (?:the |my |our )?[\w -]{0,30}\bagent\b/iu, 'agents.delegate'],
@@ -285,8 +297,11 @@ const requestHints: [RegExp, string][] = [
 
 export function requestedTools(texts: readonly string[], files: readonly string[] = texts) {
   return [
-    ...([...texts, ...files].some(importSource) ? tableImportTools : []),
-    ...requestHints.filter(([words]) => texts.some(text => words.test(text))).map(([, tool]) => tool),
+    ...new Set([
+      ...([...texts, ...files].some(importSource) ? tableImportTools : []),
+      ...(touchesMultipleAssets(texts) ? ['plans.create'] : []),
+      ...requestHints.filter(([words]) => texts.some(text => words.test(text))).map(([, tool]) => tool),
+    ]),
   ];
 }
 

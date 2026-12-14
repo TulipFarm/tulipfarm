@@ -3211,7 +3211,9 @@ test('each prompt mode composes its own sections from one stable base', () => {
   assert.ok(toolSystemPrompt.includes('If the same write fails twice, stop it.'));
   assert.ok(agentToolSystemPrompt.includes('Follow the voice in the agent instructions.'));
   assert.equal(toolSystemPrompt.includes('select_action'), false);
-  assert.ok(Buffer.byteLength(toolSystemPrompt) < 6200, 'the chat platform prompt stays lean');
+  assert.ok(toolSystemPrompt.includes('plans.create'));
+  assert.equal(agentToolSystemPrompt.includes('plans.create'), false);
+  assert.ok(Buffer.byteLength(toolSystemPrompt) < 6400, 'the chat platform prompt stays lean');
 });
 
 test('a chosen reply style follows the chat prompt as an escaped system block', async t => {
