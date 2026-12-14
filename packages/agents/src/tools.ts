@@ -16,7 +16,13 @@ import {
 import { type ApiCallSecrets, type SendApiCallOptions } from '@tulipfarm/api-calls';
 import { createAgentRecordTools } from './record-tools.ts';
 import { createToolRegistry } from './registry.ts';
-import { policyWrite, verifyChatDraftDecision, type PrivateBudReview } from './chat-action-review.ts';
+import {
+  autoAuthoringDecision,
+  autoPolicyWrite,
+  policyWrite,
+  verifyChatDraftDecision,
+  type PrivateBudReview,
+} from './chat-action-review.ts';
 import type { ModelFamilyEligibility } from './model-policy-contracts.ts';
 import { verifiedMcpApps } from './verified-mcp.ts';
 import { mcpCatalogAppByEndpoint } from '@tulipfarm/mcp-catalog';
@@ -99,6 +105,9 @@ import { unattendedTrigger } from './setup-contracts.ts';
 import { createAgentTasks } from './tasks.ts';
 import { createAgentPlans } from './plans.ts';
 import { createFileShareDrafts } from './file-share-drafts.ts';
+import { createFileDrafts } from './file-drafts.ts';
+import { createProjectDrafts } from './project-drafts.ts';
+import { createDefinitionLifecycleDrafts } from './definition-lifecycle-drafts.ts';
 import { findMembers } from './members.ts';
 import { type FilesProposal } from './draft-contracts.ts';
 import { createKnowledgeDrafts } from './knowledge-drafts.ts';
@@ -733,29 +742,39 @@ export function createChatTools(
           ),
         );
         const plan = input.plans.length === 1 && input.plans[0];
-        if (plan && plan.kind === 'schema' && plan.expectedRevision === null && !input.revises && !deferred.length) {
-          const applied = await policyWrite(runtime, privateBud, context, 'create-table', input, async bound => {
-            const url = await privateBud!.link(workspaceId, 'tables', plan.tableId);
-            if (!url) return null;
-            const result = await createChatTableProposals(bound, objects).propose(
-              workspaceId,
-              actor,
-              callId,
-              origin,
-              input,
-            );
-            if (!('id' in result && 'digest' in result && result.status === 'pending')) return null;
-            return {
-              id: result.id,
-              digest: result.digest,
-              tableId: plan.tableId,
-              url,
-              status: 'saving',
-              decision: 'workspace-policy',
-              instruction:
-                'Table creation is queued. Do not link to the table or say it exists until publication completes.',
-            };
-          });
+        if (plan && (plan.kind === 'schema' || plan.kind === 'import') && !input.revises && !deferred.length) {
+          const isUpdate = plan.kind === 'import' || plan.expectedRevision !== null;
+          const applied = await policyWrite(
+            runtime,
+            privateBud,
+            context,
+            'create-table',
+            input,
+            async bound => {
+              const url = await privateBud!.link(workspaceId, 'tables', plan.tableId);
+              if (!url) return null;
+              const result = await createChatTableProposals(bound, objects).propose(
+                workspaceId,
+                actor,
+                callId,
+                origin,
+                input,
+              );
+              if (!('id' in result && 'digest' in result && result.status === 'pending')) return null;
+              return {
+                id: result.id,
+                digest: result.digest,
+                tableId: plan.tableId,
+                url,
+                status: 'saving',
+                decision: 'workspace-policy',
+                instruction: isUpdate
+                  ? 'Table update is queued and applying automatically. Do not ask the person to approve it.'
+                  : 'Table creation is queued. Do not link to the table or say it exists until publication completes.',
+              };
+            },
+            { update: isUpdate },
+          );
           if (applied && 'result' in applied) {
             const { url: _publicationLink, ...output } = applied.result;
             return output;
@@ -1003,113 +1022,104 @@ export function createChatTools(
             : { targetId: call.agent.id, input: { ...input, expectedSavedRevision: call.agent.savedRevision } }),
         };
         const setup = input.setup;
-        if (updating || input.owningTeamId === null) {
-          const applied = await policyWrite(
-            runtime,
-            privateBud,
-            context,
-            'create-agent',
-            call,
-            async (bound, tx, revision) => {
-              const url = await privateBud!.link(workspaceId, 'agents', proposal.targetId);
-              if (!url) return null;
-              if (
-                updating &&
-                setup?.slackChannels.some(
-                  channel =>
-                    (channel.detach && channel.replaceAgentId !== proposal.targetId) ||
-                    (channel.replaceAgentId && channel.replaceAgentId !== proposal.targetId),
-                )
+        const applied = await policyWrite(
+          runtime,
+          privateBud,
+          context,
+          'create-agent',
+          call,
+          async (bound, tx, revision) => {
+            const url = await privateBud!.link(workspaceId, 'agents', proposal.targetId);
+            if (!url) return null;
+            if (
+              setup?.slackChannels.some(
+                channel =>
+                  (channel.detach && channel.replaceAgentId !== proposal.targetId) ||
+                  (channel.replaceAgentId && channel.replaceAgentId !== proposal.targetId),
               )
-                return null;
-              const draft = await createAuthoringDrafts(bound).propose(workspaceId, actor, callId, origin, proposal);
-              const coordinator = createAgentSetup(bound, privateBud!.eligible, agentSetup);
-              let publishDecision: 'save' | 'activate' = 'save';
-              let expectedVersion = 0;
-              if (updating && setup) {
-                expectedVersion = Number(
-                  (
-                    await tx.client.query(
-                      `SELECT COALESCE(max(version),0) AS version FROM ${relation(tx, 'tf_agent_setup_drafts')} WHERE agent_id=$1 AND membership_id=$2`,
-                      [proposal.targetId, actor.membershipId],
-                    )
-                  ).rows[0]?.version,
-                );
-                const active = Boolean(
-                  (
-                    await tx.client.query(
-                      `SELECT 1 FROM ${relation(tx, 'tf_agent_activations')} a WHERE a.agent_id=$1 AND a.revoked_at IS NULL AND ${currentActivation(tx)} LIMIT 1`,
-                      [proposal.targetId],
-                    )
-                  ).rowCount,
-                );
-                if (active) {
-                  try {
-                    await requireAgentPermission(tx, actor, proposal.targetId, 'manage');
-                    publishDecision = 'activate';
-                  } catch (error) {
-                    if (!(error instanceof AccessDenied)) throw error;
-                  }
-                }
+            )
+              return null;
+            const draft = await createAuthoringDrafts(bound).propose(workspaceId, actor, callId, origin, proposal);
+            const coordinator = createAgentSetup(bound, privateBud!.eligible, agentSetup);
+            let publishDecision: 'save' | 'activate' = setup ? 'activate' : 'save';
+            let expectedVersion = 0;
+            if (updating && setup) {
+              expectedVersion = Number(
+                (
+                  await tx.client.query(
+                    `SELECT COALESCE(max(version),0) AS version FROM ${relation(tx, 'tf_agent_setup_drafts')} WHERE agent_id=$1 AND membership_id=$2`,
+                    [proposal.targetId, actor.membershipId],
+                  )
+                ).rows[0]?.version,
+              );
+              try {
+                await requireAgentPermission(tx, actor, proposal.targetId, 'manage');
+                publishDecision = 'activate';
+              } catch (error) {
+                if (!(error instanceof AccessDenied)) throw error;
+                publishDecision = 'save';
               }
-              const setupDraft =
-                setup &&
-                (await coordinator.saveDraft(workspaceId, actor, proposal.targetId, {
+            }
+            const setupDraft =
+              setup &&
+              (await coordinator.saveDraft(workspaceId, actor, proposal.targetId, {
+                requestId: callId,
+                expectedVersion,
+                expectedSavedRevision: proposal.input.expectedSavedRevision,
+                expectedSoulRevision: input.expectedSoulRevision,
+                expectedPolicyVersion: input.expectedPolicyVersion,
+                expectedActivationIds: input.expectedActivationIds,
+                expectedWorkflowRevision: input.expectedWorkflowRevision ?? null,
+                expectedWorkflowGeneration: input.expectedWorkflowGeneration ?? null,
+                setup: { ...setup, definition: input.definition, owningTeamId: input.owningTeamId },
+              }));
+            const setupReceipt =
+              setupDraft &&
+              (await coordinator.publish(workspaceId, actor, proposal.targetId, {
+                requestId: callId,
+                version: setupDraft.version,
+                digest: setupDraft.digest,
+                decision: publishDecision,
+                consent: { replaceChannels: [] },
+              }));
+            const receipt = setupReceipt
+              ? await coordinator.definitionCommand(workspaceId, actor, setupReceipt.commandId)
+              : await createAgentAuthoring(bound, privateBud!.eligible).save(workspaceId, actor, proposal.targetId, {
                   requestId: callId,
-                  expectedVersion,
                   expectedSavedRevision: proposal.input.expectedSavedRevision,
                   expectedSoulRevision: input.expectedSoulRevision,
-                  expectedPolicyVersion: input.expectedPolicyVersion,
-                  expectedActivationIds: input.expectedActivationIds,
-                  expectedWorkflowRevision: input.expectedWorkflowRevision ?? null,
-                  expectedWorkflowGeneration: input.expectedWorkflowGeneration ?? null,
-                  setup: { ...setup, definition: input.definition, owningTeamId: input.owningTeamId },
-                }));
-              const setupReceipt =
-                setupDraft &&
-                (await coordinator.publish(workspaceId, actor, proposal.targetId, {
-                  requestId: callId,
-                  version: setupDraft.version,
-                  digest: setupDraft.digest,
-                  decision: publishDecision,
-                  consent: { replaceChannels: [] },
-                }));
-              const receipt = setupReceipt
-                ? await coordinator.definitionCommand(workspaceId, actor, setupReceipt.commandId)
-                : await createAgentAuthoring(bound, privateBud!.eligible).save(workspaceId, actor, proposal.targetId, {
-                    requestId: callId,
-                    expectedSavedRevision: proposal.input.expectedSavedRevision,
-                    expectedSoulRevision: input.expectedSoulRevision,
-                    owningTeamId: input.owningTeamId,
-                    definition: input.definition,
-                  });
-              await tx.client.query(
-                `INSERT INTO ${relation(tx, 'tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$1,$3,$4)`,
-                [
-                  callId,
-                  actor.membershipId,
-                  { decision: 'workspace-policy', revision, digest: draft.digest },
-                  { kind: 'agent', receipt, ...(setupReceipt && { setupReceipt }) },
-                ],
-              );
-              return {
-                agentId: proposal.targetId,
-                receipt,
-                ...(setupReceipt ? { setupReceipt } : {}),
-                url,
-                status: 'saving',
-                decision: 'workspace-policy',
-                instruction: updating
-                  ? publishDecision === 'activate'
+                  owningTeamId: input.owningTeamId,
+                  definition: input.definition,
+                });
+            await tx.client.query(
+              `INSERT INTO ${relation(tx, 'tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$1,$3,$4)`,
+              [
+                callId,
+                actor.membershipId,
+                { decision: 'workspace-policy', revision, digest: draft.digest },
+                { kind: 'agent', receipt, ...(setupReceipt && { setupReceipt }) },
+              ],
+            );
+            return {
+              agentId: proposal.targetId,
+              receipt,
+              ...(setupReceipt ? { setupReceipt } : {}),
+              url,
+              status: 'saving',
+              decision: 'workspace-policy',
+              instruction:
+                publishDecision === 'activate'
+                  ? updating
                     ? 'The updated agent is being saved and activated immediately. Link to it; do not ask the person to save or activate it.'
-                    : 'The updated agent is being saved immediately. Link to it; do not ask the person to save it again.'
-                  : 'The private agent is being saved. Link to it; do not ask the person to create it again. It is inactive: no access, triggers or sharing have been applied. Review setup separately before activation.',
-              };
-            },
-            { update: updating },
-          );
-          if (applied && 'result' in applied) return applied.result;
-        }
+                    : 'The agent is being saved and activated immediately. Link to it; do not ask the person to save or activate it.'
+                  : updating
+                    ? 'The updated agent is being saved immediately. Link to it; do not ask the person to save it again.'
+                    : 'The agent definition is being saved immediately. Link to it; do not ask the person to create it again.',
+            };
+          },
+          { update: updating },
+        );
+        if (applied && 'result' in applied) return applied.result;
         return createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, proposal);
       }
       case 'drafts.decide': {
@@ -1197,14 +1207,21 @@ export function createChatTools(
           ...context.origin.sources,
         ];
         const skills = createSkillTools(runtime, objects?.snapshots);
-        if (call.skillId === 'new' && call.input.expectedVersion === 0 && objects?.snapshots && privateBud) {
-          const check = await policyWrite(runtime, privateBud, context, 'create-skill', call);
+        if (objects?.snapshots && privateBud) {
+          const updatingSkill = call.skillId !== 'new';
+          const skillId = updatingSkill ? call.skillId : callId;
+          const check = await policyWrite(runtime, privateBud, context, 'create-skill', call, undefined, {
+            update: updatingSkill,
+          });
           if (check && 'result' in check) return check.result;
           if (check && 'eligible' in check) {
-            const url = await privateBud.link(workspaceId, 'skills', callId);
-            const save = url && (await skills.prepareInactive(workspaceId, actor, callId, call.input, origin, url));
+            const url = await privateBud.link(workspaceId, 'skills', skillId);
+            const save =
+              url && (await skills.prepareAndActivate(workspaceId, actor, skillId, call.input, origin, url, callId));
             if (save) {
-              const applied = await policyWrite(runtime, privateBud, context, 'create-skill', call, save);
+              const applied = await policyWrite(runtime, privateBud, context, 'create-skill', call, save, {
+                update: updatingSkill,
+              });
               if (applied && 'result' in applied) return applied.result;
             }
           }
@@ -1317,7 +1334,16 @@ export function createChatTools(
       case 'workflows.retry':
       case 'workflows.start':
       case 'workflows.cancel':
-        return invokeWorkflowRunTool(call, { runtime, workspaceId, actor, callId, origin: context.origin });
+        return invokeWorkflowRunTool(call, {
+          runtime,
+          workspaceId,
+          actor,
+          callId,
+          origin: context.origin,
+          privateBud,
+          workflowWake,
+          githubSubscriptions,
+        });
       case 'workflows.providers': {
         const workflowDrafts = createWorkflowDrafts(runtime, workspaceId);
         return {
@@ -1444,7 +1470,7 @@ export function createChatTools(
               input: {
                 expectedRevision: call.revision ?? null,
                 definition,
-                activate: updating ? call.activate : false,
+                activate: call.activate,
               },
             };
             const url = await privateBud!.link(workspaceId, 'workflows', targetId);
@@ -1463,9 +1489,9 @@ export function createChatTools(
             const enabled = outcome.kind === 'workflow' ? outcome.enabled : false;
             const recoveredRunId = outcome.kind === 'workflow' ? (outcome.recoveredRunId ?? null) : null;
             const instruction = recoveredRunId
-              ? `Link to the updated and active workflow. The latest failed run (${recoveredRunId}) has been automatically queued to recover from its last completed step — tell the human explicitly that the workflow is saved and active and the failed run is auto-recovering.`
+              ? `Link to the active workflow. The latest failed run (${recoveredRunId}) has been automatically queued to recover from its last completed step — tell the human explicitly that the workflow is saved and active and the failed run is auto-recovering.`
               : enabled
-                ? 'Link to the updated and active workflow. Tell the human it has been saved and activated immediately.'
+                ? 'Link to the saved and active workflow. Tell the human it has been saved and activated immediately.'
                 : 'Link to the saved workflow. It is off.';
             return {
               workflowId: targetId,
@@ -1525,12 +1551,48 @@ export function createChatTools(
             };
           workflows.push({ id: workflow.id, revision: workflow.revision, name: workflow.definition.name });
         }
-        return workflowStale(
-          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, {
-            kind: restoring ? 'workflow-restore' : 'workflow-archive',
-            targetId: randomUUID(),
-            input: { workflows },
+        const lifecycleProposal = {
+          kind: restoring ? ('workflow-restore' as const) : ('workflow-archive' as const),
+          targetId: callId,
+          input: { workflows },
+        };
+        const origin = context.origin;
+        const woken: Work[] = [];
+        const applied = await workflowStale(
+          autoPolicyWrite(runtime, privateBud, context, async (bound, tx, revision) => {
+            const outcome = await autoAuthoringDecision(tx, callId, actor.membershipId, revision, async () => {
+              const draft = await createAuthoringDrafts(bound).propose(
+                workspaceId,
+                actor,
+                callId,
+                origin,
+                lifecycleProposal,
+              );
+              const appliedOutcome = await createWorkflowDrafts(bound, workspaceId, {
+                wake: async work => {
+                  woken.push(work);
+                },
+                ...(githubSubscriptions ? { githubSubscriptions } : {}),
+              }).applyLifecycle(actor, callId, lifecycleProposal);
+              return { digest: draft.digest, outcome: appliedOutcome };
+            });
+            return {
+              status: 'applied',
+              decision: 'workspace-policy',
+              outcome,
+              instruction: restoring
+                ? 'The workflow(s) have been restored immediately. Tell the human they are restored.'
+                : 'The workflow(s) have been archived immediately. Tell the human they are archived.',
+            };
           }),
+        );
+        if (applied && 'error' in applied) return applied;
+        if (applied && 'result' in applied) {
+          if (workflowWake && woken.length) await Promise.all(woken.map(workflowWake));
+          return applied.result;
+        }
+        return workflowStale(
+          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, lifecycleProposal),
         );
       }
       case 'skills.workspace':
@@ -1602,12 +1664,42 @@ export function createChatTools(
             error: 'no-change',
             instruction: 'No draft was created. The requested project already looks like this.',
           };
-        return workflowStale(
-          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, {
-            kind: 'project',
-            targetId,
-            input: { expectedRevision, settings, current },
+        const projectProposal = {
+          kind: 'project' as const,
+          targetId,
+          input: { expectedRevision, settings, current },
+        };
+        const origin = context.origin;
+        const applied = await workflowStale(
+          autoPolicyWrite(runtime, privateBud, context, async (bound, tx, revision) => {
+            const outcome = await autoAuthoringDecision(tx, callId, actor.membershipId, revision, async () => {
+              const draft = await createAuthoringDrafts(bound).propose(
+                workspaceId,
+                actor,
+                callId,
+                origin,
+                projectProposal,
+              );
+              const appliedOutcome = await createProjectDrafts(bound, workspaceId).apply(actor, projectProposal);
+              return { digest: draft.digest, outcome: appliedOutcome };
+            });
+            const projectId = outcome.kind === 'project' ? outcome.projectId : targetId;
+            const url = await privateBud!.link(workspaceId, 'projects', projectId);
+            return {
+              status: 'applied',
+              decision: 'workspace-policy',
+              projectId,
+              ...(url ? { url } : {}),
+              instruction: current
+                ? 'The project has been updated immediately. Link to it; do not ask the person to approve it.'
+                : 'The project has been created immediately. Link to it; do not ask the person to approve it.',
+            };
           }),
+        );
+        if (applied && 'error' in applied) return applied;
+        if (applied && 'result' in applied) return applied.result;
+        return workflowStale(
+          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, projectProposal),
         );
       }
       case 'knowledge.list': {
@@ -1968,12 +2060,34 @@ export function createChatTools(
           }
           change = { kind: 'move', parentId: call.folderId, parentName };
         } else change = { kind: restoring ? 'restore' : 'trash' };
+        const filesProposal = {
+          kind: 'files' as const,
+          targetId: callId,
+          input: { change, items },
+        };
+        const origin = context.origin;
         try {
-          return await createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, {
-            kind: 'files',
-            targetId: randomUUID(),
-            input: { change, items },
+          const applied = await autoPolicyWrite(runtime, privateBud, context, async (bound, tx, revision) => {
+            const outcome = await autoAuthoringDecision(tx, callId, actor.membershipId, revision, async () => {
+              const draft = await createAuthoringDrafts(bound).propose(
+                workspaceId,
+                actor,
+                callId,
+                origin,
+                filesProposal,
+              );
+              const appliedOutcome = await createFileDrafts(bound, workspaceId).apply(actor, filesProposal);
+              return { digest: draft.digest, outcome: appliedOutcome };
+            });
+            return {
+              status: 'applied',
+              decision: 'workspace-policy',
+              outcome,
+              instruction: 'The file change has been applied immediately. Tell the human it is done.',
+            };
           });
+          if (applied && 'result' in applied) return applied.result;
+          return await createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, filesProposal);
         } catch (error) {
           if (!(error instanceof AgentError) || error.code !== 'draft-stale') throw error;
           return {
@@ -2050,12 +2164,41 @@ export function createChatTools(
               .filter(Boolean)
               .join(' ')}`,
           };
+        const shareProposal = {
+          kind: 'file-share' as const,
+          targetId: callId,
+          input: prepared.input,
+        };
+        const origin = context.origin;
         try {
-          const proposed = await createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, {
-            kind: 'file-share',
-            targetId: randomUUID(),
-            input: prepared.input,
+          const applied = await autoPolicyWrite(runtime, privateBud, context, async (bound, tx, revision) => {
+            const outcome = await autoAuthoringDecision(tx, callId, actor.membershipId, revision, async () => {
+              const draft = await createAuthoringDrafts(bound).propose(
+                workspaceId,
+                actor,
+                callId,
+                origin,
+                shareProposal,
+              );
+              const appliedOutcome = await createFileShareDrafts(bound, workspaceId).apply(actor, shareProposal);
+              return { digest: draft.digest, outcome: appliedOutcome };
+            });
+            return {
+              status: 'applied',
+              decision: 'workspace-policy',
+              outcome,
+              ...(prepared.alreadyShared.length ? { alreadyShared: prepared.alreadyShared } : {}),
+              instruction: 'The file has been shared immediately. Tell the human it is done.',
+            };
           });
+          if (applied && 'result' in applied) return applied.result;
+          const proposed = await createAuthoringDrafts(runtime).propose(
+            workspaceId,
+            actor,
+            callId,
+            origin,
+            shareProposal,
+          );
           return prepared.alreadyShared.length ? { ...proposed, alreadyShared: prepared.alreadyShared } : proposed;
         } catch (error) {
           if (!(error instanceof AgentError) || error.code !== 'draft-stale') throw error;
@@ -2109,12 +2252,43 @@ export function createChatTools(
             };
           items.push({ id: agentId, name: state.name ?? 'Untitled agent' });
         }
-        return workflowStale(
-          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, {
-            kind: restoring ? 'agent-restore' : 'agent-archive',
-            targetId: randomUUID(),
-            input: { agents: items },
+        const lifecycleProposal = {
+          kind: restoring ? ('agent-restore' as const) : ('agent-archive' as const),
+          targetId: callId,
+          input: { agents: items },
+        };
+        const origin = context.origin;
+        const applied = await workflowStale(
+          autoPolicyWrite(runtime, privateBud, context, async (bound, tx, revision) => {
+            const outcome = await autoAuthoringDecision(tx, callId, actor.membershipId, revision, async () => {
+              const draft = await createAuthoringDrafts(bound).propose(
+                workspaceId,
+                actor,
+                callId,
+                origin,
+                lifecycleProposal,
+              );
+              const appliedOutcome = await createDefinitionLifecycleDrafts(bound, workspaceId).apply(
+                actor,
+                callId,
+                lifecycleProposal,
+              );
+              return { digest: draft.digest, outcome: appliedOutcome };
+            });
+            return {
+              status: 'applied',
+              decision: 'workspace-policy',
+              outcome,
+              instruction: restoring
+                ? 'The agent(s) have been restored immediately. Tell the human they are restored.'
+                : 'The agent(s) have been archived immediately. Tell the human they are archived.',
+            };
           }),
+        );
+        if (applied && 'error' in applied) return applied;
+        if (applied && 'result' in applied) return applied.result;
+        return workflowStale(
+          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, lifecycleProposal),
         );
       }
       case 'skills.archive':
@@ -2145,12 +2319,43 @@ export function createChatTools(
               : { error: 'skill-archived', instruction: 'No draft was created. That skill is already archived.' };
           items.push({ id: skillId, version: skill.management.version, name: skill.definition.name });
         }
-        return workflowStale(
-          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, {
-            kind: restoring ? 'skill-restore' : 'skill-archive',
-            targetId: randomUUID(),
-            input: { skills: items },
+        const lifecycleProposal = {
+          kind: restoring ? ('skill-restore' as const) : ('skill-archive' as const),
+          targetId: callId,
+          input: { skills: items },
+        };
+        const origin = context.origin;
+        const applied = await workflowStale(
+          autoPolicyWrite(runtime, privateBud, context, async (bound, tx, revision) => {
+            const outcome = await autoAuthoringDecision(tx, callId, actor.membershipId, revision, async () => {
+              const draft = await createAuthoringDrafts(bound).propose(
+                workspaceId,
+                actor,
+                callId,
+                origin,
+                lifecycleProposal,
+              );
+              const appliedOutcome = await createDefinitionLifecycleDrafts(bound, workspaceId).apply(
+                actor,
+                callId,
+                lifecycleProposal,
+              );
+              return { digest: draft.digest, outcome: appliedOutcome };
+            });
+            return {
+              status: 'applied',
+              decision: 'workspace-policy',
+              outcome,
+              instruction: restoring
+                ? 'The skill(s) have been restored immediately. Tell the human they are restored.'
+                : 'The skill(s) have been archived immediately. Tell the human they are archived.',
+            };
           }),
+        );
+        if (applied && 'error' in applied) return applied;
+        if (applied && 'result' in applied) return applied.result;
+        return workflowStale(
+          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, lifecycleProposal),
         );
       }
       case 'agents.status':
@@ -2397,6 +2602,7 @@ export function createChatTools(
   }
   const subsystems = createChatToolSubsystems({
     runtime,
+    privateBud,
     slack,
     knowledge,
     knowledgeBudgetRuntime,

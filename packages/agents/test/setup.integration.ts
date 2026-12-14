@@ -1128,7 +1128,7 @@ test('publication resume rechecks removed membership after Soul accepted the def
   assert.deepEqual((await f.state()).workflows, []);
 });
 
-test('private chat saves a personal agent with proposed access without activating it', async t => {
+test('private chat saves and activates a personal agent with proposed access in Auto mode', async t => {
   const f = await environment(t);
   const chats = createConversations(f.runtime);
   const chatId = randomUUID();
@@ -1164,21 +1164,21 @@ test('private chat saves a personal agent with proposed access without activatin
         },
       ),
     );
-    return { text: 'Saving the inactive agent.', sources: [] };
+    return { text: 'Saving and activating the agent.', sources: [] };
   }).process({ workspaceId: f.w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 });
   assert.equal(result.status, 'saving');
   assert.equal((await f.worker.prepare(f.w.id, result.receipt.commandId)).status, 'accepted');
   const coordinator = createAgentSetup(f.runtime);
   const draft = await coordinator.readDraft(f.w.id, f.user, result.agentId);
   assert.deepEqual(draft.setup.policy, setup.policy);
-  assert.equal((await coordinator.advance(f.w.id, f.user, draft.commandId)).status, 'saved');
+  assert.equal((await coordinator.advance(f.w.id, f.user, draft.commandId)).status, 'activated');
   assert.deepEqual(
     (
       await f.db.platform.query(`SELECT enabled,policy_version FROM ${f.table('tf_agents')} WHERE id=$1`, [
         result.agentId,
       ])
     ).rows[0],
-    { enabled: false, policy_version: 0 },
+    { enabled: true, policy_version: 1 },
   );
 
   const untrustedChatId = randomUUID();
@@ -1211,8 +1211,16 @@ test('private chat saves a personal agent with proposed access without activatin
   const updateChatId = randomUUID();
   await chats.create(f.w.id, f.user, { chatId: updateChatId, commandId: randomUUID() });
   const savedAgent = (
-    await f.db.platform.query(`SELECT saved_revision FROM ${f.table('tf_agents')} WHERE id=$1`, [result.agentId])
+    await f.db.platform.query(`SELECT saved_revision,policy_version FROM ${f.table('tf_agents')} WHERE id=$1`, [
+      result.agentId,
+    ])
   ).rows[0];
+  const activeIds = (
+    await f.db.platform.query(
+      `SELECT id FROM ${f.table('tf_agent_activations')} WHERE agent_id=$1 AND revoked_at IS NULL ORDER BY id`,
+      [result.agentId],
+    )
+  ).rows.map(row => row.id);
   const updateSent = await chats.send(f.w.id, f.user, updateChatId, {
     messageId: randomUUID(),
     commandId: randomUUID(),
@@ -1227,6 +1235,8 @@ test('private chat saves a personal agent with proposed access without activatin
         agent: { id: result.agentId, savedRevision: savedAgent.saved_revision },
         input: {
           ...input,
+          expectedPolicyVersion: savedAgent.policy_version,
+          expectedActivationIds: activeIds,
           definition: { ...definition, instructions: 'Give concise answers.' },
           expectedSoulRevision: updateSoulRevision,
         },
@@ -1238,11 +1248,11 @@ test('private chat saves a personal agent with proposed access without activatin
   assert.equal(updateResult.decision, 'workspace-policy');
   assert.ok(updateResult.setupReceipt);
   assert.equal((await f.worker.prepare(f.w.id, updateResult.receipt.commandId)).status, 'accepted');
-  assert.equal((await coordinator.advance(f.w.id, f.user, updateResult.setupReceipt.commandId)).status, 'saved');
+  assert.equal((await coordinator.advance(f.w.id, f.user, updateResult.setupReceipt.commandId)).status, 'activated');
   assert.equal(
     (await f.db.platform.query(`SELECT enabled FROM ${f.table('tf_agents')} WHERE id=$1`, [result.agentId])).rows[0]
       ?.enabled,
-    false,
+    true,
   );
 });
 

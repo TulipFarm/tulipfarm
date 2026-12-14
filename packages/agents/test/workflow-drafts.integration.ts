@@ -1293,9 +1293,9 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
   });
   assert.equal(direct.status, 'saved');
   assert.equal(direct.decision, 'workspace-policy');
-  assert.equal(direct.enabled, false);
+  assert.equal(direct.enabled, true);
   const [directWorkflow] = (await service.list(w.id, w.userId)).filter(item => item.id === direct.workflowId);
-  assert.equal(directWorkflow.enabled, false);
+  assert.equal(directWorkflow.enabled, true);
 
   const multiChat = randomUUID();
   await store.create(w.id, w.userId, { chatId: multiChat, commandId: randomUUID() });
@@ -1307,7 +1307,7 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
   });
   assert.equal(clarified.status, 'saved');
   assert.equal(clarified.decision, 'workspace-policy');
-  assert.equal(clarified.enabled, false);
+  assert.equal(clarified.enabled, true);
 
   const previewChat = randomUUID();
   await store.create(w.id, w.userId, { chatId: previewChat, commandId: randomUUID() });

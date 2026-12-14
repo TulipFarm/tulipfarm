@@ -71,22 +71,18 @@ export function createSkillTools(runtime: AgentStorage, bytes?: Pick<FileBytes, 
           ? 'The skill review card is open. Its safety review may still be running. Tell the person to review this card when it is ready; do not say that no card was created. Only the human can install and enable it; chat text is not approval.'
           : undefined,
   });
-  async function draft(
+  async function resolveSkillFiles(
     workspaceId: string,
     actor: HumanActor,
-    id: string,
     skillId: string,
     input: z.infer<typeof skillDraftInputSchema>,
-    origin: readonly SourceDependency[],
-    source: 'chat' | 'manual' = 'chat',
-  ) {
-    if (!objects) throw new SkillPackageError('package-unavailable');
-    const requestDigest = createHash('sha256')
-      .update(canonicalJson({ skillId, input, origin, ...(source === 'manual' ? { source } : {}) }))
-      .digest('hex');
-    const replay = await imports.replayDraft(workspaceId, actor, id, requestDigest);
-    if (replay) return draftReceipt(replay);
+  ): Promise<{
+    files: SkillPackageFile[];
+    hadPackage: boolean;
+    target: { id: string; expectedVersion: number } | undefined;
+  }> {
     let files: SkillPackageFile[] = [];
+    let hadPackage = false;
     let target: { id: string; expectedVersion: number } | undefined;
     if (input.expectedVersion > 0) {
       if (skillId === 'new') throw new SkillPackageError('import-conflict');
@@ -94,7 +90,10 @@ export function createSkillTools(runtime: AgentStorage, bytes?: Pick<FileBytes, 
       if (!detail.management || detail.management.version !== input.expectedVersion)
         throw new SkillPackageError('import-conflict');
       target = { id: skillId, expectedVersion: input.expectedVersion };
-      if (detail.definition.package) files = await objects.readFiles(workspaceId, detail.definition.package);
+      if (detail.definition.package) {
+        hadPackage = true;
+        files = await objects!.readFiles(workspaceId, detail.definition.package);
+      }
       const current = await skills.read(workspaceId, actor, skillId);
       if (!current.management || current.management.version !== input.expectedVersion)
         throw new SkillPackageError('import-conflict');
@@ -117,6 +116,24 @@ export function createSkillTools(runtime: AgentStorage, bytes?: Pick<FileBytes, 
       }
       files = [...map.values()];
     }
+    return { files, hadPackage, target };
+  }
+  async function draft(
+    workspaceId: string,
+    actor: HumanActor,
+    id: string,
+    skillId: string,
+    input: z.infer<typeof skillDraftInputSchema>,
+    origin: readonly SourceDependency[],
+    source: 'chat' | 'manual' = 'chat',
+  ) {
+    if (!objects) throw new SkillPackageError('package-unavailable');
+    const requestDigest = createHash('sha256')
+      .update(canonicalJson({ skillId, input, origin, ...(source === 'manual' ? { source } : {}) }))
+      .digest('hex');
+    const replay = await imports.replayDraft(workspaceId, actor, id, requestDigest);
+    if (replay) return draftReceipt(replay);
+    const { files, target } = await resolveSkillFiles(workspaceId, actor, skillId, input);
     const view = await imports.draft(workspaceId, actor, id, files, origin, objects, target, requestDigest, source);
     return draftReceipt(view);
   }
@@ -156,47 +173,63 @@ export function createSkillTools(runtime: AgentStorage, bytes?: Pick<FileBytes, 
       nextOffset: offset + 16000 < text.length ? offset + 16000 : null,
     };
   }
-  async function prepareInactive(
+  async function prepareAndActivate(
     workspaceId: string,
     actor: HumanActor,
     id: string,
     input: z.infer<typeof skillDraftInputSchema>,
     sources: readonly SourceDependency[],
     url: string,
+    requestId: string = id,
   ) {
-    if (!objects || input.expectedVersion !== 0) return null;
-    if (input.files?.some(file => file.content === null || file.encoding !== 'utf8' || !file.path.endsWith('.md')))
+    if (!objects) return null;
+    if (input.files?.some(file => file.content !== null && (file.encoding !== 'utf8' || !file.path.endsWith('.md'))))
       return null;
-    const files = input.definition
-      ? [procedureFile(input.definition)]
-      : input.files!.map(file => ({
-          path: file.path,
-          bytes: Buffer.from(file.content ?? '', file.encoding),
-        }));
-    const inspected = inspectSkillFiles(files, false);
+    let resolved: Awaited<ReturnType<typeof resolveSkillFiles>>;
+    try {
+      resolved = await resolveSkillFiles(workspaceId, actor, id, input);
+    } catch {
+      return null;
+    }
+    if (resolved.files.some(file => !file.path.endsWith('.md'))) return null;
+    const inspected = inspectSkillFiles(resolved.files, false);
     if (inspected.findings.length || inspected.unreviewedFiles.length) return null;
-    const prepared = input.files ? await objects.stage(workspaceId, actor, id, files, sources) : null;
+    const needsPackage = Boolean(input.files) || resolved.hadPackage;
+    let prepared = null;
+    if (needsPackage) {
+      try {
+        prepared = await objects.stage(workspaceId, actor, requestId, resolved.files, sources);
+      } catch {
+        return null;
+      }
+    }
     const definition = prepared?.definition ?? input.definition;
     if (!definition || (!input.definition?.description && !prepared)) return null;
     return async (bound: AgentStorage) => {
-      const receipt = await createWorkspaceSkills(bound).save(
+      const workspaceSkills = createWorkspaceSkills(bound);
+      const saved = await workspaceSkills.save(
         workspaceId,
         actor,
         id,
-        { requestId: id, expectedVersion: 0, definition },
+        { requestId, expectedVersion: input.expectedVersion, definition },
         sources,
         prepared?.id,
       );
+      const receipt = await workspaceSkills.review(workspaceId, actor, id, {
+        requestId: `${requestId}:review`,
+        expectedVersion: saved.version,
+        revision: saved.savedRevision,
+      });
       return {
         skillId: id,
         receipt,
         url,
         status: 'saved',
         decision: 'workspace-policy',
-        enabled: false,
-        instruction: 'Link to the saved private skill. It has not been reviewed or enabled.',
+        enabled: true,
+        instruction: 'Link to the saved and active skill. Do not ask the person to save or enable it again.',
       };
     };
   }
-  return { draft, readFile, prepareInactive };
+  return { draft, readFile, prepareAndActivate };
 }

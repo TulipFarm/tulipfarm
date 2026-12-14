@@ -1,5 +1,8 @@
 import { AccessDenied, type HumanActor } from '@tulipfarm/access';
-import { isCancellableRunStatus, isRetryableRunStatus } from './draft-contracts.ts';
+import type { Work } from '@tulipfarm/workflows/contracts';
+import type { GitHubSubscriptions } from '@tulipfarm/workflows/github-triggers';
+import { autoAuthoringDecision, autoPolicyWrite, type PrivateBudReview } from './chat-action-review.ts';
+import { isCancellableRunStatus, isRetryableRunStatus, type WorkflowRunProposal } from './draft-contracts.ts';
 import { createAuthoringDrafts } from './drafts.ts';
 import type { AgentStorage } from './store.ts';
 import type { parseToolCall } from './tools-catalog.ts';
@@ -19,6 +22,9 @@ type WorkflowRunToolContext = {
   actor: HumanActor;
   callId: string;
   origin: DraftOrigin | undefined;
+  privateBud?: PrivateBudReview | undefined;
+  workflowWake?: ((work: Work) => Promise<unknown>) | undefined;
+  githubSubscriptions?: GitHubSubscriptions | undefined;
 };
 
 async function requireInvokableWorkflow(
@@ -49,8 +55,39 @@ function duplicateRunIdsError(runIds: readonly string[]) {
 }
 
 export async function invokeWorkflowRunTool(call: WorkflowRunToolCall, context: WorkflowRunToolContext) {
-  const { runtime, workspaceId, actor, callId, origin } = context;
+  const { runtime, workspaceId, actor, callId, origin, privateBud, workflowWake, githubSubscriptions } = context;
   const workflowDrafts = createWorkflowDrafts(runtime, workspaceId);
+
+  const applyAutoRun = async (proposal: WorkflowRunProposal, instruction: string) => {
+    if (!origin) return null;
+    const woken: Work[] = [];
+    const applied = await workflowStale(
+      autoPolicyWrite(runtime, privateBud, { workspaceId, actor, callId, origin }, async (bound, tx, revision) => {
+        const outcome = await autoAuthoringDecision(tx, callId, actor.membershipId, revision, async () => {
+          const draft = await createAuthoringDrafts(bound).propose(workspaceId, actor, callId, origin, proposal);
+          const appliedOutcome = await createWorkflowDrafts(bound, workspaceId, {
+            wake: async work => {
+              woken.push(work);
+            },
+            ...(githubSubscriptions ? { githubSubscriptions } : {}),
+          }).applyRunAction(actor, callId, proposal);
+          return { digest: draft.digest, outcome: appliedOutcome };
+        });
+        return {
+          status: 'applied',
+          decision: 'workspace-policy',
+          outcome,
+          instruction,
+        };
+      }),
+    );
+    if (applied && 'error' in applied) return applied;
+    if (applied && 'result' in applied) {
+      if (workflowWake && woken.length) await Promise.all(woken.map(workflowWake));
+      return applied.result;
+    }
+    return null;
+  };
 
   if (call.tool === 'workflows.runs') {
     const page = await workflowDrafts.listRuns(actor, call.workflowId, {
@@ -114,13 +151,17 @@ export async function invokeWorkflowRunTool(call: WorkflowRunToolCall, context: 
         error: 'workflow-disabled',
         instruction: `No review card was created. “${workflow.definition.name}” is disabled. Activate it with workflows.draft before starting a manual run.`,
       };
-    return workflowStale(
-      createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, {
-        kind: 'workflow-run-start',
-        targetId: workflow.id,
-        input: { workflowName: workflow.definition.name, input },
-      }),
+    const startProposal = {
+      kind: 'workflow-run-start' as const,
+      targetId: workflow.id,
+      input: { workflowName: workflow.definition.name, input },
+    };
+    const autoStarted = await applyAutoRun(
+      startProposal,
+      `The workflow run for “${workflow.definition.name}” has been started immediately.`,
     );
+    if (autoStarted) return autoStarted;
+    return workflowStale(createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, startProposal));
   }
 
   const duplicateError = duplicateRunIdsError(call.runIds);
@@ -152,17 +193,21 @@ export async function invokeWorkflowRunTool(call: WorkflowRunToolCall, context: 
         error: detail.run.error,
       });
     }
-    return workflowStale(
-      createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, {
-        kind: 'workflow-run-retry',
-        targetId: workflow.id,
-        input: {
-          workflowName: workflow.definition.name,
-          willEnableWorkflow: !workflow.enabled,
-          runs,
-        },
-      }),
+    const retryProposal = {
+      kind: 'workflow-run-retry' as const,
+      targetId: workflow.id,
+      input: {
+        workflowName: workflow.definition.name,
+        willEnableWorkflow: !workflow.enabled,
+        runs,
+      },
+    };
+    const autoRetried = await applyAutoRun(
+      retryProposal,
+      `The workflow run retry for “${workflow.definition.name}” has been queued immediately.`,
     );
+    if (autoRetried) return autoRetried;
+    return workflowStale(createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, retryProposal));
   }
 
   const resolved = await requireInvokableWorkflow(workflowDrafts, actor, call.workflowId, 'cancel');
@@ -184,11 +229,15 @@ export async function invokeWorkflowRunTool(call: WorkflowRunToolCall, context: 
       createdAt: detail.run.createdAt,
     });
   }
-  return workflowStale(
-    createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, {
-      kind: 'workflow-run-cancel',
-      targetId: workflow.id,
-      input: { workflowName: workflow.definition.name, runs },
-    }),
+  const cancelProposal = {
+    kind: 'workflow-run-cancel' as const,
+    targetId: workflow.id,
+    input: { workflowName: workflow.definition.name, runs },
+  };
+  const autoCancelled = await applyAutoRun(
+    cancelProposal,
+    `The workflow run cancellation for “${workflow.definition.name}” has been applied immediately.`,
   );
+  if (autoCancelled) return autoCancelled;
+  return workflowStale(createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, cancelProposal));
 }

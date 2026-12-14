@@ -67,6 +67,9 @@ import {
   unreviewableSourceKinds,
   usedUntrustedContent,
 } from './tools-observations.ts';
+import { autoPolicyWrite, type PrivateBudReview } from './chat-action-review.ts';
+import { borrowChatAttachments } from './row-attachments.ts';
+import { postComment } from './row-work.ts';
 import type { ChatFileOutputs, ChatFiles } from './tools.ts';
 
 export type ChatToolInvokeContext = {
@@ -85,6 +88,7 @@ export type ChatToolInvokeContext = {
 
 export function createChatToolSubsystems(deps: {
   runtime: AgentStorage;
+  privateBud?: PrivateBudReview | undefined;
   slack: SlackActionsFactory | undefined;
   knowledge: KnowledgeToolsFactory | undefined;
   knowledgeBudgetRuntime: AgentStorage | undefined;
@@ -784,7 +788,35 @@ export function createChatToolSubsystems(deps: {
             };
           });
           const sources: SourceDependency[] = [{ kind: 'table-rows', tableId: task.tableId, revision: task.revision }];
-          if (call.tool === 'tasks.comment' && (call.attachments?.length || (await untrusted()))) {
+          const isUntrusted = call.tool === 'tasks.comment' ? await untrusted() : false;
+          if (call.tool === 'tasks.comment' && (call.attachments?.length || isUntrusted)) {
+            if (call.attachments?.length && !isUntrusted) {
+              const applied = await autoPolicyWrite(runtime, deps.privateBud, context, async (_bound, tx) => {
+                const existing = await tx.client.query(
+                  `SELECT 1 FROM ${relation(tx, 'tf_row_thread_items')} WHERE id=$1`,
+                  [context.callId],
+                );
+                if (!existing.rowCount) {
+                  const attachmentIds = await borrowChatAttachments(
+                    tx,
+                    actor,
+                    origin.conversationId,
+                    task.tableId,
+                    call.attachments!,
+                  );
+                  await postComment(
+                    tx,
+                    actor,
+                    task.tableId,
+                    task.rowId,
+                    { body: call.body, mentions: call.mentions ?? [], attachmentIds },
+                    context.callId,
+                  );
+                }
+                return { key: task.key, posted: true, decision: 'workspace-policy' };
+              });
+              if (applied && 'result' in applied) return { result: applied.result, sources };
+            }
             const draftSources = [...origin.sources, ...(origin.files ?? [])];
             const turnAudience = draftSources.some(source => source.kind === 'shared-slack-turn')
               ? slack?.(runtime).turnAudience

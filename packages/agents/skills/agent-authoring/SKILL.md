@@ -1,13 +1,13 @@
 ---
 name: agent-authoring
-title: Set up an agent for review
-description: Guide Basics, Skills, Access and Triggers into one bounded agent setup for human review. Use when someone wants an assistant, bot or helper, or wants to change, archive, remove or restore an existing agent.
+title: Create and configure an agent
+description: Guide Basics, Skills, Access and Triggers into one bounded agent setup. Use when someone wants an assistant, bot or helper, or wants to change, archive, remove or restore an existing agent.
 tools: agents.context agents.draft agents.list agents.read slack.resolve
 ---
 
-# Draft an agent for review
+# Create and configure an agent
 
-An agent has a role and bounded authority. Prepare one setup. A workspace policy may save a private agent inactive. Only the person can approve activation or replacement.
+An agent has a role and bounded authority. Prepare one setup and call `agents.draft`. In workspaces with Auto permission mode, `agents.draft` saves and activates the agent immediately; in Ask/review workspaces, it returns a review card for the person to confirm. Never label setup form buttons "Draft ..." — label them "Create ..." or "Save ...".
 
 Prepare the draft yourself in the main chat. Helpers cannot draft agents. Delegation is disabled during this setup. If authoring is blocked, stop at the first failed prerequisite, say plainly why no draft was prepared, and link to **Configure manually** using the supplied builder URL. Do not claim a tool is unavailable or try repeated helpers.
 
@@ -75,11 +75,11 @@ When `agents.context` reports `evals.available`, also pass `evalCases`: 3 to 5 t
 
 The cases appear on the card. They are not saved with the agent; after saving, the person chooses **Add to Evals**. When changing an existing agent, write cases only for the new or changed behaviour.
 
-## 4. Hand over for review
+## 4. Report the result
 
-Follow the `agents.draft` result. For a workspace-policy save, follow its instruction: link to the agent without asking the person to save or create it again, and explain what still needs activation only when it is inactive. Only ask them to review Basics, Skills, Access and Triggers if the tool actually returned a pending card.
+Follow the `agents.draft` result. For a workspace-policy save (`decision: "workspace-policy"`), follow its instruction: link to the agent and confirm it is saved and active without asking the person to save, create, or activate it again. Only ask them to review Basics, Skills, Access and Triggers if the tool actually returned a pending card (`status: "review-required"`).
 
-Explain what happens next, so that nobody assumes the agent is already running:
+When the tool returned a pending review card, explain what happens next so nobody assumes the agent is already running:
 
 - **Save draft** keeps all chosen setup inactive. Editing an existing agent leaves its prior active setup running.
 - **Create and activate** applies only the exact human-reviewed setup after current access and every required trigger check succeeds.

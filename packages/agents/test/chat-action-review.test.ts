@@ -28,6 +28,10 @@ test('explicitCreation accepts direct creation requests with normal descriptions
   assert.equal(explicitCreation('Build an agent in Slack using GPT-5.6.', 'agent'), true);
   assert.equal(explicitCreation('Add a triage skill for reviewing support tickets.', 'skill'), true);
   assert.equal(explicitCreation('Create an agent that asks for approval before deleting rows.', 'agent'), true);
+  assert.equal(explicitCreation('Draft Coding Knight with these setup choices.', 'agent'), true);
+  assert.equal(explicitCreation('Create and activate a support agent.', 'agent'), true);
+  assert.equal(explicitCreation('Create a shared PR review agent.', 'agent'), true);
+  assert.equal(explicitCreation('Create an active weekday review workflow.', 'workflow'), true);
 });
 
 test('explicitCreation keeps non-saving, draft, question, and wrong-kind requests on review cards', () => {

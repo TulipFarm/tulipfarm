@@ -132,8 +132,7 @@ export function tablePolicyReceipt(table: (name: string) => string, version: num
     }
     WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id
     AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest AND jsonb_array_length(p.manifest->'plans')=1
-    AND p.manifest#>>'{plans,0,input,kind}'='schema' AND p.manifest#>'{plans,0,input,expectedRevision}'='null'::jsonb
-    AND p.manifest#>'{plans,0,before}'='null'::jsonb)`;
+    AND p.manifest#>>'{plans,0,input,kind}' IN ('schema','import'))`;
 }
 
 export function tablePolicyState(table: (name: string) => string, version: number) {
