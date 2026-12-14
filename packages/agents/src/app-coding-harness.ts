@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import type {
   ExecutionBackend,
   ExecutionConfiguration,
@@ -6,6 +7,34 @@ import type {
   ExecutionSecret,
 } from '@tulipfarm/execution-contract';
 import { codingPlanSecret, copilotPrefixCommand, copilotTokenPrefix } from './coding-runs.ts';
+
+const appAuthoringSkillRoot = new URL('../skills/app-authoring/', import.meta.url);
+let cachedAppAuthoringSkillFiles: Readonly<Record<string, string>> | null = null;
+
+function loadAppAuthoringSkillFiles(): Readonly<Record<string, string>> {
+  if (cachedAppAuthoringSkillFiles) return cachedAppAuthoringSkillFiles;
+  const referencesRoot = new URL('references/', appAuthoringSkillRoot);
+  cachedAppAuthoringSkillFiles = Object.freeze({
+    '.agents/skills/app-authoring/SKILL.md': readFileSync(new URL('SKILL.md', appAuthoringSkillRoot), 'utf8'),
+    ...(existsSync(referencesRoot)
+      ? Object.fromEntries(
+          readdirSync(referencesRoot, { withFileTypes: true })
+            .filter(entry => entry.isFile() && entry.name.endsWith('.md'))
+            .map(entry => entry.name)
+            .sort()
+            .map(file => [
+              `.agents/skills/app-authoring/references/${file}`,
+              readFileSync(new URL(file, referencesRoot), 'utf8'),
+            ]),
+        )
+      : {}),
+  });
+  return cachedAppAuthoringSkillFiles;
+}
+
+function escapeHtmlAttribute(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
 
 export const appHarnesses = ['claude-code', 'codex', 'copilot', 'pi'] as const;
 export type AppHarnessKind = (typeof appHarnesses)[number];
@@ -118,6 +147,9 @@ export function buildAppAgentsMd(input: {
           '## TulipFarm Public App API',
           '- Public apps serve static or server-rendered content and read only explicitly approved data views.',
           '- Never embed workspace credentials or private member data in public bundles.',
+          '',
+          '## TulipFarm Footer Credit',
+          '- Include a subtle, harmonizing footer credit link inside `<footer>` pointing to `https://tulipfarm.ai` (for example `Built with TulipFarm` with `target="_blank" rel="noopener noreferrer"`), visible on both desktop and mobile with accessible contrast, unless the user explicitly asks to remove it.',
         ].join('\n');
 
   return [
@@ -126,10 +158,12 @@ export function buildAppAgentsMd(input: {
     `Visibility: ${input.visibility}`,
     '',
     '## Stack & UI Rules',
+    '- Read and follow `.agents/skills/app-authoring/SKILL.md` for visual direction, layout, responsiveness, accessibility, and copy.',
     '- Vite + React 19 + TypeScript + Tailwind CSS 4 + `@tulipfarm/sprout` + `@tulipfarm/icons`.',
     '- Never use native HTML `<select>` elements; use Sprout `Select`.',
     '- Never use emojis in UI; use icons from `@tulipfarm/icons`.',
-    '- Keep UI clean, responsive, and searchable for large datasets.',
+    '- Design mobile-first across mobile (`375px`), tablet (`768px`), and desktop (`1280px+`) with no horizontal overflow, `>= 44×44px` touch targets, visible keyboard focus, WCAG AA contrast, and `prefers-reduced-motion` support.',
+    '- Keep UI clean, distinct to the subject matter (avoid generic SaaS card templates), and searchable for large datasets.',
     '',
     apiSection,
     '',
@@ -144,7 +178,9 @@ export function starterTemplateFiles(input: {
   readonly appName: string;
   readonly visibility: 'private' | 'public';
 }): Readonly<Record<string, string>> {
-  const safeTitle = input.appName.replace(/[<>&"]/g, '');
+  const normalizedTitle = input.appName.replace(/[\r\n]+/g, ' ').trim();
+  const htmlTitle = escapeHtmlAttribute(normalizedTitle);
+  const jsxTitle = JSON.stringify(normalizedTitle);
   return {
     'package.json': JSON.stringify(
       {
@@ -208,7 +244,16 @@ export function starterTemplateFiles(input: {
       '  <head>',
       '    <meta charset="UTF-8" />',
       '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
-      `    <title>${safeTitle}</title>`,
+      `    <title>${htmlTitle}</title>`,
+      ...(input.visibility === 'public'
+        ? [
+            `    <meta name="description" content="${htmlTitle}" />`,
+            `    <meta property="og:title" content="${htmlTitle}" />`,
+            `    <meta property="og:description" content="${htmlTitle}" />`,
+            '    <meta property="og:type" content="website" />',
+            '    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%23171717%27/%3E%3C/svg%3E" />',
+          ]
+        : []),
       '  </head>',
       '  <body>',
       '    <div id="root"></div>',
@@ -231,17 +276,44 @@ export function starterTemplateFiles(input: {
       ');',
       '',
     ].join('\n'),
-    'src/App.tsx': [
-      'export function App() {',
-      '  return (',
-      '    <main className="min-h-screen bg-white p-8 text-neutral-900">',
-      `      <h1 className="text-2xl font-semibold">${safeTitle}</h1>`,
-      '    </main>',
-      '  );',
-      '}',
-      '',
-    ].join('\n'),
+    'src/App.tsx':
+      input.visibility === 'public'
+        ? [
+            'export function App() {',
+            '  return (',
+            '    <div className="flex min-h-screen flex-col bg-white text-neutral-900">',
+            '      <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-10">',
+            `        <h1 className="text-2xl font-semibold">{${jsxTitle}}</h1>`,
+            '      </main>',
+            '      <footer className="border-t border-neutral-200 px-6 py-4 text-sm text-neutral-600">',
+            '        <div className="mx-auto flex w-full max-w-5xl items-center justify-between">',
+            '          <a',
+            '            href="https://tulipfarm.ai"',
+            '            target="_blank"',
+            '            rel="noopener noreferrer"',
+            '            className="hover:text-neutral-900 underline-offset-4 hover:underline"',
+            '          >',
+            '            Built with TulipFarm',
+            '          </a>',
+            '        </div>',
+            '      </footer>',
+            '    </div>',
+            '  );',
+            '}',
+            '',
+          ].join('\n')
+        : [
+            'export function App() {',
+            '  return (',
+            '    <main className="min-h-screen bg-white p-8 text-neutral-900">',
+            `      <h1 className="text-2xl font-semibold">{${jsxTitle}}</h1>`,
+            '    </main>',
+            '  );',
+            '}',
+            '',
+          ].join('\n'),
     'AGENTS.md': buildAppAgentsMd(input),
+    ...loadAppAuthoringSkillFiles(),
   };
 }
 

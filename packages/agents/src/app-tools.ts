@@ -149,7 +149,7 @@ export const workspaceAppToolDescriptions: Record<WorkspaceAppToolName, string> 
   'apps.list':
     'List TulipFarm apps in this workspace that the user can open or edit, with their IDs, slugs, kinds (public or private), roles and links. Changes nothing.',
   'apps.create':
-    'Create a new TulipFarm app (kind "public" for a hosted public web app or "private" for a signed-in internal workspace app). After creating the app, call apps.code.run with its appId to build the app in the coding harness.',
+    'Create a new TulipFarm app (kind "public" for a hosted public web app or "private" for a signed-in internal workspace app). Read skills.read(app-authoring) first. After creating the app, call apps.code.run with its appId to build the app in the coding harness.',
 };
 
 export const appToolDescriptions: Record<AppToolName, string> = {
@@ -167,7 +167,7 @@ export const appToolDescriptions: Record<AppToolName, string> = {
   'apps.preview.build':
     "Save and build an app (this chat's app, or the given appId). Waits up to two minutes and returns the build status, published flag, and liveUrl.",
   'apps.code.run':
-    'Run the coding harness (connected Claude Code / Codex / Copilot plan, or built-in Pi fallback) in an isolated sandbox to build or edit a public or private app, verify typecheck/build, save the draft, and build the app. Prefer this over manual apps.files.write loops whenever creating or meaningfully changing an app.',
+    'Run the coding harness (connected Claude Code / Codex / Copilot plan, or built-in Pi fallback) in an isolated sandbox to build or edit a public or private app, verify typecheck/build, save the draft, and build the app. Read skills.read(app-authoring) first and pass a clear brief. Prefer this over manual apps.files.write loops whenever creating or meaningfully changing an app.',
 };
 
 export type AppChat = {

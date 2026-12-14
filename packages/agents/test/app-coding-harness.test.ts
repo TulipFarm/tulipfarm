@@ -28,10 +28,25 @@ test('starterTemplateFiles generates Vite+React+TS+Tailwind4+Sprout starter and 
   assert.ok(privateFiles['package.json']?.includes('@tulipfarm/sprout'));
   assert.ok(privateFiles['AGENTS.md']?.includes('/_tulipfarm/v1/me'));
   assert.ok(privateFiles['AGENTS.md']?.includes('npm run typecheck && npm run build'));
+  assert.ok(privateFiles['AGENTS.md']?.includes('.agents/skills/app-authoring/SKILL.md'));
+  assert.ok(privateFiles['.agents/skills/app-authoring/SKILL.md']?.includes('name: app-authoring'));
+  assert.ok(!privateFiles['src/App.tsx']?.includes('https://tulipfarm.ai'));
 
+  const publicFiles = starterTemplateFiles({ appName: 'Landing', visibility: 'public' });
   const publicAgents = buildAppAgentsMd({ appName: 'Landing', visibility: 'public' });
   assert.ok(publicAgents.includes('Public App API'));
+  assert.ok(publicAgents.includes('https://tulipfarm.ai'));
   assert.ok(!publicAgents.includes('/_tulipfarm/v1/me'));
+  assert.ok(publicFiles['src/App.tsx']?.includes('https://tulipfarm.ai'));
+  assert.ok(publicFiles['index.html']?.includes('og:title'));
+  assert.ok(publicFiles['index.html']?.includes('data:image/svg+xml'));
+  assert.ok(publicFiles['.agents/skills/app-authoring/SKILL.md']?.includes('https://tulipfarm.ai'));
+  assert.ok(publicFiles['.agents/skills/app-authoring/references/design-and-ux.md']?.includes('375px'));
+  assert.ok(publicFiles['.agents/skills/app-authoring/references/platform-and-recipes.md']?.includes('app.json'));
+
+  const specialFiles = starterTemplateFiles({ appName: 'Q1 {Revenue}\n"A&B" <Test>', visibility: 'public' });
+  assert.ok(specialFiles['index.html']?.includes('<title>Q1 {Revenue} &quot;A&amp;B&quot; &lt;Test&gt;</title>'));
+  assert.ok(specialFiles['src/App.tsx']?.includes('{"Q1 {Revenue} \\"A&B\\" <Test>"}'));
 });
 
 test('parseHarnessEventLine extracts Pi streaming tool, text, and Usage events', () => {
