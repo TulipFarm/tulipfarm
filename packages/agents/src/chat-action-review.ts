@@ -53,7 +53,7 @@ const autoActionNegationPhrase =
   /\b(?:don't|don’t|do\s+not|never|without)\s+(?:updat(?:e|ing)|edit(?:ing)?|chang(?:e|ing)|modif(?:y|ying)|activat(?:e|ing)|enabl(?:e|ing)|disabl(?:e|ing)|fix(?:ing)?|add(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|replac(?:e|ing)|archiv(?:e|ing)|restor(?:e|ing)|trash(?:ing)?|mov(?:e|ing)|shar(?:e|ing)|run(?:ning)?|start(?:ing)?|retry(?:ing)?|cancel(?:l?ing)?|comment(?:ing)?|post(?:ing)?)\b/i;
 
 function logPolicyFallback(action: string, reason: string, source?: SourceDependency) {
-  log('info', 'inference', 'call_completed', {
+  log('info', 'activity', 'call_completed', {
     operation: 'chat.action-review',
     outcome: 'review',
     'review.action': action,

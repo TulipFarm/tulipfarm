@@ -311,6 +311,9 @@ const logOnlyAttributes = new Set([
   'decision.kind',
   'decision.agreement',
   'decision.confidence_bucket',
+  'review.action',
+  'review.reason',
+  'review.source_kind',
   'table.generation_xmin',
   'table.catalog_xmin',
   'table.current_xid',
@@ -380,6 +383,8 @@ function safeAttribute(key: string, value: unknown, logLine = false): boolean {
     if (key === 'decision.confidence_bucket')
       return value === '0-25' || value === '25-50' || value === '50-75' || value === '75-90' || value === '90-100';
     if (key === 'decision.tools') return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+    if (key === 'review.action' || key === 'review.reason' || key === 'review.source_kind')
+      return typeof value === 'string' && /^[a-z][a-z-]{0,40}$/.test(value);
     return typeof value === 'string' && value.length > 0 && value.length <= providerMessageLimit;
   }
   if (!spanAttributes.has(key)) return false;
