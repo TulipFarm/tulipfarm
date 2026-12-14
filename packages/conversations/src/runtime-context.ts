@@ -423,6 +423,7 @@ export async function loadTurnContext(
                 .array(
                   z.object({
                     labels: z.string().nullable(),
+                    error_code: z.string().nullable(),
                     status: z.enum([
                       'completed',
                       'failed',
@@ -439,6 +440,7 @@ export async function loadTurnContext(
                   (
                     await tx.client.query(
                       `SELECT (SELECT string_agg(plan->'after'->>'label', ', ') FROM jsonb_array_elements(p.manifest->'plans') plan) AS labels,
+        (SELECT r.receipt->>'code' FROM ${table(tx, 'tf_table_proposal_receipts')} r WHERE r.proposal_id=p.id AND r.receipt->>'status'='failed' ORDER BY r.attempt DESC, r.table_id LIMIT 1) AS error_code,
         CASE WHEN (SELECT count(*) FROM ${table(tx, 'tf_table_proposal_receipts')} r WHERE r.proposal_id=p.id AND r.receipt->>'status'='completed')>=jsonb_array_length(p.manifest->'plans') THEN 'completed'
           WHEN EXISTS (SELECT 1 FROM ${table(tx, 'tf_table_proposal_receipts')} r WHERE r.proposal_id=p.id AND r.receipt->>'status'='failed') THEN 'failed'
           WHEN d.decision='reject' THEN 'rejected'

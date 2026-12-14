@@ -652,10 +652,19 @@ export function createConversationExecutor(
                 role: 'user' as const,
                 text: [
                   'Current status of table proposals prepared earlier in this chat. This replaces any earlier pending or not-active statement about them:',
-                  ...source.tableProposals.map(
-                    proposal =>
-                      `- ${proposal.labels ?? 'Table changes'}: ${{ completed: 'applied and active', failed: 'execution failed', rejected: 'rejected by the requester', cancelled: 'cancelled by the requester', expired: 'review expired, not applied', approved: 'approved, still applying', superseded: 'replaced by a newer proposal, cannot be approved', pending: "awaiting the requester's review" }[proposal.status]}`,
-                  ),
+                  ...source.tableProposals.map(proposal => {
+                    const summary = {
+                      completed: 'applied and active',
+                      failed: proposal.error_code ? `execution failed (${proposal.error_code})` : 'execution failed',
+                      rejected: 'rejected by the requester',
+                      cancelled: 'cancelled by the requester',
+                      expired: 'review expired, not applied',
+                      approved: 'approved, still applying',
+                      superseded: 'replaced by a newer proposal, cannot be approved',
+                      pending: "awaiting the requester's review",
+                    }[proposal.status];
+                    return `- ${proposal.labels ?? 'Table changes'}: ${summary}`;
+                  }),
                 ].join('\n'),
               },
             ]

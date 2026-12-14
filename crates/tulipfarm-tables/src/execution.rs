@@ -2065,6 +2065,13 @@ async fn handle_failure(
             "proposal-redacted" | "proposal-not-approved" | "dependency-unfinished"
         )
     {
+        tracing::warn!(
+            operation = "table.proposal.advance",
+            %workspace_id,
+            %proposal_id,
+            error_code = %code,
+            "table-execution-blocked"
+        );
         return Ok(AdvanceOutcome::Blocked);
     }
 
@@ -2077,6 +2084,16 @@ async fn handle_failure(
         _ if storage_fault => "storage-fault".to_owned(),
         _ => "invalid-transform".to_owned(),
     };
+
+    tracing::warn!(
+        operation = "table.proposal.advance",
+        %workspace_id,
+        %proposal_id,
+        error_code = %err_code,
+        pg_code = error.pg_code().unwrap_or(""),
+        error = %error,
+        "table-execution-blocked"
+    );
 
     let ws_id = workspace_id.to_owned();
     let blocked = with_maintenance_transaction(
