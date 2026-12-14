@@ -25,6 +25,7 @@ import {
 } from '@tulipfarm/conversations/contracts';
 import { loadModelCatalog } from '@tulipfarm/config';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
+import { conversationStreamKey, readConversationStreamAfter } from '@tulipfarm/workspace-storage/realtime';
 import { authConfig, type registerAuth } from './auth.ts';
 import { requestBoundaryError, sourceCheckUnavailable } from './security.ts';
 import {
@@ -55,7 +56,7 @@ import { withChatSendMeasurements } from '@tulipfarm/observability';
 import { compactionDetailSchema } from '@tulipfarm/conversations/compaction';
 import { maintenanceViewSchema } from '@tulipfarm/conversations/maintenance-contracts';
 import type { ConversationEventHub, ConversationStreamEvent } from './conversation-events.ts';
-import { concealStreamDetails } from './conversation-events.ts';
+import { concealStreamDetails, parseConversationStreamEvent } from './conversation-events.ts';
 import { conversationPage, conversationPages } from './conversation-pages.ts';
 import type { ReplyDispatch } from './conversation-dispatch.ts';
 
@@ -752,7 +753,7 @@ export function registerConversations(
         };
         let delivery = Promise.resolve();
         let queuedBytes = 0;
-        const send = (update: ConversationStreamEvent) => {
+        const send = (update: ConversationStreamEvent, id?: string) => {
           if (ended) return;
           const bytes = Buffer.byteLength(JSON.stringify(update));
           queuedBytes += bytes;
@@ -770,14 +771,15 @@ export function registerConversations(
                 !(await service.canReadStream(workspaceId, userId, chatId, { ...update.data, kind: update.event }))
               )
                 visible = concealStreamDetails(update);
-              if (!ended) write(`event: ${visible.event}\ndata: ${JSON.stringify(visible.data)}\n\n`);
+              if (!ended)
+                write(`${id ? `id: ${id}\n` : ''}event: ${visible.event}\ndata: ${JSON.stringify(visible.data)}\n\n`);
             })
             .catch(() => end())
             .finally(() => {
               queuedBytes -= bytes;
             });
         };
-        const unsubscribe = hub.subscribe(workspaceId, chatId, send);
+        const unsubscribe = hub.subscribe(workspaceId, chatId, event => send(event));
         function end() {
           if (ended) return;
           ended = true;
@@ -805,7 +807,25 @@ export function registerConversations(
           );
         recheck();
         write('retry: 2000\n\n');
-        for (const event of hub.snapshot(workspaceId, chatId)) send(event);
+        const rawLastEventId = request.headers['last-event-id'];
+        const lastEventId =
+          typeof rawLastEventId === 'string' && /^\d+-\d+$/.test(rawLastEventId.trim()) ? rawLastEventId.trim() : '';
+        if (lastEventId) {
+          const replayed = await readConversationStreamAfter(conversationStreamKey(workspaceId, chatId), lastEventId);
+          if (replayed === null) {
+            for (const event of hub.snapshot(workspaceId, chatId)) send(event);
+            send({ event: 'resync', data: {} });
+          } else {
+            for (const entry of replayed) {
+              const parsed = parseConversationStreamEvent(entry.payload);
+              if (parsed && parsed.workspaceId === workspaceId && parsed.conversationId === chatId) {
+                send(parsed.event, entry.id);
+              }
+            }
+          }
+        } else {
+          for (const event of hub.snapshot(workspaceId, chatId)) send(event);
+        }
         return reply
           .header('Content-Type', 'text/event-stream; charset=utf-8')
           .header('Cache-Control', 'no-cache, no-transform')

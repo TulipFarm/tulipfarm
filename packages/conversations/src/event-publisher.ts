@@ -261,15 +261,19 @@ export function createReplyTextPublisher(
     try {
       if (!firstTextRecorded && text.trim()) {
         firstTextRecorded = true;
-        await runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
-          if (tx.commonVersion >= 1)
-            await tx.client.query(
-              `UPDATE ${qualified(tx.schema, 'tf_conversation_turns')} SET timing_first_text_at=clock_timestamp()
+        try {
+          await runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
+            if (tx.commonVersion >= 1)
+              await tx.client.query(
+                `UPDATE ${qualified(tx.schema, 'tf_conversation_turns')} SET timing_first_text_at=clock_timestamp()
           WHERE id=$1 AND conversation_id=$2 AND generation=$3 AND attempt_epoch=$4 AND status='processing'
             AND lease_until>clock_timestamp() AND timing_started_at IS NOT NULL AND timing_first_text_at IS NULL`,
-              [fence.turnId, fence.conversationId, fence.generation, fence.epoch],
-            );
-        });
+                [fence.turnId, fence.conversationId, fence.generation, fence.epoch],
+              );
+          });
+        } catch {
+          log('warn', 'activity', 'call_failed', { operation: 'chat.text-stream', 'error.type': 'first-text-timing' });
+        }
       }
       await writeBuffer(text);
       for (const payload of payloads) await publishConversationNotification(payload);

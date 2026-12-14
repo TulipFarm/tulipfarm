@@ -214,8 +214,8 @@ test('publisher swallows first-text timing failures and continues streaming subs
       return { step, seq, text, reset };
     }),
     [
-      { step: 0, seq: 1, text: 'first', reset: true },
-      { step: 0, seq: 2, text: 'first second', reset: true },
+      { step: 0, seq: 0, text: 'first', reset: true },
+      { step: 0, seq: 1, text: 'first second', reset: true },
     ],
   );
 });

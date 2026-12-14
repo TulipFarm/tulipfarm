@@ -98,6 +98,53 @@ type Status = 'connecting' | 'healthy' | 'closed';
 
 const resync: ConversationStreamEvent = { event: conversationStreamEvents.resync, data: {} };
 
+export function parseConversationStreamEvent(
+  payload: string | undefined,
+): { workspaceId: string; conversationId: string; event: ConversationStreamEvent } | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload ?? '');
+  } catch {
+    return null;
+  }
+  const result = conversationNotificationSchema.safeParse(parsed);
+  if (!result.success || result.data.kind === 'subagent-stop') return null;
+  const { workspaceId, conversationId } = result.data;
+  if (result.data.kind === 'subagents') {
+    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
+    return { workspaceId, conversationId, event: { event: conversationStreamEvents.subagents, data: update } };
+  }
+  if (result.data.kind === 'tool') {
+    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
+    return { workspaceId, conversationId, event: { event: conversationStreamEvents.tool, data: update } };
+  }
+  if (result.data.kind === 'layout-calls') {
+    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
+    return { workspaceId, conversationId, event: { event: conversationStreamEvents.layoutCalls, data: update } };
+  }
+  if (result.data.kind === 'layout') {
+    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
+    return { workspaceId, conversationId, event: { event: conversationStreamEvents.layout, data: update } };
+  }
+  if (result.data.kind === 'text') {
+    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
+    return { workspaceId, conversationId, event: { event: conversationStreamEvents.text, data: update } };
+  }
+  if (result.data.kind === 'progress') {
+    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
+    return { workspaceId, conversationId, event: { event: conversationStreamEvents.progress, data: update } };
+  }
+  if (result.data.kind === 'access-revoked') {
+    return { workspaceId, conversationId, event: resync };
+  }
+  if (result.data.kind === 'presence') {
+    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
+    return { workspaceId, conversationId, event: { event: conversationStreamEvents.presence, data: update } };
+  }
+  const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...change } = result.data;
+  return { workspaceId, conversationId, event: { event: conversationStreamEvents.changed, data: change } };
+}
+
 export function createConversationEventHub(options: ConversationEventHubOptions = {}): ConversationEventHub {
   const connect = options.connect ?? (() => createRealtimeSubscriber());
   const probeTimeoutMs = options.probeTimeoutMs ?? 5_000;
@@ -138,82 +185,41 @@ export function createConversationEventHub(options: ConversationEventHubOptions 
     if (group) for (const listener of group) listener(result.data);
   }
   function receive(payload: string | undefined) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(payload ?? '');
-    } catch {
-      return;
-    }
-    const result = conversationNotificationSchema.safeParse(parsed);
-    if (!result.success) return;
-    if (result.data.kind === 'subagent-stop') return;
-    const target = address(result.data.workspaceId, result.data.conversationId);
-    if (result.data.kind === 'subagents') {
-      const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-      broadcast({ event: conversationStreamEvents.subagents, data: update }, target);
-      return;
-    }
-    if (result.data.kind === 'tool') {
-      const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-      broadcast({ event: conversationStreamEvents.tool, data: update }, target);
-      return;
-    }
-    if (result.data.kind === 'layout-calls') {
-      const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-      broadcast({ event: conversationStreamEvents.layoutCalls, data: update }, target);
-      return;
-    }
-    if (result.data.kind === 'layout') {
-      const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-      const key = `${target}:${update.turnId}`;
+    const parsed = parseConversationStreamEvent(payload);
+    if (!parsed) return;
+    const target = address(parsed.workspaceId, parsed.conversationId);
+    const { event } = parsed;
+    if (event.event === 'layout') {
+      const key = `${target}:${event.data.turnId}`;
       const previous = previews.get(key);
       touch(key, {
         ...previous,
         address: target,
-        layout: applyStreamText(previous?.layout, update),
+        layout: applyStreamText(previous?.layout, event.data),
         touched: Date.now(),
       });
-      broadcast({ event: conversationStreamEvents.layout, data: update }, target);
-      return;
-    }
-    if (result.data.kind === 'text') {
-      const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-      const key = `${target}:${update.turnId}`;
+    } else if (event.event === 'text') {
+      const key = `${target}:${event.data.turnId}`;
       const previous = previews.get(key);
       touch(key, {
         ...previous,
         address: target,
-        state: applyStreamText(previous?.state, update),
+        state: applyStreamText(previous?.state, event.data),
         touched: Date.now(),
       });
-      broadcast({ event: conversationStreamEvents.text, data: update }, target);
-      return;
-    }
-    if (result.data.kind === 'progress') {
-      const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-      const key = `${target}:${update.turnId}`;
+    } else if (event.event === 'progress') {
+      const key = `${target}:${event.data.turnId}`;
       const previous = previews.get(key);
       touch(key, {
         ...previous,
         address: target,
-        progress: applyStreamProgress(previous?.progress, update),
+        progress: applyStreamProgress(previous?.progress, event.data),
         touched: Date.now(),
       });
-      broadcast({ event: conversationStreamEvents.progress, data: update }, target);
-      return;
+    } else if (event.event === 'changed' && event.data.settled && event.data.turnId) {
+      previews.delete(`${target}:${event.data.turnId}`);
     }
-    if (result.data.kind === 'access-revoked') {
-      broadcast(resync, target);
-      return;
-    }
-    if (result.data.kind === 'presence') {
-      const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...update } = result.data;
-      broadcast({ event: conversationStreamEvents.presence, data: update }, target);
-      return;
-    }
-    const { kind: _kind, workspaceId: _workspaceId, conversationId: _conversationId, ...change } = result.data;
-    if (change.settled && change.turnId) previews.delete(`${target}:${change.turnId}`);
-    broadcast({ event: conversationStreamEvents.changed, data: change }, target);
+    broadcast(event, target);
   }
 
   async function listen(client: RealtimeSubscriber) {

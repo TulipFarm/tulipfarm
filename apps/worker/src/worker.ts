@@ -27,6 +27,7 @@ import { loadModelCatalog } from '@tulipfarm/config';
 import { readBuildInfo } from '@tulipfarm/build-info/node';
 import * as activities from './activities.ts';
 import { isolatedStorageEnabled } from '@tulipfarm/workspaces/storage';
+import { closeRealtimePublisher } from '@tulipfarm/workspace-storage/realtime';
 import { createTableAuthoringComposition } from './table-authoring-composition.ts';
 import { createAgentComposition } from './agent-composition.ts';
 import { createEmailDeliveryComposition, emailDeliveryEnabled } from './email-delivery-composition.ts';
@@ -714,6 +715,7 @@ async function run() {
     await appBuilds?.close();
     await planDispatch?.close();
     await documentDispatch?.close();
+    await closeRealtimePublisher();
   }
 }
 
