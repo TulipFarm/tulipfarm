@@ -180,14 +180,15 @@ export function createGoogleWorkspaceService(options: {
       ).rows[0],
     );
   }
-  async function loadById(tx: AuthorizationTransaction, integrationId: string) {
+  async function loadById(tx: AuthorizationTransaction, integrationId: string, lock = true) {
     return rowSchema
       .optional()
       .parse(
         (
-          await tx.client.query(`SELECT * FROM ${relation(tx, 'tf_google_integrations')} WHERE id = $1 FOR UPDATE`, [
-            integrationId,
-          ])
+          await tx.client.query(
+            `SELECT * FROM ${relation(tx, 'tf_google_integrations')} WHERE id = $1${lock ? ' FOR UPDATE' : ''}`,
+            [integrationId],
+          )
         ).rows[0],
       );
   }
@@ -733,23 +734,34 @@ export function createGoogleWorkspaceService(options: {
       fence: GoogleExecutionFence,
       operation: (credential: { accessToken: string; signal: AbortSignal }, tx: AuthorizationTransaction) => Promise<T>,
     ): Promise<T> {
+      const integrationId = uuidSchema.parse(fence.integrationId);
       const outcome = await authorized(fence.workspaceId, fence.actor, async (tx, actor) => {
-        const row = await loadById(tx, uuidSchema.parse(fence.integrationId));
-        const allowed = row ? (await googleAccountAccess(tx, actor, row)).canUse : false;
+        const loadValidated = async (lock: boolean) => {
+          const row = await loadById(tx, integrationId, lock);
+          const allowed = row ? (await googleAccountAccess(tx, actor, row)).canUse : false;
+          if (
+            !row ||
+            !allowed ||
+            row.id !== fence.integrationId ||
+            row.account_id !== fence.accountId ||
+            row.generation !== fence.generation
+          )
+            throw new GoogleWorkspaceError('stale-integration');
+          if (row.status !== 'connected') throw new GoogleWorkspaceError('reconnect-required');
+          if (!fence.requiredScopes.every(scope => row.scopes.includes(scope)))
+            throw new GoogleWorkspaceError('insufficient-scope');
+          const tokens = tokenBundleSchema.parse(
+            JSON.parse(cipher.decrypt('tokens', binding(fence.workspaceId, row), row.credential)),
+          );
+          return { row, tokens };
+        };
+        let { row, tokens } = await loadValidated(false);
         if (
-          !row ||
-          !allowed ||
-          row.id !== fence.integrationId ||
-          row.account_id !== fence.accountId ||
-          row.generation !== fence.generation
-        )
-          throw new GoogleWorkspaceError('stale-integration');
-        if (row.status !== 'connected') throw new GoogleWorkspaceError('reconnect-required');
-        if (!fence.requiredScopes.every(scope => row.scopes.includes(scope)))
-          throw new GoogleWorkspaceError('insufficient-scope');
-        let tokens = tokenBundleSchema.parse(
-          JSON.parse(cipher.decrypt('tokens', binding(fence.workspaceId, row), row.credential)),
-        );
+          (tokens.refreshExpiresAt !== null && tokens.refreshExpiresAt <= now()) ||
+          tokens.expiresAt <= now() + 60_000
+        ) {
+          ({ row, tokens } = await loadValidated(true));
+        }
         if (tokens.refreshExpiresAt !== null && tokens.refreshExpiresAt <= now()) {
           await invalidate(tx, row);
           return { kind: 'error' as const, error: new GoogleWorkspaceError('reconnect-required') };

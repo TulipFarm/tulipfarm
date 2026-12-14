@@ -1007,7 +1007,7 @@ export function createSlackKnowledge({
         if (rows.length < 20) {
           await fenced(work, token, async tx => {
             await tx.client.query(
-              `UPDATE ${table(tx, 'slack_sources')} SET cursor=$2,reconciliation=reconciliation+1,generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='ready',failure=NULL,next_attempt_at=clock_timestamp()+interval '1 minute' WHERE source_id=$1`,
+              `UPDATE ${table(tx, 'slack_sources')} SET cursor=$2,reconciliation=reconciliation+1,generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='ready',failure=NULL,next_attempt_at=clock_timestamp()+interval '10 minutes' WHERE source_id=$1`,
               [claim.source_id, initialCursor()],
             );
           });
