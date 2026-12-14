@@ -52,6 +52,16 @@ function isUntrustedPrivateSource(source: SourceDependency, membershipId: string
 const autoActionNegationPhrase =
   /\b(?:don't|don’t|do\s+not|never|without)\s+(?:updat(?:e|ing)|edit(?:ing)?|chang(?:e|ing)|modif(?:y|ying)|activat(?:e|ing)|enabl(?:e|ing)|disabl(?:e|ing)|fix(?:ing)?|add(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|replac(?:e|ing)|archiv(?:e|ing)|restor(?:e|ing)|trash(?:ing)?|mov(?:e|ing)|shar(?:e|ing)|run(?:ning)?|start(?:ing)?|retry(?:ing)?|cancel(?:l?ing)?|comment(?:ing)?|post(?:ing)?)\b/i;
 
+function logPolicyFallback(action: string, reason: string, source?: SourceDependency) {
+  log('info', 'inference', 'call_completed', {
+    operation: 'chat.action-review',
+    outcome: 'review',
+    'review.action': action,
+    'review.reason': reason,
+    ...(source ? { 'review.source_kind': source.kind } : {}),
+  });
+}
+
 async function intentDecision(workspaceId: string, text: string, kind: string, update: boolean) {
   const started = performance.now();
   const decided = update
@@ -324,16 +334,22 @@ export async function policyWrite(
         }
       }
       if (!requested) return null;
-      if (
-        (
-          await protectedSourceClosure(tx, [
-            { kind: 'private-conversation', conversationId: origin.conversationId },
-            ...origin.sources,
-          ])
-        ).some(untrusted)
-      )
+      const untrustedClosure = (
+        await protectedSourceClosure(
+          tx,
+          [{ kind: 'private-conversation', conversationId: origin.conversationId }, ...origin.sources],
+          undefined,
+          { savedDefinitions: false },
+        )
+      ).find(untrusted);
+      if (untrustedClosure) {
+        logPolicyFallback(action, 'closure-untrusted', untrustedClosure);
         return { review: true };
-      if (await pending(tx, origin.conversationId, action, callId)) return { review: true };
+      }
+      if (await pending(tx, origin.conversationId, action, callId)) {
+        logPolicyFallback(action, 'pending-draft');
+        return { review: true };
+      }
       if (
         (
           await tx.client.query(
@@ -341,8 +357,10 @@ export async function policyWrite(
             [origin.conversationId],
           )
         ).rowCount
-      )
+      ) {
+        logPolicyFallback(action, 'skill-import');
         return { review: true };
+      }
     }
     if (!write) return { eligible: true };
     const bound: AgentStorage = {
@@ -353,7 +371,10 @@ export async function policyWrite(
       },
     };
     const result = await write(bound, tx, policy.revision);
-    if (!result) return null;
+    if (!result) {
+      logPolicyFallback(action, 'write-declined');
+      return null;
+    }
     await tx.client.query(
       `INSERT INTO ${receipts} (call_id,turn_id,conversation_id,action,revision,result,input_digest) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
       [
@@ -408,15 +429,18 @@ export async function autoPolicyWrite<T extends Record<string, unknown>>(
       autoActionNegationPhrase.test(turn.text)
     )
       return null;
-    if (
-      (
-        await protectedSourceClosure(tx, [
-          { kind: 'private-conversation', conversationId: origin.conversationId },
-          ...origin.sources,
-        ])
-      ).some(untrusted)
-    )
+    const untrustedClosure = (
+      await protectedSourceClosure(
+        tx,
+        [{ kind: 'private-conversation', conversationId: origin.conversationId }, ...origin.sources],
+        undefined,
+        { savedDefinitions: false },
+      )
+    ).find(untrusted);
+    if (untrustedClosure) {
+      logPolicyFallback('auto', 'closure-untrusted', untrustedClosure);
       return null;
+    }
     if (
       (
         await tx.client.query(
@@ -424,8 +448,10 @@ export async function autoPolicyWrite<T extends Record<string, unknown>>(
           [origin.conversationId],
         )
       ).rowCount
-    )
+    ) {
+      logPolicyFallback('auto', 'skill-import');
       return null;
+    }
     const bound: AgentStorage = {
       transaction: async (ws, range, fn) => {
         if (ws !== workspaceId || tx.commonVersion < range.minimum || tx.commonVersion > range.maximum)
@@ -434,7 +460,10 @@ export async function autoPolicyWrite<T extends Record<string, unknown>>(
       },
     };
     const result = await write(bound, tx, policy.revision);
-    if (!result) return null;
+    if (!result) {
+      logPolicyFallback('auto', 'write-declined');
+      return null;
+    }
     return { result };
   });
 }

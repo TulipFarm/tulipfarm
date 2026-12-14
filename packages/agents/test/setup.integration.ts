@@ -1171,14 +1171,14 @@ test('private chat saves and activates a personal agent with proposed access in 
   const coordinator = createAgentSetup(f.runtime);
   const draft = await coordinator.readDraft(f.w.id, f.user, result.agentId);
   assert.deepEqual(draft.setup.policy, setup.policy);
-  assert.equal((await coordinator.advance(f.w.id, f.user, draft.commandId)).status, 'activated');
+  assert.equal((await coordinator.advance(f.w.id, f.user, draft.commandId)).status, 'active');
   assert.deepEqual(
     (
       await f.db.platform.query(`SELECT enabled,policy_version FROM ${f.table('tf_agents')} WHERE id=$1`, [
         result.agentId,
       ])
     ).rows[0],
-    { enabled: true, policy_version: 1 },
+    { enabled: true, policy_version: 2 },
   );
 
   const untrustedChatId = randomUUID();
@@ -1230,17 +1230,26 @@ test('private chat saves and activates a personal agent with proposed access in 
   let updateResult;
   await createConversationExecutor(f.runtime, async ({ executeTool }) => {
     updateResult = await executeTool('agents.draft', false, ctx =>
-      createChatTools(ctx.runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } }).invoke(ctx, {
-        tool: 'agents.draft',
-        agent: { id: result.agentId, savedRevision: savedAgent.saved_revision },
-        input: {
-          ...input,
-          expectedPolicyVersion: savedAgent.policy_version,
-          expectedActivationIds: activeIds,
-          definition: { ...definition, instructions: 'Give concise answers.' },
-          expectedSoulRevision: updateSoulRevision,
+      createChatTools(ctx.runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } }).invoke(
+        {
+          ...ctx,
+          origin: {
+            ...ctx.origin,
+            sources: [{ kind: 'agent-definition', agentId: result.agentId, revision: savedAgent.saved_revision }],
+          },
         },
-      }),
+        {
+          tool: 'agents.draft',
+          agent: { id: result.agentId, savedRevision: savedAgent.saved_revision },
+          input: {
+            ...input,
+            expectedPolicyVersion: savedAgent.policy_version,
+            expectedActivationIds: activeIds,
+            definition: { ...definition, instructions: 'Give concise answers.' },
+            expectedSoulRevision: updateSoulRevision,
+          },
+        },
+      ),
     );
     return { text: 'Updated and activated.', sources: [] };
   }).process({ workspaceId: f.w.id, conversationId: updateChatId, turnId: updateSent.turnId, generation: 0 });
@@ -1248,7 +1257,7 @@ test('private chat saves and activates a personal agent with proposed access in 
   assert.equal(updateResult.decision, 'workspace-policy');
   assert.ok(updateResult.setupReceipt);
   assert.equal((await f.worker.prepare(f.w.id, updateResult.receipt.commandId)).status, 'accepted');
-  assert.equal((await coordinator.advance(f.w.id, f.user, updateResult.setupReceipt.commandId)).status, 'activated');
+  assert.equal((await coordinator.advance(f.w.id, f.user, updateResult.setupReceipt.commandId)).status, 'active');
   assert.equal(
     (await f.db.platform.query(`SELECT enabled FROM ${f.table('tf_agents')} WHERE id=$1`, [result.agentId])).rows[0]
       ?.enabled,

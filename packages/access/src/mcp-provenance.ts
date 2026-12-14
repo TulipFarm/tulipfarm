@@ -67,9 +67,9 @@ export async function protectedSourceClosure(
   tx: AuthorizationTransaction,
   sources: unknown,
   prefetch?: ConversationSourcePrefetch,
-  { drafts = true }: { drafts?: boolean } = {},
+  { drafts = true, savedDefinitions = true }: { drafts?: boolean; savedDefinitions?: boolean } = {},
 ): Promise<SourceDependency[]> {
-  return sourceClosure(tx, sources, true, prefetch, drafts);
+  return sourceClosure(tx, sources, true, prefetch, drafts, savedDefinitions);
 }
 
 export async function currentTableRevisions(
@@ -204,6 +204,7 @@ async function sourceClosure(
   full: boolean,
   prefetch?: ConversationSourcePrefetch,
   drafts = true,
+  savedDefinitions = true,
 ): Promise<SourceDependency[]> {
   const pending = referencesSchema.parse(sources);
   const visited = new Set<string>();
@@ -274,6 +275,7 @@ async function sourceClosure(
         append([{ kind: 'table', tableId: source.tableId }]);
         break;
       case 'workspace-skill': {
+        if (!savedDefinitions) break;
         const row = (
           await tx.client.query(
             `SELECT definition FROM ${table(tx, 'tf_workspace_skill_revisions')} WHERE skill_id=$1 AND revision=$2`,
@@ -292,6 +294,7 @@ async function sourceClosure(
         break;
       }
       case 'workflow-definition':
+        if (!savedDefinitions) break;
         if (drafts && (await has('tf_chat_authoring_drafts'))) {
           const drafts = await tx.client.query(
             `SELECT d.sources FROM ${table(tx, 'tf_chat_authoring_drafts')} d JOIN ${table(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id WHERE d.proposal->>'kind'='workflow' AND c.outcome->>'kind'='workflow' AND c.outcome->>'workflowId'=$1 AND c.outcome->>'revision'=$2`,
@@ -301,6 +304,7 @@ async function sourceClosure(
         }
         break;
       case 'agent-definition': {
+        if (!savedDefinitions) break;
         const definitions = await tx.client.query(
           `SELECT DISTINCT d.definition FROM ${table(tx, 'tf_agent_definitions')} d LEFT JOIN ${table(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=d.agent_id AND s.definition_revision=d.revision WHERE d.agent_id=$1 AND (s.soul_revision=$2 OR d.revision=$2)`,
           [source.agentId, source.revision],
